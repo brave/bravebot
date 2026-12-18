@@ -552,31 +552,104 @@ fn answering(running: Running, reply: Reply) -> std::thread::JoinHandle<bool> {
     })
 }
 
-/// SANDBOX-28: the desktop has no card for a request for a path, so the request is refused and
-/// nothing is put to the window, even when answers that would approve are waiting in the channel.
-#[test]
-fn a_request_for_a_path_is_refused_with_no_card_whatever_the_window_would_say() {
-    let mut h = harness();
-    for reply in [
-        Reply::Server(Decision::Approve),
-        Reply::McpMove(Decision::Approve),
-        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
-            Decision::Approve,
-        )),
-    ] {
-        h.running.answers.send(reply).expect("connected");
-    }
-
-    let request = bravebot_agent::confirm::PathRequest {
+fn a_path() -> bravebot_agent::confirm::PathRequest {
+    bravebot_agent::confirm::PathRequest {
         path: "/data/out".into(),
         write: true,
         why: "the build writes its output there".to_string(),
-    };
-    assert_eq!(h.confirmer.confirm_path(&request), Decision::Reject);
-    assert!(
-        h.events.lock().expect("not poisoned").is_empty(),
-        "a question was put to the window"
+    }
+}
+
+/// Nobody to ask means the path stays out of reach (SANDBOX-28).
+#[test]
+fn an_unanswerable_path_request_refuses() {
+    let mut harness = harness();
+    drop(harness.running);
+
+    assert_eq!(
+        harness.confirmer.confirm_path(&a_path()),
+        Decision::Reject,
+        "a path was reached on nobody's word"
     );
+}
+
+/// SANDBOX-28: the question goes out as `path.request` carrying the shown path, the access and the
+/// reason, and only a yes to a path request lets programs reach the path. Every other approval
+/// waiting is about something else, so one read as this would open a path on a person's word about
+/// one write or one host.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_path_request_is_put_to_the_window_and_takes_no_answer_but_its_own() {
+    for other in [
+        Reply::Write(WriteDecision::approve()),
+        Reply::Run(RunDecision::approve_always()),
+        Reply::Fetch(bravebot_agent::confirm::FetchDecision::once(
+            Decision::Approve,
+        )),
+        Reply::Server(Decision::Approve),
+        Reply::Exposure(Decision::Approve),
+        Reply::McpMove(Decision::Approve),
+        Reply::Host(Decision::Approve),
+        Reply::Path(Decision::Reject),
+    ] {
+        let mut h = harness();
+        h.running.answers.send(other.clone()).unwrap();
+        assert_eq!(
+            h.confirmer.confirm_path(&a_path()),
+            Decision::Reject,
+            "{other:?} let programs reach a path"
+        );
+        assert!(h.running.pending.lock().unwrap().is_none());
+    }
+
+    let mut h = harness();
+    h.running
+        .answers
+        .send(Reply::Path(Decision::Approve))
+        .unwrap();
+    assert_eq!(h.confirmer.confirm_path(&a_path()), Decision::Approve);
+
+    let events = h.events.lock().unwrap();
+    let [asked] = events.as_slice() else {
+        panic!("one question was expected, and the window was sent {events:?}");
+    };
+    assert_eq!(asked.name, "path.request");
+    assert_eq!(asked.data["shownPath"], "/data/out");
+    assert_eq!(asked.data["write"], true);
+    assert_eq!(asked.data["why"], "the build writes its output there");
+}
+
+/// A path answer settles a waiting path request and no other question.
+#[test]
+fn a_path_answer_answers_no_other_question() {
+    let harness = harness();
+    let running = harness.running;
+
+    for kind in [
+        Kind::Write,
+        Kind::Run,
+        Kind::Fetch,
+        Kind::Server,
+        Kind::Exposure,
+        Kind::McpMove,
+        Kind::Host,
+    ] {
+        *running.pending.lock().expect("not poisoned") = Some(Question {
+            id: 1,
+            kind,
+            local_only: false,
+        });
+        assert!(
+            !running.answer(1, Reply::Path(Decision::Approve)),
+            "a path approval answered a waiting {kind:?}"
+        );
+    }
+    *running.pending.lock().expect("not poisoned") = Some(Question {
+        id: 1,
+        kind: Kind::Path,
+        local_only: false,
+    });
+    assert!(running.answer(1, Reply::Path(Decision::Approve)));
 }
 
 /// The MCP questions are put to the window, each under its own event, and with nobody left to
@@ -961,6 +1034,7 @@ fn every_kind_of_question_is_refused_in_its_own_shape() {
         Kind::Manifest,
         Kind::Exposure,
         Kind::Host,
+        Kind::Path,
         Kind::PluginHook,
         Kind::Ask,
     ] {
@@ -1745,6 +1819,7 @@ fn a_plugin_hook_is_put_to_the_window_and_only_its_own_yes_approves_it() {
         Reply::McpCall(CallDecision::approve()),
         Reply::McpMove(Decision::Approve),
         Reply::Host(Decision::Approve),
+        Reply::Path(Decision::Approve),
         Reply::Ask(Vec::new()),
         Reply::PluginHook(Decision::Reject),
     ] {

@@ -2,7 +2,8 @@ import type { StatsReport } from '../reports'
 
 /**
  * The notes under the Token Spend Across Chats… table: entries that could not be read, the
- * sessions the hit rate leaves out, and the cache misses with no determined cause (SESSION-41).
+ * sessions the hit rate leaves out, the cache misses with no determined cause (SESSION-41) and what
+ * the services said the replies cost (SESSION-43).
  * Each is drawn only where the bridge sent its words, so an answer with no misses draws no
  * sentence about them. Kept apart from the dialog so a test can draw it without a window.
  */
@@ -10,6 +11,7 @@ export function SpendNotes({ report }: { report: StatsReport }): React.JSX.Eleme
   const unreadable = report.unreadable
   const withoutCache = report.withoutCache.note ?? null
   const unexplained = report.cacheMisses?.note ?? null
+  const reportedCost = report.reportedCost ?? null
   return (
     <>
       {unreadable > 0 && (
@@ -24,6 +26,9 @@ export function SpendNotes({ report }: { report: StatsReport }): React.JSX.Eleme
       )}
       {unexplained !== null && (
         <p className="spend-report-note" data-test="spend-report-unexplained">{unexplained}</p>
+      )}
+      {reportedCost !== null && (
+        <p className="spend-report-note" data-test="spend-report-reported-cost">{reportedCost}</p>
       )}
     </>
   )

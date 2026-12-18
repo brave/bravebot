@@ -796,14 +796,16 @@ fn the_end_of_the_input_refuses_a_question_still_waiting() {
 }
 
 /// An editor selects among the three modes the session offers. Bypassing is not one of them and a
-/// request naming it is an error rather than another mode.
+/// request naming it is an error rather than another mode, after which the session still asks about
+/// a write. The fault it rejects is the request refused after the mode was set.
 #[test]
 fn an_editor_selects_three_modes_and_bypass_is_refused() {
     if !test_profile::in_isolated_profile() {
         return;
     }
     let project = project("modes");
-    let mut editor = Editor::on("http://127.0.0.1:9", &project);
+    let (config, _requests, _server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
     let id = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
     let made = editor.response(id)["result"].clone();
     let offered: Vec<&str> = made["modes"]["availableModes"]
@@ -825,7 +827,7 @@ fn an_editor_selects_three_modes_and_bypass_is_refused() {
             "{mode} was refused: {answer}"
         );
     }
-    for mode in ["bypass", "bypassPermissions", ""] {
+    for mode in ["bypass", "bypassPermissions", "next", ""] {
         let id = editor.request(
             "session/set_mode",
             json!({"sessionId": session, "modeId": mode}),
@@ -833,6 +835,16 @@ fn an_editor_selects_three_modes_and_bypass_is_refused() {
         let answer = editor.response(id);
         assert_eq!(answer["error"]["code"], -32602, "{mode:?}: {answer}");
     }
+    let prompt = editor.prompt(&session, text("write it"));
+    // Untrusted, so that a write in asking is a question: see `run_write`.
+    editor.answer_next(selected("reject-once"));
+    let asked = editor.answer_next(selected("reject-once"));
+    assert_eq!(asked["params"]["toolCall"]["kind"], "edit", "{asked}");
+    editor.response(prompt);
+    assert!(
+        !project.join("output.txt").exists(),
+        "a refused request changed the session's mode"
+    );
 }
 
 /// ACP-14: `session/new` lists the options the session has, a `mode` option among them that
@@ -2659,6 +2671,179 @@ fn compact_after_exchanges(name: &str, summary: &str) -> (String, Value, Vec<Str
     (said, done, sent)
 }
 
+/// [`compact_after_exchanges`], but the editor first advertises `capabilities` under
+/// `clientCapabilities.session`, so ACP-17 reads them before the session opens. Says every
+/// message the editor was sent, instead of only its agent text, so a test can look for a
+/// `compaction_update` and not only a line of text.
+fn compact_after_exchanges_advertising(
+    name: &str,
+    summary: &str,
+    capabilities: &Value,
+) -> (Vec<Value>, Value) {
+    let project = project(name);
+    let mut replies = vec![endpoint::answer(); 4];
+    replies.push(summary.to_string());
+    // Held requests are dropped when the stand-in ends, so one more reply keeps it listening.
+    replies.push(endpoint::answer());
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let init = editor.request(
+        "initialize",
+        json!({"protocolVersion": 1, "clientCapabilities": {"session": capabilities}}),
+    );
+    editor.response(init);
+    let session = editor.session(&project);
+    let long = format!(
+        "an early question about the parser: {}",
+        "the parser drops a token. ".repeat(200)
+    );
+    for (index, words) in [
+        long.as_str(),
+        long.as_str(),
+        "how does fetch_page work?",
+        "and the tests?",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let prompt = editor.prompt(&session, text(words));
+        if index == 0 {
+            editor.answer_next(selected("allow-once"));
+        }
+        let done = editor.response(prompt);
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    }
+    let before = std::iter::from_fn(|| requests.try_recv().ok()).count();
+    assert_eq!(before, 4, "the four exchanges were not four requests");
+    let prompt = editor.prompt(&session, text("/compact"));
+    let done = editor.response(prompt);
+    let _sent: Vec<String> = std::iter::from_fn(|| requests.try_recv().ok()).collect();
+    (editor.seen.clone(), done)
+}
+
+/// ACP-17. A client that advertises `session.compaction` is told `/compact`'s adopted summary as
+/// a `compaction_update` completed and the summary itself in one `compaction_summary_chunk`,
+/// addressed by the same id, instead of the terminal's sentence reaching it as agent text.
+///
+/// Rejects: the summary still reaching the editor only as the agent's words, and the two updates
+/// naming different ids.
+#[test]
+fn a_client_advertising_compaction_is_told_the_summary_as_a_compaction_update() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let summary = "the work so far, summarised";
+    let (seen, done) = compact_after_exchanges_advertising(
+        "slash-compact-advertised",
+        &format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{summary}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+        ),
+        &json!({"compaction": {}}),
+    );
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+
+    let updates: Vec<Value> = seen
+        .iter()
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| message["params"]["update"].clone())
+        .collect();
+    assert!(
+        !updates.iter().any(|update| {
+            update["sessionUpdate"] == "agent_message_chunk"
+                && update["content"]["text"].as_str() == Some(summary)
+        }),
+        "the summary still reached the editor as agent text: {updates:?}"
+    );
+
+    let compaction: Vec<&Value> = updates
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "compaction_update")
+        .collect();
+    assert_eq!(compaction.len(), 1, "{updates:?}");
+    assert_eq!(compaction[0]["status"], "completed");
+    let id = compaction[0]["compactionId"].clone();
+    assert!(id.is_string(), "{updates:?}");
+
+    let chunks: Vec<&Value> = updates
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "compaction_summary_chunk")
+        .collect();
+    assert_eq!(chunks.len(), 1, "{updates:?}");
+    assert_eq!(chunks[0]["compactionId"], id);
+    assert_eq!(
+        chunks[0]["content"],
+        json!({"type": "text", "text": "the work so far, summarised"})
+    );
+}
+
+/// ACP-17. A client that advertises `session.notices` is told a summary that could not be made on
+/// the ChatGPT account as `notice` updates, one for each of the account's two sentences, and not
+/// as lines in the agent's reply. `severity` is the same for both, since it is chosen from which
+/// of the catalog's two cases this is and never from which account failure it was.
+///
+/// Rejects: the sentences still reaching the editor as agent text, and the `title` quoting
+/// anything the sentence did not already hold.
+#[test]
+fn a_client_advertising_notices_is_told_a_summary_failure_as_notices() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let long = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5000000,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+    let project = project("account-summary-notice");
+    let (config, _requests, server) = endpoint::endpoint(vec![long.into(); 4], None);
+    let mut editor = Editor::on_settings(
+        json!({"model": "acp-test/test", "summaryModel": "chatgpt/gpt-6-sol"}),
+        &config.endpoint,
+        &project,
+    );
+    let init = editor.request(
+        "initialize",
+        json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}}}}),
+    );
+    editor.response(init);
+    let session = editor.session(&project);
+    for words in ["one", "two", "three", "four"] {
+        let prompt = editor.prompt(&session, text(words));
+        if words == "one" {
+            editor.answer_next(selected("allow-once"));
+        }
+        let done = editor.response(prompt);
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{words}: {done}");
+    }
+    server.join().unwrap();
+
+    let notices: Vec<Value> = editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| message["params"]["update"].clone())
+        .filter(|update| update["sessionUpdate"] == "notice")
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            json!({
+                "sessionUpdate": "notice",
+                "severity": "warning",
+                "title": "The conversation could not be summarised, so the turn goes on with the messages it has.",
+            }),
+            json!({
+                "sessionUpdate": "notice",
+                "severity": "warning",
+                "title": "You are not signed in to ChatGPT, so run bravebot auth login chatgpt in a terminal to sign in.",
+            }),
+        ],
+        "{notices:?}"
+    );
+    let texts = editor.texts();
+    assert!(
+        texts.iter().all(|said| {
+            !said.contains("could not be summarised") && !said.contains("not signed in to ChatGPT")
+        }),
+        "{texts:?}"
+    );
+}
+
 /// ACP-13. `/compact` over a conversation with something to summarise makes one request to the
 /// model with no tools, says how many messages it summarised and kept in the terminal's words, and
 /// ends the prompt as `end_turn`.
@@ -2877,5 +3062,105 @@ fn a_command_while_a_prompt_runs_is_refused_like_a_second_prompt() {
         editor.texts().iter().all(|said| !said.contains("Turns: ")),
         "{:?}",
         editor.texts()
+    );
+}
+
+/// ACP-18, ACP-19: a round sends `usage_update` against the model's own window, and the first
+/// turn's save sends `session_info_update` with the title it took from the prompt. Run through a
+/// whole turn and not just the reporter or the translation on its own, so dropping the wiring that
+/// calls either, or that gives the reporter a window to measure against, fails this test.
+#[test]
+fn a_turn_sends_a_usage_update_and_the_sessions_title() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("usage-and-title");
+    let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let settings = json!({
+        "model": "acp-test/test",
+        "provider": {"acp-test": {
+            "options": {"baseURL": config.endpoint, "contextWindow": 128_000},
+            "models": {"test": {}},
+        }},
+    });
+    let settings_file = project.with_file_name("usage-and-title-test-settings.json");
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let (sent, written) = mpsc::channel();
+    let mut editor = Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            Some(settings_file),
+        ),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    };
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("fix the flaky test"));
+    let asked = editor.until(|m| m["method"] == "session/request_permission");
+    editor.send(json!({"jsonrpc": "2.0", "id": asked["id"],
+        "result": {"outcome": selected("reject-once")}}));
+
+    let usage = editor.until(|m| {
+        m["method"] == "session/update" && m["params"]["update"]["sessionUpdate"] == "usage_update"
+    });
+    assert_eq!(usage["params"]["update"]["size"], 128_000, "{usage}");
+    assert!(usage["params"]["update"]["used"].is_u64(), "{usage}");
+
+    let title = editor.until(|m| {
+        m["method"] == "session/update"
+            && m["params"]["update"]["sessionUpdate"] == "session_info_update"
+    });
+    assert_eq!(
+        title["params"]["update"]["title"], "fix the flaky test",
+        "{title}"
+    );
+
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+}
+
+/// ACP-18: a turn whose model no roster row describes sends no `usage_update` at all. The
+/// conversation budget a reporter would measure against is then a guess nobody chose and no model
+/// advertised, not a window, so no round of the turn is told a `size` nobody set.
+///
+/// Run through a whole turn and not just the reporter on its own, so wiring the gate on anything
+/// but `Config::budget_is_guessed`, or dropping it, fails this test. The existing reporter-level
+/// test (`bravebot_ui_bridge::usage_tests::a_reporter_given_no_window_sends_no_usage_update`) does
+/// not go through `work()` or that gate, so it would still pass with the gate removed; this one
+/// would not.
+#[test]
+fn a_turn_whose_model_states_no_window_sends_no_usage_update() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("usage-no-window");
+    let (config, _requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    // No roster row describes "acp-test/test": the provider's own `models` names a different key,
+    // so the assumed window the roster would otherwise give a provider's own model
+    // (`Provider::window_of`) is never reached, and the model is a genuine "nothing describes it".
+    let mut editor = Editor::on_settings(
+        json!({
+            "model": "acp-test/test",
+            "provider": {"acp-test": {"models": {"other": {}}}},
+        }),
+        &config.endpoint,
+        &project,
+    );
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("fix the flaky test"));
+    editor.answer_next(selected("reject-once"));
+
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(
+        editor.seen.iter().all(|message| {
+            !(message["method"] == "session/update"
+                && message["params"]["update"]["sessionUpdate"] == "usage_update")
+        }),
+        "{:?}",
+        editor.seen
     );
 }

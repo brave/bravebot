@@ -222,11 +222,20 @@ pub(super) fn rewind(
 
     let record_length = bravebot_session::vectors::record_length(&snapshot.conversation);
     *conversation = bravebot_agent::Conversation::restored(snapshot.conversation);
+    if session.board.is_some() {
+        session.board = (!conversation.board().is_empty())
+            .then(|| (conversation.board().snapshot(), std::time::Instant::now()));
+        session.board_top = None;
+    }
     session.turns = snapshot.turns;
     session.tokens = snapshot.tokens;
     session.restore_spend(snapshot.tokens, snapshot.spend);
     session.restore_split(snapshot.split);
     session.restore_timing(snapshot.timing);
+    // The requests of the turns gone are not this session's any more (SESSION-42), and the record
+    // written below takes the list the handle holds.
+    session.truncate_attributed(snapshot.turns);
+    stored.set_served(session.attributed().to_vec());
     // With the spend, for the same reason clearing takes it: the figure describes a
     // prompt that is no longer part of what this session sent.
     session.restore_cache(snapshot.cached, snapshot.cached_prompt_tokens);

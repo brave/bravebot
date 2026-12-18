@@ -27,6 +27,8 @@ governs:
   - crates/cli/src/sessions_list.rs
   - crates/cli/src/session_delete.rs
   - crates/cli/src/stats.rs
+  - crates/cli/src/compare.rs
+  - crates/session/src/compare.rs
   - crates/cli/src/schedule.rs
   - crates/schedule/src/schedule.rs
   - crates/schedule/src/calendar.rs
@@ -231,7 +233,7 @@ exiting successfully with an explanation on stdout, and each of them has a statu
 | 5 | `BB1005` | never reached the backend |
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` (CLI-28) asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` (CLI-35) gave, and it did not hold |
-| 8 | `BB1008` | reached a limit `--max-rounds` or `--max-tokens` (CLI-38) gave it, and stopped before going past it |
+| 8 | `BB1008` | reached a limit `--max-rounds`, `--max-tokens` or `--max-seconds` (CLI-38) gave it, and stopped before going past it, or answered at `--max-tokens` with its last request (CLI-38) |
 
 A status is never renumbered and never given a second meaning. A failure kind nothing here names
 is 1, and one worth telling apart takes the next number.
@@ -728,7 +730,9 @@ A failed run retains measured cumulative token usage from completed work. The la
 replaces earlier reports; a successful outcome is charged once. A goal run (CLI-35) adds the rounds
 before the latest, and the judge's checks, to the latest round's figure. Required numeric token fields
 remain zero when no measurement exists. Failure reports do not invent a model, reply or round
-count, except that a run stopped at a limit (CLI-38) reports the rounds it made, which it counted.
+count, except that a run stopped at a limit (CLI-38) reports the rounds it made, which it counted. A
+run that answered at a limit (CLI-38) has `reason` `limit` and a status of 8 with its `reply`, `model`,
+`session`, `steps`, tokens and calls filled in as for a finished run.
 
 The object takes the reply's place on stdout and nothing else goes there. Progress, the message and
 the trail stay on stderr, exactly as they are without the flag.
@@ -2476,8 +2480,8 @@ The condition is recorded nowhere else, so `--resume` carries that conversation 
 
 The flag is refused with the status for an argument (CLI-6) before anything is sent when no
 condition follows it, when the condition is blank or is the next flag, with `--mode manifest`, which
-is planned once and has no conversation to send the work back into, with `--max-rounds` or
-`--max-tokens`, which count from nothing in each round (CLI-38), and where a background session
+is planned once and has no conversation to send the work back into, with `--max-rounds`,
+`--max-tokens` or `--max-seconds`, which count from nothing in each round (CLI-38), and where a background session
 is started, whose words after `--bg` are all its prompt. A model for the judge
 that cannot be used, because `summaryModel` names one that needs a sign-in this machine has not
 made or that the machine-level layer excludes ([COMPACT-15](compaction.md#COMPACT-15)), is refused
@@ -2843,7 +2847,9 @@ such an entry. A third says how many sessions carry no cache figures and are lef
 rate, when any do, how many of those name a service, which states no cache figure, and how many
 name no service: such a record may have been written before the cache figures were kept. When the
 total has misses, stderr also carries the unexplained-share sentence
-([SESSION-41](sessions.md#SESSION-41)). Stdout stays the table. The columns do not change.
+([SESSION-41](sessions.md#SESSION-41)). Where replies stated what they cost, stderr also carries the sentence of
+[SESSION-43](sessions.md#SESSION-43) that gives the stated cost for each currency and says it covers
+only the replies that stated one, and nothing where none did. Stdout stays the table. The columns do not change.
 
 It writes nothing and runs under `--incognito`, which only stops a session adding records. A file is
 a record when `sessions list` would list it as one, and is read for its directory, when it was last
@@ -2881,8 +2887,9 @@ that is not one is refused with `not_a_directory`, and a count of zero, a negati
 figures. The answer gives the count of entries that could not be read as `unreadable`, and the
 counts the command's third note gives, and the dialog says how many entries could not be read when
 there were any, says the third note when any session carries no cache figures, and always says that
-an incognito session is not counted. The method writes nothing, needs no open session, and answers
-the same under incognito. The dialog shows tokens and no money, for the reason under Known costs.
+an incognito session is not counted. The answer also carries that sentence as `reportedCost`, `null` where
+no reply stated a cost, and the dialog draws it as sent. The method writes nothing, needs no open session, and answers
+the same under incognito. The dialog shows tokens and no price, for the reason under Known costs.
 The window may ask about a directory only when the app offered it, as for `session.purge`
 ([TRUST-20](trust-map.md#TRUST-20)), so a project never opened in the desktop app is counted there
 only in the total for every project.
@@ -2894,7 +2901,9 @@ reading the answer, so none of it goes to a planner.
 
 **Known costs.**
 
-- Nothing is printed in money. [sessions.md](sessions.md) gives the reason a price is not composed:
+- No price is composed or estimated. The only figure in money is what the replies themselves stated
+  they cost ([SESSION-43](sessions.md#SESSION-43)), which covers only the replies that stated one and
+  is never added across currencies. [sessions.md](sessions.md) gives the reason a price is not composed:
   no model listing carries one, and the record keeps the cache figures as session totals and not
   per turn.
 - Read is the tokens the model was sent, which is the total less what it wrote, so a prompt the
@@ -2969,6 +2978,8 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_session::stats::a_session_that_went_on_after_an_unsplit_record_is_split_for_the_later_turns_only`
 `verified-by: bravebot_session::stats::a_split_past_the_total_is_cut_to_it`
 `verified-by: bravebot_session::stats::a_cache_read_past_the_read_is_cut_to_it_in_its_own_row`
+`verified-by: bravebot_session::stats::the_stats_total_adds_the_stated_costs_per_currency_and_is_silent_without_one`
+`verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_stated_cost_or_null`
 `verified-by: bravebot_cli::stats::the_split_is_drawn_under_its_own_headings_beside_the_total`
 `verified-by: bravebot_cli::running::stats_adds_up_every_projects_sessions_and_the_day_and_project_narrow_the_total`
 `verified-by: bravebot_cli::running::stats_by_model_has_a_row_for_each_model_and_one_for_a_record_that_names_none`
@@ -2987,10 +2998,12 @@ reading the answer, so none of it goes to a planner.
 `verified-by: bravebot_ui_bridge::stats::a_model_answered_by_two_services_is_a_row_for_each_with_its_cache_figures`
 
 <a id="CLI-38"></a>
-### CLI-38: `--max-rounds` and `--max-tokens` stop a one-shot run at a limit, on a status of their own
+### CLI-38: `--max-rounds`, `--max-tokens` and `--max-seconds` stop a one-shot run at a limit, on a status of their own
 
-`--max-rounds <n>` is the most rounds of tool calls the run may make, and `--max-tokens <n>` is the
-most tokens it may have spent when it is about to send a request. A run that reaches either stops
+`--max-rounds <n>` is the most rounds of tool calls the run may make, `--max-tokens <n>` is the
+most tokens it may have spent when it is about to send a request, and `--max-seconds <n>` is the
+most whole seconds it may have been going, counted from the start of the turn, when it is about to
+send one. A run that reaches any of them stops
 before the round or the request that would pass it ([TURN-14](turns.md#TURN-14)) and ends on status
 8 (`BB1008`), with the identifier in front of the message on stderr as CLI-6 has it. The message
 says which limit was reached. Without `--json` nothing goes to stdout, as for any failure. With it
@@ -2998,14 +3011,35 @@ the result object (CLI-12) has `reason` `limit` and says what the run had done: 
 in `steps`, the tokens it spent and the calls it made, with `reply` and `model` empty. `--trace`
 puts a line in the trail that says which limit it was.
 
-A run that finishes within both limits ends as it would without them. A planner that answers after
+A run given `--max-tokens` that is projected to pass it is the one exception to "no answer"
+([TURN-14](turns.md#TURN-14)): its last request carries no tools, and the answer is written. It
+ends on status 8 all the same, with `reason` `limit`, so a script that reads any answer as a
+finished run reads the status and finds the limit. The message on stderr says the run answered at the
+limit, the answer goes where a run's answer goes (stdout, or `reply` in the result object, with
+`model`, `session` and the rounds, tokens and calls filled in as for a finished run), and the
+session record is written as for a finished run, so `--resume` and `--continue` carry on from it
+([CLI-25](#CLI-25)). `skill eval` reports such a run as stopped, with no score
+([SKILLEVAL-5](skill-evals.md#SKILLEVAL-5)).
+
+A firing of a capped schedule entry carries one more limit, what is left of the entry's cap
+([SCHEDULE-14](schedule.md#SCHEDULE-14)). It lowers `--max-tokens` to that figure where it is
+lower and ends the run as any limit does, and it is not a flag.
+
+A run that finishes within every limit it was given ends as it would without them. A planner that answers after
 its last allowed round has not reached the limit, and an answer that carries the total past
-`--max-tokens` is still the answer, since the limit stops a request from being sent and none is
-left. Status 8 is given only to a run that was cut short.
+`--max-tokens` or the time past `--max-seconds` is still the answer, since the limit stops a request
+from being sent and none is left. Where such an answer follows a projection it is the wrapped-up
+answer above and ends on status 8. Status 8 is given to a run that was cut short, and to a run
+that answered at a limit; a run that finished first ends on 0.
+
+`--max-seconds` also bounds delegation. A run given it starts no delegate while 30 seconds or less
+of it is left ([DELEGATE-29](delegation.md#DELEGATE-29)), so the planner has that time to integrate
+what its delegates found and report. The refusal is a tool result the planner reads, and the run
+goes on. A run not given the flag has no such check. `skill eval` does not take the flag.
 
 Each value is a whole number written in digits, 1 or more. A value that is not, a flag with no
 value, a `--max-rounds` of 200 or more, which is the bound a one-shot run carries
-([TURN-2](turns.md#TURN-2)), and either flag given with `--mode manifest` or `--goal` are refused
+([TURN-2](turns.md#TURN-2)), and any of the flags given with `--mode manifest` or `--goal` are refused
 with status 2 before anything is sent, and the refusal names the flag. A flag given twice takes the
 last value. A session's own limit is the `limit` setting, changed with `/limit` in the terminal
 session and with `session.limit` in the desktop window. It applies in those two, which ask the
@@ -3015,7 +3049,9 @@ person when it is reached ([TURN-8](turns.md#TURN-8)), and not in a one-shot run
 a constant of 200 rounds, and the run that reaches it answers with what it has and exits 0
 ([TURN-1](turns.md#TURN-1)), which suits a person reading it. A script needs to tell a run that was
 cut short from one that finished, so the limit stops the run and the status says so. Status 1 would
-read as something that went wrong, and status 0 as success.
+read as something that went wrong, and status 0 as success. A run that was asked to answer at the
+limit has an answer, and is still not a finished one: the answer may say that work is left, so it
+keeps status 8 for the script to read, and a person who reads the answer gets it.
 
 Refused rather than read as no limit, for the reason CLI-11 gives about two audiences: a script that
 computed a bad value asked for a cap, and a run with none costs what the cap was for. Zero is
@@ -3025,27 +3061,35 @@ run's tools away ([TURN-1](turns.md#TURN-1)) ends the run first, on status 0 wit
 the script expects 8.
 
 A manifest run plans the whole run first and makes no rounds of tool calls, so a limit has no round
-to stop before. Both flags are refused there, as `--output-schema` is, since the script would
+to stop before. All three flags are refused there, as `--output-schema` is, since the script would
 believe it had a limit that nothing enforces.
 
 A goal run (CLI-35) is a turn for each round, and each turn counts rounds of tool calls and tokens
 from nothing. A limit given with it would bound each round, and the run could spend it in the first
-round and in each of the ten that follow. Both flags are refused there for the reason a manifest
+round and in each of the ten that follow. All three flags are refused there for the reason a manifest
 run refuses them: the script would believe it had capped the run.
 
 **Known costs.** A limit in tokens is passed by the request that reached it, as the session limit is
 ([TURN-8](turns.md#TURN-8)), so it bounds what the run sends next and not what it has spent. It is
 counted from the usage the backend reports, so a backend that reports none never stops a run at it.
-A delegate still running when the run ends is waited for, and what it spends is in the result. No
-limit in money is offered, because the tree holds no price table. A run that ends on a limit writes
-no session record, so `--resume` cannot carry it on. No limit applies across the rounds of a
+A limit in seconds is passed by as long as the request in flight takes, and a command or delegate
+that is running is not interrupted at it. The final request of a wrap-up is projected from the last
+request and not measured, so it can pass the limit. A delegate still running when the run ends is waited for, and what it spends is in the result. No
+limit in money is offered, because the tree holds no price table. A run that ends on a limit without
+an answer writes no session record, so `--resume` cannot carry it on. No limit applies across the rounds of a
 `--goal` run. The flags are refused with it, and the rounds of CLI-35 are what bound its spend.
 
 `verified-by: bravebot_cli::running::a_run_asking_for_a_round_past_max_rounds_ends_on_status_eight`
 `verified-by: bravebot_cli::running::a_run_stopped_at_max_rounds_writes_nothing_to_stdout`
 `verified-by: bravebot_cli::running::a_run_that_finishes_within_max_rounds_ends_as_it_would_without_it`
 `verified-by: bravebot_cli::running::a_run_that_has_spent_max_tokens_sends_no_further_request_and_ends_on_status_eight`
+`verified-by: bravebot_cli::running::a_run_that_has_used_max_seconds_sends_no_further_request_and_ends_on_status_eight`
+`verified-by: bravebot_cli::running::a_run_that_finishes_within_max_seconds_ends_as_it_would_without_it`
 `verified-by: bravebot_cli::running::an_answer_that_passes_max_tokens_is_still_written`
+`verified-by: bravebot_cli::running::a_run_projected_past_max_tokens_answers_without_tools_on_status_eight`
+`verified-by: bravebot_cli::running::a_wrapped_up_run_writes_its_answer_to_stdout_and_the_limit_to_stderr`
+`verified-by: bravebot_cli::running::a_wrapped_up_run_writes_a_session_record_that_a_continuation_carries_on`
+`verified-by: bravebot_cli::running::a_gateway_reporting_no_usage_is_not_wrapped_up_by_max_tokens`
 `verified-by: bravebot_cli::running::a_limit_that_names_no_count_is_refused_before_anything_is_sent`
 `verified-by: bravebot_cli::running::a_manifest_run_refuses_a_limit_and_sends_nothing`
 `verified-by: bravebot_cli::running::a_goal_run_refuses_a_limit_and_sends_nothing`
@@ -3161,7 +3205,7 @@ of a skill change the tree it is graded in.
 <a id="CLI-42"></a>
 ### CLI-42: `schedule` installs a recurring one-shot run in the person's crontab, launchd or systemd
 
-`bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler <name>] [--deliver-to <path>]`
+`bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler <name>] [--deliver-to <path>] [--cap <limit> --per <period> [--zone <name>]]`
 writes an entry and has the scheduler it names run `bravebot schedule run-now <id>` at the times the
 expression gives: one line of the person's crontab for `crontab`, a plist in `~/Library/LaunchAgents`
 loaded with `launchctl load -w` for `launchd`, or a `.service` and a `.timer` in the systemd user
@@ -3211,6 +3255,12 @@ only where it is a session name. Nothing a run reads or says reaches an entry or
 recorded it, and `list` shows it as `delivers to <path>` or `delivers nowhere`. The bytes are carried
 to that program and not read, so the one read above is the only one, and a destination that fails
 is said on standard error and changes nothing else ([SCHEDULE-7](schedule.md#SCHEDULE-7)).
+
+`--cap <limit> --per day|week|month|year [--zone <name>]` caps what the entry's runs may spend in a
+calendar period counted in a time zone (`UTC` where none is named). `run-now` gives a firing what is
+left of the period, as a limit of the kind CLI-38 describes, and skips a firing that finds none
+left. `list` shows the cap and what is left ([SCHEDULE-13](schedule.md#SCHEDULE-13),
+[SCHEDULE-14](schedule.md#SCHEDULE-14)).
 
 A run is a one-shot run, so a background job its turn started ends with that turn
 ([RUN-15](tools/run.md#RUN-15)); nothing a job started is left running after the run exits.
@@ -3270,3 +3320,86 @@ do or what it is told.
 `verified-by: bravebot_cli::running::trigger_add_prints_the_secret_once_and_list_and_remove_keep_to_it`
 `verified-by: bravebot_cli::running::a_signed_delivery_starts_the_prompt_and_the_planner_never_sees_the_body`
 `verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+
+<a id="CLI-44"></a>
+### CLI-44: `stats compare` sets recorded runs of different swarm sizes side by side, for the same confirmed milestone
+
+`bravebot stats compare <file> --baseline <id>` reads a list of runs the person wrote in `<file>`
+and prints how long and how many tokens each took to reach one milestone. The file is a JSON object
+with a `runs` list. Each run has an `id`, a `task`, a `model`, a `revision`, a `milestone`, an
+`outcome` that is one of `finished`, `failed` and `stopped`, and `workers`, the number of workers it
+had at once, at least 1. It may have `setup_ms`, the time before the first worker started,
+`confirmed_ms`, the time from the start of setup to the moment the person confirmed the milestone
+was reached, and `usage`, one entry for each worker with its `input_tokens` and `output_tokens` up to
+that point. Any other key is not read. The file is read only where it is at most 8 MiB. Both words
+are required and each is taken once, in either order. A word that opens with `-` other than
+`--baseline`, a missing or unreadable file, a file that is not of that shape, two runs with one id, a
+run with no workers and a baseline no run is called are refused with the status for an argument
+(CLI-6) and print no figures.
+
+A run is compared when its task, model, revision and milestone are equal to the baseline's, its
+outcome is `finished` and its `confirmed_ms` is more than zero. The table has a row for each, the
+baseline first, with the workers, the setup time and the elapsed time in whole seconds, the input
+and output tokens added over the workers, how many workers have both token figures out of all of
+them, the speedup, which is the baseline's `confirmed_ms` over the run's, and the token ratio, which
+is the run's input and output tokens over the baseline's. Each ratio is cut to hundredths, not
+rounded, and drawn with the decimal separator and `x` of the catalog. The elapsed time includes
+setup. A run that does not satisfy the condition is not in the table. It is listed under `Not
+compared:` in the order of the file with its reason: the names of the fields in which it differs
+from the baseline, that it ended on an error, that it was stopped, or that the milestone was not
+confirmed. A run that failed or was stopped is listed so whatever else it carries.
+
+A token figure is complete only where `usage` has exactly one entry for each worker and every entry
+has both figures. Otherwise the run shows `-` for its tokens and for its token ratio, shows the
+number of workers that are covered, and keeps its speedup. A baseline with incomplete tokens gives
+no run a token ratio. A baseline that failed, was stopped or has no confirmed time is left out, and
+no run has a ratio. The output says so, and the runs that match it are drawn with `-` for both
+ratios. The sums and the ratios stop at the largest number a count holds.
+
+It writes nothing and starts no worker. It reads no session record, no report and no model output:
+the decisions are comparisons of the equality of four words, a fixed outcome word and numbers the
+person wrote, so a report that claims the milestone was reached confirms nothing, and no figure is
+extrapolated or rerun. Only a run's `id`, `task`, `model`, `revision` and `milestone`, which the
+person wrote, are words that are not fixed. The sentence that says what the figures are draws those
+five of the baseline, the table and the list under `Not compared:` draw the `id` of each run, and
+each word is drawn with the characters a terminal would act on removed and cut to 60 characters.
+The figures the table is built from are the person's, and the record of a session does not keep the
+time a milestone was confirmed or what each worker spent, so a swarm's comparison is taken from a
+file the person keeps.
+
+**Why.** A person choosing how many workers to give a task needs to know what the extra workers
+bought in time and what they cost in tokens, for the same task, model and revision, measured to a
+moment a person agreed the work had got to. A ratio over runs that did different work, or that
+never got there, or whose usage is partly missing, reads as a result and is not one.
+
+**Known costs.**
+
+- The comparison needs a file the person writes. The record keeps a session's total tokens and turn
+  times ([SESSION-11](sessions.md#SESSION-11), [SESSION-12](sessions.md#SESSION-12)) and not the
+  number of workers, the time of a milestone or what each worker spent, so `stats compare` cannot
+  read them from the records. Recording them is a change to the record that this command does not
+  make.
+- A run is as comparable as the person says it is. Two runs given equal words for a task are taken
+  as one task, and the command cannot tell that they were not.
+- A speedup of runs whose setup differs includes the difference, since the elapsed time includes
+  setup. The setup time is drawn beside it so the two can be told apart.
+
+`verified-by: bravebot_session::compare::five_workers_at_sixty_minutes_and_twenty_at_thirty_read_two_times_and_one_and_a_half`
+`verified-by: bravebot_session::compare::a_run_that_differs_in_one_of_task_model_revision_or_milestone_is_left_out_by_name`
+`verified-by: bravebot_session::compare::one_workers_missing_usage_withholds_the_token_ratio_and_keeps_the_timing`
+`verified-by: bravebot_session::compare::a_worker_with_one_figure_is_not_covered_and_an_extra_entry_does_not_cover_for_it`
+`verified-by: bravebot_session::compare::a_failed_stopped_or_unconfirmed_run_has_no_ratio_whatever_it_carries`
+`verified-by: bravebot_cli::compare::a_file_is_read_up_to_the_most_bytes_and_no_further`
+`verified-by: bravebot_cli::compare::the_baselines_other_words_are_cleaned_and_cut_like_its_id`
+`verified-by: bravebot_session::compare::a_report_claiming_success_is_not_read_and_confirms_nothing`
+`verified-by: bravebot_session::compare::a_baseline_that_failed_or_is_unconfirmed_leaves_every_run_without_a_ratio`
+`verified-by: bravebot_session::compare::a_left_out_baseline_is_listed_in_the_order_of_the_file`
+`verified-by: bravebot_session::compare::a_baseline_with_incomplete_tokens_gives_no_run_a_token_ratio_and_keeps_the_speedups`
+`verified-by: bravebot_session::compare::a_file_with_a_repeated_id_or_no_workers_or_the_wrong_shape_is_refused`
+`verified-by: bravebot_session::compare::a_ratio_is_cut_to_hundredths_and_the_largest_figures_do_not_wrap`
+`verified-by: bravebot_cli::compare::a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused`
+`verified-by: bravebot_cli::compare::the_table_shows_two_times_the_speed_for_one_and_a_half_times_the_tokens`
+`verified-by: bravebot_cli::compare::a_partial_run_shows_its_timing_and_coverage_and_a_left_out_run_says_why`
+`verified-by: bravebot_cli::compare::a_baseline_that_never_reached_the_milestone_is_said_and_an_id_is_cleaned`
+`verified-by: bravebot_cli::running::stats_compare_shows_the_speedup_and_token_ratio_and_lists_the_runs_it_left_out`
+`verified-by: bravebot_cli::running::stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures`

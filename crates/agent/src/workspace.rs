@@ -451,17 +451,12 @@ pub struct Workspace {
     /// The handles a delegate's workspace, which is a clone, and the next turn's workspace share
     /// with this one, since the checkout is the session's.
     kept: KeptBetweenTurns,
-    /// The paths the person let programs reach for this session, oldest first (SANDBOX-28).
-    ///
-    /// Held here and nowhere else: not in the trust map, not on disk, and not in `added`, because a
-    /// path reached by a program is not a path the file tools open or a directory vouched for.
-    /// Shared for the reason `kept` is.
-    path_reach: Arc<Mutex<Vec<PathReach>>>,
     /// What the call in progress reaches outside the workspace because of the permission mode
     /// (PATHREQ-7). Held for one call and copied by a clone.
     call_reach: bypass::CallReach,
     /// The hosts the person let programs reach for this session beyond `allowedHosts`, and the
-    /// ones they declined (SANDBOX-24). Held here and nowhere else, for the reason `path_reach` is.
+    /// ones they declined (SANDBOX-24). Held here and nowhere else, for the reason
+    /// `kept.path_reach` is.
     host_grants: Arc<Mutex<HostGrants>>,
     /// The hosts the person kept for fetching at the fetch prompt, for the rest of the session
     /// (FETCH-3). Shared by a clone, as the host grants are, so a delegate is answered from the
@@ -515,6 +510,13 @@ pub struct KeptBetweenTurns {
     /// The directories a bypass session took the file tools into, which `/status` lists
     /// (PATHREQ-7).
     reached: Arc<Mutex<bypass::ReachedDirectories>>,
+    /// The paths the person let programs reach for this session, oldest first (SANDBOX-28).
+    ///
+    /// Held here and nowhere else: not in the trust map, not on disk, and not in `added`, because a
+    /// path reached by a program is not a path the file tools open or a directory vouched for. Kept
+    /// between turns because a front end that builds a workspace for each turn would otherwise end
+    /// a grant when the turn that made it ends.
+    path_reach: Arc<Mutex<Vec<PathReach>>>,
 }
 
 impl Default for KeptBetweenTurns {
@@ -527,6 +529,7 @@ impl Default for KeptBetweenTurns {
             working_writes: Arc::default(),
             touched: Arc::default(),
             reached: Arc::default(),
+            path_reach: Arc::default(),
         }
     }
 }
@@ -653,7 +656,6 @@ impl Workspace {
             rewind: Arc::default(),
             checkout: None,
             kept: KeptBetweenTurns::default(),
-            path_reach: Arc::default(),
             call_reach: bypass::CallReach::default(),
             host_grants: Arc::default(),
             fetch_hosts: Arc::default(),
@@ -979,7 +981,7 @@ impl Workspace {
     /// `/branch` also ends since no record holds them. A clone shares them, which is why a session
     /// handed on by `/resume` has to be cleared of them as well.
     pub fn forget_reach_and_hosts(&self) {
-        locked(&self.path_reach).clear();
+        locked(&self.kept.path_reach).clear();
         *locked(&self.host_grants) = HostGrants::default();
         locked(&self.fetch_hosts).clear();
     }
@@ -1375,7 +1377,14 @@ impl Workspace {
             // the length and the header are never looked at for a file the label says is untrusted.
             let scales = matches!(reach, Reach::Dropped) && label.is_trusted();
 
-            let encoded = self.encode_attachment(&resolved, &relative, media, scales)?;
+            // A PDF is looked at for a password only where the kernel labelled the file trusted,
+            // as a drop's grant does and as a vouched directory does for a read. The branch is on
+            // that label and on the type the extension names. What it asks of the bytes is the
+            // person's own file's answer, so an untrusted read never asks it and is carried or
+            // refused by the checks of DROP-4 and READ-5.
+            let inspects = media == bravebot_core::vetting::PDF && label.is_trusted();
+
+            let encoded = self.encode_attachment(&resolved, &relative, media, scales, inspects)?;
             if let Some((from, to)) = encoded.reduced {
                 policy.record_reduced_picture(&relative, from, to);
             }
@@ -1494,7 +1503,7 @@ impl Workspace {
         media: &str,
     ) -> Result<String, WorkspaceError> {
         let resolved = self.resolve_attachment(named, Reach::Confined)?;
-        self.encode_attachment(&resolved, named, media, false)
+        self.encode_attachment(&resolved, named, media, false, false)
             .map(|encoded| encoded.uri)
     }
 
@@ -1508,12 +1517,18 @@ impl Workspace {
     /// request holds. A file whose reported length is over the limit for its type is refused before
     /// it is read. The branches are on the length and the header's canvas of a file whose path a
     /// person fixed, and on the media type its extension names, never on what the picture shows.
+    ///
+    /// With `inspects` set, which only the read of a PDF under a trusted label does, the bytes are
+    /// asked whether the file needs a password to open ([`crate::pdf_password::needs_a_password`])
+    /// once they are within the cap, and a file that does is refused with
+    /// [`WorkspaceError::NeedsPassword`]. The answer is one bit and no byte of the file is kept.
     fn encode_attachment(
         &self,
         resolved: &Path,
         relative: &str,
         media: &str,
         scales: bool,
+        inspects: bool,
     ) -> Result<Encoded, WorkspaceError> {
         let io = |e: std::io::Error| WorkspaceError::Io {
             path: relative.to_string(),
@@ -1562,6 +1577,11 @@ impl Workspace {
         }
         if over_bytes {
             return Err(too_large(MAX_ATTACHMENT_BYTES));
+        }
+        if inspects && crate::pdf_password::needs_a_password(&raw) {
+            return Err(WorkspaceError::NeedsPassword {
+                path: relative.to_string(),
+            });
         }
 
         let encoded = base64::engine::general_purpose::STANDARD.encode(&raw);

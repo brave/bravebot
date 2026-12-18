@@ -35,6 +35,9 @@ Ask in one round for every call you already know you need; make a call wait only
 arguments depend on another's result. Narrow searches with a glob or include. Read a whole file \
 rather than windows of it.
 
+Answer a follow-up from a file you already read, unless the question asks whether something is \
+current, a write or edit here touched it since, or you cannot tell whether it changed.
+
 A write inside a directory the user vouched for is applied without a prompt; any other write is \
 shown to the user for approval first. Say what you will change before writing, and if a write \
 is refused do not retry the same one.
@@ -224,6 +227,15 @@ pub(crate) fn planning(beside: crate::tools::Beside) -> String {
         "Ask in one round for every call you already know you need; make a call wait only where \
          its arguments depend on another's result.{narrow}{whole}"
     ));
+
+    if beside.holds(Named::ReadFile) {
+        paragraphs.push(
+            "Answer a follow-up from a file you already read, unless the question asks whether \
+             something is current, a write or edit here touched it since, or you cannot tell \
+             whether it changed."
+                .to_string(),
+        );
+    }
 
     let writes = beside.holds(Named::WriteFile);
     if writes || beside.holds(Named::EditFile) {
@@ -475,6 +487,22 @@ mod tests {
         }
     }
 
+    /// A follow-up the conversation already answers skips a redundant read, but a question about
+    /// whether something is current, or a file a visible write touched since it was read, still
+    /// gets a fresh one. A rewrite that drops the carve-out reintroduces the unconditional-reread
+    /// cost; one that drops the condition on it answers a changed file from a stale read.
+    #[test]
+    fn the_planning_prompt_reuses_an_answered_follow_up_but_not_a_possibly_stale_one() {
+        assert!(PLANNING.contains("Answer a follow-up from a file you already read"));
+        for said in [
+            "unless the question asks whether something is current",
+            "a write or edit here touched it since",
+            "or you cannot tell whether it changed",
+        ] {
+            assert!(PLANNING.contains(said), "`{said}` is gone: {PLANNING}");
+        }
+    }
+
     /// A delegate cannot call `vet_content` (VET-2), so pointing it at that tool sends it to
     /// a tool it lacks. A regression that names the tool without checking the list does that.
     #[test]
@@ -548,6 +576,20 @@ mod tests {
             p.contains("Quarantined content comes as a reference such as ref:0"),
             "{p}"
         );
+        // read_only keeps ReadFile, so it carries the gated copy of the reread carve-out rather
+        // than PLANNING's; a rewrite that drops a condition from only that copy would otherwise
+        // pass every other test here.
+        assert!(
+            p.contains("Answer a follow-up from a file you already read"),
+            "{p}"
+        );
+        for said in [
+            "unless the question asks whether something is current",
+            "a write or edit here touched it since",
+            "or you cannot tell whether it changed",
+        ] {
+            assert!(p.contains(said), "`{said}` is gone: {p}");
+        }
 
         let person = for_a_person(read_only);
         for omitted in [
@@ -641,7 +683,8 @@ mod tests {
         );
         assert!(
             !without_read.contains("Read files with read_file")
-                && !without_read.contains("Read a whole file"),
+                && !without_read.contains("Read a whole file")
+                && !without_read.contains("Answer a follow-up"),
             "planning without ReadFile kept read_file: {without_read}"
         );
 

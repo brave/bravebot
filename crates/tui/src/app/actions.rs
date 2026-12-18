@@ -154,6 +154,18 @@ impl Held<'_> {
         events
     }
 
+    /// Save after each turn so the session can resume even if the terminal closes unexpectedly.
+    pub(super) fn save_turn(&mut self, prompt: &str, history_start: usize, events: &[Stamped]) {
+        self.session.record_turn(history_start, self.conversation);
+        self.session
+            .rewind
+            .keep_backups(self.workspace.take_backups());
+        // Each completed request counts even if the turn later failed or stopped (SESSION-42).
+        self.stored.set_served(self.session.attributed().to_vec());
+        self.save(prompt);
+        self.stored.append_audit(self.session.turns, events);
+    }
+
     /// Write the session's record under `title`, with everything the record holds.
     pub(super) fn save(&mut self, title: &str) {
         with_standing(
@@ -1046,16 +1058,7 @@ impl Held<'_> {
             )?;
             let events = self.take_back(continued);
 
-            self.session.record_turn(history_start, self.conversation);
-            self.session
-                .rewind
-                .keep_backups(self.workspace.take_backups());
-
-            // Written after each turn rather than at the end, because the end may never
-            // come: the session worth resuming is the one whose machine slept and never
-            // woke. Best-effort, like everything else under ~/.bravebot.
-            self.save(&prompt);
-            self.stored.append_audit(self.session.turns, &events);
+            self.save_turn(&prompt, history_start, &events);
 
             sending = next_after_a_turn(self.session, |session| {
                 let (carrying_on, checked) = goal_check_animated(

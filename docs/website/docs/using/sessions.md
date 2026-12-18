@@ -506,7 +506,7 @@ refusal of bypass says that a session nobody watches does not run in a mode that
 question, and names a one-shot run (`-p`) as the way to ask for that. `--dangerously-bypass-approvals-and-sandbox`
 is refused the same way. Every word after the prompt is part of the prompt, so a one-shot option given there
 (`--model`, `--effort`, `--advisor`, `--file`, `--session-ref`, `--add-dir`, `--trust-workspace`, `--trace`,
-`--json`, `--json-stream`, `--output-schema`, `--mode`, `--max-rounds`, `--max-tokens` or `--goal`) is refused
+`--json`, `--json-stream`, `--output-schema`, `--mode`, `--max-rounds`, `--max-tokens`, `--max-seconds` or `--goal`) is refused
 by name, the first that appears, and none of it reaches the session. A prompt whose sentence merely contains
 one of those words keeps running as the prompt it is. With no model service configured, `--bg` is refused in the terminal you
 typed it in, with the configuration status and the five routes (Bedrock, an OpenAI-compatible

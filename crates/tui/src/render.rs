@@ -34,6 +34,7 @@ mod sessions_screen;
 pub(crate) use sessions_screen::{
     status_in_words as session_status_in_words, status_word as session_status_word,
 };
+mod board;
 mod transcript;
 mod watching;
 
@@ -526,9 +527,7 @@ fn delegate_lines(delegate: &Delegate, width: usize) -> Vec<Line<'static>> {
                     dim()
                 },
             )));
-            if let Some(reported) = &delegate.reported {
-                lines.extend(reported_lines(reported, "    ", width));
-            }
+            lines.extend(delegate_result_lines(delegate, "    ", width));
         }
         // Still working, so what it is doing now, indented under it. Indented rather than drawn
         // flat, because several delegates and the turn all report at once and the indent is what
@@ -560,6 +559,24 @@ fn delegate_lines(delegate: &Delegate, width: usize) -> Vec<Line<'static>> {
         }
     }
 
+    lines
+}
+
+/// The person sees any unread lines separately, even if the delegate failed without a report.
+fn delegate_result_lines(delegate: &Delegate, indent: &str, width: usize) -> Vec<Line<'static>> {
+    let mut lines = delegate
+        .reported
+        .as_ref()
+        .map(|report| reported_lines(report, indent, width))
+        .unwrap_or_default();
+    for line in &delegate.unread_guidance {
+        let text = format!("{} {}", t!(watching_guidance_unread), line.text());
+        lines.extend(marked_rows(
+            &Span::raw(indent.to_owned()),
+            &[Span::raw(text)],
+            width.max(1),
+        ));
+    }
     lines
 }
 
@@ -940,6 +957,10 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
             Block::default().style(Style::default().bg(theme::background()).fg(theme::text())),
             frame.area(),
         );
+    }
+
+    if let (Some(top), Some((snapshot, sampled))) = (session.board_top, &session.board) {
+        return board::draw(frame, snapshot, sampled.elapsed(), top, session);
     }
 
     // A different screen rather than the same one with a different footer: nothing below the

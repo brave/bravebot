@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod allowance;
 mod calendar;
 pub mod firing;
 mod schedule;

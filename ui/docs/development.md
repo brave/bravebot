@@ -24,7 +24,7 @@ once with `corepack enable` (ships with Node 18+); `pnpm install --frozen-lockfi
 | `make app-bundle` (from the root) | The same bundle, carrying release executables built with credentials required, fused |
 | `make app-release` (from the root) | A disk image per Mac architecture, from the cross-built executables in `dist/`; see [releasing](../../docs/development/releasing.md#the-desktop-application) |
 | `make app-release-linux` (from the root) | A `.deb` and an `.rpm` per Linux architecture, from the same; see [releasing](../../docs/development/releasing.md#the-linux-packages) |
-| `make app-release-windows` (from the root) | A Windows installer per architecture, from the same, on Windows or a Mac; see [releasing](../../docs/development/releasing.md#the-windows-installers) |
+| `make app-release-windows` (from the root) | An unsigned Windows installer per architecture, from the same, on any host; see [releasing](../../docs/development/releasing.md#the-windows-installers) |
 | `make check-ui` (from the root) | Install, build the file helper, and run every `scripts/*.test.mjs` |
 | `cargo test -p bravebot-ui-bridge -p bravebot-ui-files` | Test the two front-end crates |
 | `cargo test --all` | Test the whole workspace, agent crates included |
@@ -346,17 +346,13 @@ namespaces are unavailable, Electron aborts at start without it, and only an ins
 it. `scripts/linux-package.test.mjs` covers what the two formats are told, and builds a real
 `.deb` where `dpkg-deb` is present and a real `.rpm` of each architecture where `rpmbuild` is.
 
-A Windows bundle is also a directory, and `scripts/windows-installer.mjs` puts it in a per-user
-NSIS installer with electron-builder, which is handed the bundle as `prepackaged` and so changes
-nothing in it: the release signs the bundle before this step, and those signatures are what gets
-installed. It refuses a bundle for the other architecture or one that is not fused, and refuses to
-run on Linux, where electron-builder would need Wine. `scripts/windows-installer.test.mjs` covers
-the refusals and the names the first release fixes, and builds a real installer from a stand-in
-bundle on macOS and Windows, checking the bundle comes out byte for byte as it went in. On macOS
-it also checks that each architecture's archive uses only coders the installer's own 7-Zip decodes,
-since the 7-Zip electron-builder fetches for Windows cannot open an installer to look.
-`scripts/check-windows-install.mjs` installs, starts, upgrades and uninstalls the real one, in the
-account running it, so it is CI's on a runner of each architecture rather than a local check.
+A Windows bundle is also a directory, and its installer is not built here. It is the setup program
+from `crates/windows-setup` with the bundle appended, which `contrib/sign-windows-app.py` writes at
+the root: `make app-release-windows` there builds an unsigned one, and the release signs every
+executable in the bundle before appending it. The setup program installs each version in its own
+directory beside a stable launcher, so it can update an app that is running.
+`scripts/check-windows-install.mjs` installs, starts, updates and uninstalls the real one, per user
+and for all users, so it is CI's on a runner of each architecture rather than a local check.
 
 Every macOS bundle carries the bundle id `com.brave.bravebot` and the icons `build/Assets.car` and
 `build/icon.icns`. macOS keys privacy grants and keychain items on the bundle id, so it does not

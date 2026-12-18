@@ -87,7 +87,8 @@ pub enum BackendError {
     /// Zero means preparation failed before egress; a policy refusal still counts as an attempt.
     Attempted {
         attempts: u32,
-        usage: Option<Usage>,
+        /// Boxed so the error stays small now that a usage holds the cost a reply stated.
+        usage: Option<Box<Usage>>,
         /// The cache-miss counts of the attempts that completed, one request each. Kept beside
         /// `usage`, which is their sum and is never classified as one request (SESSION-41).
         cache_misses: Box<CacheMissCounts>,
@@ -206,7 +207,7 @@ impl BackendError {
     ) -> Self {
         Self::Attempted {
             attempts,
-            usage,
+            usage: usage.map(Box::new),
             cache_misses: Box::default(),
             context_tokens,
             conceded: Conceded::default(),
@@ -384,7 +385,7 @@ impl BackendError {
     /// Known usage across completed attempts, even when no reply could be used.
     pub fn completed_usage(&self) -> Option<Usage> {
         match self {
-            Self::Attempted { usage, .. } => *usage,
+            Self::Attempted { usage, .. } => usage.as_deref().copied(),
             _ => None,
         }
     }
@@ -586,6 +587,25 @@ impl BackendError {
                 failure: Failure::ContextFull,
             }) => true,
             Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_the_body(),
+            _ => false,
+        }
+    }
+
+    /// Whether the service answered 413, the status it uses to say the body is larger than it will
+    /// take (COMPACT-20).
+    ///
+    /// Decided from the status alone, never from what the reply wrote, and apart from
+    /// [`BackendError::refused_the_body`] on purpose: a 413 is answered with fewer pictures and
+    /// PDFs, and where the request carries none there is nothing a summary of the conversation is
+    /// known to cure, so it is not a reason to compact (COMPACT-14).
+    pub fn refused_as_too_large(&self) -> bool {
+        use bravebot_net::EgressError;
+        match self {
+            Self::Aichat(ChatError::Egress(EgressError::Status { status, .. }))
+            | Self::Bedrock(BedrockError::Egress(EgressError::Status { status, .. })) => {
+                *status == 413
+            }
+            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_as_too_large(),
             _ => false,
         }
     }
@@ -1599,6 +1619,23 @@ impl<'a> Backend<'a> {
         }
     }
 
+    /// The id of the service this backend sends to, for the entry that attributes a request to it
+    /// ([SESSION-42](../../../docs/specs/sessions.md#SESSION-42)).
+    ///
+    /// A gateway or an AWS account a `provider` block names is that block's id, which the person
+    /// wrote. Every other backend is the closed word [`Backend::kind`] gives, so the answer holds
+    /// no host, address or account and nothing a service wrote.
+    pub fn provider_id(&self) -> String {
+        match self {
+            Self::Gateway { provider, .. } => provider.id.clone(),
+            Self::Bedrock {
+                provider_id: Some(id),
+                ..
+            } => (*id).to_string(),
+            _ => self.kind().as_str().to_string(),
+        }
+    }
+
     /// Sign in for `model`, where its backend needs that and has no usable session.
     ///
     /// Here rather than in an interface because which backend answers, and whether it authenticates
@@ -2513,6 +2550,7 @@ mod tests {
     #[test]
     fn a_failure_keeps_the_counts_of_the_requests_that_completed_through_every_mark() {
         let request = |read| Usage {
+            cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
             cached: bravebot_aichat::protocol::Cached {
@@ -3694,6 +3732,129 @@ mod tests {
             Backend::select(&config, &egress, "opus-arn"),
             Backend::Bedrock { .. }
         ));
+    }
+
+    /// SESSION-42: the service an entry names is the id of the `provider` block that selected the
+    /// backend, for a gateway and for an AWS block, and the closed word of the backend where no
+    /// block owns it (Brave's endpoint, an AWS account the tier variables name).
+    ///
+    /// The faults it rejects: a gateway attributed to its host or to its protocol, an AWS block
+    /// attributed to the generic word so two accounts are not told apart, and a backend with no
+    /// block given an empty name.
+    #[test]
+    fn the_service_an_entry_names_is_the_providers_id_or_the_closed_word() {
+        let config = with_providers(
+            r#"{"provider": {
+                "openrouter": {
+                    "env": ["A_TOKEN_VARIABLE"],
+                    "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+                    "models": {"z-ai/glm-4.6": {}}
+                },
+                "amazon-bedrock": {
+                    "options": {"region": "us-west-2", "profile": "sso"},
+                    "models": {"openai.gpt-5.6-sol": {}}
+                }
+            }}"#,
+        );
+        let egress = Egress::new();
+
+        let gateway = Backend::select(&config, &egress, "z-ai/glm-4.6");
+        assert!(matches!(gateway, Backend::Gateway { .. }));
+        assert_eq!(gateway.provider_id(), "openrouter");
+
+        let aws_block = Backend::select(&config, &egress, "openai.gpt-5.6-sol");
+        assert!(matches!(aws_block, Backend::Bedrock { .. }));
+        assert_eq!(aws_block.provider_id(), "amazon-bedrock");
+
+        let tier = Backend::select(&config, &egress, "opus-arn");
+        assert!(matches!(tier, Backend::Bedrock { .. }));
+        assert_eq!(tier.provider_id(), tier.kind().as_str());
+
+        let brave = Backend::select(&config, &egress, DEFAULT_MODEL);
+        assert!(matches!(brave, Backend::Aichat { .. }));
+        assert_eq!(brave.provider_id(), brave.kind().as_str());
+        assert!(!brave.provider_id().is_empty());
+    }
+
+    /// SESSION-42, BACKEND-76: the service an entry names is the id of the block and never the
+    /// block's display name, the id put on the wire, the key the model is listed under or a prefix
+    /// of the model's name. A gateway whose model is sent under another id, or listed under a name
+    /// that is another account's (`chatgpt/`, `xai/`), is still the gateway's block, and the two
+    /// accounts that a prefix selects are named by their closed words.
+    ///
+    /// The faults it rejects: a gateway attributed to its `name`, to the id sent on the wire, to
+    /// the prefix of the model it lists, or a sign-in account attributed to the gateway or to a
+    /// word of the person's.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_service_an_entry_names_is_not_the_display_name_the_wire_model_or_a_prefix() {
+        let config = with_providers(
+            r#"{"provider": {
+                "openrouter": {
+                    "name": "Open Router (work)",
+                    "env": ["A_TOKEN_VARIABLE"],
+                    "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+                    "models": {
+                        "coding-default": {"modelID": "gpt-4o"},
+                        "review-default": {"id": "gpt-4o"}
+                    }
+                },
+                "litellm": {
+                    "env": ["A_TOKEN_VARIABLE"],
+                    "options": {"baseURL": "https://litellm.example.invalid/v1"},
+                    "models": {"chatgpt/gpt-5.5": {}, "xai/grok-4.5": {}}
+                }
+            }}"#,
+        );
+        let egress = Egress::new();
+        let named_by = |model: &str| {
+            let backend = Backend::select(&config, &egress, model);
+            (backend.provider_id(), backend.kind())
+        };
+
+        // The block's name is for a picker's row and is not what an entry names.
+        let block = config
+            .providers
+            .iter()
+            .find(|provider| provider.id == "openrouter")
+            .expect("the block");
+        assert_eq!(block.display_name(), "Open Router (work)");
+        assert_eq!(named_by("openrouter/coding-default").0, "openrouter");
+
+        // A model sent under another id, by either spelling of it, is the block's id and not the
+        // id on the wire (BACKEND-76).
+        for key in ["coding-default", "review-default"] {
+            let name = format!("openrouter/{key}");
+            let Backend::Gateway { wire_model, .. } = Backend::select(&config, &egress, &name)
+            else {
+                panic!("{name} was not a gateway");
+            };
+            assert_eq!(wire_model, "gpt-4o", "{name}");
+            assert_eq!(
+                named_by(&name),
+                ("openrouter".to_string(), BackendKind::Gateway)
+            );
+        }
+
+        // The accounts a prefix selects are the closed words, whatever a gateway lists.
+        assert_eq!(
+            named_by("chatgpt/gpt-5.5"),
+            ("chatgpt".to_string(), BackendKind::Chatgpt)
+        );
+        assert_eq!(
+            named_by("xai/grok-4.5"),
+            ("xai".to_string(), BackendKind::Xai)
+        );
+        // The gateway's own spelling of a name another account's prefix would take is the gateway.
+        assert_eq!(
+            named_by("litellm/chatgpt/gpt-5.5"),
+            ("litellm".to_string(), BackendKind::Gateway)
+        );
+        assert_eq!(
+            named_by("litellm/xai/grok-4.5"),
+            ("litellm".to_string(), BackendKind::Gateway)
+        );
     }
 
     /// CHATGPT-9: a name carrying the account's id selects the account and is sent as the part
@@ -6700,7 +6861,11 @@ mod tests {
                 panic!("the failure carries no count: {said}");
             };
             assert_eq!(*attempts, 1, "{said}");
-            assert_eq!(usage.map(|usage| usage.prompt_tokens), Some(50), "{said}");
+            assert_eq!(
+                usage.as_deref().map(|usage| usage.prompt_tokens),
+                Some(50),
+                "{said}"
+            );
             assert_eq!(*context_tokens, Some(50), "{said}");
             assert!(
                 matches!(
@@ -6749,7 +6914,11 @@ mod tests {
                 panic!("the failure carries no count: {said}");
             };
             assert_eq!(*attempts, 1, "{said}");
-            assert_eq!(usage.map(|usage| usage.prompt_tokens), Some(50), "{said}");
+            assert_eq!(
+                usage.as_deref().map(|usage| usage.prompt_tokens),
+                Some(50),
+                "{said}"
+            );
             assert_eq!(*context_tokens, Some(50), "{said}");
             assert!(
                 matches!(
@@ -6832,7 +7001,11 @@ mod tests {
                 panic!("the failure carries no count: {said}");
             };
             assert_eq!(*attempts, 1, "{said}");
-            assert_eq!(usage.map(|usage| usage.prompt_tokens), Some(50), "{said}");
+            assert_eq!(
+                usage.as_deref().map(|usage| usage.prompt_tokens),
+                Some(50),
+                "{said}"
+            );
             assert_eq!(*context_tokens, Some(50), "{said}");
             assert!(
                 matches!(**cause, BackendError::Aichat(ChatError::NoContent)),
@@ -8317,6 +8490,40 @@ mod tests {
             assert!(
                 !BackendError::from(BedrockError::Egress(status(other))).refused_the_body(),
                 "{other} from Bedrock was read as a refused body"
+            );
+        }
+    }
+
+    /// COMPACT-20: a 413 is the one status the media drop answers beside the refusal of the body,
+    /// from the chat backend and from Bedrock, and a 413 is still not a refusal of the body.
+    #[test]
+    fn only_a_413_is_a_refusal_as_too_large() {
+        let status = |status: u16| bravebot_net::EgressError::Status {
+            url: "https://service.example/v1".to_string(),
+            status,
+            retry_after: None,
+            body: None,
+        };
+        assert!(BackendError::from(ChatError::Egress(status(413))).refused_as_too_large());
+        assert!(BackendError::from(BedrockError::Egress(status(413))).refused_as_too_large());
+        assert!(
+            BackendError::from(ChatError::Egress(status(413)))
+                .counted(2, None, None)
+                .refused_as_too_large(),
+            "413 after attempts were counted"
+        );
+        assert!(
+            !BackendError::from(ChatError::Egress(status(413))).refused_the_body(),
+            "413 was widened into a refusal of the body, which compacts"
+        );
+        for other in [200, 400, 401, 403, 404, 422, 429, 500, 502, 503] {
+            assert!(
+                !BackendError::from(ChatError::Egress(status(other))).refused_as_too_large(),
+                "{other} from the chat backend was read as too large"
+            );
+            assert!(
+                !BackendError::from(BedrockError::Egress(status(other))).refused_as_too_large(),
+                "{other} from Bedrock was read as too large"
             );
         }
     }

@@ -585,7 +585,7 @@ fn the_preferences_picker_opened_mid_turn_takes_a_press_and_the_wheel_too() {
 #[test]
 fn picking_tip_of_the_day_in_config_updates_session_and_opening_screen() {
     let mut session = Session::new("kernel-enforced");
-    assert!(session.tip_of_the_day());
+    session.set_tip_of_the_day(true);
 
     let text_of = |session: &mut Session| -> String {
         drawn(session)

@@ -16,12 +16,14 @@ workspace = true
 test-hosts = []
 
 [dependencies]
-hmac = { workspace = true }
 rand = { workspace = true }
 ring = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 ureq = { workspace = true }
+
+[dev-dependencies]
+hmac = { workspace = true }
 
 # Windows has no file mode, so the access-control list that stands in for one is set through these.
 [target.'cfg(windows)'.dependencies]

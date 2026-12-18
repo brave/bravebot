@@ -91,7 +91,7 @@ rules to keep in step with the first, and the second set is the one nobody reads
 one-shot option given as a word of its own after the prompt is refused by name, the first that
 appears, rather than joined into it: `--model`, `--effort`, `--advisor`, `--file`, `--session-ref`,
 `--add-dir`, `--trust-workspace`, `--trace`, `--json`, `--json-stream`, `--output-schema`, `--mode`,
-`--max-rounds`, `--max-tokens` and `--goal`. None of them reaches the session; the match is the word
+`--max-rounds`, `--max-tokens`, `--max-seconds` and `--goal`. None of them reaches the session; the match is the word
 standing alone, so a prompt whose own sentence uses one of those words keeps running as the prompt
 it is.
 `/bg` between two turns of a foreground session hands that conversation to a background session and

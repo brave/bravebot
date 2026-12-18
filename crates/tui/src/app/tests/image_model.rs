@@ -226,8 +226,7 @@ fn image_model_session_scope_does_not_write_settings() {
     // nothing.
     let (tx, rx) = std::sync::mpsc::channel();
     let model = candidate("openai/gpt-image-1", Some("openai"), &[], &["image"]);
-    tx.send(Ok((vec![model.clone()], Vec::new())))
-        .expect("send");
+    super::settle_all(&tx, vec![model.clone()]);
     open_image_model_picker_awaiting(
         &mut session,
         &config,
@@ -798,17 +797,15 @@ fn an_image_picker_opened_under_a_turn_is_settled_by_the_step_the_turn_takes_eac
         "the step reported rows before any arrived"
     );
 
-    answer
-        .send(Ok((
-            vec![candidate(
-                "openai/gpt-image-1",
-                Some("openai"),
-                &[],
-                &["image"],
-            )],
-            Vec::new(),
-        )))
-        .expect("the picker dropped its listing");
+    super::settle_all(
+        &answer,
+        vec![candidate(
+            "openai/gpt-image-1",
+            Some("openai"),
+            &[],
+            &["image"],
+        )],
+    );
 
     assert!(settle_picking_during_a_turn(&mut session));
     assert!(!session.picking_is_loading());

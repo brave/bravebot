@@ -1819,7 +1819,7 @@ read as the table says.
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
 | `language`, `retentionDays`, `tipOfTheDay` | home layer alone; any other layer naming one is ignored and reported the same way |
-| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `privateValues`, `imageGif`, `swarm` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them. `swarm` ([DELEGATE-36](delegation.md#DELEGATE-36)) is read from the home layer and the `--settings` file only, and the managed file's is not read |
+| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `privateValues`, `imageGif`, `swarm`, `swarmMessageAllowance` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)), for `autoMode.environment` ([AUTO-5](auto-mode.md#AUTO-5)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them. `swarm` ([DELEGATE-36](delegation.md#DELEGATE-36)) and `swarmMessageAllowance` ([DELEGATE-54](delegation.md#DELEGATE-54)) are read from the home layer and the `--settings` file only, and the managed file's is not read |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
 | `updateCheck` | the same as `limit`: a project or local layer may turn it off and may not turn it on over the person's `false` |
@@ -1828,6 +1828,7 @@ read as the table says.
 | `awaySummaryEnabled` | the same as `updateCheck`: a project or local layer may turn the automatic recap off and may not turn it on over the person's `false` |
 | `tui.mouse`, `tui.contextMenu` | the same as `updateCheck`, each key apart: a project or local layer may turn mouse capture or the right-click menu off and may not turn it back on over the person's `false` |
 | `deferMcpToolsAbove` | the same as `limit`: a project or local layer may lower the size, or state one where the person's files state none, and may not raise it or remove it |
+| `limitAskPercentLeft` | the same as `limit`, with the order reversed: a project or local layer may state a larger share, which asks earlier, or state one where the person's files state none, and may not state a smaller one or a value that reads as no share ([TURN-8](turns.md#TURN-8)) |
 | `promptCacheTtl` | the same as `limit`, with the default bound: a project or local layer may ask for `5m` and may not ask for `1h`, over the person's `5m` or over nothing |
 | anything else | the closest layer that set it wins, in either direction. The keys that are in neither table are the ones whose value changes no destination, spend, program environment, request that sends the conversation, or terminal input the person turned off, for example `effort` ([BACKEND-43](#BACKEND-43)), `editorMode`, `terminalTitle`, `notificationMethod`, `maxRunningDelegates` ([DELEGATE-7](delegation.md#DELEGATE-7)), `awaySummaryIdleSeconds`, `tui.wheelRows` ([SCROLL-3](scroller.md#SCROLL-3)), `search.maxFiles`, `search.maxSeconds` ([SEARCH-9](tools/search.md#SEARCH-9)), `run.maxOutput` ([RUN-21](tools/run.md#RUN-21)), `run.defaultSeconds`, `run.maxSeconds` ([RUN-23](tools/run.md#RUN-23)) and `download.maxBytes` ([DOWNLOAD-4](tools/download-url.md#DOWNLOAD-4)). A key moves into a table when it is found to decide one of those, and the table row and this one change together |
 
@@ -2474,6 +2475,14 @@ whether the numeric field is present and from nothing else in the reply, so a ro
 read of zero is told from a service that stated nothing; a session record keeps the figures for the
 first and not the second ([SESSION-11](sessions.md#SESSION-11)).
 
+An OpenAI-compatible reply, whole or streamed, may also state what it cost in `usage.cost`, as OpenRouter
+does, and the usage keeps it as an amount in millionths of a unit beside the token counts
+([SESSION-43](sessions.md#SESSION-43)). The unit is credits where `usage.currency` is absent and US dollars
+where it is `USD`, and the figure is read only if the usage object states `prompt_tokens` and the figure is a JSON number from 0 to 1000000000. A negative
+number, text, `null`, an object, a number above that and a `currency` naming anything else leave the cost
+absent and do not fail the reply. An absent cost is not a cost of zero. The Anthropic, Bedrock, Responses,
+generate-content and Ollama readers state no cost.
+
 **DeepSeek's counts are a fallback.** Any OpenAI-compatible chat reply, whole or streamed, may state
 `prompt_cache_hit_tokens` and `prompt_cache_miss_tokens` at the top of `usage`, with no provider-specific
 backend. Each is read only for what the standard fields left absent, and a standard field that is present
@@ -2675,6 +2684,9 @@ says which turn it speaks for, the counts beside it being the session's.
 `verified-by: bravebot_aichat::protocol::a_usage_object_without_cache_figures_still_parses`
 `verified-by: bravebot_aichat::protocol::a_null_cache_figure_reads_as_silence_rather_than_failing_the_reply`
 `verified-by: bravebot_aichat::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
+`verified-by: bravebot_aichat::protocol::a_stated_cost_is_kept_in_millionths_with_the_unit_the_driver_names`
+`verified-by: bravebot_aichat::protocol::a_cost_that_is_not_a_usable_figure_is_dropped_without_failing_the_reply`
+`verified-by: bravebot_aichat::protocol::a_streamed_usage_chunk_states_its_cost`
 `verified-by: bravebot_aichat::responses::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
 `verified-by: bravebot_aichat::generate_content::protocol::a_stated_zero_is_a_cache_figure_and_an_absent_or_null_one_is_not`
 `verified-by: bravebot_agent::turn::a_turn_sums_what_its_rounds_read_out_of_the_cache`
@@ -4014,7 +4026,9 @@ attempt succeeds, fails, or is cancelled during backoff. Reply content and progr
 retry. Each attempt starts with unknown usage; completed costs from earlier attempts remain
 separate and are added to the call total. Unfinished attempts contribute no estimate. A total
 containing a measured zero remains known; a call with no completed reported usage remains unknown.
-The final attempt's prompt measurement is separate from these cumulative costs.
+The final attempt's prompt measurement is separate from these cumulative costs. A cost a reply states
+([BACKEND-31](backends.md#BACKEND-31)) follows its usage: it is retained and added with that reply's
+tokens and with no other.
 
 Retained usage resets at the start of each call, including a call cancelled before sending.
 Unknown usage remains distinct from a measured zero. Both input and output token counts must be
@@ -4033,6 +4047,7 @@ would understate the cost; charging an unfinished reply would claim a cost not y
 `verified-by: bravebot_bedrock::lib::malformed_replies_keep_only_valid_reported_usage`
 `verified-by: bravebot_bedrock::lib::output_limit_keeps_completed_usage`
 `verified-by: bravebot_bedrock::lib::completed_usage_survives_later_exception`
+`verified-by: bravebot_aichat::protocol::adding_usage_adds_the_costs`
 `verified-by: bravebot_bedrock::lib::completed_usage_survives_later_corrupt_frame`
 `verified-by: bravebot_bedrock::eventstream::events_before_corruption_survive_any_read_boundary`
 `verified-by: bravebot_aichat::client::malformed_json_stream_keeps_usage_without_accepting_earlier_text`
@@ -4801,7 +4816,8 @@ model ends the turn. A delegate, and a turn running on the model a definition na
 drew.
 
 The person is told which model failed and which one the turn moved to, and the trail records both
-names with the category. Where the failure was one of the ChatGPT account's own, a renewal that was
+names with the category. The request that moved is attributed to the fallback's service and model,
+and the rounds before it stay with the first ([SESSION-42](sessions.md#SESSION-42)). Where the failure was one of the ChatGPT account's own, a renewal that was
 rate-limited or met an unavailable service, the line says it in that failure's sentence
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8)) beside the model names, and the front end is handed the
 failure as a closed value so that the window can word it itself. The category of such a failure is
@@ -5584,6 +5600,9 @@ The body is built from the conversation as these fields:
 - `instructions` is the system prompt, and is absent where there is none.
 - `input` is the turns in order. A turn's words are a `message` item with its role and `input_text` parts,
   or `output_text` parts for the model's own, and a picture is an `input_image` part holding a data URI. A
+  document whose media type is one this API takes, `application/pdf`, is an `input_file` part holding the
+  same data URI as `file_data`, under a `filename` made up from the attachment's place in the turn since a
+  data URI names no file, and a document of another type is dropped the way a picture of another type is. A
   call the model made is a `function_call` item with the `call_id`, the `name` and the arguments as a
   string, and its result is a `function_call_output` item with the same `call_id` and the result as text.
   Calls and results are paired, ordered and cleaned of what the service would refuse by the walk of the
@@ -5687,19 +5706,21 @@ that word and exit status 0 for `gpt-6-sol`, `gpt-6.1-sol` and `gpt-4.1` at an `
 and ended with HTTP 400 for `gpt-6-sol` where the entry named `@ai-sdk/openai-compatible`. Each was run once.
 Sending the request again without the level, as a refusal of a level is answered
 ([BACKEND-22](#BACKEND-22)), does not get past the refusal for the tool, since no level was sent. Nothing has
-been observed at `api.openai.com` in this protocol of cached tokens, a reasoning summary, a picture, a reply
-stopped at its ceiling or a turn of several rounds. No service has been seen to send
+been observed at `api.openai.com` in this protocol of cached tokens, a reasoning summary, a picture, a
+document, a reply stopped at its ceiling or a turn of several rounds. No service has been seen to send
 `response.refusal.delta`, `response.refusal.done`, a content part event with a part of type `refusal` or a message
-item with a part of type `refusal`; those names are read from the protocol's published description.
+item with a part of type `refusal`; those names are read from the protocol's published description. The
+media types a document crosses for, `application/pdf`, are read the same way and not from a call this
+program made against a reachable credential.
 
 **Built:** the protocol for an entry that names `@ai-sdk/openai`, or a model under one that names it
 where the entry names none or another SDK, in `bravebot-aichat` beside the Anthropic and Gemini
 clients: the request, the events, calls and their results, usage, the level, the three endings of a
-stream, and the refusals, including a refusal content part, reached at the entry's `/responses` route
+stream, the refusals, including a refusal content part, and a document attachment
+([#3121](https://github.com/brave/bravebot/issues/3121)), reached at the entry's `/responses` route
 with its key as a bearer token.
 
-**Not built:** a run's `--output-schema`, which the request does not carry; a document attachment,
-which is dropped ([#3121](https://github.com/brave/bravebot/issues/3121)); and
+**Not built:** a run's `--output-schema`, which the request does not carry, and
 [IMPORT-3](import.md#IMPORT-3) still leaves an `openai` entry that names `@ai-sdk/openai`, and does
 not read `npm` on a model.
 
@@ -5726,7 +5747,8 @@ clause was written for.
 `verified-by: bravebot_aichat::responses::protocol::a_call_and_its_result_are_items_beside_the_messages`
 `verified-by: bravebot_aichat::responses::protocol::a_request_offering_no_tools_sends_no_tool_fields_and_its_calls_as_text`
 `verified-by: bravebot_aichat::responses::protocol::reasoning_is_the_level_and_a_summary_only_where_a_level_was_given`
-`verified-by: bravebot_aichat::responses::protocol::a_picture_crosses_as_a_data_uri_and_a_document_is_dropped`
+`verified-by: bravebot_aichat::responses::protocol::a_picture_crosses_as_a_data_uri_and_a_document_crosses_as_an_input_file`
+`verified-by: bravebot_aichat::responses::protocol::a_document_of_a_type_this_api_does_not_take_is_dropped`
 `verified-by: bravebot_aichat::responses::protocol::a_note_after_the_line_a_person_typed_is_a_part_on_a_new_paragraph`
 `verified-by: bravebot_aichat::responses::protocol::the_events_that_carry_a_reply_decode`
 `verified-by: bravebot_aichat::responses::protocol::a_stream_ends_in_one_of_three_events_and_reports_usage`
@@ -5922,6 +5944,38 @@ a single quiet listing erasing a figure other requests still confirm. An incogni
 kept window exactly as it reads everything but the one answer [INCOG-5](incognito.md#INCOG-5)
 names, and writes none, the same as the kept refusal of BACKEND-63.
 
+**A picker's rows arrive as each service answers, not once every service has.** The terminal and the
+window still ask every service at once, as the paragraph above does, but no longer hold a service's
+rows back until the slowest one has answered too: each is handed to the picker, or announced to the
+window, the moment its own request returns. A service that needs no request, Bedrock's tiers, a
+gateway whose block names its models, or one whose credential nothing holds, is handed over before
+any request goes out, since there is nothing to wait for.
+
+The rows still arrive in the order [BACKEND-4](#BACKEND-4) gives them, since each service's rows are
+kept by the position that order gives it and only put together in that order: a service earlier in
+the configuration that answers later still lands above one answered sooner, moving rows already
+drawn down the list rather than being appended after them. The terminal's cursor and the row it
+highlights stay on the same model through that move: it is found again by the key it answers to once
+the new rows are in, the way narrowing or widening a typed search already keeps the cursor on its
+model rather than its index. The sentence that a service's rows could not be read is said the same
+way, as that service settles, in the place [BACKEND-19](#BACKEND-19) gives it. What has been typed
+still narrows the rows that have arrived, and Enter still waits for every service to have answered
+before it takes a row, as it already refuses one in a section folded away. A second press on a model
+([MOUSE-15](mouse.md#MOUSE-15)) waits the same way: it moves the cursor to the model pressed, as a
+first press does, but does not take it until every service has.
+
+Until a key or the mouse puts the cursor on a row itself, each arrival opens the cursor on the model
+a prompt file named or the one in use, where either has now joined the rows: the service naming it
+often answers after the configured rows a settings file names, Bedrock's tiers or a named gateway's
+block, which otherwise would have left the cursor on one of those instead. Where neither is among the
+rows yet, or once a key or the mouse has moved the cursor, it stays on the model it was already on,
+by key and not by the first row, the same guarantee a row inserting above it already has.
+
+The window announces a `models.list.update` event for each service's rows as they arrive, naming the
+`models.list` request they belong to, and a last one saying every service has answered. Its answer to
+`models.list` itself is unchanged: the event is additive, and a window that reads only the answer sees
+the same list it always has.
+
 **Built:** `bravebot_config::Config::{serves, roster_scope_for_a_turn}` and `RosterScope`;
 `bravebot_aichat::roster::ask`, which decides which gateways and whether Brave are asked, makes each
 request through `bravebot_aichat::models::{concurrently, listing_egress}` and gives the entries back in
@@ -5932,11 +5986,20 @@ ask through the same egress; `ask_for_the_budget_of_the_model_in_force` and `ado
 in the terminal; `bravebot_agent::model_windows::Store`, read by `kept_window_of` and written by
 `keep_window`, both in the terminal around those two functions.
 
-**Not built:** rows of a picker appearing as each service answers, and a roster kept from one opening of
-the picker to the next, so the picker still waits for its slowest service each time it opens. The
-window of the model a session opened on is still looked up on every start, and a first start on a
-model, or one whose kept window has expired, still opens on the default for as long as the lookup
-takes.
+A picker's rows arriving as each service answers is `bravebot_aichat::models::concurrently_streaming`,
+called by `bravebot_aichat::roster::ask_streaming`, which settles each entry at the position
+`Settled` gives it and Brave at the slot the caller names; `CHATGPT_SLOT`, `XAI_SLOT` and
+`BRAVE_SLOT` are the slots the terminal and the window give the accounts and Brave so they sort after
+every entry regardless of how many the configuration names. The terminal's picker takes what arrives through `bravebot_tui::model_prompt::Listed`, which the
+background asker `bravebot_tui::app::models::roster_streaming` sends as each service settles, and
+folds it in with `Picker::settle` and `Picker::grow`. The window announces it with
+`bravebot_ui_bridge::models::roster_streaming`, through the `Emitter` every other announced event in
+that crate goes through.
+
+**Not built:** a roster kept from one opening of the picker to the next, so the picker still waits for
+its slowest service each time it opens. The window of the model a session opened on is still looked
+up on every start, and a first start on a model, or one whose kept window has expired, still opens on
+the default for as long as the lookup takes.
 
 **Why.** Each service that says what is offered is a network request, and a person waits on all of
 them. Measured on 2026-10-28 against stand-in gateways on this machine, with six gateways that name no
@@ -5985,6 +6048,16 @@ rather than the direction that removes compaction altogether.
 `verified-by: bravebot_cli::window_lookup::a_budget_set_by_hand_outranks_a_fresher_kept_window`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_reads_a_window_an_earlier_session_kept`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_writes_no_kept_window`
+`verified-by: bravebot_aichat::roster::a_slow_gateways_settling_does_not_hold_back_a_fast_ones`
+`verified-by: bravebot_aichat::roster::an_entry_needing_no_request_settles_before_any_asked_gateway_does`
+`verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_the_model_it_was_on_when_a_later_services_rows_insert_above_it`
+`verified-by: bravebot_tui::model_prompt::the_cursor_finds_the_model_in_use_in_a_later_arrival_when_an_earlier_one_did_not_carry_it`
+`verified-by: bravebot_tui::model_prompt::the_cursor_stays_on_its_model_when_a_later_arrival_lands_above_it_and_carries_neither_name`
+`verified-by: bravebot_tui::model_prompt::enter_and_a_double_click_take_nothing_while_a_service_has_not_yet_answered`
+`verified-by: bravebot_tui::model_prompt::a_fast_services_rows_are_drawn_while_a_slower_one_is_still_awaited`
+`verified-by: bravebot_tui::model_prompt::a_services_rows_land_above_an_earlier_arrival_that_a_later_slot_answered`
+`verified-by: bravebot_tui::app::tests::backends_models::the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers`
+`verified-by: bravebot_ui_bridge::models::the_models_list_announces_each_gateways_rows_as_it_answers`
 
 <a id="BACKEND-65"></a>
 ### BACKEND-65: a Vertex AI project with no key is signed in by a Google sign-in held by bravebot, or by the Google Cloud CLI

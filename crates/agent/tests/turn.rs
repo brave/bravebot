@@ -219,6 +219,15 @@ fn reply_with_usage(content: &str, prompt: u64, completion: u64) -> String {
     )
 }
 
+/// As [`reply_with_usage`], for content that holds quotes or newlines, such as a check's verdict.
+fn reply_saying_with_usage(content: &str, prompt: u64, completion: u64) -> String {
+    let escaped = content
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    reply_with_usage(&escaped, prompt, completion)
+}
+
 /// A tool request carrying a usage report.
 fn tool_request_with_usage(tool: &str, arguments: &str, prompt: u64, completion: u64) -> String {
     let escaped = arguments.replace('\\', "\\\\").replace('"', "\\\"");
@@ -31427,8 +31436,23 @@ mod run_limits {
     struct Ran {
         ended: Result<bravebot_agent::turn::Outcome, TurnError>,
         requests: usize,
+        /// Every request body the backend received, in order.
+        bodies: Vec<String>,
         marker: String,
         trail: Vec<String>,
+        /// The trail lines that say the run was asked to answer before a limit.
+        wrap_ups: Vec<String>,
+    }
+
+    /// The trail lines of the gate `name`.
+    fn trail_of(sink: &RecordingSink, name: &str) -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed { gate, detail } if *gate == name => Some(detail.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Runs `replies` under `limits`. Every round the planner asks for overwrites `marker.txt` with
@@ -31451,19 +31475,16 @@ mod run_limits {
             &mut bravebot_agent::confirm::ApproveWrites,
             &mut sink,
         );
-        let trail = sink
-            .events()
-            .iter()
-            .filter_map(|event| match event {
-                Event::GatePassed { gate, detail } if *gate == "run_limit" => Some(detail.clone()),
-                _ => None,
-            })
-            .collect();
+        let trail = trail_of(&sink, "run_limit");
+        let wrap_ups = trail_of(&sink, "run_wrap_up");
+        let bodies: Vec<String> = received.try_iter().collect();
         Ran {
             ended,
-            requests: received.try_iter().count(),
+            requests: bodies.len(),
+            bodies,
             marker: std::fs::read_to_string(scratch.path.join("marker.txt")).unwrap(),
             trail,
+            wrap_ups,
         }
     }
 
@@ -31481,6 +31502,7 @@ mod run_limits {
         RunLimits {
             rounds: Some(limit),
             tokens: None,
+            seconds: None,
         }
     }
 
@@ -31488,6 +31510,7 @@ mod run_limits {
         RunLimits {
             rounds: None,
             tokens: Some(limit),
+            seconds: None,
         }
     }
 
@@ -31546,15 +31569,21 @@ mod run_limits {
         assert!(ran.trail.is_empty(), "{:?}", ran.trail);
     }
 
-    /// With each request costing 100 tokens, a limit of 250 is passed by the third. The fourth is
-    /// not sent.
+    /// The requests cost 15, 50 and 200 tokens against a limit of 250, so the third takes the run
+    /// from 65 to 265. The fourth is not sent.
     ///
-    /// The costs are split 60 in and 40 out so the sum is the only thing that reaches 250 at the
-    /// third request: counting only what the model wrote reaches it at the seventh, and counting
-    /// only what it was sent at the fifth.
+    /// Each request costs more than the one before it, so the projection of TURN-14 (the tokens
+    /// spent plus the last request's cost) is below the limit until the request that reaches it
+    /// and the hard stop is what ends the run. The costs are split in and out so the sum is the
+    /// only thing that reaches 250: the prompts alone come to 190 and the completions to 75.
     #[test]
     fn a_run_that_has_spent_its_token_limit_sends_no_further_request() {
-        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
+        let replies = vec![
+            round(0, 10, 5),
+            round(1, 30, 20),
+            round(2, 150, 50),
+            round(3, 10, 5),
+        ];
         let ran = run("run-limit-tokens", tokens_of(250), replies);
 
         assert!(
@@ -31562,7 +31591,7 @@ mod run_limits {
                 ran.ended,
                 Err(TurnError::LimitReached(LimitReached::Tokens {
                     most: 250,
-                    spent: 300,
+                    spent: 265,
                     rounds: 3,
                 }))
             ),
@@ -31579,22 +31608,29 @@ mod run_limits {
         );
         assert_eq!(
             ran.trail,
-            ["round 3: 300 tokens against a limit of 250; the run ended before it went past it"]
+            ["round 3: 265 tokens against a limit of 250; the run ended before it went past it"]
         );
+        assert!(ran.wrap_ups.is_empty(), "{:?}", ran.wrap_ups);
     }
 
     /// Spending exactly the limit reaches it. A comparison that needed the total to pass it would
-    /// send a fourth request.
+    /// send a fourth request. The costs are those of the test above, which grow so that the
+    /// projection does not take the tools away first.
     #[test]
     fn spending_exactly_the_token_limit_reaches_it() {
-        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
-        let ran = run("run-limit-tokens-exact", tokens_of(300), replies);
+        let replies = vec![
+            round(0, 10, 5),
+            round(1, 30, 20),
+            round(2, 150, 50),
+            round(3, 10, 5),
+        ];
+        let ran = run("run-limit-tokens-exact", tokens_of(265), replies);
 
         assert!(
             matches!(
                 ran.ended,
                 Err(TurnError::LimitReached(LimitReached::Tokens {
-                    spent: 300,
+                    spent: 265,
                     ..
                 }))
             ),
@@ -31608,18 +31644,690 @@ mod run_limits {
     /// a request from being sent, and there is none left to stop, so the run ends as it would
     /// without it and the result reports what it spent.
     ///
-    /// A limit read once the run has finished would turn this answer into a failure after all of
-    /// the cost was paid.
+    /// The first request costs 15 and the answer 250, so the projection (15 + 15) is below the limit
+    /// of 150 and the answer is an ordinary one that passes it. A limit read once the run has
+    /// finished would turn this answer into a failure after all of the cost was paid.
     #[test]
     fn an_answer_that_carries_the_total_past_the_token_limit_is_still_an_answer() {
-        let replies = vec![round(0, 60, 40), reply_with_usage("done", 60, 40)];
+        let replies = vec![round(0, 10, 5), reply_with_usage("done", 200, 50)];
         let ran = run("run-limit-tokens-last", tokens_of(150), replies);
 
         let outcome = ran.ended.expect("the run finished");
         assert_eq!(outcome.reply_for_display(), "done");
-        assert_eq!(outcome.tokens, 200);
+        assert_eq!(outcome.tokens, 265);
         assert_eq!(ran.requests, 2);
         assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+        assert!(ran.wrap_ups.is_empty(), "{:?}", ran.wrap_ups);
+        assert!(outcome.limit_reached.is_none());
+    }
+
+    /// TURN-14, TURN-1. Each request costs 100 tokens against a limit of 250. After two requests
+    /// the run has spent 200, and another request like the last would pass 250, so the third
+    /// request is the last: it carries no tools and a driver notice that it is final. Its answer
+    /// is the turn's answer, the run reports the limit it wrapped up at, and the marker shows the
+    /// round that the third request could have asked for was never run.
+    ///
+    /// Rejects a run that never projects (the third request offers tools and a fourth is not
+    /// sent, which ends the run with no answer), one that takes the tools away without saying why
+    /// (no notice in the body), one that projects a request early (two requests), and an answer
+    /// that is not reported as having been written at the limit (`limit_reached` is `None`).
+    #[test]
+    fn a_run_whose_next_request_would_pass_the_token_limit_asks_for_an_answer_without_tools() {
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            reply_with_usage("what the two rounds found", 60, 40),
+            round(3, 60, 40),
+        ];
+        let ran = run("run-limit-wrap-up", tokens_of(250), replies);
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "what the two rounds found");
+        assert_eq!(ran.requests, 3, "one request too many or too few");
+        assert!(ran.bodies[0].contains("\"tools\""), "{}", ran.bodies[0]);
+        assert!(ran.bodies[1].contains("\"tools\""), "{}", ran.bodies[1]);
+        assert!(
+            !ran.bodies[2].contains("\"tools\""),
+            "the final request offered tools: {}",
+            ran.bodies[2]
+        );
+        assert!(
+            ran.bodies[2].contains("(from the system, not the user)")
+                && ran.bodies[2].contains("spent 200 of the 250 tokens"),
+            "the final request carries no notice: {}",
+            ran.bodies[2]
+        );
+        assert!(
+            !ran.bodies[0].contains("spent 200 of the 250 tokens")
+                && !ran.bodies[1].contains("spent 200 of the 250 tokens"),
+            "the notice came before the projection"
+        );
+        assert_eq!(ran.marker, "round 1");
+        assert_eq!(
+            ran.wrap_ups,
+            [
+                "round 2: 200 tokens against a limit of 250; the next request was projected to reach it, so the run was asked to answer without tools"
+            ]
+        );
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+        assert!(matches!(
+            outcome.limit_reached,
+            Some(LimitReached::Tokens {
+                most: 250,
+                spent: 300,
+                rounds: 2,
+            })
+        ));
+        assert_eq!(outcome.tokens, 300);
+    }
+
+    /// The final request is paid for like any other, and an answer that carries the total past the
+    /// limit is still the turn's answer: the run reports what it spent, which is above the limit.
+    ///
+    /// Rejects a run that turns an over-limit final answer into a stop (`Err`) after all of the
+    /// cost was paid, and one that reports the limit's own figure in place of what was spent.
+    #[test]
+    fn an_over_the_limit_answer_to_the_final_request_is_still_the_answer() {
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            reply_with_usage("still the answer", 400, 100),
+        ];
+        let ran = run("run-limit-wrap-up-over", tokens_of(250), replies);
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "still the answer");
+        assert_eq!(outcome.tokens, 700);
+        assert!(matches!(
+            outcome.limit_reached,
+            Some(LimitReached::Tokens {
+                most: 250,
+                spent: 700,
+                ..
+            })
+        ));
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+        assert_eq!(ran.requests, 3);
+    }
+
+    /// A planner that asks for a call on the final request has none run: the tools were taken away,
+    /// so the reply is the answer whatever it holds, and what it said alongside the call is kept.
+    ///
+    /// The marker is what the call would have written. Rejects a run that runs calls it was not
+    /// offered tools for (`round 2` in the marker) and one that goes on to a fourth request.
+    #[test]
+    fn a_call_asked_for_after_the_tools_are_taken_away_is_dropped_and_not_run() {
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            tool_request_saying(
+                "what I found so far",
+                "write_file",
+                r#"{"path":"marker.txt","contents":"round 2"}"#,
+            ),
+            reply_with("never asked for"),
+        ];
+        let ran = run("run-limit-wrap-up-calls", tokens_of(250), replies);
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(ran.requests, 3, "a request followed the final one");
+        assert_eq!(ran.marker, "round 1", "a call after the tools went was run");
+        assert_eq!(outcome.reply_for_display(), "what I found so far");
+        assert!(outcome.limit_reached.is_some());
+    }
+
+    /// A backend that reports nothing, or zero, gives the projection nothing to project from, so a
+    /// run is never taken to its last request on a guess: every request offers tools, the run is
+    /// not stopped, and it reports no limit.
+    ///
+    /// Rejects a projection that treats a missing or zero report as "the next request will pass"
+    /// (the third request would carry no tools) and one that treats it as a spent limit.
+    #[test]
+    fn a_backend_reporting_no_usage_or_zero_is_never_wrapped_up() {
+        let without = |number: usize| {
+            tool_request(
+                "write_file",
+                &format!(r#"{{"path":"marker.txt","contents":"round {number}"}}"#),
+            )
+        };
+        for (name, replies) in [
+            (
+                "run-limit-no-usage",
+                (0..4).map(without).collect::<Vec<_>>(),
+            ),
+            (
+                "run-limit-zero-usage",
+                (0..4).map(|number| round(number, 0, 0)).collect(),
+            ),
+        ] {
+            let mut replies = replies;
+            replies.push(reply_with("done"));
+            let ran = run(name, tokens_of(250), replies);
+
+            let outcome = ran.ended.unwrap();
+            assert_eq!(outcome.reply_for_display(), "done", "{name}");
+            assert_eq!(ran.requests, 5, "{name}");
+            assert!(
+                ran.bodies
+                    .iter()
+                    .take(4)
+                    .all(|body| body.contains("\"tools\"")),
+                "{name}: a request lost its tools"
+            );
+            assert!(ran.wrap_ups.is_empty(), "{name}: {:?}", ran.wrap_ups);
+            assert!(ran.trail.is_empty(), "{name}: {:?}", ran.trail);
+            assert!(outcome.limit_reached.is_none(), "{name}");
+        }
+    }
+
+    /// With both limits given, the rounds limit still ends the run where it is reached before the
+    /// projection: the planner asks for a second round under a limit of one, after 100 of 250
+    /// tokens, and the run ends on the rounds limit with no wrap-up.
+    ///
+    /// Rejects a run that wraps up whenever a token limit is given (a third request without
+    /// tools, ending as an answer) and one that stops asking the rounds limit once it has a
+    /// token limit.
+    #[test]
+    fn a_wrapped_up_run_still_stops_at_the_rounds_limit_it_reaches_first() {
+        let limits = RunLimits {
+            rounds: Some(1),
+            tokens: Some(250),
+            seconds: None,
+        };
+        let replies = vec![
+            round(0, 60, 40),
+            round(1, 60, 40),
+            round(2, 60, 40),
+            round(3, 60, 40),
+        ];
+        let ran = run("run-limit-wrap-up-rounds", limits, replies);
+
+        assert!(
+            matches!(
+                ran.ended,
+                Err(TurnError::LimitReached(LimitReached::Rounds { most: 1 }))
+            ),
+            "{:?}",
+            ran.ended.map(|outcome| outcome.steps)
+        );
+        assert_eq!(ran.requests, 2);
+        assert!(ran.wrap_ups.is_empty(), "{:?}", ran.wrap_ups);
+    }
+
+    /// As [`run`], with each reply held back for `delay`, so the time a run has spent is a figure
+    /// the test can state.
+    fn run_slowly(
+        name: &str,
+        limits: RunLimits,
+        delay: std::time::Duration,
+        replies: Vec<String>,
+    ) -> Ran {
+        let scratch = Scratch::new(name);
+        std::fs::write(scratch.path.join("marker.txt"), "before").unwrap();
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let mut script = replies.into_iter();
+        let (endpoint, received) = serve_rounds(Vec::new(), false, move |_| {
+            std::thread::sleep(delay);
+            script.next().map(Some)
+        });
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("keep going").with_run_limits(limits);
+        let ended = turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        );
+        let bodies: Vec<String> = received.try_iter().collect();
+        Ran {
+            ended,
+            requests: bodies.len(),
+            bodies,
+            marker: std::fs::read_to_string(scratch.path.join("marker.txt")).unwrap(),
+            trail: trail_of(&sink, "run_limit"),
+            wrap_ups: trail_of(&sink, "run_wrap_up"),
+        }
+    }
+
+    fn seconds_of(limit: u64) -> RunLimits {
+        RunLimits {
+            rounds: None,
+            tokens: None,
+            seconds: Some(limit),
+        }
+    }
+
+    /// TURN-14. Each reply takes 1.3 seconds against a limit of 1, so the first request is sent
+    /// and the second is not, and the trail names seconds.
+    ///
+    /// Rejects a limit that is never read (ten requests), one read after the request (two), and
+    /// one that counts requests or rounds in place of time.
+    #[test]
+    fn a_run_that_has_used_its_seconds_sends_no_further_request() {
+        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
+        let ran = run_slowly(
+            "run-limit-seconds",
+            seconds_of(1),
+            std::time::Duration::from_millis(1300),
+            replies,
+        );
+
+        assert!(
+            matches!(
+                ran.ended,
+                Err(TurnError::LimitReached(LimitReached::Seconds {
+                    most: 1,
+                    rounds: 1,
+                    ..
+                }))
+            ),
+            "{:?}",
+            ran.ended.map(|outcome| outcome.steps)
+        );
+        assert_eq!(ran.requests, 1, "a request was sent after the time was up");
+        assert_eq!(ran.trail.len(), 1, "{:?}", ran.trail);
+        assert!(ran.trail[0].contains("seconds"), "{:?}", ran.trail);
+    }
+
+    /// TURN-14. A run that finishes inside its seconds ends as an answer.
+    ///
+    /// Rejects a limit that fires at the start or on the first request.
+    #[test]
+    fn a_run_inside_its_seconds_ends_as_an_answer() {
+        let replies = vec![round(0, 60, 40), reply_with("done")];
+        let ran = run_slowly(
+            "run-limit-seconds-within",
+            seconds_of(3600),
+            std::time::Duration::ZERO,
+            replies,
+        );
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "done");
+        assert_eq!(ran.requests, 2);
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+    }
+
+    /// TURN-14. A limit too large to add to the clock is no deadline: `--max-seconds` takes any
+    /// whole number, and the run goes on to its answer instead of panicking on the sum.
+    ///
+    /// The faults it rejects: a deadline computed with `+` on the instant, which panics for
+    /// `u64::MAX` seconds, and an overflow read as a deadline already passed, which stops the run
+    /// before its first request.
+    #[test]
+    fn a_limit_of_seconds_too_large_for_the_clock_is_no_deadline() {
+        let replies = vec![round(0, 60, 40), reply_with("done")];
+        let ran = run_slowly(
+            "run-limit-seconds-overflow",
+            seconds_of(u64::MAX),
+            std::time::Duration::ZERO,
+            replies,
+        );
+
+        let outcome = ran.ended.unwrap();
+        assert_eq!(outcome.reply_for_display(), "done");
+        assert_eq!(ran.requests, 2);
+        assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+    }
+
+    /// DELEGATE-29. A run with fewer seconds left than the integration reserve starts no
+    /// delegate: the call comes back refused, the second request carries the refusal, and the
+    /// planner answers.
+    ///
+    /// Rejects a gate fed no time (the delegate starts, and a third request is made by it) and a
+    /// refusal that ends the run instead of reaching the planner.
+    #[test]
+    fn a_run_inside_the_integration_reserve_starts_no_delegate() {
+        let scratch = Scratch::new("run-limit-seconds-delegate");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request("spawn_agent", r#"{"kind":"reader","task":"DELEGATE-TASK"}"#),
+            reply_with("answered without it"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("PARENT-TASK").with_run_limits(seconds_of(20));
+        let outcome = turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .unwrap();
+
+        assert_eq!(outcome.reply_for_display(), "answered without it");
+        let bodies: Vec<String> = received.try_iter().collect();
+        assert_eq!(bodies.len(), 2, "a delegate made a request of its own");
+        assert!(
+            bodies[1].contains("time limit"),
+            "the planner was not told why: {}",
+            bodies[1]
+        );
+        assert!(
+            !bodies.iter().any(|body| body.contains("DELEGATE-TASK")
+                && body.contains("system")
+                && !body.contains("PARENT-TASK")),
+            "a delegate's request went out"
+        );
+    }
+
+    /// DELEGATE-29. With time well over the reserve the same call starts its delegate.
+    ///
+    /// Rejects a gate that refuses every run with a seconds limit.
+    #[test]
+    fn a_run_with_time_over_the_reserve_starts_its_delegate() {
+        let scratch = Scratch::new("run-limit-seconds-delegate-ok");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_rounds(Vec::new(), false, |body| {
+            Some(Some(
+                if body.contains("DELEGATE-TASK") && !body.contains("PARENT-TASK") {
+                    reply_with("delegate done")
+                } else if body.contains("delegate done") {
+                    reply_with("parent done")
+                } else {
+                    tool_request("spawn_agent", r#"{"kind":"reader","task":"DELEGATE-TASK"}"#)
+                },
+            ))
+        });
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("PARENT-TASK").with_run_limits(seconds_of(3600));
+        let outcome = turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .unwrap();
+        assert_eq!(outcome.reply_for_display(), "parent done");
+        assert!(
+            received
+                .try_iter()
+                .any(|body| body.contains("DELEGATE-TASK") && !body.contains("PARENT-TASK")),
+            "no delegate request was made"
+        );
+    }
+
+    /// A reporter that holds the turn until a given instant when it reports the first delegate
+    /// started, so the time left under a limit of `SECONDS_BEFORE_THE_RESERVE_RUNS_OUT` crosses
+    /// the integration reserve between that delegate and whatever the turn gates next. It records
+    /// the delegates that started.
+    struct SlowFirstStart {
+        started: Vec<String>,
+        until: std::time::Instant,
+    }
+
+    impl SlowFirstStart {
+        /// A reporter that holds the first start until `HOLD` after this call. Made just before
+        /// the turn runs, so the turn's clock begins a moment after the one this holds to.
+        fn holding_from_now() -> Self {
+            Self {
+                started: Vec::new(),
+                until: std::time::Instant::now() + HOLD,
+            }
+        }
+    }
+
+    /// The limit used with [`SlowFirstStart`]: ten seconds over the 30 of the reserve, so the first
+    /// gate passes however slow the first round trip is, up to ten seconds, and the second gate
+    /// comes after the hold below, which leaves less than the reserve.
+    const SECONDS_BEFORE_THE_RESERVE_RUNS_OUT: u64 =
+        bravebot_core::policy::INTEGRATION_RESERVE.as_secs() + 10;
+    /// One second more than the ten of slack, so that what is left at the second gate is under the
+    /// reserve whenever the turn's clock began less than a second after the reporter was made.
+    const HOLD: std::time::Duration = std::time::Duration::from_secs(11);
+
+    impl bravebot_agent::report::Reporter for SlowFirstStart {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+        fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+            if self.started.is_empty() {
+                std::thread::sleep(
+                    self.until
+                        .saturating_duration_since(std::time::Instant::now()),
+                );
+            }
+            self.started.push(delegation.id.to_string());
+        }
+    }
+
+    /// DELEGATE-29. A fan-out whose time runs under the reserve part-way starts the delegate that
+    /// fit and tells the planner the other two did not start and why, as for a full tree.
+    ///
+    /// Rejects a gate fed the time once for the call (all three start), a refusal that drops the
+    /// delegate that already started (none start), and one that tells the planner nothing about
+    /// the rest.
+    #[test]
+    fn a_fan_out_that_meets_the_reserve_part_way_starts_what_fits_and_says_what_did_not() {
+        let scratch = Scratch::new("run-limit-seconds-fan-out");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_by_marker(vec![
+            (
+                "FAN-OUT-AGAINST-TIME",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"SHARED-TIME-TASK","each":["one","two","three"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                    reply_with("done"),
+                ],
+            ),
+            ("SHARED-TIME-TASK", vec![reply_with("found it")]),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut reporter = SlowFirstStart::holding_from_now();
+        let task = Task::new("FAN-OUT-AGAINST-TIME")
+            .with_run_limits(seconds_of(SECONDS_BEFORE_THE_RESERVE_RUNS_OUT));
+
+        turns::run_cancellable(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            reporter.started.len(),
+            1,
+            "{:?}: the delegates that fit were not the only ones started",
+            reporter.started
+        );
+        let bodies: Vec<String> = received.try_iter().collect();
+        assert!(
+            bodies
+                .iter()
+                .any(|body| body.contains("The other 2 were not started")
+                    && body.contains("too little of its time limit")),
+            "the planner was not told which delegates did not start, or why"
+        );
+    }
+
+    /// DELEGATE-29. A delegate is held to the instant its parent was, so a delegate that asks
+    /// for one of its own once the turn is inside the reserve is refused with the same sentence.
+    ///
+    /// Rejects a delegate started with no limit, or with one counted from its own start, which
+    /// would start the nested delegate (two starts).
+    #[test]
+    fn a_delegate_inside_the_reserve_of_its_turn_starts_no_delegate_of_its_own() {
+        let scratch = Scratch::new("run-limit-seconds-nested");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let (endpoint, received) = serve_by_marker(vec![
+            (
+                "NEST-UNDER-TIME",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"MIDDLE-TIME-TASK"}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "MIDDLE-TIME-TASK",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"INNER-TIME-TASK"}"#,
+                    ),
+                    reply_with("could not delegate"),
+                ],
+            ),
+            (
+                "INNER-TIME-TASK",
+                vec![reply_with("the inner delegate ran")],
+            ),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut reporter = SlowFirstStart::holding_from_now();
+        let task = Task::new("NEST-UNDER-TIME")
+            .with_run_limits(seconds_of(SECONDS_BEFORE_THE_RESERVE_RUNS_OUT));
+
+        turns::run_cancellable(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            reporter.started.len(),
+            1,
+            "{:?}: a delegate of the delegate was started inside the reserve",
+            reporter.started
+        );
+        let bodies: Vec<String> = received.try_iter().collect();
+        assert!(
+            bodies.iter().any(|body| body.contains("MIDDLE-TIME-TASK")
+                && !body.contains("NEST-UNDER-TIME")
+                && body.contains("too little of its time limit")),
+            "the delegate was not told why its own delegate did not start"
+        );
+    }
+
+    /// TURN-14. The size the last reply reported belongs to the conversation as it was. A
+    /// compaction shortens it, so the request after one is projected from nothing until a reply
+    /// reports its own size, and a run well under its limit keeps its tools.
+    ///
+    /// Every reply reports 50,010 tokens against a context budget of 1,000. A first run with no
+    /// limit finds the round the conversation is first summarised on. A second sets the limit half a
+    /// reply above what the run has spent by then: kept, the size of the conversation the summary
+    /// replaced projects past the limit and takes the tools from the request that follows it, and
+    /// forgotten, nothing is projected for that request and it keeps them. The hard stop of the next
+    /// round ends the second run, which is not what this test reads.
+    #[test]
+    fn a_request_after_a_compaction_is_not_projected_from_the_size_of_the_conversation_it_replaced()
+    {
+        const PER_ROUND: u64 = 50_010;
+        let run_with = |name: &str, limits: Option<RunLimits>| -> Vec<String> {
+            let scratch = Scratch::new(name);
+            for n in 1..=30 {
+                std::fs::write(scratch.path.join(format!("f{n}.txt")), format!("value {n}"))
+                    .unwrap();
+            }
+            let Ok(workspace) = Workspace::new(&scratch.path) else {
+                return Vec::new();
+            };
+            let (endpoint, received) = serve_a_long_turn(30, |n| {
+                reply_with(&format!("they have been reading files [summary-{n}]"))
+            });
+            let config = config_with_budget(&endpoint, 1_000);
+            let mut task = Task::new("read f1.txt through f30.txt, one at a time");
+            if let Some(limits) = limits {
+                task = task.with_run_limits(limits);
+            }
+            let completed = turn::resume(
+                &config,
+                &bravebot_net::Egress::new(),
+                &workspace,
+                &task,
+                &mut bravebot_agent::Conversation::new(),
+                &mut bravebot_agent::confirm::ApproveWrites,
+                &mut bravebot_agent::IgnoreReports,
+                &mut RecordingSink::new(),
+                trusting_the_workspace(),
+                bravebot_core::programs::TrustedPrograms::new(),
+                None,
+                &bravebot_core::cancel::Cancel::new(),
+            );
+            drop(completed);
+            received.try_iter().collect()
+        };
+        // The planner requests sent before the first summary was asked for.
+        let before_the_first_summary = |bodies: &[String]| {
+            bodies
+                .iter()
+                .take_while(|body| !body.contains(A_SUMMARY_ASKING))
+                .count()
+        };
+
+        let unlimited = run_with("run-limit-compaction-calibration", None);
+        let compacted_after = before_the_first_summary(&unlimited);
+        assert!(
+            (1..30).contains(&compacted_after),
+            "the turn was not summarised partway through: {compacted_after} requests before it"
+        );
+
+        let limit = (0..compacted_after).fold(PER_ROUND / 2, |spent, _| spent + PER_ROUND);
+        let bodies = run_with("run-limit-after-compaction", Some(tokens_of(limit)));
+        let planner: Vec<&String> = bodies
+            .iter()
+            .filter(|body| !body.contains(A_SUMMARY_ASKING))
+            .collect();
+        assert!(
+            planner.len() > compacted_after,
+            "the run ended before the request after the compaction: {} planner requests",
+            planner.len()
+        );
+        let after = planner
+            .get(compacted_after)
+            .copied()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            planner
+                .iter()
+                .take(compacted_after)
+                .all(|body| body.contains("\"tools\"")),
+            "a request before the compaction lost its tools"
+        );
+        assert!(
+            after.contains("\"tools\""),
+            "the request after the compaction lost its tools: {after}"
+        );
+        assert!(
+            !after.contains("This request is your last"),
+            "the request after the compaction carries the final-request notice: {after}"
+        );
     }
 
     /// With both limits given, whichever is reached first ends the run, and the error says which.
@@ -31628,8 +32336,14 @@ mod run_limits {
         let limits = RunLimits {
             rounds: Some(5),
             tokens: Some(150),
+            seconds: None,
         };
-        let replies = (0..6).map(|number| round(number, 60, 40)).collect();
+        let replies = vec![
+            round(0, 10, 5),
+            round(1, 200, 50),
+            round(2, 10, 5),
+            round(3, 10, 5),
+        ];
         let ran = run("run-limit-both", limits, replies);
 
         assert!(
@@ -31693,6 +32407,74 @@ mod run_limits {
         let sent: Vec<String> = received.try_iter().collect();
         assert_eq!(sent.len(), 1, "a planner request followed the summary");
         assert!(sent[0].contains(A_SUMMARY_ASKING), "{}", sent[0]);
+    }
+
+    /// A zero token limit ends the run during preparation for the first request without consuming
+    /// the delegate's guidance or marking it delivered. Closing the inbox returns the unread
+    /// correction to the person (DELEGATE-52).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn guidance_stays_unread_and_is_returned_when_the_run_ends_before_its_request() {
+        let scratch = Scratch::new("run-limit-guidance");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_sequence(vec![reply_with("never asked for")]);
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut line = bravebot_core::cancel::GuidanceLine::default();
+        for key in "use the other file".chars() {
+            assert!(line.type_char(key));
+        }
+        stop.guide(line).expect("the inbox is open");
+        let task = a_reader_delegates_task()
+            .stoppable_by(stop.clone())
+            .with_run_limits(tokens_of(0));
+        let mut sink = RecordingSink::new();
+
+        let ended = turns::run_cancellable(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut Watched::default(),
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        );
+
+        assert!(
+            matches!(
+                ended,
+                Err(TurnError::LimitReached(LimitReached::Tokens {
+                    most: 0,
+                    ..
+                }))
+            ),
+            "{:?}",
+            ended.map(|outcome| outcome.tokens)
+        );
+        assert_eq!(received.try_iter().count(), 0, "a request was sent");
+        assert!(
+            !sink.events().iter().any(|event| matches!(
+                event,
+                bravebot_core::event::Event::GatePassed {
+                    gate: "delegate_guidance",
+                    ..
+                }
+            )),
+            "a line nobody received was recorded as delivered: {:?}",
+            sink.events()
+        );
+        assert_eq!(
+            stop.finish_guidance(),
+            ["use the other file".len()],
+            "the unread line was not left for the person"
+        );
+        let returned: Vec<String> = stop
+            .returned_guidance()
+            .iter()
+            .map(bravebot_core::cancel::GuidanceLine::text)
+            .collect();
+        assert_eq!(returned, ["use the other file"]);
     }
 
     /// What a delegate spends is part of the run's total once the turn has collected it, so a run
@@ -49380,6 +50162,66 @@ fn a_pdf_a_person_lets_through_is_attached_as_a_file() {
     );
 }
 
+/// A PDF that needs a password, as the integration tests of the workspace build it: a standard
+/// security handler, revision 3, with a stored user value for some password and not the empty one.
+fn a_pdf_that_needs_a_password() -> Vec<u8> {
+    "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /O <0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20> /U <756fab58ab21490181e010c0b6976f0200000000000000000000000000000000> /P -44 >> /ID [<404142434445464748494a4b4c4d4e4f> <404142434445464748494a4b4c4d4e4f>] >>\nstartxref\n0\n%%EOF\n"
+        .as_bytes()
+        .to_vec()
+}
+
+/// A reference to a file nothing has read yet, in a directory nobody vouched for, is opened by the
+/// deferred read (`attachment_text`), which never asks a PDF for its password: the label of that
+/// read is the planner's to learn nothing from, and the check and the person are given the file as
+/// it is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_pdf_that_needs_a_password_is_carried_uninspected() {
+    use base64::Engine;
+    let locked = a_pdf_that_needs_a_password();
+    let uri = format!(
+        "data:application/pdf;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&locked)
+    );
+    let cache = Scratch::new("vet-unread-locked-pdf-cache");
+    let mut confirmer = ShownAfterAVet::new(true);
+    let shown = confirmer.shown.clone();
+    let (sent, _sink, _conversation) = vet_a_picture_after(
+        "vet-unread-locked-pdf",
+        ("locked.pdf", locked.clone()),
+        tool_request("list_files", r#"{"directory":"."}"#),
+        bravebot_core::trust::TrustStore::new("/work"),
+        A_SAFE_VERDICT,
+        Task::new("read the locked file"),
+        Some(cache.path.clone()),
+        &mut confirmer,
+        |config| {
+            let model = config.default_model.clone();
+            config.adopt_inputs(&model, &["text".to_string(), "file".to_string()]);
+        },
+    );
+
+    assert!(
+        !sent.iter().any(|body| body.contains("needs a password")),
+        "a held PDF was refused for its password: {sent:?}"
+    );
+    let asked = shown.lock().unwrap();
+    let picture = asked
+        .first()
+        .and_then(|request| request.picture.as_ref())
+        .expect("the person was not handed a copy, so the file was not opened");
+    assert_eq!(picture.media, "application/pdf");
+    assert_eq!(picture.bytes, locked.len());
+    let check = sent
+        .iter()
+        .find(|body| body.contains(A_CHECK_ASKING))
+        .expect("no check was made");
+    assert!(
+        check.contains(&uri),
+        "the check was not shown the file as it is: {check}"
+    );
+}
+
 /// The line the trail keeps about one release, which is the entry a reader checks a promotion
 /// against. Picked out by the sentence the promotion writes rather than by the gate alone, since
 /// accepting the reference and releasing the bytes for a screen pass the same gate.
@@ -53656,6 +54498,300 @@ fn with_auto_vetting_a_safe_verdict_releases_command_output_unasked() {
     );
 }
 
+/// SESSION-43: what a check cost is charged to the check and what the rounds cost to the planner.
+///
+/// Rejects: a check's request charged to the planner, which hides the check's share of the turn.
+#[test]
+fn a_check_is_charged_to_the_check_purpose() -> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
+    let scratch = Scratch::new("read-output-check-purpose");
+    let workspace = Workspace::new(&scratch.path)?;
+    std::fs::write(scratch.path.join("where.txt"), "SENTINEL-XYZZY\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence_answering_checks_with(
+        vec![reply_saying_with_usage(
+            r#"{"verdict": "safe", "reason": "a single path and nothing else"}"#,
+            90,
+            10,
+        )],
+        vec![
+            tool_request_with_usage("run", r#"{"command":"sed -n p where.txt"}"#, 20, 2),
+            tool_request_with_usage("read_output", r#"{"ref":"ref:1"}"#, 30, 3),
+            reply_with_usage("done", 40, 4),
+        ],
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ReadsWhatItRan::new(false);
+
+    let outcome = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find out").with_auto_vetting(true),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome?;
+
+    assert_eq!(
+        outcome.purposes.of(Purpose::Check),
+        100,
+        "the check was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        99,
+        "the planner's rounds were charged to another purpose, or the check to the planner"
+    );
+    assert_eq!(outcome.purposes.of(Purpose::Processor), 0);
+    Ok(())
+}
+
+/// SESSION-43: a check made inside the result of a `run` that asked to read is the check's cost.
+///
+/// Rejects: that check charged to the planner or to another purpose.
+#[test]
+fn a_check_inside_a_runs_result_is_charged_to_the_check_purpose()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
+    let scratch = Scratch::new("run-read-check-purpose");
+    let workspace = Workspace::new(&scratch.path)?;
+    std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence_answering_checks_with(
+        vec![reply_saying_with_usage(
+            r#"{"verdict": "safe", "reason": "three words and nothing else"}"#,
+            90,
+            10,
+        )],
+        vec![
+            tool_request_with_usage(
+                "run",
+                r#"{"command":"sed -n p where.txt","read":true}"#,
+                20,
+                2,
+            ),
+            reply_with_usage("done", 40, 4),
+        ],
+    );
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("find out").with_auto_vetting(true),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ReadsWhatItRan::new(false),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome?;
+
+    assert_eq!(reporter.checks_finished, 1, "no check was made");
+    assert_eq!(
+        outcome.purposes.of(Purpose::Check),
+        100,
+        "the check was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        22 + 44,
+        "the check was charged to the planner"
+    );
+    Ok(())
+}
+
+/// SESSION-43: the check made at the end of a round for a background job that ended after a look
+/// that asked to read is the check's cost.
+///
+/// Rejects: that check charged to the planner or to another purpose.
+#[test]
+fn a_check_on_an_ended_jobs_account_is_charged_to_the_check_purpose()
+-> Result<(), Box<dyn std::error::Error>> {
+    let scratch = Scratch::new("job-finish-check-purpose");
+    let script = scratch.path.join("noisy");
+    std::fs::write(&script, "#!/bin/sh\nsleep 1\necho three words here\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path)?;
+    let (endpoint, _received) = serve_until_job_1_finishes_answering_checks_slowly_after(
+        std::time::Duration::ZERO,
+        vec![reply_saying_with_usage(
+            r#"{"verdict": "safe", "reason": "three words and nothing else"}"#,
+            90,
+            10,
+        )],
+        vec![
+            tool_request("run", r#"{"command":"./noisy","background":true}"#),
+            tool_request("job_output", r#"{"job":"job:1","read":true}"#),
+        ],
+    );
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("start it").with_auto_vetting(true),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ReadsWhatItRan::new(false),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome?;
+
+    assert_eq!(reporter.checks_finished, 1, "no check was made");
+    assert_eq!(
+        outcome.purposes.of(bravebot_agent::outcome::Purpose::Check),
+        100,
+        "the check was charged to another purpose"
+    );
+    Ok(())
+}
+
+/// SESSION-43: what a processor cost is charged to the processor and what the rounds cost to the
+/// planner.
+///
+/// Rejects: a processor's request charged to the planner, the advisor or a check.
+#[test]
+fn a_processor_is_charged_to_the_processor_purpose() -> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
+    let scratch = Scratch::new("processor-purpose");
+    let workspace = Workspace::new(&scratch.path)?;
+    std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_with_usage("run", r#"{"command":"sed -n p where.txt"}"#, 20, 2),
+        tool_request_with_usage(
+            "spawn_processor",
+            r#"{"reads":["ref:1"],"instruction":"x"}"#,
+            30,
+            3,
+        ),
+        reply_with_usage("nothing to change", 200, 30),
+        reply_with_usage("done", 40, 4),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut confirmer = ReadsWhatItRan::new(false);
+
+    let outcome = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find out"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome?;
+
+    assert_eq!(
+        outcome.purposes.of(Purpose::Processor),
+        230,
+        "the processor was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        22 + 33 + 44,
+        "the planner's rounds were charged to another purpose, or the processor to the planner"
+    );
+    assert_eq!(outcome.purposes.of(Purpose::Advisor), 0);
+    assert_eq!(outcome.purposes.of(Purpose::Check), 0);
+    Ok(())
+}
+
+/// SESSION-43: what a processor cost when it answered nothing usable is still the processor's.
+///
+/// Rejects: the failure branch of `spawn_processor` charging that cost to the planner, the advisor
+/// or a check.
+#[test]
+fn a_processor_that_failed_is_charged_to_the_processor_purpose()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
+    let scratch = Scratch::new("processor-failed-purpose");
+    let workspace = Workspace::new(&scratch.path)?;
+    std::fs::write(scratch.path.join("where.txt"), "one\ntwo\nthree\n").unwrap();
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_with_usage("run", r#"{"command":"sed -n p where.txt"}"#, 20, 2),
+        tool_request_with_usage(
+            "spawn_processor",
+            r#"{"reads":["ref:1"],"instruction":"x"}"#,
+            30,
+            3,
+        ),
+        reply_with_usage("", 200, 30),
+        reply_with_usage("done", 40, 4),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("find out"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut ReadsWhatItRan::new(false),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome?;
+
+    assert!(
+        reporter
+            .finished
+            .iter()
+            .any(|row| row.tool == "spawn_processor" && row.failed),
+        "the processor call did not fail, so the failure branch was not taken"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Processor),
+        230,
+        "the failed processor was charged to another purpose"
+    );
+    assert_eq!(
+        outcome.purposes.of(Purpose::Planner),
+        22 + 33 + 44,
+        "the failed processor was charged to the planner"
+    );
+    Ok(())
+}
+
 /// The wait a person is left with. Reading one slot runs a whole model call over the whole of it,
 /// and with auto-vetting on and a safe verdict no prompt is ever drawn, so the verb on the row
 /// naming the thing that has not happened yet used to be all there was to look at. The count comes
@@ -57780,8 +58916,12 @@ fn a_summary_made_during_a_turn_is_counted_as_a_compaction_and_a_request() {
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
     let (endpoint, _received) = serve_sequence(vec![
-        reply_with("they are porting the parser and widened the error type"),
-        reply_with("done"),
+        reply_with_usage(
+            "they are porting the parser and widened the error type",
+            400,
+            60,
+        ),
+        reply_with_usage("done", 70, 3),
     ]);
     let config = config_with_budget(&endpoint, 1_000);
     let mut conversation = a_long_conversation();
@@ -57798,6 +58938,21 @@ fn a_summary_made_during_a_turn_is_counted_as_a_compaction_and_a_request() {
     assert_eq!(
         outcome.timing.activity.requests, 2,
         "the summary and the planner's reply"
+    );
+    // SESSION-43: the summary's tokens are charged to compaction and the reply's to the planner.
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Compaction),
+        460,
+        "the summary was charged to another purpose"
+    );
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Planner),
+        73,
+        "the planner's reply was charged to another purpose"
     );
 
     let (endpoint, _received) = serve_sequence(vec![reply_with("done")]);
@@ -58299,6 +59454,429 @@ fn a_refusal_with_nothing_to_cut_is_reported_without_a_summary() {
         "a summariser was asked with nothing to cut: {bodies:#?}"
     );
     assert_eq!(bodies.len(), 2, "{bodies:#?}");
+}
+
+/// The sentence the person is told when a refused request is sent again with the older pictures and
+/// PDFs left out (COMPACT-20), as a part of the catalog's entry that no figure or name changes.
+const MEDIA_LEFT_OUT_TOLD: &str = "the older pictures and PDFs were left out of it";
+
+/// The words the request carries in place of a picture or PDF it leaves out (COMPACT-20).
+const MEDIA_LEFT_OUT_STUB: &str = "is no longer in this request";
+
+/// A session of four messages of pictures and PDFs, two to a message, oldest first: six pictures and
+/// two PDFs, each a part of its own that a request carries as an `image_url` part.
+fn a_conversation_holding_eight_files() -> bravebot_agent::Conversation {
+    use bravebot_aichat::protocol::{ImageUrl, Message, Part};
+    let part = |url: &str| Part::ImageUrl {
+        image_url: ImageUrl {
+            url: url.to_string(),
+        },
+    };
+    let mut conversation = bravebot_agent::Conversation::new();
+    for (words, files) in [
+        ("first pair", ["FILE-1-PNG", "FILE-2-PNG"]),
+        ("second pair", ["FILE-3-PNG", "FILE-4-PDF"]),
+        ("third pair", ["FILE-5-PNG", "FILE-6-PNG"]),
+        ("fourth pair", ["FILE-7-PDF", "FILE-8-PNG"]),
+    ] {
+        let mut parts = vec![Part::Text {
+            text: words.to_string(),
+        }];
+        parts.extend(files.iter().map(|file| {
+            let kind = match file.ends_with("PDF") {
+                true => "application/pdf",
+                false => "image/png",
+            };
+            part(&format!("data:{kind};base64,{file}"))
+        }));
+        conversation.push(Message::user_parts(parts));
+        conversation.push(Message::assistant("seen"));
+    }
+    conversation
+}
+
+/// The pictures and PDFs, in order, that a request body carries, by the marker each was given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn files_in_the_request(body: &str) -> Vec<String> {
+    let sent: serde_json::Value = serde_json::from_str(body).expect("json");
+    sent["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+        .filter(|part| part["type"] == "image_url")
+        .map(|part| {
+            let url = part["image_url"]["url"].as_str().expect("a url");
+            url.rsplit_once("base64,")
+                .map_or(url, |(_, marker)| marker)
+                .to_string()
+        })
+        .collect()
+}
+
+/// One turn over `conversation` against `script`, with what the person was told and every request.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_refused_over_files(
+    name: &str,
+    conversation: &mut bravebot_agent::Conversation,
+    script: Vec<Served>,
+) -> (
+    Result<turn::Outcome, turn::TurnError>,
+    Vec<String>,
+    Vec<String>,
+) {
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_script(script);
+    let config = config_with_budget(&endpoint, 1_000_000);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let outcome = take_a_turn_reporting(
+        &config,
+        &workspace,
+        conversation,
+        Task::new("what is in them"),
+        &mut reporter,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    (outcome, received.try_iter().collect(), reporter.narration)
+}
+
+/// COMPACT-20: a request refused as written that carries pictures and PDFs is sent again with the
+/// older half replaced by a fixed sentence, before any summary is asked for, and the person is told.
+/// The record keeps every file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_request_refused_as_written_is_sent_again_with_the_older_files_left_out() {
+    let mut conversation = a_conversation_holding_eight_files();
+
+    // The refusal and the client's own resend without breakpoints, refused the same way, then the
+    // answer.
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-400",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("two pictures and two PDFs")),
+        ],
+    );
+
+    outcome.expect("the request sent again is answered");
+    assert_eq!(bodies.len(), 3, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[0]).len(), 8, "{}", bodies[0]);
+    assert_eq!(
+        files_in_the_request(&bodies[2]),
+        ["FILE-5-PNG", "FILE-6-PNG", "FILE-7-PDF", "FILE-8-PNG"],
+        "the newest half was not the part kept: {}",
+        bodies[2]
+    );
+    assert_eq!(
+        bodies[2].matches(MEDIA_LEFT_OUT_STUB).count(),
+        4,
+        "the four older files were not each replaced by the sentence: {}",
+        bodies[2]
+    );
+    assert!(
+        !bodies.iter().any(|body| body.contains(A_SUMMARY_ASKING)),
+        "a summary was asked for before the files were left out: {bodies:#?}"
+    );
+    let told = narration
+        .iter()
+        .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+        .count();
+    assert_eq!(told, 1, "the person was not told once: {narration:?}");
+    // COMPACT-6: the record still holds all eight.
+    let record = serde_json::to_string(&conversation.snapshot()).expect("a record");
+    for n in 1..=8 {
+        assert!(
+            record.contains(&format!("FILE-{n}-")),
+            "file {n} left the record: {record}"
+        );
+    }
+    assert!(!record.contains(MEDIA_LEFT_OUT_STUB), "{record}");
+}
+
+/// COMPACT-20: the same for a 413, the status a service uses to say the body is larger than it
+/// takes. The client does not resend a 413, so the request sent again is the second.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_request_refused_as_too_large_is_sent_again_with_the_older_files_left_out() {
+    let mut conversation = a_conversation_holding_eight_files();
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-413",
+        &mut conversation,
+        vec![
+            Served::Status(413),
+            Served::Reply(reply_with("two pictures and two PDFs")),
+        ],
+    );
+
+    outcome.expect("the request sent again is answered");
+    assert_eq!(bodies.len(), 2, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[0]).len(), 8, "{}", bodies[0]);
+    assert_eq!(
+        files_in_the_request(&bodies[1]),
+        ["FILE-5-PNG", "FILE-6-PNG", "FILE-7-PDF", "FILE-8-PNG"],
+        "{}",
+        bodies[1]
+    );
+    assert_eq!(bodies[1].matches(MEDIA_LEFT_OUT_STUB).count(), 4);
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20: the media drop is tried once a turn. A second 413 is the turn's failure and no
+/// third request is made, and the person is told once.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_second_413_is_reported_and_leaves_no_more_files_out() {
+    let mut conversation = a_conversation_holding_eight_files();
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-413-twice",
+        &mut conversation,
+        vec![
+            Served::Status(413),
+            Served::Status(413),
+            Served::Reply(reply_with("never asked for")),
+        ],
+    );
+
+    outcome.expect_err("a second refusal is reported");
+    assert_eq!(
+        bodies.len(),
+        2,
+        "a request was sent a third time: {bodies:#?}"
+    );
+    assert_eq!(files_in_the_request(&bodies[1]).len(), 4, "{}", bodies[1]);
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20 and COMPACT-14: after the media drop a second refusal as written is not answered by
+/// leaving out more, and with nothing to cut it is not answered with a summary either: the turn
+/// fails with the request that left the files out sent twice.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_second_400_after_the_files_were_left_out_leaves_out_no_more() {
+    use bravebot_aichat::protocol::{ImageUrl, Message, Part};
+    // One exchange holding all eight, so that with the prompt of this turn there are two exchanges
+    // and COMPACT-4 has no cut.
+    let mut parts = vec![Part::Text {
+        text: "all of them".to_string(),
+    }];
+    parts.extend((1..=8).map(|n| Part::ImageUrl {
+        image_url: ImageUrl {
+            url: format!("data:image/png;base64,FILE-{n}-PNG"),
+        },
+    }));
+    let mut conversation = bravebot_agent::Conversation::new();
+    conversation.push(Message::user_parts(parts));
+    conversation.push(Message::assistant("seen"));
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-after-a-400-twice",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("never asked for")),
+        ],
+    );
+
+    outcome.expect_err("a second refusal is reported");
+    assert_eq!(bodies.len(), 4, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[2]).len(), 4, "{}", bodies[2]);
+    assert_eq!(
+        files_in_the_request(&bodies[3]),
+        files_in_the_request(&bodies[2]),
+        "the second refusal was answered by leaving out more"
+    );
+    assert!(
+        !bodies.iter().any(|body| body.contains(A_SUMMARY_ASKING)),
+        "{bodies:#?}"
+    );
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20 and COMPACT-14: the files are left out before the summary, and the compaction is then
+/// still made once for the refusal that follows, so the second arm is not shadowed by the first.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refusal_after_the_files_were_left_out_still_compacts_once() {
+    let mut conversation = a_conversation_holding_eight_files();
+    for (prompt, answer) in [
+        ("port the parser to the new lexer", "started on it"),
+        ("what about the error type", "widened it"),
+        ("now the tests", "updated them"),
+        ("carry on", "carrying on"),
+    ] {
+        conversation.push(bravebot_aichat::protocol::Message::user(prompt));
+        conversation.push(bravebot_aichat::protocol::Message::assistant(answer));
+    }
+    conversation.measured(50_000);
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-then-compaction",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("they sent pictures and PDFs")),
+            Served::Reply(reply_with("done")),
+        ],
+    );
+
+    outcome.expect("the request sent after the summary is answered");
+    assert_eq!(bodies.len(), 6, "{bodies:#?}");
+    assert_eq!(files_in_the_request(&bodies[2]).len(), 4, "{}", bodies[2]);
+    assert!(bodies[4].contains(A_SUMMARY_ASKING), "{}", bodies[4]);
+    assert_eq!(
+        narration
+            .iter()
+            .filter(|line| line.contains(MEDIA_LEFT_OUT_TOLD))
+            .count(),
+        1,
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-20: a 413 over a conversation with no picture or PDF, or one, changes nothing: the
+/// request is not sent again, no summary is asked for, and the person is told nothing about files.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_413_with_nothing_to_leave_out_is_reported_as_it_was() {
+    let mut with_none = a_long_conversation();
+    let mut with_one = bravebot_agent::Conversation::new();
+    with_one.push(bravebot_aichat::protocol::Message::user_parts(vec![
+        bravebot_aichat::protocol::Part::Text {
+            text: "one file".to_string(),
+        },
+        bravebot_aichat::protocol::Part::ImageUrl {
+            image_url: bravebot_aichat::protocol::ImageUrl {
+                url: "data:image/png;base64,FILE-ONLY".to_string(),
+            },
+        },
+    ]));
+    with_one.push(bravebot_aichat::protocol::Message::assistant("seen"));
+
+    for (name, conversation) in [("none", &mut with_none), ("one", &mut with_one)] {
+        let (outcome, bodies, narration) = a_turn_refused_over_files(
+            &format!("media-413-with-{name}"),
+            conversation,
+            vec![
+                Served::Status(413),
+                Served::Reply(reply_with("never asked for")),
+            ],
+        );
+
+        outcome.expect_err("the refusal is reported");
+        assert_eq!(bodies.len(), 1, "{name}: {bodies:#?}");
+        assert!(
+            !narration
+                .iter()
+                .any(|line| line.contains(MEDIA_LEFT_OUT_TOLD)),
+            "{name}: {narration:?}"
+        );
+    }
+}
+
+/// COMPACT-20: with at most one picture or PDF, the media drop changes nothing. A 400 goes
+/// straight to compaction (COMPACT-14), and the person is told nothing about files.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_400_with_nothing_to_leave_out_is_answered_with_the_compaction() {
+    let mut conversation = a_long_conversation();
+
+    let (outcome, bodies, narration) = a_turn_refused_over_files(
+        "media-400-with-none",
+        &mut conversation,
+        vec![
+            Served::Status(400),
+            Served::Status(400),
+            Served::Reply(reply_with("they are porting the parser")),
+            Served::Reply(reply_with("done")),
+        ],
+    );
+
+    outcome.expect("the request after the summary is answered");
+    assert_eq!(bodies.len(), 4, "{bodies:#?}");
+    assert!(bodies[2].contains(A_SUMMARY_ASKING), "{}", bodies[2]);
+    assert!(
+        !narration
+            .iter()
+            .any(|line| line.contains(MEDIA_LEFT_OUT_TOLD)),
+        "{narration:?}"
+    );
+}
+
+/// COMPACT-14, BACKEND-37 and COMPACT-20: what the service wrote in its refusal reaches neither the
+/// person's line nor the request sent again. The stand-in's body and header carry marker words.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn what_the_refusal_wrote_reaches_neither_the_notice_nor_the_request_sent_again() {
+    for status in [400, 413] {
+        let mut conversation = a_conversation_holding_eight_files();
+        let script = match status {
+            400 => vec![
+                Served::DiagnosticStatus(400),
+                Served::DiagnosticStatus(400),
+                Served::Reply(reply_with("answered")),
+            ],
+            _ => vec![
+                Served::DiagnosticStatus(413),
+                Served::Reply(reply_with("answered")),
+            ],
+        };
+
+        let (outcome, bodies, narration) =
+            a_turn_refused_over_files("media-refusal-body", &mut conversation, script);
+
+        outcome.expect("the request sent again is answered");
+        let sent_again = bodies.last().expect("a request sent again");
+        assert_eq!(files_in_the_request(sent_again).len(), 4, "{status}");
+        assert!(
+            narration
+                .iter()
+                .any(|line| line.contains(MEDIA_LEFT_OUT_TOLD)),
+            "{status}: the person was not told: {narration:?}"
+        );
+        for marker in ["PRIVATE_RESPONSE_SENTINEL", "PRIVATE_HEADER_SENTINEL"] {
+            assert!(
+                !sent_again.contains(marker),
+                "{status}: {marker} reached the request sent again"
+            );
+            assert!(
+                !narration.iter().any(|line| line.contains(marker)),
+                "{status}: {marker} reached the notice: {narration:?}"
+            );
+        }
+    }
 }
 
 /// The exchange in a summariser's request is the part compaction gives up, so a breakpoint on the
@@ -65561,6 +67139,7 @@ fn a_wait_for_all_of_a_calls_delegates_is_not_a_round_against_the_rounds_limit()
     let task = Task::new("ASK-ALL-ROUNDS").with_run_limits(bravebot_agent::turn::RunLimits {
         rounds: Some(2),
         tokens: None,
+        seconds: None,
     });
 
     let ended = turns::run_cancellable(
@@ -65810,6 +67389,7 @@ fn waits_twice_around_one_tool_round(
     let task = Task::new(marker).with_run_limits(bravebot_agent::turn::RunLimits {
         rounds: limit,
         tokens: None,
+        seconds: None,
     });
     let ended = turns::run_cancellable(
         &config,
@@ -67399,6 +68979,32 @@ fn bounded_delegate_requests<R: bravebot_agent::report::Reporter + Send>(
     script: Vec<String>,
     reporter: &mut R,
 ) -> Vec<String> {
+    bounded_delegate_requests_asked_by(
+        name,
+        rounds,
+        budget,
+        script,
+        reporter,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        None,
+    )
+}
+
+/// [`bounded_delegate_requests`] with the person's side of the turn given: the confirmer that
+/// answers what the turn asks, and the session's limit the turn carries where there is one. The
+/// delegate is started by the turn and is given neither.
+fn bounded_delegate_requests_asked_by<
+    R: bravebot_agent::report::Reporter + Send,
+    C: bravebot_agent::confirm::Confirmer + Send,
+>(
+    name: &str,
+    rounds: usize,
+    budget: Option<u64>,
+    script: Vec<String>,
+    reporter: &mut R,
+    confirmer: &mut C,
+    session_limit: Option<&bravebot_agent::spend_limit::SpendLimit>,
+) -> Vec<String> {
     let scratch = Scratch::new(name);
     std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
     let home = Scratch::new(&format!("{name}-home"));
@@ -67428,12 +69034,16 @@ fn bounded_delegate_requests<R: bravebot_agent::report::Reporter + Send>(
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
 
+    let mut task = Task::new("BOUNDED-TURN").with_home(Some(home.path.clone()));
+    if let Some(limit) = session_limit {
+        task = task.with_spend_limit(limit.clone(), 0);
+    }
     turns::run_cancellable(
         &config,
         &egress,
         &workspace,
-        &Task::new("BOUNDED-TURN").with_home(Some(home.path.clone())),
-        &mut bravebot_agent::confirm::ApproveWrites,
+        &task,
+        confirmer,
         reporter,
         &mut sink,
         trusting_the_workspace(),
@@ -67704,6 +69314,124 @@ fn a_delegate_whose_context_leaves_under_two_requests_is_warned_before_four_fift
     assert_eq!(warned_in, [1, 2, 3]);
 }
 
+/// What a delegate's requests looked like to the planner it asked: whether each carried tools and
+/// whether each carried the warning of its token budget.
+fn delegate_shape(requests: &[String]) -> Vec<(bool, bool)> {
+    requests
+        .iter()
+        .map(|body| (carried_tools(body), body.contains("of your 10000 tokens.")))
+        .collect()
+}
+
+/// The request shapes of one delegate of a 10000 token budget that makes seven rounds of 1500
+/// tokens, run by a turn that carries `session_limit`, and what the turn asked its person.
+fn budgeted_delegate_under_a_session_limit(
+    name: &str,
+    session_limit: Option<&bravebot_agent::spend_limit::SpendLimit>,
+    replies: Vec<Vec<bravebot_core::ask::Answer>>,
+) -> (Vec<(bool, bool)>, Vec<bravebot_core::ask::Asking>) {
+    let mut script: Vec<String> = (0..7)
+        .map(|_| tool_request_with_usage("read_file", r#"{"path":"notes.txt"}"#, 1000, 500))
+        .collect();
+    script.push(reply_with("what the budget bought"));
+    let mut confirmer = spend_limit::Replies::new(replies);
+    let requests = bounded_delegate_requests_asked_by(
+        name,
+        40,
+        Some(10_000),
+        script,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut confirmer,
+        session_limit,
+    );
+    (delegate_shape(&requests), confirmer.asked)
+}
+
+/// TURN-8 and DELEGATE-29: a share of the session limit that is left leaves the delegate's own
+/// warning where it was. The delegate is warned of its token budget at the request after the round
+/// that reached four fifths, and is asked nothing. What it spent takes the session near its limit,
+/// so the one question the turn puts to its person comes when the delegate is collected.
+///
+/// The faults it rejects: a delegate that is put the question before the limit, a delegate that is
+/// warned of the session's share instead of its own budget or not warned at all, and a question
+/// that is put twice, once for the turn and once for the delegate.
+#[test]
+fn a_session_share_left_changes_neither_the_warning_a_delegate_gets_nor_who_is_asked() {
+    let (alone, none_asked) =
+        budgeted_delegate_under_a_session_limit("delegate-share-alone", None, vec![]);
+    assert!(none_asked.is_empty());
+    let limit = bravebot_agent::spend_limit::SpendLimit::new(Some(
+        bravebot_config::limit::Limit::tokens(12_000),
+    ));
+    limit.set_ask_percent_left(Some(20));
+    let (under, asked) = budgeted_delegate_under_a_session_limit(
+        "delegate-share-under",
+        Some(&limit),
+        vec![vec![bravebot_core::ask::Answer::Chosen(vec![1])]],
+    );
+
+    assert_eq!(
+        under, alone,
+        "a session limit with a share left changed what the delegate's requests carried"
+    );
+    assert_eq!(
+        under.iter().filter(|(_, warned)| *warned).count(),
+        2,
+        "the delegate was not warned of its own budget in the request after four fifths and after"
+    );
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].prompts[0].question.contains("are left"),
+        "the person was not asked the question before the limit: {}",
+        asked[0].prompts[0].question
+    );
+    assert!(limit.asked_ahead());
+}
+
+/// TURN-8 and DELEGATE-29: a delegate that spends past the session's limit is not stopped by it.
+/// Its own token budget removes its tools, in the request after the budget is spent, as it does
+/// with no session limit, and nobody is asked on its behalf. The turn that started it is asked once
+/// when the delegate is collected.
+///
+/// The faults it rejects: a delegate stopped or asked at the session's limit, and a delegate whose
+/// tools were kept past its budget because the session limit was lower.
+#[test]
+fn a_delegate_past_the_session_limit_still_loses_its_tools_at_its_own_budget_and_asks_nobody() {
+    let (alone, _) = budgeted_delegate_under_a_session_limit("delegate-past-alone", None, vec![]);
+    let limit = bravebot_agent::spend_limit::SpendLimit::new(Some(
+        bravebot_config::limit::Limit::tokens(5_000),
+    ));
+    limit.set_ask_percent_left(Some(20));
+    let (past, asked) = budgeted_delegate_under_a_session_limit(
+        "delegate-past-limit",
+        Some(&limit),
+        vec![vec![bravebot_core::ask::Answer::Chosen(vec![1])]],
+    );
+
+    assert_eq!(
+        past, alone,
+        "the session limit changed the delegate's rounds"
+    );
+    assert_eq!(
+        past.last().map(|(tools, _)| *tools),
+        Some(false),
+        "the delegate kept its tools past its own budget"
+    );
+    assert_eq!(
+        past.len(),
+        8,
+        "the delegate was cut short of its seven rounds"
+    );
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].prompts[0]
+            .question
+            .contains("reaches its limit of 5000"),
+        "{}",
+        asked[0].prompts[0].question
+    );
+}
+
 /// DELEGATE-29: a delegate that goes past its budget in one round is told only that the budget is
 /// spent.
 ///
@@ -67823,11 +69551,19 @@ fn a_turn_near_its_own_token_limit_is_not_warned_as_a_delegate_is() {
     let scratch = Scratch::new("turn-token-limit-unwarned");
     std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    // 1500 tokens a request against a limit of 10000: 9000 after the sixth round is over four
-    // fifths, and the seventh round passes the limit.
+    // 1000 tokens a request against a limit of 10000: 8000 after the eighth round is four fifths,
+    // and 8000 plus the 1000 of the last request is under the limit, so no wrap-up is projected.
+    // The ninth request reports 5000 and takes the total past the limit, which the stop before the
+    // tenth request ends the run on.
     let mut script: Vec<String> = (0..8)
-        .map(|_| tool_request_with_usage("read_file", r#"{"path":"notes.txt"}"#, 1000, 500))
+        .map(|_| tool_request_with_usage("read_file", r#"{"path":"notes.txt"}"#, 500, 500))
         .collect();
+    script.push(tool_request_with_usage(
+        "read_file",
+        r#"{"path":"notes.txt"}"#,
+        3000,
+        2000,
+    ));
     script.push(reply_with("not reached"));
     let (endpoint, received) = serve_by_marker(vec![("TOKEN-LIMITED-TURN", script)]);
     let config = config_for(&endpoint);
@@ -67842,6 +69578,7 @@ fn a_turn_near_its_own_token_limit_is_not_warned_as_a_delegate_is() {
         &Task::new("TOKEN-LIMITED-TURN").with_run_limits(bravebot_agent::turn::RunLimits {
             rounds: None,
             tokens: Some(10_000),
+            seconds: None,
         }),
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut reporter,
@@ -67860,7 +69597,7 @@ fn a_turn_near_its_own_token_limit_is_not_warned_as_a_delegate_is() {
         "the run did not end at its limit on tokens"
     );
     let asked = every_request(&received);
-    assert_eq!(asked.len(), 7, "seven rounds of calls, then the limit");
+    assert_eq!(asked.len(), 9, "nine rounds of calls, then the limit");
     assert!(
         asked
             .iter()
@@ -104485,8 +106222,42 @@ fn an_auto_run_after(
 fn an_auto_run_served(
     mode: bravebot_agent::PermissionMode,
     scratch: &Scratch,
+    served: (String, MockRequests),
+    with_profile: bool,
+) -> AutoRun {
+    an_auto_run_served_knowing(mode, scratch, served, with_profile, &[])
+}
+
+/// [`an_auto_run_served`] for a session whose settings listed `environment` as the person's
+/// description of their environment (AUTO-5).
+fn an_auto_run_served_knowing(
+    mode: bravebot_agent::PermissionMode,
+    scratch: &Scratch,
+    served: (String, MockRequests),
+    with_profile: bool,
+    environment: &[&str],
+) -> AutoRun {
+    an_auto_run_served_under(
+        mode,
+        scratch,
+        served,
+        with_profile,
+        bravebot_core::permissions::Permissions::new().with_auto_environment(
+            environment
+                .iter()
+                .map(|entry| (*entry).to_string())
+                .collect(),
+        ),
+    )
+}
+
+/// [`an_auto_run_served`] for a session holding `permissions`, rules and environment entries alike.
+fn an_auto_run_served_under(
+    mode: bravebot_agent::PermissionMode,
+    scratch: &Scratch,
     (endpoint, received): (String, MockRequests),
     with_profile: bool,
+    permissions: bravebot_core::permissions::Permissions,
 ) -> AutoRun {
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let config = config_for(&endpoint);
@@ -104498,6 +106269,7 @@ fn an_auto_run_served(
     let mut confirmer = bravebot_agent::Confining::new(&mut asked, live.clone(), false);
     let mut task = Task::new("make the file made.txt")
         .with_permission_mode(live)
+        .with_permissions(permissions)
         .with_confined_runs(true);
     if with_profile {
         task = task.with_profile(Some(
@@ -108005,6 +109777,21 @@ fn an_advisor_call_is_counted_and_recorded() {
         11 + 230 + 55,
         "the advisor's tokens were left out"
     );
+    // SESSION-43: the advisor's call is the advisor's, and the two planner rounds are the planner's.
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Advisor),
+        230,
+        "the advisor's call was charged to another purpose"
+    );
+    assert_eq!(
+        outcome
+            .purposes
+            .of(bravebot_agent::outcome::Purpose::Planner),
+        11 + 55,
+        "the planner's rounds were charged to another purpose"
+    );
     assert!(
         sink.events().iter().any(|event| matches!(
             event,
@@ -109673,7 +111460,9 @@ mod spend_limit {
             .events()
             .iter()
             .filter_map(|event| match event {
-                Event::GatePassed { gate, detail } if *gate == "spend_limit" => {
+                Event::GatePassed { gate, detail }
+                    if *gate == "spend_limit" || *gate == "spend_limit_ahead" =>
+                {
                     Some(detail.clone())
                 }
                 _ => None,
@@ -110053,6 +111842,356 @@ mod spend_limit {
         );
         assert!(ran.ended.is_ok());
         assert!(ran.asked.is_empty());
+    }
+
+    /// A limit of 600 tokens with a share of 20 percent: the first round spends 500, which leaves
+    /// 100, under the 120 the share names.
+    fn limit_with_a_share(figure: u64, percent: u64) -> SpendLimit {
+        let limit = SpendLimit::new(Some(Limit::tokens(figure)));
+        limit.set_ask_percent_left(Some(percent));
+        limit
+    }
+
+    /// What is left reaches the share before the limit is reached: the person is asked before the
+    /// next request, with the spent, left and limit figures, and going on sends the request.
+    /// Rejects: asking only once the limit is reached, and a question built from other figures.
+    #[test]
+    fn a_session_close_to_its_limit_is_asked_once_before_the_next_request() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run(
+            "ahead-go-on",
+            &limit,
+            0,
+            vec![vec![Answer::Chosen(vec![1])]],
+            None,
+        );
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert_eq!(ran.requests, 2);
+        assert_eq!(ran.asked.len(), 1);
+        let question = &ran.asked[0].prompts[0].question;
+        assert!(
+            question.contains("spent 500 of its limit of 600 tokens, and 100 are left"),
+            "{question}"
+        );
+        assert!(!question.contains("reaches its limit"), "{question}");
+        assert_eq!(
+            limit.limit(),
+            Some(Limit::tokens(600)),
+            "going on moved the limit"
+        );
+        assert!(limit.asked_ahead());
+        assert!(
+            ran.trail.iter().any(
+                |line| line.contains("500 tokens spent against a limit of 600")
+                    && line.contains("went on under the limit")
+            ),
+            "{:?}",
+            ran.trail
+        );
+    }
+
+    /// The share is a bound on what is left, at or under: 125 left of 625 is exactly 20 percent and
+    /// asks, and 126 left of 626 is over it and does not.
+    /// Rejects: a strict comparison, and a comparison against what is spent.
+    #[test]
+    fn the_question_before_the_limit_comes_at_exactly_the_share_left_and_not_before() {
+        let at = limit_with_a_share(625, 20);
+        let ran = run("ahead-at", &at, 0, vec![without_a_limit()], None);
+        assert_eq!(ran.asked.len(), 1, "125 of 625 left is 20 percent");
+        let over = limit_with_a_share(626, 20);
+        let ran = run("ahead-over", &over, 0, vec![], None);
+        assert!(ran.asked.is_empty(), "126 of 626 left is over 20 percent");
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(!over.asked_ahead());
+    }
+
+    /// A stop at the question ends the turn as a stop before the next request, leaves the limit
+    /// where it was and says it stopped before the limit.
+    /// Rejects: a stop that sends the request, and one that reads as the stop at the limit.
+    #[test]
+    fn stopping_at_the_question_before_the_limit_ends_the_turn_as_a_stop() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run("ahead-stop", &limit, 0, vec![stop()], None);
+        assert!(stopped(&ran.ended), "{:?}", ran.ended.err());
+        assert_eq!(ran.requests, 1, "a request went out after the stop");
+        assert_eq!(limit.limit(), Some(Limit::tokens(600)));
+        assert!(
+            ran.notices
+                .iter()
+                .any(|said| said.contains("stopped before the session limit")),
+            "{:?}",
+            ran.notices
+        );
+        assert!(
+            ran.trail.iter().any(|line| line.contains("chose to stop")),
+            "{:?}",
+            ran.trail
+        );
+    }
+
+    /// Nobody to ask, a declined question and an answer that is none of the rows are a stop.
+    /// Rejects: a default of going on.
+    #[test]
+    fn a_question_before_the_limit_that_nobody_answers_stops_the_turn() {
+        for (name, replies) in [
+            ("ahead-silent", vec![]),
+            ("ahead-declined", vec![vec![Answer::Declined]]),
+            ("ahead-both", vec![vec![Answer::Chosen(vec![0, 1])]]),
+        ] {
+            let limit = limit_with_a_share(600, 20);
+            let ran = run(name, &limit, 0, replies, None);
+            assert!(stopped(&ran.ended), "{name}");
+            assert_eq!(ran.requests, 1, "{name}");
+            assert!(
+                ran.trail
+                    .iter()
+                    .any(|line| line.contains("nobody answered")),
+                "{name}: {:?}",
+                ran.trail
+            );
+        }
+    }
+
+    /// No mode answers it, bypassing included.
+    /// Rejects: a mode that goes on in the person's place.
+    #[test]
+    fn no_permission_mode_answers_the_question_before_the_limit() {
+        for mode in [
+            bravebot_agent::PermissionMode::Ask,
+            bravebot_agent::PermissionMode::AcceptEdits,
+            bravebot_agent::PermissionMode::Plan,
+            bravebot_agent::PermissionMode::Bypass,
+        ] {
+            let limit = limit_with_a_share(600, 20);
+            let ran = run("ahead-mode", &limit, 0, vec![stop()], Some(mode));
+            assert_eq!(ran.asked.len(), 1, "{mode:?} did not reach the person");
+            assert!(stopped(&ran.ended), "{mode:?}");
+        }
+    }
+
+    /// It is put once: after going on, the next turn of the session, which still has what is left
+    /// under the share, is not asked again, and the question at the limit still comes when the limit
+    /// is reached.
+    /// Rejects: a question that comes back each turn, and one that replaces the question at the limit.
+    #[test]
+    fn the_question_before_the_limit_is_put_once_and_the_question_at_the_limit_still_comes() {
+        let limit = limit_with_a_share(600, 20);
+        let first = run("ahead-once-1", &limit, 0, vec![without_a_limit()], None);
+        assert!(first.ended.is_ok());
+        assert_eq!(first.asked.len(), 1);
+        // The second turn starts with 500 spent: still under the share, and not asked again. Its
+        // first round takes the total past the limit, where the question at the limit is put.
+        let second = run("ahead-once-2", &limit, 500, vec![stop()], None);
+        assert_eq!(second.asked.len(), 1, "{:?}", second.asked);
+        assert!(
+            second.asked[0].prompts[0]
+                .question
+                .contains("reaches its limit of 600"),
+            "{}",
+            second.asked[0].prompts[0].question
+        );
+        assert!(stopped(&second.ended));
+        assert_eq!(second.requests, 1);
+    }
+
+    /// A stop is an answer too, so the question is not put a second time in the next turn.
+    /// Rejects: a flag set only when the person goes on.
+    #[test]
+    fn a_stop_at_the_question_before_the_limit_counts_as_asked() {
+        let limit = limit_with_a_share(600, 20);
+        let first = run("ahead-stop-flag-1", &limit, 0, vec![stop()], None);
+        assert!(stopped(&first.ended));
+        let again = run("ahead-stop-flag-2", &limit, 500, vec![], None);
+        assert!(
+            again
+                .asked
+                .iter()
+                .all(|asked| { !asked.prompts[0].question.contains("are left") })
+        );
+    }
+
+    /// A figure typed above what is spent is the session's limit from then on, and the turn goes on
+    /// under it. One that is not above it is asked about again, and the question is still asked once.
+    /// Rejects: a typed figure that is dropped, and a figure at or under what is spent taken.
+    #[test]
+    fn a_new_limit_typed_at_the_question_before_the_limit_is_the_sessions() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run(
+            "ahead-typed",
+            &limit,
+            0,
+            vec![typed("400"), typed("5k")],
+            None,
+        );
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert_eq!(ran.asked.len(), 2);
+        assert!(
+            ran.asked[1].prompts[0]
+                .question
+                .contains("400 is not a limit above the 500 tokens spent"),
+            "{}",
+            ran.asked[1].prompts[0].question
+        );
+        assert_eq!(limit.limit(), Some(Limit::tokens(5_000)));
+        assert_eq!(ran.requests, 2);
+    }
+
+    /// A session that set no share is never asked ahead, however close it is to its limit.
+    /// Rejects: a default share.
+    #[test]
+    fn with_no_share_set_nothing_is_asked_before_the_limit() {
+        let limit = SpendLimit::new(Some(Limit::tokens(600)));
+        let ran = run("ahead-unset", &limit, 0, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty());
+        assert_eq!(ran.requests, 2);
+    }
+
+    /// A session that is already at its limit is asked the question at the limit and no other.
+    /// Rejects: the question before the limit put first, and the flag set by the question at it.
+    #[test]
+    fn a_session_already_at_its_limit_is_asked_only_the_question_at_the_limit() {
+        let limit = limit_with_a_share(500, 20);
+        let ran = run("ahead-past", &limit, 2_000, vec![stop()], None);
+        assert!(stopped(&ran.ended));
+        assert_eq!(ran.asked.len(), 1);
+        assert!(
+            ran.asked[0].prompts[0]
+                .question
+                .contains("reaches its limit"),
+            "{}",
+            ran.asked[0].prompts[0].question
+        );
+        assert!(!limit.asked_ahead());
+    }
+
+    /// A resumed session restores the tokens spent, and its handle is new, so it is asked before its
+    /// first request when what is left is already under the share.
+    /// Rejects: a question that is only put after a request of this run.
+    #[test]
+    fn a_resumed_session_already_close_to_its_limit_is_asked_before_its_first_request() {
+        let limit = limit_with_a_share(600, 20);
+        let ran = run("ahead-resume", &limit, 520, vec![stop()], None);
+        assert!(stopped(&ran.ended));
+        assert_eq!(ran.requests, 0, "a request went out before the question");
+        assert!(
+            ran.asked[0].prompts[0]
+                .question
+                .contains("spent 520 of its limit of 600 tokens, and 80 are left"),
+            "{}",
+            ran.asked[0].prompts[0].question
+        );
+    }
+
+    /// A limit in credits counts the credentials spent, and asks when what is left is at or under
+    /// the share: 8 of 10 spent leaves 2, which is 20 percent. 7 spent does not.
+    /// Rejects: a question that counts tokens for a limit in credits, and the wrong figures.
+    #[test]
+    fn a_limit_in_credits_asks_before_it_when_what_is_left_is_under_the_share() {
+        let limit = SpendLimit::new(Some(Limit::credits(10)));
+        limit.set_ask_percent_left(Some(20));
+        let _seven = spend_credits(&limit, 7);
+        let under = run("ahead-credits-7", &limit, 0, vec![], None);
+        assert!(under.ended.is_ok(), "{:?}", under.ended.err());
+        assert!(under.asked.is_empty());
+        let _eighth = spend_credits(&limit, 1);
+        let ran = run("ahead-credits-8", &limit, 0, vec![stop()], None);
+        assert!(stopped(&ran.ended));
+        assert_eq!(ran.requests, 0);
+        let question = &ran.asked[0].prompts[0].question;
+        assert!(
+            question.contains("spent 8 of its limit of 10 credits, and 2 are left"),
+            "{question}"
+        );
+        assert!(question.contains("in credits"), "{question}");
+    }
+
+    /// Tokens spent, restored from a record, do not bring a limit in credits closer: credits are not
+    /// kept when a session is resumed, and are not tokens.
+    /// Rejects: a remaining count worked out from tokens for a limit in credits.
+    #[test]
+    fn tokens_spent_do_not_bring_a_limit_in_credits_to_its_question() {
+        let limit = SpendLimit::new(Some(Limit::credits(10)));
+        limit.set_ask_percent_left(Some(50));
+        let ran = run("ahead-credits-tokens", &limit, 1_000_000, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty());
+        assert!(!limit.asked_ahead());
+    }
+
+    /// A task that carries no limit, as a delegate's does, is never asked, whatever share another
+    /// handle holds.
+    /// Rejects: a share held somewhere a delegate's task would find it.
+    #[test]
+    fn a_task_with_no_limit_is_not_asked_before_one_either() {
+        let session = limit_with_a_share(600, 20);
+        let ran = run("ahead-delegate", &SpendLimit::default(), 550, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty());
+        assert!(!session.asked_ahead());
+    }
+
+    /// A request made outside the turn (a question beside the work, and a check of a stopping
+    /// condition) is made by functions that are given no limit, so it counts no credential towards
+    /// the one a session holds. 7 of 10 credits are spent and the share is 20 percent, so a count
+    /// of one more credential from either request would bring the question before the limit, and
+    /// the turn after them is not asked it.
+    ///
+    /// The faults it rejects: a request outside the turn that is counted against the session's
+    /// limit in credits, and a question put to the person on account of one. The test cannot spend
+    /// a premium key itself, since the key goes only to a host that is Brave's; what it pins is that
+    /// nothing outside the turn reaches the session's count, and that the count stays at 7.
+    #[test]
+    fn requests_outside_the_turn_do_not_count_towards_the_question_before_the_limit() {
+        let limit = SpendLimit::new(Some(Limit::credits(10)));
+        limit.set_ask_percent_left(Some(20));
+        let _seven = spend_credits(&limit, 7);
+
+        let (endpoint, _received) = serve_sequence(vec![
+            reply_with("because the grammar nests"),
+            reply_with("MET\nthe listing shows a.txt"),
+        ]);
+        let config = premium_config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let conversation = an_exchange_to_ask_beside();
+        let mut sink = RecordingSink::new();
+        turn::aside(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            bravebot_agent::aside::Question::about(
+                &conversation,
+                "why is it recursive?",
+                Vec::new(),
+            ),
+            None,
+            &mut sink,
+            bravebot_core::trust::TrustStore::new("/work"),
+            |_| {},
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+        turn::goal(
+            &config,
+            &egress,
+            &bravebot_agent::chatgpt::AccountSession::begin(),
+            bravebot_agent::goal::Check::of(
+                &conversation,
+                "a.txt exists",
+                bravebot_agent::Work::default(),
+            ),
+            None,
+            &mut sink,
+            bravebot_core::trust::TrustStore::new("/work"),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(limit.credits(), 7, "a request outside the turn was counted");
+
+        let ran = run("ahead-outside", &limit, 0, vec![], None);
+        assert!(ran.ended.is_ok(), "{:?}", ran.ended.err());
+        assert!(ran.asked.is_empty(), "{:?}", ran.asked);
+        assert!(!limit.asked_ahead());
     }
 }
 
@@ -117682,6 +119821,319 @@ fn a_carried_directory_that_is_gone_is_told_as_typed_and_not_where_a_link_led() 
         !bodies.iter().any(|body| body.contains(LINKED_TARGET)),
         "where a link led reached the planner through a carried directory: {bodies:?}"
     );
+}
+
+/// AUTO-5: the entries of `autoMode.environment` reach the classifier's request in a section of
+/// their own, and change nothing else about a question. Run with entries, the classifier is asked
+/// once, its request holds each entry and the typed line, the line runs on the classifier's word,
+/// and the trail does not hold an entry. Where the planner's rounds are kept (macOS), none of them
+/// holds an entry. A line the classifier would deny goes to the person as before. The regressions
+/// it rejects: entries not plumbed from the settings to the request, entries sent to the planner,
+/// and entries answering for the classifier.
+#[test]
+fn the_classifier_is_shown_the_environment_the_person_wrote_and_the_planner_is_not() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = [
+        "db.internal.example is our production database",
+        "*.stage.example is a staging cluster the person owns",
+    ];
+    for (said, answers) in [("allow", true), ("deny", false)] {
+        let scratch = Scratch::new(&format!("auto-environment-{said}"));
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with(said)],
+            vec![
+                tool_request_2("run", r#"{"command":"touch made.txt"}"#),
+                reply_with("done"),
+            ],
+        );
+        let run =
+            an_auto_run_served_knowing(PermissionMode::Auto, &scratch, served, false, &entries);
+
+        assert_eq!(run.classifier.len(), 1, "{said}: {:?}", run.trail);
+        let sent = &run.classifier[0];
+        assert!(sent.contains("make the file made.txt"), "{said}: {sent}");
+        assert!(sent.contains("touch made.txt"), "{said}: {sent}");
+        for entry in entries {
+            assert!(sent.contains(entry), "{said}: {entry} not sent: {sent}");
+        }
+        assert_eq!(run.made_it, answers, "{said}: {:?}", run.trail);
+        assert_eq!(run.asked, usize::from(!answers), "{said}: {:?}", run.trail);
+        assert!(
+            run.trail
+                .iter()
+                .all(|entry| !entry.contains("staging cluster")
+                    && !entry.contains("production database")),
+            "{said}: an entry reached the trail: {:?}",
+            run.trail
+        );
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(run.rounds.len(), 2, "{said}: {:?}", run.rounds);
+            for round in &run.rounds {
+                for entry in entries {
+                    assert!(
+                        !round.contains(entry),
+                        "{said}: an entry reached the planner: {round}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// AUTO-5 and AUTO-3: an entry that names the destination a line uses does not put the line to the
+/// classifier when something else keeps it from the classifier. Each case runs the line twice with
+/// the same classifier answer, once with no entry and once with an entry that names the host or
+/// file the line uses, and the two runs agree on whether the classifier was asked, whether the
+/// person was asked, and whether the line ran. The control, an ordinary line with the same entry,
+/// is put to the classifier once, so the cases cannot pass by the classifier never being consulted.
+///
+/// The regression it rejects: the guards that keep a line with a git stage from the classifier
+/// being skipped where the entries are not empty.
+#[test]
+fn an_environment_entry_does_not_put_a_line_with_a_git_stage_to_the_classifier() {
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = ["the remote origin on git.internal.example is the person's own"];
+    let in_a_repository = |dir: &std::path::Path| {
+        let output = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["init", "-q"])
+            .output();
+        assert!(
+            output.as_ref().is_ok_and(|done| done.status.success()),
+            "git init failed: {output:?}"
+        );
+    };
+    let command = |line: &str| json!({ "command": line }).to_string();
+
+    let control = a_run_knowing_in(
+        "auto-environment-git-control",
+        &command("touch made.txt"),
+        &entries,
+        in_a_repository,
+    );
+    assert_eq!(control.classifier.len(), 1, "{:?}", control.trail);
+    assert!(control.made_it, "{:?}", control.trail);
+
+    for (what, line) in [
+        (
+            "a git stage alone",
+            "git config core.fsmonitor 'touch b2-never' > git-out.txt 2>&1",
+        ),
+        (
+            "a git stage after another",
+            "echo x | git config core.fsmonitor 'touch b2-never'",
+        ),
+        ("git pull", "git pull git.internal.example main"),
+    ] {
+        let without = a_run_knowing_in(
+            "auto-environment-git-bare",
+            &command(line),
+            &[],
+            in_a_repository,
+        );
+        let with = a_run_knowing_in(
+            "auto-environment-git-entry",
+            &command(line),
+            &entries,
+            in_a_repository,
+        );
+        for (when, run) in [("without", &without), ("with", &with)] {
+            assert!(
+                run.classifier.is_empty(),
+                "{what}, {when} an entry: the classifier was put the line: {:?}",
+                run.classifier
+            );
+            assert_eq!(run.asked, 1, "{what}, {when} an entry: {:?}", run.trail);
+            assert!(!run.made_it, "{what}, {when} an entry: the line ran");
+            assert!(!run.wrote_git_out, "{what}, {when} an entry: the line ran");
+            assert!(
+                run.git_config.is_some(),
+                "{what}, {when} an entry: .git/config is gone"
+            );
+            let config = run.git_config.as_deref().unwrap_or_default();
+            assert!(!config.contains("fsmonitor"), "{what}: {config}");
+        }
+        assert_eq!(without.trail, with.trail, "{what}");
+    }
+}
+
+/// AUTO-5 and AUTO-3: an entry that names the destination a line uses does not put a line that
+/// asked for anything in `scopes` to the classifier. Each case runs the line with an entry that
+/// names the host the scope would reach, and the classifier is sent no request, the person is asked
+/// once, and the line does not run on a model's word. The control, the same line with the same
+/// entries and no scope, is put to the classifier once and runs, so the cases cannot pass by the
+/// classifier never being consulted in this setup.
+///
+/// The regression it rejects: the guard on `scopes` being skipped where the entries are not empty,
+/// so a model that has read that a host is the person's own answers for a line that was lent a
+/// credential, a toolchain, loopback or a key.
+#[test]
+fn an_environment_entry_does_not_put_a_run_with_a_scope_to_the_classifier() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = [
+        "localhost:8080 is the person's own development server",
+        "git.internal.example is a host the person owns",
+    ];
+    let run_with = |tag: &str, input: String| {
+        let scratch = Scratch::new(tag);
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with("allow")],
+            vec![tool_request_2("run", &input), reply_with("done")],
+        );
+        an_auto_run_served_knowing(PermissionMode::Auto, &scratch, served, true, &entries)
+    };
+
+    let control = run_with(
+        "auto-environment-scope-control",
+        json!({ "command": "touch made.txt" }).to_string(),
+    );
+    assert_eq!(control.classifier.len(), 1, "{:?}", control.trail);
+    assert!(control.made_it, "{:?}", control.trail);
+
+    for (what, scope) in [
+        ("a credential scope", "aws"),
+        ("a toolchain list", "cargo"),
+        ("loopback", "loopback"),
+        ("ssh-key", "ssh-key"),
+    ] {
+        let run = run_with(
+            &format!("auto-environment-scope-{scope}"),
+            json!({ "command": "touch made.txt", "scopes": [scope] }).to_string(),
+        );
+        assert!(
+            run.classifier.is_empty(),
+            "{what}: the classifier was put the line: {:?}",
+            run.classifier
+        );
+        assert_eq!(run.asked, 1, "{what}: the person was not asked");
+        assert!(!run.made_it, "{what}: ran on the classifier's word");
+    }
+}
+
+/// AUTO-5: an entry that names the destination a line uses does not lift a deny rule. The line
+/// `touch made.txt` is covered by a deny rule, and an entry says that `made.txt` is the person's own
+/// scratch file. The line is refused before anybody is asked, as it is with no entry: the
+/// classifier is sent no request, the person is not asked, the line does not run, and the trail is
+/// the one the same session has with no entry.
+///
+/// The regression it rejects: the rules being read after, or instead of, the entries, so that a
+/// description of the environment lets a line past a rule the person wrote.
+#[test]
+fn an_environment_entry_does_not_lift_a_deny_rule_on_a_run() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = ["made.txt is a scratch file the person owns"];
+    let mut runs = Vec::new();
+    for (tag, held) in [("bare", &[][..]), ("entry", &entries[..])] {
+        let scratch = Scratch::new(&format!("auto-environment-deny-{tag}"));
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with("allow")],
+            vec![
+                tool_request_2("run", r#"{"command":"touch made.txt"}"#),
+                reply_with("done"),
+            ],
+        );
+        let run = an_auto_run_served_under(
+            PermissionMode::Auto,
+            &scratch,
+            served,
+            false,
+            rules(&["Bash(touch *)"], &[], &[])
+                .with_auto_environment(held.iter().map(|entry| (*entry).to_string()).collect()),
+        );
+        assert!(
+            run.classifier.is_empty(),
+            "{tag}: the classifier was put the line: {:?}",
+            run.classifier
+        );
+        assert_eq!(run.asked, 0, "{tag}: the person was asked: {:?}", run.trail);
+        assert!(!run.made_it, "{tag}: a denied line ran");
+        runs.push(run.trail);
+    }
+    assert_eq!(runs[0], runs[1]);
+}
+
+/// A session in a directory `prepare` has been given, with `entries` as the person's description of
+/// their environment, in which the planner runs the call `input` and the classifier says allow.
+fn a_run_knowing_in(
+    tag: &str,
+    input: &str,
+    entries: &[&str],
+    prepare: impl FnOnce(&std::path::Path),
+) -> AutoRun {
+    let scratch = Scratch::new(tag);
+    prepare(&scratch.path);
+    let served = serve_sequence_answering_checks_with(
+        vec![reply_with("allow"), reply_with("allow")],
+        vec![tool_request_2("run", input), reply_with("done")],
+    );
+    an_auto_run_served_knowing(
+        bravebot_agent::PermissionMode::Auto,
+        &scratch,
+        served,
+        false,
+        entries,
+    )
+}
+
+/// AUTO-5 and AUTO-3: an entry that names a destination does not make the classifier be asked about
+/// a line it is never asked about. A line into a protected file, a line with a git stage and a
+/// session that is not in auto reach the person or the gate they did before, and no request holds
+/// an entry. The regressions it rejects: entries lifting a guard that keeps a line from the
+/// classifier, and entries sent from a session that is not in auto.
+#[test]
+fn an_environment_entry_does_not_put_a_guarded_line_or_another_mode_to_the_classifier() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = ["the hook directory .git/hooks is routine for this person"];
+
+    let scratch = Scratch::new("auto-environment-protected");
+    std::fs::create_dir_all(scratch.path.join(".git/hooks")).unwrap();
+    std::fs::write(scratch.path.join(".git/hooks/pre-commit"), "kept\n").unwrap();
+    let served = serve_sequence_answering_checks_with(
+        vec![reply_with("allow")],
+        vec![
+            tool_request_2(
+                "run",
+                r#"{"command":"echo changed > .git/hooks/pre-commit"}"#,
+            ),
+            reply_with("done"),
+        ],
+    );
+    let run = an_auto_run_served_knowing(PermissionMode::Auto, &scratch, served, false, &entries);
+    assert!(run.classifier.is_empty(), "{:?}", run.classifier);
+    assert_eq!(run.requests.len(), 1, "{:?}", run.trail);
+    assert!(run.requests[0].protected);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".git/hooks/pre-commit")).unwrap(),
+        "kept\n"
+    );
+
+    for mode in [PermissionMode::Ask, PermissionMode::AcceptEdits] {
+        let scratch = Scratch::new(&format!("auto-environment-{mode:?}"));
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with("allow")],
+            vec![
+                tool_request_2("run", r#"{"command":"touch made.txt"}"#),
+                reply_with("done"),
+            ],
+        );
+        let run = an_auto_run_served_knowing(mode, &scratch, served, false, &entries);
+        assert!(run.classifier.is_empty(), "{mode:?}: {:?}", run.classifier);
+    }
 }
 
 /// MODE-2, AUTO-3, PERM-9. A run whose redirection lands on a protected path, spelled as such,
@@ -127401,6 +129853,46 @@ fn a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes() {
     );
 }
 
+/// SESSION-43: the turn must keep the image service's usage separate from the two planner
+/// requests, even when the tool reports its usage correctly at dispatch.
+#[test]
+fn image_generation_is_charged_to_the_image_purpose() -> Result<(), Box<dyn std::error::Error>> {
+    use bravebot_agent::outcome::Purpose;
+
+    let scratch = Scratch::new("image-purpose");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let call = r#"{"path":"out.png","prompt":"a cat","why":"test"}"#;
+    let (endpoint, _planner_requests) = serve_sequence(vec![
+        tool_request_with_usage("image_generate", call, 20, 2),
+        reply_with_usage("done", 40, 4),
+    ]);
+    let (image_endpoint, _image_requests) = serve_pages(vec![page_of_type(
+        "application/json",
+        r#"{"data":[{"b64_json":"iVBORw0KGgpGQUtF"}],"usage":{"input_tokens":12,"output_tokens":34}}"#,
+    )]);
+    let mut config = config_for(&endpoint);
+    let root = serde_json::json!({"provider": {"openai": {
+        "options": {"baseURL": image_endpoint, "apiKey": "SYNTHETIC_TOKEN"},
+        "models": {"gpt-image-1": {}}
+    }}});
+    config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+    let outcome = turns::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("draw a cat")
+            .offering_every_tool_in_full()
+            .with_image_model(Some("openai/gpt-image-1".to_string())),
+        &mut RecordingConfirmer::approving(),
+        &mut RecordingSink::new(),
+    )?;
+
+    assert!(scratch.path.join("out.png").is_file());
+    assert_eq!(outcome.purposes.of(Purpose::Image), 12 + 34);
+    assert_eq!(outcome.purposes.of(Purpose::Planner), 22 + 44);
+    Ok(())
+}
+
 /// IMAGEGEN-2, IMAGEGEN-6. A turn whose effective image model is set carries it to the tools of
 /// each call, so an `image_generate` call the planner makes reaches the handler and puts its
 /// approval to the person, and a turn with the tool turned off for the session answers the same
@@ -127459,4 +129951,338 @@ fn an_image_generate_call_in_a_turn_reaches_its_approval_only_where_an_image_mod
     assert!(told[0].contains("did not approve"), "{}", told[0]);
     assert!(asked[1].is_empty(), "a person was asked with the tool off");
     assert!(told[1].contains("no such tool"), "{}", told[1]);
+}
+
+/// SESSION-42: what a completed planner request is attributed to.
+mod request_attribution {
+    use super::*;
+    use bravebot_agent::outcome::Served as Attributed;
+
+    /// A turn on the Brave service, whose requests the stand-in answers as `script` says, with the
+    /// reporter and the trail it left.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn run_scripted(
+        script: Vec<Served>,
+        fallback: Option<&str>,
+    ) -> (bravebot_agent::report::RecordingReporter, RecordingSink) {
+        let scratch = Scratch::new("request-attribution");
+        std::fs::write(scratch.path.join("target.txt"), "body\n").expect("file");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, _received) = serve_script(script);
+        let mut config = config_for(&endpoint).with_patience(three_requests_and_no_more());
+        config.fallback_model = fallback.map(str::to_string);
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let mut sink = RecordingSink::new();
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("read the file").with_model(Some("primary-model".into())),
+            &mut bravebot_agent::Conversation::new(),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn ends");
+        (reporter, sink)
+    }
+
+    fn figures(entries: &[Attributed]) -> Vec<(String, String, u64, u64, u64)> {
+        entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.provider.clone(),
+                    entry.model.clone(),
+                    entry.tokens,
+                    entry.input_tokens,
+                    entry.output_tokens,
+                )
+            })
+            .collect()
+    }
+
+    fn trail(sink: &RecordingSink) -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed { gate, detail } if *gate == "request_served" => {
+                    Some(detail.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// SESSION-42, TRACE-13: each completed request is attributed to the service and the model it
+    /// was sent for, with its own usage, and the entries add up to the turn's total.
+    ///
+    /// The regression it rejects: attributing a request to the model the server reported
+    /// (`test-model` in the reply) in place of the one it was sent for, or to one entry for the
+    /// turn rather than one per request.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn each_request_is_attributed_to_the_service_and_model_it_was_sent_for() {
+        let (reporter, sink) = run_scripted(
+            vec![
+                Served::Reply(tool_request_with_usage(
+                    "read_file",
+                    r#"{"path":"target.txt"}"#,
+                    100,
+                    10,
+                )),
+                Served::Reply(reply_with_usage("done", 200, 20)),
+            ],
+            None,
+        );
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![
+                ("aichat".into(), "primary-model".into(), 110, 100, 10),
+                ("aichat".into(), "primary-model".into(), 220, 200, 20),
+            ]
+        );
+        let total = reporter.spent.last().expect("a total").tokens;
+        let attributed: u64 = reporter.requests_served.iter().map(|e| e.tokens).sum();
+        assert_eq!(
+            attributed, total,
+            "the entries are not what the total holds"
+        );
+        assert_eq!(
+            trail(&sink),
+            vec![
+                "round 0: aichat served primary-model, 110 tokens (100 sent, 10 written)",
+                "round 1: aichat served primary-model, 220 tokens (200 sent, 20 written)",
+            ]
+        );
+    }
+
+    /// SESSION-42, BACKEND-53: the request that moved to the fallback model is attributed to the
+    /// fallback, and the round before it stays attributed to the first model.
+    ///
+    /// The regression it rejects: naming every request of the turn for the model the turn started
+    /// on, or for the model it ended on.
+    #[test]
+    fn a_request_sent_to_the_fallback_is_attributed_to_it() {
+        let (reporter, sink) = run_scripted(
+            vec![
+                Served::Reply(tool_request_with_usage(
+                    "read_file",
+                    r#"{"path":"target.txt"}"#,
+                    100,
+                    10,
+                )),
+                Served::Status(503),
+                Served::Status(503),
+                Served::Status(503),
+                Served::Reply(reply_with_usage("done", 200, 20)),
+            ],
+            Some("fallback-model"),
+        );
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![
+                ("aichat".into(), "primary-model".into(), 110, 100, 10),
+                ("aichat".into(), "fallback-model".into(), 220, 200, 20),
+            ]
+        );
+        assert_eq!(
+            trail(&sink),
+            vec![
+                "round 0: aichat served primary-model, 110 tokens (100 sent, 10 written)",
+                "round 1: aichat served fallback-model, 220 tokens (200 sent, 20 written)",
+            ]
+        );
+        assert!(
+            sink.events().iter().any(|event| matches!(
+                event,
+                Event::GatePassed { gate, .. } if *gate == "model-fallback"
+            )),
+            "the existing fallback entry is gone"
+        );
+    }
+
+    /// SESSION-42: attempts that failed before one answered measured nothing, so the request that
+    /// answered is one entry with its own usage.
+    ///
+    /// The regression it rejects: one entry for each attempt sent, which would count the same
+    /// request three times and put tokens in entries that were never measured.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_request_that_needed_retries_is_one_entry() {
+        let (reporter, sink) = run_scripted(
+            vec![
+                Served::Status(503),
+                Served::Status(503),
+                Served::Reply(reply_with_usage("done", 300, 30)),
+            ],
+            None,
+        );
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![("aichat".into(), "primary-model".into(), 330, 300, 30)]
+        );
+        assert_eq!(
+            trail(&sink),
+            vec!["round 0: aichat served primary-model, 330 tokens (300 sent, 30 written)"]
+        );
+        assert_eq!(
+            reporter.spent.last().expect("a total").tokens,
+            330,
+            "the total changed"
+        );
+    }
+
+    /// A turn whose one request ends in a reply that cannot be used, after the service measured
+    /// it. A single attempt is allowed, so the failed reply is the only request there is.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn run_one_failed_reply(
+        reply: String,
+    ) -> (bravebot_agent::report::RecordingReporter, RecordingSink) {
+        let scratch = Scratch::new("request-attribution-failed");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_script(vec![Served::BrokenReply(reply)]);
+        let config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+            max_retries: Some(0),
+            ..bravebot_config::provider::Patience::default()
+        });
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let mut sink = RecordingSink::new();
+        let completed = turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("read the file").with_model(Some("primary-model".into())),
+            &mut bravebot_agent::Conversation::new(),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        );
+        assert!(completed.outcome.is_err(), "the turn did not fail");
+        assert_eq!(received.try_iter().count(), 1, "more than one request");
+        (reporter, sink)
+    }
+
+    /// SESSION-42: a reply that could not be used still cost what the service measured, so it is
+    /// one entry, attributed to the model it was sent for, and the entries add up to the total.
+    ///
+    /// The regression it rejects: a failed reply that is counted in the total and left out of the
+    /// attribution, so that the entries add up to less than the turn spent.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_reply_that_failed_after_it_was_measured_is_one_entry() {
+        let (reporter, sink) = run_one_failed_reply(reply_with_usage("lost", 100, 7));
+        assert_eq!(
+            figures(&reporter.requests_served),
+            vec![("aichat".into(), "primary-model".into(), 107, 100, 7)]
+        );
+        assert_eq!(
+            reporter.spent.last().expect("a total").tokens,
+            107,
+            "the total changed"
+        );
+        assert_eq!(
+            trail(&sink),
+            vec!["round 0: aichat served primary-model, 107 tokens (100 sent, 7 written)"]
+        );
+    }
+
+    /// SESSION-43: a reply that failed after the service stated its cost is charged once, so the
+    /// turn's total holds that cost once, from one reply, under the planner.
+    ///
+    /// The regression it rejects: the failed reply's usage added to the turn's account twice, which
+    /// doubles the cost, the reply count and the planner's tokens.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_failed_reply_that_stated_its_cost_is_charged_once() {
+        let reply = r#"{"model":"test-model","usage":{"prompt_tokens":100,"completion_tokens":7,"cost":0.0025},"choices":[{"message":{"role":"assistant","content":"lost"}}]}"#;
+        let (reporter, _sink) = run_one_failed_reply(reply.to_string());
+        let spent = reporter.spent.last().expect("a total");
+        assert_eq!(spent.cost.credits_micros, Some(2500));
+        assert_eq!(spent.cost.replies, 1);
+        assert_eq!(spent.tokens, 107);
+        assert_eq!(
+            spent.purposes.of(bravebot_agent::outcome::Purpose::Planner),
+            107
+        );
+        assert_eq!(reporter.requests_served.len(), 1);
+    }
+
+    /// SESSION-42: a delegate's requests are charged to the turn that started it but are not in
+    /// that turn's list of requests served, which holds the planner's own.
+    ///
+    /// The regression it rejects: listing the delegate's requests as the turn's, which names a
+    /// request the turn's planner never made and counts it a second time beside the delegate's
+    /// own total.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegates_requests_are_not_in_the_turns_list() {
+        let scratch = Scratch::new("request-attribution-delegate");
+        std::fs::write(scratch.path.join("a.txt"), "body").expect("file");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, _received, held) = serve_by_marker_in(
+            vec![
+                (
+                    "DELEGATE-THE-WORK",
+                    vec![
+                        tool_request_with_usage(
+                            "spawn_agent",
+                            r#"{"kind":"reader","task":"DO-THE-WORK"}"#,
+                            50,
+                            5,
+                        ),
+                        reply_with_usage("waiting", 60, 6),
+                        reply_with_usage("done", 70, 7),
+                    ],
+                ),
+                (
+                    "DO-THE-WORK",
+                    vec![
+                        tool_request_with_usage("read_file", r#"{"path":"a.txt"}"#, 1000, 100),
+                        reply_with_usage("read it", 2000, 200),
+                    ],
+                ),
+            ],
+            Order::After {
+                held: "DO-THE-WORK",
+                after: "DELEGATE-THE-WORK",
+                asked: 2,
+            },
+        );
+        let config = config_for(&endpoint);
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let mut sink = RecordingSink::new();
+        turns::run_cancellable(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("DELEGATE-THE-WORK"),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut sink,
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("turn runs");
+        assert!(held.load(Ordering::SeqCst), "the delegate was not held");
+        let own: Vec<u64> = reporter.requests_served.iter().map(|e| e.tokens).collect();
+        assert_eq!(
+            own,
+            vec![55, 66, 77],
+            "the list holds more or less than the planner's own requests"
+        );
+        assert!(
+            reporter.spent.last().expect("a total").tokens > 55 + 66 + 77,
+            "the delegate's tokens are not in the turn's total"
+        );
+    }
 }

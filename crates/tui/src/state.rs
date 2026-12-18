@@ -64,6 +64,7 @@ pub use scroller::{Bar, Footer, HintRow, Laid, Panel, Popup, Scroller, TopOfView
 pub use settings::{ProjectClear, wheel_rows_named};
 pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
+pub(crate) use watching::GuidanceDraft;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
 
 /// How many bytes of the model's thinking are kept for the screen, counted from the end.
@@ -619,6 +620,7 @@ pub struct Session {
     /// `None` at rest, on the same footing as the scroller: what decides whether a letter is a
     /// letter or a movement is the mode, never what happens to be on the screen.
     watching: Option<Watching>,
+    pub(crate) guidance: Option<watching::GuidanceDraft>,
     /// The Sessions screen, while it is open (SCREEN-1).
     ///
     /// `None` at rest, on the same footing as the delegate view: it takes every key while it is
@@ -771,6 +773,9 @@ pub struct Session {
     /// separable from the one they cannot: what was spent waiting on them, and what was spent
     /// waiting on the model.
     timing: std::collections::BTreeMap<usize, bravebot_agent::timing::Timing>,
+    /// Each completed planner request attributed to the service and model it was sent to
+    /// (SESSION-42), oldest first.
+    attributed: Vec<bravebot_agent::outcome::Served>,
     /// How large the last request was, and the budget it is compacted at.
     ///
     /// Not the same figure as [`Session::tokens`], which adds every round of every turn together
@@ -958,6 +963,14 @@ pub struct Session {
     /// [`bravebot_agent::roster::Roster`]'s, which the desktop bridge uses as well, and
     /// [`Session::sync_delegates`] copies the result onto the entries.
     roster: bravebot_agent::roster::Roster,
+    pub(crate) board: Option<(bravebot_core::board::Snapshot, std::time::Instant)>,
+    /// The first board row on screen, absent when the board is closed.
+    pub(crate) board_top: Option<u16>,
+    pub(crate) board_digits: String,
+    pub(crate) board_edited: bool,
+    pub(crate) board_release: bool,
+    pub(crate) board_choice: Option<bravebot_core::board::Retry>,
+    pub(crate) confirmed_retry: Option<bravebot_core::board::Retry>,
     /// The points this session can be put back to.
     pub rewind: bravebot_session::rewind::RewindStack,
     /// What the last `/hunks` listed, so a number typed after it names the hunk it was read beside.
@@ -1209,7 +1222,12 @@ pub struct Session {
     /// write the developer's own history, and one that ran twice would see the first run's
     /// prompts. The real session turns it on with [`Session::with_stored_history`].
     persist: bool,
-    /// Whether Tip of the Day is shown on the opening screen (default on).
+    /// Whether Tip of the Day is shown on the opening screen.
+    ///
+    /// Off by default, like `persist`: the tip is chosen by the UTC day, so a session that drew
+    /// it would show different text on different days and a test that counts or searches the
+    /// screen would fail on the days whose tip holds the text. The real session sets it from the
+    /// `tipOfTheDay` setting (on unless the person turned it off) when it starts.
     tip_of_the_day: bool,
     /// Notes already said once, so a standing condition is not repeated every turn.
     ///
@@ -1518,6 +1536,7 @@ impl Session {
             scroller: None,
             last_request: None,
             watching: None,
+            guidance: None,
             sessions_screen: None,
             sessions_screen_hidden: std::collections::HashSet::new(),
             after_the_turn: None,
@@ -1557,6 +1576,7 @@ impl Session {
             split: Default::default(),
             spend: std::collections::BTreeMap::new(),
             timing: std::collections::BTreeMap::new(),
+            attributed: Vec::new(),
             occupancy: Occupancy::Unmeasured,
             served: None,
             recorded_model: None,
@@ -1595,6 +1615,13 @@ impl Session {
             waiting_on: Vec::new(),
             answering: false,
             roster: bravebot_agent::roster::Roster::new(),
+            board: None,
+            board_top: None,
+            board_digits: String::new(),
+            board_edited: false,
+            board_release: false,
+            board_choice: None,
+            confirmed_retry: None,
             running: None,
             movable: None,
             queued: Vec::new(),
@@ -1643,7 +1670,7 @@ impl Session {
             pasted_text: Vec::new(),
             turn_names: NamesFrom::nothing(),
             persist: false,
-            tip_of_the_day: true,
+            tip_of_the_day: false,
             said: Vec::new(),
             started: None,
             model: None,
@@ -1991,6 +2018,13 @@ impl Session {
         self.history.forget_session();
         self.transcript.clear();
         self.roster.clear();
+        self.board = None;
+        self.board_top = None;
+        self.board_choice = None;
+        self.confirmed_retry = None;
+        self.board_digits.clear();
+        self.board_edited = false;
+        self.board_release = false;
         // The edits it listed were in the transcript that is gone (FILES-10).
         self.files = None;
         self.peek = None;
@@ -2016,8 +2050,10 @@ impl Session {
         self.tokens = 0;
         self.split = Default::default();
         self.spend_limit.forget_credits();
+        self.spend_limit.forget_the_question_ahead();
         self.spend.clear();
         self.timing.clear();
+        self.attributed.clear();
         // Goes with the spend rather than staying like the chosen model: it describes the prompt the
         // cleared conversation sent, and the panel prints it beside a cost that is now zero.
         self.cached = None;
@@ -2092,6 +2128,7 @@ impl Session {
         self.stop_aside_beside_a_turn();
         self.aside_flight = None;
         self.watching = None;
+        self.guidance = None;
         self.held_view = None;
         self.sessions_screen = None;
         self.after_the_turn = None;
@@ -3762,6 +3799,34 @@ impl Session {
         self.begin_turn(prompt, taken, Vec::new(), names)
     }
 
+    pub(crate) fn set_board_target(&mut self, count: usize) -> Option<String> {
+        let (view, _) = self.board.as_ref()?;
+        view.target.set(count);
+        if self.a_turn_is_running() {
+            return None;
+        }
+        self.board_edited = true;
+        if count == 0
+            || !view.groups[0]
+                .tasks
+                .iter()
+                .any(|task| matches!(task.waiting, Some(bravebot_core::board::Wait::Slot)))
+        {
+            return None;
+        }
+        self.board_top = None;
+        self.board_release = true;
+        self.driver_prompt_pending = true;
+        Some(self.begin_composed_turn(t!(board_release_report).to_string(), NamesFrom::nothing()))
+    }
+
+    pub(crate) fn confirm_retry(&mut self, choice: bravebot_core::board::Retry) -> String {
+        let prompt = t!(board_retry_report, id = choice.id());
+        self.confirmed_retry = Some(choice);
+        self.driver_prompt_pending = true;
+        self.begin_composed_turn(prompt, NamesFrom::nothing())
+    }
+
     /// Begin the turn `/review` is (CMD-18).
     pub fn start_review(
         &mut self,
@@ -4478,6 +4543,16 @@ impl Session {
         // finished did not finish.
         self.roster.turn_ended();
         self.sync_delegates();
+        // A lost worker may have missed the last board update. Don't keep ticking
+        // a dead delegate's clock or guess how its task ended.
+        if self.board.as_ref().is_some_and(|(view, _)| {
+            view.groups.iter().any(|group| {
+                group.status == bravebot_core::board::Status::Running && group.count() != 0
+            })
+        }) {
+            self.board = None;
+            self.board_top = None;
+        }
         // The driver says which jobs the turn stopped before it says the turn is over. A worker
         // that ended without saying so stopped them all the same, since none outlives its turn,
         // except where the session keeps them: those are still running (RUN-15).
@@ -4622,9 +4697,13 @@ impl Session {
 
     /// [`Session::end_aside`] for a model call that reported its usage, so that the cost is
     /// charged with how it divides into what was read and what was written.
-    pub fn end_aside_of(&mut self, usage: bravebot_aichat::protocol::Usage) {
+    pub fn end_aside_of(
+        &mut self,
+        purpose: bravebot_agent::outcome::Purpose,
+        usage: bravebot_aichat::protocol::Usage,
+    ) {
         self.end_aside(usage.total());
-        self.charged_split(bravebot_session::sessions::Split::of_usage(usage));
+        self.charged_split(bravebot_session::sessions::Split::of_usage(purpose, usage));
     }
 
     /// Leave a manifest run the session started, adding what it cost to the session's total.

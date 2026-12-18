@@ -832,8 +832,10 @@ pub fn start(
 /// own environment.
 ///
 /// On Windows a [`SearchPath::Reduced`] start then sets `NoDefaultCurrentDirectoryInExePath=1`,
-/// after the `inherits` removal and replacing any value this process holds, and a checked start
-/// runs in the root of its drive (see [`windows_exe_lookup_settings`]).
+/// after the `inherits` removal and replacing any value this process holds (see
+/// [`windows_exe_lookup_variable`]). A checked start runs in the root of the filesystem, or of its
+/// drive on Windows, on every platform (see [`run_in_the_root_of_the_drive`]); a kept start keeps
+/// the directory this process has.
 pub fn start_against(
     program: &Resolved,
     inherits: Inherits<'_>,
@@ -856,11 +858,7 @@ pub fn start_against(
             }
         }
     }
-    let (exe_lookup_variable, checked_runs_in_the_root) = windows_exe_lookup_settings(
-        path,
-        matches!(selectors, CodeSelectors::Checked(_)),
-        cfg!(windows),
-    );
+    let exe_lookup_variable = windows_exe_lookup_variable(path, cfg!(windows));
     // Set after the `Inherits::Only` removal above, which would take it off as a name not kept,
     // and replacing a value the person's own environment holds.
     if let Some((name, value)) = exe_lookup_variable {
@@ -881,9 +879,10 @@ pub fn start_against(
         if shim {
             withhold_home_a_stage_may_write(&mut command, &held, outside_stage_writable);
         }
-        if shim || checked_runs_in_the_root {
-            run_in_the_root_of_the_drive(&mut command, program.as_path());
-        }
+        // Every checked start, whether or not the program is a shim: a program that is not one
+        // can start one, as the launcher of `gcloud` does with the `python3` it finds on `PATH`,
+        // and a shim of a manager the recogniser does not know reads the directory as well.
+        run_in_the_root_of_the_drive(&mut command, program.as_path());
     }
     command
 }
@@ -893,42 +892,36 @@ pub fn start_against(
 const NO_DEFAULT_CURRENT_DIRECTORY_IN_EXE_PATH: (&str, &str) =
     ("NoDefaultCurrentDirectoryInExePath", "1");
 
-/// What a start does on Windows so that a program is not found in the current directory.
+/// The variable a start sets on Windows so that a program is not found in the current directory.
 ///
 /// Windows looks in the process's current directory before `PATH` when a program is named without
 /// a directory, and a stage may write that directory, so a program the stage planted would run
-/// outside confinement. Returns the variable to set on the command, and whether a checked start
-/// runs in the root of its drive (see [`run_in_the_root_of_the_drive`]).
+/// outside confinement.
 ///
-/// - The variable is set for [`SearchPath::Reduced`] only: that start changes `PATH` and is
-///   meant to find a program only where [`find`] searched. An [`SearchPath::Inherited`] start
-///   keeps the environment it has.
-/// - The root of the drive is the working directory of a checked start, which the lookup found
-///   and does not run in a directory of the project. A kept start (the editor, a hook, the
-///   connector, a scheduled entry's destination) keeps its directory.
-/// - Neither applies off Windows, where the current directory is not searched.
+/// The variable is set for [`SearchPath::Reduced`] only: that start changes `PATH` and is meant to
+/// find a program only where [`find`] searched. A [`SearchPath::Inherited`] start keeps the
+/// environment it has. Off Windows the current directory is not searched, so nothing is set.
 ///
 /// A pure function of its arguments, so each rule is tested on every host.
-fn windows_exe_lookup_settings(
+fn windows_exe_lookup_variable(
     path: SearchPath,
-    checked: bool,
     is_windows: bool,
-) -> (Option<(&'static str, &'static str)>, bool) {
-    let variable = (is_windows && path == SearchPath::Reduced)
-        .then_some(NO_DEFAULT_CURRENT_DIRECTORY_IN_EXE_PATH);
-    (variable, is_windows && checked)
+) -> Option<(&'static str, &'static str)> {
+    (is_windows && path == SearchPath::Reduced).then_some(NO_DEFAULT_CURRENT_DIRECTORY_IN_EXE_PATH)
 }
 
 /// Start `command` in the root of the filesystem `program` is on: `/`, or the root of the drive on
 /// Windows.
 ///
-/// asdf and pyenv choose what a shim runs from a `.tool-versions` or `.python-version` in the
-/// working directory or in any directory above it, and a `path:` version is resolved against the
-/// working directory. A stage may write the directory this process runs in, so a shim started there
-/// would run a program the stage named, outside confinement ([SANDBOX-30]). The root has no parent
-/// and no relative path leads out of it to a directory a stage wrote. The root is not judged
-/// against the rows: the system temporary directory is a row, so every root holds one, and what
-/// matters is that nothing above the root exists to be read.
+/// asdf, pyenv and mise choose what a shim runs from a `.tool-versions`, `.python-version` or
+/// `mise.toml` in the working directory or in any directory above it, and a `path:` version is
+/// resolved against the working directory. A stage may write the directory this process runs in, so
+/// a shim started there would run a program the stage named, outside confinement ([SANDBOX-30]).
+/// Every checked start takes the root, not only a recognised shim: a program that is not a shim can
+/// start one, and a manager the recogniser does not know has shims it does not name. The root has
+/// no parent and no relative path leads out of it to a directory a stage wrote. The root is not
+/// judged against the rows: the system temporary directory is a row, so every root holds one, and
+/// what matters is that nothing above the root exists to be read.
 ///
 /// A path with no root, such as the relative `.asdf/shims/gcloud` a [`Resolved::to_confine`] can
 /// hold, has no drive to name, so the start uses the root of the current drive instead: leaving the
@@ -959,9 +952,9 @@ const SHIM_ROOT_VARIABLES: [&str; 2] = ["ASDF_DATA_DIR", "PYENV_ROOT"];
 /// A shim stands for another program, so its own name says nothing about what it runs. It is
 /// recognised by where it is, which is the path the lookup returned and not anything read from a
 /// file. The directory names are compared without regard to case, which can only make more files
-/// shims. A shim changes two things about a checked start: `HOME` is judged
-/// ([`withhold_home_a_stage_may_write`]), and the program runs in the root of its drive
-/// ([`run_in_the_root_of_the_drive`]).
+/// shims. A shim changes one thing about a checked start: `HOME` is judged
+/// ([`withhold_home_a_stage_may_write`]). Every checked start runs in the root of its drive
+/// ([`run_in_the_root_of_the_drive`]), a shim or not.
 fn is_version_manager_shim(program: &Path, held: &[(OsString, OsString)]) -> bool {
     let Some(directory) = program.parent() else {
         return false;
@@ -2489,48 +2482,20 @@ mod tests {
     #[test]
     fn the_current_directory_is_left_out_of_the_program_search_only_for_a_reduced_path_on_windows()
     {
-        use super::windows_exe_lookup_settings as settings;
+        use super::windows_exe_lookup_variable as variable_for;
         let variable = Some(("NoDefaultCurrentDirectoryInExePath", "1"));
-        for checked in [false, true] {
-            assert_eq!(
-                settings(SearchPath::Reduced, checked, true).0,
-                variable,
-                "a reduced start on windows (checked: {checked})"
-            );
-            assert_eq!(
-                settings(SearchPath::Inherited, checked, true).0,
-                None,
-                "an inherited start on windows (checked: {checked})"
-            );
-            for path in [SearchPath::Reduced, SearchPath::Inherited] {
-                assert_eq!(
-                    settings(path, checked, false).0,
-                    None,
-                    "{path:?} off windows (checked: {checked})"
-                );
-            }
-        }
-    }
-
-    /// SANDBOX-30. On Windows a checked start that is not a shim runs in the root of its drive, so
-    /// the directory a stage may write is not its working directory. The regressions it rejects: a
-    /// kept start moved to the root, which breaks an editor or a hook that runs where the person
-    /// is, a checked start left in the process's directory, and a change of directory off Windows,
-    /// where `git` and `ssh` need the one they inherit.
-    #[test]
-    fn only_a_checked_start_on_windows_runs_in_the_root_of_the_drive() {
-        use super::windows_exe_lookup_settings as settings;
+        assert_eq!(
+            variable_for(SearchPath::Reduced, true),
+            variable,
+            "a reduced start on windows"
+        );
+        assert_eq!(
+            variable_for(SearchPath::Inherited, true),
+            None,
+            "an inherited start on windows"
+        );
         for path in [SearchPath::Reduced, SearchPath::Inherited] {
-            assert!(settings(path, true, true).1, "checked on windows, {path:?}");
-            assert!(!settings(path, false, true).1, "kept on windows, {path:?}");
-            assert!(
-                !settings(path, true, false).1,
-                "checked off windows, {path:?}"
-            );
-            assert!(
-                !settings(path, false, false).1,
-                "kept off windows, {path:?}"
-            );
+            assert_eq!(variable_for(path, false), None, "{path:?} off windows");
         }
     }
 
@@ -5101,45 +5066,62 @@ mod tests {
         command.get_current_dir().map(Path::to_path_buf)
     }
 
-    /// SANDBOX-30. The regression it rejects: a checked start of an asdf or pyenv shim that sets no
-    /// working directory, so the shim runs in the process's own, which is a directory a stage may
-    /// write, and asdf reads `.tool-versions` there and in every parent and runs the program it names
-    /// outside confinement. The shims are in the places the two managers keep them. The controls are
-    /// a program that is not a shim, which keeps the directory it inherits because `git` and `ssh`
-    /// need it, and a start whose variables are kept, which is not checked.
+    /// SANDBOX-30. The regression it rejects: a checked start of a program that is not an asdf or
+    /// pyenv shim keeping the working directory of the process, which a stage may write. A mise
+    /// shim, which the recogniser does not know, reads `mise.toml`, `.mise.toml` and `.tool-versions`
+    /// there and honours a `path:` version, and a `gcloud` whose launcher starts a `python3` shim
+    /// from `PATH` has the same effect through its child, so every checked start takes the root.
+    /// The shims of asdf and pyenv, a mise shim, programs in the places `git` and `gcloud` are
+    /// installed, a program inside the directory a stage may write and a program inside the
+    /// directory the process runs in are all started in `/`. The controls are starts whose variables
+    /// are kept, which keep the directory the process has because an editor or a hook runs where the
+    /// person is.
     #[cfg(unix)]
     #[test]
-    fn a_checked_start_of_a_shim_runs_in_the_filesystem_root_and_other_starts_keep_their_directory()
-    {
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_checked_start_runs_in_the_filesystem_root_and_a_kept_start_keeps_its_directory() {
         let (session, safe, _planted, _genuine) = planted_and_genuine("t1y");
         let shims = [
             executable(&safe.join(".asdf").join("shims"), "gcloud"),
             executable(&safe.join(".pyenv").join("shims"), "python3"),
             executable(&session.join(".asdf").join("shims"), "git"),
         ];
-        for shim in &shims {
-            let directory = directory_set(CodeSelectors::Checked(&[]), shim, &session);
+        let ordinary = executable(&safe.join("bin"), "git");
+        let elsewhere = executable(&safe.join("shims-not"), "gcloud");
+        let mise = executable(
+            &safe.join(".local").join("share").join("mise").join("shims"),
+            "gcloud",
+        );
+        let in_the_session = executable(&session.join("bin"), "gcloud");
+        let in_the_process_directory = std::env::current_dir()
+            .expect("the process has a directory")
+            .join("bin")
+            .join("gcloud");
+        let checked = [
+            &shims[0],
+            &shims[1],
+            &shims[2],
+            &ordinary,
+            &elsewhere,
+            &mise,
+            &in_the_session,
+            &in_the_process_directory,
+        ];
+        for program in checked {
+            let directory = directory_set(CodeSelectors::Checked(&[]), program, &session);
             assert_eq!(
                 directory.as_deref(),
                 Some(Path::new("/")),
                 "{} was started in {directory:?}",
-                shim.display()
+                program.display()
+            );
+            assert_eq!(
+                directory_set(CodeSelectors::Kept, program, &session),
+                None,
+                "a kept start of {} set a directory",
+                program.display()
             );
         }
-        let ordinary = executable(&safe.join("bin"), "git");
-        let elsewhere = executable(&safe.join("shims-not"), "gcloud");
-        assert_eq!(
-            directory_set(CodeSelectors::Checked(&[]), &ordinary, &session),
-            None
-        );
-        assert_eq!(
-            directory_set(CodeSelectors::Checked(&[]), &elsewhere, &session),
-            None
-        );
-        assert_eq!(
-            directory_set(CodeSelectors::Kept, &shims[0], &session),
-            None
-        );
 
         // A path with no root is not under any drive the code can name, so the start does not
         // keep the directory the process has, which a stage may write.

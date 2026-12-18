@@ -7,11 +7,12 @@
 # more than a start, and one in a file it does not list.
 #
 # A path that does not resolve in a crate that has the dependency is a warning, and clippy runs with
-# `-D warnings`, so a call is listed once the tree uses it. `windows_sys` is not looked up in a crate
-# that does not depend on it.
+# `-D warnings`, so a call is listed once the tree uses it. Clippy does not look up `windows_sys` or
+# `windows` in a crate that does not depend on it.
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "SANDBOX-30: start the program with `bravebot_sandbox::programs::start`, which takes a `Resolved` (the lookup, or a named constructor that says who chose the program), what the program inherits and the `PATH` it is given" },
     { path = "windows_sys::Win32::System::Threading::CreateProcessW", reason = "SANDBOX-30: only the AppContainer backend creates a process this way, and `make check-security` lists the file that may mark it" },
+    { path = "windows::Win32::UI::Shell::ShellExecuteExW", reason = "SANDBOX-30: only the Windows setup program starts a process this way, to run itself as an administrator, and `make check-security` lists the file that may mark it" },
 ]
 
 # `unwrap_used` is denied in the workspace lints. A test that unwraps fails at the line that did.

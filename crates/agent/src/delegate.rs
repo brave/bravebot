@@ -664,6 +664,10 @@ pub struct Seeded {
     /// What it sends and receives messages with where it is a task of a team (DELEGATE-42). Set by
     /// the driver as it starts the task, and `None` for every other delegate.
     pub team: Option<crate::messages::Team>,
+    /// The instant the run that started it was to end by, where a person bounded that run by
+    /// seconds. The delegate does not end at it; the delegates it starts are checked against it
+    /// (DELEGATE-29). Copied from the parent's clock reading, never from anything read.
+    pub deadline: Option<std::time::Instant>,
 }
 
 /// How long a delegate waits for the first delegate of its call to have its first request
@@ -715,14 +719,39 @@ impl FirstAnswered {
 /// delegate's run returns, fails or panics, and not only from the moment the planner collects it
 /// (DELEGATE-44). A message sent in between is answered as ended and is not held for a request the
 /// delegate will not make.
-struct EndsItsTask(Option<crate::messages::Team>);
+struct EndsItsTask<'a> {
+    team: Option<crate::messages::Team>,
+    stop: &'a bravebot_core::cancel::DelegateStop,
+    id: bravebot_core::delegate::DelegateId,
+    sink: &'a mut (dyn Sink + Send),
+}
 
-impl Drop for EndsItsTask {
+impl Drop for EndsItsTask<'_> {
     fn drop(&mut self) {
-        if let Some(team) = &self.0 {
+        let unread = self.stop.finish_guidance();
+        if let Some(team) = &self.team {
             team.mail.ended(team.id);
         }
+        for length in unread {
+            record_guidance(self.sink, self.id, length, "returned");
+        }
     }
+}
+
+/// The audit record cannot receive the person's words (DELEGATE-52).
+pub(crate) fn record_guidance(
+    sink: &mut dyn Sink,
+    id: bravebot_core::delegate::DelegateId,
+    length: usize,
+    outcome: &'static str,
+) {
+    let label = bravebot_core::label::Label::trusted_public();
+    sink.emit(bravebot_core::event::Event::GatePassed {
+        gate: "delegate_guidance",
+        detail: format!(
+            "person to delegate {id}, {length} character(s), labelled {label}: {outcome}"
+        ),
+    });
 }
 
 /// Opens the way for the other delegates of a call when it is dropped, so a first delegate that
@@ -880,6 +909,7 @@ pub fn seed<S: Sink>(
         inherited: None,
         reports: Vec::new(),
         team: None,
+        deadline: None,
     }
 }
 
@@ -962,7 +992,12 @@ pub fn run(
 ) -> Ended {
     let began = std::time::Instant::now();
     // Dropped when this function returns by any path, and when the thread unwinds.
-    let _ends_its_task = EndsItsTask(seeded.team.clone());
+    let ending = EndsItsTask {
+        team: seeded.team.clone(),
+        stop: &seeded.stop,
+        id: seeded.spec.id(),
+        sink,
+    };
     let definition_model = seeded
         .spec
         .model()
@@ -1085,6 +1120,7 @@ pub fn run(
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();
     task.team = seeded.team.clone();
+    task.spawn_deadline = seeded.deadline;
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has
     // gone, which is what makes "nothing but the report crosses back" a fact about the data rather
@@ -1121,7 +1157,7 @@ pub fn run(
         &mut conversation,
         confirmer,
         reporter,
-        sink,
+        ending.sink,
         seeded.vouched.trust.clone(),
         seeded.vouched.programs.clone(),
         cancel,
@@ -1178,6 +1214,7 @@ pub fn run(
                 // same prefix cached across their rounds, and dropping this would report that as a
                 // turn whose cache never hit.
                 cached: outcome.cached,
+                cost: outcome.cost,
             },
             cache_misses: outcome.cache_misses,
             budgeted_tokens: outcome.budgeted_tokens,
@@ -1195,6 +1232,41 @@ pub fn run(
 mod tests {
     use super::*;
     use bravebot_core::delegate::{Definition, Kind};
+
+    /// A delegate may stop before taking another round. Keep its unread correction for
+    /// the person and record only its character count, even for multibyte input.
+    #[test]
+    fn unread_guidance_returns_once_without_words_in_the_trail() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut line = bravebot_core::cancel::GuidanceLine::default();
+        for c in "révise".chars() {
+            assert!(line.type_char(c));
+        }
+        stop.guide(line.clone()).unwrap();
+        drop(EndsItsTask {
+            team: None,
+            stop: &stop,
+            id: bravebot_core::delegate::DelegateId::nth(7),
+            sink: &mut sink,
+        });
+        assert!(stop.guide(line).is_err());
+        assert_eq!(
+            stop.returned_guidance()
+                .iter()
+                .map(|line| line.text())
+                .collect::<Vec<_>>(),
+            ["révise"]
+        );
+        assert!(stop.returned_guidance().is_empty());
+        assert_eq!(
+            sink.events(),
+            &[bravebot_core::event::Event::GatePassed {
+                gate: "delegate_guidance",
+                detail: "person to delegate d7, 6 character(s), labelled (T,pub): returned".into(),
+            }]
+        );
+    }
 
     /// The middle of a delegate's prompt is the planner's own, so guidance improved for one is
     /// improved for the other. A copy would drift, and what it would drift away from is the

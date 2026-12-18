@@ -139,3 +139,36 @@ test('a rewind puts back what the conversation has met, either way, and holds a 
   assert.equal(back.awaitingOrdinal, null)
   assert.equal(back.contextTokens, 40)
 })
+
+// MODE-5: the bypass notice is the window's, not the conversation's, so a rewind to before anything was said keeps it
+// over the composer while bypass holds. The rejected fault is a rewind that redraws the entries from what was said alone.
+test('a rewind to an empty conversation keeps the bypass notice while bypass holds, and only then', () => {
+  const notice = { kind: 'narration', id: 'n1', text: 'Bypass is on with auto-vetting.', modeNotice: true }
+  const old = (permissionMode) => ({
+    handle: 's1', permissionMode, bypassNotice: permissionMode === 'bypass' ? notice : null,
+    entries: [notice, { kind: 'user', id: 'u1', text: 'first' }], turns: { 1: {} }, todos: [], running: false,
+    context: 'untrusted', awaitingOrdinal: null, focus: null, queued: [], queuePaused: false, bot: null,
+  })
+  const rewound = (said, turn = 1) => ({ turn, text: 'first', refused: [], gaps: [], said, context: 'untrusted', contextTokens: 0, archived: 0, todos: {}, trust: { rules: null }, rewind: [] })
+  assert.deepEqual(rewoundLive(old('bypass'), rewound([])).entries, [notice], 'the notice stands over the fresh composer')
+  assert.deepEqual(rewoundLive(old('ask'), rewound([])).entries, [], 'a notice of a mode left is not brought back')
+  const kept = rewoundLive(old('bypass'), rewound([{ kind: 'user', text: 'kept' }])).entries
+  assert.equal(kept.some((entry) => entry.modeNotice), false, 'a conversation with something said is redrawn from it alone')
+  // Two turns undone one at a time: the first redraws the entries without the notice, and the second
+  // still puts it back. The rejected fault reads the notice from entries an earlier rewind redrew.
+  const once = rewoundLive({ ...old('bypass'), turns: { 1: {}, 2: {} } }, rewound([{ kind: 'user', text: 'first' }], 2))
+  assert.equal(once.entries.some((entry) => entry.modeNotice), false, 'one turn left is redrawn from what was said')
+  assert.deepEqual(rewoundLive(once, rewound([])).entries, [notice], 'the second rewind to nothing said puts the notice back')
+})
+
+// MODE-5: the window holds the notice of the step into bypass apart from the entries, and lets it go on leaving bypass
+// or on a step into bypass that said nothing, so a rewind never brings back a warning that no longer stands.
+test('a mode answer holds the notice of the step into bypass that stands, and only that one', () => {
+  const { modeAnswered } = load('src/renderer/apply.ts')
+  const live = { handle: 's1', permissionMode: 'auto', bypassReachable: true, entries: [], bypassNotice: null }
+  const entered = modeAnswered(live, { permissionMode: 'bypass', bypassReachable: true, notice: 'Bypass is on with auto-vetting.' })
+  assert.equal(entered.bypassNotice, entered.entries.at(-1), 'the notice held is the line the step added')
+  const left = modeAnswered(entered, { permissionMode: 'ask', bypassReachable: true })
+  assert.equal(left.bypassNotice, null, 'leaving bypass lets it go')
+  assert.equal(modeAnswered(left, { permissionMode: 'bypass', bypassReachable: true }).bypassNotice, null, 'a quiet step into bypass holds no earlier notice')
+})

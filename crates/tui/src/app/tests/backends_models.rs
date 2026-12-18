@@ -776,6 +776,84 @@ fn the_picker_asks_every_gateway_at_once_and_lists_them_in_the_configurations_or
     assert!(picker.problems.is_empty(), "{:?}", picker.problems);
 }
 
+/// A loopback gateway listing the one model `id`, after waiting `delay`.
+fn a_gateway_that_answers_after(delay: std::time::Duration, id: &'static str) -> String {
+    use std::io::{BufRead, BufReader, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut header = String::new();
+            while matches!(reader.read_line(&mut header), Ok(read) if read > 2) {
+                header.clear();
+            }
+            std::thread::sleep(delay);
+            let body = format!(r#"{{"data": [{{"id": "{id}"}}]}}"#);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).ok();
+            stream.flush().ok();
+        }
+    });
+    address
+}
+
+/// BACKEND-64: the picker's background asker sends a fast gateway's rows down the channel well
+/// before a slower gateway answers, rather than once every gateway has, so the picker already has
+/// something to draw while the slow one is still in flight.
+///
+/// The regression this rejects is a background asker built on the whole-roster `ask`, which would
+/// send nothing until both gateways, and Brave's never-asked slot, have all answered: the fast
+/// gateway's row and the final `Done` would arrive together, not hundreds of milliseconds apart.
+#[test]
+fn the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers() {
+    use crate::model_prompt::Listed;
+
+    let slow = a_gateway_that_answers_after(std::time::Duration::from_millis(250), "slow-model");
+    let fast = a_gateway_that_answers_after(std::time::Duration::ZERO, "fast-model");
+    let config = a_config_with_gateways_naming_no_models(&[&slow, &fast]);
+
+    let (send, receive) = std::sync::mpsc::channel();
+    let began = std::time::Instant::now();
+    std::thread::spawn(move || {
+        roster_streaming(
+            &config,
+            None,
+            bravebot_config::RosterScope::for_a_picker(),
+            &|rows| rows,
+            &send,
+        );
+    });
+
+    let arrivals: Vec<(Listed, std::time::Duration)> = receive
+        .iter()
+        .map(|message| (message, began.elapsed()))
+        .collect();
+
+    let fast_at = arrivals
+        .iter()
+        .find_map(|(message, at)| match message {
+            Listed::Settled { rows, .. } if rows.iter().any(|row| row.key == "two/fast-model") => {
+                Some(*at)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let done_at = arrivals
+        .iter()
+        .find_map(|(message, at)| matches!(message, Listed::Done).then_some(*at))
+        .unwrap();
+
+    assert!(
+        done_at - fast_at > std::time::Duration::from_millis(100),
+        "the fast gateway's row waited on the slow one: fast {fast_at:?}, done {done_at:?}"
+    );
+}
+
 /// BACKEND-64: asking for the window of the model a session opened on adopts nothing by
 /// itself, and the window is adopted when the answer is taken. A start that adopted while it
 /// asked would be waiting for the service again.
@@ -1869,6 +1947,33 @@ fn the_startup_notes_say_nothing_about_dropped_keys_where_every_key_was_read() {
                 && !line.contains("written more than once")),
         "{said:?}"
     );
+}
+
+/// A session starts with the tip of the day off, so the start has to apply the `tipOfTheDay`
+/// setting: on when the setting is absent and off when it is false. Rejects: a start that never
+/// applies the setting, which leaves the tip off for everyone, and one that ignores a false.
+#[test]
+fn the_start_applies_the_tip_of_the_day_setting_to_the_session() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let _machine = bravebot_config::managed_file_on_this_thread(std::path::Path::new(
+        "no-managed-file-is-here.json",
+    ));
+    for (file, shown) in [
+        (r#"{"updateCheck": false}"#, true),
+        (r#"{"updateCheck": false, "tipOfTheDay": false}"#, false),
+    ] {
+        let settings = bravebot_config::Settings::parse(file);
+        let mut session = Session::new("none");
+        say_startup_notes(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &settings,
+            Vec::new(),
+        );
+        assert_eq!(session.tip_of_the_day(), shown, "{file}");
+    }
 }
 
 /// BACKEND-48: a definition naming a model this machine may not request is refused where the

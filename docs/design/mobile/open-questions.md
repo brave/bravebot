@@ -4,11 +4,25 @@ Status: proposal. This file lists only what is unanswered or waiting for evidenc
 
 ### Q1. Do the native screens meet the mobile interaction requirements?
 
-- **Status:** native screens over a Rust core settled; device validation pending.
+- **Status:** native screens over a Rust core settled; device validation partly recorded for Android, on an emulator.
 - **Question and reason:** do the implemented screens meet the required responsiveness, input, accessibility, approval-display, and lifecycle behavior on the tested platform?
 - **Current assumption:** Compose on Android and UIKit on iPhone and iPad, over one Rust core, for both modes, as recorded in the [UI decision](decisions-and-tradeoffs.md#1-native-screens-on-each-platform-over-a-shared-rust-core). No competing framework proof is required.
 - **Evidence needed:** device checks of a transcript, composer, and complete approval card, covering responsiveness, keyboard, scrolling, accessibility, labels, and lifecycle. Record gaps and untested platforms.
-- **Before:** expanding the screens beyond the first device proof on each platform (the Android app's first screens, and the iPhone app's).
+- **Android emulator result (2026-12-17):** the debug build's transcript, composer and write approval card on one emulator (Android 17, API 37, `sdk_gphone16k_arm64`, 1080 by 2424 at 420 dpi), not a phone.
+  - Responsiveness: three cold starts took 577, 595 and 584 ms (`am start -W`), and the card was on screen 2 s after launch. Frame timing was not measured.
+  - Keyboard: with the keyboard open the composer and the card, with both of its buttons, stay above it, and the transcript stays on screen above the card.
+  - Scrolling: at a text scale of 2.0 the card scrolls inside its own area, its yes is shut with the hint until it is scrolled to the end, and opens after the swipe. The accessibility tree reports the shut yes as disabled.
+  - Text size: at 2.0 the screens stay usable, the composer's placeholder wraps, and the last changed line is cut at the card's edge until it is scrolled.
+  - Night mode: the dark roles draw the rows and the card.
+  - Rotation and text size changes keep the session, since the activity handles them without being recreated.
+  - Gap, rotation: in landscape the card and composer take most of the window, and the transcript shows about one line.
+  - Gap, reading: the presenter counts a card as read once it was at the end, so a card that fit at a text scale of 1.0 and then scrolls at 2.0 keeps its yes open with no hint. The person had read all of it at 1.0.
+  - Gap, lifecycle: after Home and a return the recorded session's link is not restored. The card is gone, the composer says the connection was lost and to start a new session, and nothing in this build starts one. A host's reconnect is [item 5](implementation-plan.md#5-pair-the-android-app-with-a-real-host).
+  - Label spoofing: the recording holds no direction control or other character a mark stands for, so no mark was drawn on the device. `ContentIsSetApartTest`, with the other unit tests of the models, checks that every kind of row and the write card draw content apart and keep its marks, and that the fetch card draws none of its content.
+  - Not tested: TalkBack, a physical phone (the S22), process death, split-screen and a change of language.
+  - Contract: no change is needed. The landscape gap is a layout limit of the card, and the reading gap follows the presenter's rule that a card read to its end stays read.
+  - Recovery: the lifecycle gap is one this build cannot recover from, and the debug app has to be stopped and started. Item 5's reconnect is what closes it.
+- **Before:** expanding the screens beyond the first device proof on each platform (the iPhone app's first screens, and the Android app's on a phone with TalkBack).
 
 ### Q3. How are embedded API keys set up, stored, and revoked after device loss?
 

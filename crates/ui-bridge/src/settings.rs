@@ -116,10 +116,11 @@ fn ignored(settings: &Settings) -> Vec<Value> {
 fn limits(settings: &Settings, managed: &Managed) -> Value {
     let narrowing = settings.narrowing().strictest(managed.narrowing());
     let refusal = |key: &str, asked: Option<bool>| {
+        let by = narrowed_by(settings, managed, key);
         json!({
             "value": asked,
-            "path": settings.narrowed_by(key),
-            "managed": managed_named(managed, key),
+            "path": by.path,
+            "managed": by.managed,
         })
     };
     let deadlines = settings.run_deadlines();
@@ -144,12 +145,28 @@ fn limits(settings: &Settings, managed: &Managed) -> Value {
     })
 }
 
-fn managed_named(managed: &Managed, key: &str) -> bool {
+/// Who asked for one of the two keys that only refuse.
+pub(crate) struct NarrowedBy<'a> {
+    /// The weakest settings file that set it to `true`.
+    pub path: Option<&'a Path>,
+    /// Whether the administrator's file set it to `true`.
+    pub managed: bool,
+}
+
+/// Who asked for `key`, one of the two keys that only refuse.
+pub(crate) fn narrowed_by<'a>(
+    settings: &'a Settings,
+    managed: &Managed,
+    key: &str,
+) -> NarrowedBy<'a> {
     let narrowing = managed.narrowing();
-    match key {
-        Narrowing::READS_STAY_IN_WORKSPACE => narrowing.reads_stay_in_workspace == Some(true),
-        Narrowing::BYPASS_UNREACHABLE => narrowing.bypass_unreachable == Some(true),
-        _ => false,
+    NarrowedBy {
+        path: settings.narrowed_by(key),
+        managed: match key {
+            Narrowing::READS_STAY_IN_WORKSPACE => narrowing.reads_stay_in_workspace == Some(true),
+            Narrowing::BYPASS_UNREACHABLE => narrowing.bypass_unreachable == Some(true),
+            _ => false,
+        },
     }
 }
 

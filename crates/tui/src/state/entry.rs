@@ -86,6 +86,8 @@ pub struct Delegate {
     pub state: bravebot_agent::roster::AgentState,
     /// The token that asks this delegate to stop, and no other and not the turn (DELEGATE-25).
     pub stop: bravebot_core::cancel::DelegateStop,
+    /// The person's unread lines. Kept separate from the delegate's labelled report.
+    pub unread_guidance: Vec<bravebot_core::cancel::GuidanceLine>,
 }
 
 /// A command this session ran, and what it printed.

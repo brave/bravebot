@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/agent", "crates/approval", "crates/backtrace", "crates/bedrock", "crates/browser", "crates/choice", "crates/i18n", "crates/session", "crates/diag", "crates/stamp", "crates/tui", "crates/aichat", "crates/cli", "crates/config", "crates/connector", "crates/core", "crates/filetype", "crates/herdr", "crates/listener", "crates/lsp", "crates/mcp", "crates/mentions", "crates/net", "crates/qr", "crates/sandbox", "crates/sandbox-rules", "crates/schedule", "crates/session-client", "crates/session-bindings", "crates/session-presenter", "crates/signing", "crates/skus", "crates/ui-bridge", "crates/ui-files", "crates/update", "crates/usage-ping", "crates/view-wire"]
+members = ["crates/agent", "crates/approval", "crates/backtrace", "crates/bedrock", "crates/browser", "crates/choice", "crates/i18n", "crates/session", "crates/diag", "crates/stamp", "crates/tui", "crates/aichat", "crates/cli", "crates/config", "crates/connector", "crates/core", "crates/filetype", "crates/herdr", "crates/listener", "crates/lsp", "crates/mcp", "crates/mentions", "crates/net", "crates/qr", "crates/sandbox", "crates/sandbox-rules", "crates/schedule", "crates/session-client", "crates/session-bindings", "crates/session-presenter", "crates/signing", "crates/skus", "crates/ui-bridge", "crates/ui-files", "crates/update", "crates/usage-ping", "crates/view-wire", "crates/windows-setup"]
 
 exclude = ["third_party/crossterm", "third_party/ratatui-image"]
 
@@ -37,15 +37,34 @@ mutex_atomic = "deny"
 allow_attributes_without_reason = "deny"
 
 [workspace.dependencies]
+# AES-128 in CBC mode, for the hardened hash (ISO 32000-2 algorithm 2.B) that checks whether a PDF of
+# revision 6 needs a password to open. Both are already in Cargo.lock at these versions, through
+# pkcs8, so the lock gains the line saying bravebot-agent uses them and nothing is built twice.
+aes = "0.8"
 base64 = "0.22"
+cbc = "0.1"
 hmac = "0.12"
+# Calendar periods in a person's named time zone for a scheduled entry's spend cap (SCHEDULE-13):
+# the civil date a period begins on, daylight saving time and leap days included. `std` and the
+# bundled zone database only, so a zone name reads the same on a machine with no zoneinfo files.
+# Already in Cargo.lock at this version (gix-date asks for it), and `jiff-tzdb` with it, so the lock
+# gains the one line saying bravebot-schedule uses it. The alternatives are a fixed offset, which
+# is wrong for half the year in a zone with daylight saving time, and a hand-written rule table.
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 # Secret storage for the imported subscription credentials. Default features only:
 # the sync-secret-service backend would pull in C libdbus and break the cross-builds,
 # whereas the default zbus backend is pure Rust on every target here.
 landlock = "0.4"
 libc = "0.2"
+# MD5, for the key and the stored user value of a PDF encrypted at revision 2, 3 or 4 (ISO 32000-1
+# algorithms 2 and 5). At 0.10, the version that shares `digest` 0.10 with sha2, so the lock holds one
+# copy of it. Pure Rust, no build script (`asm` is an off feature).
+md-5 = "0.10"
 # At 0.8, the version ratatui-image also asks for, so the lock holds one copy of it.
 rand = "0.8"
+# RC4, for the same PDF revisions as `md-5` (ISO 32000-1 algorithms 4 and 5). At 0.1, the version on
+# `cipher` 0.4, which aes and cbc already use, so the lock holds one copy of it. Pure Rust.
+rc4 = "0.1"
 # Decrypts a PKCS#8 client key (`BEGIN ENCRYPTED PRIVATE KEY`) given its passphrase (NET-11). Only
 # the `encryption` feature (PBES2 with PBKDF2 or scrypt, AES-CBC) and `pem`; the crate does no I/O.
 # It brings RustCrypto's pkcs5, aes, cbc, pbkdf2, scrypt and their helpers, all pure Rust. The

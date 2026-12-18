@@ -6,7 +6,7 @@ use bravebot_agent::turn::SystemPrompts;
 use bravebot_config::Managed;
 use bravebot_i18n::t;
 use bravebot_sandbox::SandboxMode;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// `--incognito`, which engages the mode before anything that could write is reached.
 pub(crate) const INCOGNITO: &str = "--incognito";
@@ -28,7 +28,7 @@ pub(crate) const AUTO: &str = "--auto";
 
 /// The flags that begin a one-shot run when one leads the line, so that `main` dispatches on this
 /// list and [`is_a_one_shot`] reads the same one.
-pub(crate) const TASK_FLAGS: [&str; 21] = [
+pub(crate) const TASK_FLAGS: [&str; 22] = [
     "-p",
     "--print",
     "--mode",
@@ -50,6 +50,7 @@ pub(crate) const TASK_FLAGS: [&str; 21] = [
     "--goal",
     "--max-rounds",
     "--max-tokens",
+    "--max-seconds",
 ];
 
 /// The commands that start neither a session nor a task, so a flag that shapes one is refused
@@ -332,20 +333,8 @@ pub(crate) fn bypass_made_unreachable(
     settings: &bravebot_config::Settings,
     managed: &Managed,
 ) -> Option<PathBuf> {
-    if !settings
-        .narrowing()
-        .strictest(managed.narrowing())
-        .makes_bypass_unreachable()
-    {
-        return None;
-    }
-    // The settings layers first, weakest of them first, and the managed file where none of them
-    // said it: what is wanted is the file somebody can open, and a person told about their own
-    // checkout's line has somewhere to go that a person told about `/etc` does not.
-    settings
-        .narrowed_by(bravebot_config::Narrowing::BYPASS_UNREACHABLE)
-        .map(Path::to_path_buf)
-        .or_else(|| managed.path().map(Path::to_path_buf))
+    // The lookup the desktop's refusal makes too, so both name the same file (SHARE-001).
+    settings.bypass_made_unreachable_by(managed)
 }
 
 /// Take `--settings <path>` out of the arguments, answering with the file it named.

@@ -5,10 +5,16 @@ status: normative
 governs:
   - crates/core/src/delegate.rs
   - crates/core/src/board.rs
+  - crates/core/src/board/snapshot.rs
+  - crates/agent/src/conversation.rs
+  - crates/agent/src/turn.rs
+  - crates/agent/src/turn/round_steps.rs
+  - crates/agent/src/turn/task.rs
   - crates/core/src/message.rs
   - crates/core/src/policy.rs
   - crates/agent/src/messages.rs
   - crates/agent/src/tools/team_board.rs
+  - crates/agent/src/team_acceptance.rs
   - crates/agent/src/tools/message.rs
   - crates/agent/src/agents.rs
   - crates/agent/src/delegate.rs
@@ -75,8 +81,9 @@ output readable ([AGENT-1](tools/spawn-agent.md#AGENT-1), [RUN-14](tools/run.md#
 <a id="DELEGATE-2"></a>
 ### DELEGATE-2: a run that has met something untrusted cannot delegate
 
-The task is composed by the run that spawns the delegate and is the whole of what steers it, so a
-run whose own context has met untrusted bytes composes tasks that are a function of them.
+The spawning run composes the task. A person may type guidance later
+([DELEGATE-52](#DELEGATE-52)). A run whose own context has met untrusted bytes composes
+tasks that are a function of them.
 Delegating from one is refused outright rather than narrowed.
 
 Private content is refused too, on either the task or the kind: the user's data may not become
@@ -495,13 +502,29 @@ its report, and all of it to the parent's spend, so a parent cannot spend more t
 handing work down. A child still running when its parent's budget is reached keeps
 running to its own figure, which is at most what the parent had left.
 
+**The time a run has left.** A run a person bounded by seconds ([TURN-14](turns.md#TURN-14)) keeps
+30 seconds for itself, a constant of the driver, so it can integrate what its delegates found, run
+the checks it was asked for and report. The gate is given the time left at each delegate of a call,
+read again for each one, so a fan-out that outlasts its time is refused part-way: the delegates that
+fit start, and the rest are reported as not started, as for a full tree. With 30 seconds left or
+fewer, and with the limit already passed, the gate refuses with a sentence the driver wrote, which
+names no figure from the call, starts no worker and takes no number. A refusal for time comes after
+the integrity gate of [DELEGATE-2](#DELEGATE-2), which an untrusted context meets first, and the
+delegate rounds of [DELEGATE-6](#DELEGATE-6) are unchanged. A delegate is started with the instant
+its parent was held to, so the delegates it starts are checked against the same limit, and it does
+not end at it. A run with no limit in seconds is never refused for time. The tool's description
+names no figure.
+
 **Known limits.** Tokens are known only after a request completes, so a delegate may pass its
 budget by one request. A backend that reports no usage is counted from the words of its replies
 ([TURN-5](turns.md#TURN-5)), and a budget is compared with that count. Credits are a session-wide
 counter and cannot be attributed to one delegate while its siblings run, so a budget is in tokens
 only. The tokens a delegate's checks and processors spend are not bounded by its budget either, so
 a delegate whose work is mostly checks or processor calls spends more than its budget names. They
-are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)).
+are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)). The
+reserve is a figure chosen and not measured, and a late delegate is refused even where it could have
+started and finished, so a run bounded by seconds delegates less than one that is not. A delegate
+that started with more than the reserve left is not stopped when its parent's limit passes.
 
 **Why a call may set it though the call sets no round bound.** [DELEGATE-6](#DELEGATE-6) keeps
 the round bound out of the planner's call because a number that lengthens a bound is authority a
@@ -511,8 +534,10 @@ reach are exactly what they were.
 
 **What the comparison reads.** Two counts the driver holds, the tokens its backends reported for
 requests that are neither checks nor processors and a figure from a vouched definition or a public
-call field. It reads no reply or tool result, so no decision is taken from untrusted bytes
-([LABEL-5](labels.md#LABEL-5)).
+call field, and, for time, a clock reading, the instant the turn began, the person's figure from the
+flag and the constant reserve. It reads no reply or tool result, so no decision is taken from
+untrusted bytes ([LABEL-5](labels.md#LABEL-5)). Nothing from the task text, a delegate's output, a
+tool result or a command's deadline enters it.
 
 `verified-by: bravebot_core::delegate::a_later_definition_meets_the_budget_of_the_one_it_replaces`
 `verified-by: bravebot_core::policy::a_call_budget_can_only_lower_the_definitions`
@@ -521,6 +546,12 @@ call field. It reads no reply or tool result, so no decision is taken from untru
 `verified-by: bravebot_core::policy::each_delegate_of_a_fan_out_carries_the_figure`
 `verified-by: bravebot_core::policy::a_child_is_never_given_more_than_its_parent_has_left`
 `verified-by: bravebot_core::policy::a_run_with_no_budget_left_starts_no_delegate`
+`verified-by: bravebot_core::policy::a_run_with_no_time_to_integrate_starts_no_delegate`
+`verified-by: bravebot_core::policy::time_left_does_not_open_an_untrusted_run_to_delegation`
+`verified-by: bravebot_agent::turn::a_run_inside_the_integration_reserve_starts_no_delegate`
+`verified-by: bravebot_agent::turn::a_run_with_time_over_the_reserve_starts_its_delegate`
+`verified-by: bravebot_agent::turn::a_fan_out_that_meets_the_reserve_part_way_starts_what_fits_and_says_what_did_not`
+`verified-by: bravebot_agent::turn::a_delegate_inside_the_reserve_of_its_turn_starts_no_delegate_of_its_own`
 `verified-by: bravebot_agent::outcome::a_check_is_part_of_the_cost_and_not_of_the_budgeted_figure`
 `verified-by: bravebot_agent::outcome::a_processor_is_part_of_the_cost_and_not_of_the_budgeted_figure`
 `verified-by: bravebot_agent::turn::a_processors_document_size_does_not_change_what_a_delegate_is_told`
@@ -629,7 +660,8 @@ round limit ([TURN-2](turns.md#TURN-2)), so what bounds it is a person's stop an
 set, the session's spend limit, which only the terminal session sets
 ([TURN-8](turns.md#TURN-8)). A one-shot `-p` run and a manifest run carry a round limit of 200
 ([TURN-2](turns.md#TURN-2)), which bounds the calls the turn's own planner makes to start delegates and not the
-delegates those start.
+delegates those start. A person's limit in seconds ([TURN-14](turns.md#TURN-14)) bounds when the
+turn starts another one, at the gate of [DELEGATE-29](#DELEGATE-29), and not how many it starts.
 
 **Why a definition's list decides it.** A child is narrowed by its parent's capabilities, not by
 the tools its parent's file named. A definition naming `read_file` alone would otherwise start a
@@ -2020,7 +2052,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-48](#DELEGATE-48). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-55](#DELEGATE-55). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2069,22 +2101,33 @@ delegate could write would let text decide which task starts next ([LABEL-5](lab
 `verified-by: bravebot_core::board::a_task_starts_from_the_drivers_statuses_and_not_from_what_a_report_says`
 
 <a id="DELEGATE-38"></a>
-### DELEGATE-38: the driver starts a task when every dependency is finished by its own record, within the bounds delegation already has
+### DELEGATE-38: the driver starts ready tasks within the board target and the turn's limits
 
-The driver starts a task, as `spawn_agent` would start a delegate of the kind the task names, when
-every task it depends on has the status `finished`. A task with no dependency starts when the board
-is written. Starting is bounded by the ceiling on running delegates and the depth
-([DELEGATE-7](#DELEGATE-7)), by the budget a delegate may be given ([DELEGATE-29](#DELEGATE-29)) and
-by the held set the kind gets ([DELEGATE-4](#DELEGATE-4)). A task that is ready and cannot start
-because a bound is reached waits, in the order the board lists it, and starts when a running delegate
-ends. A task whose dependency has the status `failed` or `stopped` is not started, and its status
-stays `waiting`.
+A waiting task is ready when every task it depends on has the status `finished`. A task with no
+dependency is ready when the board is written. The driver starts ready tasks in board order as
+`spawn_agent` would start a delegate of the kind the task names. The same limits apply to the
+number of running delegates and the depth ([DELEGATE-7](#DELEGATE-7)), the budget a delegate may
+be given ([DELEGATE-29](#DELEGATE-29)) and the held set the kind gets ([DELEGATE-4](#DELEGATE-4)).
+A task whose dependency has the status
+`failed` or `stopped` stays `waiting`.
 
-A bound that lifts when a running delegate ends is the ceiling on running delegates
+Each board has its own target for running tasks, initially 64. Only the person may change it, to a
+whole number from 0 to 64. Before each start the driver checks that fewer tasks than the target
+are running on that board. Lowering it cancels nothing. Ready tasks keep their places until both
+the board and the turn have room. Raising it while the driver waits for delegates lets ready tasks
+start without waiting for a delegate to end. The same eligibility, approval and budget checks apply.
+
+At zero the driver holds all new starts. A retry is neither offered nor accepted while the hold
+lasts ([DELEGATE-53](#DELEGATE-53)). Running tasks finish normally. Once
+they end, waiting tasks alone neither keep the turn open nor cause polling. Only a positive target
+releases the hold. Between turns, setting a positive target with ready work starts a turn that runs
+eligible tasks and asks the planner for a report without tools.
+
+The only temporary refusal from the start gate is the turn's ceiling on running delegates
 ([DELEGATE-7](#DELEGATE-7)). The gate says whether a refusal is that one, as a value it returns and
 not from the words of the refusal. For any other refusal, such as the checkout a task asks for under
 the sandbox mode `read-only` ([CHECKOUT-5](checkouts.md#CHECKOUT-5)), the driver sets the task
-`failed`, so it is not tried again and no task that depends on it starts. It then tries the tasks
+`failed`, so it is not tried again automatically and no task that depends on it starts. It then tries the tasks
 listed after it and tells the planner, in the sentence the refusal gave, which task was not started.
 A task that does not depend on the refused one starts as it would have.
 
@@ -2099,7 +2142,13 @@ does not depend on what a report or a message says: a report that claims the wor
 task, and a report that claims it failed stops none ([LABEL-5](labels.md#LABEL-5)).
 
 **What the start reads.** The board's dependency lists, the statuses the driver set, the count of
-running delegates and the bounds. It reads no report and no message.
+running tasks on the board, the board target, the count of running delegates in the turn and the
+turn's bounds. A change of target uses the same checks. The decision reads no report or message.
+
+`verified-by: bravebot_agent::team_board::targets::lowering_from_eight_to_two_waits_for_seven_finishes_before_the_next_start`
+`verified-by: bravebot_agent::team_board::targets::a_zero_target_drains_active_tasks_and_ends_with_ready_work`
+`verified-by: bravebot_agent::team_board::targets::raising_wakes_the_scheduler_within_the_turn_ceiling_and_only_on_this_board`
+`verified-by: bravebot_agent::team_board::targets::release_still_asks_for_a_write_and_honours_the_remaining_round`
 
 `verified-by: bravebot_core::board::a_task_starts_from_the_drivers_statuses_and_not_from_what_a_report_says`
 `verified-by: bravebot_core::board::a_task_waits_for_every_dependency_to_be_finished`
@@ -2118,7 +2167,11 @@ A board is refused whole, before any task starts, when two tasks have the same i
 depends on an id the board does not declare, when a task depends on itself, or when the dependencies
 form a cycle. The refusal names the kind of fault and the ids involved, which are values the
 planner wrote in a context that has met nothing untrusted. A board written again replaces the one
-before it only when the tasks the earlier board started have all ended.
+before it only when the earlier board has no running tasks and no waiting tasks on hold. Tasks are
+added to a board that is running by an append, which replaces nothing
+([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6), [DELEGATE-49](#DELEGATE-49)).
+
+`verified-by: bravebot_agent::team_board::targets::a_resumed_hold_refuses_replacement_until_explicit_release`
 
 **Why.** A cycle would leave tasks that never start, and a dependency on an unknown id would start a
 task early or never. Both are found when the board is written, where nothing has run.
@@ -2152,12 +2205,40 @@ because its delegate does not survive the session, and the driver starts it agai
 [DELEGATE-38](#DELEGATE-38). The saved reports keep the words they had. A record is a file and
 cannot prove the label a report had, so a report read back from it is labelled untrusted and public,
 and a task that depends on it is given a reference and not the words ([DELEGATE-40](#DELEGATE-40)).
-Saving the board again writes the words back as they were read.
+Saving the board again writes the words back as they were read. The board's revision
+([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) is saved with it and read back, so an append written
+against a revision before a resume is judged against the same revision after it. The count of
+messages the board has accepted is saved and read back with it ([DELEGATE-54](#DELEGATE-54)).
 
+The first task row of each saved board carries `board_target` for the whole board. A missing
+field means 64. A saved zero keeps the board on hold across resume, including any task restored
+from `running` to `waiting`.
+
+`verified-by: bravebot_agent::team_board::targets::a_resumed_hold_refuses_replacement_until_explicit_release`
+
+Each task keeps its prior outcomes in order and its remaining rounds and token budget.
+Zero means exhausted. A record with no prior outcomes or remaining limits restores with no prior outcomes and no bound on remaining rounds or tokens. A history
+with more than 63 prior outcomes or any outcome other than `failed` or `stopped` invalidates
+the board. A task restored without a report that would otherwise wait with no allowance
+left stays stopped. A retry that the record shows as `running` was started again before its
+run was charged, so what it spent is not in the record. It is restored `stopped` with no
+rounds left and is not given back the allowance it had before that run. A first attempt shown
+as `running` has no earlier run to charge, restores as `waiting` and starts again. A task
+recorded `stopped` keeps the allowance the record holds. A selection never survives a restore.
+
+`verified-by: bravebot_core::board::an_interrupted_retry_does_not_regain_its_pre_run_allowance`
+
+`verified-by: bravebot_agent::team_board::retry_limits_survive_resume_and_old_records_have_no_prior_bound`
+`verified-by: bravebot_session::sessions::a_board_checkpoint_survives_without_a_completed_turn`
+
+`verified-by: bravebot_agent::team_board::retry_releases_only_the_diamond_join_once_live_and_after_resume`
+
+`verified-by: bravebot_agent::team_board::targets::an_interrupted_board_without_a_target_resumes_at_full_capacity`
 `verified-by: bravebot_core::board::a_saved_board_restores_with_running_tasks_waiting`
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
 `verified-by: bravebot_core::board::a_restored_report_is_untrusted_and_is_written_back_as_it_was_read`
 `verified-by: bravebot_agent::team_board::a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again`
+`verified-by: bravebot_agent::team_board::an_appended_task_starts_once_when_ready_and_a_second_append_at_the_same_revision_is_refused`
 `verified-by: bravebot_agent::conversation::a_record_written_before_the_board_was_kept_resumes_with_an_empty_board`
 
 <a id="DELEGATE-42"></a>
@@ -2242,7 +2323,9 @@ its caller's choosing.
 A delegate sends at most ten messages to one task in one run, and a message of more than 4,000
 characters is refused whole, the numbers [MSG-10](session-messages.md#MSG-10) and
 [MSG-6](session-messages.md#MSG-6) give. At most eight messages are held unread for one delegate, and a
-ninth is refused to its sender as full. A refused send asks nobody.
+ninth is refused to its sender as full. A refused send asks nobody. A person may also bound the whole
+board ([DELEGATE-54](#DELEGATE-54)), and the traffic across it is watched
+([DELEGATE-55](#DELEGATE-55)).
 
 **Why.** A delegate in a loop could otherwise fill another's inbox or its own request.
 
@@ -2256,8 +2339,12 @@ ninth is refused to its sender as full. A refused send asks nobody.
 The audit trail records, for each message, the sender's delegate number, the receiver's delegate
 number, the label and the length, and no text ([DELEGATE-13](#DELEGATE-13),
 [MSG-11](session-messages.md#MSG-11)). It records each board write with the number of tasks and a
-refusal with its kind. It records each start the driver makes from the board with the task id and
+refusal with its kind. It records each accepted retry confirmation with the task id, even if the
+delegate cannot start. It records each start the driver makes from the board with the task id and
 the delegate number.
+
+`verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
+`verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
 
 `verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
 `verified-by: bravebot_agent::team_board::the_trail_records_the_board_write_and_each_start_by_task_id_and_delegate_number`
@@ -2277,6 +2364,267 @@ is labelled and never raises a label, a sender that met untrusted content cannot
 trail records each message.
 
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+
+<a id="DELEGATE-49"></a>
+### DELEGATE-49: an append to a running board gives no delegate a route it was not started with, and a message creates no task
+
+A delegate may name, as the target of a message, the tasks the board held when the driver started
+it, and no others ([DELEGATE-42](#DELEGATE-42), [DELEGATE-48](#DELEGATE-48)). Tasks added by an append
+([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) come after the ones the board held, so they are
+targets only for the delegates the driver starts after the append. A message to one from an earlier
+delegate is refused as naming no task of the board, and nothing is kept. The count a delegate was
+started with is the driver's own record, and nothing a delegate or a report says changes it.
+
+No message creates a task. The text of a message is carried to an inbox and read by nothing on the
+way ([DELEGATE-45](#DELEGATE-45)), and the only call that adds a task is `team_board`, which only the
+planner of the turn can make ([TEAMBOARD-4](tools/team-board.md#TEAMBOARD-4)).
+
+**Why.** The person agreed to the routes the board declared when the delegate started
+([DELEGATE-48](#DELEGATE-48)). An append is a later decision by the planner, and widening a running
+delegate's reach by it would let one planner write change what an approved delegate may do.
+
+`verified-by: bravebot_agent::tools::tests::team_board::an_append_gives_a_started_delegate_no_new_route_and_a_message_adds_no_task`
+
+<a id="DELEGATE-50"></a>
+### DELEGATE-50: a board may name a producer, a reviewer and held-back tasks, and only a person's acceptance of that pair starts the held-back tasks
+
+A board may carry a checkpoint ([TEAMBOARD-7](tools/team-board.md#TEAMBOARD-7)): a producer task, a
+separate reviewer task that depends on the producer, and one or more tasks that depend on the reviewer
+and are held back. The reviewer is an ordinary task: it starts when the producer is `finished`
+([DELEGATE-38](#DELEGATE-38)) and may finish before anybody answers. A held-back task is left out of
+the tasks that may start while no acceptance stands, however many of its dependencies are `finished`.
+Every other task, the reviewer's other dependents included, starts as [DELEGATE-38](#DELEGATE-38)
+says.
+
+When the producer and the reviewer are both `finished` and nobody has answered about them as they
+stand, the driver puts one question to the person, in the terminal or the window as a plan to approve
+is ([PROMPT-9](prompting.md#PROMPT-9)). It names the two task ids, the attempt of each, the label each
+report carries and the held-back ids, in the driver's own words. It holds no word of either report,
+because the reports reach the person as every delegate's report does ([DELEGATE-8](#DELEGATE-8)). It has
+two fixed choices, and only the first accepts. A refusal, a skipped question, typed words, a timeout and
+a confirmer that asks nobody accept nothing. A refusal is recorded as a refusal. The others record
+nothing, and the question is not put again about the same attempts in that turn. The held-back tasks stay
+`waiting` in every case but an acceptance, and the planner is told so in the driver's words.
+
+An acceptance names the attempt of each of the two tasks it was given for. The driver counts an attempt
+each time it starts a delegate for a task. An acceptance applies only while both tasks are `finished`
+on those attempts, so a task started again, by a resume that restored it `waiting` or by any later
+start, ends it and the person is asked again. A refusal ends the same way.
+
+The answer is kept in the session record with the checkpoint ([DELEGATE-41](#DELEGATE-41)). A record
+whose checkpoint does not stand as a declared one does (an unknown id, a reviewer that does not depend on
+the producer, a held-back task that does not depend on the reviewer, no held-back task) restores no
+board, so a resume cannot start a task the board was written to hold back. An answer whose word is
+neither `accepted` nor `rejected` is no answer and the person is asked again. A record from before the
+checkpoint existed has none.
+
+**What the decision reads.** The checkpoint's task ids, the driver's statuses, the driver's attempt
+counts and the person's choice among two fixed ones. It reads no report, no title and no instruction, so
+a report that claims success, a unanimous vote or command output that claims approval releases nothing
+([LABEL-5](labels.md#LABEL-5)). Acceptance does not change any label: a report keeps the label its
+context gave it ([DELEGATE-40](#DELEGATE-40)).
+
+**Why.** `finished` records that a delegate returned ([DELEGATE-38](#DELEGATE-38)) and says nothing of
+whether the work is right, and a reviewer's report is model output like the producer's. Where a team's
+next step is one a person should decide, the person is the only check that does not rest on a model.
+
+`verified-by: bravebot_core::board::a_held_back_task_waits_for_a_person_whatever_the_reports_claim`
+`verified-by: bravebot_core::board::an_acceptance_releases_only_the_held_back_tasks_whose_other_dependencies_are_met`
+`verified-by: bravebot_core::board::running_either_task_again_ends_an_earlier_acceptance`
+`verified-by: bravebot_core::board::a_resume_keeps_the_checkpoint_and_honours_an_answer_only_for_its_attempts`
+`verified-by: bravebot_agent::team_acceptance::only_the_first_choice_accepts`
+`verified-by: bravebot_agent::team_acceptance::the_question_names_both_tasks_their_attempts_and_what_it_releases`
+`verified-by: bravebot_agent::team_acceptance::each_question_carries_a_key_no_earlier_question_had`
+`verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
+`verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
+`verified-by: bravebot_agent::team_board::the_checkpoint_and_the_answer_survive_a_resume_and_an_edited_one_restores_no_board`
+
+<a id="DELEGATE-51"></a>
+### DELEGATE-51: the trail records each answer to an acceptance by task ids and attempts
+
+The audit trail records an answer to the question of [DELEGATE-50](#DELEGATE-50) as a board entry
+naming the producer's id and attempt, the reviewer's id and attempt and the word `accepted` or
+`not accepted` ([DELEGATE-47](#DELEGATE-47)). The ids are ones the board accepted
+([TEAMBOARD-1](tools/team-board.md#TEAMBOARD-1)). Nothing of a report, a title or an instruction is in
+the entry. A question that got no answer records no entry.
+
+`verified-by: bravebot_agent::team_board::a_person_accepting_the_pair_starts_the_held_back_task_and_is_shown_no_report`
+`verified-by: bravebot_agent::team_board::anything_but_a_choice_to_accept_leaves_the_held_back_task_waiting`
+
+<a id="DELEGATE-53"></a>
+### DELEGATE-53: the board view shows task state and lets the person set a target or request a retry
+
+The view groups tasks by status and counts each task once. Each entry holds its id, the delegate
+id if assigned, and elapsed run time. Time starts at assignment, stops when the delegate ends and
+is zero before assignment. The end is the run the driver measured, for a finished, failed or stopped
+task alike, and not the later moment the parent collects the delegate. A delegate whose thread was
+lost returned nothing to measure, so its time stops at collection. Neither timing nor delegate ids
+survive resume.
+
+`verified-by: bravebot_agent::turn::board_time_stops_at_the_delegates_end_and_not_at_its_collection`
+`verified-by: bravebot_core::board::a_measured_run_fixes_the_elapsed_time_of_a_finished_failed_or_stopped_task`
+
+The terminal shows the running count beside this board's target and identifies a zero target as a
+hold on new starts. Changing the target affects only this board and sets no task status.
+
+`verified-by: bravebot_tui::app::tests::board::the_live_board_pairs_running_with_target_and_marks_a_hold`
+`verified-by: bravebot_agent::team_board::targets::raising_wakes_the_scheduler_within_the_turn_ceiling_and_only_on_this_board`
+
+The view lists previous outcomes in order. Only the person can select a failed or stopped
+attempt for retry. The driver checks the board identity, task id, status and attempt number
+before returning that task alone to `waiting`. The board keeps completed tasks. A task has at
+most 64 attempts including the current one, so the driver never drops an outcome to make room.
+The ordinary scheduler starts a fresh delegate under current permissions with the declared
+instruction, kind, isolation and dependency reports. The planner has no retry tool. The retry
+turn starts only the selected task and waiting descendants as their prerequisites finish.
+Unrelated work waits until a turn outside the retry. The retry turn asks the planner for a report
+without tools after collecting the delegates.
+
+`verified-by: bravebot_agent::team_board::retry_rejects_stale_exhausted_and_revoked_starts`
+`verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
+
+A confirmation expires on any change to a task's status, and on a zero target. While the target is
+zero nothing is offered for retry, the driver refuses a selection made before the hold, and the
+refusal changes no task status or history and starts nothing. After a positive target, only a new
+selection starts a retry. Each
+attempt goes through the current permission rules. The retry confirmation approves no write or
+run. The driver subtracts the rounds and budgeted tokens spent on each attempt from its limits.
+A fresh attempt gets at most the remainder and at most its current definition's limits. A task
+with no rounds or budget left, or whose worker lost its accounting, cannot be retried.
+
+`verified-by: bravebot_core::board::a_stopped_task_needs_a_current_explicit_selection`
+`verified-by: bravebot_core::board::retry_uses_only_the_remaining_rounds_and_budget`
+`verified-by: bravebot_agent::team_board::retry_asks_again_for_the_same_write_and_spends_only_the_remaining_round`
+`verified-by: bravebot_tui::app::tests::board::retry_preview_shows_the_waiting_join_before_confirming_the_failed_branch`
+`verified-by: bravebot_core::board::retry_keeps_completed_tasks_and_all_prior_outcomes`
+`verified-by: bravebot_core::board::a_hold_offers_and_accepts_no_retry_until_released_and_selected_again`
+`verified-by: bravebot_agent::team_board::a_confirmation_made_before_a_hold_starts_nothing_and_leaves_the_board_unchanged`
+`verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
+
+A waiting task lists its unfinished prerequisites and every path through waiting tasks to a
+failed or stopped prerequisite. When all prerequisites are finished it waits for a delegate slot.
+The view reads only the graph, statuses, prior outcomes, eligibility, assignments, timing and
+board target. Viewing alone changes no task or scheduling decision. No report, message,
+instruction or title appears.
+
+The terminal and the bridge receive the same snapshot. The bridge sends a `board` event
+separate from `agents` ([VIEW-35](terminal-transcript.md#VIEW-35)). Each entry of `groups` has
+`status`, `count` and `tasks`. A task has `id`, `delegate` (null before assignment), `elapsedMillis`
+and `waiting`. The last is null outside the waiting group, `slot` for a ready task, or an object
+with `unfinished` and `blockedBy`. The latter lists the direct prerequisites on blocked paths.
+A rejected declaration publishes nothing. The driver reports the end of a task even when joining
+its delegate after cancellation.
+
+`verified-by: bravebot_agent::team_board::reports_and_team_messages_do_not_change_the_board_view`
+`verified-by: bravebot_agent::team_board::a_cancelled_turn_leaves_no_board_task_running`
+`verified-by: bravebot_agent::team_board::a_refused_board_produces_no_view`
+`verified-by: bravebot_ui_bridge::reporting::the_board_crosses_separately_from_the_agents_list`
+`verified-by: bravebot_core::board::snapshot_traces_both_branches_and_distinguishes_a_slot_wait`
+`verified-by: bravebot_core::board::snapshot_times_only_the_current_run_and_counts_each_task_once`
+
+<a id="DELEGATE-54"></a>
+### DELEGATE-54: a person may set how many messages the whole board accepts, and a send past it is refused where the person sees it
+
+`swarmMessageAllowance` is a whole number above zero, read from the person's home settings file and
+the file named with `--settings` and from no other layer, as `swarm` is
+([DELEGATE-36](#DELEGATE-36)). Zero, a negative or fractional number, a string, `null` and the key
+inside another block state nothing. Where it states nothing the board has the bounds of
+[DELEGATE-46](#DELEGATE-46) and no count of its own. A project or local layer that names it is not
+obeyed and `doctor` reports it.
+
+The driver counts the messages the board accepts, in all and across every sender and receiver. Once
+the count equals the allowance, a send is refused to its sender as spent, nothing is kept, and no
+one is asked. The refusal changes nothing else: a message already queued is delivered at the
+receiver's next request ([DELEGATE-44](#DELEGATE-44)), every task keeps running, and the gates of
+[DELEGATE-42](#DELEGATE-42), [DELEGATE-43](#DELEGATE-43) and [DELEGATE-46](#DELEGATE-46) apply to
+each send as before. A send the board refuses for another reason is not counted. The person is
+told once, in the driver's words with the allowance, when the first send is refused as spent, and the
+trail records each refusal with the outcome `exhausted` ([DELEGATE-47](#DELEGATE-47)). The planner of
+the turn is not told.
+
+The driver reads the allowance when each turn starts, so a change to the file applies to the board
+already declared. The count is saved in the session record with the board and read back when the
+session is resumed ([DELEGATE-41](#DELEGATE-41)), so a resumed board has the allowance it had left.
+A record written without it reads as none accepted.
+
+The decision reads the allowance, the count, the ids of the sender and receiver and the bounds of
+[DELEGATE-46](#DELEGATE-46). It reads no message text, so two runs that differ only in their words
+accept and refuse the same sends ([DELEGATE-45](#DELEGATE-45), [LABEL-5](labels.md#LABEL-5)).
+
+**Why.** Many pairs can each stay inside the per-pair and per-inbox bounds and still send a great
+number of messages. A count over the whole board is the one bound that does not grow with the
+number of pairs.
+
+`verified-by: bravebot_config::settings::swarm_message_allowance_is_a_positive_count_from_the_persons_files_only`
+`verified-by: bravebot_agent::messages::many_pairs_below_their_own_caps_are_accepted_up_to_exactly_the_allowance`
+`verified-by: bravebot_agent::messages::a_spent_allowance_refuses_new_sends_and_leaves_queued_messages_deliverable`
+`verified-by: bravebot_agent::messages::with_no_allowance_only_the_bounds_of_delegate_46_apply`
+`verified-by: bravebot_agent::messages::a_refusal_for_another_reason_does_not_spend_the_allowance`
+`verified-by: bravebot_agent::tools::tests::team_board::a_send_past_the_allowance_is_refused_to_the_sender_and_said_once_to_the_person`
+`verified-by: bravebot_agent::conversation::a_resumed_board_keeps_the_count_of_messages_it_accepted`
+`verified-by: bravebot_agent::conversation::a_board_declared_in_a_turn_keeps_the_allowance_the_turn_set`
+`verified-by: bravebot_agent::team_board::the_allowance_in_the_settings_holds_for_a_board_declared_in_the_same_turn`
+
+<a id="DELEGATE-55"></a>
+### DELEGATE-55: the person is warned when message traffic is high and no task has finished, and the warning stops nothing
+
+The driver keeps the sends to the board from the last 10 minutes since a task last finished: for
+each, the time, the sender's task id, the receiver's task id and whether the board refused it. A
+send counts whether it was accepted or refused. When the window holds 50 or more, the driver tells
+the person once, in its own words: how many messages, how many refused, that no task has finished
+in the window, the three busiest sender and receiver pairs with their send and refusal counts, and
+that the pattern can mean a loop. Pairs are ordered by sends and then by id. The numbers are
+`TRAFFIC_WINDOW_MINUTES`, `TRAFFIC_THRESHOLD` and `PAIRS_NAMED` in `crates/core/src/message.rs`.
+The trail records the same facts ([DELEGATE-47](#DELEGATE-47)).
+
+A task finishing ([DELEGATE-38](#DELEGATE-38)) empties the window, so a window with a completion in
+it gives no warning. A window that falls below the threshold allows a later warning. The warning
+is said once for as long as the window stays at or over the threshold.
+
+The warning stops no task, refuses no send and changes no bound. It is not shown to a planner or a
+delegate. It reads only the driver's event counts, task ids and its own clock: no message text, no
+report text and no label ([DELEGATE-45](#DELEGATE-45), [LABEL-5](labels.md#LABEL-5)). The ids are
+ones the board accepted ([DELEGATE-39](#DELEGATE-39)), which hold only ASCII letters, digits, `.`, `_`
+and `-`.
+
+The window is kept in the process and is not saved: a resumed session starts with an empty one.
+
+`verified-by: bravebot_agent::messages::heavy_traffic_without_a_completion_warns_once_with_the_busiest_pairs`
+`verified-by: bravebot_agent::messages::low_traffic_or_a_completion_in_the_window_gives_no_warning`
+`verified-by: bravebot_agent::messages::the_same_events_give_the_same_decisions_whatever_the_words`
+`verified-by: bravebot_agent::tools::tests::team_board::a_traffic_warning_reaches_the_person_and_the_trail_and_never_the_sender`
+`verified-by: bravebot_agent::turn::collecting_a_finished_delegate_clears_the_traffic_window_and_a_stopped_one_does_not`
+
+## Guidance from a person
+
+<a id="DELEGATE-52"></a>
+### DELEGATE-52: a typed correction goes to one running delegate at its next round
+
+A person can type a line for the delegate they are watching ([WATCH-9](watching.md#WATCH-9)).
+Only that run holds it, separate from interjections, team mail and messages between sessions.
+At most eight unread lines wait. A ninth is refused whole. A draft holds at most 4,000 characters
+and the interface signals when it cannot take another character.
+
+At the next round boundary the driver takes the waiting lines once, in order, each as a user
+message identifying the person as its source. The driver makes no decision from their words.
+They change no task, kind, tools, MCP servers, budget, checkout, approvals or routing.
+The delegate still has nobody to ask. Its report still passes through [DELEGATE-8](#DELEGATE-8).
+
+The run closes its inbox before collection, including on failure or cancellation. A later send
+returns the line to its sender. Unread lines come back to the person with that delegate's result,
+separate from its report and never sent to the spawning planner. The trail records the delegate
+number, trusted public label, character count and delivery or return for each accepted line,
+without its words.
+
+**Why.** A correction can save work already done. A final answer can arrive while the person
+is typing or while a correction waits, so they need to know which lines went unread.
+
+`verified-by: bravebot_core::cancel::guidance_is_bounded_and_refused_whole_when_full`
+`verified-by: bravebot_agent::turn::guidance_reaches_only_the_addressed_delegate_once_as_user_input`
+`verified-by: bravebot_agent::turn::guidance_stays_unread_and_is_returned_when_the_run_ends_before_its_request`
+`verified-by: bravebot_agent::turn::a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected`
+`verified-by: bravebot_agent::delegate::unread_guidance_returns_once_without_words_in_the_trail`
+`verified-by: bravebot_tui::render::tests::unread_guidance_returns_with_the_report_and_late_sends_are_refused`
 
 ## Known costs
 

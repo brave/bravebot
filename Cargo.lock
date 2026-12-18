@@ -173,6 +173,7 @@ dependencies = [
 name = "bravebot-agent"
 version = "0.26.0"
 dependencies = [
+ "aes",
  "base64 0.22.1",
  "bravebot-aichat",
  "bravebot-bedrock",
@@ -188,6 +189,7 @@ dependencies = [
  "bravebot-net",
  "bravebot-sandbox",
  "bravebot-skus",
+ "cbc",
  "gix-glob",
  "gix-hash",
  "gix-ignore",
@@ -195,6 +197,8 @@ dependencies = [
  "gix-odb",
  "gix-ref",
  "image",
+ "md-5",
+ "rc4",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -451,6 +455,7 @@ dependencies = [
  "bravebot-i18n",
  "bravebot-sandbox",
  "bravebot-session",
+ "jiff",
  "tempfile",
 ]
 
@@ -645,6 +650,16 @@ version = "0.26.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "bravebot-windows-setup"
+version = "0.26.0"
+dependencies = [
+ "flate2",
+ "sha2",
+ "tempfile",
+ "windows",
 ]
 
 [[package]]
@@ -1733,6 +1748,7 @@ dependencies = [
  "defmt 1.1.1",
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -1894,6 +1910,16 @@ checksum = "c0aeb26bf5e836cc1c341c8106051b573f1766dfa05aa87f0b98be5e51b02303"
 dependencies = [
  "nix",
  "winapi",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest",
 ]
 
 [[package]]
@@ -2559,6 +2585,15 @@ dependencies = [
  "time",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "rc4"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f1256e23efe6097f27aa82d6ca6889361c001586ae0f6917cbad072f05eb275"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]

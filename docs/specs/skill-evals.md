@@ -106,10 +106,14 @@ A run is a one-shot run with nobody to ask: an effect that needs a prompt is ref
 is counted in the report. Every run carries the limits of [CLI-38](cli.md#CLI-38): a limit on its
 rounds, and a limit on its tokens where the person gave one. A run that reaches either limit is
 stopped before the round or the request that would pass it, is reported as stopped, and has no
-score: it is neither a pass nor a fail, and it takes no part in the mean of its case.
+score: it is neither a pass nor a fail, and it takes no part in the mean of its case. A run that
+answered at its token limit, after the last request was sent without tools
+([TURN-14](turns.md#TURN-14)), is reported as stopped and has no score as well: it was held to the
+limit and the answer may say that work is left.
 
 `verified-by: bravebot_cli::skill_eval::a_run_that_reaches_its_cap_has_no_score`
 `verified-by: bravebot_cli::skill_eval::a_run_that_has_spent_max_tokens_is_stopped_and_has_no_score`
+`verified-by: bravebot_cli::skill_eval::a_run_that_answered_at_max_tokens_is_not_judged_and_has_no_score`
 `verified-by: bravebot_cli::skill_eval::a_run_that_would_write_is_refused_and_counted`
 `verified-by: bravebot_cli::skill_eval::the_command_takes_no_flag_that_lets_a_run_write`
 

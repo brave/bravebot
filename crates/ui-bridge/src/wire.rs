@@ -112,8 +112,8 @@ pub fn status(status: Status) -> &'static str {
 }
 
 /// The name a front end knows a permission mode by. The inverse of [`permission_mode`] for the
-/// four a window may choose. A window cannot reach bypass or accepting runs (MODE-11), so their
-/// names are only ever sent.
+/// five a window may choose. A window cannot reach accepting runs (MODE-11), so its name is only
+/// ever sent.
 pub fn permission_mode_name(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "ask",
@@ -134,17 +134,19 @@ pub fn sandbox_mode_name(mode: SandboxMode) -> &'static str {
 
 /// The permission mode a `session.mode` asks for.
 ///
-/// Refused rather than read as asking where the word is anything else, `bypass` included. Bypass
-/// is reachable only where the command line asked for it (MODE-5), and a window has no command
-/// line. Quietly asking instead would leave a client drawing a mode the session is not in.
+/// Refused rather than read as asking where the word is anything else, `acceptRuns` included:
+/// accepting runs needs the sandbox mode `off`, which no window reaches (MODE-15). Quietly asking
+/// instead would leave a client drawing a mode the session is not in. Whether the session may enter
+/// bypass is decided where the mode is set (MODE-11).
 pub fn permission_mode(value: &Value) -> Result<PermissionMode, Failure> {
     match value.as_str() {
         Some("ask") => Ok(PermissionMode::Ask),
         Some("acceptEdits") => Ok(PermissionMode::AcceptEdits),
         Some("plan") => Ok(PermissionMode::Plan),
         Some("auto") => Ok(PermissionMode::Auto),
+        Some("bypass") => Ok(PermissionMode::Bypass),
         _ => Err(Failure::bad_request(format!(
-            "`mode` may be `ask`, `acceptEdits`, `plan` or `auto`, not {value}"
+            "`mode` may be `ask`, `acceptEdits`, `plan`, `auto` or `bypass`, not {value}"
         ))),
     }
 }
@@ -300,6 +302,11 @@ pub fn change(change: &Change) -> Value {
 /// call: the lines the agent kept (at most its kept-lines figure, each cut to its kept width) and
 /// how many there were. Absent for a call no command produced. The session view does not keep it
 /// in its rows either.
+///
+/// `tool` is [`Activity::tool`], the literal dispatch matched the call against, and `namesAFile`
+/// is [`Activity::names_a_file`]: both are the driver's own record of which tool ran and never a
+/// read of `target`, so a client that picks a protocol `kind` or a file location from them is
+/// deciding from the call's own name and routing field and not from anything the call returned.
 pub fn activity(activity: &Activity) -> Value {
     let mut data = json!({
         "call": activity.call.map(CallId::get),
@@ -307,6 +314,8 @@ pub fn activity(activity: &Activity) -> Value {
         "target": activity.target,
         "shownTarget": activity.shown_target(),
         "shownFile": activity.shown_file(),
+        "tool": activity.tool,
+        "namesAFile": activity.names_a_file,
         "why": activity.why,
         "note": activity.note,
         "failed": activity.failed,
@@ -1219,6 +1228,22 @@ pub fn host_request(id: u64, request: &HostRequest) -> Value {
     json!({
         "request": id,
         "hosts": request.hosts,
+    })
+}
+
+/// A path outside the workspace the planner asked for programs to reach (SANDBOX-28).
+///
+/// The path goes out only as `shownPath`, spelled as [`bravebot_agent::confirm::shown_path`]
+/// spells it, with a byte that is not text written `\xNN`. The raw path is not sent, because a
+/// path that is not UTF-8 has no JSON string, and the agent binds a yes to its own request. `why`
+/// is the planner's reason with each character that draws as nothing written out. `write` says
+/// whether programs may write the path as well as read it.
+pub fn path_request(id: u64, request: &bravebot_agent::confirm::PathRequest) -> Value {
+    json!({
+        "request": id,
+        "shownPath": bravebot_agent::confirm::shown_path(&request.path),
+        "write": request.write,
+        "why": bravebot_agent::confirm::printable_spelled(&request.why),
     })
 }
 
