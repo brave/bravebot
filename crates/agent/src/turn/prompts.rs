@@ -576,6 +576,20 @@ mod tests {
             p.contains("Quarantined content comes as a reference such as ref:0"),
             "{p}"
         );
+        // read_only keeps ReadFile, so it carries the gated copy of the reread carve-out rather
+        // than PLANNING's; a rewrite that drops a condition from only that copy would otherwise
+        // pass every other test here.
+        assert!(
+            p.contains("Answer a follow-up from a file you already read"),
+            "{p}"
+        );
+        for said in [
+            "unless the question asks whether something is current",
+            "a write or edit here touched it since",
+            "or you cannot tell whether it changed",
+        ] {
+            assert!(p.contains(said), "`{said}` is gone: {p}");
+        }
 
         let person = for_a_person(read_only);
         for omitted in [
