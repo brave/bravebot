@@ -877,6 +877,16 @@ mod tests {
         );
         assert!(bracketed_only.proxy_for("::1").is_none());
         assert!(bracketed_only.proxy_for("api.openai.com").is_some());
+
+        // Bare IPv6 literal alone (without bracketed form) matches both bare and bracketed hosts.
+        let bare_ipv6_only = Transport::stated(
+            TrustRoots::Bundled,
+            Some("http://proxy.internal:8080"),
+            Some("::1"),
+        );
+        assert!(bare_ipv6_only.proxy_for("::1").is_none());
+        assert!(bare_ipv6_only.proxy_for("[::1]").is_none());
+        assert!(bare_ipv6_only.proxy_for("api.openai.com").is_some());
     }
 
     fn fetch_policy(
