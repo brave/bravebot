@@ -516,6 +516,7 @@ gateway, a ChatGPT sign-in, an xAI sign-in, Brave's premium service), and no bac
 |---|---|
 | `bravebot sessions` | one line per background session of every project: id, name, state, directory, time since it was last written and your last prompt. In a terminal it opens a list grouped by state, in the words and the order the [Sessions screen](./sessions-screen.md) uses (`Ready` where a line says `idle`), where Enter attaches |
 | `bravebot sessions --json` | the same fields as JSON |
+| `bravebot sessions --cwd <path>` | the same list, limited to the sessions that started in that directory or beneath it. A relative path is taken from the current directory. The path is compared by name and is not looked up on disk, so a directory that only shares the start of a name (`/work/app-two` for `/work/app`) is not included. In a terminal it opens the list limited the same way, and the list keeps the limit as it refreshes. `--cwd <path> --json` limits the JSON. `stop`, `attach` and `reply` still find a session of any project by its id |
 | `bravebot attach <id>` | draw the session as a foreground one, with a held question put to you. One terminal attaches at a time |
 | `bravebot reply <id> "<text>"` | send the text as the session's next prompt. It is refused while the session is working or waiting for an answer, and it never answers a held question |
 | `bravebot sessions stop <id>` | stop the turn and the process. The record is kept |

@@ -718,6 +718,25 @@ impl Roster {
     }
 }
 
+/// Whether a session whose working directory is `directory` was started in `under` or beneath it
+/// (BG-5).
+///
+/// The comparison is by path component, so `/work/app-two` is not under `/work/app`, and it is
+/// lexical: nothing is read from disk, so the answer depends on the two paths as written and not
+/// on the files they name.
+#[must_use]
+pub fn is_under(directory: &str, under: &Path) -> bool {
+    Path::new(directory).starts_with(under)
+}
+
+/// The entries that were started in `under` or beneath it, in the order given (BG-5).
+#[must_use]
+pub fn only_under(seen: Vec<Seen>, under: &Path) -> Vec<Seen> {
+    seen.into_iter()
+        .filter(|seen| is_under(&seen.job.directory, under))
+        .collect()
+}
+
 /// The roster fields of each entry, as JSON, with the state as it stands now rather than as the
 /// file last said it (BG-5).
 pub fn as_json(seen: &[Seen]) -> String {
@@ -1071,6 +1090,21 @@ pub fn host_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BG-5: a directory is under another by path component and not by the start of its name, a
+    /// directory is under itself, and a trailing slash is the same directory.
+    #[test]
+    fn a_directory_is_under_another_by_component_and_not_by_the_start_of_its_name() {
+        let app = Path::new("/work/app");
+        assert!(is_under("/work/app", app));
+        assert!(is_under("/work/app/sub/deeper", app));
+        assert!(is_under("/work/app/", app));
+        assert!(is_under("/work/app", Path::new("/work/app/")));
+        assert!(!is_under("/work/app-two", app));
+        assert!(!is_under("/work/ap", app));
+        assert!(!is_under("/work", app));
+        assert!(!is_under("work/app", app));
+    }
 
     const EVERY_HELD: [Held; 11] = [
         Held::Write,

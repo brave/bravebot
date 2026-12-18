@@ -215,7 +215,8 @@ was nearest.
 <a id="BG-5"></a>
 ### BG-5: the list shows labels and states, never content
 
-`bravebot sessions` prints one line per background session, across every project, wherever it does
+`bravebot sessions` prints one line per background session, across every project unless `--cwd <path>`
+limits it, wherever it does
 not open the list of [BG-16](#BG-16): the first eight characters of its id, its name, its state, its working directory, how long since it was last written, and the last prompt the person typed,
 cut as a title is cut. The sessions, their order and their names are those the Sessions screen lists
 for the same sessions ([SCREEN-16](sessions-screen.md#SCREEN-16)), and the state is named in the words of
@@ -224,6 +225,22 @@ holds them ([BG-4](#BG-4)) with the state names of BG-6, and is not a view of th
 the line says that the session needs input and names the kind of prompt it is, by one word from a fixed set with
 a word for each kind a foreground session puts and one for a message the session's planner wants to send
 ([MSG-3](session-messages.md#MSG-3)), and shows nothing of what the prompt is about.
+
+`--cwd <path>` limits the lines, and the sessions `--json` prints, to those whose roster entry
+says they started in that directory or beneath it: the entry's working directory (BG-4) has the
+typed path as a prefix by path component, so `/work/app/sub` is under `/work/app` and
+`/work/app-two` is not. A relative path is taken from the current directory, `.` and `..` and a
+trailing slash are settled, and nothing is read from disk to do it: a link is not followed, so the
+comparison is between two paths as written, and a path no session started in lists nothing
+(`No background sessions.`, or `[]` with `--json`). A session in a worktree has the directory it
+was launched from as its working directory ([BG-14](#BG-14) does not yet record a separate
+checkout), so it is listed under that directory and the checkout is not compared. `--json` and
+`--cwd <path>` are each given at most once and in either order. A `--cwd` with no path or with
+another flag as its path, a repeat, and any other word with them, including `stop`, are refused
+with the argument status and the usage sentence. The limit changes which sessions are shown and
+nothing else: `stop`, `attach` and `reply` still find a session of any project by its id. The
+working directory is a field of the roster that the person's own process wrote, so comparing it is
+not a decision made on content ([BG-3](#BG-3), [BG-4](#BG-4)).
 
 Every part of a line is something the person typed, a fact about the process, or one of a fixed set
 of words. No part of it comes from a reply, a tool result, a file's contents, a command's output or
@@ -242,6 +259,12 @@ sentence, which is the reason the info panel draws nothing from either.
 `verified-by: bravebot_cli::background::a_session_holding_a_message_to_send_is_listed_with_that_kind`
 `verified-by: bravebot_cli::background::a_session_with_no_process_is_not_listed_as_working`
 `verified-by: bravebot_cli::running::sessions_lists_an_entry_with_no_process_as_interrupted`
+`verified-by: bravebot_session::jobs::a_directory_is_under_another_by_component_and_not_by_the_start_of_its_name`
+`verified-by: bravebot_cli::background::the_flags_of_sessions_are_read_in_either_order_once_each`
+`verified-by: bravebot_cli::background::a_typed_directory_is_made_absolute_without_reading_the_disk`
+`verified-by: bravebot_cli::background::the_directory_limit_keeps_the_directory_and_beneath_it_and_not_a_sibling_by_name`
+`verified-by: bravebot_cli::running::sessions_cwd_limits_the_lines_and_the_json_to_a_directory_and_what_is_beneath_it`
+`verified-by: bravebot_cli::running::sessions_cwd_is_refused_without_a_path_twice_or_with_another_word`
 
 <a id="BG-6"></a>
 ### BG-6: a session is in one of five states, and the state is a fact about the process
@@ -678,7 +701,7 @@ passes it. Only a thing the confined program cannot read can tell the person's t
 ### BG-16: on a terminal, `bravebot sessions` is a list grouped by state, and a row attaches
 
 Where standard input, standard output and standard error are all terminals, `bravebot sessions`
-with no other word opens a full-screen list of the roster. It groups sessions under a heading for their state
+with no other word than `--cwd <path>` opens a full-screen list of the roster. It groups sessions under a heading for their state
 ([BG-6](#BG-6)), in the words and the order the Sessions screen gives the same statuses
 ([SCREEN-16](sessions-screen.md#SCREEN-16)): `needs input`, `interrupted`, `working`, `ready` (which
 BG-6 calls `idle`), `stopped`. A heading
@@ -710,6 +733,12 @@ key in the list answers a held prompt, sends a reply or stops a process ([BG-7](
 [BG-10](#BG-10), [BG-11](#BG-11)). A terminal that cannot be taken, or fails while the list is open,
 gets a line on standard error saying why, and then the lines of [BG-5](#BG-5).
 
+`bravebot sessions --cwd <path>` without `--json` opens the same list limited as [BG-5](#BG-5) says.
+The limit is applied to the roster on every read, before the sessions are grouped, so the headings
+and their counts are those of the limited sessions, and a session that starts under the directory
+while the list is open appears on the next read. When no session is under the directory nothing
+opens, and the line of BG-5 is printed.
+
 **Why.** Many sessions are listed at once, and the ones waiting on the person are the ones to find
 first. The state of the process ([BG-6](#BG-6)) is a fact, so grouping by it reads no content. The
 cursor follows the session because the list changes under it, and Enter has to attach to the session
@@ -728,6 +757,8 @@ in, so the mode ([BG-8](#BG-8)) and a held prompt ([BG-7](#BG-7)) are as they ar
 `verified-by: bravebot_tui::sessions_view::a_list_longer_than_the_screen_scrolls_to_keep_the_cursor_row_drawn`
 `verified-by: bravebot_tui::sessions_view::moving_up_a_long_list_moves_the_cursor_before_it_scrolls`
 `verified-by: bravebot_tui::sessions_view_theme::a_theme_that_paints_the_frame_paints_the_whole_list`
+`verified-by: bravebot_cli::background::the_rows_of_an_open_list_are_limited_again_on_each_read`
+`verified-by: bravebot_cli::background::the_list_opens_only_for_no_other_word_on_three_terminals`
 `verified-by: bravebot_tui::sessions_view::an_empty_roster_says_there_are_no_sessions`
 `verified-by: bravebot_tui::sessions_view::a_list_that_fits_again_is_drawn_from_its_top`
 `verified-by: bravebot_tui::sessions_view::moving_up_to_the_first_row_of_a_group_shows_its_heading`

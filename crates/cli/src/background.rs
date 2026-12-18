@@ -11,13 +11,13 @@ use bravebot_session::jobs::{Lookup, Mode, Roster, STOP_GRACE, Seen, StartError,
 use bravebot_session::listing::{Reader, Task};
 use bravebot_tui::sessions_view::{Choice, Row};
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 /// The characters of an id a line shows, which is enough to name it to `attach` and `reply`.
 const ID_SHOWN: usize = 8;
 
-/// `bravebot sessions [--json]` and `bravebot sessions stop <id>`.
+/// `bravebot sessions [--json] [--cwd <path>]` and `bravebot sessions stop <id>`.
 ///
 /// The bare word is the roster of background sessions, which is what it has always been. The
 /// sessions recorded for a directory are a separate listing under `list` (CLI-32).
@@ -28,11 +28,18 @@ pub(crate) fn sessions(args: &[String]) -> ExitCode {
         std::io::stdout().is_terminal(),
         std::io::stderr().is_terminal(),
     ) {
-        return view();
+        return match filter_of(args) {
+            Ok(under) => view(under),
+            Err(code) => code,
+        };
+    }
+    if let Some(request) = request_of(args) {
+        return match filter_of(args) {
+            Ok(under) => list(request.as_json, under.as_deref()),
+            Err(code) => code,
+        };
     }
     match args {
-        [] => list(false),
-        [flag] if flag == "--json" => list(true),
         [word, id] if word == "stop" => stop(id),
         [word, rest @ ..] if word == "import" => crate::session_import::command(rest),
         [word, rest @ ..] if word == "search" => crate::session_search::command(rest),
@@ -74,61 +81,160 @@ pub(crate) fn project_directory(named: Option<PathBuf>) -> Result<PathBuf, ExitC
         })
 }
 
+/// What `bravebot sessions` was asked to list: whether as JSON, and the directory the sessions are
+/// limited to, as typed (BG-5).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Request {
+    as_json: bool,
+    under: Option<PathBuf>,
+}
+
+/// `--json` and `--cwd <path>`, each at most once and in either order, or none. Any other word, a
+/// repeated flag and a `--cwd` with no path (or one that is empty or another flag) give `None`, so
+/// they are refused and never guessed at.
+fn request_of(words: &[String]) -> Option<Request> {
+    let mut request = Request::default();
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--json" if !request.as_json => request.as_json = true,
+            "--cwd" if request.under.is_none() => {
+                let path = rest.next().filter(|path| !path.is_empty())?;
+                if path.starts_with("--") {
+                    return None;
+                }
+                request.under = Some(PathBuf::from(path));
+            }
+            _ => return None,
+        }
+    }
+    Some(request)
+}
+
+/// The typed `--cwd` path made absolute and free of `.` and `..`, which is all the comparison of
+/// BG-5 needs. Nothing is read from disk, so a link is not followed and a path that does not exist
+/// is a directory no session started in.
+fn resolved(typed: &Path, here: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in here.join(typed).components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The directory `--cwd` limits the list to, made absolute against the current directory, or the
+/// ending when that cannot be found.
+fn filter_of(args: &[String]) -> Result<Option<PathBuf>, ExitCode> {
+    let Some(typed) = request_of(args).and_then(|request| request.under) else {
+        return Ok(None);
+    };
+    match std::env::current_dir() {
+        Ok(here) => Ok(Some(resolved(&typed, &here))),
+        Err(_) => Err(fail(Ending::Failed, t!(cli_directory_unknown))),
+    }
+}
+
 /// Whether `bravebot sessions` opens the list rather than printing lines (BG-16).
 ///
 /// Standard error is checked as well: an attach from the list needs it to say why it cannot start.
+/// `--cwd <path>` limits the list and opens it as the bare word does; `--json` and any other word
+/// do not.
 fn wants_the_view(
     args: &[String],
     input_is_terminal: bool,
     output_is_terminal: bool,
     error_is_terminal: bool,
 ) -> bool {
-    args.is_empty() && input_is_terminal && output_is_terminal && error_is_terminal
+    request_of(args).is_some_and(|request| !request.as_json)
+        && input_is_terminal
+        && output_is_terminal
+        && error_is_terminal
+}
+
+/// The rows now, for the sessions started under `under` where one is given. The roster is read and
+/// filtered each time it is called, so the list on screen is refreshed with the same limit it was
+/// opened with (BG-16).
+fn rows_under(
+    reader: &mut Reader,
+    root: &Path,
+    roster: Option<&Roster>,
+    under: Option<&Path>,
+) -> Vec<Row> {
+    rows_of(&tasks_under(reader, root, roster, under))
 }
 
 /// The list grouped by state; Enter on a row attaches as `bravebot attach` does (BG-16).
-fn view() -> ExitCode {
+fn view(under: Option<PathBuf>) -> ExitCode {
     let roster = Roster::readable();
     let mut reader = Reader::new();
-    let mut read = || rows_of(&roster_tasks(&mut reader, roster.as_ref()));
+    let root = bravebot_session::sessions::sessions_root().unwrap_or_default();
+    let mut read = || rows_under(&mut reader, &root, roster.as_ref(), under.as_deref());
     let rows = read();
     if rows.is_empty() {
-        return list(false);
+        return list(false, under.as_deref());
     }
     match bravebot_tui::sessions_view::run(rows, read) {
         Ok(Choice::Attach(id)) => attach(&[id]),
         Ok(Choice::Leave) => ExitCode::SUCCESS,
         Err(problem) => {
             eprintln!("{}", t!(sessions_view_failed, problem = problem));
-            list(false)
+            list(false, under.as_deref())
         }
     }
 }
 
 /// The sessions the roster knows, from the listing the Sessions screen is built from, so the two
 /// agree on which sessions there are, what state each is in and what it is called (SCREEN-16).
-fn roster_tasks(reader: &mut Reader, roster: Option<&Roster>) -> Vec<Task> {
+///
+/// With `under`, only the sessions whose roster entry says they started in that directory or
+/// beneath it (BG-5). The entry's directory decides, as it does for `--json`, so the rows, the
+/// lines and the JSON hold the same sessions for one directory.
+fn tasks_under(
+    reader: &mut Reader,
+    root: &Path,
+    roster: Option<&Roster>,
+    under: Option<&Path>,
+) -> Vec<Task> {
     let Some(roster) = roster else {
         return Vec::new();
     };
-    let root = bravebot_session::sessions::sessions_root().unwrap_or_default();
-    reader.roster(&root, roster)
+    let mut tasks = reader.roster(root, roster);
+    if let Some(under) = under {
+        let kept: std::collections::HashSet<String> =
+            bravebot_session::jobs::only_under(roster.list(), under)
+                .into_iter()
+                .map(|seen| seen.job.id)
+                .collect();
+        tasks.retain(|task| kept.contains(&task.id));
+    }
+    tasks
 }
 
-/// The lines, or with `--json` the roster's own fields. The JSON is the roster as it is written
-/// (BG-4) with the state names of BG-6, which scripts read, and not a view of the listing.
-fn list(as_json: bool) -> ExitCode {
+/// The lines, or with `--json` the roster's own fields, limited to `under` where one is given. The
+/// JSON is the roster as it is written (BG-4) with the state names of BG-6, which scripts read, and
+/// not a view of the listing.
+fn list(as_json: bool, under: Option<&Path>) -> ExitCode {
     let roster = Roster::readable();
     let mut out = std::io::stdout().lock();
     if as_json {
-        let seen = roster
+        let mut seen = roster
             .as_ref()
             .map(|roster| roster.list())
             .unwrap_or_default();
+        if let Some(under) = under {
+            seen = bravebot_session::jobs::only_under(seen, under);
+        }
         let _ = writeln!(out, "{}", bravebot_session::jobs::as_json(&seen));
         return ExitCode::SUCCESS;
     }
-    let tasks = roster_tasks(&mut Reader::new(), roster.as_ref());
+    let root = bravebot_session::sessions::sessions_root().unwrap_or_default();
+    let tasks = tasks_under(&mut Reader::new(), &root, roster.as_ref(), under);
     if tasks.is_empty() {
         let _ = writeln!(out, "{}", t!(sessions_none));
     } else {
@@ -1106,11 +1212,228 @@ mod tests {
         drop(session);
     }
 
+    /// BG-5, BG-16: `--json` and `--cwd <path>` are read in either order, once each. A missing or
+    /// empty path, a path that is another flag, a repeat and any other word are refused.
+    #[test]
+    fn the_flags_of_sessions_are_read_in_either_order_once_each() {
+        let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let asked = |as_json, under: Option<&str>| {
+            Some(Request {
+                as_json,
+                under: under.map(PathBuf::from),
+            })
+        };
+        assert_eq!(request_of(&words(&[])), asked(false, None));
+        assert_eq!(request_of(&words(&["--json"])), asked(true, None));
+        assert_eq!(
+            request_of(&words(&["--cwd", "/a"])),
+            asked(false, Some("/a"))
+        );
+        assert_eq!(
+            request_of(&words(&["--cwd", "/a", "--json"])),
+            asked(true, Some("/a"))
+        );
+        assert_eq!(
+            request_of(&words(&["--json", "--cwd", "/a"])),
+            asked(true, Some("/a"))
+        );
+        for refused in [
+            &["--cwd"][..],
+            &["--cwd", ""],
+            &["--cwd", "--json"],
+            &["--cwd", "/a", "--cwd", "/b"],
+            &["--json", "--json"],
+            &["--cwd", "/a", "stop", "3f2a9c1e"],
+            &["stop", "3f2a9c1e"],
+            &["--cwd=/a"],
+        ] {
+            assert_eq!(request_of(&words(refused)), None, "{refused:?}");
+        }
+    }
+
+    /// BG-5: a typed path is made absolute against the current directory, with `.` and `..` and a
+    /// trailing slash settled and nothing read from disk.
+    #[test]
+    fn a_typed_directory_is_made_absolute_without_reading_the_disk() {
+        let here = Path::new("/work/app");
+        assert_eq!(resolved(Path::new("/other/"), here), Path::new("/other"));
+        assert_eq!(resolved(Path::new("sub"), here), Path::new("/work/app/sub"));
+        assert_eq!(resolved(Path::new("."), here), Path::new("/work/app"));
+        assert_eq!(
+            resolved(Path::new("../x/./y"), here),
+            Path::new("/work/x/y")
+        );
+        assert_eq!(
+            resolved(Path::new("/does/not/exist"), here),
+            Path::new("/does/not/exist")
+        );
+    }
+
+    /// A roster in a scratch directory holding one entry for each of `directories`, with ids that
+    /// start with the position of the directory.
+    fn a_roster_in(directories: &[&str]) -> (Roster, Vec<String>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let roster = Roster::at(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-scratch")
+                .join(format!(
+                    "background-under-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                )),
+        );
+        let ids = add_to(&roster, directories, 0);
+        (roster, ids)
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn add_to(roster: &Roster, directories: &[&str], first: usize) -> Vec<String> {
+        directories
+            .iter()
+            .enumerate()
+            .map(|(at, directory)| {
+                let id = format!(
+                    "{0}{0}{0}{0}{0}{0}{0}{0}-1111-4111-8111-111111111111",
+                    first + at
+                );
+                let mut job = Job::starting(id.clone(), Path::new(directory), "p", Mode::Ask);
+                job.is(State::Working, None);
+                roster.publish(&job).expect("an entry written");
+                id
+            })
+            .collect()
+    }
+
+    /// BG-5, BG-16: the directory limit holds sessions started in that directory or beneath it, by
+    /// path component. A sibling that shares the start of the name is out, and the rows, the lines
+    /// and the JSON hold the same sessions.
+    #[test]
+    fn the_directory_limit_keeps_the_directory_and_beneath_it_and_not_a_sibling_by_name() {
+        let (roster, ids) = a_roster_in(&["/work/app", "/work/app/sub", "/work/app-two", "/work"]);
+        let under = Path::new("/work/app");
+        let mut reader = Reader::new();
+        let root = PathBuf::from("/no/such/store");
+
+        let tasks = tasks_under(&mut reader, &root, Some(&roster), Some(under));
+        let mut in_tasks: Vec<_> = tasks.iter().map(|task| task.id.clone()).collect();
+        in_tasks.sort();
+        assert_eq!(in_tasks, [ids[0].clone(), ids[1].clone()]);
+
+        let mut in_rows: Vec<_> = super::rows_of(&tasks)
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        in_rows.sort();
+        let mut in_lines: Vec<_> = super::lines_of(&tasks)
+            .iter()
+            .map(|line| {
+                line.split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        in_lines.sort();
+        let mut in_json: Vec<String> =
+            serde_json::from_str::<Vec<serde_json::Value>>(&bravebot_session::jobs::as_json(
+                &bravebot_session::jobs::only_under(roster.list(), under),
+            ))
+            .unwrap_or_default()
+            .iter()
+            .map(|job| job["id"].as_str().unwrap_or_default().to_string())
+            .collect();
+        in_json.sort();
+        assert_eq!(in_rows, in_tasks);
+        assert_eq!(in_json, in_tasks);
+        assert_eq!(
+            in_lines,
+            in_tasks
+                .iter()
+                .map(|id| id.chars().take(8).collect::<String>())
+                .collect::<Vec<_>>()
+        );
+
+        // With no limit every session is there.
+        assert_eq!(
+            tasks_under(&mut reader, &root, Some(&roster), None).len(),
+            4
+        );
+        // Nothing started under a path that no session started in.
+        assert!(
+            tasks_under(
+                &mut reader,
+                &root,
+                Some(&roster),
+                Some(Path::new("/work/ap"))
+            )
+            .is_empty()
+        );
+    }
+
+    /// BG-16: the rows the open list reads are limited again on each read, so a session that
+    /// starts under the directory while the list is open appears, and one beside it never does.
+    #[test]
+    fn the_rows_of_an_open_list_are_limited_again_on_each_read() {
+        let (roster, _) = a_roster_in(&["/work/app", "/work/app-two"]);
+        let under = Path::new("/work/app");
+        let mut reader = Reader::new();
+        let root = PathBuf::from("/no/such/store");
+        let mut read = || rows_under(&mut reader, &root, Some(&roster), Some(under));
+        assert_eq!(read().len(), 1);
+        add_to(&roster, &["/work/app/other", "/work/app-three"], 5);
+        let rows = read();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|row| row.directory.starts_with("/work/app"))
+        );
+        assert!(rows.iter().all(|row| !row.directory.contains("app-")));
+    }
+
     /// BG-16: `bravebot sessions` opens the list only for no other word, with standard input,
     /// output and error all terminals, so a pipe or a redirect, `--json` or `stop` is not taken over.
+    /// A directory limit opens it too, since the list is what the limit is for.
     #[test]
     fn the_list_opens_only_for_no_other_word_on_three_terminals() {
         let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            true,
+            true,
+            true
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            false,
+            true,
+            true
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            true,
+            false,
+            true
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            true,
+            true,
+            false
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/w", "--json"]),
+            true,
+            true,
+            true
+        ));
+        assert!(!wants_the_view(&words(&["--cwd"]), true, true, true));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/w", "stop", "3f2a9c1e"]),
+            true,
+            true,
+            true
+        ));
         assert!(wants_the_view(&words(&[]), true, true, true));
         assert!(!wants_the_view(&words(&[]), false, true, true));
         assert!(!wants_the_view(&words(&[]), true, false, true));

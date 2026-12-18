@@ -20107,6 +20107,102 @@ fn sessions_lists_an_entry_with_no_process_as_interrupted() {
     assert_eq!(listed[0]["id"], SESSION_ID, "{out}");
 }
 
+/// BG-5: `sessions --cwd <path>` lists the sessions started in that directory or beneath it, by path
+/// component, in the lines and in the JSON, and in either order with `--json`. A session in a
+/// directory that only shares the start of the name is not listed, and a path nothing started in
+/// lists nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sessions_cwd_limits_the_lines_and_the_json_to_a_directory_and_what_is_beneath_it() {
+    let entry = |id: &str, directory: &str| {
+        a_roster_entry_saying_working("fix the build")
+            .replace(SESSION_ID, id)
+            .replace("/work/project", directory)
+    };
+    let (app, nested, sibling) = (
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    );
+    let home = Scratch::new("sessions-cwd")
+        .with_file(
+            &format!(".bravebot/jobs/{app}/state.json"),
+            &entry(app, "/work/app"),
+        )
+        .with_file(
+            &format!(".bravebot/jobs/{nested}/state.json"),
+            &entry(nested, "/work/app/sub"),
+        )
+        .with_file(
+            &format!(".bravebot/jobs/{sibling}/state.json"),
+            &entry(sibling, "/work/app-two"),
+        );
+    let ids_of = |words: &[&str]| -> Vec<String> {
+        let mut args = vec!["sessions"];
+        args.extend_from_slice(words);
+        let output = bravebot(&home.path, &[], &args);
+        let (out, err) = said(&output);
+        assert!(output.status.success(), "{err}");
+        let mut ids: Vec<String> = if words.contains(&"--json") {
+            let listed: serde_json::Value = serde_json::from_str(&out).expect("json");
+            listed
+                .as_array()
+                .expect("an array")
+                .iter()
+                .map(|job| job["id"].as_str().expect("an id").to_string())
+                .collect()
+        } else {
+            out.lines()
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_string)
+                .collect()
+        };
+        ids.sort();
+        ids
+    };
+
+    assert_eq!(ids_of(&["--json"]).len(), 3);
+    let both = ["11111111", "22222222"];
+    assert_eq!(ids_of(&["--cwd", "/work/app"]), both);
+    assert_eq!(ids_of(&["--cwd", "/work/app/"]), both);
+    assert_eq!(ids_of(&["--cwd", "/work/app", "--json"]), [app, nested]);
+    assert_eq!(ids_of(&["--json", "--cwd", "/work/app"]), [app, nested]);
+    assert_eq!(ids_of(&["--cwd", "/work/app/sub"]), ["22222222"]);
+    assert_eq!(ids_of(&["--cwd", "/work/app-two", "--json"]), [sibling]);
+    assert_eq!(ids_of(&["--cwd", "/work/ap", "--json"]).len(), 0);
+
+    let output = bravebot(&home.path, &[], &["sessions", "--cwd", "/nowhere"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{err}");
+    assert_eq!(out.trim(), "No background sessions.");
+}
+
+/// BG-5: `--cwd` with no path, a repeated `--cwd` and `--cwd` with another word are refused with the
+/// usage sentence, and `stop` still looks an id up across every project.
+#[test]
+fn sessions_cwd_is_refused_without_a_path_twice_or_with_another_word() {
+    let home = Scratch::new("sessions-cwd-refused").with_file(
+        &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
+        &a_roster_entry_saying_working("fix the build"),
+    );
+    for words in [
+        &["sessions", "--cwd"][..],
+        &["sessions", "--cwd", "--json"],
+        &["sessions", "--cwd", "/a", "--cwd", "/b"],
+        &["sessions", "--cwd", "/work", "stop", "3f2a9c1e"],
+        &["sessions", "stop", "--cwd", "/work"],
+        &["sessions", "--cwd", "/work", "list"],
+    ] {
+        let output = bravebot(&home.path, &[], words);
+        let (out, err) = said(&output);
+        assert!(!output.status.success(), "{words:?}: {out}");
+        assert!(err.contains("--cwd"), "{words:?}: {err}");
+    }
+
+    let output = bravebot(&home.path, &[], &["sessions", "stop", "3f2a9c1e"]);
+    assert!(output.status.success(), "{}", said(&output).1);
+}
+
 /// BG-5: with no sessions the list says so, and exits cleanly.
 #[test]
 fn sessions_with_none_says_none() {
