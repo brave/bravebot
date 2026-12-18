@@ -34,18 +34,15 @@ A build of the workspace also makes `bravebot-acp`, which runs the same server a
 
 ## From the desktop app
 
-The desktop app ships `bravebot-acp` in its resources directory, so an editor can start a session
-without the command-line `bravebot` installed. The program is at:
+The desktop app ships `bravebot-acp`, so an editor can start a session without the command-line
+`bravebot` installed. The program is at:
 
 | Platform | Path |
 |---|---|
 | macOS | `/Applications/Brave Bot.app/Contents/Resources/bravebot-acp` |
 | Linux | `/opt/brave-bot/resources/bravebot-acp` |
-| Windows, installed for you | `%LOCALAPPDATA%\BraveSoftware\Brave Bot Desktop\Application\<version>\resources\bravebot-acp.exe` |
-| Windows, installed for every user | `%ProgramFiles%\BraveSoftware\Brave Bot Desktop\Application\<version>\resources\bravebot-acp.exe` |
-
-On Windows, `<version>` is the installed version, such as `1.2.3`. An update installs a new version
-directory, so edit the path in your editor's settings after each update.
+| Windows, installed for you | `%LOCALAPPDATA%\BraveSoftware\Brave Bot Desktop\Application\bravebot-acp.exe` |
+| Windows, installed for every user | `%ProgramFiles%\BraveSoftware\Brave Bot Desktop\Application\bravebot-acp.exe` |
 
 In Zed, give the full path as the command and no arguments. On macOS:
 

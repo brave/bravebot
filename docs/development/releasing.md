@@ -465,8 +465,11 @@ from, and starts nothing from there.
 Each version is installed into its own directory in the install root, and the launcher beside them,
 `Brave Bot.exe`, starts the active one. So an update installs while the app runs, and the next start
 runs the new version. The older version's directory goes once nothing runs from it, at the next
-install. The Start menu entry carries `com.brave.bravebot` as its AppUserModelID, which the app sets
-for itself too, so that Windows takes the windows of every version for the entry's.
+install. The root also holds a copy of the active version's `bravebot-acp.exe`, which each install
+replaces, so the path in an editor's settings stays the same across updates. A server an editor has
+open goes on running, and a later install removes its file. The Start menu entry carries
+`com.brave.bravebot` as its AppUserModelID, which the app sets for itself too, so that Windows takes
+the windows of every version for the entry's.
 
 The first release fixes the install root, the Apps list key and the AppUserModelID, like the macOS
 bundle id and the Linux package name: an installer that changes them installs a second copy beside
@@ -484,10 +487,10 @@ each on a hosted runner of its own architecture, `windows-latest` and `windows-1
 Apps list entry is the one for its scope and the only one, and the installed files are the bundle's,
 byte for byte. The Start menu entry starts the app, and the app starts its agent. Started with
 `ELECTRON_RUN_AS_NODE=1`, with a `--require` in `NODE_OPTIONS`, or with `--inspect`, the app ignores
-each and starts as usual. An update installs while an older version runs and leaves it running, and
-the install after it has stopped removes it. Uninstalling while the app runs changes nothing.
-Uninstalling removes the install and the Start menu entry, and leaves the app's data and
-`~/.bravebot` in place.
+each and starts as usual. An update installs while an older version and its `bravebot-acp.exe` run
+and leaves both running, and the install after they have stopped removes them. Uninstalling while the
+app runs changes nothing. Uninstalling removes the install and the Start menu entry, and leaves the
+app's data and `~/.bravebot` in place.
 
 What that cannot show. A runner's account is an administrator, so no prompt could appear either way:
 that the per-user install needs none shows only in where it installs, and the relaunch as an

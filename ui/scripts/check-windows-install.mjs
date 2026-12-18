@@ -16,7 +16,7 @@
 // It uses only Node's own modules, so it runs without `pnpm install --frozen-lockfile`.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -65,6 +65,8 @@ const AGENT_STATE = join(homedir(), '.bravebot')
 const launcher = (scope) => join(SCOPES[scope].root, 'Brave Bot.exe')
 const appOf = (scope, installed) => join(SCOPES[scope].root, installed, 'Brave Bot.exe')
 const agentOf = (scope, installed) => join(SCOPES[scope].root, installed, 'resources', 'bravebot-rpc.exe')
+// An editor's settings name this one, whose path stays the same across updates.
+const editorServer = (scope) => join(SCOPES[scope].root, 'bravebot-acp.exe')
 const editorOf = (scope, installed) => join(SCOPES[scope].root, installed, 'resources', 'bravebot-acp.exe')
 
 const problems = []
@@ -207,7 +209,7 @@ function checkInstalled(scope, bundle) {
   check(args.every((arg) => quiet.includes(arg)), `with an uninstall command that has ${args.join(' ')} (${quiet})`)
 
   const names = existsSync(root) ? readdirSync(root).sort() : []
-  const expected = [version, 'Brave Bot.exe', 'active-version', 'icon.ico']
+  const expected = [version, 'Brave Bot.exe', 'active-version', 'bravebot-acp.exe', 'icon.ico']
   check(names.join(', ') === expected.join(', '), `${root} holds ${expected.join(', ')} (${names.join(', ')})`)
   const active = existsSync(join(root, 'active-version')) ? readFileSync(join(root, 'active-version'), 'utf8') : undefined
   check(active === version, `the active version is ${version} (${active})`)
@@ -234,13 +236,15 @@ function checkInstalled(scope, bundle) {
   check(processes().length === 0, 'installing silently started nothing')
 }
 
-// This checks that the ACP server an editor starts is installed in `installed` and runs. Nothing
-// in the app starts it, so it is run here: `--version` answers before the server reads stdin or
-// the store, and it exits, so it leaves nothing running for the checks after this one. The bound
-// is generous for the same reason as in waitForAgent.
+// This checks that the ACP server at the path an editor's settings keep is the one `installed`
+// carries, and that it runs. Nothing in the app starts it, so it is run here: `--version` answers
+// before the server reads stdin or the store, and it exits, so it leaves nothing running for the
+// checks after this one. The bound is generous for the same reason as in waitForAgent.
 function checkEditor(scope, installed) {
-  const editor = editorOf(scope, installed)
+  const editor = editorServer(scope)
+  const carried = editorOf(scope, installed)
   if (!check(existsSync(editor), `the ACP server for editors is installed at ${editor}`)) return
+  check(existsSync(carried) && digest(editor) === digest(carried), `and it is the one ${installed} carries`)
   const run = spawnSync(editor, ['--version'], { encoding: 'utf8', timeout: 120_000 })
   check(
     run.status === 0 && run.stdout.startsWith('bravebot-acp '),
@@ -430,10 +434,17 @@ async function main() {
   renameSync(join(SCOPES.user.root, version), join(SCOPES.user.root, OLDER))
   writeFileSync(join(SCOPES.user.root, 'active-version'), OLDER)
   const running = await startFromStartMenu('user', OLDER)
+  // An editor has the older version's ACP server open as well, which waits on its stdin. A byte
+  // after the end of the program tells its file from the one the install has to put in its place.
+  appendFileSync(editorServer('user'), '\0')
+  const server = spawn(editorServer('user'), [], { env: BASE, stdio: ['pipe', 'ignore', 'ignore'] })
+  const serving = () => processes().some((p) => p.ProcessId === server.pid)
+  check(await until(serving, 60), 'the ACP server runs while an editor holds its stdin open')
   await install('user', installer)
   const active = readFileSync(join(SCOPES.user.root, 'active-version'), 'utf8')
   check(active === version, `updating makes ${version} the active version (${active})`)
   check(processes().some((p) => p.ProcessId === running.ProcessId), `and leaves the app of ${OLDER} running`)
+  check(serving(), 'and the ACP server an editor has open')
   checkVersion('user', OLDER, bundle)
   checkEditor('user', version)
   await stop()
