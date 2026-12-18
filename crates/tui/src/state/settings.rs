@@ -123,11 +123,7 @@ impl Session {
     /// later `/cd` into a checkout that wrote nothing does not put the rung back (PERM-17).
     pub fn make_bypass_unreachable(&mut self) {
         self.bypass_reachable = false;
-        if self.permission_mode.get() == bravebot_agent::PermissionMode::Bypass {
-            self.permission_mode.set_by(
-                bravebot_agent::PermissionMode::Ask,
-                bravebot_agent::ModeCause::BypassUnreachable,
-            );
+        if self.permission_mode.leave_unreachable_bypass() {
             self.note(t!(session_bypass_made_unreachable));
         }
     }
@@ -196,9 +192,8 @@ impl Session {
         was: bravebot_agent::PermissionMode,
         now: bravebot_agent::PermissionMode,
     ) {
-        use bravebot_agent::PermissionMode::Bypass;
-        if now == Bypass && was != Bypass && self.vetting {
-            self.note(bravebot_agent::report::vetting_in_bypass());
+        if let Some(notice) = now.vetting_notice_from(was, self.vetting) {
+            self.note(notice);
         }
     }
 
@@ -1170,7 +1165,8 @@ impl Session {
         }
     }
 
-    /// Whether Tip of the Day is shown on the opening screen (default on).
+    /// Whether Tip of the Day is shown on the opening screen. A new session has it off until the
+    /// resolved `tipOfTheDay` setting is applied.
     pub fn tip_of_the_day(&self) -> bool {
         self.tip_of_the_day
     }

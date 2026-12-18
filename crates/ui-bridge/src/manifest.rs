@@ -160,6 +160,7 @@ pub(crate) fn walk(walk: Walk) {
         &session,
         &project,
         &mcp_requested,
+        &permission_mode,
         &mut asking,
         &cancel,
     );

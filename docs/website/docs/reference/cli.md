@@ -77,6 +77,7 @@ Usage:
 | `bravebot sessions delete <id>` | delete one session recorded for this directory, with its trail and search index ([Sessions](../using/sessions.md#deleting-a-session)) |
 | `bravebot sessions purge [--dry-run] [-y]` | delete every session recorded for this directory, asking first unless `-y` is given ([Sessions](../using/sessions.md#deleting-a-session)) |
 | `bravebot stats [--days <n>] [--models] [--project [<dir>]]` | total the sessions, turns and tokens, read and written, the recorded sessions spent, for every project or one ([below](#stats)) |
+| `bravebot stats compare <file> --baseline <id>` | set recorded runs of different swarm sizes side by side, by time and tokens to the same confirmed milestone ([below](#stats-compare)) |
 | `bravebot schedule add\|list\|remove\|run-now\|history\|pause\|resume\|pending\|clear` | run a prompt from a cron expression as a one-shot run, started by your crontab, a launchd job or a systemd timer ([below](#schedule)) |
 | `bravebot skill eval <name> [--model <model>] [--max-rounds <n>] [--max-tokens <n>] [--trust-workspace]` | run a skill's saved cases with the skill and without it and report both scores ([below](#skill-eval)) |
 | `bravebot mcp <command>` | declare, list, approve and remove MCP servers ([below](#mcp)) |
@@ -1312,6 +1313,35 @@ Entries in the sessions directory that cannot be read as a record are counted th
 their names, and add to no figure. Stdout holds the table and nothing else, so
 `bravebot stats | tail -n 1` is the total. A project that is not a directory, a count that is zero,
 too large or not a number, a repeated option and any other word are refused with status 2.
+
+### `stats compare`
+
+```sh
+bravebot stats compare <file> --baseline <id>
+```
+
+Sets recorded runs of one task at different swarm sizes side by side. `<file>` is a JSON file you
+write, with a `runs` list. Each run has an `id`, `task`, `model`, `revision`, `milestone`, an
+`outcome` of `finished`, `failed` or `stopped`, and `workers`. It may have `setup_ms`,
+`confirmed_ms` (milliseconds from the start of setup to the moment you confirmed the milestone was
+reached) and `usage`, one `input_tokens` and `output_tokens` entry for each worker. The session
+records do not keep these figures, so the file is yours. It writes nothing and starts no worker.
+
+```
+$ bravebot stats compare runs.json --baseline five
+Runs of fix-build on m at abc towards tests-pass, compared with five. Times are seconds from the start of setup to the moment the milestone was confirmed.
+
+Run     Workers  Setup  Elapsed   Input  Output  Covered  Speedup  Tokens
+five          5     60     3600   75000   25000      5/5    1.00x   1.00x
+twenty       20     60     1800  112500   37500    20/20    2.00x   1.50x
+```
+
+Speedup is the baseline's elapsed time over the run's, and Tokens is the run's input and output
+tokens over the baseline's. Both are cut to hundredths. A run is compared only when its task, model,
+revision and milestone equal the baseline's, it finished and you gave a confirmed time. Other runs
+are listed under `Not compared:` with the reason. A run with a worker's usage missing keeps its
+Speedup, shows `-` for its tokens and the share of workers covered, and has no token ratio. A report
+that says the run succeeded changes nothing, because the command reads no report.
 
 ## `schedule`
 

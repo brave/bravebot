@@ -559,6 +559,7 @@ impl Session {
             | Footer::Trail
             | Footer::Info
             | Footer::Held
+            | Footer::Board
             | Footer::Watch
             | Footer::Outputs
             | Footer::Background

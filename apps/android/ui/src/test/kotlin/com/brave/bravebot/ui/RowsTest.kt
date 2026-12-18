@@ -171,6 +171,22 @@ class RowsTest {
         )
     }
 
+    /**
+     * The note of a finished call, such as a download's status, size and content type, is the
+     * presenter's words and is drawn as the call's own line between its target and its state, so a
+     * person sees it where the call ended and not in a place the app chose.
+     */
+    @Test
+    fun aFinishedCallDrawsItsNoteBetweenItsTargetAndItsState() {
+        val call = ScreenCall(outside("download"), outside("a.zip"), outside("200 · 12 bytes · text/plain"), null, true, CallState.DONE)
+        val shown = rowOf(row(ScreenRowBody.Activity(call)), said)
+        assertEquals(
+            listOf("${FSI}download$PDI ${FSI}a.zip$PDI", "${FSI}200 · 12 bytes · text/plain$PDI", "label:FROM_OUTSIDE", "call:DONE"),
+            shown.words(),
+        )
+        assertEquals(Style.Meta, shown.lines[1].style)
+    }
+
     /** Saying every call came from outside would hide the ones that did. */
     @Test
     fun aCallNotFromOutsideDoesNotSaySo() {

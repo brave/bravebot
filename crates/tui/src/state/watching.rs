@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Retain the original handle, not a row number which might later name somebody else.
+#[derive(Debug, Clone)]
+pub(crate) struct GuidanceDraft {
+    pub target: bravebot_core::cancel::DelegateStop,
+    pub line: bravebot_core::cancel::GuidanceLine,
+    pub warning: Option<String>,
+}
+
 /// A question asked beside a running turn, while its worker is out (CMD-8).
 ///
 /// Held by the session so the turn's own loop can drain it each frame: the loop that waits for a
@@ -168,6 +176,7 @@ impl Session {
             reported: None,
             state: bravebot_agent::roster::AgentState::Working,
             stop: delegation.stop,
+            unread_guidance: Vec::new(),
         }));
     }
 
@@ -219,6 +228,8 @@ impl Session {
             {
                 delegate.note = Some(note);
                 delegate.reported = reported;
+                delegate.stop.finish_guidance();
+                delegate.unread_guidance = delegate.stop.returned_guidance();
             }
         }
     }
@@ -355,6 +366,7 @@ impl Session {
             self.held_view = Some(self.scroll);
         }
         self.scroll = 0;
+        self.guidance = None;
         self.watching = Some(Watching {
             scope: WatchScope::Agents,
             at,
@@ -533,6 +545,7 @@ impl Session {
             self.held_view = Some(self.scroll);
         }
         self.scroll = 0;
+        self.guidance = None;
         self.watching = Some(Watching {
             scope,
             at,
@@ -548,6 +561,7 @@ impl Session {
     /// `false` where it was not open, so a key can tell whether it was the one that closed
     /// something from whether it has still to be answered by the ladder below.
     pub fn stop_watching(&mut self) -> bool {
+        self.guidance = None;
         if self.watching.take().is_none() {
             return false;
         }

@@ -25,6 +25,9 @@ governs:
   - ui/scripts/shown.test.mjs
   - ui/scripts/unconfined-run.test.mjs
   - ui/scripts/answer-note.test.mjs
+  - ui/scripts/path-card.test.mjs
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardsTest.kt
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt
 documented-by:
   - docs/website/docs/security/permissions.md
   - docs/website/docs/security/permission-modes.md
@@ -68,6 +71,7 @@ kept_in:
   - Asker::ask_to_start: MCP servers approved; MCP projects answered for
   - Asker::ask_to_move: MCP server moves
   - Asker::records: nothing
+  - Asker::asking_now: nothing
   - Answers::trust: the trust map
   - Answers::programs: programs vouched for
   - Answers::servers: language servers started
@@ -91,6 +95,10 @@ Which prompts there are, and where the answer to each is kept, is the register i
 
 Sending a message to another background session is one of them ([session-messages.md](session-messages.md#MSG-3)).
 Only a background session puts it, in lines, to whoever attaches, and no mode answers it.
+
+Confirming a fresh attempt of a failed or stopped board task is another ([WATCH-26](watching.md#WATCH-26)).
+Only the terminal puts it, only between turns and only to the person at the board, and no mode answers
+it ([MODE-7](permission-modes.md#MODE-7)).
 
 The plan a manifest run is about to walk is the only prompt about a whole run rather than about one
 thing at the moment it is due. It can be, because that mode fixes every step while the task string is
@@ -174,7 +182,9 @@ backslash and `printable` text has no quotes to mark. Neither form draws as one 
 alphanumerics U+2480 to U+249F.
 The terminal and the desktop window also
 spell a byte of a path that is not part of a UTF-8 character as `\xNN`, so two paths that differ
-only in such bytes are not drawn alike. Any other name is drawn as it is. The one-line description a
+only in such bytes are not drawn alike. The desktop window's card about a path programs may reach
+draws the `shownPath` the bridge sends, spelled by `shown_path` as the terminal's prompt is, and the
+bridge sends no other spelling of that path. Any other name is drawn as it is. The one-line description a
 front end draws in place of the prompt, such as the question in lines and an editor's title, names
 the path the same way. Under the vouch prompt's name the prompt draws the rule a yes writes, the
 full path the trust map will hold it under ([TRUST-8](trust-map.md#TRUST-8)), so a rule wider than
@@ -207,6 +217,10 @@ bound to the arguments as held.
 `verified-by: bravebot_core::command::the_text_of_a_spelling_draws_apart_from_the_character_it_spells`
 `verified-by: bravebot_core::command::an_invisible_character_in_an_environment_value_or_a_redirect_is_spelled`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_draws_names_that_differ_in_an_invisible_character_apart`
+
+The Android app draws a write question with the path and the changed lines the presenter gives, each piece set apart as content and each mark the presenter made kept as a mark, and the effect on the file in words. A question it cannot show whole offers no answer and says so, and it does not draw part of it.
+
+`verified-by: by-construction (the Android app's unit tests apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardsTest.kt, which asserts the write card's path, effect and changed lines and that a question it cannot draw offers no answer, and apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt, which asserts each piece of the write card is set apart and keeps its marks; both run with make check-android)`
 
 A terminal question lays its rows out in one layout, and counts them in 16 bits. A question whose
 body, or whose rows that decide the answer, reach that count is one the layout cannot number, so a
@@ -260,7 +274,7 @@ scrolling hint, since no amount of reading takes a yes.
 `verified-by: bravebot_cli::plain::a_question_in_lines_spells_a_name_that_would_draw_as_another`
 `verified-by: bravebot_ui_bridge::acp::the_title_of_a_question_about_a_file_spells_a_name_that_would_draw_as_another`
 `verified-by: bravebot_ui_bridge::wire::a_write_and_a_credential_read_carry_the_name_spelled_for_a_person`
-`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/shown-name.test.mjs renders the write, credential-read, vouch and run cards, the startup question, the notice and the list of what is kept, the list of proposed rules, a tool line and the Context lists of files read and written through react-dom and asserts each draws the name the agent spelled and not the name as written; ui/scripts/drive-remembered-trust.mjs asks the startup question in the real window about a directory whose name ends in a space and about a long directory in a 900x560 window, run by hand and not by make check-ui)`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/shown-name.test.mjs renders the write, credential-read, vouch, path and run cards, the startup question, the notice and the list of what is kept, the list of proposed rules, a tool line and the Context lists of files read and written through react-dom and asserts each draws the name the agent spelled and not the name as written; ui/scripts/drive-remembered-trust.mjs asks the startup question in the real window about a directory whose name ends in a space and about a long directory in a 900x560 window, run by hand and not by make check-ui)`
 `verified-by: bravebot_agent::confirm::a_name_that_draws_as_nothing_is_shown_as_what_it_is`
 `verified-by: bravebot_agent::confirm::a_name_that_spells_the_marking_is_not_drawn_the_same_as_what_the_marking_draws`
 `verified-by: bravebot_agent::confirm::a_space_after_a_backslash_is_part_of_the_name_where_a_backslash_is_not_a_separator`
@@ -728,6 +742,7 @@ desktop bridge opens, resumes or forks starts with none. An undo leaves them
 
 | Answer kept | Asked by | Shown | Kept under | Lasts | Evidence |
 |---|---|---|---|---|---|
+| a board retry | `y` after selecting an attempt in [WATCH-26](watching.md#WATCH-26) | task id, outcome, waiting descendants and the risk of repeating writes or external actions | the board, task id, status and attempt number | the one retry only, never saved | `verified-by: bravebot_tui::app::tests::board::retry_names_only_waiting_descendants_and_warns_before_confirmation` |
 | one effect | a write or an edit, a run, reading what a program printed, being shown one quarantined slot, a fetch, a web search, the plan, a proposed rule, a call to a server's tool, removing a checkout something was done in, and a message to another background session | what each prompt shows ([PROMPT-1](#PROMPT-1)) | the exact value the approval was given for, by its own bytes ([PROMPT-5](#PROMPT-5)) | the one effect; it is never written down | `verified-by: bravebot_core::policy::an_endorsement_does_not_outlive_the_destination_it_authorised` `verified-by: bravebot_core::policy::an_approval_for_one_url_does_not_fetch_another` `verified-by: bravebot_core::policy::an_approval_to_read_output_cannot_be_replayed` `verified-by: bravebot_core::policy::an_approval_to_vet_cannot_be_replayed` `verified-by: bravebot_core::policy::approving_a_search_never_trusts_what_comes_back_and_covers_one_request` |
 | the trust map | `y` at the startup question, at the question about a directory a settings file asked for, and at the offer to vouch for a quarantined file; `/add-dir` | the directory, or the file with a preview and what the check said | the path as text, made absolute, and not its bytes; a rule covers that path and every path below it, a whole segment at a time | the session; it is in the session record and comes back with `--resume` | `verified-by: bravebot_core::trust::a_rule_matches_whole_segments_only` `verified-by: bravebot_core::trust::one_added_directory_does_not_cover_a_sibling` `verified-by: bravebot_core::trust::a_yes_for_one_project_does_not_follow_a_move_to_another` `verified-by: bravebot_agent::answers::every_transition_decides_every_answer_and_a_forgotten_one_is_asked_again` `verified-by: bravebot_ui_bridge::bridge::an_undo_asks_again_about_the_trust_map_the_turn_was_given` |
 | a kept answer to the startup question | `y` at the startup question, where the question names the file it is written in | the directory, what a yes keeps, how far it reaches and the file | the directory's path and the identity the filesystem gives the directory there, so one made again at the same path is asked about | every later session started in that directory or below the root of its git worktree, until it is withdrawn | `verified-by: bravebot_agent::trusted::an_answer_kept_about_one_directory_answers_for_no_other` `verified-by: bravebot_agent::trusted::another_directory_at_the_same_path_is_asked_about` |
@@ -807,6 +822,7 @@ the cases.
 
 | Answer kept | Moved | New session | Subject replaced | Other directory | Invocation changed | Declaration changed | More than shown |
 |---|---|---|---|---|---|---|---|
+| a board retry | not reached: no answer survives the action | not reached: a new board invalidates the selection | not reached: the attempt cannot be selected twice `verified-by: bravebot_core::board::retry_keeps_completed_tasks_and_all_prior_outcomes` | not reached: the answer vouches for no directory | not reached: the answer grants no tool permission | not reached: the selection is never saved | not reached: no delegate receives the selection |
 | one effect | not reached: the endorsement is spent by the call it was given for, so no move falls between | not reached: it is never written down ([PROMPT-8](#PROMPT-8)) | asked again: an edit over a file that changed after the prompt, by hand or by a branch switch, is refused as stale, and a link repointed after the approval is refused before a step starts `verified-by: bravebot_agent::turn::a_stale_edit_is_refused` `verified-by: bravebot_agent::exec::a_link_pointed_elsewhere_after_approval_is_refused` `verified-by: bravebot_agent::kept_answers::changing_the_world_under_a_yes_asks_again` | asked again: a plan's key opens with the directory it runs in `verified-by: bravebot_core::command::the_directory_a_plan_runs_in_is_keyed_on_its_bytes` `verified-by: bravebot_core::policy::an_endorsement_does_not_authorise_a_different_line` | asked again: the key holds every argument, the environment, where each stream goes and how the steps are joined `verified-by: bravebot_core::command::an_argument_cannot_forge_a_plans_encoding_boundary` `verified-by: bravebot_core::command::where_a_plan_writes_is_part_of_what_it_encodes` `verified-by: bravebot_core::command::an_environment_assignment_makes_a_different_plan` `verified-by: bravebot_agent::kept_answers::changing_the_world_under_a_yes_asks_again` | not reached: a server's call is endorsed by its alias and tool for that one call | asked again: a key runs a long plan only once every row of it has been on the screen `verified-by: bravebot_tui::confirm::run::no_key_runs_a_long_plan_until_every_row_of_it_has_been_on_the_screen` |
 | the trust map | asked again: a rule is a path made absolute, so a yes for one checkout does not reach the same names in another `verified-by: bravebot_core::trust::a_yes_for_one_project_does_not_follow_a_move_to_another` `verified-by: bravebot_agent::kept_answers::changing_the_world_under_a_yes_asks_again`; by design: the move vouches for the directory moved to, because the person typed it ([TRUST-13](trust-map.md#TRUST-13)) | asked again: `/clear` asks the startup question afresh `verified-by: bravebot_tui::app::tests::trust_paths::a_fresh_session_is_asked_rather_than_inheriting_a_map`; by design: `/branch`, a fork and `--resume` carry the map the record holds ([PROMPT-8](#PROMPT-8)) `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_branch_keeps_what_the_record_holds_and_forgets_the_rest` | accepted: [trust-map.md](trust-map.md#known-costs); by design: a branch switch changes the bytes under the vouched path and the vouch is for the path, so it holds ([TRUST-23](trust-map.md#TRUST-23)) | asked again: a rule covers whole path segments, so a sibling or a parent is not reached `verified-by: bravebot_core::trust::a_rule_matches_whole_segments_only` `verified-by: bravebot_core::trust::one_added_directory_does_not_cover_a_sibling` `verified-by: bravebot_agent::kept_answers::changing_the_world_under_a_yes_asks_again`; by design: a directory covers every path beneath it ([TRUST-2](trust-map.md#TRUST-2)) | not reached: the map holds paths and no command | not reached: the map names no server | by design: a rule covers its path and everything beneath it, and a vouch is offered for a file only ([TRUST-2](trust-map.md#TRUST-2)) `verified-by: bravebot_agent::turn::a_path_that_names_no_file_is_not_offered_for_vouching` |
 | a kept answer to the startup question | not reached: `/cd` never reads the kept record, and the key is the directory's own path and identity ([TRUST-23](trust-map.md#TRUST-23)) `verified-by: bravebot_agent::trusted::an_answer_kept_about_one_directory_answers_for_no_other` | by design: a yes at the question is kept for every later session started there ([TRUST-23](trust-map.md#TRUST-23)) `verified-by: bravebot_agent::trusted::a_kept_answer_is_read_back_by_the_next_session_there` | asked again: a directory removed and made again has another identity `verified-by: bravebot_agent::trusted::another_directory_at_the_same_path_is_asked_about` `verified-by: bravebot_agent::trusted::a_directory_removed_and_made_again_has_another_identity`; by design: what is replaced inside the directory arrives with it, a branch switch included, and the directory keeps its identity ([TRUST-23](trust-map.md#TRUST-23)) | asked again: only the directory answered about, or the worktree root above it, is settled by it `verified-by: bravebot_agent::trusted::a_nested_repository_is_asked_about` `verified-by: bravebot_agent::trusted::only_a_worktree_root_answers_for_what_is_below_it` | not reached: the answer is about a directory and no command | not reached: the answer is about a directory and no server | asked again: `y` is taken only after the lines saying what it keeps and how far it reaches have been on the screen `verified-by: bravebot_tui::trust_prompt::y_trusts_nothing_until_the_record_it_keeps_has_been_on_the_screen` `verified-by: bravebot_tui::trust_prompt::the_prompt_that_keeps_a_yes_names_the_record_it_writes` |

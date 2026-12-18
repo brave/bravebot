@@ -300,6 +300,13 @@ const CARDS = {
     // address, so what a program chose to ask for cannot hold markup or a control character.
     why: 'host names and addresses a program asked for, each checked to be one before it was put to a person',
   },
+  path: {
+    entry: () => t.askedPath({ request: 1, shownPath: FORGED_CHROME, write: true, why: FORGED_CHROME }),
+    marks: null,
+    // docs/specs/sandboxing.md SANDBOX-28: request_path's path and reason are arguments the planner
+    // wrote, and the question is put before any program reaches the path.
+    why: 'the path the planner named, as the agent spelled it, and the planner’s own reason, asked about before anything there is read',
+  },
   // HOOK-11: the plugin wrote its name and every word of the hook.
   'plugin-hook': {
     entry: () => t.askedPluginHook({ request: 1, plugin: FORGED_CHROME, moment: 'turn-started', argv: ['sh', FORGED_CHROME], records: true, hidden: 0, hiddenNote: null }),

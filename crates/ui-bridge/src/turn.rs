@@ -22,7 +22,9 @@ use bravebot_agent::confirm::{
     RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
     WriteRequest,
 };
-use bravebot_agent::report::{self, Activity, CallId, Landing, Phase, Reporter, Shown, Why};
+use bravebot_agent::report::{
+    self, Activity, CallId, Landing, Phase, Reporter, Request, Shown, Why,
+};
 use bravebot_core::ask::{Answer, AnswerMemo, Asking};
 use bravebot_core::delegate::DelegateId;
 use bravebot_core::event::Sink;
@@ -65,6 +67,8 @@ pub enum Kind {
     McpMove,
     /// Whether programs may reach more hosts through the session proxy for this session (SANDBOX-24).
     Host,
+    /// Whether programs may reach a path outside the workspace for this session (SANDBOX-28).
+    Path,
     /// Whether a hook a plugin carries may run, asked before it first does (HOOK-11).
     PluginHook,
     Ask,
@@ -145,6 +149,7 @@ pub enum Reply {
     McpCall(CallDecision),
     McpMove(Decision),
     Host(Decision),
+    Path(Decision),
     PluginHook(Decision),
     /// One answer per question, in the order they were asked. Empty means nobody could be
     /// asked — see [`Confirmer::ask_user`].
@@ -168,6 +173,7 @@ impl Reply {
             Reply::McpCall(_) => Kind::McpCall,
             Reply::McpMove(_) => Kind::McpMove,
             Reply::Host(_) => Kind::Host,
+            Reply::Path(_) => Kind::Path,
             Reply::PluginHook(_) => Kind::PluginHook,
             Reply::Ask(_) => Kind::Ask,
         }
@@ -192,6 +198,7 @@ impl Reply {
             | Reply::McpTools(decision)
             | Reply::McpMove(decision)
             | Reply::Host(decision)
+            | Reply::Path(decision)
             | Reply::PluginHook(decision) => Some(*decision),
             Reply::Run(_)
             | Reply::McpServer(_)
@@ -227,6 +234,7 @@ impl Kind {
             Kind::McpCall => Reply::McpCall(CallDecision::reject()),
             Kind::McpMove => Reply::McpMove(Decision::Reject),
             Kind::Host => Reply::Host(Decision::Reject),
+            Kind::Path => Reply::Path(Decision::Reject),
             Kind::PluginHook => Reply::PluginHook(Decision::Reject),
             // No answers at all, which is how this question says nobody was asked.
             Kind::Ask => Reply::Ask(Vec::new()),
@@ -306,6 +314,8 @@ fn locked<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Tells a front-end what a turn is doing.
 pub struct BridgeReporter {
+    /// Owned only while the session runs its turn. Never sent to the window.
+    pub(crate) board_record: Option<bravebot_session::sessions::Handle>,
     spent: Option<bravebot_agent::Spent>,
     emitter: Emitter,
     session: String,
@@ -336,6 +346,13 @@ pub struct BridgeReporter {
     /// The session's mode handle and the mode the window was last told, or `None` for a reporter
     /// that does not watch one. See [`BridgeReporter::watching_mode`].
     mode: Option<(bravebot_agent::LiveMode, bravebot_agent::PermissionMode)>,
+    /// The conversation budget BACKEND-7 holds for the model this turn is sent to, for a usage
+    /// update after each round (ACP's `usage_update`), or `None` for a reporter that does not
+    /// report one. See [`BridgeReporter::measuring_usage`].
+    window: Option<u64>,
+    /// The session's credits spent, read for a usage update's cost where the session spends them
+    /// (TURN-8). Set together with `window`.
+    spend_limit: Option<bravebot_agent::SpendLimit>,
     /// The turn's own requests attributed to a service and model (SESSION-42).
     served: Vec<bravebot_agent::outcome::Served>,
 }
@@ -344,6 +361,7 @@ impl BridgeReporter {
     pub fn new(emitter: Emitter, session: impl Into<String>) -> Self {
         Self {
             emitter,
+            board_record: None,
             spent: None,
             session: session.into(),
             last_tokens: None,
@@ -357,6 +375,8 @@ impl BridgeReporter {
             published: None,
             tool_calls: 0,
             mode: None,
+            window: None,
+            spend_limit: None,
             served: Vec::new(),
         }
     }
@@ -399,6 +419,16 @@ impl BridgeReporter {
     /// Keep the exchange each round's request is built over in `slot`, replacing the one before.
     pub fn publishing(mut self, slot: ExchangeSlot) -> Self {
         self.published = Some(slot);
+        self
+    }
+
+    /// Send a usage update after each round (ACP's `usage_update`): the tokens now in context
+    /// against `window`, the conversation budget BACKEND-7 holds for the model this turn is sent
+    /// to, and the credits `spend_limit` counts where the session spends them. A reporter nobody
+    /// calls this on sends none.
+    pub fn measuring_usage(mut self, window: u64, spend_limit: bravebot_agent::SpendLimit) -> Self {
+        self.window = Some(window);
+        self.spend_limit = Some(spend_limit);
         self
     }
 
@@ -513,6 +543,27 @@ impl BridgeReporter {
             json!({ "text": said.sentence, "command": said.command, "kind": kind }),
         );
     }
+
+    /// A usage update for the round that just finished (ACP's `usage_update`): the tokens the
+    /// request left in context, the window held for the model, and the session's credits spent
+    /// where it has any. Sent only where [`Self::measuring_usage`] was called; `cost` is sent only
+    /// where the session has spent at least one credit, so a session that spends none is never
+    /// given an invented cost.
+    fn usage(&self, spent: &bravebot_agent::Spent) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let mut data = json!({ "used": spent.context_tokens, "size": window });
+        if let Some(credits) = self
+            .spend_limit
+            .as_ref()
+            .map(bravebot_agent::SpendLimit::credits)
+            .filter(|credits| *credits > 0)
+        {
+            data["cost"] = json!({ "amount": credits as f64, "currency": "credits" });
+        }
+        self.say("usage", data);
+    }
 }
 
 impl Reporter for BridgeReporter {
@@ -528,6 +579,14 @@ impl Reporter for BridgeReporter {
         if let Some(reports) = &self.reports {
             crate::reports::hold(reports).spent(&spent);
         }
+    }
+
+    /// A round finished. The cumulative total is reported as [`Reporter::spent`] always is, and a
+    /// usage update follows it where this reporter was given a window to measure against
+    /// (ACP's `usage_update`, after each round).
+    fn request_spent(&mut self, _request: Request, spent: bravebot_agent::Spent) {
+        self.usage(&spent);
+        self.spent(spent);
     }
 
     /// Built only for a reporter that keeps it, since building one copies every span.
@@ -562,6 +621,40 @@ impl Reporter for BridgeReporter {
     /// so a line still waiting when the turn ends was not read.
     fn interjected(&mut self, said: String) {
         self.say("turn.interjected", json!({ "prompt": said }));
+    }
+
+    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+        if let Some(handle) = &mut self.board_record {
+            handle.save_board(rows);
+        }
+    }
+
+    fn board_changed(&mut self, board: bravebot_core::board::Snapshot) {
+        use bravebot_core::board::Wait;
+        let groups = board.groups.map(|group| {
+            let tasks: Vec<_> = group
+                .tasks
+                .iter()
+                .map(|task| {
+                    let waiting = match &task.waiting {
+                        None => Value::Null,
+                        Some(Wait::Slot) => json!("slot"),
+                        Some(Wait::Dependencies {
+                            unfinished,
+                            blocked_by,
+                        }) => {
+                            json!({"unfinished": unfinished, "blockedBy": blocked_by})
+                        }
+                    };
+                    json!({
+                        "id": task.id, "delegate": task.delegate.map(|id| id.to_string()),
+                        "elapsedMillis": task.elapsed.as_millis(), "waiting": waiting
+                    })
+                })
+                .collect();
+            json!({"status": group.status.as_str(), "count": group.count(), "tasks": tasks})
+        });
+        self.say("board", json!({"groups": groups}));
     }
 
     fn todos(&mut self, rows: Vec<Row>) {
@@ -1362,10 +1455,17 @@ impl Confirmer for BridgeConfirmer {
         }
     }
 
-    /// Refuses (SANDBOX-28). The desktop app has no card for a request for a path, so the planner
-    /// is told nobody was there to ask, the same as for a run with no one to answer.
-    fn confirm_path(&mut self, _request: &bravebot_agent::confirm::PathRequest) -> Decision {
-        Decision::Reject
+    /// Ask whether programs this session starts may reach a path outside the workspace
+    /// (SANDBOX-28).
+    ///
+    /// The request names the path as the agent spells it, whether programs may write there, and
+    /// the planner's reason. A yes lasts for this session and writes no rule. The agent binds the
+    /// grant to its own request, not to anything the window sends back. A no leaves the path out
+    /// of reach.
+    fn confirm_path(&mut self, request: &bravebot_agent::confirm::PathRequest) -> Decision {
+        self.yes_or_no(Kind::Path, "path.request", |id| {
+            wire::path_request(id, request)
+        })
     }
 
     /// Ask whether programs may reach more hosts through the session proxy (SANDBOX-24).
@@ -1674,3 +1774,7 @@ mod written_tests;
 #[cfg(test)]
 #[path = "mode_event_tests.rs"]
 mod mode_event_tests;
+
+#[cfg(test)]
+#[path = "usage_tests.rs"]
+mod usage_tests;

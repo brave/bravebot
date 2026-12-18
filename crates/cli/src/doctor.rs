@@ -304,6 +304,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
         "tipOfTheDay" => t!(doctor_settings_tip_of_the_day_ignored, path = path),
         "privateValues" => t!(doctor_settings_private_values_ignored, path = path),
+        "autoMode.environment" => t!(doctor_settings_auto_environment_ignored, path = path),
         "references" => t!(doctor_settings_references_ignored, path = path),
         "attribution" => t!(doctor_settings_attribution_ignored, path = path),
         "askIdleSeconds" => t!(doctor_settings_ask_idle_ignored, path = path),
@@ -323,6 +324,9 @@ fn home_only_line(key: &str, path: String) -> String {
         "deferMcpToolsAbove" => t!(doctor_settings_defer_mcp_tools_ignored, path = path),
         "promptCacheTtl" => t!(doctor_settings_prompt_cache_ttl_ignored, path = path),
         "swarm" => t!(doctor_settings_swarm_ignored, path = path),
+        "swarmMessageAllowance" => {
+            t!(doctor_settings_swarm_message_allowance_ignored, path = path)
+        }
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }
@@ -2384,6 +2388,15 @@ pub(crate) fn managed_layer(managed: &Managed) -> Vec<String> {
             FACT,
         ));
     }
+    // The managed file is not one of the layers `autoMode.environment` is read from, so it is said
+    // here for the reason above. Only the key and the file are named, never an entry (AUTO-5).
+    if managed.names_auto_environment() {
+        lines.push(aligned(
+            t!(doctor_settings_ignored),
+            t!(doctor_settings_auto_environment_ignored, path = &path),
+            FACT,
+        ));
+    }
     lines
 }
 
@@ -4359,6 +4372,49 @@ mod tests {
             let said = managed_layer(&Managed::at(&path)).join("\n");
             assert!(
                 !said.contains("privateValues"),
+                "{text} was reported: {said}"
+            );
+        }
+    }
+
+    /// AUTO-5: a managed file that states `autoMode.environment` decides nothing, and `doctor` says
+    /// so, names the file and the key, and does not print an entry. Rejects: the line missing, a
+    /// file that states the key but lists nothing going unreported, and the sentence carrying an
+    /// entry.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn doctor_says_a_managed_file_naming_the_auto_environment_setting_decides_nothing() {
+        let scratch = Scratch::new("doctor-managed-auto-environment");
+        let path = scratch.path.join("managed.json");
+        for text in [
+            r#"{"autoMode": {"environment": ["db.internal-not-for-print is production"]}}"#,
+            r#"{"autoMode": {"environment": []}}"#,
+            r#"{"autoMode": {"environment": "db.internal-not-for-print"}}"#,
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            let line = said
+                .lines()
+                .find(|line| line.contains("autoMode.environment"))
+                .unwrap_or_else(|| panic!("{text} was not reported: {said}"));
+            assert!(line.contains("not obeyed"), "{text}: {line}");
+            assert!(line.contains(&path.display().to_string()), "{text}: {line}");
+            assert!(!said.contains("not-for-print"), "{said}");
+        }
+
+        for text in [
+            "{}",
+            r#"{"autoMode": {}}"#,
+            r#"{"autoMode": "environment"}"#,
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            assert!(
+                !said.contains("autoMode.environment"),
                 "{text} was reported: {said}"
             );
         }

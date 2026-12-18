@@ -932,12 +932,30 @@ pub struct Permissions {
     /// without a question to the person (CRED-27). Empty unless a settings file the person wrote
     /// registered some.
     private_values: crate::private_values::PrivateValues,
+    /// The person's own description of their environment, one entry each, which the classifier of
+    /// the auto mode is shown beside the lines they typed (AUTO-5). Empty unless a settings file
+    /// the person wrote listed some. Prose for a model to read: nothing in this struct, and no
+    /// gate, reads an entry, and an entry allows, denies and asks nothing.
+    auto_environment: Vec<String>,
 }
 
 impl Permissions {
     /// No rules.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// These permissions carrying `entries` as the person's description of their environment for
+    /// the classifier of the auto mode (AUTO-5). They change no rule.
+    #[must_use]
+    pub fn with_auto_environment(mut self, entries: Vec<String>) -> Self {
+        self.auto_environment = entries;
+        self
+    }
+
+    /// The person's description of their environment, one entry each.
+    pub fn auto_environment(&self) -> &[String] {
+        &self.auto_environment
     }
 
     /// These permissions holding `values` as the register of private values (CRED-27).
@@ -991,6 +1009,7 @@ impl Permissions {
             case_unknown: anchors.case_unknown,
             case: anchors.case.clone(),
             private_values: crate::private_values::PrivateValues::default(),
+            auto_environment: Vec::new(),
         };
         (permissions, rejected)
     }

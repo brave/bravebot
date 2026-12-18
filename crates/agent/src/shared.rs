@@ -58,6 +58,15 @@ pub struct Lent<'a, T: ?Sized> {
     totals: Mutex<Totals>,
 }
 
+/// A fold's usage lock, kept until the publish that follows the fold has returned.
+struct Folded<'a>(MutexGuard<'a, Totals>);
+
+impl Folded<'_> {
+    fn spent(&self) -> crate::outcome::Spent {
+        self.0.reported()
+    }
+}
+
 /// What the turn and the delegates under it have each reported spending, so that a report of the
 /// turn's total can be made whichever of them last spent (TURN-5).
 #[derive(Default)]
@@ -125,8 +134,8 @@ impl<'a, T: ?Sized> Lent<'a, T> {
         }
     }
 
-    /// Take the usage lock. Always taken before [`Lent::hold`] where a call needs both, so the two
-    /// cannot be waited on in opposite orders.
+    /// Take the usage lock. A publish takes the reporter first and holds this lock until the
+    /// publish returns, so this lock is never held while the reporter is waited on.
     fn totals(&self) -> MutexGuard<'_, Totals> {
         self.totals.lock().unwrap_or_else(|held| held.into_inner())
     }
@@ -341,6 +350,12 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         }
     }
 
+    fn save_board(&mut self, rows: Vec<crate::conversation::StoredTask>) {
+        if self.from.is_none() {
+            self.lent.hold().save_board(rows);
+        }
+    }
+
     fn prompt_recorded(&mut self, at: usize) {
         // A delegate has its own conversation; its offsets do not describe the parent turn.
         if self.from.is_none() {
@@ -384,6 +399,7 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         fn interjected(&mut self, said: String);
         fn session_message(&mut self, heard: HeardMessage);
         fn message_sent(&mut self, sent: SentMessage);
+        fn board_changed(&mut self, snapshot: bravebot_core::board::Snapshot);
         fn delegate_started(&mut self, delegation: Delegation);
         fn delegate_waiting(&mut self, delegate: DelegateId);
     }
@@ -391,28 +407,29 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// Report the turn's total as the turn's own figure plus what its delegates have spent so far.
     ///
     /// A delegate's report is kept beside the turn's and added to it, because forwarding it as it
-    /// stands would replace the turn's cumulative total with one delegate's smaller one. The sum
-    /// is made and forwarded under one lock so reports reach the interface in the order they
-    /// were summed.
+    /// stands would replace the turn's cumulative total with one delegate's smaller one. The
+    /// reporter is held before the sum is made. The usage lock is held from that sum until the
+    /// publish returns, so a delegate cannot publish a later sum in between (TURN-5).
     fn spent(&mut self, spent: crate::outcome::Spent) {
-        let combined = self.fold_spent(spent);
         let mut held = self.lent.hold();
+        let folded = self.fold_spent(spent);
         held.reporting_for(None);
-        held.spent(combined);
+        held.spent(folded.spent());
     }
 
     /// As `spent`, with the request's own usage forwarded beside the combined total and named
     /// for the delegate whose handle it came through.
     fn request_spent(&mut self, request: crate::report::Request, spent: crate::outcome::Spent) {
-        let (combined, since_previous_request_ms) = self.fold_request(spent, request.interval);
+        let mut held = self.lent.hold();
+        let who = request.from.or(self.from);
+        let (folded, since_previous_request_ms) = self.fold_request(spent, request.interval);
         let request = crate::report::Request {
-            from: request.from.or(self.from),
+            from: who,
             since_previous_request_ms,
             ..request
         };
-        let mut held = self.lent.hold();
         held.reporting_for(None);
-        held.request_spent(request, combined);
+        held.request_spent(request, folded.spent());
     }
 
     /// Not through the macro: whose report this is was settled when the handle was made, and a
@@ -425,11 +442,12 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         reported: Option<Reported>,
     ) {
         // The turn added this delegate's usage to its own count before saying it finished, and
-        // reports that count next. Until it does, the delegate stays in the sum.
+        // reports that count next. Until it does, the delegate stays in the sum. The reporter is
+        // held across the mark so this cannot wait on a publish that already holds the usage lock.
+        let mut held = self.lent.hold();
         if let Some(delegated) = self.lent.totals().delegates.get_mut(&delegate) {
             delegated.collected = true;
         }
-        let mut held = self.lent.hold();
         held.reporting_for(None);
         held.delegate_finished(delegate, note, failed, reported);
     }
@@ -799,8 +817,9 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
     }
 
     /// Record this handle's cumulative figure and return the turn's total with every delegate's
-    /// added, summed under one lock so reports reach the interface in the order they were summed.
-    fn fold_spent(&mut self, spent: crate::outcome::Spent) -> crate::outcome::Spent {
+    /// added. The guard stays alive until the caller drops it, which is after the publish: a
+    /// delegate cannot fold a later sum in that gap (TURN-5).
+    fn fold_spent(&mut self, spent: crate::outcome::Spent) -> Folded<'_> {
         self.spent = spent;
         let mut totals = self.lent.totals();
         match self.from {
@@ -810,7 +829,7 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
                 totals.delegates.retain(|_, delegate| !delegate.collected);
             }
         }
-        totals.reported()
+        Folded(totals)
     }
 
     /// [`Borrowed::fold_spent`], and under the same lock the time from the end of the latest
@@ -826,7 +845,7 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
         &mut self,
         spent: crate::outcome::Spent,
         interval: Option<crate::timing::Interval>,
-    ) -> (crate::outcome::Spent, Option<u64>) {
+    ) -> (Folded<'_>, Option<u64>) {
         self.spent = spent;
         let mut totals = self.lent.totals();
         match self.from {
@@ -845,7 +864,7 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
                     .unwrap_or(u64::MAX)
             })
         });
-        (totals.reported(), since)
+        (Folded(totals), since)
     }
 
     /// Keep request intervals available on successful, failed and cancelled returns alike.
@@ -1967,6 +1986,76 @@ mod tests {
                 a_total(1_900)
             ],
             "a collected delegate's spend dropped out of the total, or was counted twice"
+        );
+    }
+
+    /// A reporter that holds a delegate's finish until it is let go, and publishes nothing else.
+    struct ParkedFinish {
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+    impl Reporter for ParkedFinish {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn delegate_finished(
+            &mut self,
+            _delegate: DelegateId,
+            _note: String,
+            _failed: bool,
+            _reported: Option<Reported>,
+        ) {
+            self.entered.send(()).expect("announce the parked finish");
+            self.release
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("be let go");
+        }
+    }
+
+    /// TURN-5: a report takes the reporter before it adds its spend to the sum, so the sums reach
+    /// the interface in the order they were made and the total a person watches does not step
+    /// back. A report that summed first and then waited for the reporter could be published after
+    /// a later report's larger sum.
+    ///
+    /// While another call holds the reporter, a delegate's report has not yet been added to the
+    /// total. The finish of another delegate is parked in the reporter, which holds the reporter
+    /// and not the usage lock, so the test can read the usage the delegate's report would have
+    /// left. Nothing signals that a report is waiting for the reporter, so the test looks for its
+    /// spend for a short time, and then lets the finish go and shows that the report does add its
+    /// spend, so the wait does not pass for a spend that never arrives.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_report_waits_for_the_reporter_before_it_is_added_to_the_total() {
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mut reporter = ParkedFinish {
+            entered: entered_tx,
+            release: release_rx,
+        };
+        let lent = Lent::new(&mut reporter);
+        let mut turn = lent.turn();
+        let second = DelegateId::nth(2);
+        let mut reporting = lent.delegate(second);
+        std::thread::scope(|scope| {
+            scope.spawn(|| turn.delegate_finished(DelegateId::nth(1), String::new(), false, None));
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the finish reached the reporter");
+            let report = scope.spawn(|| reporting.spent(a_total(220)));
+            let began = std::time::Instant::now();
+            while began.elapsed() < std::time::Duration::from_millis(300) {
+                assert!(
+                    !lent.totals().delegates.contains_key(&second),
+                    "a report was added to the total while the reporter was held by another call"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            release_tx.send(()).expect("let the finish go");
+            report.join().expect("the delegate's report");
+        });
+        assert_eq!(
+            lent.totals().delegates.get(&second).map(|d| d.spent.tokens),
+            Some(220),
+            "the report never reached the total once the reporter was free"
         );
     }
 
