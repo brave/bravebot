@@ -640,14 +640,19 @@ impl Roster {
 
     /// Keep `choice` for `id`'s processes to read (BG-2), readable only by this user.
     ///
-    /// Written over a file already there, since the file is read and never taken. A choice that
-    /// names nothing leaves no file, so a session with none reads as one with none.
+    /// Replaces a file already there, since the file is read and never taken: the new text is
+    /// written to a temporary file readable only by this user and renamed over the old name, so a
+    /// replacement that fails leaves the earlier choice as it was and a reader never sees half of
+    /// one. A choice that names nothing leaves no file, so a session with none reads as one with
+    /// none.
     ///
     /// Where the write fails, the file and the session directory this call made are removed, so a
     /// start that ends for it leaves nothing behind. A directory or file that was there before the
     /// call is not touched.
     pub fn leave_launch_choice(&self, id: &str, choice: &LaunchChoice) -> std::io::Result<()> {
-        self.leave_launch_choice_through(id, choice, bravebot_agent::home::write_file)
+        self.leave_launch_choice_through(id, choice, |file, text| {
+            bravebot_agent::home::replace(file, text)
+        })
     }
 
     /// [`Roster::leave_launch_choice`], writing the file with `write`.
@@ -1846,20 +1851,49 @@ mod tests {
         let kept = roster.directory_of(A).expect("a directory");
         assert!(kept.join(STATE_FILE).exists(), "the entry was removed");
         assert!(!kept.join(LAUNCH_CHOICE_FILE).exists(), "a file was left");
+    }
 
-        // A choice already kept is the one that stays where a replacement cannot be written.
-        let (_dir, roster) = a_roster();
-        roster.leave_launch_choice(A, &chosen).expect("left");
+    /// BG-2: a choice already kept is the one that stays where a replacement cannot be written, and
+    /// no temporary file is left beside it. The failure is the real one: the session's directory
+    /// takes no new file, so the temporary file cannot be made.
+    ///
+    /// It rejects writing the choice over the file in place, which truncates the earlier choice
+    /// before it writes and so leaves nothing that reads as a choice.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_launch_choice_that_cannot_replace_an_earlier_one_leaves_it_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let chosen = LaunchChoice {
+            model: Some("brave/x".into()),
+            effort: None,
+        };
         let other = LaunchChoice {
             model: Some("brave/y".into()),
             effort: None,
         };
-        assert!(
-            roster
-                .leave_launch_choice_through(A, &other, |_, _| Err(std::io::Error::other("full")))
-                .is_err()
-        );
+        let (_dir, roster) = roster();
+        roster.leave_launch_choice(A, &chosen).expect("left");
+        let directory = roster.directory_of(A).expect("a directory");
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500))
+            .expect("the directory is closed to new files");
+        // A user who may write there regardless, such as root, cannot be made to fail this way.
+        let probe = directory.join("probe");
+        if std::fs::File::create(&probe).is_ok() {
+            std::fs::remove_file(&probe).expect("the probe is removed");
+            return;
+        }
+        let failed = roster.leave_launch_choice(A, &other);
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+            .expect("the directory is opened again");
+        assert!(failed.is_err(), "a replacement was written");
         assert_eq!(roster.launch_choice(A), Ok(chosen));
+        let names: Vec<_> = std::fs::read_dir(&directory)
+            .expect("the directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from(LAUNCH_CHOICE_FILE)]);
     }
 
     #[test]

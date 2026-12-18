@@ -22328,9 +22328,19 @@ fn an_idle_session(home: &ShortHome, gateway: &Gateway) -> std::process::Child {
 /// [`an_idle_session`], with the body of the request the first prompt made as well.
 #[cfg(unix)]
 fn an_idle_session_asked(home: &ShortHome, gateway: &Gateway) -> (std::process::Child, String) {
+    an_idle_session_asked_with(home, gateway, &[])
+}
+
+/// [`an_idle_session_asked`] with `environment` added to the host's own.
+#[cfg(unix)]
+fn an_idle_session_asked_with(
+    home: &ShortHome,
+    gateway: &Gateway,
+    environment: &[(&str, &str)],
+) -> (std::process::Child, String) {
     use std::os::unix::net::UnixStream;
 
-    let (host, socket) = a_started_host(home, gateway, "{}");
+    let (host, socket) = a_started_host_with(home, gateway, "{}", environment);
     let mut terminal = UnixStream::connect(&socket).expect("attach");
     terminal
         .set_read_timeout(Some(Duration::from_secs(60)))
@@ -22592,6 +22602,33 @@ fn a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again() {
     );
     let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
     let _ = ended_within(&mut supervisor, Duration::from_secs(30));
+}
+
+/// BG-2, end to end: a tier word left as the session's model reaches the gateway as the model the
+/// configuration resolves it to, as it does for every other route to a model, and not as the word.
+/// Here `opus` on the Brave backend is `claude-opus`.
+///
+/// It rejects a host that carries the typed word into the session's configuration without
+/// resolving it, which the unit test of the resolution alone does not.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_tier_word_left_as_the_model_reaches_the_gateway_as_the_model_it_names() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(job.join("launch-choice"), r#"{"model":"opus"}"#).expect("the choice");
+    let endpoint = format!("http://127.0.0.1:{}", gateway.port);
+    let (mut host, first_body) = an_idle_session_asked_with(
+        &home,
+        &gateway,
+        &[("BRAVE_AI_CHAT_ENDPOINT", endpoint.as_str())],
+    );
+    let sent: serde_json::Value = serde_json::from_str(&first_body).expect("a JSON request");
+    assert_eq!(sent["model"], "claude-opus", "{first_body}");
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().expect("the stopped host is collected");
 }
 
 /// BG-2 (R21): a launch-choice file that is not a choice ends the start before a first prompt is

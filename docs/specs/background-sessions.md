@@ -195,8 +195,10 @@ the whole of what they asked for.
 `verified-by: bravebot_cli::background::a_background_start_leaves_the_typed_choice_before_it_starts_the_process`
 `verified-by: bravebot_session::jobs::a_launch_choice_is_read_each_time_and_checked_each_time`
 `verified-by: bravebot_session::jobs::a_launch_choice_that_cannot_be_written_leaves_nothing_behind`
+`verified-by: bravebot_session::jobs::a_launch_choice_that_cannot_replace_an_earlier_one_leaves_it_as_it_was`
 `verified-by: bravebot_cli::plain::a_model_typed_for_a_background_session_is_in_force_as_the_model_it_names`
 `verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
+`verified-by: bravebot_cli::running::a_tier_word_left_as_the_model_reaches_the_gateway_as_the_model_it_names`
 `verified-by: bravebot_cli::running::a_launch_choice_that_is_not_one_ends_the_start`
 `verified-by: bravebot_cli::running::two_sessions_started_with_different_choices_each_use_their_own_and_write_no_pick`
 `verified-by: bravebot_cli::running::a_reply_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with`
