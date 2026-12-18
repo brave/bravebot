@@ -369,7 +369,30 @@ struct Back {
 ///
 /// Nothing a model wrote is quoted here. The footer is the one row the interface speaks in its
 /// own voice, and what the delegate was asked is above it where content belongs.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one footer for each state of the watch view"
+)]
 fn draw_watching_footer(frame: &mut Frame, area: Rect, session: &Session) {
+    if let Some(draft) = &session.guidance {
+        let hint = draft
+            .warning
+            .clone()
+            .unwrap_or_else(|| t!(watching_guidance).to_string());
+        let prefix = format!("{hint} › ");
+        let room = usize::from(area.width)
+            .saturating_sub(prefix.width())
+            .max(1);
+        let text = super::tail_of(&draft.line.text(), room);
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(prefix, dim()),
+                Span::raw(text),
+            ])),
+            area,
+        );
+        return;
+    }
     let Some(watching) = session.watching() else {
         return;
     };

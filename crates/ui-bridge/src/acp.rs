@@ -1494,6 +1494,29 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 }
             }
         }
+        // A usage update after a round (ACP-18): the tokens the driver's own conversation holds
+        // and the conversation budget BACKEND-7 holds for the model, carried as the bridge sent
+        // them, and a cost only where the bridge gave one. None of it is read from a reply.
+        "usage" => {
+            let (Some(used), Some(size)) = (data["used"].as_u64(), data["size"].as_u64()) else {
+                return;
+            };
+            let mut update = json!({ "sessionUpdate": "usage_update", "used": used, "size": size });
+            if let Some(cost) = data.get("cost") {
+                update["cost"] = cost.clone();
+            }
+            shared.notify(&session, update);
+        }
+        // The session's title, first set from the person's own prompt (SESSION-4) or renamed, with
+        // its control characters pictured as any text sent over ACP is (ACP-6).
+        "session.title" => {
+            if let Some(title) = data["title"].as_str() {
+                shared.notify(
+                    &session,
+                    json!({ "sessionUpdate": "session_info_update", "title": pictured(title) }),
+                );
+            }
+        }
         "todos" => {
             let entries: Vec<Value> = data["rows"]
                 .as_array()
@@ -1526,7 +1549,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             // is visible.
             let shown = data["shownTarget"].as_str().unwrap_or(target).to_string();
             // The file the call is about, with the `ref:N(...)` slot and a leading `./` stripped
-            // (ACP-18), since `shown` can carry the slot and is not a path the editor can open.
+            // (ACP-20), since `shown` can carry the slot and is not a path the editor can open.
             let shown_file = data["shownFile"].as_str().unwrap_or(target).to_string();
             let Some(held) = shared.sessions.get_mut(&session) else {
                 return;
@@ -1549,7 +1572,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 "kind": tool_call_kind(data["tool"].as_str().unwrap_or_default()),
                 "status": "in_progress",
             });
-            // A path to open where the tool's own routing field names one (ACP-18), never a
+            // A path to open where the tool's own routing field names one (ACP-20), never a
             // decision made from what the call returned.
             if let Some(locations) = tool_call_locations(
                 &directory,
@@ -2061,7 +2084,7 @@ fn call_text(data: &Value) -> String {
     .join("\n")
 }
 
-/// The protocol `kind` of a `tool_call`, from a closed table of the tool's own name (ACP-18).
+/// The protocol `kind` of a `tool_call`, from a closed table of the tool's own name (ACP-20).
 ///
 /// Beside [`describe`]'s table, which the same literal set serves for a permission request of the
 /// same action (a write is `edit` there too, `run` is `execute`, `fetch_url` is `fetch`): the two
@@ -2082,7 +2105,7 @@ fn tool_call_kind(tool: &str) -> &'static str {
     }
 }
 
-/// The `locations` of a `tool_call`, from the tool's own routing field (ACP-18): one `{ path }`
+/// The `locations` of a `tool_call`, from the tool's own routing field (ACP-20): one `{ path }`
 /// where `Activity::names_a_file` said the call's target is a file's name or path, carried over
 /// the wire as `namesAFile`, and none for a call with no path to show, such as a `run` or a
 /// `fetch_url`. `shown_file` is the target with the `ref:N(...)` slot and a leading `./` stripped
@@ -3452,6 +3475,155 @@ mod tests {
         assert_eq!(statuses, ["in_progress", "pending", "completed"]);
     }
 
+    /// ACP-18: a usage update after a round carries the tokens in context and the conversation
+    /// budget as the bridge sent them, with no `cost` where the bridge gave none.
+    #[test]
+    fn a_usage_event_is_sent_as_a_usage_update_with_no_invented_cost() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            forms: false,
+            wants_compaction: false,
+            wants_notices: false,
+        }));
+        on_event(
+            &shared,
+            Event::new("usage", "s", json!({ "used": 4_200, "size": 128_000 })),
+        );
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(update["sessionUpdate"], "usage_update");
+        assert_eq!(update["used"], 4_200);
+        assert_eq!(update["size"], 128_000);
+        assert!(update.get("cost").is_none(), "{update}");
+    }
+
+    /// ACP-18: a usage update's cost crosses as the bridge sent it, which is the one place that
+    /// decides whether the session has one.
+    #[test]
+    fn a_usage_events_cost_crosses_as_the_bridge_sent_it() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            forms: false,
+            wants_compaction: false,
+            wants_notices: false,
+        }));
+        on_event(
+            &shared,
+            Event::new(
+                "usage",
+                "s",
+                json!({ "used": 900, "size": 50_000, "cost": { "amount": 2.0, "currency": "credits" } }),
+            ),
+        );
+        let written = written.lock().unwrap();
+        let update = &written[0]["params"]["update"];
+        assert_eq!(
+            update["cost"],
+            json!({ "amount": 2.0, "currency": "credits" })
+        );
+    }
+
+    /// SESSION-4, ACP-19: the session's title, set from the person's first prompt, is sent as a
+    /// `session_info_update`, and again when it is renamed.
+    #[test]
+    fn a_title_is_sent_on_first_set_and_again_on_rename() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            forms: false,
+            wants_compaction: false,
+            wants_notices: false,
+        }));
+        on_event(
+            &shared,
+            Event::new(
+                "session.title",
+                "s",
+                json!({ "title": "fix the flaky test" }),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new("session.title", "s", json!({ "title": "a clearer name" })),
+        );
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 2, "{written:?}");
+        assert_eq!(
+            written[0]["params"]["update"],
+            json!({
+                "sessionUpdate": "session_info_update",
+                "title": "fix the flaky test",
+            })
+        );
+        assert_eq!(
+            written[1]["params"]["update"],
+            json!({
+                "sessionUpdate": "session_info_update",
+                "title": "a clearer name",
+            })
+        );
+    }
+
+    /// ACP-6: the session's title has its control characters pictured like any other text sent
+    /// over ACP, so an escape sequence in the person's first line cannot move the editor's cursor.
+    #[test]
+    fn a_titles_control_characters_are_pictured() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let shared = Arc::new(Mutex::new(Shared {
+            write: Box::new(move |message| sink.lock().unwrap().push(message)),
+            wake: Box::new(|| {}),
+            sessions: HashMap::from([("s".to_string(), Session::default())]),
+            unasked: HashMap::new(),
+            asked: HashMap::new(),
+            next: 0,
+            queued: Vec::new(),
+            forms: false,
+            wants_compaction: false,
+            wants_notices: false,
+        }));
+        on_event(
+            &shared,
+            Event::new(
+                "session.title",
+                "s",
+                json!({ "title": "deploy\u{1b}[2Jnow" }),
+            ),
+        );
+        let written = written.lock().unwrap();
+        let title = written[0]["params"]["update"]["title"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            title.contains("\u{241b}[2J") && !title.contains('\u{1b}'),
+            "{title}"
+        );
+    }
+
     /// ACP-14, rows 8 and 9: a mode the bridge moved without the editor asking, such as the one a
     /// plan's approval chooses (MODE-14), is told with `current_mode_update` and with the options
     /// again, so a selector of either kind shows it. The bridge reports the same change a second
@@ -3626,7 +3798,7 @@ mod tests {
         );
     }
 
-    /// ACP-18: the `kind` sent for a call comes from the closed table, keyed by the tool's own
+    /// ACP-20: the `kind` sent for a call comes from the closed table, keyed by the tool's own
     /// name and never by anything the call returned, with a name the table does not list,
     /// including every server's own tool, landing on the protocol's default.
     #[test]
@@ -3663,7 +3835,7 @@ mod tests {
         }
     }
 
-    /// ACP-18: a call whose tool's routing field is a path sends the editor one location, the
+    /// ACP-20: a call whose tool's routing field is a path sends the editor one location, the
     /// path joined onto the session's directory as a landed write's diff path is (ACP-12) and
     /// pictured, so a control character the target carried does not reach the editor raw (ACP-6).
     #[test]
@@ -3690,7 +3862,7 @@ mod tests {
         assert!(!update["locations"].to_string().contains('\u{1b}'));
     }
 
-    /// ACP-18: `wire::activity` is what a real `tool.started` carries, so a location is sent for
+    /// ACP-20: `wire::activity` is what a real `tool.started` carries, so a location is sent for
     /// an activity built the way dispatch builds one, and not only for hand-written JSON. Ties the
     /// key `tool_call_locations` reads to the key `wire::activity` writes: renaming either fails
     /// this test.
@@ -3714,7 +3886,7 @@ mod tests {
         assert_eq!(update["locations"], json!([{ "path": "/work/notes.md" }]));
     }
 
-    /// ACP-18: `shownTarget` can carry the `ref:N(label):` slot `name_references` draws for a call
+    /// ACP-20: `shownTarget` can carry the `ref:N(label):` slot `name_references` draws for a call
     /// made with a path_ref, which is not a file the editor can open. `locations` is built from
     /// `shownFile`, which strips the slot and a leading `./`, while the title keeps `shownTarget`.
     #[test]
@@ -3737,7 +3909,7 @@ mod tests {
         assert_eq!(update["locations"], json!([{ "path": "/work/note.md" }]));
     }
 
-    /// ACP-18: a call whose tool has no path to route by, such as `run`, sends no `locations`,
+    /// ACP-20: a call whose tool has no path to route by, such as `run`, sends no `locations`,
     /// and its `kind` still comes from the table.
     #[test]
     fn a_call_whose_tool_names_no_file_sends_no_locations() {
@@ -3756,7 +3928,7 @@ mod tests {
         assert!(update.get("locations").is_none(), "{update}");
     }
 
-    /// ACP-18: a call whose tool names a file but whose target is empty sends no `locations`,
+    /// ACP-20: a call whose tool names a file but whose target is empty sends no `locations`,
     /// since there is nothing to open.
     #[test]
     fn a_call_with_namesafile_true_and_an_empty_target_sends_no_locations() {

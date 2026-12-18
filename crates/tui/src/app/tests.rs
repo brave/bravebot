@@ -2150,6 +2150,7 @@ fn pressed(code: KeyCode) -> KeyEvent {
 mod backends_accounts;
 mod backends_effort;
 mod backends_models;
+mod board;
 mod box_text;
 mod caching_note;
 mod chrome;

@@ -12908,7 +12908,7 @@ fn a_session_in_lines_given_the_vet_flag_says_what_bypass_refuses() {
         said(&output).0
     };
     let flag_line = "--dangerously-skip-permissions: nothing will be asked";
-    let vetting_line = "bypass is on with auto-vetting";
+    let vetting_line = "Bypass is on with auto-vetting";
 
     let vetted = said_with("cli-running-plain-bypass-vet", &["--vet"]);
     let flag = vetted
@@ -20915,6 +20915,67 @@ fn a_connection_without_the_sessions_secret_gets_nothing_from_it() {
     host.wait().expect("the host ends once stopped");
 }
 
+/// A hosted plain session must save the running board before the turn finishes. Killing
+/// the host with a request outstanding prevents the ordinary end-of-turn save.
+#[cfg(unix)]
+#[test]
+#[expect(
+    clippy::expect_used,
+    reason = "A failed host operation or missing checkpoint must fail this test at that step."
+)]
+fn an_interrupted_plain_swarm_turn_keeps_its_running_board() {
+    use std::os::unix::net::UnixStream;
+
+    let limit = Duration::from_secs(60);
+    let (started, pending) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let gateway = a_gateway(r#"["tools"]"#, move |body| {
+        if body.contains("You are a delegated agent") {
+            let _notification = started.send(());
+            let _release = held.recv_timeout(limit);
+            return streamed("done");
+        }
+        if !body.contains(r#""role":"tool""#) {
+            return streamed_tool_call(
+                "load_tool",
+                r#"{"name":"team_board","why":"Declare the work"}"#,
+            );
+        }
+        if !body.contains("Inspect the project") {
+            return streamed_tool_call(
+                "team_board",
+                r#"{"why":"Inspect the project","tasks":[{"id":"root","title":"Inspect","instruction":"Inspect the project","kind":"reader"}]}"#,
+            );
+        }
+        streamed("done")
+    });
+    let home = ShortHome::new();
+    let (mut host, socket) = a_started_host(&home, &gateway, r#"{"swarm":true}"#);
+    until_the_session(&home, "host never asked for trust", |session| {
+        session["state"] == "needs-input"
+    });
+    let mut terminal = UnixStream::connect(&socket).expect("attach");
+    terminal.set_read_timeout(Some(limit)).expect("timeout");
+    writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
+    shown_until(
+        &mut BufReader::new(terminal.try_clone().expect("clone")),
+        "trust this directory?",
+    );
+    writeln!(terminal, "y").expect("trust the scratch directory");
+    let request = pending.recv_timeout(limit);
+    host.kill().expect("interrupt the plain session");
+    host.wait().expect("reap the host");
+    drop(release);
+    request.expect("a request after declaring the board");
+
+    let record = saved_record_in(&home.0, SESSION_ID);
+    assert_eq!(record["turns"], 0);
+    let rows = record["conversation"]["board"].as_array().expect("board");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], "root");
+    assert_eq!(rows[0]["status"], "running");
+}
+
 /// A background session that has had one turn and was then stopped, in `home`'s `work` directory.
 /// Returns that directory.
 #[cfg(unix)]
@@ -24028,7 +24089,7 @@ fn a_one_shot_run_in_bypass_says_what_bypass_refuses_only_with_auto_vetting_on()
         stderr
     };
     let flag_line = "--dangerously-skip-permissions: nothing will be asked";
-    let vetting_line = "bypass is on with auto-vetting";
+    let vetting_line = "Bypass is on with auto-vetting";
 
     let vetted = run_with("cli-running-bypass-vet", &["--vet"]);
     let flag = vetted

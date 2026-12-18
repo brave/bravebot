@@ -15,7 +15,8 @@ mod planted_source_tests;
 mod support_tests;
 
 use support_tests::{
-    Markers, as_if_held, clone_as_if_held, clone_with_only_held, home_with, planted,
+    Markers, as_if_held, as_if_held_judged, clone_as_if_held, clone_as_if_held_judged,
+    clone_with_only_held, home_with, planted,
 };
 
 fn real_git() -> Resolved {

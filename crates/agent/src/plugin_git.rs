@@ -48,10 +48,16 @@ const STEP_LIMIT: Duration = Duration::from_secs(300);
 /// - `GIT_TEMPLATE_DIR` is a directory whose `hooks` are copied into a new repository, and
 ///   `XDG_CONFIG_HOME` holds the `git/config` `git` reads, which can name a program. A directory
 ///   outside every directory a stage may write is kept.
+/// - `HOME` holds the `.gitconfig` `git` reads when `XDG_CONFIG_HOME` is not set and after it. A
+///   `url.<base>.insteadOf` entry in either file rewrites the address of the fetch, so the host
+///   that receives the person's credential is the one the file names (run with git 2.53.0: a
+///   `.gitconfig` under a planted `HOME` turned `https://github.com/brave/bravebot.git` into
+///   `https://planted.example/brave/bravebot.git`). It is kept as `HOME` is for a shim: outside
+///   every directory a stage may write ([`Names::Home`]).
 ///
 /// `GIT_SSL_*` are not here: they name a certificate or a key file and no program, and the person's
 /// own settings for them apply. `GIT_CONFIG_*` is removed by the generic list.
-const CODE_SELECTORS: [(&str, Names); 14] = [
+const CODE_SELECTORS: [(&str, Names); 15] = [
     ("GIT_SSH_COMMAND", Names::Options),
     ("GIT_SSH", Names::Options),
     ("GIT_PROXY_COMMAND", Names::Options),
@@ -66,6 +72,7 @@ const CODE_SELECTORS: [(&str, Names); 14] = [
     ("SSH_PKCS11_HELPER", Names::Options),
     ("GIT_TEMPLATE_DIR", Names::Directory),
     ("XDG_CONFIG_HOME", Names::Directory),
+    ("HOME", Names::Home),
 ];
 
 /// Variables that move the repository `git` works in. Each step names its git directory and work
@@ -470,7 +477,21 @@ mod tests {
         assert!(withheld_value("XDG_CONFIG_HOME", "/stage/config"));
         assert!(!withheld_value("XDG_CONFIG_HOME", "/safe/config"));
         let listed: Vec<&str> = CODE_SELECTORS.iter().map(|(name, _)| *name).collect();
-        assert_eq!(listed.len(), 14, "{listed:?}");
+        assert_eq!(listed.len(), 15, "{listed:?}");
+    }
+
+    /// SANDBOX-30, PATH-008: `git` reads `~/.gitconfig`, and a `url.<base>.insteadOf` entry in it
+    /// sends the fetch, with the person's credential, to the host the entry names. A `HOME` a stage
+    /// may write is taken off, and the person's own is kept.
+    ///
+    /// Rejects: a list that leaves `HOME` out, so a `.gitconfig` a stage wrote under it chooses the
+    /// host; a `HOME` listed as options, which removes the person's own; and one judged as a
+    /// program, which keeps a relative value.
+    #[test]
+    fn a_home_a_stage_may_write_is_not_the_one_git_reads_its_configuration_from() {
+        assert!(withheld_value("HOME", "/stage/home"));
+        assert!(withheld_value("HOME", "home"));
+        assert!(!withheld_value("HOME", "/safe/home"));
     }
 
     /// SANDBOX-30: the generic selectors apply to this start as well, `GIT_CONFIG_*` and

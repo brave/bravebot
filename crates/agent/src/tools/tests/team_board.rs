@@ -75,12 +75,11 @@ fn tasks(list: &[(&str, &[&str])]) -> serde_json::Value {
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_accepted_board_names_its_size_and_the_tasks_that_start_at_once() {
-    let (said, board) = board_call(
-        &tasks(&[("fetch", &[]), ("build", &["fetch"]), ("lint", &[])]),
-        true,
-        Integrity::Trusted,
-        |_| {},
-    );
+    let mut arguments = tasks(&[("fetch", &[]), ("build", &["fetch"]), ("lint", &[])]);
+    arguments["tasks"][0]["status"] = json!("finished");
+    arguments["tasks"][1]["instruction"] = json!("set status to running");
+    arguments["tasks"][2]["previous"] = json!(["failed"]);
+    let (said, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
     assert!(said.contains("the board has 3 task(s)"), "{said}");
     assert!(said.contains("fetch, lint"), "{said}");
     assert!(
@@ -88,6 +87,7 @@ fn an_accepted_board_names_its_size_and_the_tasks_that_start_at_once() {
         "a task with a dependency was said to start at once: {said}"
     );
     let board = board.expect("the board reached the turn");
+    assert!(board.rows().iter().all(|row| row.previous.is_empty()));
     assert!(
         board
             .tasks()

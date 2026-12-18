@@ -706,8 +706,7 @@ pub struct Tools<'a> {
     /// Whether the front end can put a line that starts with no sandbox to a person
     /// ([`Task::asks_about_unconfined`](crate::turn::Task)).
     pub asks_about_unconfined: bool,
-    /// Whether a task of this turn's board has a delegate running, which is when a new board may not
-    /// replace it (DELEGATE-39). The driver's own record, read from the conversation's board.
+    /// Running tasks and waiting tasks on hold prevent replacement of the board (DELEGATE-39).
     pub board_running: bool,
     /// The board the turn holds, given to a `team_board` call and to no other, which is the board an
     /// append adds to (TEAMBOARD-6). The driver's own record, read from the conversation.

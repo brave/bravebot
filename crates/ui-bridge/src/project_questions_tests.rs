@@ -512,7 +512,7 @@ fn bypass_answers_the_rules_for_the_session_alone() {
     let (mut bridge, events) = hearing();
     let opened = call(&mut bridge, "session.new", json!({"directory": project})).unwrap();
     let session = opened["session"].as_str().unwrap().to_string();
-    // No window may choose bypass (MODE-4); a session in it is one a host started that way.
+    // Set on the session and not by a request, so nothing but the mode is under test (MODE-11).
     bridge.open[&session]
         .permission_mode
         .set(PermissionMode::Bypass);

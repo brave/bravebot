@@ -131,7 +131,7 @@ fn a_call_carries_the_reason_it_was_made() {
     assert_eq!(unexplained["why"], json!(""));
 }
 
-/// ACP-18 builds a `tool_call`'s protocol `kind` and `locations` from `tool` and `namesAFile`,
+/// ACP-20 builds a `tool_call`'s protocol `kind` and `locations` from `tool` and `namesAFile`,
 /// read off the names this test pins, so a rename on either side of the wire is caught here
 /// rather than only where the two happen to agree.
 #[test]
@@ -3147,11 +3147,12 @@ fn a_calls_arguments_cross_the_wire_in_the_order_the_request_holds_them() {
     assert_eq!(call["also"], json!([order]));
 }
 
-/// AUTO-1, MODE-11: a window can ask for auto, and for no mode past it. The regression it rejects
-/// is a request naming a mode being read as another one, or bypass being read at all, which would
-/// leave a client drawing a mode its session is not in or reach a mode only the command line may.
+/// AUTO-1, MODE-11: a window can ask for auto and for bypass, and never for accepting runs. The
+/// regression it rejects is a request naming a mode being read as another one, which would leave a
+/// client drawing a mode its session is not in, or accepting runs being read at all, which needs a
+/// sandbox mode no window reaches.
 #[test]
-fn a_window_chooses_auto_and_never_bypass() {
+fn a_window_chooses_auto_and_bypass_and_never_accepting_runs() {
     use bravebot_agent::PermissionMode;
     assert_eq!(
         wire::permission_mode(&json!("auto")).ok(),
@@ -3161,8 +3162,18 @@ fn a_window_chooses_auto_and_never_bypass() {
         wire::permission_mode(&json!("plan")).ok(),
         Some(PermissionMode::Plan)
     );
-    for word in [json!("bypass"), json!("Auto"), json!(null)] {
+    assert_eq!(
+        wire::permission_mode(&json!("bypass")).ok(),
+        Some(PermissionMode::Bypass)
+    );
+    for word in [
+        json!("acceptRuns"),
+        json!("Auto"),
+        json!("Bypass"),
+        json!(null),
+    ] {
         assert!(wire::permission_mode(&word).is_err(), "{word} was accepted");
     }
     assert_eq!(wire::permission_mode_name(PermissionMode::Auto), "auto");
+    assert_eq!(wire::permission_mode_name(PermissionMode::Bypass), "bypass");
 }

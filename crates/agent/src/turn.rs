@@ -1676,6 +1676,20 @@ fn take_session_messages<S: Sink, R: Reporter>(
     }
 }
 
+/// Person-typed corrections are neither session prompts nor instructions to the approval classifier.
+fn take_guidance(task: &Task, conversation: &mut Conversation, sink: &mut dyn Sink) {
+    if let (Some(spec), Some(handle)) = (&task.delegate, &task.stop) {
+        for line in handle.take_guidance() {
+            crate::delegate::record_guidance(sink, spec.id(), line.characters(), "delivered");
+            conversation.push_composed_from(
+                Message::user(format!("Guidance from the person:\n{}", line.text())),
+                Composed::Written,
+                Provenance::Driver,
+            );
+        }
+    }
+}
+
 /// Put every message another task of the team sent in front of a delegate that is a task of one
 /// (DELEGATE-44, DELEGATE-45).
 ///
@@ -1802,9 +1816,10 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     confirmer: &C,
     reporter: &mut R,
     waits: &mut crate::timing::DelegateWait,
-) {
+    board: Option<(&bravebot_core::board::Board, usize)>,
+) -> bool {
     if delegates.is_empty() {
-        return;
+        return false;
     }
     let arrival = confirmer.arrival();
     // Remembered before anything else runs, so a line typed from here on is one this wait woke for.
@@ -1819,9 +1834,14 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
         && !a_call_has_enough_ended(delegates)
         && !a_typed_line_wakes(task, &arrival, seen)
     {
+        if board.is_some_and(|(board, scheduled)| board.target() != scheduled) {
+            waits.end_wait();
+            return true;
+        }
         std::thread::sleep(WAKE_POLL);
     }
     waits.note_typed(arrival.typed());
+    false
 }
 
 /// What the planner is told of a delegate's report, and what the person is shown of it.
@@ -1922,6 +1942,18 @@ fn collect_delegates<S: Sink, R: Reporter>(
             working, policy, reporter, waits, spent, notices, worked, round,
         );
 
+        // The run's own duration, measured where it ran, so a task's time stops when its delegate
+        // did and not when this turn got round to collecting it. Absent for a lost thread.
+        if let Some((took, _)) = ran {
+            conversation.board_mut().ran_for(id, took);
+        }
+        conversation.board_mut().charge(
+            id,
+            limit.rounds,
+            ran.map(|(_, rounds)| rounds),
+            limit.budget,
+            tokens,
+        );
         let (mut note, mut body, failed, reported, from) = match delegated {
             Ok(delegated) => {
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
@@ -1948,6 +1980,10 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     false => conversation
                         .board_mut()
                         .finished(id, delegated.report.clone()),
+                }
+                if policy.swarm() && !conversation.board().is_empty() {
+                    reporter.save_board(conversation.stored_board());
+                    reporter.board_changed(conversation.board().snapshot());
                 }
                 let rounds = ran.map_or(0, |(_, rounds)| rounds);
                 let (note, stopped, bound) = delegate_end::answered_sentences(
@@ -2029,6 +2065,10 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 match stop.was_honoured() {
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
+                }
+                if policy.swarm() && !conversation.board().is_empty() {
+                    reporter.save_board(conversation.stored_board());
+                    reporter.board_changed(conversation.board().snapshot());
                 }
                 // All of what a delegate did before it failed is the delegate's, whatever its own
                 // requests were for (SESSION-43).
@@ -2527,6 +2567,19 @@ fn run_inner<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter 
     retained: Option<&mut Decisions>,
     handback: Handback<'_>,
 ) -> Result<Outcome, TurnError> {
+    // A stale confirmation must not fire turn hooks or even append a prompt.
+    if let Some(retry) = &task.board_retry
+        && (task.delegate.is_some()
+            || !config.swarm
+            || task.rounds == Some(0)
+            || task.limits.rounds == Some(0)
+            || task.limits.tokens == Some(0)
+            || conversation.board().retry_index(retry).is_none())
+    {
+        return Err(TurnError::Precommit(
+            t!(board_retry_unavailable).to_string(),
+        ));
+    }
     let Handback {
         said_about_hooks,
         rounds_taken,
@@ -2922,6 +2975,10 @@ struct State<'s> {
     /// question about this turn, so an unanswered question is not put again every round. Cleared
     /// when a board is declared, so a new board's pair is asked about (DELEGATE-50).
     acceptance_asked: Option<(String, String, u32, u32)>,
+    /// Only the selected task and its waiting descendants during a retry turn.
+    retry_scope: Option<std::collections::BTreeSet<String>>,
+    /// Last target considered by the scheduler, for the ordinary delegate wait.
+    scheduled_target: Option<usize>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4274,6 +4331,8 @@ where
         held_rules: preamble.held,
         refused_tasks: Vec::new(),
         acceptance_asked: None,
+        retry_scope: None,
+        scheduled_target: None,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4539,7 +4598,18 @@ where
     // Asked for once, here, where nothing else is using the confirmer. A delegate's question being
     // answered holds it for as long as the person takes, and asking again then would find no handle.
     let arrival = confirmer.arrival();
+    let mut selection = task.board_retry.as_ref();
+    // Compute this on the live board before reopening the task removes the blocked paths.
+    state.retry_scope = selection.map(|retry| {
+        let view = conversation.board().snapshot();
+        std::iter::once(retry.id())
+            .chain(view.affected(retry))
+            .map(str::to_owned)
+            .collect()
+    });
+    let mut reschedule = false;
     let completion = loop {
+        let outstanding = delegates.len();
         round_steps::before_a_request(
             inputs,
             plan,
@@ -4552,10 +4622,26 @@ where
             waits,
             &mut grown,
         )?;
+        let collected = delegates.len() != outstanding;
         // Whatever finished was recorded by the collection above. A person is asked about a
         // producer and reviewer that have both finished, so the tasks that answer holds back start
         // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
         round_steps::ask_for_acceptance(inputs, state, policy, conversation, confirmer);
+        // Only the operator can supply this handle. Consume it after the ordinary limit checks
+        // and before the scheduler selects work, never saving a pending approval to the record.
+        if let Some(retry) = selection.take() {
+            if task.delegate.is_some()
+                || !policy.swarm()
+                || !state.may_call_tools
+                || !conversation.board_mut().retry(retry)
+            {
+                return Err(TurnError::Precommit(
+                    t!(board_retry_unavailable).to_string(),
+                ));
+            }
+            policy.record_team_retry(retry);
+            reporter.save_board(conversation.stored_board());
+        }
         // Whatever finished was recorded by the collection above, so a task whose dependencies
         // are now finished starts before this request goes out (DELEGATE-38).
         round_steps::start_ready_tasks(
@@ -4577,6 +4663,44 @@ where
         );
         // Said once, here, where the conversation holds no tool call that has not been answered.
         round_steps::tell_of_refused_tasks(state, conversation);
+        // A target edit alone gives the scheduler work, not the planner. Resume the
+        // interrupted wait unless a delegate also finished while we were scheduling.
+        if reschedule && !collected && !delegates.is_empty() {
+            reschedule = wait_for_a_wake(
+                delegates,
+                task,
+                cancel,
+                confirmer,
+                reporter,
+                waits,
+                state.scheduled_target.map(|n| (conversation.board(), n)),
+            );
+            if !reschedule {
+                waits.end_wait();
+                if !cancel.is_cancelled() {
+                    take_interjections(task, confirmer, policy, conversation, reporter);
+                }
+            }
+            continue;
+        }
+        reschedule = false;
+        if task.board_retry.is_some() || task.board_release {
+            // Collect and schedule until the board settles. A planner reply cannot replace the
+            // board or initiate additional work during this operator action.
+            if !delegates.is_empty() {
+                wait_for_a_wake(
+                    delegates,
+                    task,
+                    cancel,
+                    confirmer,
+                    reporter,
+                    waits,
+                    state.scheduled_target.map(|n| (conversation.board(), n)),
+                );
+                continue;
+            }
+            state.may_call_tools = false;
+        }
         let (system, system_text) = match &grown {
             Some((system, text)) => (system, text.as_str()),
             None => (&plan.system, plan.system_text.as_str()),
@@ -4791,6 +4915,10 @@ where
             },
             &mut completion,
         )? {
+            round_steps::AfterReply::Reschedule => {
+                reschedule = true;
+                continue;
+            }
             round_steps::AfterReply::Continue => continue,
             round_steps::AfterReply::Answer => break completion,
             round_steps::AfterReply::RunTheCalls => {}
@@ -5018,7 +5146,8 @@ where
                 true => conversation.typed_by_the_person(),
                 false => Vec::new(),
             };
-            let board_running = conversation.board().has_running();
+            let board_running =
+                conversation.board().has_running() || conversation.board().held_work();
             // Only a `team_board` call reads the board, to add to it (TEAMBOARD-6).
             let board_held =
                 (call.function.name == "team_board").then(|| conversation.board().clone());
@@ -5113,8 +5242,10 @@ where
                         // board's pair was (DELEGATE-50).
                         state.acceptance_asked = None;
                         conversation.declare_board(board);
+                        state.scheduled_target = None;
                     }
                 }
+                reporter.save_board(conversation.stored_board());
                 round_steps::start_ready_tasks(
                     scope,
                     inputs,
@@ -7394,6 +7525,122 @@ mod tests {
         );
     }
 
+    /// DELEGATE-53. A task's elapsed time is the run the driver measured, for a delegate that
+    /// reported and for one that failed, however long the parent waited to collect it.
+    ///
+    /// Rejects a board clock that stops when the parent collects the delegate.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one board and one delegate are built once for the failed and the reported case"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn board_time_stops_at_the_delegates_end_and_not_at_its_collection() {
+        type Joined = (
+            crate::delegate::Ended,
+            crate::outcome::Spent,
+            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
+        );
+        let measured = Duration::from_millis(50);
+        for fails in [false, true] {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "time a delegate of a board");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .expect("policy");
+            let seeded = policy.vouched();
+            let mut conversation = Conversation::new();
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![bravebot_core::board::Declared {
+                    id: "a".to_string(),
+                    title: "a".to_string(),
+                    instruction: "do a".to_string(),
+                    dependencies: Vec::new(),
+                    kind: "reader".to_string(),
+                    isolation: None,
+                }])
+                .expect("a board"),
+            );
+            conversation.board_mut().started(0, DelegateId::nth(1));
+            let mut reporter = crate::report::RecordingReporter::default();
+            std::thread::scope(|scope| {
+                let handed = seeded.clone();
+                let answered = scope.spawn(move || -> Joined {
+                    (
+                        crate::delegate::Ended {
+                            delegated: match fails {
+                                true => Err(TurnError::Precommit("it failed".to_string())),
+                                false => Ok(crate::delegate::Delegated {
+                                    report: bravebot_core::value::Labelled::trusted(
+                                        "done".to_string(),
+                                    ),
+                                    kind: "reader".to_string(),
+                                    usage: Default::default(),
+                                    cache_misses: Default::default(),
+                                    budgeted_tokens: 0,
+                                    requests: 0,
+                                }),
+                            },
+                            vouched: handed,
+                            notices: Vec::new(),
+                            rounds: 1,
+                            took: measured,
+                            worked: Default::default(),
+                        },
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                });
+                // The delegate has ended before the parent looks, and the parent looks late.
+                while !answered.is_finished() {
+                    std::thread::yield_now();
+                }
+                std::thread::sleep(Duration::from_millis(300));
+                let mut delegates = vec![Working {
+                    join_started: None,
+                    id: DelegateId::nth(1),
+                    seeded: seeded.clone(),
+                    checkout: None,
+                    rounds: 5,
+                    budget: None,
+                    stop: Default::default(),
+                    batch: super::Batch::alone(DelegateId::nth(1)),
+                    handle: answered,
+                }];
+                collect_delegates(
+                    &mut delegates,
+                    &mut policy,
+                    &mut conversation,
+                    &mut reporter,
+                    &mut crate::outcome::Spent::default(),
+                    true,
+                    &mut crate::timing::DelegateWait::default(),
+                    &mut Elapsed::default(),
+                    &mut Vec::new(),
+                    &mut Worked::default(),
+                    0,
+                    tools::Beside::every(),
+                )
+                .expect("collected");
+            });
+            let view = conversation.board().snapshot();
+            let ended = view
+                .groups
+                .iter()
+                .flat_map(|group| &group.tasks)
+                .next()
+                .expect("the task");
+            assert_eq!(ended.elapsed, measured, "failed: {fails}");
+        }
+    }
+
     /// DELEGATE-38. A delegate that came back with a report after using the whole of its round bound
     /// or its token budget leaves its task `stopped`, so a task that depends on it does not start;
     /// one that stopped short of both leaves its task `finished`. Decided from the rounds and tokens
@@ -7978,6 +8225,7 @@ mod tests {
                     &crate::confirm::ApproveWrites,
                     &mut reporter,
                     &mut waits,
+                    None,
                 );
                 collected = collect_delegates(
                     &mut delegates,
@@ -8883,6 +9131,46 @@ mod tests {
                 .iter()
                 .map(|stored| stored.message.content.text())
                 .collect()
+        }
+
+        /// A correction belongs to one delegate, never to a sibling or to the main turn.
+        #[test]
+        fn guidance_reaches_only_the_addressed_delegate_once_as_user_input() {
+            let token = bravebot_core::cancel::DelegateStop::new();
+            let mut line = bravebot_core::cancel::GuidanceLine::default();
+            for key in "ref:7 @file".chars() {
+                assert!(line.type_char(key));
+            }
+            token.guide(line).unwrap();
+            let delegate = || Task::delegated(a_delegate_spec("reader", CapabilitySet::default()));
+            let sibling = delegate().stoppable_by(Default::default());
+            let target = delegate().stoppable_by(token.clone());
+            let mut conversation = Conversation::new();
+            let mut trail = bravebot_core::event::RecordingSink::new();
+            let original = target.delegate.clone();
+            take_guidance(&sibling, &mut conversation, &mut trail);
+            assert!(conversation.messages().is_empty());
+            assert!(trail.events().is_empty());
+            take_guidance(&target, &mut conversation, &mut trail);
+            take_guidance(&target, &mut conversation, &mut trail);
+            assert_eq!(target.delegate, original);
+            assert_eq!(
+                trail.events(),
+                &[bravebot_core::event::Event::GatePassed {
+                    gate: "delegate_guidance",
+                    detail: "person to delegate d1, 11 character(s), labelled (T,pub): delivered"
+                        .into(),
+                }]
+            );
+            assert_eq!(
+                what_the_planner_was_told(&conversation),
+                ["Guidance from the person:\nref:7 @file"]
+            );
+            assert_eq!(
+                conversation.messages().first().unwrap().message.role,
+                Message::user("").role
+            );
+            assert!(!token.is_requested());
         }
 
         /// A message taken out of the inbox is in no inbox any longer, so a turn that failed on the
@@ -9861,6 +10149,10 @@ mod tests {
             scripted::clear();
             ended.delegated.expect("the delegate answered");
 
+            assert!(
+                seeded.stop.guide(Default::default()).is_err(),
+                "guidance was accepted after return and before collection"
+            );
             // Nothing has collected the delegate: `TeamMail::ended` has not been called from the
             // planner's side.
             assert_eq!(

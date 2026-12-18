@@ -391,6 +391,7 @@ pub(super) fn stops_the_turn(session: &Session, key: KeyEvent) -> bool {
 /// the box while a command runs, so there is no mode for Escape to have been meant for.
 pub(super) fn stops_a_command(session: &Session, key: KeyEvent) -> bool {
     !session.scrolling()
+        && session.board_top.is_none()
         && session.watching().is_none()
         && !session.showing_sessions()
         && !session.searching_history()
@@ -806,6 +807,47 @@ pub(super) fn sessions_screen_key(session: &mut Session, key: KeyEvent) -> Actio
     }
 }
 
+fn guidance_key(session: &mut Session, key: KeyEvent) -> Action {
+    let Some(mut draft) = session.guidance.take() else {
+        return Action::None;
+    };
+    match key.code {
+        KeyCode::Esc => return Action::Redraw,
+        KeyCode::Backspace => {
+            draft.line.backspace();
+            draft.warning = None;
+        }
+        KeyCode::Char(c) if !c.is_control() => {
+            draft.warning =
+                (!draft.line.type_char(c)).then(|| t!(watching_guidance_limit).to_string());
+        }
+        KeyCode::Enter if !draft.line.text().is_empty() => {
+            if !session
+                .watched_delegate()
+                .is_some_and(|d| d.stop == draft.target && d.is_running() && !d.is_stopping())
+            {
+                draft.warning = Some(t!(watching_guidance_ended).to_string());
+            } else {
+                match draft.target.guide(draft.line) {
+                    Ok(()) => return Action::Redraw,
+                    Err(line) => {
+                        draft.line = line;
+                        draft.warning = Some(if draft.target.guidance_ended() {
+                            t!(watching_guidance_ended).to_string()
+                        } else {
+                            t!(watching_guidance_full).to_string()
+                        });
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    session.guidance = Some(draft);
+    Action::Redraw
+}
+
+#[expect(clippy::too_many_lines, reason = "the list of keys, one arm for each")]
 pub(super) fn watching_key(session: &mut Session, key: KeyEvent) -> Action {
     // Ctrl alone: a settings file can give Ctrl-Alt-U to an action, and that is not the view's key.
     let ctrl = key.modifiers == KeyModifiers::CONTROL;
@@ -862,6 +904,22 @@ pub(super) fn watching_key(session: &mut Session, key: KeyEvent) -> Action {
         // action was moved off of would still open the delegate the list is on. Shift is let
         // through, since it is how a terminal spells Shift-Tab.
         _ if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => Action::None,
+
+        _ if session.guidance.is_some() => guidance_key(session, key),
+        KeyCode::Char('i') if !listing => {
+            let Some(delegate) = session
+                .watched_delegate()
+                .filter(|d| d.is_running() && !d.is_stopping())
+            else {
+                return Action::None;
+            };
+            session.guidance = Some(crate::state::GuidanceDraft {
+                target: delegate.stop.clone(),
+                line: Default::default(),
+                warning: None,
+            });
+            Action::Redraw
+        }
 
         // Back one level, or out where there is no level to go back to.
         KeyCode::Char('q') | KeyCode::Esc => {
@@ -1105,7 +1163,108 @@ pub(super) fn claimed_by_a_mode(session: &mut Session, key: KeyEvent) -> Option<
     if session.searching_history() {
         return Some(history_search_key(session, key));
     }
-    None
+    board_key(session, key)
+}
+
+pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> {
+    let toggle = key.kind == KeyEventKind::Press
+        && key.modifiers.is_empty()
+        && matches!(key.code, KeyCode::F(n) if Some(n) == session.board_key());
+    let Some(top) = session.board_top else {
+        if !toggle {
+            return None;
+        }
+        session.board_top = Some(0);
+        return Some(Action::Redraw);
+    };
+    if key.kind == KeyEventKind::Release {
+        return Some(Action::None);
+    }
+    if session.board_choice.is_none() && key.kind == KeyEventKind::Press && key.modifiers.is_empty()
+    {
+        match key.code {
+            KeyCode::Char(c) if c.is_ascii_digit() => {
+                if session.board_digits.len() < 3 {
+                    session.board_digits.push(c);
+                }
+                return Some(Action::Redraw);
+            }
+            KeyCode::Backspace => {
+                session.board_digits.pop();
+                return Some(Action::Redraw);
+            }
+            KeyCode::Enter if !session.board_digits.is_empty() => {
+                let Ok(count) = session.board_digits.parse::<usize>() else {
+                    return Some(Action::None);
+                };
+                if count > bravebot_core::board::MOST_TASKS {
+                    return Some(Action::None);
+                }
+                session.board_digits.clear();
+                return Some(
+                    session
+                        .set_board_target(count)
+                        .map_or(Action::Redraw, Action::Submit),
+                );
+            }
+            _ => {}
+        }
+    }
+    let page = session.whole_screen();
+    let last = session.laid.rows.saturating_sub(page);
+    if !session.a_turn_is_running() && key.kind == KeyEventKind::Press && key.modifiers.is_empty() {
+        // A hold set after the question was drawn withdraws it: `y` must not confirm it.
+        if session.board_choice.is_some()
+            && session
+                .board
+                .as_ref()
+                .is_none_or(|(view, _)| view.target.get() == 0)
+        {
+            session.board_choice = None;
+            session.laid.retry_shown = false;
+        }
+        if key.code == KeyCode::Char('r')
+            && let Some((view, _)) = &session.board
+        {
+            let current = session.board_choice.as_ref().map(|choice| choice.id());
+            let next = view
+                .retries()
+                .skip_while(|task| Some(task.id()) != current)
+                .nth(1)
+                .or_else(|| view.retries().next());
+            if next.is_some() {
+                session.board_digits.clear();
+                session.board_choice = next;
+                session.laid.retry_shown = false;
+                session.board_top = Some(0);
+                return Some(Action::Redraw);
+            }
+        }
+        if key.code == KeyCode::Char('y')
+            && session.laid.retry_shown
+            && let Some(choice) = session.board_choice.take()
+        {
+            session.board_top = None;
+            session.laid.retry_shown = false;
+            return Some(Action::Submit(session.confirm_retry(choice)));
+        }
+    }
+    if toggle || is_ctrl_c(key) || is_escape(session, key) || key.code == KeyCode::Char('q') {
+        session.board_digits.clear();
+        session.board_choice = None;
+        session.laid.retry_shown = false;
+    }
+    session.board_top = match key.code {
+        _ if toggle || is_ctrl_c(key) || is_escape(session, key) => None,
+        KeyCode::Char('q') => None,
+        KeyCode::Home => Some(0),
+        KeyCode::Up => Some(top.min(last).saturating_sub(1)),
+        KeyCode::Down => Some(top.saturating_add(1).min(last)),
+        KeyCode::PageUp => Some(top.min(last).saturating_sub(page)),
+        KeyCode::PageDown => Some(top.saturating_add(page).min(last)),
+        _ => return Some(Action::None),
+    };
+    Some(Action::Redraw)
 }
 
 /// Interpret a key press against the session.

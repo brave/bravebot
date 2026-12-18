@@ -3611,7 +3611,7 @@ session-vetting-on =
 session-vetting-in-force =
     une vérification qui ne trouve rien donne le contenu au modèle sans vous demander
 session-vetting-in-bypass =
-    le contournement est actif avec la vérification automatique : le contenu qu'une vérification juge dangereux ou ne peut pas évaluer est refusé, et non soumis à votre décision
+    Le contournement est actif avec la vérification automatique. Le contenu qu'une vérification juge dangereux ou ne peut pas évaluer est refusé sans vous demander.
 vetting-kept-back =
     la vérification automatique a retenu ceci : le contournement ne demande rien à personne et refuse ce qu'une vérification juge dangereux ou ne peut pas évaluer. Quitter le contournement vous poserait la question. Pour désactiver la vérification automatique, écrivez off dans ~/.bravebot/vetting et ne passez pas --vet
 update-available =
@@ -4602,8 +4602,42 @@ watching-position = { $at } sur { $total }
 watching-keys = q ferme  ·  n / p un autre delegue
 watching-keys-one = q ferme
 watching-keys-back = q revient  ·  n / p un autre delegue
-watching-keys-stop = x l'arrete
+watching-keys-stop = x l'arrete  ·  i le guide
+watching-guidance = Guider · Entrée envoie · Échap annule
+watching-guidance-full = Boîte pleine · Entrée réessaie
+watching-guidance-limit = Ligne pleine · Retour pour corriger
+watching-guidance-ended = Délégué terminé · Échap ferme
+watching-guidance-unread = Consigne non lue :
 watching-nothing-yet = rien pour l'instant
+board-title = Tableau de l’essaim
+board-target = { $running } en cours · cible { $target }
+board-hold = nouveaux démarrages suspendus
+board-target-keys = 0–64 Entrée fixer la cible · 0 suspendre
+board-target-entry = Cible : { $digits }  ·  0–64 Entrée appliquer  ·  0 suspendre  ·  Retour corriger  ·  Échap fermer
+board-release-report = Indique le résultat des tâches du tableau dont le démarrage a été autorisé.
+board-hint = { $chord } tableau
+board-keys = ↑↓ défiler  ·  PgUp/PgDn page  ·  Échap fermer
+board-waiting = En attente
+board-running = En cours
+board-finished = Terminé
+board-failed = Échec
+board-stopped = Arrêté
+board-delegate = délégué { $id }
+board-elapsed = { $seconds }s
+board-slot = prêt, en attente d’un délégué libre
+board-dependencies = en attente de { $ids }
+board-paths = Chemins bloqués
+board-retry-key = r choisir une tâche à relancer
+board-retry-next = r tâche suivante  ·  ↓ défiler  ·  Échap annuler
+board-retry-confirm = y relancer  ·  r tâche suivante  ·  Échap annuler
+board-retry-question = Relancer la tâche { $id } ({ $status }) sur ce tableau ?
+board-retry-warning = Les écritures ou actions externes précédentes peuvent déjà avoir pris effet et risquent de se répéter.
+board-retry-affected = Tâches en attente de celle-ci : { $ids }
+board-retry-none = Aucune tâche n’attend celle-ci.
+board-retry-history = Tentatives précédentes : { $statuses }
+board-retry-report = Indique le résultat de la relance de la tâche { $id } et des tâches qui en dépendent.
+board-retry-unavailable = Cette tentative ne peut plus être relancée.
+
 # La liste de tous les delegues lances par ce tour, la session au-dessus d'eux.
 watching-list-title = delegues
 watching-list-keys = haut / bas deplace  ·  entree ouvre  ·  q ferme

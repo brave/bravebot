@@ -9,7 +9,9 @@ use crate::command_table::{
 };
 use crate::render;
 use crate::state::{Hit, Session, Status, Target};
-use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 
 /// What a report of the mouse ends before it is read, whatever it then asks for.
 fn end_what_a_report_ends(session: &mut Session, mouse: MouseEvent) {
@@ -51,6 +53,15 @@ fn end_what_a_report_ends(session: &mut Session, mouse: MouseEvent) {
 /// away, so the drag that would have highlighted a line arrives here instead, and answering it
 /// is the only way a user gets to copy anything.
 pub fn handle_mouse(session: &mut Session, mouse: MouseEvent) -> Action {
+    if session.board_top.is_some() {
+        let code = match mouse.kind {
+            MouseEventKind::ScrollUp => KeyCode::Up,
+            MouseEventKind::ScrollDown => KeyCode::Down,
+            _ => return Action::None,
+        };
+        return super::keys::board_key(session, KeyEvent::new(code, KeyModifiers::NONE))
+            .unwrap_or(Action::None);
+    }
     session.note_pointer(mouse.row, mouse.column);
     session.settle_the_view();
     end_what_a_report_ends(session, mouse);
@@ -583,6 +594,7 @@ fn click_footer(session: &mut Session, target: crate::state::Footer) -> Action {
         Footer::Trail => session.toggle_trail(),
         Footer::Shortcuts => session.toggle_shortcuts(),
         Footer::Info => session.toggle_panel(),
+        Footer::Board => session.board_top = session.board.as_ref().map(|_| 0),
         Footer::Watch => {
             session.watch();
         }

@@ -366,7 +366,9 @@ impl TeamMail {
 
     /// Record that the driver started `delegate` for the task `task`.
     pub fn started(&self, task: &str, delegate: bravebot_core::delegate::DelegateId) {
-        self.lock().started.insert(task.to_string(), delegate);
+        let mut mail = self.lock();
+        mail.ended.remove(task);
+        mail.started.insert(task.to_string(), delegate);
     }
 
     /// Record that `delegate` ended, so its task takes no more messages and what was held for it
@@ -376,7 +378,8 @@ impl TeamMail {
         let task = mail
             .started
             .iter()
-            .find(|(_, started)| **started == delegate)
+            // A new turn can reuse a previous turn's delegate number.
+            .find(|(task, started)| **started == delegate && !mail.ended.contains(*task))
             .map(|(task, _)| task.clone());
         if let Some(task) = task {
             mail.inboxes.remove(&task);
@@ -576,6 +579,29 @@ fn quoted_rows(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A retry may reuse another task's delegate number, but never its mail.
+    #[test]
+    fn a_retry_reopens_only_its_own_empty_inbox() {
+        use bravebot_core::delegate::DelegateId;
+        let mail = TeamMail::new(vec!["a".into(), "b".into()]);
+        let one = DelegateId::nth(1);
+        let two = DelegateId::nth(2);
+        let send =
+            |target, text| mail.send_under("sender", target, two, Label::trusted_public(), text);
+        mail.started("a", one);
+        mail.started("b", two);
+        assert_eq!(send("b", "old"), TeamDelivery::Queued(Some(two)));
+        mail.ended(one);
+        mail.ended(two);
+        mail.started("b", one);
+        assert!(mail.take("b").is_empty());
+        assert_eq!(send("a", "blocked"), TeamDelivery::Ended(one));
+        assert_eq!(send("b", "new"), TeamDelivery::Queued(Some(one)));
+        mail.ended(one);
+        assert!(mail.take("b").is_empty());
+        assert_eq!(send("b", "closed"), TeamDelivery::Ended(one));
+    }
 
     fn a_message(name: &str) -> Arrived {
         Arrived {

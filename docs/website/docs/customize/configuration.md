@@ -965,6 +965,17 @@ send text to each other's tasks with `message_session`, nothing is asked for eac
 delegate that has read content nobody vouched for cannot send. With it off, `team_board` is not
 offered and delegates cannot message each other.
 
+In the terminal, with a board present, a key named in the hint below the box (F6 unless you moved
+it) opens a live view of the board. Type a number from `0` to `64` and press Enter to set the
+[board's target](../using/interactive-mode.md#pausing-new-swarm-tasks-or-changing-how-many-run-at-once).
+Each board starts with a target of 64. Zero holds new starts without stopping running tasks.
+The session remembers the target. It never overrides `maxRunningDelegates`.
+
+Between turns, `r` in that view selects a failed or stopped task that can be tried again, and `y`
+after the full question requests a fresh attempt. Nothing starts a task again unless you press `y`.
+[Trying a failed swarm task again](../using/interactive-mode.md#trying-a-failed-swarm-task-again)
+says what the view shows and warns about.
+
 ### `deferMcpToolsAbove`
 
 ```json
@@ -1700,7 +1711,7 @@ gate asks what it asked before, and nothing is refused for being unmentioned.
 | Key | What `true` does |
 |---|---|
 | `readsStayInWorkspace` | the file tools refuse every path outside the working directory, in every mode. No directory opens beside the workspace, whatever a rule, a mode, or an answer you give during the session would otherwise open: `/add-dir` and `--add-dir` are refused, and a name in `additionalDirectories` is refused rather than put to you. `/cd` may move further into the tree and not back out |
-| `bypassUnreachable` | the mode that asks about nothing is off the Shift-Tab ladder, and `--dangerously-skip-permissions` is refused with the key and the file named rather than ignored |
+| `bypassUnreachable` | the mode that asks about nothing is off the Shift-Tab ladder, and `--dangerously-skip-permissions` is refused with the key and the file named rather than ignored. In the desktop application the mode is not in the menu or on the shortcut |
 
 Both are **off until a file turns one on**, exactly as [`vetting`](#vetting) is: a file naming neither
 behaves exactly as one did before the keys existed. `true` is the restrictive answer, and anything that
@@ -1752,8 +1763,7 @@ line that starts a session, as before.
 reachable, and one more press goes to asking. With the sandbox off it goes to accepting runs before
 bypassing. Where a file you can see set
 [`bypassUnreachable`](#two-refusals-you-do-not-have-to-enumerate) it skips bypassing and goes to
-asking. In the
-desktop application the mode shortcut goes from auto to asking. To stop opening sessions in auto,
+asking. The desktop application's mode shortcut does the same, without accepting runs. To stop opening sessions in auto,
 remove the key or set it to `false`.
 
 ### `attribution`

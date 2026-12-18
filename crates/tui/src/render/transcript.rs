@@ -22,7 +22,8 @@ use crate::wrap;
 
 use super::{
     DETAIL_MARKER, LEAD, MAX_DIFF_LINES, TURN_MARKER, activity_lines, call_rows, delegate_lines,
-    dim, plan_lines, printable, quarantined_lines, reported_lines, returned_lines, todo_lines,
+    delegate_result_lines, dim, plan_lines, printable, quarantined_lines, returned_lines,
+    todo_lines,
 };
 
 /// Draw what the model said, styled rather than shown with its markdown markers.
@@ -784,9 +785,7 @@ fn push_tail(
                 // What it actually answered, under the sentence saying how it ended. A view that
                 // closed on the round count leaves somebody who read every call it made still
                 // not knowing what it concluded from them.
-                if let Some(reported) = &delegate.reported {
-                    lines.extend(reported_lines(reported, "  ", width as usize));
-                }
+                lines.extend(delegate_result_lines(delegate, "  ", width as usize));
             }
             // Approved and started, with nothing to show for it yet. An empty screen would read
             // as a mode that failed to open.
