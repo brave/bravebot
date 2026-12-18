@@ -1418,6 +1418,10 @@ the server is not started either, and the line says why.
 `verified-by: bravebot_agent::servers::a_declared_directory_that_leads_nowhere_is_refused`
 `verified-by: bravebot_agent::servers::a_declared_directory_that_is_a_network_path_is_refused_unresolved`
 `verified-by: bravebot_agent::servers::a_declared_directory_that_is_a_link_to_a_network_path_is_refused_unresolved`
+`verified-by: bravebot_agent::servers::a_program_or_path_entry_that_is_a_network_path_is_refused_before_any_lookup`
+`verified-by: bravebot_agent::servers::a_path_entry_spelled_as_a_network_path_is_not_searched_though_it_leads_to_a_directory`
+`verified-by: bravebot_agent::servers::a_program_or_path_entry_that_is_a_link_to_a_network_path_is_refused_before_any_lookup`
+`verified-by: bravebot_agent::servers::unreached_builds_no_confinement_for_a_program_that_is_a_network_path`
 `verified-by: bravebot_agent::servers::a_word_that_is_a_network_path_is_not_taken_for_a_file_to_read`
 `verified-by: bravebot_agent::servers::a_recorded_read_that_is_a_network_path_is_granted_no_row`
 `verified-by: bravebot_config::mcp::a_directory_is_not_a_network_path`
