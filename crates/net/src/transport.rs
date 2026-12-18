@@ -732,6 +732,108 @@ impl Transport {
             TrustRoots::Named { .. } => RootCerts::new_with_certs(&self.certificates),
         }
     }
+
+    /// Build a `rustls::ClientConfig` honouring this transport's trust roots (NET-7).
+    ///
+    /// Returns an error when named trust roots yielded no certificates (`trusts_nothing()`) or
+    /// when a configured client certificate failed to load, matching [`Self::root_certs_given`].
+    pub(crate) fn rustls_client_config(
+        &self,
+    ) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+        if !self.client_problems.is_empty() {
+            return Err("configured client certificate could not be loaded".to_string());
+        }
+        if self.trusts_nothing() {
+            return Err("configured trust roots yielded no usable certificates".to_string());
+        }
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let mut store = rustls::RootCertStore::empty();
+        match self.roots {
+            TrustRoots::Bundled => {
+                store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            }
+            TrustRoots::Named { .. } => {
+                let ders: Vec<rustls::pki_types::CertificateDer<'static>> = self
+                    .certificates
+                    .iter()
+                    .map(|cert| rustls::pki_types::CertificateDer::from(cert.der().to_vec()))
+                    .collect();
+                let (added, _) = store.add_parsable_certificates(ders);
+                if added == 0 {
+                    return Err("configured trust roots yielded no usable certificates".to_string());
+                }
+            }
+        }
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|err| err.to_string())?
+            .with_root_certificates(store)
+            .with_no_client_auth();
+        Ok(std::sync::Arc::new(config))
+    }
+
+    /// The HTTP proxy to tunnel a connection to `host` through, or `None` when no proxy is set or
+    /// `NO_PROXY` excludes `host` (NET-8).
+    pub(crate) fn proxy_for(&self, host: &str) -> Option<ProxyHop> {
+        let proxy = self.proxy.as_ref()?;
+        if host_matches_no_proxy(host, self.no_proxy.as_deref()) {
+            return None;
+        }
+        let auth_header = proxy.username().map(|user| {
+            use base64::Engine as _;
+            let pass = proxy.password().unwrap_or("");
+            let encoded =
+                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
+            format!("Basic {encoded}")
+        });
+        Some(ProxyHop {
+            host: proxy.host().to_string(),
+            port: proxy.port(),
+            tls: proxy.protocol() == ProxyProtocol::Https,
+            auth_header,
+        })
+    }
+}
+
+/// Resolved proxy destination for an outbound WebSocket `CONNECT` tunnel (NET-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProxyHop {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) tls: bool,
+    pub(crate) auth_header: Option<String>,
+}
+
+/// Whether `host` is excluded from proxying by a comma-separated `NO_PROXY` list.
+fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
+    let Some(list) = no_proxy else {
+        return false;
+    };
+    let host_lower = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    for raw in list.split(',') {
+        let entry = raw.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        let entry_host = if let Some(rest) = entry.strip_prefix('[') {
+            rest.split_once(']').map_or(rest, |(h, _)| h)
+        } else if entry.matches(':').count() > 1 {
+            // Bare IPv6 literal (e.g. `::1`), not `host:port`.
+            entry.as_str()
+        } else {
+            entry.split_once(':').map_or(entry.as_str(), |(h, _)| h)
+        };
+        let suffix = entry_host.trim_start_matches('.');
+        if !suffix.is_empty()
+            && (host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 impl fmt::Debug for Transport {

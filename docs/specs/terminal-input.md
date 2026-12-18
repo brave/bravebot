@@ -876,8 +876,12 @@ recorded when the turn it belongs to ends, so before then the line would be offe
 changes nothing on screen. The move key is named for the same reason **only while there is a
 command it would move**, and is gone once it has been pressed or the command has ended.
 
-The mode leads the line and is the only part of it drawn in a colour, and asking takes no room at
-all: what is drawn is a mode somebody chose, named in [permission-modes.md](permission-modes.md). A
+The mode leads the line and is drawn in a colour alongside the vi editing mode (where vi editing is
+in force) and the voice mode indicator (while live voice-to-voice mode is active), and asking takes
+no room at all: what is drawn is a mode somebody chose, named in
+[permission-modes.md](permission-modes.md). Voice mode is absent when off so a quiet session spends
+no columns on it; while active it stands beside the modes, is never dropped before the expendable
+parts, and `F7` toggles voice mode while `F8` toggles microphone mute both at rest and mid-turn. A
 marker standing there on every session is one people stop reading, and being read is the whole of
 what this one is for.
 
@@ -943,6 +947,8 @@ prevent, and a mode read off `/status` after the write is a mode read too late.
 `verified-by: bravebot_tui::render::tests::the_hint_line_says_a_loop_is_live`
 `verified-by: bravebot_tui::render::tests::the_hint_line_says_a_loop_is_live_in_shell_mode_too`
 `verified-by: bravebot_tui::render::tests::the_hint_line_says_nothing_about_a_loop_in_a_session_with_none`
+`verified-by: bravebot_tui::app::voice::hint_bar_draws_voice_indicator_only_when_active`
+`verified-by: bravebot_tui::app::voice::f7_and_f8_toggle_voice_and_mute_idle_and_while_working`
 `verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_the_bindings_rather_than_the_mode`
 `verified-by: bravebot_tui::render::tests::a_narrow_terminal_gives_up_a_reading_before_the_loop_and_the_loop_before_the_mode`
 `verified-by: bravebot_tui::render::tests::the_hint_line_counts_the_jobs_running`

@@ -415,13 +415,16 @@ dependencies = [
 name = "bravebot-net"
 version = "0.26.0"
 dependencies = [
+ "base64 0.22.1",
  "bravebot-core",
  "bravebot-diag",
  "bravebot-sandbox",
  "pkcs8",
+ "ring",
  "rustls",
  "tempfile",
  "ureq",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -558,6 +561,7 @@ dependencies = [
  "bravebot-ui-bridge",
  "bravebot-update",
  "bravebot-usage-ping",
+ "bravebot-voice",
  "image",
  "ratatui",
  "ratatui-image",
@@ -647,6 +651,19 @@ dependencies = [
 name = "bravebot-view-wire"
 version = "0.26.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bravebot-voice"
+version = "0.26.0"
+dependencies = [
+ "base64 0.22.1",
+ "bravebot-config",
+ "bravebot-core",
+ "bravebot-net",
+ "libc",
  "serde",
  "serde_json",
 ]

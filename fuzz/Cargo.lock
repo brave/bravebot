@@ -242,12 +242,15 @@ dependencies = [
 name = "bravebot-net"
 version = "0.26.0"
 dependencies = [
+ "base64 0.22.1",
  "bravebot-core",
  "bravebot-diag",
  "bravebot-sandbox",
  "pkcs8",
+ "ring",
  "rustls",
  "ureq",
+ "webpki-roots",
 ]
 
 [[package]]

@@ -2400,6 +2400,8 @@ fn every_command_carried_out_mid_turn_answers_in_the_transcript() {
             }
             // Refused before anything is written, so no directory the fixture names is touched.
             _ if command.name == EXPORT_COMMAND => format!("{} ../refused", command.name),
+            // Reports status without opening the microphone or dialing the realtime endpoint.
+            _ if command.name == VOICE_COMMAND => format!("{} status", command.name),
             MidTurn::Runs | MidTurn::Changes | MidTurn::RunsUnlessItStarts => {
                 command.name.to_string()
             }
