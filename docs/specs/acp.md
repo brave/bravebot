@@ -195,9 +195,10 @@ since drawing one loads nothing.
 
 `session/new` offers three modes and `session/set_mode` accepts those three: `ask`, `acceptEdits`
 and `plan`. A request naming `bypass`, or any other word, is refused with invalid parameters.
-Bypassing is reachable only where the command line asked for it
-([MODE-5](permission-modes.md#MODE-5)), and an editor has no command line, which is the reason
-[MODE-11](permission-modes.md#MODE-11) gives for the desktop window. What each mode answers before a
+Bypassing is a choice the person makes where bravebot itself draws the mode
+([MODE-5](permission-modes.md#MODE-5), [MODE-11](permission-modes.md#MODE-11)). An editor is another
+program, and bravebot cannot tell whether a person there chose the mode or saw its name, so a request
+from one does not stop the questions. What each mode answers before a
 question reaches the editor is [MODE-2](permission-modes.md#MODE-2) for accepting edits and
 [MODE-3](permission-modes.md#MODE-3) for planning.
 
@@ -681,3 +682,78 @@ a line in the agent's reply.
 `verified-by: bravebot_ui_bridge::acp::a_client_advertising_notices_is_told_a_summary_failure_as_notices`
 `verified-by: bravebot_ui_bridge::notice_tests::a_move_to_the_fallback_after_the_account_failed_reaches_the_window_as_its_own_sentence`
 `verified-by: bravebot_ui_bridge::notice_tests::a_summary_that_could_not_be_made_is_tagged_summary_failed_for_the_account_and_untagged_otherwise`
+
+<a id="ACP-18"></a>
+### ACP-18: a usage update follows each round against the conversation budget, with no cost invented for a session that spent none, and none sent where no window is known or chosen
+
+After the planner's own request of each round answers, the session is sent a `usage_update`: the
+tokens its conversation now holds in context and, as `size`, the conversation budget
+[BACKEND-7](backends.md#BACKEND-7) holds for the model that answered. Where that budget is a guess
+nobody set by hand and no model advertised (`Config::budget_is_guessed`), no update is sent at
+all, because a guess is not a window to measure usage against and a `size` sent against one would
+read as if it were. Where the session has spent a credential of its own
+([TURN-8](turns.md#TURN-8)), the cumulative count is sent too, as a cost whose amount is that
+count and whose currency is `credits`; a session that has spent none carries no `cost` field at
+all. Every figure is a count the driver already keeps for the model in force and the session's own
+spend, and none of them is read from a reply.
+
+**Why.** A figure invented for a session that spent nothing would read as money or credentials
+spent that never were, and the protocol's own cost field is optional for exactly that reason. A
+guessed budget is not a window either, and sending one as `size` would read as a figure nobody
+chose for the model in force.
+
+`verified-by: bravebot_ui_bridge::usage_tests::a_round_sends_a_usage_update_with_the_tokens_in_context_and_the_window`
+`verified-by: bravebot_ui_bridge::usage_tests::a_reporter_given_no_window_sends_no_usage_update`
+`verified-by: bravebot_ui_bridge::usage_tests::a_usage_update_carries_no_cost_until_the_session_spends_one`
+`verified-by: bravebot_ui_bridge::usage_tests::a_usage_updates_cost_is_the_sessions_cumulative_credits_once_it_has_spent_one`
+`verified-by: bravebot_ui_bridge::acp::a_usage_event_is_sent_as_a_usage_update_with_no_invented_cost`
+`verified-by: bravebot_ui_bridge::acp::a_usage_events_cost_crosses_as_the_bridge_sent_it`
+`verified-by: bravebot_ui_bridge::acp::a_turn_sends_a_usage_update_and_the_sessions_title`
+`verified-by: bravebot_ui_bridge::acp::a_turn_whose_model_states_no_window_sends_no_usage_update`
+
+<a id="ACP-19"></a>
+### ACP-19: a session info update follows the title the first time it is set, and again on a rename
+
+The session is sent a `session_info_update` naming its title the first time it is derived from
+the person's own first prompt, as [SESSION-4](sessions.md#SESSION-4) describes, and again whenever
+it is renamed. The title crosses as the record's own words, with its control characters pictured
+as any text sent over ACP is ([ACP-6](#ACP-6)). A session whose title does not change between two
+turns is told nothing a second time.
+
+`verified-by: bravebot_ui_bridge::acp::a_title_is_sent_on_first_set_and_again_on_rename`
+`verified-by: bravebot_ui_bridge::acp::a_titles_control_characters_are_pictured`
+`verified-by: bravebot_ui_bridge::bridge::the_title_is_announced_once_set_and_again_on_rename`
+`verified-by: bravebot_ui_bridge::acp::a_turn_sends_a_usage_update_and_the_sessions_title`
+
+<a id="ACP-20"></a>
+### ACP-20: a started call names its kind and, where it has one, its path
+
+The `tool_call` a call's start sends carries a `kind` chosen from a closed table of the tool's own
+name: `read_file`, `list_files`, `read_git`, `repo_map`, `lsp`, `read_output`, `vet_content`,
+`job_output` and `recall` are `read`, `write_file`, `edit_file`, `apply_checkout`, `download_url`
+and `image_generate` are `edit`, `search`, `search_skills` and `web_search` are `search`, `run`,
+`spawn_agent` and `propose_plan` are `execute`, `spawn_processor` and `advisor` are `think`,
+`fetch_url` is `fetch`, and every other name, including a server's own tool, is `other`. The table
+sits beside the one the permission request's own kind comes from ([ACP-3](#ACP-3)), and gives the
+same kind to the same action: a write is `edit` there too, `run` is `execute`, `fetch_url` is
+`fetch`.
+
+The same update carries `locations`, one `{ path }`, where the tool's own routing field names a
+path or a directory, the same field that decides whether a screen spells the call's target as a
+file's name ([PROMPT-1](prompting.md#PROMPT-1)). The path is `shownFile`, the target with the
+`ref:N(label):` slot a reference was drawn under and a leading `./` taken off, joined onto the
+session's directory as a landed write's diff path is ([ACP-12](#ACP-12)), so the editor is offered
+an absolute path and not the slot, and then pictured, so a control character the target carried
+does not reach the editor raw ([ACP-6](#ACP-6)). A call whose routing field is not a path, such as
+`run` or `fetch_url`, and a call whose target is empty, sends no `locations`.
+
+Both are decided from the tool's own name and routing field, which dispatch matched and a person
+could approve, and never from anything the call returned.
+
+`verified-by: bravebot_ui_bridge::acp::a_tool_calls_kind_comes_from_the_closed_table`
+`verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_a_file_sends_the_editor_a_location_with_the_path_pictured`
+`verified-by: bravebot_ui_bridge::acp::an_activity_naming_a_file_sends_a_location_through_wires_own_json`
+`verified-by: bravebot_ui_bridge::acp::a_call_with_a_reference_slot_in_its_shown_target_opens_the_file_the_slot_names`
+`verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_no_file_sends_no_locations`
+`verified-by: bravebot_ui_bridge::acp::a_call_with_namesafile_true_and_an_empty_target_sends_no_locations`
+`verified-by: bravebot_ui_bridge::wire::a_call_naming_a_file_sends_its_tool_and_names_a_file_under_those_names`

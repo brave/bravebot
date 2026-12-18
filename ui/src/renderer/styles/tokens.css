@@ -55,6 +55,8 @@
   --mode-plan-ink: var(--leo-color-blue-60);
   --mode-auto-bg: var(--leo-color-pink-10);
   --mode-auto-ink: var(--leo-color-pink-60);
+  --mode-bypass-bg: var(--leo-color-red-10);
+  --mode-bypass-ink: var(--leo-color-red-60);
 
   /* Type roles, as font shorthands. */
   --type-page-title: var(--leo-font-heading-h1);

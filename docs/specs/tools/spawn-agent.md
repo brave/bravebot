@@ -82,11 +82,12 @@ quarantine, but the delegate is handed the same reference ([RUN-14](run.md#RUN-1
 `verified-by: bravebot_agent::turn::a_delegate_is_not_told_to_use_a_tool_it_is_not_offered`
 
 <a id="AGENT-2"></a>
-### AGENT-2: `task` is the whole of what the delegate is told, and it may not be private
+### AGENT-2: `task` is the spawning planner's instruction, and it may not be private
 
-It is the only thing steering the call, and it comes from a context holding nothing an attacker
-wrote. The delegate cannot see the conversation it came from, so a task that leaves something out
-is a delegate that never learns it. A compaction of the delegate's conversation sends the task
+The task comes from a context holding nothing an attacker wrote. The delegate cannot see the
+conversation it came from. A person can later type guidance for that delegate
+([DELEGATE-52](../delegation.md#DELEGATE-52)). This gives the spawning planner no further
+input to the delegate. A compaction of the delegate's conversation sends the task
 again after the summary ([COMPACT-19](../compaction.md#COMPACT-19)).
 
 `verified-by: bravebot_core::policy::a_private_task_cannot_direct_a_delegate`

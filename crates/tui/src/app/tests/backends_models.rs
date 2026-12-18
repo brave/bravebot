@@ -1949,6 +1949,33 @@ fn the_startup_notes_say_nothing_about_dropped_keys_where_every_key_was_read() {
     );
 }
 
+/// A session starts with the tip of the day off, so the start has to apply the `tipOfTheDay`
+/// setting: on when the setting is absent and off when it is false. Rejects: a start that never
+/// applies the setting, which leaves the tip off for everyone, and one that ignores a false.
+#[test]
+fn the_start_applies_the_tip_of_the_day_setting_to_the_session() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let _machine = bravebot_config::managed_file_on_this_thread(std::path::Path::new(
+        "no-managed-file-is-here.json",
+    ));
+    for (file, shown) in [
+        (r#"{"updateCheck": false}"#, true),
+        (r#"{"updateCheck": false, "tipOfTheDay": false}"#, false),
+    ] {
+        let settings = bravebot_config::Settings::parse(file);
+        let mut session = Session::new("none");
+        say_startup_notes(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &settings,
+            Vec::new(),
+        );
+        assert_eq!(session.tip_of_the_day(), shown, "{file}");
+    }
+}
+
 /// BACKEND-48: a definition naming a model this machine may not request is refused where the
 /// definition is read, so nothing is addressed to it and nothing is started for it.
 ///

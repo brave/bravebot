@@ -219,10 +219,19 @@ pub fn as_sse(reply: &str) -> String {
 pub fn serve_by_marker(
     rules: Vec<(&'static str, Vec<String>)>,
 ) -> (String, std::sync::mpsc::Receiver<String>) {
+    serve_by_marker_before_reply(rules, |_| {})
+}
+
+/// Coordinate concurrent requests without depending on how quickly a delegate runs.
+pub fn serve_by_marker_before_reply(
+    rules: Vec<(&'static str, Vec<String>)>,
+    before_reply: impl Fn(&str) + Send + Sync + 'static,
+) -> (String, std::sync::mpsc::Receiver<String>) {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
     type Waiting = Vec<(&'static str, VecDeque<String>)>;
+    let before_reply = Arc::new(before_reply);
     let waiting: Arc<Mutex<Waiting>> = Arc::new(Mutex::new(
         rules
             .into_iter()
@@ -236,6 +245,7 @@ pub fn serve_by_marker(
     thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
             let waiting = Arc::clone(&waiting);
+            let before_reply = Arc::clone(&before_reply);
             let sender = sender.clone();
             thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -260,6 +270,7 @@ pub fn serve_by_marker(
                 let _ = reader.read_exact(&mut body);
                 let body = String::from_utf8_lossy(&body).to_string();
                 let _ = sender.send(body.clone());
+                before_reply(&body);
 
                 let reply = waiting
                     .lock()

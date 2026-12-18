@@ -222,6 +222,11 @@ pub(super) fn rewind(
 
     let record_length = bravebot_session::vectors::record_length(&snapshot.conversation);
     *conversation = bravebot_agent::Conversation::restored(snapshot.conversation);
+    if session.board.is_some() {
+        session.board = (!conversation.board().is_empty())
+            .then(|| (conversation.board().snapshot(), std::time::Instant::now()));
+        session.board_top = None;
+    }
     session.turns = snapshot.turns;
     session.tokens = snapshot.tokens;
     session.restore_spend(snapshot.tokens, snapshot.spend);

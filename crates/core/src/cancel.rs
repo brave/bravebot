@@ -157,6 +157,94 @@ impl Eq for JobStop {}
 pub struct DelegateStop {
     asked: Arc<AtomicBool>,
     honoured: Arc<AtomicBool>,
+    guidance: Arc<std::sync::Mutex<GuidanceInbox>>,
+}
+
+/// Text entered one key at a time. No attachment, reference or routing fields.
+#[derive(Default, Clone)]
+pub struct GuidanceLine(Vec<char>);
+
+impl GuidanceLine {
+    /// Refuse another key once the draft holds 4,000 characters.
+    pub fn type_char(&mut self, key: char) -> bool {
+        if self.0.len() >= 4_000 {
+            return false;
+        }
+        self.0.push(key);
+        true
+    }
+
+    pub fn backspace(&mut self) {
+        self.0.pop();
+    }
+
+    pub fn characters(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn text(&self) -> String {
+        self.0.iter().collect()
+    }
+}
+
+impl std::fmt::Debug for GuidanceLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GuidanceLine(..)")
+    }
+}
+
+#[derive(Default, Debug)]
+struct GuidanceInbox {
+    waiting: Vec<GuidanceLine>,
+    returned: Option<Vec<GuidanceLine>>,
+}
+
+impl DelegateStop {
+    fn inbox(&self) -> std::sync::MutexGuard<'_, GuidanceInbox> {
+        self.guidance
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Only the interface submits a line. A full or closed inbox returns the draft intact.
+    pub fn guide(&self, line: GuidanceLine) -> Result<(), GuidanceLine> {
+        let mut inbox = self.inbox();
+        if inbox.returned.is_some() || inbox.waiting.len() >= 8 {
+            return Err(line);
+        }
+        inbox.waiting.push(line);
+        Ok(())
+    }
+
+    /// Take exactly the lines waiting at this boundary, in the order they arrived.
+    pub fn take_guidance(&self) -> Vec<GuidanceLine> {
+        std::mem::take(&mut self.inbox().waiting)
+    }
+
+    /// Close under the send lock. The audit trail takes lengths once, while the interface
+    /// takes the lines when it receives the report, which may be much later.
+    pub fn finish_guidance(&self) -> Vec<usize> {
+        let mut inbox = self.inbox();
+        if inbox.returned.is_some() {
+            return Vec::new();
+        }
+        let unread = std::mem::take(&mut inbox.waiting);
+        let lengths = unread.iter().map(GuidanceLine::characters).collect();
+        inbox.returned = Some(unread);
+        lengths
+    }
+
+    pub fn guidance_ended(&self) -> bool {
+        self.inbox().returned.is_some()
+    }
+
+    pub fn returned_guidance(&self) -> Vec<GuidanceLine> {
+        self.inbox()
+            .returned
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
 }
 
 impl DelegateStop {
@@ -342,6 +430,34 @@ mod tests {
         assert!(!other_seen, "asking to stop one job asked to stop another");
         assert_eq!(asked, asked.clone());
         assert_ne!(asked, other, "two jobs' tokens compare equal");
+    }
+
+    /// A rejected correction stays with the sender without displacing earlier lines.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn guidance_is_bounded_and_refused_whole_when_full() {
+        let handle = DelegateStop::new();
+        let mut long = GuidanceLine::default();
+        for _ in 0..4_000 {
+            assert!(long.type_char('é'));
+        }
+        assert!(!long.type_char('!'));
+        for key in 'a'..='h' {
+            let mut line = GuidanceLine::default();
+            assert!(line.type_char(key));
+            assert!(handle.guide(line).is_ok());
+        }
+        let refused = handle
+            .guide(long)
+            .expect_err("eight unread lines fill this inbox");
+        assert_eq!(refused.text(), "é".repeat(4_000));
+        let lines: Vec<_> = handle
+            .take_guidance()
+            .iter()
+            .map(GuidanceLine::text)
+            .collect();
+        assert_eq!(lines, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+        assert!(handle.guide(refused).is_ok());
     }
 
     #[test]

@@ -24,9 +24,10 @@ use serde_json::Value;
 /// compared with the ids the board declares after the gate has passed, so a delegate that has met
 /// untrusted content learns nothing about the board (DELEGATE-43). The text is stored for the
 /// receiver and read by nothing on the way (DELEGATE-45).
-pub(super) fn team_message<S: Sink>(
+pub(super) fn team_message<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
+    reporter: &mut R,
     arguments: &Value,
 ) -> Produced {
     let (Some(target), Some(text)) = (
@@ -57,6 +58,14 @@ pub(super) fn team_message<S: Sink>(
         length,
         outcome: delivery.word(),
     });
+    // What the person is told about the board's traffic is counts and task ids the driver holds, so
+    // it is said to the person and never put in the sender's answer (DELEGATE-54, DELEGATE-55).
+    for notice in team.mail.take_notices() {
+        if let crate::messages::TeamNotice::TrafficHigh(warning) = &notice {
+            policy.record_team_traffic(warning);
+        }
+        reporter.notice(notice.said());
+    }
     match delivery {
         TeamDelivery::Queued(_) => Produced::new(
             Labelled::trusted(format!(
@@ -75,6 +84,11 @@ pub(super) fn team_message<S: Sink>(
              '{asked_for}', which is as many as a run may. Say what is left in your report \
              instead."
         )),
+        TeamDelivery::Exhausted => Produced::problem(
+            "refused: the board has accepted as many messages in all as the person allowed, and \
+             kept none of this one. Messages already sent are still delivered, and your task goes \
+             on. Say what is left in your report instead.",
+        ),
         TeamDelivery::Ended(_) => Produced::problem(format!(
             "refused: the delegate of the task '{asked_for}' has ended, so it would not read the \
              message."

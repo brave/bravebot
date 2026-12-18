@@ -75,7 +75,7 @@ cli-usage-sessions-list = Lister les sessions enregistrées pour ce répertoire
 cli-usage-sessions-delete = Supprimer une session enregistrée, son journal d'audit et son index de recherche
 cli-usage-sessions-purge = Supprimer toutes les sessions enregistrées pour ce répertoire
 cli-usage-sessions-import = Copier les sessions qu'un autre agent a gardées pour ce répertoire
-cli-usage-stats = Totaliser les tours et les jetons dépensés par les sessions enregistrées ; accepte --days <n>, --models et --project [<répertoire>]
+cli-usage-stats = Totaliser les tours et les jetons dépensés par les sessions enregistrées ; accepte --days <n>, --models et --project [<répertoire>] ; ou compare <fichier> --baseline <id> met côte à côte des exécutions d'essaim enregistrées
 cli-usage-bg = Démarrer une session qui continue après la fermeture du terminal
 cli-usage-attach = Rejoindre le terminal d'une session en arrière-plan
 cli-usage-reply = Envoyer une invite à une session en arrière-plan inactive
@@ -782,6 +782,20 @@ doctor-settings-prompt-cache-ttl-ignored =
 # personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-swarm-ignored =
     swarm dans { $path } n'est pas appliqué : une équipe de délégués n'est démarrée que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages le tableau d'une équipe accepte, ce que seuls les réglages de la
+# personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-message-allowance-ignored =
+    swarmMessageAllowance dans { $path } n'est pas appliqué : le nombre de messages qu'accepte le tableau d'une équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
+# quota de la personne est épuisé.
+swarm-allowance-spent =
+    L'essaim a envoyé autant de messages que swarmMessageAllowance en permet ({ $allowance }) et refuse donc les nouveaux. Les messages déjà envoyés sont toujours remis et les tâches continuent.
+# Dit quand les messages entre les délégués d'une équipe sont nombreux et qu'aucune tâche n'est terminée.
+# { $pairs } est la liste des paires d'identifiants les plus actives, écrites par swarm-traffic-pair.
+swarm-traffic-high =
+    L'essaim a envoyé { $messages } messages en { $minutes } minutes, dont { $refused } refusés, et aucune tâche n'est terminée. Paires les plus actives : { $pairs }. Ses délégués peuvent tourner en boucle. Rien n'a été arrêté.
+swarm-traffic-pair = { $from } vers { $to } : { $sent } envoyés, { $refused } refusés
 # Une clé qu'une copie de travail ne peut que restreindre et qui n'a pas de message propre ci-dessus,
 # de sorte qu'une clé ajoutée à la table est signalée avant que ses mots soient écrits.
 doctor-settings-narrowed-ignored =
@@ -3611,7 +3625,7 @@ session-vetting-on =
 session-vetting-in-force =
     une vérification qui ne trouve rien donne le contenu au modèle sans vous demander
 session-vetting-in-bypass =
-    le contournement est actif avec la vérification automatique : le contenu qu'une vérification juge dangereux ou ne peut pas évaluer est refusé, et non soumis à votre décision
+    Le contournement est actif avec la vérification automatique. Le contenu qu'une vérification juge dangereux ou ne peut pas évaluer est refusé sans vous demander.
 vetting-kept-back =
     la vérification automatique a retenu ceci : le contournement ne demande rien à personne et refuse ce qu'une vérification juge dangereux ou ne peut pas évaluer. Quitter le contournement vous poserait la question. Pour désactiver la vérification automatique, écrivez off dans ~/.bravebot/vetting et ne passez pas --vet
 update-available =
@@ -4602,8 +4616,42 @@ watching-position = { $at } sur { $total }
 watching-keys = q ferme  ·  n / p un autre delegue
 watching-keys-one = q ferme
 watching-keys-back = q revient  ·  n / p un autre delegue
-watching-keys-stop = x l'arrete
+watching-keys-stop = x l'arrete  ·  i le guide
+watching-guidance = Guider · Entrée envoie · Échap annule
+watching-guidance-full = Boîte pleine · Entrée réessaie
+watching-guidance-limit = Ligne pleine · Retour pour corriger
+watching-guidance-ended = Délégué terminé · Échap ferme
+watching-guidance-unread = Consigne non lue :
 watching-nothing-yet = rien pour l'instant
+board-title = Tableau de l’essaim
+board-target = { $running } en cours · cible { $target }
+board-hold = nouveaux démarrages suspendus
+board-target-keys = 0–64 Entrée fixer la cible · 0 suspendre
+board-target-entry = Cible : { $digits }  ·  0–64 Entrée appliquer  ·  0 suspendre  ·  Retour corriger  ·  Échap fermer
+board-release-report = Indique le résultat des tâches du tableau dont le démarrage a été autorisé.
+board-hint = { $chord } tableau
+board-keys = ↑↓ défiler  ·  PgUp/PgDn page  ·  Échap fermer
+board-waiting = En attente
+board-running = En cours
+board-finished = Terminé
+board-failed = Échec
+board-stopped = Arrêté
+board-delegate = délégué { $id }
+board-elapsed = { $seconds }s
+board-slot = prêt, en attente d’un délégué libre
+board-dependencies = en attente de { $ids }
+board-paths = Chemins bloqués
+board-retry-key = r choisir une tâche à relancer
+board-retry-next = r tâche suivante  ·  ↓ défiler  ·  Échap annuler
+board-retry-confirm = y relancer  ·  r tâche suivante  ·  Échap annuler
+board-retry-question = Relancer la tâche { $id } ({ $status }) sur ce tableau ?
+board-retry-warning = Les écritures ou actions externes précédentes peuvent déjà avoir pris effet et risquent de se répéter.
+board-retry-affected = Tâches en attente de celle-ci : { $ids }
+board-retry-none = Aucune tâche n’attend celle-ci.
+board-retry-history = Tentatives précédentes : { $statuses }
+board-retry-report = Indique le résultat de la relance de la tâche { $id } et des tâches qui en dépendent.
+board-retry-unavailable = Cette tentative ne peut plus être relancée.
+
 # La liste de tous les delegues lances par ce tour, la session au-dessus d'eux.
 watching-list-title = delegues
 watching-list-keys = haut / bas deplace  ·  entree ouvre  ·  q ferme

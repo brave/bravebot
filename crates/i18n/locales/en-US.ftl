@@ -66,7 +66,7 @@ cli-usage-sessions-list = List the sessions recorded for this directory
 cli-usage-sessions-delete = Delete one recorded session, its trail and its search index
 cli-usage-sessions-purge = Delete every session recorded for this directory
 cli-usage-sessions-import = Copy sessions another agent kept for this directory
-cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]
+cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]; or compare <file> --baseline <id> sets recorded swarm runs side by side
 cli-usage-schedule = Run a saved prompt from a cron expression; takes add, list, remove, pause, resume, pending, clear, run-now and history
 cli-usage-skill-eval = Run a skill's saved cases with and without it and report both scores; takes --model, --max-rounds <n>, --max-tokens <n> and --trust-workspace
 cli-usage-trigger-add = Store a prompt to run when a delivery signed for an event arrives at serve; --dangerously-skip-permissions lets its runs write
@@ -992,6 +992,18 @@ doctor-settings-prompt-cache-ttl-ignored =
 # that share a task board; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-ignored =
     swarm in { $path } is not obeyed: a team of delegates is started only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages a
+# team's board accepts; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-message-allowance-ignored =
+    swarmMessageAllowance in { $path } is not obeyed: how many messages a team's board accepts is set only by ~/.bravebot/settings.json and the file --settings names
+# Said once, when a team's board first refuses a message because the person's allowance is spent.
+swarm-allowance-spent =
+    The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.
+# Said when the messages between a team's delegates are many and no task has finished. { $pairs } is
+# the busiest pairs of task ids, each written by swarm-traffic-pair.
+swarm-traffic-high =
+    The swarm has sent { $messages } messages in { $minutes } minutes, { $refused } of them refused, and no task has finished. Busiest pairs: { $pairs }. This can mean its delegates are in a loop. Nothing was stopped.
+swarm-traffic-pair = { $from } to { $to }: { $sent } sent, { $refused } refused
 # A key a checkout may only narrow that has no message of its own above, so a key added to the table
 # is reported before its words are written.
 doctor-settings-narrowed-ignored =
@@ -4172,9 +4184,43 @@ watching-position = { $at } of { $total }
 watching-keys = q closes  ·  n / p another delegate
 watching-keys-one = q closes
 watching-keys-back = q goes back  ·  n / p another delegate
-watching-keys-stop = x stops it
+watching-keys-stop = x stops it  ·  i guides it
+watching-guidance = Guide · Enter sends · Esc cancels
+watching-guidance-full = Inbox full · Enter retries
+watching-guidance-limit = Line full · Backspace to edit
+watching-guidance-ended = Delegate ended · Esc closes
+watching-guidance-unread = Unread guidance:
 watching-back = ‹ back
 watching-nothing-yet = nothing yet
+board-title = Swarm board
+board-target = { $running } running · target { $target }
+board-hold = new starts on hold
+board-target-keys = 0–64 Enter set target · 0 hold
+board-target-entry = Target: { $digits }  ·  0–64 Enter apply  ·  0 hold  ·  Backspace edit  ·  Esc close
+board-release-report = Report the outcome of the released board tasks.
+board-hint = { $chord } board
+board-keys = ↑↓ scroll  ·  PgUp/PgDn page  ·  Esc close
+board-waiting = Waiting
+board-running = Running
+board-finished = Finished
+board-failed = Failed
+board-stopped = Stopped
+board-delegate = delegate { $id }
+board-elapsed = { $seconds }s
+board-slot = ready, waiting for a delegate slot
+board-dependencies = waiting for { $ids }
+board-paths = Blocked paths
+board-retry-key = r select retry
+board-retry-next = r next task  ·  ↓ scroll  ·  Esc cancel
+board-retry-confirm = y retry  ·  r next task  ·  Esc cancel
+board-retry-question = Start a fresh attempt for { $id } ({ $status }) on this board?
+board-retry-warning = Earlier writes or external actions may already have taken effect and could be repeated.
+board-retry-affected = Waiting on this task: { $ids }
+board-retry-none = No tasks are waiting on this task.
+board-retry-history = Previous attempts: { $statuses }
+board-retry-report = Report the outcome of the board retry for { $id } and its dependents.
+board-retry-unavailable = This attempt is no longer available to retry.
+
 # The list of every delegate this turn has spawned, with the session above them.
 watching-list-title = delegates
 # The list of what commands printed, opened by /outputs and its chord and not by the watch key.
@@ -5085,7 +5131,7 @@ session-vetting-in-force =
 # check objects to or cannot assess has no question to fall back to: it is refused, and the
 # transcript would otherwise show only the planner's sentence about it.
 session-vetting-in-bypass =
-    bypass is on with auto-vetting: content a check objects to or cannot assess is refused and not asked about
+    Bypass is on with auto-vetting. Content that a check objects to or cannot assess is refused without asking you.
 # Drawn beside a read that was kept back under bypass with auto-vetting on, for the person only.
 # The planner is told that the reference was kept back and nothing about what decided it, so this
 # is the one place the transcript says that a check and the mode did, and how to change that.
@@ -6744,6 +6790,41 @@ stats-unreadable = { $count ->
     [one] 1 entry in the sessions directory could not be read as a record and is not counted.
    *[other] { $count } entries in the sessions directory could not be read as records and are not counted.
     }
+# What `bravebot stats compare` says (CLI-44). The figures are numbers the person wrote in their own
+# file of runs, and a run's id is cleaned of anything a terminal would act on before it is said.
+compare-usage = stats compare takes the file of recorded runs and --baseline with the id of the run to compare the others with, each once
+compare-file-unreadable = stats compare could not read that file, which has to be a file of at most 8 MiB
+compare-file-malformed = that file is not a list of runs. Each run needs an id, task, model, revision, milestone, an outcome of finished, failed or stopped, and a number of workers
+compare-duplicate-id = two runs in the file are called { $id }, so a baseline could name either
+compare-no-workers = the run { $id } has no workers
+compare-no-baseline = no run in the file is called { $id }
+# $baseline, $task, $model, $revision and $milestone are the baseline's own words. Every row under it
+# is a run of that task and model at that revision, working towards that milestone.
+compare-scope = Runs of { $task } on { $model } at { $revision } towards { $milestone }, compared with { $baseline }. Times are seconds from the start of setup to the moment the milestone was confirmed.
+compare-column-run = Run
+compare-column-workers = Workers
+# Seconds before the first worker started, and seconds including setup until the person confirmed
+# the milestone.
+compare-column-setup = Setup
+compare-column-elapsed = Elapsed
+compare-column-input = Input
+compare-column-output = Output
+# How many workers have both token figures, out of all the run's workers.
+compare-column-covered = Covered
+# The baseline's elapsed time over this run's, and this run's tokens over the baseline's.
+compare-column-speedup = Speedup
+compare-column-token-ratio = Tokens
+compare-ratio = { $ratio }x
+compare-ratios-withheld = The baseline did not reach the milestone with a confirmed time, so no run has a ratio.
+compare-left-out = Not compared:
+compare-field-task = task
+compare-field-model = model
+compare-field-revision = revision
+compare-field-milestone = milestone
+compare-why-differs = differs in { $fields }
+compare-why-failed = ended on an error
+compare-why-stopped = was stopped
+compare-why-unconfirmed = the milestone was not confirmed
 sessions-state-working = working
 sessions-state-idle = idle
 sessions-state-stopped = stopped

@@ -132,7 +132,8 @@ fn tokens_of(spent: bravebot_agent::Spent) -> Tokens {
 /// Writes progress as it arrives.
 ///
 /// Generic over the sink so a test can read back exactly what a run would have printed.
-pub struct Progress<W: Write> {
+pub struct Progress<'a, W: Write> {
+    pub(crate) board_record: Option<&'a mut bravebot_session::sessions::Handle>,
     out: W,
     /// What the turn running now has cost, as it last reported it. A turn reports from nothing, so
     /// this restarts when the next one begins.
@@ -167,10 +168,11 @@ pub struct Progress<W: Write> {
     prompt_at: Option<usize>,
 }
 
-impl<W: Write> Progress<W> {
+impl<W: Write> Progress<'_, W> {
     pub fn new(out: W) -> Self {
         Self {
             out,
+            board_record: None,
             spent: Default::default(),
             earlier: Default::default(),
             calls: Vec::new(),
@@ -281,7 +283,13 @@ impl<W: Write> Progress<W> {
     }
 }
 
-impl<W: Write> Reporter for Progress<W> {
+impl<W: Write> Reporter for Progress<'_, W> {
+    fn save_board(&mut self, rows: Vec<bravebot_agent::conversation::StoredTask>) {
+        if let Some(handle) = &mut self.board_record {
+            handle.save_board(rows);
+        }
+    }
+
     fn prompt_recorded(&mut self, at: usize) {
         self.prompt_at = Some(at);
     }
@@ -432,7 +440,7 @@ impl<W: Write> Reporter for Progress<W> {
     }
 }
 
-impl<W: Write> Progress<W> {
+impl<W: Write> Progress<'_, W> {
     /// The words of a message, one quoted row to each line of them.
     fn draw_quoted(&mut self, text: &str) {
         for line in text.lines() {

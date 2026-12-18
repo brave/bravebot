@@ -179,4 +179,79 @@ class ChatModelTest {
         assertEquals("asked:ASK", chatState(ChatUi(screen(card = card), emptyList()), said).card?.title?.plain())
         assertNull(chatState(ChatUi(screen(), emptyList()), said).card)
     }
+
+    /** Before the session gives a screen, only the line that says nothing is connected is drawn. */
+    @Test
+    fun aModelThatWasGivenNothingDrawsOnlyTheNotConnectedLine() {
+        val state = ChatModel(said).state.value
+        assertEquals("link:NotPaired", state.notConnected.plain())
+        assertNull(state.card)
+        assertNull(state.composer)
+        assertNull(state.working)
+        assertNull(state.omitted)
+        assertNull(state.empty)
+        assertTrue(state.rows.isEmpty())
+    }
+
+    /**
+     * A question that is answered must leave the screen, and one that replaces it is a different
+     * card, since the approval card is keyed by its request.
+     */
+    @Test
+    fun aCardComesAndGoesAndAReplacementNamesItsOwnRequest() {
+        fun pending(request: ULong) = uniffi.bravebot_session_bindings.ScreenCard(
+            1uL,
+            request,
+            uniffi.bravebot_session_bindings.CardBody.Ask(emptyList(), false),
+            uniffi.bravebot_session_bindings.CardAnswers(false, true, false, false),
+        )
+        val model = ChatModel(said)
+        model.onChat(screen(card = pending(3uL)), emptyList())
+        assertEquals(3uL, model.state.value.card!!.request)
+        model.onChat(screen(card = pending(4uL)), emptyList())
+        assertEquals(4uL, model.state.value.card!!.request)
+        model.onChat(screen(), emptyList())
+        assertNull(model.state.value.card)
+    }
+
+    /**
+     * The words of a row that was removed are not kept, and a row put back is said again, so a row
+     * is not held in memory after the presenter dropped it.
+     */
+    @Test
+    fun aRemovedRowIsForgottenAndAReplacedRowIsSaidAgain() {
+        val labels = mutableListOf<uniffi.bravebot_session_bindings.Label>()
+        val counting = object : Said by FakeSaid() {
+            override fun label(label: uniffi.bravebot_session_bindings.Label): uniffi.bravebot_session_bindings.Text {
+                labels += label
+                return FakeSaid().label(label)
+            }
+        }
+        val model = ChatModel(counting)
+        val withheld = ScreenRow(5uL, 1uL, ScreenRowBody.Withheld)
+        model.onChat(screen(), listOf(RowChange.Inserted(0uL, withheld)))
+        model.onChat(screen(), listOf(RowChange.Removed(0uL)))
+        assertTrue(model.state.value.rows.isEmpty())
+        model.onChat(screen(), listOf(RowChange.Inserted(0uL, withheld)))
+        assertEquals(2, labels.count { it == uniffi.bravebot_session_bindings.Label.WITHHELD })
+        model.onChat(screen(), listOf(RowChange.Replaced(0uL, row(5uL, "now a reply"))))
+        assertEquals("\u2068now a reply\u2069", model.state.value.rows.single().lines.single().runs.plain())
+    }
+
+    /** What the screen says about the session follows each change, so a state that ended is not left drawn. */
+    @Test
+    fun theLinesAboutTheSessionFollowEachChange() {
+        val model = ChatModel(said)
+        model.onChat(screen(empty = true, suggestions = true, working = true, omitted = 2uL), emptyList())
+        val first = model.state.value
+        assertEquals(2, first.empty!!.suggestions.size)
+        assertEquals("omitted:2", first.omitted!!.plain())
+        assertEquals("label:WORKING", first.working!!.plain())
+        model.onChat(screen(), listOf(RowChange.Inserted(0uL, row(1uL))))
+        val later = model.state.value
+        assertNull(later.empty)
+        assertNull(later.omitted)
+        assertNull(later.working)
+        assertEquals(listOf(1L), later.rows.map { it.id })
+    }
 }

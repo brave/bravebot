@@ -164,6 +164,7 @@ pub fn cut(snapshot: &Snapshot, said: &[Said], ordinal: usize) -> Option<Cut> {
             board: Vec::new(),
             board_revision: 0,
             acceptance: None,
+            board_messages: 0,
         },
         prompt: wanted,
     })
@@ -200,6 +201,7 @@ mod tests {
             board: Vec::new(),
             board_revision: 0,
             acceptance: None,
+            board_messages: 0,
         }
     }
 

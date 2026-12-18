@@ -603,6 +603,69 @@ impl Served {
     }
 }
 
+/// DELEGATE-41: a desktop turn checkpoints a running task before committing its messages.
+/// Losing the handle on return would leave that record unfinished and save under another id.
+#[test]
+fn a_swarm_turn_checkpoints_and_then_saves_and_reuses_the_same_record() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut chat = served(Answers::Done);
+    let settings = chat.bridge.settings.as_ref().unwrap();
+    let mut config: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    config["swarm"] = json!(true);
+    std::fs::write(settings, config.to_string()).unwrap();
+
+    let open = &chat.bridge.open[&chat.handle];
+    let project = open.project.clone();
+    let state = Arc::clone(&open.state);
+    let id = {
+        let mut state = state.lock().unwrap();
+        let mut saved = state.conversation.snapshot();
+        saved.board.push(
+            serde_json::from_value(json!({
+                "id": "check", "kind": "reader", "title": "Check", "instruction": "Report back",
+                "status": "waiting"
+            }))
+            .unwrap(),
+        );
+        state.conversation = bravebot_agent::Conversation::restored(saved);
+        state.handle_or_begin(&project).id().to_string()
+    };
+    // The listener runs on the worker before it can finish the turn.
+    let events = chat.bridge.emitter.clone();
+    let (send, checkpoints) = mpsc::channel();
+    let root = project.clone();
+    let record = id.clone();
+    chat.bridge.emitter = Emitter::new(Box::new(move |event| {
+        if event.name == "board" {
+            send.send(bravebot_session::sessions::load(&root, &record))
+                .unwrap();
+        }
+        events.send(event);
+    }));
+
+    chat.send("finish the task");
+    assert_eq!(chat.ended(1), "turn.done");
+    let running = checkpoints.try_recv().unwrap().unwrap();
+    assert_eq!(running.turns, 0);
+    assert!(running.conversation.messages.is_empty());
+    assert_eq!(running.conversation.board[0].id, "check");
+    assert_eq!(running.conversation.board[0].status, "running");
+    let first = bravebot_session::sessions::load(&project, &id).unwrap();
+    assert_eq!(first.turns, 1);
+    assert!(!first.conversation.messages.is_empty());
+    assert_eq!(first.conversation.board[0].status, "finished");
+
+    chat.send("what happened?");
+    assert_eq!(chat.ended(2), "turn.done");
+    assert_eq!(state.lock().unwrap().handle.as_ref().unwrap().id(), id);
+    let second = bravebot_session::sessions::load(&project, &id).unwrap();
+    assert_eq!(second.turns, 2);
+    assert!(second.conversation.messages.len() > first.conversation.messages.len());
+    assert_eq!(second.conversation.board, first.conversation.board);
+}
+
 /// GOAL-14: a turn under a goal in force tells the planner the condition, and a turn while the
 /// goal is paused does not. A turn that ended normally under the goal makes the check due, and
 /// one under a paused goal does not. The regression it rejects: a desktop turn that never hears
