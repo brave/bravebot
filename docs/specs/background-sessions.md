@@ -385,7 +385,9 @@ attached to.
 One terminal is attached at a time. A second `attach` is refused and names the session. Closing the
 terminal, losing its connection or typing `/detach` ends the attachment and nothing
 else: a turn that is running keeps running, and a held prompt stays held. The line `/detach` is not
-sent to the session. The terminal looks at whether its input has ended every quarter of a second
+sent to the session. Where the attachment was made from the list of [BG-16](#BG-16), a typed
+`/detach` also opens that list again; the end of the terminal's input, a lost connection and a
+session that ended do not, and `bravebot attach <id>` never does. The terminal looks at whether its input has ended every quarter of a second
 while it waits for the session to send, so it leaves when its input ends or `/detach` is typed
 though the session sends nothing and nothing wakes its read.
 
@@ -430,6 +432,8 @@ conversation.
 `verified-by: bravebot_cli::host::a_line_sent_as_the_prompt_is_drawn_is_taken`
 `verified-by: bravebot_cli::plain::a_line_is_waited_for_before_what_asks_for_it_is_written`
 `verified-by: bravebot_cli::background::an_attached_terminal_whose_input_ended_stops_though_the_session_sends_nothing`
+`verified-by: bravebot_cli::background::bravebot_attach_leaves_after_a_detach_and_keeps_the_refusal_code`
+`verified-by: bravebot_cli::running::detaching_from_a_session_that_holds_a_question_leaves_it_held`
 `verified-by: bravebot_cli::background::a_session_that_never_answers_fails_the_attach_at_the_deadline`
 `verified-by: bravebot_cli::background::a_session_that_trickles_bytes_without_a_newline_fails_at_the_same_deadline`
 `verified-by: bravebot_cli::background::a_session_that_closes_without_answering_is_not_running`
@@ -727,7 +731,15 @@ the roster, the cursor goes to the row now in its place, or to the last row.
 
 Up and Down, and `k` and `j`, move the cursor and stop at the ends. Enter leaves the list and
 attaches to the session under the cursor as `bravebot attach` does ([BG-9](#BG-9)), starting a
-`stopped` or `interrupted` session again as `attach` does. Escape, `q` and Ctrl-C leave and do
+`stopped` or `interrupted` session again as `attach` does. When the person types `/detach` in that
+attachment, the list opens again: the roster is read again, the cursor is on the same whole id if
+that session is still in the roster and on the first row if not, and what was typed during the
+attachment and not yet read is dropped, so none of it is taken as a key of the list. The list keeps
+the `--cwd` limit it was opened with. Nothing else opens it again: the end of the terminal's input,
+a connection that closed, a session that ended and an attachment that could not be made leave for
+the shell as `bravebot attach` does, and so does `bravebot attach <id>` run directly. Only the line
+the person typed decides this, and nothing the session sent. When the roster is empty on reopening,
+the line of [BG-5](#BG-5) is printed. Escape, `q` and Ctrl-C leave and do
 nothing else. No other key does anything, and a key with a modifier is not the key without it, so no
 key in the list answers a held prompt, sends a reply or stops a process ([BG-7](#BG-7),
 [BG-10](#BG-10), [BG-11](#BG-11)). A terminal that cannot be taken, or fails while the list is open,
@@ -758,6 +770,10 @@ in, so the mode ([BG-8](#BG-8)) and a held prompt ([BG-7](#BG-7)) are as they ar
 `verified-by: bravebot_tui::sessions_view::moving_up_a_long_list_moves_the_cursor_before_it_scrolls`
 `verified-by: bravebot_tui::sessions_view_theme::a_theme_that_paints_the_frame_paints_the_whole_list`
 `verified-by: bravebot_cli::background::the_rows_of_an_open_list_are_limited_again_on_each_read`
+`verified-by: bravebot_cli::background::a_detach_from_a_session_chosen_in_the_list_opens_the_list_on_that_session_again`
+`verified-by: bravebot_cli::background::an_attachment_that_did_not_end_in_a_typed_detach_ends_the_command`
+`verified-by: bravebot_cli::background::a_list_left_after_a_detach_ends_the_command`
+`verified-by: bravebot_tui::sessions_view::a_list_opened_after_a_detach_selects_the_session_left_or_the_first_row`
 `verified-by: bravebot_cli::background::the_list_opens_only_for_no_other_word_on_three_terminals`
 `verified-by: bravebot_tui::sessions_view::an_empty_roster_says_there_are_no_sessions`
 `verified-by: bravebot_tui::sessions_view::a_list_that_fits_again_is_drawn_from_its_top`

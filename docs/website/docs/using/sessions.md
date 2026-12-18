@@ -514,7 +514,7 @@ gateway, a ChatGPT sign-in, an xAI sign-in, Brave's premium service), and no bac
 
 | Command | What it does |
 |---|---|
-| `bravebot sessions` | one line per background session of every project: id, name, state, directory, time since it was last written and your last prompt. In a terminal it opens a list grouped by state, in the words and the order the [Sessions screen](./sessions-screen.md) uses (`Ready` where a line says `idle`), where Enter attaches |
+| `bravebot sessions` | one line per background session of every project: id, name, state, directory, time since it was last written and your last prompt. In a terminal it opens a list grouped by state, in the words and the order the [Sessions screen](./sessions-screen.md) uses (`Ready` where a line says `idle`), where Enter attaches and `/detach` opens the list again |
 | `bravebot sessions --json` | the same fields as JSON |
 | `bravebot sessions --cwd <path>` | the same list, limited to the sessions that started in that directory or beneath it. A relative path is taken from the current directory. The path is compared by name and is not looked up on disk, so a directory that only shares the start of a name (`/work/app-two` for `/work/app`) is not included. In a terminal it opens the list limited the same way, and the list keeps the limit as it refreshes. `--cwd <path> --json` limits the JSON. `stop`, `attach` and `reply` still find a session of any project by its id |
 | `bravebot attach <id>` | draw the session as a foreground one, with a held question put to you. One terminal attaches at a time |
@@ -528,7 +528,10 @@ starting an [MCP server](../customize/mcp-servers.md) nobody has approved, which
 `needs input (server)` and drawn as a foreground session draws it. The question about sending a
 [message to another session](../reference/tools.md#message_session) is held the same way. Closing the terminal, losing the
 connection or typing `/detach` leaves the session running, with a turn in progress and a held question
-unchanged. `/detach` is not sent to the planner. A foreground terminal session whose terminal has
+unchanged. `/detach` is not sent to the planner. When you attached by pressing Enter on a row of the
+list that `bravebot sessions` opens, `/detach` also opens the list again, refreshed, with the cursor
+on the session you left if it is still listed and on the first row if not. `bravebot attach <id>`,
+the end of your input and a session that ended leave for the shell instead. A foreground terminal session whose terminal has
 closed ends with exit status 129, the status a shell reports for a program ended by a hangup, even
 where the closing terminal sent no signal.
 

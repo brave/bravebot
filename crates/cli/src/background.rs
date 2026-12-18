@@ -29,7 +29,7 @@ pub(crate) fn sessions(args: &[String]) -> ExitCode {
         std::io::stderr().is_terminal(),
     ) {
         return match filter_of(args) {
-            Ok(under) => view(under),
+            Ok(under) => view(under.as_deref()),
             Err(code) => code,
         };
     }
@@ -169,24 +169,78 @@ fn rows_under(
     rows_of(&tasks_under(reader, root, roster, under))
 }
 
-/// The list grouped by state; Enter on a row attaches as `bravebot attach` does (BG-16).
-fn view(under: Option<PathBuf>) -> ExitCode {
+/// What the list settled on, or the ending of the command where it settled nothing to attach to.
+enum Opened {
+    Attach(String),
+    Done(ExitCode),
+}
+
+/// How an attachment ended. Only a line the person typed is `Detached`: the end of their input, a
+/// session that ended and a connection that closed are `Left`, and a session that could not be
+/// attached to is `Refused` with the ending that was already given for it.
+#[derive(Debug)]
+enum Attachment {
+    Detached,
+    Left,
+    Refused(ExitCode),
+}
+
+impl Attachment {
+    /// The ending of `bravebot attach`, which leaves in each case.
+    fn code(self) -> ExitCode {
+        match self {
+            Self::Detached | Self::Left => ExitCode::SUCCESS,
+            Self::Refused(code) => code,
+        }
+    }
+}
+
+/// The list, and after each `/detach` typed in an attachment made from it the list again, with the
+/// cursor on the session just left (BG-16). Any other ending of an attachment ends the command.
+///
+/// What decides to open the list again is `Attachment::Detached`, which only the person's typed
+/// line sets; nothing the session sent is looked at.
+fn browse(
+    mut open: impl FnMut(Option<&str>) -> Opened,
+    mut attach: impl FnMut(&str) -> Attachment,
+) -> ExitCode {
+    let mut left: Option<String> = None;
+    loop {
+        let id = match open(left.as_deref()) {
+            Opened::Attach(id) => id,
+            Opened::Done(code) => return code,
+        };
+        match attach(&id) {
+            Attachment::Detached => left = Some(id),
+            ended => return ended.code(),
+        }
+    }
+}
+
+/// The list grouped by state; Enter on a row attaches as `bravebot attach` does, and `/detach` there
+/// opens the list again (BG-16).
+fn view(under: Option<&Path>) -> ExitCode {
     let roster = Roster::readable();
     let mut reader = Reader::new();
     let root = bravebot_session::sessions::sessions_root().unwrap_or_default();
-    let mut read = || rows_under(&mut reader, &root, roster.as_ref(), under.as_deref());
-    let rows = read();
-    if rows.is_empty() {
-        return list(false, under.as_deref());
-    }
-    match bravebot_tui::sessions_view::run(rows, read) {
-        Ok(Choice::Attach(id)) => attach(&[id]),
-        Ok(Choice::Leave) => ExitCode::SUCCESS,
-        Err(problem) => {
-            eprintln!("{}", t!(sessions_view_failed, problem = problem));
-            list(false, under.as_deref())
-        }
-    }
+    let mut read = || rows_under(&mut reader, &root, roster.as_ref(), under);
+    browse(
+        |left| {
+            let rows = read();
+            if rows.is_empty() {
+                return Opened::Done(list(false, under));
+            }
+            match bravebot_tui::sessions_view::run(rows, left, &mut read) {
+                Ok(Choice::Attach(id)) => Opened::Attach(id),
+                Ok(Choice::Leave) => Opened::Done(ExitCode::SUCCESS),
+                Err(problem) => {
+                    eprintln!("{}", t!(sessions_view_failed, problem = problem));
+                    Opened::Done(list(false, under))
+                }
+            }
+        },
+        |id| attach_to(&[id.to_string()]),
+    )
 }
 
 /// The sessions the roster knows, from the listing the Sessions screen is built from, so the two
@@ -531,17 +585,22 @@ fn one_line(text: &str) -> String {
 /// What the session wrote is drawn the way a listing is: control characters pictured, so the
 /// session cannot move the cursor or recolour the screen of the terminal it is read in.
 pub(crate) fn attach(args: &[String]) -> ExitCode {
+    attach_to(args).code()
+}
+
+/// [`attach`], saying how the attachment ended.
+fn attach_to(args: &[String]) -> Attachment {
     let [typed] = args else {
-        return fail(Ending::Argument, t!(attach_usage));
+        return Attachment::Refused(fail(Ending::Argument, t!(attach_usage)));
     };
     let (roster, seen, _) = match running(typed, Wake::Attach) {
         Ok(found) => found,
-        Err(code) => return code,
+        Err(code) => return Attachment::Refused(code),
     };
     // Lines on standard input are offered to the session as the person's answers, so a pipe or a
     // file there would be a script answering for them.
     if !std::io::stdin().is_terminal() {
-        return fail(Ending::Argument, t!(attach_needs_a_terminal));
+        return Attachment::Refused(fail(Ending::Argument, t!(attach_needs_a_terminal)));
     }
     talk(&roster, &seen)
 }
@@ -597,13 +656,13 @@ fn hear_the_attach_answer<S: std::io::Read + crate::host::Waits>(
 }
 
 #[cfg(unix)]
-fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
+fn talk(roster: &Roster, seen: &Seen) -> Attachment {
     talk_within(roster, seen, ATTACH_ANSWER_WITHIN)
 }
 
 /// [`talk`], where the session has `answer_within` to answer the attach.
 #[cfg(unix)]
-fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration) -> ExitCode {
+fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration) -> Attachment {
     use std::io::{BufRead, BufReader};
 
     let name = shown(&seen.job.name);
@@ -611,31 +670,31 @@ fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration)
         .socket_of(&seen.job.id)
         .and_then(|socket| crate::host::reach(&socket).ok())
     else {
-        return fail(
+        return Attachment::Refused(fail(
             Ending::Failed,
             t!(
                 attach_unreachable,
                 name = name,
                 problem = t!(attach_not_running, name = shown(&seen.job.name))
             ),
-        );
+        ));
     };
     let Some(token) = roster.attach_token(&seen.job.id) else {
-        return fail(Ending::Failed, t!(attach_not_running, name = name));
+        return Attachment::Refused(fail(Ending::Failed, t!(attach_not_running, name = name)));
     };
     // The deadline for the answer is counted from here, before the secret is sent. It bounds the
     // read of the answer and not the write. A deadline too far off to represent is no time at all.
     let now = std::time::Instant::now();
     let deadline = now.checked_add(answer_within).unwrap_or(now);
     if writeln!(stream, "{token}\nattach").is_err() {
-        return fail(Ending::Failed, t!(attach_not_running, name = name));
+        return Attachment::Refused(fail(Ending::Failed, t!(attach_not_running, name = name)));
     }
     let Ok(listening) = stream.try_clone() else {
-        return fail(Ending::Failed, t!(attach_not_running, name = name));
+        return Attachment::Refused(fail(Ending::Failed, t!(attach_not_running, name = name)));
     };
     let mut from = BufReader::new(listening);
     if let Err(told) = hear_the_attach_answer(&mut from, &name, deadline) {
-        return fail(Ending::Failed, told);
+        return Attachment::Refused(fail(Ending::Failed, told));
     }
     eprintln!("{}", t!(attach_joined, name = name.clone()));
     eprintln!("{}", mode_line(seen.job.mode));
@@ -645,7 +704,7 @@ fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration)
     let typed_detach = std::sync::Arc::clone(&detached);
     let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let input_finished = std::sync::Arc::clone(&finished);
-    std::thread::spawn(move || {
+    let typing = std::thread::spawn(move || {
         let mut sending = sending;
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             if leaves(&line) {
@@ -664,11 +723,15 @@ fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration)
 
     draw_until_finished(&mut from, &mut std::io::stdout().lock(), &finished);
     if detached.load(std::sync::atomic::Ordering::SeqCst) {
+        // The thread ends right after it sets the flag, so this wait is for it to have gone and
+        // given up the standard input before the list reads the terminal.
+        typing.join().ok();
         eprintln!("{}", t!(attach_detached, name = name));
+        Attachment::Detached
     } else {
         eprintln!("{}", t!(attach_left));
+        Attachment::Left
     }
-    ExitCode::SUCCESS
 }
 
 /// How long the attached terminal waits in one read of the session's socket before it looks at
@@ -724,8 +787,8 @@ fn leaves(line: &str) -> bool {
 }
 
 #[cfg(not(unix))]
-fn talk(_roster: &Roster, _seen: &Seen) -> ExitCode {
-    fail(Ending::Failed, t!(bg_unsupported))
+fn talk(_roster: &Roster, _seen: &Seen) -> Attachment {
+    Attachment::Refused(fail(Ending::Failed, t!(bg_unsupported)))
 }
 
 /// The text in `pending` that is whole, drawn with control characters pictured except the line
@@ -1076,6 +1139,94 @@ mod tests {
         assert!(!leaves("please /detach"));
         assert!(!leaves("detach"));
         assert!(!leaves(""));
+    }
+
+    /// What `browse` does with the list and the attachments it is given: the ids the list was
+    /// opened after, and the ids attached to.
+    fn browsed(
+        chosen: &[&str],
+        ends: Vec<Attachment>,
+    ) -> (ExitCode, Vec<Option<String>>, Vec<String>) {
+        let mut chosen = chosen.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        chosen.reverse();
+        let mut ends = ends;
+        ends.reverse();
+        let mut opened = Vec::new();
+        let mut attached = Vec::new();
+        let code = browse(
+            |left| {
+                opened.push(left.map(str::to_string));
+                match chosen.pop() {
+                    Some(id) => Opened::Attach(id),
+                    None => Opened::Done(ExitCode::from(7)),
+                }
+            },
+            |id| {
+                attached.push(id.to_string());
+                ends.pop().unwrap_or(Attachment::Left)
+            },
+        );
+        (code, opened, attached)
+    }
+
+    /// BG-16: a `/detach` typed in an attachment made from the list opens the list again on the
+    /// session just left, and does so each time, so two attachments in a row work.
+    /// Rejects: leaving for the shell after the first attachment; opening the list with no cursor
+    /// on the session left.
+    #[test]
+    fn a_detach_from_a_session_chosen_in_the_list_opens_the_list_on_that_session_again() {
+        let (code, opened, attached) = browsed(
+            &["aaaa", "bbbb"],
+            vec![Attachment::Detached, Attachment::Detached],
+        );
+        assert_eq!(attached, ["aaaa", "bbbb"]);
+        assert_eq!(
+            opened,
+            [None, Some("aaaa".to_string()), Some("bbbb".to_string())]
+        );
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::from(7)));
+    }
+
+    /// BG-16: the end of the person's input, a session that ended or a connection that closed, and
+    /// an attachment that could not be made each end the command, and the list is not opened again.
+    /// Rejects: treating every return from an attachment as a `/detach`.
+    #[test]
+    fn an_attachment_that_did_not_end_in_a_typed_detach_ends_the_command() {
+        for ended in [Attachment::Left, Attachment::Refused(ExitCode::from(3))] {
+            let shown = format!("{ended:?}");
+            let (code, opened, attached) = browsed(&["aaaa", "bbbb"], vec![ended]);
+            assert_eq!(attached, ["aaaa"], "{shown}");
+            assert_eq!(opened, [None], "{shown}");
+            let wanted = if shown.starts_with("Left") {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            };
+            assert_eq!(format!("{code:?}"), format!("{wanted:?}"), "{shown}");
+        }
+    }
+
+    /// BG-16: a list that settles on nothing to attach to, as Escape does or an empty roster, ends
+    /// the command after a detach as it does at the start. Rejects: looping on a list that left.
+    #[test]
+    fn a_list_left_after_a_detach_ends_the_command() {
+        let (code, opened, attached) = browsed(&["aaaa"], vec![Attachment::Detached]);
+        assert_eq!(attached, ["aaaa"]);
+        assert_eq!(opened, [None, Some("aaaa".to_string())]);
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::from(7)));
+    }
+
+    /// BG-9: `bravebot attach <id>` leaves for the shell however the attachment ended.
+    #[test]
+    fn bravebot_attach_leaves_after_a_detach_and_keeps_the_refusal_code() {
+        assert_eq!(
+            format!("{:?}", Attachment::Detached.code()),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            format!("{:?}", Attachment::Refused(ExitCode::from(3)).code()),
+            format!("{:?}", ExitCode::from(3))
+        );
     }
 
     fn seen(prompt: &str, state: State, held: Option<Held>, live: bool) -> Seen {

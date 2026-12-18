@@ -97,6 +97,14 @@ impl List {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
     }
 
+    /// Put the cursor on the session with this whole id. Where no row has it the cursor stays
+    /// where it is, which on a new list is the first row (BG-16).
+    pub fn select(&mut self, id: &str) {
+        if let Some(index) = self.rows.iter().position(|row| row.id == id) {
+            self.selected = index;
+        }
+    }
+
     pub fn chosen(&self) -> Option<&Row> {
         self.rows.get(self.selected)
     }
@@ -234,7 +242,16 @@ fn layout(area: Rect) -> std::rc::Rc<[Rect]> {
 /// Take the terminal, show `rows`, and give the terminal back before returning.
 ///
 /// `refresh` reads the roster again; it is called about once a second while no key arrives.
-pub fn run(rows: Vec<Row>, mut refresh: impl FnMut() -> Vec<Row>) -> io::Result<Choice> {
+///
+/// `after_attachment` is the whole id of the session the person has just detached from, where the
+/// list opens again for that reason (BG-16). The cursor starts on that session if it is still in
+/// `rows` and on the first row if not, and what was typed while the terminal was attached and has
+/// not been read is dropped, so none of it is taken as a key of the list.
+pub fn run(
+    rows: Vec<Row>,
+    after_attachment: Option<&str>,
+    mut refresh: impl FnMut() -> Vec<Row>,
+) -> io::Result<Choice> {
     theme::sense_no_color();
     // Read here, as the interface reads them at its start: whether the mouse is reported and how
     // far a turn of the wheel moves the list.
@@ -244,6 +261,12 @@ pub fn run(rows: Vec<Row>, mut refresh: impl FnMut() -> Vec<Row>) -> io::Result<
     let _screen = Screen::take(mouse)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut list = List::new(rows);
+    if let Some(id) = after_attachment {
+        list.select(id);
+        while input::poll(Duration::ZERO)? {
+            input::read()?;
+        }
+    }
     let mut next_refresh = Instant::now() + REFRESH;
     let mut area = Rect::default();
     let mut last = None;
@@ -1032,6 +1055,24 @@ mod tests {
 
     fn chosen_id(list: &List) -> Option<&str> {
         list.chosen().map(|row| row.id.as_str())
+    }
+
+    /// BG-16: a list opened after a detach puts the cursor on the session that was left, in whatever
+    /// group it now is, and on the first row where that session is no longer in the roster.
+    /// Rejects: a cursor that stays on the first row; a cursor moved to the last row or left on an
+    /// index past the rows when the session is gone.
+    #[test]
+    fn a_list_opened_after_a_detach_selects_the_session_left_or_the_first_row() {
+        let mut list = List::new(roster());
+        assert_ne!(chosen_id(&list), Some("intr0001"));
+        list.select("intr0001");
+        assert_eq!(chosen_id(&list), Some("intr0001"));
+
+        let mut list = List::new(roster());
+        let first = chosen_id(&list).map(str::to_string);
+        list.select("gone0000");
+        assert_eq!(chosen_id(&list).map(str::to_string), first);
+        assert!(first.is_some());
     }
 
     /// MOUSE-15. Rejects: a press that moves nothing or takes at once, a second press that does not

@@ -20794,6 +20794,51 @@ fn typing_detach_leaves_a_session_running_without_sending_it() {
     let _ = host.wait();
 }
 
+/// BG-9, BG-16: typing `/detach` in a terminal attached to a session that holds a question leaves
+/// the question held and unanswered, and `bravebot attach` ends with success: it does not open the
+/// list. The session is listed as needing input before and after, and the model is never asked.
+///
+/// A property of the process: only the roster and the gateway say whether a held question was
+/// answered by the end of the attachment.
+#[cfg(unix)]
+#[test]
+fn detaching_from_a_session_that_holds_a_question_leaves_it_held() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
+        if listed.contains("needs input") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the roster never said a question was held: {listed}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output =
+        in_a_terminal_answering(&home.0, AT_A_GATEWAY, &["attach", "3f2a9c1e"], "/detach\n");
+    let (out, err) = said(&output);
+    let shown = format!("{out}{err}");
+    assert!(output.status.success(), "{shown}");
+    assert!(shown.contains("Attached to"), "{shown}");
+    assert!(shown.contains("Detached from"), "{shown}");
+
+    std::thread::sleep(Duration::from_millis(500));
+    let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
+    assert!(listed.contains("needs input"), "{listed}");
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "the model was asked though the question was never answered"
+    );
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
 /// BG-1, BG-2, BG-7, BG-9, BG-10, end to end: a host started with a first prompt asks the trust
 /// question before it reads that prompt, refuses a reply while that question is held, takes the
 /// answer from an attached terminal, runs the first prompt, and then takes a reply once, while idle.
