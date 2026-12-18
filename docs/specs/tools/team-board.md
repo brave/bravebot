@@ -254,7 +254,10 @@ peer picks an id. Each item is `open`, `claimed` by one task, or `done`.
 - A claim is released when its owner's task ends, by finishing, failing or being cancelled, and goes
   back to `open`. A `done` item stays done. No loop retries it: another peer claims it.
 - Titles and descriptions are content. They are read from the call through the same gate a team
-  message is, kept as untrusted, and `list` returns them labelled by every item's label. A delegate
+  message is, kept as untrusted. `list` answers in two parts: the counts, and each item's id, status
+  and proposer, are text the driver composed and are trusted; each item's title and description are
+  handed apart, labelled by every item's label, as a reference the peer opens and not as text in its
+  context. The ids stay readable, so a peer claims by the id it was shown. A delegate
   that has read content nobody vouched for cannot propose, claim, release or complete. Nothing in an
   item, and no `message_session` text, creates, claims or completes one, starts a delegate or adds a
   route; the list names no path, host or capability.
@@ -278,6 +281,7 @@ peer picks an id. Each item is `open`, `claimed` by one task, or `done`.
 `verified-by: bravebot_agent::tools::tests::work_items::a_message_cannot_create_claim_or_complete_an_item`
 `verified-by: bravebot_agent::tools::tests::work_items::an_unknown_action_or_a_missing_argument_is_refused_and_changes_nothing`
 `verified-by: bravebot_agent::tools::tests::work_items::a_listed_item_is_untrusted_while_its_proposers_own_context_stays_trusted`
+`verified-by: bravebot_agent::team_board::a_peer_reads_the_ids_of_the_list_and_claims_by_one_and_is_handed_the_words_apart`
 `verified-by: bravebot_agent::conversation::the_open_work_list_survives_a_save_and_an_older_record_has_none`
 `verified-by: bravebot_agent::team_board::a_shared_goal_that_opts_in_gives_its_peers_a_list_whose_claims_end_with_their_owners`
 `verified-by: bravebot_agent::team_board::a_shared_goal_that_does_not_opt_in_offers_no_list`

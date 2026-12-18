@@ -8,12 +8,13 @@
 //! context that has met something untrusted may not decide. The words of a title and description
 //! are a peer's: they are stored as untrusted with the confidentiality of the proposer's context,
 //! read by nothing here but for their length, and handed back under the join of the labels of what
-//! is shown.
+//! is shown, and a list answer carries them apart from the driver's ids and statuses, so a peer
+//! reads which item to claim and is handed a reference to what the others wrote.
 //!
 //! A call creates no delegate, adds no route and widens no tool: it changes the list and nothing
 //! else.
 
-use super::{Produced, Tools, named_argument};
+use super::{Apart, Produced, Tools, named_argument};
 use bravebot_core::event::Sink;
 use bravebot_core::label::{Integrity, Label, taint_all};
 use bravebot_core::policy::Policy;
@@ -115,42 +116,66 @@ fn change(list: &mut WorkList, action: &str, item: &str, own: &str) -> Produced 
     }
 }
 
-/// The items as the list shows them to a peer. The ids, statuses and task ids are the driver's. The
-/// words are a peer's and carry the join of the labels they were stored under.
+/// The items as the list shows them to a peer, in two parts.
+///
+/// The ids, statuses, holders, proposers and counts are the driver's, so they are the answer's own
+/// text and a peer reads them: it learns which item to claim. The words of a title and description
+/// are a peer's, so they travel beside it as content of their own under the join of the labels they
+/// were stored under, and the turn hands a peer a reference to them and not the words.
 fn listing(list: &WorkList) -> Produced {
     let counts = list.counts();
-    let mut text = format!(
+    let mut facts = format!(
         "{} open, {} claimed, {} done.",
         counts.open, counts.claimed, counts.done
     );
+    let mut words = String::new();
     for item in list.items() {
-        text.push('\n');
-        text.push_str(&line(item));
+        facts.push('\n');
+        facts.push_str(&line(item));
+        if !words.is_empty() {
+            words.push('\n');
+        }
+        words.push_str(&item_words(item));
     }
-    let label = taint_all(list.items().iter().map(Item::label));
-    Produced::new(
-        Labelled::new(text, label),
+    let mut produced = Produced::new(
+        Labelled::trusted(facts),
         "the open-work list",
         format!("listed {} item(s)", list.items().len()),
-    )
+    );
+    if !words.is_empty() {
+        let label = taint_all(list.items().iter().map(Item::label));
+        produced.apart = Some(Apart {
+            origin: "the titles and descriptions of the open-work list".to_string(),
+            text: Labelled::new(words, label),
+            introduced_by: "The titles and descriptions your peers wrote are not shown to you. \
+                            They are a reference, one line to an item in the order above:",
+        });
+    }
+    produced
 }
 
+/// The driver's facts about one item: its id, status, holder and proposer.
 fn line(item: &Item) -> String {
     let held = match item.owner() {
         Some(owner) => format!(", held by {owner}"),
         None => String::new(),
     };
+    format!(
+        "{} [{}{held}] proposed by {}",
+        item.id(),
+        item.status().as_str(),
+        item.proposer()
+    )
+}
+
+/// What a peer wrote of one item: its id, so a line can be matched to the facts, then the title and
+/// the description where there is one.
+fn item_words(item: &Item) -> String {
     let described = match item.description() {
         "" => String::new(),
         description => format!(": {description}"),
     };
-    format!(
-        "{} [{}{held}] proposed by {}: {}{described}",
-        item.id(),
-        item.status().as_str(),
-        item.proposer(),
-        item.title()
-    )
+    format!("{}: {}{described}", item.id(), item.title())
 }
 
 /// The driver's words for a call that changed nothing.

@@ -52,6 +52,16 @@ fn a_team(opted_in: bool) -> Arc<TeamMail> {
     mail
 }
 
+/// What `dispatch` answered a `work_items` call with: the text the planner is told, the label of the
+/// answer, the label of the context after the call, and the content that travelled apart from the
+/// answer under a label of its own.
+struct Said {
+    text: String,
+    label: Label,
+    context: Label,
+    apart: Option<(String, Label)>,
+}
+
 /// What `dispatch` answers a `work_items` call from the delegate of task `own` with, where `swarm`
 /// and `met` say what the turn and that delegate's context are. `mail` is `None` for a delegate the
 /// driver did not start from a board.
@@ -62,11 +72,10 @@ fn work_call(
     swarm: bool,
     met: Integrity,
 ) -> String {
-    work_labelled(mail, own, arguments, swarm, met, Confidentiality::Public).0
+    work_labelled(mail, own, arguments, swarm, met, Confidentiality::Public).text
 }
 
-/// [`work_call`] for a context that holds `held`, with the label of the answer and the label of the
-/// context after the call as well.
+/// [`work_call`] for a context that holds `held`, with the labels and the apart content as well.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn work_labelled(
     mail: Option<&Arc<TeamMail>>,
@@ -75,7 +84,7 @@ fn work_labelled(
     swarm: bool,
     met: Integrity,
     held_content: Confidentiality,
-) -> (String, Label, Label) {
+) -> Said {
     let scratch = Scratch::new("work-items");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let held: &'static CapabilitySet = Box::leak(Box::new(CapabilitySet::from_iter([
@@ -104,8 +113,17 @@ fn work_labelled(
     });
     assert!(output.board.is_none(), "a work call produced a board");
     let answer_label = output.text.label();
+    let apart = output
+        .apart
+        .as_ref()
+        .map(|apart| (told(&mut policy, &apart.text), apart.text.label()));
     let text = told(&mut policy, &output.text);
-    (text, answer_label, policy.context_label())
+    Said {
+        text,
+        label: answer_label,
+        context: policy.context_label(),
+        apart,
+    }
 }
 
 fn trusted(mail: &Arc<TeamMail>, own: &str, arguments: &serde_json::Value) -> String {
@@ -134,8 +152,12 @@ fn a_peer_proposes_an_item_and_the_others_see_it_open_without_a_new_route() {
     assert!(said.contains("item-1 is open"), "{said}");
     let listed = trusted(&mail, "peer-2", &json!({"action": "list"}));
     assert!(
-        listed.contains("item-1 [open] proposed by peer-1: Fix the parser: see parse.rs"),
+        listed.contains("item-1 [open] proposed by peer-1"),
         "{listed}"
+    );
+    assert!(
+        !listed.contains("Fix the parser"),
+        "a peer's words were in the driver's text: {listed}"
     );
     assert!(listed.contains("1 open, 0 claimed, 0 done"), "{listed}");
     assert_eq!(
@@ -461,30 +483,33 @@ fn an_unknown_action_or_a_missing_argument_is_refused_and_changes_nothing() {
 }
 
 /// TEAMBOARD-9. The words of an item are a peer's and are kept as untrusted, whatever the proposer's
-/// context is: a live `list` answers under an untrusted label, while the proposer's own context
-/// stays trusted. The confidentiality of the proposer's context is kept, so words written from a
-/// context that holds private content stay private.
+/// context is: a live `list` answers its ids and statuses as the driver's trusted text and carries
+/// the words apart under an untrusted label, while the proposer's own context stays trusted. The
+/// confidentiality of the proposer's context is kept, so words written from a context that holds
+/// private content stay private.
 ///
 /// Rejects: an item stored under the proposer's trusted label, a list that hands one peer's words
-/// to another as trusted, a proposal that lowers its own proposer's context, and a private item
-/// that is listed as public.
+/// to another as trusted, a list whose ids are held back with the words, a proposal that lowers its
+/// own proposer's context, and a private item that is listed as public.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_listed_item_is_untrusted_while_its_proposers_own_context_stays_trusted() {
     let mail = a_team(true);
-    let (_, _, after) = work_labelled(
+    let after = work_labelled(
         Some(&mail),
         "peer-1",
         &json!({"action": "propose", "title": "Fix the parser", "description": "see parse.rs"}),
         true,
         Integrity::Trusted,
         Confidentiality::Public,
-    );
+    )
+    .context;
     assert_eq!(
         after,
         Label::trusted_public(),
         "proposing changed the context of the proposer"
     );
-    let (listed, label, _) = work_labelled(
+    let said = work_labelled(
         Some(&mail),
         "peer-2",
         &json!({"action": "list"}),
@@ -492,7 +517,16 @@ fn a_listed_item_is_untrusted_while_its_proposers_own_context_stays_trusted() {
         Integrity::Trusted,
         Confidentiality::Public,
     );
-    assert!(listed.contains("Fix the parser"), "{listed}");
+    assert!(said.text.contains("item-1 [open]"), "{}", said.text);
+    assert_eq!(
+        said.label,
+        Label::trusted_public(),
+        "the ids and statuses were held back with another peer's words"
+    );
+    let Some((words, label)) = said.apart else {
+        panic!("the words travelled with no label of their own");
+    };
+    assert!(words.contains("Fix the parser: see parse.rs"), "{words}");
     assert_eq!(
         label,
         Label::untrusted_public(),
@@ -507,16 +541,17 @@ fn a_listed_item_is_untrusted_while_its_proposers_own_context_stays_trusted() {
     assert_eq!(stored, Some(vec![Label::untrusted_public()]));
 
     // Words written from a context that holds private content keep that confidentiality.
-    let (_, _, after) = work_labelled(
+    let after = work_labelled(
         Some(&mail),
         "peer-3",
         &json!({"action": "propose", "title": "Private note"}),
         true,
         Integrity::Trusted,
         Confidentiality::Private,
-    );
+    )
+    .context;
     assert_eq!(after, Label::trusted_private());
-    let (_, label, _) = work_labelled(
+    let said = work_labelled(
         Some(&mail),
         "peer-2",
         &json!({"action": "list"}),
@@ -524,5 +559,8 @@ fn a_listed_item_is_untrusted_while_its_proposers_own_context_stays_trusted() {
         Integrity::Trusted,
         Confidentiality::Public,
     );
-    assert_eq!(label, Label::untrusted_private());
+    assert_eq!(
+        said.apart.map(|(_, label)| label),
+        Some(Label::untrusted_private())
+    );
 }

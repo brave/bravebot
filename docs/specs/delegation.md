@@ -2682,6 +2682,7 @@ from the inbox cannot lose or repeat a message.
 `verified-by: bravebot_agent::tools::tests::groups::the_wait_is_offered_and_allowed_to_a_team_task_that_its_definition_names`
 `verified-by: bravebot_agent::tools::tests::groups::the_wait_belongs_to_the_delegates_of_a_shared_goal_board_and_no_other`
 `verified-by: bravebot_agent::team_board::only_a_board_written_as_a_shared_goal_offers_its_delegates_the_wait`
+`verified-by: bravebot_agent::team_board::a_stop_of_a_peer_ends_its_wait_for_a_message_at_once`
 `verified-by: bravebot_agent::conversation::the_shared_goal_mark_survives_a_save_and_an_older_record_has_none`
 `verified-by: bravebot_core::board::a_board_is_a_shared_goal_board_only_where_the_driver_marked_it`
 `verified-by: bravebot_agent::tools::tests::groups::a_wait_with_a_message_held_ends_at_once_and_the_message_is_delivered_once`

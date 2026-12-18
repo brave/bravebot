@@ -95,7 +95,7 @@ guards:
       - crates/agent/src/tools/message.rs: 3
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/wait_for_message.rs: 1
-      - crates/agent/src/tools/work_items.rs: 2
+      - crates/agent/src/tools/work_items.rs: 3
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
