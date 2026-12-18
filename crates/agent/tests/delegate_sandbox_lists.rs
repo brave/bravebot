@@ -38,6 +38,10 @@ const PREFIX: &str = "path-delegate-lists-";
 
 /// Remove the directories earlier processes made, where they were last changed over an hour ago.
 /// A test of this binary takes seconds, so a younger one may belong to a process still running.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a directory that cannot be removed is left for the next run"
+)]
 fn remove_directories_left_behind(homes: &std::path::Path) {
     let old = std::time::Duration::from_secs(60 * 60);
     for entry in std::fs::read_dir(homes).into_iter().flatten().flatten() {
@@ -67,10 +71,10 @@ fn remove_directories_left_behind(homes: &std::path::Path) {
 fn places() -> &'static Places {
     static PLACES: OnceLock<Places> = OnceLock::new();
     PLACES.get_or_init(|| {
-        // One directory for each process: nextest runs each test as a process of its own, and a
-        // directory they all removed and made again on first use was removed from under a test
-        // that was reading it. A directory a process left behind is removed by a later one once
-        // it is old enough that no test of this binary can still be using it.
+        // One directory for each process: nextest runs each test as a process of its own, so a
+        // directory shared between them would be removed by one process starting while another
+        // reads it. A directory a process leaves behind is removed by a later one once it is old
+        // enough that no test of this binary can still be using it.
         let homes = scratch_root::isolated_dir("test-homes");
         remove_directories_left_behind(&homes);
         let top = homes.join(format!("{PREFIX}{}", std::process::id()));
