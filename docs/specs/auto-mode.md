@@ -208,7 +208,7 @@ something ([PROMPT-9](prompting.md#PROMPT-9)).
 `verified-by: bravebot_agent::permission_mode::auto_does_not_answer_a_run_with_a_protected_destination_and_bypassing_does`
 
 <a id="AUTO-5"></a>
-### AUTO-5: the classifier is given the person's typed lines and one rendering of the action
+### AUTO-5: the classifier is given the person's typed lines, the person's own description of their environment, and one rendering of the action
 
 The lines are the ones recorded as typed when they arrived, never chosen by reading their words
 ([LAYER-6](layering.md#LAYER-6)). A line sent with files, a message nobody recorded the origin of, a
@@ -221,16 +221,51 @@ build the request and the request carries no tool, no tool result, no body, no o
 name, no resolved binary, no remark of a processor, no description a server wrote and no instruction
 file from the checkout. A row for the reply is in [LABEL-8](labels.md#LABEL-8).
 
+The one other text is the entries of `autoMode.environment`: at most 20 strings, each at most 1000
+bytes, that the person wrote to describe their own services and sensitive targets. An empty or
+whitespace-only entry and an entry that is not a string are ignored, and entries past the twentieth
+are dropped. The key is read from the person's own settings file and the file `--settings` names and
+from no other layer: a project or local file's is ignored and reported, and a managed file's is not
+read ([CLI-13](cli.md#CLI-13), [backends.md](backends.md)). Entries are never inferred from the tree, a remote or a tool's
+output. When there are entries they are a section of their own between the typed lines and the
+action, headed as the person's description of their environment, as background only and as not
+saying that the person asked for the action or that any action is allowed. They are not cut by the
+window that drops the oldest typed lines. The instruction to the classifier is unchanged: it still
+decides whether the person asked for the action, and an entry does not stand in for that. With no
+entries the request has no such section. An entry changes which questions are put to the
+classifier in no case: the questions in AUTO-3 and the exclusions in AUTO-3 and AUTO-4 are decided
+before the request is built, no entry is a rule, a host permission or a content trust, and no entry
+reaches the planner, the trail ([AUTO-8](#AUTO-8)) or the permission prompt shown to the person.
+
 **Why.** The verdict is a function of its input, and when the input holds only trusted content the
 verdict is labelled trusted and the driver may read it ([LABEL-8](labels.md#LABEL-8),
 [GOAL-5](goal.md#GOAL-5)). This is narrower than the goal judge, which is given everything the planner
-was given. The planner may hold vouched files, and a vouched file is the tree's words.
+was given. The planner may hold vouched files, and a vouched file is the tree's words. An entry is
+the person's own text from a file only they or a flag can write, so it is as trusted as a line they
+typed, and the driver carries it to the request without reading it. A person who runs many sessions
+would otherwise repeat the same description in every one, and in a long session the lines that held
+it would leave the newest twelve.
 
 `verified-by: bravebot_agent::conversation::only_the_lines_recorded_as_typed_are_handed_to_the_classifier`
 `verified-by: bravebot_agent::classifier::the_request_holds_the_persons_lines_and_the_action_and_offers_no_tools`
 `verified-by: bravebot_agent::classifier::a_long_history_is_bounded_and_a_line_is_cut_at_a_character_boundary`
 `verified-by: bravebot_agent::classifier::a_fetch_names_the_url_and_the_host`
+`verified-by: bravebot_agent::classifier::with_no_entries_the_request_has_no_environment_section`
+`verified-by: bravebot_agent::classifier::the_entries_are_a_labelled_section_before_the_action_and_the_instruction_is_unchanged`
+`verified-by: bravebot_agent::classifier::the_entries_survive_a_history_longer_than_the_window`
+`verified-by: bravebot_agent::classifier::entries_change_no_word_and_no_entry_reaches_the_trail`
+`verified-by: bravebot_agent::classifier::entries_do_not_make_an_untrusted_context_consulted`
+`verified-by: bravebot_config::settings::auto_environment_entries_are_bounded_in_count_and_bytes`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_describe_an_environment_to_the_classifier`
+`verified-by: bravebot_config::settings::a_project_auto_mode_block_of_any_shape_does_not_replace_the_persons_entries`
+`verified-by: bravebot_cli::doctor::doctor_says_a_managed_file_naming_the_auto_environment_setting_decides_nothing`
+`verified-by: bravebot_agent::permissions::an_auto_environment_entry_reaches_the_permissions_through_both_constructors`
 `verified-by: bravebot_agent::turn::the_classifier_is_shown_the_directory_as_typed_and_not_where_a_link_led`
+`verified-by: bravebot_agent::turn::the_classifier_is_shown_the_environment_the_person_wrote_and_the_planner_is_not`
+`verified-by: bravebot_agent::turn::an_environment_entry_does_not_put_a_guarded_line_or_another_mode_to_the_classifier`
+`verified-by: bravebot_agent::turn::an_environment_entry_does_not_put_a_line_with_a_git_stage_to_the_classifier`
+`verified-by: bravebot_agent::turn::an_environment_entry_does_not_put_a_run_with_a_scope_to_the_classifier`
+`verified-by: bravebot_agent::turn::an_environment_entry_does_not_lift_a_deny_rule_on_a_run`
 
 <a id="AUTO-6"></a>
 ### AUTO-6: the classifier returns one word, and anything but the allow word puts the question to the person
@@ -318,6 +353,10 @@ nothing about what the person wanted.
 - GHSA-mhg7-666j-cqg4 is a defect in another agent in which a validator judged whether a command was
   safe to run. Here the classifier's yes answers one question and is bound to the exact line shown
   ([PROMPT-5](prompting.md#PROMPT-5)), and the sandbox holds the line.
+- The classifier reads an entry of `autoMode.environment` as prose, so a model may weigh it more or
+  less than the person meant. An entry grants nothing: the classifier's yes still answers only the
+  one question put to it, the sandbox still holds the line, and an entry naming a host does not make
+  a question eligible that AUTO-3 and AUTO-4 keep from the classifier.
 - Each run or fetch question costs one model round trip, on the session's own model.
 - A confined plain line in a trusted directory already runs unasked ([RUN-5](tools/run.md#RUN-5)), so
   the classifier is consulted in a directory the person has not trusted.

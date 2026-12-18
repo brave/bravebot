@@ -332,7 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `imageGif`, `swarm`, `swarmMessageAllowance` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -1742,6 +1742,37 @@ nothing away from you.
 parent holds whatever was refused beside the old directory, and allowing the move back would allow
 every move outward. To work above where you are, start a session there. It is read when the session
 opens, so one that moves into a checkout asking for it is confined from the next session there.
+
+### `autoMode.environment`
+
+```json
+{
+  "autoMode": {
+    "environment": [
+      "db.internal.example is our production database",
+      "*.stage.example is a staging cluster I own"
+    ]
+  }
+}
+```
+
+A list of sentences in your own words that describe your internal services and the targets that are
+sensitive to you. In the [auto mode](../security/permission-modes.md#auto), the classifier that
+answers a command or the first fetch of a URL is shown them in a section of its own, so you do not
+have to repeat them in every session and they are never dropped, however long the session.
+They are context. An entry does not say that you asked for an action and does not allow one: the
+classifier still decides whether you asked, a line it is never asked about (a git stage, a write into
+a protected file, a command that asks for a scope) still goes to you, and a `deny` rule still
+refuses. Nothing is read from a repository, a remote or a tool's output to add one, and no entry is
+shown to the model that plans the work or written to the audit trail.
+
+At most 20 entries are kept, in the order written, and each is cut to 1000 bytes. An entry that is
+blank or is not a string is ignored.
+
+**Only your own file and the file `--settings` names are read for it.** A project or local file that
+names it has the key removed and `bravebot doctor` and the desktop settings view name the file. An
+administrator's [managed file](managed-settings.md) does not set it either: a copy there is not read,
+and `doctor` says so.
 
 ### `permissions.startInAuto`
 

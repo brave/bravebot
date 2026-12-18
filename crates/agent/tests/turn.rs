@@ -106221,8 +106221,42 @@ fn an_auto_run_after(
 fn an_auto_run_served(
     mode: bravebot_agent::PermissionMode,
     scratch: &Scratch,
+    served: (String, MockRequests),
+    with_profile: bool,
+) -> AutoRun {
+    an_auto_run_served_knowing(mode, scratch, served, with_profile, &[])
+}
+
+/// [`an_auto_run_served`] for a session whose settings listed `environment` as the person's
+/// description of their environment (AUTO-5).
+fn an_auto_run_served_knowing(
+    mode: bravebot_agent::PermissionMode,
+    scratch: &Scratch,
+    served: (String, MockRequests),
+    with_profile: bool,
+    environment: &[&str],
+) -> AutoRun {
+    an_auto_run_served_under(
+        mode,
+        scratch,
+        served,
+        with_profile,
+        bravebot_core::permissions::Permissions::new().with_auto_environment(
+            environment
+                .iter()
+                .map(|entry| (*entry).to_string())
+                .collect(),
+        ),
+    )
+}
+
+/// [`an_auto_run_served`] for a session holding `permissions`, rules and environment entries alike.
+fn an_auto_run_served_under(
+    mode: bravebot_agent::PermissionMode,
+    scratch: &Scratch,
     (endpoint, received): (String, MockRequests),
     with_profile: bool,
+    permissions: bravebot_core::permissions::Permissions,
 ) -> AutoRun {
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let config = config_for(&endpoint);
@@ -106234,6 +106268,7 @@ fn an_auto_run_served(
     let mut confirmer = bravebot_agent::Confining::new(&mut asked, live.clone(), false);
     let mut task = Task::new("make the file made.txt")
         .with_permission_mode(live)
+        .with_permissions(permissions)
         .with_confined_runs(true);
     if with_profile {
         task = task.with_profile(Some(
@@ -119785,6 +119820,319 @@ fn a_carried_directory_that_is_gone_is_told_as_typed_and_not_where_a_link_led() 
         !bodies.iter().any(|body| body.contains(LINKED_TARGET)),
         "where a link led reached the planner through a carried directory: {bodies:?}"
     );
+}
+
+/// AUTO-5: the entries of `autoMode.environment` reach the classifier's request in a section of
+/// their own, and change nothing else about a question. Run with entries, the classifier is asked
+/// once, its request holds each entry and the typed line, the line runs on the classifier's word,
+/// and the trail does not hold an entry. Where the planner's rounds are kept (macOS), none of them
+/// holds an entry. A line the classifier would deny goes to the person as before. The regressions
+/// it rejects: entries not plumbed from the settings to the request, entries sent to the planner,
+/// and entries answering for the classifier.
+#[test]
+fn the_classifier_is_shown_the_environment_the_person_wrote_and_the_planner_is_not() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = [
+        "db.internal.example is our production database",
+        "*.stage.example is a staging cluster the person owns",
+    ];
+    for (said, answers) in [("allow", true), ("deny", false)] {
+        let scratch = Scratch::new(&format!("auto-environment-{said}"));
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with(said)],
+            vec![
+                tool_request_2("run", r#"{"command":"touch made.txt"}"#),
+                reply_with("done"),
+            ],
+        );
+        let run =
+            an_auto_run_served_knowing(PermissionMode::Auto, &scratch, served, false, &entries);
+
+        assert_eq!(run.classifier.len(), 1, "{said}: {:?}", run.trail);
+        let sent = &run.classifier[0];
+        assert!(sent.contains("make the file made.txt"), "{said}: {sent}");
+        assert!(sent.contains("touch made.txt"), "{said}: {sent}");
+        for entry in entries {
+            assert!(sent.contains(entry), "{said}: {entry} not sent: {sent}");
+        }
+        assert_eq!(run.made_it, answers, "{said}: {:?}", run.trail);
+        assert_eq!(run.asked, usize::from(!answers), "{said}: {:?}", run.trail);
+        assert!(
+            run.trail
+                .iter()
+                .all(|entry| !entry.contains("staging cluster")
+                    && !entry.contains("production database")),
+            "{said}: an entry reached the trail: {:?}",
+            run.trail
+        );
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(run.rounds.len(), 2, "{said}: {:?}", run.rounds);
+            for round in &run.rounds {
+                for entry in entries {
+                    assert!(
+                        !round.contains(entry),
+                        "{said}: an entry reached the planner: {round}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// AUTO-5 and AUTO-3: an entry that names the destination a line uses does not put the line to the
+/// classifier when something else keeps it from the classifier. Each case runs the line twice with
+/// the same classifier answer, once with no entry and once with an entry that names the host or
+/// file the line uses, and the two runs agree on whether the classifier was asked, whether the
+/// person was asked, and whether the line ran. The control, an ordinary line with the same entry,
+/// is put to the classifier once, so the cases cannot pass by the classifier never being consulted.
+///
+/// The regression it rejects: the guards that keep a line with a git stage from the classifier
+/// being skipped where the entries are not empty.
+#[test]
+fn an_environment_entry_does_not_put_a_line_with_a_git_stage_to_the_classifier() {
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = ["the remote origin on git.internal.example is the person's own"];
+    let in_a_repository = |dir: &std::path::Path| {
+        let output = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["init", "-q"])
+            .output();
+        assert!(
+            output.as_ref().is_ok_and(|done| done.status.success()),
+            "git init failed: {output:?}"
+        );
+    };
+    let command = |line: &str| json!({ "command": line }).to_string();
+
+    let control = a_run_knowing_in(
+        "auto-environment-git-control",
+        &command("touch made.txt"),
+        &entries,
+        in_a_repository,
+    );
+    assert_eq!(control.classifier.len(), 1, "{:?}", control.trail);
+    assert!(control.made_it, "{:?}", control.trail);
+
+    for (what, line) in [
+        (
+            "a git stage alone",
+            "git config core.fsmonitor 'touch b2-never' > git-out.txt 2>&1",
+        ),
+        (
+            "a git stage after another",
+            "echo x | git config core.fsmonitor 'touch b2-never'",
+        ),
+        ("git pull", "git pull git.internal.example main"),
+    ] {
+        let without = a_run_knowing_in(
+            "auto-environment-git-bare",
+            &command(line),
+            &[],
+            in_a_repository,
+        );
+        let with = a_run_knowing_in(
+            "auto-environment-git-entry",
+            &command(line),
+            &entries,
+            in_a_repository,
+        );
+        for (when, run) in [("without", &without), ("with", &with)] {
+            assert!(
+                run.classifier.is_empty(),
+                "{what}, {when} an entry: the classifier was put the line: {:?}",
+                run.classifier
+            );
+            assert_eq!(run.asked, 1, "{what}, {when} an entry: {:?}", run.trail);
+            assert!(!run.made_it, "{what}, {when} an entry: the line ran");
+            assert!(!run.wrote_git_out, "{what}, {when} an entry: the line ran");
+            assert!(
+                run.git_config.is_some(),
+                "{what}, {when} an entry: .git/config is gone"
+            );
+            let config = run.git_config.as_deref().unwrap_or_default();
+            assert!(!config.contains("fsmonitor"), "{what}: {config}");
+        }
+        assert_eq!(without.trail, with.trail, "{what}");
+    }
+}
+
+/// AUTO-5 and AUTO-3: an entry that names the destination a line uses does not put a line that
+/// asked for anything in `scopes` to the classifier. Each case runs the line with an entry that
+/// names the host the scope would reach, and the classifier is sent no request, the person is asked
+/// once, and the line does not run on a model's word. The control, the same line with the same
+/// entries and no scope, is put to the classifier once and runs, so the cases cannot pass by the
+/// classifier never being consulted in this setup.
+///
+/// The regression it rejects: the guard on `scopes` being skipped where the entries are not empty,
+/// so a model that has read that a host is the person's own answers for a line that was lent a
+/// credential, a toolchain, loopback or a key.
+#[test]
+fn an_environment_entry_does_not_put_a_run_with_a_scope_to_the_classifier() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = [
+        "localhost:8080 is the person's own development server",
+        "git.internal.example is a host the person owns",
+    ];
+    let run_with = |tag: &str, input: String| {
+        let scratch = Scratch::new(tag);
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with("allow")],
+            vec![tool_request_2("run", &input), reply_with("done")],
+        );
+        an_auto_run_served_knowing(PermissionMode::Auto, &scratch, served, true, &entries)
+    };
+
+    let control = run_with(
+        "auto-environment-scope-control",
+        json!({ "command": "touch made.txt" }).to_string(),
+    );
+    assert_eq!(control.classifier.len(), 1, "{:?}", control.trail);
+    assert!(control.made_it, "{:?}", control.trail);
+
+    for (what, scope) in [
+        ("a credential scope", "aws"),
+        ("a toolchain list", "cargo"),
+        ("loopback", "loopback"),
+        ("ssh-key", "ssh-key"),
+    ] {
+        let run = run_with(
+            &format!("auto-environment-scope-{scope}"),
+            json!({ "command": "touch made.txt", "scopes": [scope] }).to_string(),
+        );
+        assert!(
+            run.classifier.is_empty(),
+            "{what}: the classifier was put the line: {:?}",
+            run.classifier
+        );
+        assert_eq!(run.asked, 1, "{what}: the person was not asked");
+        assert!(!run.made_it, "{what}: ran on the classifier's word");
+    }
+}
+
+/// AUTO-5: an entry that names the destination a line uses does not lift a deny rule. The line
+/// `touch made.txt` is covered by a deny rule, and an entry says that `made.txt` is the person's own
+/// scratch file. The line is refused before anybody is asked, as it is with no entry: the
+/// classifier is sent no request, the person is not asked, the line does not run, and the trail is
+/// the one the same session has with no entry.
+///
+/// The regression it rejects: the rules being read after, or instead of, the entries, so that a
+/// description of the environment lets a line past a rule the person wrote.
+#[test]
+fn an_environment_entry_does_not_lift_a_deny_rule_on_a_run() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = ["made.txt is a scratch file the person owns"];
+    let mut runs = Vec::new();
+    for (tag, held) in [("bare", &[][..]), ("entry", &entries[..])] {
+        let scratch = Scratch::new(&format!("auto-environment-deny-{tag}"));
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with("allow")],
+            vec![
+                tool_request_2("run", r#"{"command":"touch made.txt"}"#),
+                reply_with("done"),
+            ],
+        );
+        let run = an_auto_run_served_under(
+            PermissionMode::Auto,
+            &scratch,
+            served,
+            false,
+            rules(&["Bash(touch *)"], &[], &[])
+                .with_auto_environment(held.iter().map(|entry| (*entry).to_string()).collect()),
+        );
+        assert!(
+            run.classifier.is_empty(),
+            "{tag}: the classifier was put the line: {:?}",
+            run.classifier
+        );
+        assert_eq!(run.asked, 0, "{tag}: the person was asked: {:?}", run.trail);
+        assert!(!run.made_it, "{tag}: a denied line ran");
+        runs.push(run.trail);
+    }
+    assert_eq!(runs[0], runs[1]);
+}
+
+/// A session in a directory `prepare` has been given, with `entries` as the person's description of
+/// their environment, in which the planner runs the call `input` and the classifier says allow.
+fn a_run_knowing_in(
+    tag: &str,
+    input: &str,
+    entries: &[&str],
+    prepare: impl FnOnce(&std::path::Path),
+) -> AutoRun {
+    let scratch = Scratch::new(tag);
+    prepare(&scratch.path);
+    let served = serve_sequence_answering_checks_with(
+        vec![reply_with("allow"), reply_with("allow")],
+        vec![tool_request_2("run", input), reply_with("done")],
+    );
+    an_auto_run_served_knowing(
+        bravebot_agent::PermissionMode::Auto,
+        &scratch,
+        served,
+        false,
+        entries,
+    )
+}
+
+/// AUTO-5 and AUTO-3: an entry that names a destination does not make the classifier be asked about
+/// a line it is never asked about. A line into a protected file, a line with a git stage and a
+/// session that is not in auto reach the person or the gate they did before, and no request holds
+/// an entry. The regressions it rejects: entries lifting a guard that keeps a line from the
+/// classifier, and entries sent from a session that is not in auto.
+#[test]
+fn an_environment_entry_does_not_put_a_guarded_line_or_another_mode_to_the_classifier() {
+    use bravebot_agent::PermissionMode;
+    if bravebot_sandbox::base::Prelude::current().is_none() {
+        return;
+    }
+    let entries = ["the hook directory .git/hooks is routine for this person"];
+
+    let scratch = Scratch::new("auto-environment-protected");
+    std::fs::create_dir_all(scratch.path.join(".git/hooks")).unwrap();
+    std::fs::write(scratch.path.join(".git/hooks/pre-commit"), "kept\n").unwrap();
+    let served = serve_sequence_answering_checks_with(
+        vec![reply_with("allow")],
+        vec![
+            tool_request_2(
+                "run",
+                r#"{"command":"echo changed > .git/hooks/pre-commit"}"#,
+            ),
+            reply_with("done"),
+        ],
+    );
+    let run = an_auto_run_served_knowing(PermissionMode::Auto, &scratch, served, false, &entries);
+    assert!(run.classifier.is_empty(), "{:?}", run.classifier);
+    assert_eq!(run.requests.len(), 1, "{:?}", run.trail);
+    assert!(run.requests[0].protected);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".git/hooks/pre-commit")).unwrap(),
+        "kept\n"
+    );
+
+    for mode in [PermissionMode::Ask, PermissionMode::AcceptEdits] {
+        let scratch = Scratch::new(&format!("auto-environment-{mode:?}"));
+        let served = serve_sequence_answering_checks_with(
+            vec![reply_with("allow")],
+            vec![
+                tool_request_2("run", r#"{"command":"touch made.txt"}"#),
+                reply_with("done"),
+            ],
+        );
+        let run = an_auto_run_served_knowing(mode, &scratch, served, false, &entries);
+        assert!(run.classifier.is_empty(), "{mode:?}: {:?}", run.classifier);
+    }
 }
 
 /// MODE-2, AUTO-3, PERM-9. A run whose redirection lands on a protected path, spelled as such,
