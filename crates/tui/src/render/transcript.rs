@@ -2689,7 +2689,7 @@ mod tests {
     fn the_opening_screen_shows_tip_of_the_day_when_on_and_omits_it_when_off() {
         let _held = crate::theme::exclusive();
         let mut session = Session::new("kernel-enforced");
-        assert!(session.tip_of_the_day());
+        session.set_tip_of_the_day(true);
         let shown: String = transcript_lines(&session, 90, 40)
             .iter()
             .map(text)
@@ -2710,6 +2710,31 @@ mod tests {
             !hidden.contains(t!(opening_tip_of_the_day)),
             "tip heading still drawn when disabled: {hidden}"
         );
+    }
+
+    /// A session a test builds draws no tip. The tip is chosen by the UTC day and its text can hold
+    /// any word a test counts or looks for, so a fixture that left it on would fail on the days
+    /// whose tip holds the word and pass on the rest. Rejects: a new session that has the tip on,
+    /// which this fails on every day and not on one in 21.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_new_session_draws_no_tip_of_the_day() {
+        let _held = crate::theme::exclusive();
+        let session = Session::new("kernel-enforced");
+        assert!(!session.tip_of_the_day());
+        let drawn: String = transcript_lines(&session, 90, 40)
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for tip in bravebot_config::tip_of_the_day::all() {
+            let (title, _) = bravebot_i18n::tips::text(tip.id).expect("text for the tip");
+            assert!(
+                !drawn.contains(title),
+                "a new session draws the tip {}: {drawn}",
+                tip.id
+            );
+        }
     }
 
     /// The block drawn for each tip carries that tip's own title and documentation link, and no
@@ -2760,7 +2785,8 @@ mod tests {
         }
 
         let today = bravebot_config::tip_of_the_day::today();
-        let session = Session::new("kernel-enforced");
+        let mut session = Session::new("kernel-enforced");
+        session.set_tip_of_the_day(true);
         let drawn: Vec<String> = transcript_lines(&session, 90, 40)
             .iter()
             .map(text)
