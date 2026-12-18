@@ -7854,13 +7854,14 @@ mod tests {
                 "warned below the threshold"
             );
             let mut reporter = crate::report::RecordingReporter::default();
+            let report = policy.label_piped_input("done".to_string());
             std::thread::scope(|scope| {
                 let handed = seeded.clone();
                 let answered = scope.spawn(move || -> Joined {
                     (
                         crate::delegate::Ended {
                             delegated: Ok(crate::delegate::Delegated {
-                                report: bravebot_core::value::Labelled::trusted("done".to_string()),
+                                report,
                                 kind: "reader".to_string(),
                                 usage: Default::default(),
                                 cache_misses: Default::default(),
