@@ -392,8 +392,9 @@ mod tests {
         let scratch = Scratch::new("most-bytes");
         let at_most = scratch.0.join("at-most.json");
         let too_big = scratch.0.join("too-big.json");
-        std::fs::write(&at_most, vec![b'a'; MOST_BYTES as usize]).expect("a file");
-        std::fs::write(&too_big, vec![b'a'; MOST_BYTES as usize + 1]).expect("a file");
+        let most = usize::try_from(MOST_BYTES).expect("the bound fits in memory");
+        std::fs::write(&at_most, vec![b'a'; most]).expect("a file");
+        std::fs::write(&too_big, vec![b'a'; most + 1]).expect("a file");
 
         let read = read_file(&at_most).expect("a file of the most bytes is read");
 
