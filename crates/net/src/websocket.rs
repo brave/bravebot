@@ -20,7 +20,10 @@ use rustls::pki_types::ServerName;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Maximum time to wait for the remainder of a frame once its first byte has arrived.
+const MID_FRAME_DEADLINE: Duration = Duration::from_secs(15);
 
 /// RFC 6455 §1.3 WebSocket handshake GUID.
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -628,6 +631,7 @@ impl WebSocket {
         allow_initial_timeout: bool,
     ) -> Result<bool, WsError> {
         let mut offset = 0;
+        let started = Instant::now();
         while offset < buf.len() {
             match self.stream.read(&mut buf[offset..]) {
                 Ok(0) => return Err(WsError::Closed),
@@ -641,7 +645,11 @@ impl WebSocket {
                     if offset == 0 && allow_initial_timeout {
                         return Ok(false);
                     }
-                    // Mid-frame: keep reading until the rest of the frame arrives.
+                    if started.elapsed() >= MID_FRAME_DEADLINE {
+                        return Err(WsError::Io(
+                            "WebSocket timed out mid-frame waiting for peer".to_string(),
+                        ));
+                    }
                 }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(WsError::Io(err.to_string())),
@@ -847,5 +855,110 @@ mod tests {
 
         assert!(transport.proxy_for("127.0.0.1").is_none());
         assert!(transport.proxy_for("voice.corp.local").is_none());
+    }
+
+    fn fetch_policy(
+        sink: &mut bravebot_core::event::NullSink,
+    ) -> Policy<'_, bravebot_core::event::NullSink> {
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "websocket test");
+        Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::from_iter([bravebot_core::capability::Capability::WebFetch]),
+            sink,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn refuses_crlf_headers_non_101_bad_accept_and_oversized_frame() {
+        use std::net::TcpListener;
+
+        // 1. CR/LF in header value is refused before handshake completes.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accept_once = std::thread::spawn(move || {
+            let _ = listener.accept();
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let crlf_err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[("X-Test", "bad\r\nInjected: 1")],
+            Duration::from_secs(2),
+        );
+        assert!(matches!(crlf_err, Err(WsError::Handshake(_))));
+        let _ = accept_once.join();
+
+        // 2. Non-101 HTTP response is refused.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let _ = read_http_head(&mut tcp);
+            let _ = tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        });
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        );
+        assert!(matches!(err, Err(WsError::Handshake(_))));
+        server.join().unwrap();
+
+        // 3. Wrong Sec-WebSocket-Accept is refused.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let _ = read_http_head(&mut tcp);
+            let _ = tcp.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\n\
+                  Upgrade: websocket\r\n\
+                  Connection: Upgrade\r\n\
+                  Sec-WebSocket-Accept: wrong-accept-value\r\n\r\n",
+            );
+        });
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        );
+        assert!(matches!(err, Err(WsError::Handshake(_))));
+        server.join().unwrap();
+
+        // 4. Frame declaring payload > MAX_FRAME_BYTES is refused on read.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // Write a raw frame header claiming 32 MiB payload (> 16 MiB cap).
+            let mut bad_header = [0u8; 10];
+            bad_header[0] = 0x81; // FIN | TEXT
+            bad_header[1] = 127; // 64-bit length
+            bad_header[2..10].copy_from_slice(&(32_u64 * 1024 * 1024).to_be_bytes());
+            let _ = ws.stream.write_all(&bad_header);
+            let _ = ws.stream.flush();
+        });
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let read_err = client.read();
+        assert!(matches!(read_err, Err(WsError::Io(_))));
+        server.join().unwrap();
     }
 }

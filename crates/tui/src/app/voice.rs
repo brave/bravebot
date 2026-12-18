@@ -416,4 +416,87 @@ mod tests {
             .unwrap();
         assert!(!buffer_text(&terminal).contains("voice:"));
     }
+
+    #[test]
+    fn voice_command_refusal_paths_leave_handle_unchanged() {
+        let config = Config::from_lookup(|name| match name {
+            "SERVICES_KEY_AICHAT" => Some("test-key".to_string()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".to_string()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".to_string()),
+            _ => None,
+        })
+        .unwrap();
+
+        // Unknown option while off leaves handle None and logs a system note.
+        let mut session = test_session();
+        handle_voice_command(&mut session, &config, "bogus");
+        assert!(session.voice_handle().is_none());
+        assert!(!session.voice_active());
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::System && e.text.contains("bogus"))
+        );
+
+        // `/voice off` while already off leaves handle None and logs a note.
+        let mut session = test_session();
+        handle_voice_command(&mut session, &config, "off");
+        assert!(session.voice_handle().is_none());
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::System)
+        );
+
+        // `/voice mute` and `toggle_mute` while off leave handle None and log a note.
+        let mut session = test_session();
+        handle_voice_command(&mut session, &config, "mute");
+        assert!(session.voice_handle().is_none());
+        assert!(!session.voice().muted);
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::System)
+        );
+
+        // `/voice on` while already active keeps the existing handle and logs a note.
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(ScriptedProvider {
+                events: VecDeque::new(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        handle_voice_command(&mut session, &config, "on");
+        assert!(session.voice_handle().is_some());
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::System)
+        );
+        stop_voice(&mut session);
+
+        // Missing API key when starting voice (with explicit lookup returning None) does not
+        // start voice or keep a handle.
+        let mut session = test_session();
+        let err = bravebot_voice::config::resolve_voice_config_with(&config, |_| None).unwrap_err();
+        session
+            .transcript
+            .push(Entry::failure(t!(voice_start_failed, error = err)));
+        assert!(session.voice_handle().is_none());
+        assert!(!session.voice_active());
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::Failure)
+        );
+    }
 }

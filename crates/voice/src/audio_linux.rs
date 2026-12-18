@@ -212,7 +212,8 @@ fn run_alsa_loop(
     let _ = ready_tx.send(Ok(()));
 
     let mut in_buf = vec![0i16; CHUNK_SAMPLES];
-    let mut out_buf = Vec::with_capacity(CHUNK_SAMPLES);
+    let mut out_buf: Vec<i16> = Vec::with_capacity(CHUNK_SAMPLES);
+    let mut out_offset: usize = 0;
 
     while !stop.load(Ordering::Relaxed) {
         let mut did_work = false;
@@ -243,25 +244,33 @@ fn run_alsa_loop(
             }
         }
 
-        out_buf.clear();
-        if let Ok(mut q) = playback.lock() {
-            let take = q.len().min(CHUNK_SAMPLES);
-            out_buf.extend(q.drain(..take));
+        if out_offset >= out_buf.len() {
+            out_buf.clear();
+            out_offset = 0;
+            if let Ok(mut q) = playback.lock() {
+                let take = q.len().min(CHUNK_SAMPLES);
+                out_buf.extend(q.drain(..take));
+            }
         }
-        if !out_buf.is_empty() {
-            did_work = true;
+        if out_offset < out_buf.len() {
+            let remaining = &out_buf[out_offset..];
             let written = unsafe {
                 (alsa.writei)(
                     play_pcm,
-                    out_buf.as_ptr() as *const c_void,
-                    out_buf.len() as SndPcmUframesT,
+                    remaining.as_ptr() as *const c_void,
+                    remaining.len() as SndPcmUframesT,
                 )
             };
-            if written == -(libc::EPIPE as isize) {
+            if written > 0 {
+                did_work = true;
+                out_offset = (out_offset + (written as usize)).min(out_buf.len());
+            } else if written == -(libc::EPIPE as isize) {
                 unsafe {
                     let _ = (alsa.prepare)(play_pcm);
                 }
             }
+            // On -EAGAIN (device buffer full), keep `out_buf[out_offset..]` for the next pass
+            // and let the loop sleep instead of spinning or dropping samples.
         }
 
         if !did_work {
