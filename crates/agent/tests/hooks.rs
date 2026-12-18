@@ -570,9 +570,11 @@ fn a_stopped_hook_ends_the_programs_it_started() {
 
 /// HOOK-7: a hook the person's cancel stops is ended with every program it started, and because of
 /// the cancel and not because its bound ran out. The hook starts a background `sleep` and records
-/// its number, and the cancel comes once that is written; the bound is a minute, well past the
-/// `sleep`'s own 61 seconds, so a hook that never saw the cancel would be stopped by the bound
-/// before the `sleep` could exit on its own.
+/// its number, and the cancel comes once that is written; the bound is a minute, well before the
+/// `sleep`'s own 300 seconds, so a hook that never saw the cancel would be stopped by the bound
+/// before the `sleep` could exit on its own. The `sleep` also outlasts [`GRANDCHILD_REAP_LIMIT`],
+/// so a stop that only ends the hook's own process and leaves the `sleep` orphaned is caught by
+/// the wait timing out rather than the `sleep` happening to exit on its own within the window.
 ///
 /// Rejects: a wait that reads only the bound, told apart from one the cancel stopped by the
 /// `Trouble` each leaves (`Stopped(60s)` against `None`) rather than by timing the call, which a
@@ -586,7 +588,7 @@ fn a_cancel_stops_a_running_hook_and_the_programs_it_started() {
         &scratch.path,
         "spawner",
         &format!(
-            "#!/bin/sh\nsleep 61 &\necho $! > '{}'\nwait\n",
+            "#!/bin/sh\nsleep 300 &\necho $! > '{}'\nwait\n",
             record.display()
         ),
     );
