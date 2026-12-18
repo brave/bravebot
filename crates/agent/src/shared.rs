@@ -1982,6 +1982,75 @@ mod tests {
         );
     }
 
+    /// A reporter that holds a delegate's finish until it is let go, and publishes nothing else.
+    struct ParkedFinish {
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+    impl Reporter for ParkedFinish {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+        fn delegate_finished(
+            &mut self,
+            _delegate: DelegateId,
+            _note: String,
+            _failed: bool,
+            _reported: Option<Reported>,
+        ) {
+            self.entered.send(()).expect("announce the parked finish");
+            self.release
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("be let go");
+        }
+    }
+
+    /// TURN-5: a report takes the reporter before it adds its spend to the sum, so the sums reach
+    /// the interface in the order they were made and the total a person watches does not step
+    /// back. A report that summed first and then waited for the reporter could be published after
+    /// a later report's larger sum.
+    ///
+    /// While another call holds the reporter, a delegate's report has not yet been added to the
+    /// total. The finish of another delegate is parked in the reporter, which holds the reporter
+    /// and not the usage lock, so the test can read the usage the delegate's report would have
+    /// left. Nothing signals that a report is waiting for the reporter, so the test looks for its
+    /// spend for a short time, and then lets the finish go and shows that the report does add its
+    /// spend, so the wait does not pass for a spend that never arrives.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_report_waits_for_the_reporter_before_it_is_added_to_the_total() {
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mut reporter = ParkedFinish {
+            entered: entered_tx,
+            release: release_rx,
+        };
+        let lent = Lent::new(&mut reporter);
+        let mut turn = lent.turn();
+        let second = DelegateId::nth(2);
+        let mut reporting = lent.delegate(second);
+        std::thread::scope(|scope| {
+            scope.spawn(|| turn.delegate_finished(DelegateId::nth(1), String::new(), false, None));
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the finish reached the reporter");
+            let report = scope.spawn(|| reporting.spent(a_total(220)));
+            let began = std::time::Instant::now();
+            while began.elapsed() < std::time::Duration::from_millis(300) {
+                assert!(
+                    !lent.totals().delegates.contains_key(&second),
+                    "a report was added to the total while the reporter was held by another call"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            release_tx.send(()).expect("let the finish go");
+            report.join().expect("the delegate's report");
+        });
+        assert_eq!(
+            lent.totals().delegates.get(&second).map(|d| d.spent.tokens),
+            Some(220),
+            "the report never reached the total once the reporter was free"
+        );
+    }
+
     /// Only the tokens add up. The context reading describes the turn's own conversation, and a
     /// delegate's is another one.
     #[test]
