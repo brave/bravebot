@@ -2712,9 +2712,11 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
          what matters in one message. To tell several tasks the same thing, give `to` as a list \
          of ids (at most 16): each is checked on its own, the answer says which were accepted and \
          which refused, and one refusal stops none of the others. `to` of \"*\" sends to every \
-         other task you may reach whose delegate has not ended. Accepted means the driver holds \
-         the message, not that it was read. A delegate that has read something it did not write \
-         cannot send: say it in your report.",
+         other task you may reach whose delegate has not ended. `group` names a group the board \
+         declared, to send to its other members: only a member may send to it, and a send from \
+         anyone else delivers nothing. Give `group` alone, not with target or to. Accepted means \
+         the driver holds the message, not that it was read. A delegate that has read something \
+         it did not write cannot send: say it in your report.",
         json!({
             "type": "object",
             "properties": {
@@ -2730,6 +2732,11 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
                         {"type": "array", "items": {"type": "string"}}
                     ]
                 },
+                "group": {
+                    "type": "string",
+                    "description": "The name of a group of the board that you belong to, to \
+                                    send to its other members. Use it instead of target and to."
+                },
                 "text": {
                     "type": "string",
                     "description": "What you want that task's delegate to be told, written so \
@@ -2742,6 +2749,33 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
     );
     ask_why(&mut message);
     tools.push(message);
+}
+
+/// Add `wait_for_message` to the list of a delegate that is a task of a team (DELEGATE-55).
+/// Built here, for the reason [`offer_team_message`] is.
+pub fn offer_wait_for_message(tools: &mut Vec<Tool>) {
+    tools.retain(|tool| tool.function.name != "wait_for_message");
+    let mut wait = Tool::function(
+        "wait_for_message",
+        "Wait, for a bounded time, until another task of your team sends you a message, and \
+         learn how the wait ended: message, timeout or cancelled. Use it when your next step \
+         depends on a peer and you have nothing else to do. It never interrupts a tool that is \
+         running, takes nothing out of what you are sent, and starts no task. A message that \
+         ends the wait arrives with your next request, once. A timeout is not a message: \
+         nothing was delivered. If you are asked to stop, the wait ends at once and a message \
+         held for you stays held.",
+        json!({
+            "type": "object",
+            "properties": {
+                "timeout_seconds": {
+                    "type": "integer",
+                    "description": "How long to wait, from 1 to 120 seconds. Defaults to 30."
+                }
+            }
+        }),
+    );
+    ask_why(&mut wait);
+    tools.push(wait);
 }
 
 /// Add `work_items` to the list of a delegate of a board whose person opted into an open-work
@@ -2806,7 +2840,7 @@ pub fn team_may_call(
     team: bool,
 ) -> bool {
     if team
-        && matches!(name, "message_session" | "work_items")
+        && matches!(name, "message_session" | "work_items" | "wait_for_message")
         && bravebot_core::tool_set::allows(name)
     {
         return confined_to.is_none_or(|named| named.iter().any(|tool| tool == name));
@@ -2886,6 +2920,29 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
                     "description": "Shared-goal launch only. True gives the peers a shared \
                                     list of open work they propose, claim and complete items \
                                     on with work_items. Leave out for none."
+                },
+                "groups": {
+                    "type": "array",
+                    "description": "Shared-goal launch only. Named groups the peers may send \
+                                    to with message_session's group: at most 8, each of 2 to \
+                                    32 member task ids. Peers are named peer-1, peer-2 and so \
+                                    on. Only a member may send to a group. Leave out for none.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "description": "At most 32 ASCII letters, digits, '.', '_' and \
+                                                '-', beginning with a letter or a digit."
+                            },
+                            "members": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "The ids of the member tasks."
+                            }
+                        },
+                        "required": ["name", "members"]
+                    }
                 },
                 "tasks": {
                     "type": "array",

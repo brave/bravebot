@@ -1133,7 +1133,10 @@ pub fn run(
     task.every_tool_in_full = seeded.every_tool_in_full;
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();
-    task.team = seeded.team.clone();
+    task.team = seeded
+        .team
+        .clone()
+        .map(|team| team.stoppable_by(seeded.stop.clone()));
     task.spawn_deadline = seeded.deadline;
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has

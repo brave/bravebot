@@ -38,6 +38,10 @@ pub(super) fn team_board<S: Sink>(
         Ok(open_work) => open_work,
         Err(refusal) => return Produced::problem(refusal),
     };
+    let groups = match groups_in(arguments) {
+        Ok(groups) => groups,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     let acceptance = match acceptance_in(arguments) {
         Ok(acceptance) => acceptance,
         Err(refusal) => return Produced::problem(refusal),
@@ -75,6 +79,12 @@ pub(super) fn team_board<S: Sink>(
     let board = board
         .at_revision(tools.board.as_ref().map_or(0, |held| held.revision()) + 1)
         .with_open_work(open_work);
+    // The groups are checked against the ids the board declared, and a call whose groups fail any
+    // check declares no board (DELEGATE-55).
+    let board = match board.with_groups(groups) {
+        Ok(board) => board,
+        Err(fault) => return Produced::problem(format!("refused: {fault}")),
+    };
     let starting = board.starting_ids().join(", ");
     let starting = match starting.is_empty() {
         true => "none".to_string(),
@@ -201,6 +211,70 @@ fn acceptance_in(arguments: &Value) -> Result<Option<ProposedAcceptance>, String
 
 /// The inputs of the shared-goal form, which are mutually exclusive with `tasks` (TEAMBOARD-8).
 const SHARED_INPUTS: [&str; 3] = ["goal", "peer_count", "kind"];
+
+/// The communication groups a call declares (DELEGATE-55): a list of `{name, members}`. Only the
+/// shared-goal form takes them, so a call that names them beside `tasks` or an append is refused
+/// rather than ignored. The form of each name and the members are checked against the board by
+/// [`bravebot_core::board::Board::with_groups`], and a list longer than the cap is refused before
+/// any element is read.
+fn groups_in(arguments: &Value) -> Result<Vec<bravebot_core::board::CommunicationGroup>, String> {
+    let listed = match arguments.get("groups") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(listed)) => listed,
+        Some(_) => {
+            return Err("error: 'groups' must be a list of {name, members} objects".to_string());
+        }
+    };
+    let shared = SHARED_INPUTS
+        .into_iter()
+        .all(|key| !matches!(arguments.get(key), None | Some(Value::Null)));
+    if !shared || !matches!(arguments.get("tasks"), None | Some(Value::Null)) {
+        return Err(
+            "error: 'groups' belongs to the shared-goal form: give 'goal', 'peer_count' and \
+             'kind' with it, and not with 'tasks'"
+                .to_string(),
+        );
+    }
+    if listed.len() > bravebot_core::board::MOST_GROUPS {
+        return Err(format!(
+            "refused: {}",
+            bravebot_core::board::Fault::TooManyGroups(listed.len())
+        ));
+    }
+    listed
+        .iter()
+        .map(|group| {
+            let name = group.get("name").and_then(Value::as_str);
+            let members = group.get("members").and_then(Value::as_array);
+            let (Some(name), Some(members)) = (name, members) else {
+                return Err(
+                    "error: every group needs 'name', a string, and 'members', a list \
+                            of task ids"
+                        .to_string(),
+                );
+            };
+            if members.len() > bravebot_core::board::MOST_GROUP_MEMBERS {
+                return Err(format!(
+                    "refused: {}",
+                    bravebot_core::board::Fault::GroupSize {
+                        group: name.to_string(),
+                        members: members.len(),
+                    }
+                ));
+            }
+            let members = members
+                .iter()
+                .map(|member| {
+                    member
+                        .as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| "error: 'members' must be a list of task ids".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((name.to_string(), members))
+        })
+        .collect()
+}
 
 /// Whether the call opts the peers into an open-work list (TEAMBOARD-9). Only the shared-goal form
 /// takes the flag, so one that names it beside `tasks` or an append is refused rather than ignored.

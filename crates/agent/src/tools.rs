@@ -49,6 +49,7 @@ mod link;
 mod message;
 mod recall;
 mod team_board;
+mod wait_for_message;
 mod web_search;
 mod work_items;
 use image_generate::image_generate;
@@ -64,9 +65,10 @@ pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
     for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
     offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
-    offer_team_message, offer_tool_loader, offer_web_search, offer_work_items, state_confinement,
-    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
-    state_what_is_held, state_withheld_variables, team_may_call,
+    offer_team_message, offer_tool_loader, offer_wait_for_message, offer_web_search,
+    offer_work_items, state_confinement, state_read_output_answer, state_vet_content_answer,
+    state_watching_route, state_what_is_beside, state_what_is_held, state_withheld_variables,
+    team_may_call,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -3960,6 +3962,11 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
             message::team_message(policy, tools, &arguments)
+        }
+        // A delegate that is a task of a team may wait for a message from another (DELEGATE-55).
+        // Anything else is answered as an unknown name.
+        "wait_for_message" if tools.delegated && policy.swarm() && tools.team.is_some() => {
+            wait_for_message::wait_for_message(tools, &arguments)
         }
         // The peers of a board that opted in share a list of open work (TEAMBOARD-9). A delegate of
         // a board with no list, or a turn that is not a delegate, is answered as an unknown name.
@@ -18359,6 +18366,9 @@ mod tests {
     /// told (MSG-1 to MSG-5, MSG-10, MSG-12).
     mod session_messages;
     mod team_board;
+
+    /// DELEGATE-55: the named groups of a shared-goal board and the bounded wait for a message.
+    mod groups;
 
     /// TEAMBOARD-9: the open-work list the peers of a shared-goal board share.
     mod work_items;

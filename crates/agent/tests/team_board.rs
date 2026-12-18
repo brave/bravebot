@@ -1012,6 +1012,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         board_target: None,
         board_revision: None,
         open_work: None,
+        groups: Vec::new(),
         remaining_rounds: None,
         remaining_tokens: None,
         report: report.map(str::to_string),
@@ -2594,5 +2595,111 @@ fn a_broadcast_and_a_list_with_a_refused_name_reach_each_peer_once_in_the_driver
             .filter(|body| body.contains(PLANNER))
             .all(|body| !body.contains("reached you")),
         "the planner was given the delegate's message in its own frame"
+    );
+}
+
+const GROUP_TEXT: &str = "TO-THE-PAIR-ONLY";
+
+fn grouped_goal(count: u32) -> String {
+    serde_json::json!({
+        "goal": SHARED_GOAL, "peer_count": count, "kind": "reader",
+        "groups": [{"name": "pair", "members": ["peer-1", "peer-2"]}],
+    })
+    .to_string()
+}
+
+/// DELEGATE-55. A shared goal that declares the group `pair` of two of its three peers: a member
+/// sends to it and the other member, which waits, has the text on its next request exactly once, in
+/// the driver's frame; the peer outside the group is refused when it sends and sees nothing of the
+/// text; `wait_for_message` and `message_session` are offered to the peers; and the saved board
+/// holds the group and restores with it.
+///
+/// Rejects: a group text that reaches the sender or the outsider, an outsider's send that is
+/// accepted, a text delivered twice after a wait, and a group lost from the saved board.
+#[test]
+fn a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused() {
+    let to_pair = serde_json::json!({"group": "pair", "text": GROUP_TEXT, "why": "tell the pair"})
+        .to_string();
+    let wait = serde_json::json!({"timeout_seconds": 5}).to_string();
+    let mut conversation = Conversation::new();
+    let bodies = run_turn(
+        "team-group-send",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &grouped_goal(3))),
+            (
+                "You are peer-3,",
+                vec![
+                    tool_request("message_session", &to_pair),
+                    reply_with("peer three done"),
+                ],
+            ),
+            (
+                "You are peer-2,",
+                vec![
+                    tool_request("wait_for_message", &wait),
+                    reply_with("peer two done"),
+                ],
+            ),
+            (
+                "You are peer-1,",
+                vec![
+                    tool_request("message_session", &to_pair),
+                    reply_with("peer one done"),
+                ],
+            ),
+        ],
+    );
+    for n in 1..=3 {
+        for body in requests_of(&bodies, &format!("You are peer-{n},")) {
+            let offered = tool_names(body);
+            assert!(
+                offered.iter().any(|name| name == "wait_for_message"),
+                "peer-{n} was not offered wait_for_message"
+            );
+            assert!(
+                offered.iter().any(|name| name == "message_session"),
+                "peer-{n} was not offered message_session"
+            );
+        }
+    }
+    let holding = |n: u32| {
+        requests_of(&bodies, &format!("You are peer-{n},"))
+            .into_iter()
+            .filter(|body| body.contains(&format!("> {GROUP_TEXT}")))
+            .count()
+    };
+    assert_eq!(
+        holding(2),
+        1,
+        "the other member did not get the text on exactly one request"
+    );
+    assert_eq!(holding(1), 0, "the sender was sent its own text");
+    assert_eq!(holding(3), 0, "a peer outside the group was sent the text");
+    for body in requests_of(&bodies, "You are peer-2,") {
+        if body.contains(&format!("> {GROUP_TEXT}")) {
+            assert!(
+                body.contains("Sender: task \\\"peer-1\\\", delegate d1."),
+                "the frame did not name the sender the driver knows"
+            );
+        }
+    }
+    assert!(
+        requests_of(&bodies, "You are peer-3,")
+            .iter()
+            .any(|body| body.contains("you are not a member of a group named")),
+        "the outsider was not told its send was refused"
+    );
+    let saved = conversation.snapshot().board;
+    assert_eq!(saved[0].groups.len(), 1);
+    assert_eq!(saved[0].groups[0].name, "pair");
+    assert_eq!(saved[0].groups[0].members, ["peer-1", "peer-2"]);
+    assert_eq!(
+        round_trip(&conversation).snapshot().board[0].groups,
+        saved[0].groups,
+        "the group was lost over a resume"
     );
 }

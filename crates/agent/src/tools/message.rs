@@ -8,7 +8,7 @@
 use super::{Produced, Tools, named_argument, names, untrusted_argument};
 use crate::confirm::{Confirmer, MessageDecision, MessageRequest};
 use crate::conversation::Composed;
-use crate::messages::{Delivery, Found, TeamDelivery};
+use crate::messages::{Delivery, Found, GroupReach, TeamDelivery};
 use crate::report::{Reporter, SentMessage};
 use bravebot_core::event::Sink;
 use bravebot_core::message::{
@@ -33,6 +33,9 @@ pub(super) fn team_message<S: Sink>(
 ) -> Produced {
     // A call that gives a `to` list is a send to several tasks or to the board (DELEGATE-54). One
     // that gives only `target` is the send of DELEGATE-42, unchanged.
+    if names(arguments, "group") {
+        return team_message_to_group(policy, tools, arguments);
+    }
     if names(arguments, "to") {
         return team_message_to_many(policy, tools, arguments);
     }
@@ -195,11 +198,84 @@ fn team_message_to_many<S: Sink>(
              board has no other. Nothing was sent.",
         );
     }
+    send_to_each(policy, team, &text, &recipients, &declared)
+}
+
+/// Put the text to the members of the group the call names, and say for each what became of it
+/// (DELEGATE-55).
+///
+/// The group is the board's own record: its name is looked up and the sender's membership read
+/// after the gate has passed for the sender's context, so a delegate that has met untrusted
+/// content learns nothing of the groups. A sender that is not a member, and a name no group has,
+/// are refused in the same words and deliver nothing. The members reached are those within the
+/// sender's routes whose delegates have not ended, never the sender, and each goes through the
+/// gate on its own as in [`team_message_to_many`]. `group` may not be combined with `target` or
+/// `to`, so one send names one audience.
+fn team_message_to_group<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    arguments: &Value,
+) -> Produced {
+    let Some(text) = named_argument(arguments, "text") else {
+        return Produced::problem(
+            "error: 'text' is required and must be a string: what to tell the group",
+        );
+    };
+    let Some(group) = arguments
+        .get("group")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|group| !group.is_empty())
+    else {
+        return Produced::problem("error: 'group' must be the name of a group, a string");
+    };
+    if names(arguments, "target") || names(arguments, "to") {
+        return Produced::problem(
+            "refused: a send names a group or tasks, not both. Nothing was sent.",
+        );
+    }
+    let Some(team) = tools.team.as_ref() else {
+        return Produced::problem("error: no such tool 'message_session'");
+    };
+    let declared = team.mail.declared_through(team.known);
+    let probe = untrusted_argument(EVERYONE.to_string());
+    if let Err(denial) =
+        policy.before_team_message(&probe, &text, &team.own, &[EVERYONE.to_string()])
+    {
+        return Produced::problem(format!("refused: {denial}"));
+    }
+    let recipients = match team.mail.group_reach(group, &team.own, team.known) {
+        GroupReach::NoSuchGroup | GroupReach::NotMember => {
+            return Produced::problem(format!(
+                "refused: you are not a member of a group named '{group}' on this board. Nothing \
+                 was sent."
+            ));
+        }
+        GroupReach::Members(members) if members.is_empty() => {
+            return Produced::problem(format!(
+                "refused: no other member of the group '{group}' is left to reach, since each has \
+                 ended or you are its only member. Nothing was sent."
+            ));
+        }
+        GroupReach::Members(members) => members,
+    };
+    send_to_each(policy, team, &text, &recipients, &declared)
+}
+
+/// Put `text` to each of `recipients` through the gate on its own and answer with what became of
+/// each: the one body DELEGATE-54 and DELEGATE-55 sends share.
+fn send_to_each<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    team: &crate::messages::Team,
+    text: &Labelled<String>,
+    recipients: &[String],
+    declared: &[String],
+) -> Produced {
     let mut lines = Vec::new();
     let mut accepted = 0_usize;
-    for name in &recipients {
+    for name in recipients {
         let target = untrusted_argument(name.clone());
-        let message = match policy.before_team_message(&target, &text, &team.own, &declared) {
+        let message = match policy.before_team_message(&target, text, &team.own, declared) {
             Ok(message) => message,
             Err(denial) => {
                 lines.push(format!("refused: task '{name}': {denial}"));

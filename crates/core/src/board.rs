@@ -37,6 +37,20 @@ pub const MOST_TASKS: usize = 64;
 /// The most characters an id holds.
 pub const MOST_ID_CHARACTERS: usize = 64;
 
+/// The most communication groups a shared-goal board declares (DELEGATE-55).
+pub const MOST_GROUPS: usize = 8;
+
+/// The most members one group holds (DELEGATE-55).
+pub const MOST_GROUP_MEMBERS: usize = 32;
+
+/// The most characters a group's name holds (DELEGATE-55). A name is of the form [`valid_id`]
+/// describes, so it holds no ':' and no space.
+pub const MOST_GROUP_NAME_CHARACTERS: usize = 32;
+
+/// One communication group as a board holds it: its name and the ids of its members, in the order
+/// the planner wrote them (DELEGATE-55).
+pub type CommunicationGroup = (String, Vec<String>);
+
 /// The values a task's `isolation` may take, the two `spawn_agent` takes for a delegate that works
 /// in a checkout of its own (TEAMBOARD-1, CHECKOUT-1). A task that names none works in the
 /// directory the planner works in.
@@ -165,8 +179,22 @@ pub enum Fault {
     NothingProtected,
     /// A held-back task does not depend on the reviewer.
     ProtectedDoesNotFollowReviewer { task: String, reviewer: String },
-    /// The producer or the reviewer is named as a held-back task.
+    /// The protected task is the producer or the reviewer.
     ProtectedIsPartOfThePair(String),
+    /// More than [`MOST_GROUPS`] groups, said with the count (DELEGATE-55).
+    TooManyGroups(usize),
+    /// A group name that is not of the form [`valid_id`] describes within
+    /// [`MOST_GROUP_NAME_CHARACTERS`] characters.
+    BadGroupName(String),
+    /// Two groups with this name.
+    RepeatedGroup(String),
+    /// A group with fewer than two members, which reaches nobody, or more than
+    /// [`MOST_GROUP_MEMBERS`].
+    GroupSize { group: String, members: usize },
+    /// A group names a member the board does not declare.
+    UnknownGroupMember { group: String, member: String },
+    /// A group names one member twice.
+    RepeatedGroupMember { group: String, member: String },
 }
 
 impl fmt::Display for Fault {
@@ -235,6 +263,28 @@ impl fmt::Display for Fault {
                 "task '{id}' is the producer or the reviewer and cannot also be held back for \
                  their acceptance"
             ),
+            Self::TooManyGroups(count) => write!(
+                f,
+                "the call declares {count} groups and a board declares at most {MOST_GROUPS}"
+            ),
+            Self::BadGroupName(name) => write!(
+                f,
+                "the group name '{name}' is not a name: use up to {MOST_GROUP_NAME_CHARACTERS} \
+                 ASCII letters, digits, '.', '_' and '-', beginning with a letter or a digit"
+            ),
+            Self::RepeatedGroup(name) => write!(f, "two groups have the name '{name}'"),
+            Self::GroupSize { group, members } => write!(
+                f,
+                "the group '{group}' has {members} member(s); a group has from 2 to \
+                 {MOST_GROUP_MEMBERS}"
+            ),
+            Self::UnknownGroupMember { group, member } => write!(
+                f,
+                "the group '{group}' names '{member}', which the board does not declare"
+            ),
+            Self::RepeatedGroupMember { group, member } => {
+                write!(f, "the group '{group}' names '{member}' twice")
+            }
         }
     }
 }
@@ -548,6 +598,10 @@ pub struct Board {
     /// Whether the peers of this board also share a driver-owned list of open work (TEAMBOARD-9).
     /// Set by the driver when a shared-goal board opts in, and by nothing a peer says.
     open_work: bool,
+    /// The communication groups of a shared-goal board (DELEGATE-55), checked against the task ids.
+    /// Set by the driver from the planner's own call or from a session record, and by nothing a
+    /// peer says.
+    groups: Vec<CommunicationGroup>,
 }
 
 impl Board {
@@ -578,6 +632,7 @@ impl Board {
             tasks: declared.into_iter().map(Task::waiting).collect(),
             revision: 1,
             open_work: false,
+            groups: Vec::new(),
         })
     }
 
@@ -682,7 +737,57 @@ impl Board {
             checkpoint: self.checkpoint.clone(),
             // An append keeps the board's opt-in, as it keeps its checkpoint.
             open_work: self.open_work,
+            // An append keeps the groups as declared: a task it adds is a member of none.
+            groups: self.groups.clone(),
         })
+    }
+
+    /// This board with the communication `groups` the planner declared (DELEGATE-55), or the fault
+    /// that refuses them.
+    ///
+    /// Checks the count, each name's form and length, repeated names, each group's size, a member
+    /// the board does not declare and a member named twice, against the ids of this board's tasks.
+    /// Nothing is kept of groups that fail any of them. A name has the form of an id, so it holds
+    /// no ':' and cannot be taken for anything else a send names.
+    pub fn with_groups(mut self, groups: Vec<CommunicationGroup>) -> Result<Self, Fault> {
+        if groups.len() > MOST_GROUPS {
+            return Err(Fault::TooManyGroups(groups.len()));
+        }
+        for (at, (name, members)) in groups.iter().enumerate() {
+            if !valid_id(name) || name.len() > MOST_GROUP_NAME_CHARACTERS {
+                return Err(Fault::BadGroupName(name.clone()));
+            }
+            if groups[..at].iter().any(|(earlier, _)| earlier == name) {
+                return Err(Fault::RepeatedGroup(name.clone()));
+            }
+            if !(2..=MOST_GROUP_MEMBERS).contains(&members.len()) {
+                return Err(Fault::GroupSize {
+                    group: name.clone(),
+                    members: members.len(),
+                });
+            }
+            for (place, member) in members.iter().enumerate() {
+                if !self.tasks.iter().any(|task| task.id == *member) {
+                    return Err(Fault::UnknownGroupMember {
+                        group: name.clone(),
+                        member: member.clone(),
+                    });
+                }
+                if members[..place].contains(member) {
+                    return Err(Fault::RepeatedGroupMember {
+                        group: name.clone(),
+                        member: member.clone(),
+                    });
+                }
+            }
+        }
+        self.groups = groups;
+        Ok(self)
+    }
+
+    /// The communication groups this board declared, in the order written (DELEGATE-55).
+    pub fn groups(&self) -> &[CommunicationGroup] {
+        &self.groups
     }
 
     /// This board with the open-work list switched on or off (TEAMBOARD-9). Only driver code calls
@@ -2067,5 +2172,146 @@ mod tests {
         );
         assert_eq!(declare(acceptance("a", "b", &[])), Fault::NothingProtected);
         assert!(Board::declare_with(tasks(), Some(acceptance("a", "b", &["c"]))).is_ok());
+    }
+
+    fn three_peers() -> Board {
+        Board::declare(vec![task("a", &[]), task("b", &[]), task("c", &[])])
+            .unwrap_or_else(|fault| panic!("a board: {fault}"))
+    }
+
+    fn group(name: &str, members: &[&str]) -> CommunicationGroup {
+        (
+            name.to_string(),
+            members.iter().map(|member| (*member).to_string()).collect(),
+        )
+    }
+
+    /// DELEGATE-55. A group is a name and two or more distinct ids the board declares: a good list
+    /// is kept in the order written, and a board holds none until one is declared.
+    ///
+    /// Rejects: groups that are dropped, reordered or invented.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn groups_are_kept_as_declared_and_a_board_has_none_by_default() {
+        assert!(three_peers().groups().is_empty());
+        let board = three_peers()
+            .with_groups(vec![
+                group("pair", &["b", "a"]),
+                group("all.3_x-y", &["a", "b", "c"]),
+            ])
+            .expect("good groups");
+        assert_eq!(
+            board.groups(),
+            [
+                group("pair", &["b", "a"]),
+                group("all.3_x-y", &["a", "b", "c"])
+            ]
+        );
+        let none = three_peers().with_groups(Vec::new()).expect("no groups");
+        assert!(none.groups().is_empty());
+    }
+
+    /// DELEGATE-55. A group is refused whole, with its reason, for a name that is not an id or is
+    /// over its cap, a repeated name, a size outside 2 to the cap, a member the board does not
+    /// declare, a member named twice and more groups than the cap. Nothing of a refused list is kept.
+    ///
+    /// Rejects: a name with a space or a colon, a one-member group, a group naming a task that does
+    /// not exist, and a cap that truncates.
+    #[test]
+    fn groups_are_checked_against_the_board_and_the_caps() {
+        let refused = |groups: Vec<CommunicationGroup>| match three_peers().with_groups(groups) {
+            Ok(_) => panic!("the groups were accepted"),
+            Err(fault) => fault,
+        };
+        for bad in ["", "has space", "a:b", "-lead", "bell\u{7}", "naïve"] {
+            assert_eq!(
+                refused(vec![group(bad, &["a", "b"])]),
+                Fault::BadGroupName(bad.to_string())
+            );
+        }
+        let long = "g".repeat(MOST_GROUP_NAME_CHARACTERS + 1);
+        assert_eq!(
+            refused(vec![group(&long, &["a", "b"])]),
+            Fault::BadGroupName(long)
+        );
+        let longest = "g".repeat(MOST_GROUP_NAME_CHARACTERS);
+        assert!(
+            three_peers()
+                .with_groups(vec![group(&longest, &["a", "b"])])
+                .is_ok(),
+            "a name at the cap was refused"
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a", "b"]), group("g", &["b", "c"])]),
+            Fault::RepeatedGroup("g".to_string())
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a"])]),
+            Fault::GroupSize {
+                group: "g".to_string(),
+                members: 1
+            }
+        );
+        assert_eq!(
+            refused(vec![group("g", &[])]),
+            Fault::GroupSize {
+                group: "g".to_string(),
+                members: 0
+            }
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a", "nobody"])]),
+            Fault::UnknownGroupMember {
+                group: "g".to_string(),
+                member: "nobody".to_string()
+            }
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a", "b", "a"])]),
+            Fault::RepeatedGroupMember {
+                group: "g".to_string(),
+                member: "a".to_string()
+            }
+        );
+        let many: Vec<CommunicationGroup> = (0..=MOST_GROUPS)
+            .map(|n| group(&format!("g{n}"), &["a", "b"]))
+            .collect();
+        assert_eq!(refused(many.clone()), Fault::TooManyGroups(MOST_GROUPS + 1));
+        assert!(
+            three_peers()
+                .with_groups(many.into_iter().take(MOST_GROUPS).collect())
+                .is_ok(),
+            "exactly the cap was refused"
+        );
+        let over: Vec<String> = (0..=MOST_GROUP_MEMBERS).map(|n| format!("t{n}")).collect();
+        let board = Board::declare(over.iter().map(|id| task(id, &[])).collect())
+            .unwrap_or_else(|fault| panic!("a board: {fault}"));
+        let members: Vec<&str> = over.iter().map(String::as_str).collect();
+        assert_eq!(
+            board.clone().with_groups(vec![group("g", &members)]).err(),
+            Some(Fault::GroupSize {
+                group: "g".to_string(),
+                members: MOST_GROUP_MEMBERS + 1
+            })
+        );
+        assert!(
+            board
+                .with_groups(vec![group("g", &members[..MOST_GROUP_MEMBERS])])
+                .is_ok(),
+            "a group at the member cap was refused"
+        );
+    }
+
+    /// DELEGATE-55. An append keeps the groups as declared and gives a new task no membership.
+    ///
+    /// Rejects: an append that drops the groups or adds the new task to one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_append_keeps_the_groups_and_adds_no_member() {
+        let board = three_peers()
+            .with_groups(vec![group("g", &["a", "b"])])
+            .expect("groups");
+        let appended = board.appended(1, vec![task("d", &[])]).expect("an append");
+        assert_eq!(appended.groups(), [group("g", &["a", "b"])]);
     }
 }

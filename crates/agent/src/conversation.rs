@@ -741,6 +741,15 @@ impl Conversation {
                 .mail
                 .work_rows()
                 .map(|items| items.into_iter().map(StoredItem::from_row).collect());
+            first.groups = self
+                .board
+                .groups()
+                .iter()
+                .map(|(name, members)| StoredGroup {
+                    name: name.clone(),
+                    members: members.clone(),
+                })
+                .collect();
         }
         rows
     }
@@ -782,6 +791,7 @@ impl Conversation {
             self.mail
                 .open_work(bravebot_core::work::WorkList::default());
         }
+        self.mail.declare_groups(board.groups().to_vec());
         self.board = board;
     }
 
@@ -2411,6 +2421,11 @@ pub struct StoredTask {
     /// with no list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_work: Option<Vec<StoredItem>>,
+    /// The board's communication groups (DELEGATE-55), on the first row with `board_target`. Left
+    /// out where there are none, which is where a record written without it reads. A record is
+    /// checked against the tasks as a written call is, and one that fails restores no group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<StoredGroup>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2434,6 +2449,14 @@ pub struct StoredTask {
     pub remaining_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+}
+
+/// One communication group as the session record holds it (DELEGATE-55).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredGroup {
+    pub name: String,
+    #[serde(default)]
+    pub members: Vec<String>,
 }
 
 /// One item of the open-work list as the session record holds it: plain words, and no label,
@@ -2480,6 +2503,7 @@ impl StoredTask {
             board_target: None,
             board_revision: None,
             open_work: None,
+            groups: Vec::new(),
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2704,6 +2728,14 @@ impl Conversation {
             .board
             .first_mut()
             .and_then(|row| row.open_work.take());
+        let stored_groups: Vec<(String, Vec<String>)> = snapshot
+            .board
+            .first_mut()
+            .map(|row| std::mem::take(&mut row.groups))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|group| (group.name, group.members))
+            .collect();
         // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
         let revision = snapshot
             .board
@@ -2720,6 +2752,13 @@ impl Conversation {
         )
         .at_revision(revision)
         .with_open_work(stored_work.is_some());
+        // The record can be edited, so the groups are checked against the tasks as a written call
+        // is, and a record whose groups fail restores none: a board with fewer groups sends
+        // nothing a group would have allowed.
+        let board = match board.clone().with_groups(stored_groups) {
+            Ok(grouped) => grouped,
+            Err(_) => board,
+        };
         if let Some(count) = target {
             board.control().set(count);
         }
@@ -2748,6 +2787,7 @@ impl Conversation {
             });
             mail.open_work(list);
         }
+        mail.declare_groups(board.groups().to_vec());
 
         Self {
             messages,
@@ -3855,6 +3895,67 @@ mod tests {
         assert!(!resumed.board().open_work());
         assert!(resumed.mail().work_rows().is_none());
         assert_eq!(resumed.board().tasks().len(), 2);
+    }
+
+    /// DELEGATE-55. The groups are part of the record: they come back in the board and in the
+    /// mailbox, so a restored member still reaches the others, a non-member still does not, a record
+    /// written before groups existed reads as a board with none, and a record edited to name a task
+    /// the board does not have restores no group.
+    ///
+    /// Rejects: groups dropped by a save, a restored mailbox that lets nobody or everybody send to a
+    /// group, an older record that fails to read, and an edited record that keeps a bad group.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_groups_survive_a_save_and_an_older_record_has_none() {
+        let declared = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let members = |ids: &[&str]| ids.iter().map(|id| (*id).to_string()).collect::<Vec<_>>();
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![
+                declared("peer-1"),
+                declared("peer-2"),
+                declared("peer-3"),
+            ])
+            .expect("a board")
+            .with_groups(vec![("pair".to_string(), members(&["peer-1", "peer-2"]))])
+            .expect("groups"),
+        );
+        let written = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+        let restored = Conversation::restored(serde_json::from_str(&written).expect("reads"));
+        assert_eq!(
+            restored.board().groups(),
+            [("pair".to_string(), members(&["peer-1", "peer-2"]))]
+        );
+        assert_eq!(restored.mail().group_rows(), restored.board().groups());
+        assert_eq!(restored.stored_board()[0].groups.len(), 1);
+
+        let mut older = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        older["board"][0]
+            .as_object_mut()
+            .expect("a row")
+            .remove("groups")
+            .expect("the groups are written on the first row");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        let resumed = Conversation::restored(older);
+        assert!(resumed.board().groups().is_empty());
+        assert!(resumed.mail().group_rows().is_empty());
+        assert_eq!(resumed.board().tasks().len(), 3);
+        assert!(resumed.stored_board()[0].groups.is_empty());
+
+        let mut edited = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        edited["board"][0]["groups"][0]["members"] = serde_json::json!(["peer-1", "peer-9"]);
+        let edited: Snapshot = serde_json::from_value(edited).expect("an edited record reads");
+        let edited = Conversation::restored(edited);
+        assert!(edited.board().groups().is_empty(), "a bad group was kept");
+        assert!(edited.mail().group_rows().is_empty());
+        assert_eq!(edited.board().tasks().len(), 3);
     }
 
     /// A session that outlives the process has to come back as what it was, integrity included.

@@ -32,7 +32,7 @@ fn call(arguments: &serde_json::Value) -> ToolCall {
 /// What `dispatch` answers a `team_board` call with, and the board it produced, from a policy
 /// built by `make` and tools set by `set`.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn board_call(
+pub(super) fn board_call(
     arguments: &serde_json::Value,
     swarm: bool,
     met: Integrity,
@@ -56,7 +56,7 @@ fn board_call(
     (said, output.board)
 }
 
-fn tasks(list: &[(&str, &[&str])]) -> serde_json::Value {
+pub(super) fn tasks(list: &[(&str, &[&str])]) -> serde_json::Value {
     json!({"tasks": list.iter().map(|(id, dependencies)| json!({
         "id": id,
         "title": format!("title of {id}"),
@@ -183,7 +183,7 @@ fn a_new_board_is_refused_while_a_task_of_the_old_one_is_running() {
 
 // The shared-goal launch form (TEAMBOARD-8).
 
-fn shared(count: impl Into<serde_json::Value>) -> serde_json::Value {
+pub(super) fn shared(count: impl Into<serde_json::Value>) -> serde_json::Value {
     let count: serde_json::Value = count.into();
     json!({"goal": "Find the flaky tests", "peer_count": count, "kind": "reader"})
 }
@@ -1086,9 +1086,14 @@ fn a_message_is_text_only_and_a_text_written_like_a_reference_is_carried_as_the_
         .map(String::as_str)
         .collect();
     fields.sort_unstable();
-    // `to` is the recipient list of DELEGATE-54: task ids as text, which the gate reads on its own
-    // for each name. It takes no file, reference or content either.
-    assert_eq!(fields, ["target", "text", "to", "why"], "a field was added");
+    // `to` is the recipient list of DELEGATE-54 and `group` the name of one of the board's groups
+    // (DELEGATE-55): task ids and a name as text, which the gate reads on its own for each name.
+    // Neither takes a file, reference or content.
+    assert_eq!(
+        fields,
+        ["group", "target", "text", "to", "why"],
+        "a field was added"
+    );
 
     let mail = a_team();
     let words = "ref:0 and @notes.txt and path_ref ref:1 and <SECRET>";

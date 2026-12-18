@@ -28,6 +28,12 @@ pub const MOST_TEAM_RECIPIENTS: usize = 16;
 /// can never name a task.
 pub const EVERYONE: &str = "*";
 
+/// The most seconds one `wait_for_message` call waits (DELEGATE-55).
+pub const MOST_WAIT_SECONDS: u64 = 120;
+
+/// The seconds a `wait_for_message` call waits where it names none (DELEGATE-55).
+pub const DEFAULT_WAIT_SECONDS: u64 = 30;
+
 /// The facts about one message between delegates of a team that the trail keeps, and none of its
 /// words (DELEGATE-47, MSG-11).
 #[derive(Debug, Clone, Copy)]

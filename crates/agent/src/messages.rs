@@ -317,7 +317,51 @@ struct Mail {
     /// The open-work list of a board whose person opted in (TEAMBOARD-9), under the same lock as
     /// the inboxes, so a claim and the end of its owner are ordered by one mutex.
     work: Option<bravebot_core::work::WorkList>,
+    /// The communication groups a shared-goal board declared (DELEGATE-55): name to the ids of the
+    /// tasks that are members, in the order the planner wrote them. Set once by the driver when it
+    /// accepts the board, and by nothing a message or a tool call says.
+    groups: std::collections::BTreeMap<String, Vec<String>>,
 }
+
+/// What a send to a group found (DELEGATE-55).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupReach {
+    /// The board declares no group of that name.
+    NoSuchGroup,
+    /// The group exists and the sender is not a member of it.
+    NotMember,
+    /// The members the send reaches: within the sender's routes, not the sender, and not a task
+    /// whose delegate has ended, in the board's order.
+    Members(Vec<String>),
+}
+
+/// How a bounded wait for a message ended (DELEGATE-55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    /// A message is held for the waiting task. It is not taken: the delegate is given it with its
+    /// next request, once.
+    Message,
+    /// The time ran out with nothing held.
+    Timeout,
+    /// The delegate was asked to stop, or the turn was.
+    Cancelled,
+}
+
+impl Waited {
+    /// The word the planner and the trail are given.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// How long a bounded wait sleeps on the mailbox before it looks at the cancel flags again. A
+/// message wakes the wait at once through the condition variable; only a stop, which has nothing to
+/// signal with, waits for the next look.
+pub const WAIT_LOOK: std::time::Duration = std::time::Duration::from_millis(25);
 
 /// A message the driver accepted that its receiver's delegate ended without taking (DELEGATE-54).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +395,9 @@ pub struct Accounting {
 #[derive(Debug, Default)]
 pub struct TeamMail {
     inner: std::sync::Mutex<Mail>,
+    /// Signalled under the same lock whenever a message is put in an inbox, which is what a bounded
+    /// wait sleeps on.
+    arrived: std::sync::Condvar,
 }
 
 impl TeamMail {
@@ -361,6 +408,95 @@ impl TeamMail {
                 declared,
                 ..Mail::default()
             }),
+            arrived: std::sync::Condvar::new(),
+        }
+    }
+
+    /// Record the groups the board declared, replacing any (DELEGATE-55). Called by the driver when
+    /// it accepts or restores a board, with names and members the board already checked.
+    pub fn declare_groups(&self, groups: Vec<(String, Vec<String>)>) {
+        self.lock().groups = groups.into_iter().collect();
+    }
+
+    /// The groups as the board and a session record hold them, in name order.
+    pub fn group_rows(&self) -> Vec<(String, Vec<String>)> {
+        self.lock()
+            .groups
+            .iter()
+            .map(|(name, members)| (name.clone(), members.clone()))
+            .collect()
+    }
+
+    /// Who a send from the task `own` to the group `group` reaches (DELEGATE-55). Decided from the
+    /// driver's membership only: membership is not an argument of the send.
+    pub fn group_reach(&self, group: &str, own: &str, known: usize) -> GroupReach {
+        let mail = self.lock();
+        let Some(members) = mail.groups.get(group) else {
+            return GroupReach::NoSuchGroup;
+        };
+        if !members.iter().any(|member| member == own) {
+            return GroupReach::NotMember;
+        }
+        GroupReach::Members(
+            mail.declared
+                .iter()
+                .take(known)
+                .filter(|id| {
+                    id.as_str() != own
+                        && !mail.ended.contains(*id)
+                        && members.iter().any(|member| member == *id)
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Whether a message is held for `task`, which the next request will take.
+    pub fn holds_for(&self, task: &str) -> bool {
+        self.lock()
+            .inboxes
+            .get(task)
+            .is_some_and(|inbox| !inbox.is_empty())
+    }
+
+    /// Block the caller until a message is held for `task`, `timeout` has passed, or `cancelled`
+    /// says so, and say which (DELEGATE-55).
+    ///
+    /// Sleeps on the condition variable under the mailbox lock, so a message wakes it at once and
+    /// nothing is polled but the cancel flags, every [`WAIT_LOOK`]. Takes nothing out of the inbox:
+    /// a message that ends the wait is delivered once, with the delegate's next request, and one
+    /// held when it is cancelled stays held. Cancellation is checked before the inbox, so a stopped
+    /// delegate does not go on.
+    pub fn wait_for_message(
+        &self,
+        task: &str,
+        timeout: std::time::Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> Waited {
+        let until = std::time::Instant::now().checked_add(timeout);
+        let mut mail = self.lock();
+        loop {
+            if cancelled() {
+                return Waited::Cancelled;
+            }
+            if mail
+                .inboxes
+                .get(task)
+                .is_some_and(|inbox| !inbox.is_empty())
+            {
+                return Waited::Message;
+            }
+            let left = until.map_or(WAIT_LOOK, |until| {
+                until.saturating_duration_since(std::time::Instant::now())
+            });
+            if left.is_zero() {
+                return Waited::Timeout;
+            }
+            mail = self
+                .arrived
+                .wait_timeout(mail, left.min(WAIT_LOOK))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
     }
 
@@ -575,6 +711,7 @@ impl TeamMail {
                 label,
                 text: text.to_string(),
             });
+        self.arrived.notify_all();
         TeamDelivery::Queued(mail.started.get(to_task).copied())
     }
 
@@ -603,6 +740,9 @@ pub struct Team {
     /// How many tasks the board held when this delegate started. Only those are the targets of its
     /// messages, so an append gives it no new route (DELEGATE-49).
     pub(crate) known: usize,
+    /// The handle a person's stop reaches this delegate by, set where the driver starts the
+    /// delegate. A bounded wait ends at once when it is asked (DELEGATE-55).
+    pub(crate) stop: Option<bravebot_core::cancel::DelegateStop>,
 }
 
 impl Team {
@@ -617,7 +757,15 @@ impl Team {
             own: own.into(),
             id,
             known,
+            stop: None,
         }
+    }
+
+    /// This team handle, with the stop handle of the delegate it is given to.
+    #[must_use]
+    pub fn stoppable_by(mut self, stop: bravebot_core::cancel::DelegateStop) -> Self {
+        self.stop = Some(stop);
+        self
     }
 }
 
