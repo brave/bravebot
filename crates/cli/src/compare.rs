@@ -385,8 +385,10 @@ mod tests {
         );
     }
 
-    /// A file of exactly [`MOST_BYTES`] is read whole, one byte more is refused, and a file that is
-    /// not there is refused too.
+    /// CLI-44 reads the person's file only up to 8 MiB, because a list of runs is a few lines each
+    /// and a larger file is not one, so it is refused before anything is drawn. A file of exactly
+    /// `MOST_BYTES` is still read, which fails if the comparison `<=` becomes `<`, and one more byte
+    /// is refused, which fails if the bound is dropped and a file of any size is read into memory.
     #[test]
     fn a_file_is_read_up_to_the_most_bytes_and_no_further() {
         let scratch = Scratch::new("most-bytes");
