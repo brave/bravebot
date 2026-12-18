@@ -545,6 +545,9 @@ pub struct Board {
     /// each append (TEAMBOARD-6). 0 for no board. Only driver code sets it.
     revision: u64,
     checkpoint: Option<Checkpoint>,
+    /// Whether the peers of this board also share a driver-owned list of open work (TEAMBOARD-9).
+    /// Set by the driver when a shared-goal board opts in, and by nothing a peer says.
+    open_work: bool,
 }
 
 impl Board {
@@ -574,6 +577,7 @@ impl Board {
             target: Target::default(),
             tasks: declared.into_iter().map(Task::waiting).collect(),
             revision: 1,
+            open_work: false,
         })
     }
 
@@ -676,7 +680,22 @@ impl Board {
             tasks,
             revision: self.revision + 1,
             checkpoint: self.checkpoint.clone(),
+            // An append keeps the board's opt-in, as it keeps its checkpoint.
+            open_work: self.open_work,
         })
+    }
+
+    /// This board with the open-work list switched on or off (TEAMBOARD-9). Only driver code calls
+    /// it: from the planner's own `open_work` flag on a shared-goal call, or from a session record.
+    #[must_use]
+    pub fn with_open_work(mut self, open_work: bool) -> Self {
+        self.open_work = open_work && !self.tasks.is_empty();
+        self
+    }
+
+    /// Whether the peers of this board share a list of open work (TEAMBOARD-9).
+    pub fn open_work(&self) -> bool {
+        self.open_work
     }
 
     /// How many times the task list has been written, 0 where there is no board (TEAMBOARD-6).
