@@ -20827,7 +20827,7 @@ fn typing_detach_leaves_a_session_running_without_sending_it() {
 fn detaching_from_a_session_that_holds_a_question_leaves_it_held() {
     let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
     let home = ShortHome::new();
-    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+    let (mut host, socket) = a_started_host(&home, &gateway, "{}");
 
     let until = std::time::Instant::now() + Duration::from_secs(60);
     loop {
@@ -20849,6 +20849,10 @@ fn detaching_from_a_session_that_holds_a_question_leaves_it_held() {
     assert!(shown.contains("Attached to"), "{shown}");
     assert!(shown.contains("Detached from"), "{shown}");
 
+    // Waits for nothing that happens: the check is that the model is never asked, so no event
+    // exists to wait on, and the time is how long a wrong send of the held question would have to
+    // show up in. The answer below shows the channel does count a request, so a quiet channel here
+    // is not one that cannot fire.
     std::thread::sleep(Duration::from_millis(500));
     let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
     assert!(listed.contains("needs input"), "{listed}");
@@ -20856,6 +20860,38 @@ fn detaching_from_a_session_that_holds_a_question_leaves_it_held() {
         gateway.asked.try_recv().is_err(),
         "the model was asked though the question was never answered"
     );
+
+    // Answering the held question is what makes the model asked, as the first test of this file
+    // does: the earlier attachment may not have been given up yet, so the attach is tried until it
+    // is taken.
+    {
+        use std::os::unix::net::UnixStream;
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let mut terminal = UnixStream::connect(&socket).expect("attach");
+            terminal
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .expect("timeout");
+            writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
+            let mut seen = BufReader::new(terminal.try_clone().expect("clone"));
+            if shown_until_any(&mut seen, &["trust this directory?", "attached\n"])
+                .contains("trust this directory?")
+            {
+                writeln!(terminal, "n").expect("answer the question");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "never attached to answer the held question"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    let asked = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the model was not asked once the question was answered");
+    assert!(asked.contains("fix the build"), "{asked}");
 
     let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
     host.wait().ok();

@@ -688,7 +688,7 @@ fn talk(roster: &Roster, seen: &Seen) -> Attachment {
 /// [`talk`], where the session has `answer_within` to answer the attach.
 #[cfg(unix)]
 fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration) -> Attachment {
-    use std::io::{BufRead, BufReader};
+    use std::io::BufReader;
 
     let name = shown(&seen.job.name);
     let Some(mut stream) = roster
@@ -724,14 +724,35 @@ fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration)
     eprintln!("{}", t!(attach_joined, name = name.clone()));
     eprintln!("{}", mode_line(seen.job.mode));
 
-    let sending = stream;
+    attached(
+        &mut from,
+        stream,
+        || std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+        &name,
+    )
+}
+
+/// An attachment the session has answered: what the person types goes to the session, what the
+/// session sends is drawn to `out`, and the attachment ends as [`Attachment::Detached`] only where
+/// a typed line `/detach` ended it. The end of the input and a socket the session closed are
+/// [`Attachment::Left`]. `input` opens the person's input on the thread that reads it, since the
+/// lock on the standard input cannot move between threads.
+#[cfg(unix)]
+fn attached<R: std::io::BufRead>(
+    from: &mut impl std::io::Read,
+    sending: std::os::unix::net::UnixStream,
+    input: impl FnOnce() -> R + Send + 'static,
+    out: &mut impl Write,
+    name: &str,
+) -> Attachment {
     let detached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let typed_detach = std::sync::Arc::clone(&detached);
     let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let input_finished = std::sync::Arc::clone(&finished);
     let typing = std::thread::spawn(move || {
         let mut sending = sending;
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        for line in input().lines().map_while(Result::ok) {
             if leaves(&line) {
                 typed_detach.store(true, std::sync::atomic::Ordering::SeqCst);
                 break;
@@ -746,12 +767,12 @@ fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration)
         let _ = sending.shutdown(std::net::Shutdown::Both);
     });
 
-    draw_until_finished(&mut from, &mut std::io::stdout().lock(), &finished);
+    draw_until_finished(from, out, &finished);
     if detached.load(std::sync::atomic::Ordering::SeqCst) {
         // The thread ends right after it sets the flag, so this wait is for it to have gone and
         // given up the standard input before the list reads the terminal.
         typing.join().ok();
-        eprintln!("{}", t!(attach_detached, name = name));
+        eprintln!("{}", t!(attach_detached, name = name.to_string()));
         Attachment::Detached
     } else {
         eprintln!("{}", t!(attach_left));
@@ -2559,5 +2580,127 @@ mod the_reply_answer {
             b"secret\nreply\nhello\n"
         );
         assert_eq!(told, Ok(sent()));
+    }
+}
+
+/// BG-9: what ends an attachment decides whether the list opens again, so a typed `/detach` is
+/// `Detached` and every other ending is `Left`. The input is a reader handed to the attachment, and
+/// the session is a socket pair end the test holds.
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+mod the_ending_of_an_attachment {
+    use super::*;
+    use std::io::{BufRead, BufReader, Cursor};
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
+
+    /// How long a test waits for an ending or for what the session read before it fails.
+    const WATCHDOG: Duration = Duration::from_secs(10);
+
+    /// The terminal's end and the session's end of a connection. Each read of the terminal's end
+    /// waits 20 ms, as the poll of an attached terminal does, and the bound is set here because a
+    /// socket the session has closed refuses it on macOS.
+    fn a_connection() -> (UnixStream, UnixStream) {
+        let (client, session) = UnixStream::pair().expect("a pair");
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .expect("a bound on each read");
+        (client, session)
+    }
+
+    /// Attaches the terminal end `client` with `input` as what the person types, on a thread of its
+    /// own so an attachment that never ends fails at `WATCHDOG` and not by hanging. Gives how it
+    /// ended and what it drew.
+    fn attached_with<R: BufRead + Send + 'static>(
+        client: UnixStream,
+        input: R,
+    ) -> (Attachment, Vec<u8>) {
+        let mut from = client.try_clone().expect("a second handle");
+        let (done, ended) = channel();
+        std::thread::spawn(move || {
+            let mut drawn = Vec::new();
+            let ending = attached(&mut from, client, move || input, &mut drawn, "build");
+            done.send((ending, drawn)).ok();
+        });
+        ended
+            .recv_timeout(WATCHDOG)
+            .expect("the attachment did not end")
+    }
+
+    /// The session end: collects the lines it is sent until the terminal closes its end, and gives
+    /// them on the returned channel when it has.
+    fn session_reading(session: UnixStream) -> Receiver<Vec<String>> {
+        session
+            .set_read_timeout(Some(WATCHDOG))
+            .expect("a bound on the read");
+        let (done, heard) = channel();
+        std::thread::spawn(move || {
+            let lines = BufReader::new(session)
+                .lines()
+                .map_while(Result::ok)
+                .collect();
+            done.send(lines).ok();
+        });
+        heard
+    }
+
+    fn heard(lines: &Receiver<Vec<String>>) -> Vec<String> {
+        lines
+            .recv_timeout(WATCHDOG)
+            .expect("the terminal never closed its end")
+    }
+
+    /// A typed `/detach` is `Detached` and is not sent to the session, and a line written before
+    /// it is. The line may have spaces around it.
+    #[test]
+    fn a_typed_detach_ends_the_attachment_as_detached_and_is_not_sent() {
+        let (client, session) = a_connection();
+        let lines = session_reading(session);
+        let (ending, _) =
+            attached_with(client, Cursor::new(b"hello\n  /detach  \nlater\n".to_vec()));
+        assert!(matches!(ending, Attachment::Detached), "{ending:?}");
+        assert_eq!(heard(&lines), ["hello"]);
+    }
+
+    /// The end of the person's input without `/detach` is `Left`, and what was typed was sent.
+    #[test]
+    fn the_end_of_input_without_a_detach_ends_the_attachment_as_left() {
+        let (client, session) = a_connection();
+        let lines = session_reading(session);
+        let (ending, _) = attached_with(client, Cursor::new(b"hello\n".to_vec()));
+        assert!(matches!(ending, Attachment::Left), "{ending:?}");
+        assert_eq!(heard(&lines), ["hello"]);
+    }
+
+    /// A session that closes its socket while the person's input is still open is `Left`, and what
+    /// it sent before is drawn.
+    #[test]
+    fn a_session_that_closes_its_socket_ends_the_attachment_as_left() {
+        use std::io::Write as _;
+        let (client, mut session) = a_connection();
+        // The person's input stays open: the end of it is held by the test until the result is in.
+        let (typing, input) = UnixStream::pair().expect("a pair");
+        session.write_all(b"from the session\n").expect("a write");
+        drop(session);
+        let (ending, drawn) = attached_with(client, BufReader::new(input));
+        drop(typing);
+        assert!(matches!(ending, Attachment::Left), "{ending:?}");
+        assert_eq!(drawn, b"from the session\n");
+    }
+
+    /// Only the line `/detach` detaches. A line that contains it or has more on it is sent on, and
+    /// the attachment, which ends by the end of the input, is `Left`.
+    #[test]
+    fn a_line_that_is_not_only_a_detach_is_sent_on_and_does_not_detach() {
+        let (client, session) = a_connection();
+        let lines = session_reading(session);
+        let typed = b"/detach now\nx /detach\n/detach!\n//detach\n".to_vec();
+        let (ending, _) = attached_with(client, Cursor::new(typed));
+        assert!(matches!(ending, Attachment::Left), "{ending:?}");
+        assert_eq!(
+            heard(&lines),
+            ["/detach now", "x /detach", "/detach!", "//detach"]
+        );
     }
 }

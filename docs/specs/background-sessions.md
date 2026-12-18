@@ -827,6 +827,10 @@ in, so the mode ([BG-8](#BG-8)) and a held prompt ([BG-7](#BG-7)) are as they ar
 `verified-by: bravebot_cli::background::a_detach_from_a_session_chosen_in_the_list_opens_the_list_on_that_session_again`
 `verified-by: bravebot_cli::background::an_attachment_that_did_not_end_in_a_typed_detach_ends_the_command`
 `verified-by: bravebot_cli::background::a_list_left_after_a_detach_ends_the_command`
+`verified-by: bravebot_cli::background::a_typed_detach_ends_the_attachment_as_detached_and_is_not_sent`
+`verified-by: bravebot_cli::background::the_end_of_input_without_a_detach_ends_the_attachment_as_left`
+`verified-by: bravebot_cli::background::a_session_that_closes_its_socket_ends_the_attachment_as_left`
+`verified-by: bravebot_cli::background::a_line_that_is_not_only_a_detach_is_sent_on_and_does_not_detach`
 `verified-by: bravebot_tui::sessions_view::a_list_opened_after_a_detach_selects_the_session_left_or_the_first_row`
 `verified-by: bravebot_cli::background::the_list_opens_only_for_no_other_word_on_three_terminals`
 `verified-by: bravebot_tui::sessions_view::an_empty_roster_says_there_are_no_sessions`
