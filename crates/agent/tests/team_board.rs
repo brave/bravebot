@@ -2560,7 +2560,8 @@ fn a_shared_goal_that_opts_in_gives_its_peers_a_list_whose_claims_end_with_their
 /// that reads as an instruction never reaches the peer's request as text.
 ///
 /// Rejects: a list answer held back whole with the words, so a peer cannot learn an id, one that
-/// shows the words in the peer's request, and a claim by the shown id that does not take effect.
+/// shows another peer's words in the peer's request, and a claim by the shown id that does not take
+/// effect for a peer other than the proposer.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_peer_reads_the_ids_of_the_list_and_claims_by_one_and_is_handed_the_words_apart() {
@@ -2568,6 +2569,9 @@ fn a_peer_reads_the_ids_of_the_list_and_claims_by_one_and_is_handed_the_words_ap
     let propose = serde_json::json!({"action": "propose", "title": WORDS}).to_string();
     let list = serde_json::json!({"action": "list"}).to_string();
     let claim = serde_json::json!({"action": "claim", "item": "item-1"}).to_string();
+    // Peer-2 holds back behind a wait nobody ends, so peer-1 has proposed before it lists. If it
+    // listed first it would see no item and the test would fail on that.
+    let hold_back = serde_json::json!({"timeout_seconds": 1}).to_string();
     let mut conversation = Conversation::new();
     let bodies = run_turn(
         "team-open-work-list",
@@ -2577,31 +2581,41 @@ fn a_peer_reads_the_ids_of_the_list_and_claims_by_one_and_is_handed_the_words_ap
         &mut conversation,
         vec![
             the_planner(tool_request("team_board", &open_work_call(2, true))),
-            ("You are peer-2,", vec![reply_with("peer two done")]),
+            (
+                "You are peer-2,",
+                vec![
+                    tool_request("wait_for_message", &hold_back),
+                    tool_request("work_items", &list),
+                    tool_request("work_items", &claim),
+                    reply_with("peer two done"),
+                ],
+            ),
             (
                 "You are peer-1,",
                 vec![
                     tool_request("work_items", &propose),
-                    tool_request("work_items", &list),
-                    tool_request("work_items", &claim),
                     reply_with("peer one done"),
                 ],
             ),
         ],
     );
-    let own = requests_of(&bodies, "You are peer-1,");
+    let own = requests_of(&bodies, "You are peer-2,");
     let after_list = own
         .iter()
         .find(|body| body.contains("item-1 [open] proposed by peer-1"))
-        .expect("the ids and statuses of the list were never shown to the peer");
+        .expect("the ids and statuses of the list were never shown to the other peer");
     assert_eq!(
         after_list.matches(WORDS).count(),
-        1,
-        "the words of the item were shown again by the list, and not only in the peer's own call"
+        0,
+        "the words of the item were shown to the peer that did not write them"
     );
     assert!(
         after_list.contains("not shown to you"),
         "the peer was not told its peers' words were kept apart"
+    );
+    assert!(
+        own.iter().any(|body| body.contains("item-1: claim done.")),
+        "the claim by the id the list showed did not take effect"
     );
     let items = conversation.snapshot().board[0]
         .open_work
@@ -2890,6 +2904,7 @@ fn a_stop_of_a_peer_ends_its_wait_for_a_message_at_once() {
 /// Rejects: a group text that reaches the sender or the outsider, an outsider's send that is
 /// accepted, a text delivered twice after a wait, and a group lost from the saved board.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused() {
     let to_pair = serde_json::json!({"group": "pair", "text": GROUP_TEXT, "why": "tell the pair"})
         .to_string();
@@ -2958,8 +2973,17 @@ fn a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused() {
     assert!(
         requests_of(&bodies, "You are peer-2,")
             .iter()
-            .any(|body| body.contains("message:") && body.contains(&format!("> {GROUP_TEXT}"))),
+            .any(
+                |body| body.contains("message: a message from another task is held for you")
+                    && body.contains(&format!("> {GROUP_TEXT}"))
+            ),
         "the wait of the other member was not ended by the delivery"
+    );
+    assert!(
+        !requests_of(&bodies, "You are peer-2,")
+            .iter()
+            .any(|body| body.contains("timeout: no message arrived")),
+        "the wait of the other member ran out before the text was sent"
     );
     assert_eq!(holding(3), 0, "a peer outside the group was sent the text");
     for body in requests_of(&bodies, "You are peer-2,") {
