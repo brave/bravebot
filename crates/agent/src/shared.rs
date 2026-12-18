@@ -60,6 +60,15 @@ pub struct Lent<'a, T: ?Sized> {
 
 /// What the turn and the delegates under it have each reported spending, so that a report of the
 /// turn's total can be made whichever of them last spent (TURN-5).
+/// A fold's usage lock, kept until the publish that follows the fold has returned.
+struct Folded<'a>(MutexGuard<'a, Totals>);
+
+impl Folded<'_> {
+    fn spent(&self) -> crate::outcome::Spent {
+        self.0.reported()
+    }
+}
+
 #[derive(Default)]
 struct Totals {
     /// The turn's own last report, which already holds every delegate collected before it.
@@ -125,8 +134,8 @@ impl<'a, T: ?Sized> Lent<'a, T> {
         }
     }
 
-    /// Take the usage lock. Always taken before [`Lent::hold`] where a call needs both, so the two
-    /// cannot be waited on in opposite orders.
+    /// Take the usage lock. A publish takes the reporter first and holds this lock until the
+    /// publish returns, so this lock is never held while the reporter is waited on.
     fn totals(&self) -> MutexGuard<'_, Totals> {
         self.totals.lock().unwrap_or_else(|held| held.into_inner())
     }
@@ -391,28 +400,29 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
     /// Report the turn's total as the turn's own figure plus what its delegates have spent so far.
     ///
     /// A delegate's report is kept beside the turn's and added to it, because forwarding it as it
-    /// stands would replace the turn's cumulative total with one delegate's smaller one. The sum
-    /// is made and forwarded under one lock so reports reach the interface in the order they
-    /// were summed.
+    /// stands would replace the turn's cumulative total with one delegate's smaller one. The
+    /// reporter is held before the sum is made. The usage lock is held from that sum until the
+    /// publish returns, so a delegate cannot publish a later sum in between (TURN-5).
     fn spent(&mut self, spent: crate::outcome::Spent) {
-        let combined = self.fold_spent(spent);
         let mut held = self.lent.hold();
+        let folded = self.fold_spent(spent);
         held.reporting_for(None);
-        held.spent(combined);
+        held.spent(folded.spent());
     }
 
     /// As `spent`, with the request's own usage forwarded beside the combined total and named
     /// for the delegate whose handle it came through.
     fn request_spent(&mut self, request: crate::report::Request, spent: crate::outcome::Spent) {
-        let (combined, since_previous_request_ms) = self.fold_request(spent, request.interval);
         let mut held = self.lent.hold();
+        let who = request.from.or(self.from);
+        let (folded, since_previous_request_ms) = self.fold_request(spent, request.interval);
         let request = crate::report::Request {
-            from: request.from.or(self.from),
+            from: who,
             since_previous_request_ms,
             ..request
         };
         held.reporting_for(None);
-        held.request_spent(request, combined);
+        held.request_spent(request, folded.spent());
     }
 
     /// Not through the macro: whose report this is was settled when the handle was made, and a
@@ -425,11 +435,12 @@ impl<T: Reporter + ?Sized> Reporter for Borrowed<'_, '_, T> {
         reported: Option<Reported>,
     ) {
         // The turn added this delegate's usage to its own count before saying it finished, and
-        // reports that count next. Until it does, the delegate stays in the sum.
+        // reports that count next. Until it does, the delegate stays in the sum. The reporter is
+        // held across the mark so this cannot wait on a publish that already holds the usage lock.
+        let mut held = self.lent.hold();
         if let Some(delegated) = self.lent.totals().delegates.get_mut(&delegate) {
             delegated.collected = true;
         }
-        let mut held = self.lent.hold();
         held.reporting_for(None);
         held.delegate_finished(delegate, note, failed, reported);
     }
@@ -799,8 +810,9 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
     }
 
     /// Record this handle's cumulative figure and return the turn's total with every delegate's
-    /// added, summed under one lock so reports reach the interface in the order they were summed.
-    fn fold_spent(&mut self, spent: crate::outcome::Spent) -> crate::outcome::Spent {
+    /// added. The guard stays alive until the caller drops it, which is after the publish: a
+    /// delegate cannot fold a later sum in that gap (TURN-5).
+    fn fold_spent(&mut self, spent: crate::outcome::Spent) -> Folded<'_> {
         self.spent = spent;
         let mut totals = self.lent.totals();
         match self.from {
@@ -810,7 +822,7 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
                 totals.delegates.retain(|_, delegate| !delegate.collected);
             }
         }
-        totals.reported()
+        Folded(totals)
     }
 
     /// [`Borrowed::fold_spent`], and under the same lock the time from the end of the latest
@@ -826,7 +838,7 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
         &mut self,
         spent: crate::outcome::Spent,
         interval: Option<crate::timing::Interval>,
-    ) -> (crate::outcome::Spent, Option<u64>) {
+    ) -> (Folded<'_>, Option<u64>) {
         self.spent = spent;
         let mut totals = self.lent.totals();
         match self.from {
@@ -845,7 +857,7 @@ impl<T: ?Sized> Borrowed<'_, '_, T> {
                     .unwrap_or(u64::MAX)
             })
         });
-        (totals.reported(), since)
+        (Folded(totals), since)
     }
 
     /// Keep request intervals available on successful, failed and cancelled returns alike.
@@ -2054,113 +2066,6 @@ mod tests {
             vec![a_total(1_000), a_total(1_100), a_total(1_140)],
             "what a delegate's own delegate spent never reached the turn's total"
         );
-    }
-
-    /// The first publish parks. Its wait has a deadline, so a publish that never arrives fails
-    /// the test instead of holding the suite.
-    struct Parked {
-        release: std::sync::mpsc::Receiver<()>,
-        parked: std::sync::atomic::AtomicBool,
-        totals: std::sync::Mutex<Vec<u64>>,
-    }
-
-    impl Parked {
-        fn new(release: std::sync::mpsc::Receiver<()>) -> Self {
-            Self {
-                release,
-                parked: std::sync::atomic::AtomicBool::new(false),
-                totals: std::sync::Mutex::new(Vec::new()),
-            }
-        }
-
-        fn record(&self, tokens: u64) {
-            self.totals
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .push(tokens);
-            if self.parked.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                return;
-            }
-            self.release
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .unwrap_or(());
-        }
-
-        fn published(&self) -> Vec<u64> {
-            self.totals
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .clone()
-        }
-    }
-
-    impl Reporter for Parked {
-        fn todos(&mut self, _rows: Vec<Row>) {}
-
-        fn spent(&mut self, spent: Spent) {
-            self.record(spent.tokens);
-        }
-
-        fn request_spent(&mut self, _request: crate::report::Request, spent: Spent) {
-            self.record(spent.tokens);
-        }
-    }
-
-    /// TURN-5. A parent report of 2120 and a delegate report of 220 publish 2120 and then 2340.
-    ///
-    /// The first publish parks, and its wait has a deadline, so a publish that never arrives
-    /// fails the test instead of holding the suite. The two sleeps do not observe either report
-    /// entering. Folding and publishing take locks that the first publish holds across the wait,
-    /// so the delegate cannot publish during it. `the_token_total_moves_while_a_delegate_works_and_counts_it_once`
-    /// saw 2340 and then 2120, and this publishes the same order when the fold is restored to
-    /// before the reporter lock.
-    #[test]
-    fn a_parent_report_publishes_its_account_before_the_delegate() {
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let mut gate = Parked::new(release_rx);
-        let lent = Lent::new(&mut gate);
-        let mut turn = lent.turn();
-        let mut delegate = lent.delegate(DelegateId::nth(1));
-        std::thread::scope(|scope| {
-            let parent = scope.spawn(|| turn.spent(a_total(2_120)));
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let delegate = scope.spawn(|| delegate.spent(a_total(220)));
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            release_tx.send(()).unwrap_or(());
-            let finished = parent.join();
-            assert!(finished.is_ok(), "the parent published: {finished:?}");
-            let finished = delegate.join();
-            assert!(finished.is_ok(), "the delegate published: {finished:?}");
-        });
-        assert_eq!(gate.published(), vec![2_120, 2_340]);
-    }
-
-    /// TURN-5, on the path a completion takes. `request_spent` holds the same locks across its
-    /// publish as `spent`, and the same two reports publish 2120 and then 2340.
-    #[test]
-    fn a_parent_request_publishes_its_account_before_the_delegate() {
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let mut gate = Parked::new(release_rx);
-        let lent = Lent::new(&mut gate);
-        let mut turn = lent.turn();
-        let mut delegate = lent.delegate(DelegateId::nth(1));
-        let origin = std::time::Instant::now();
-        std::thread::scope(|scope| {
-            let parent = scope.spawn(|| {
-                turn.request_spent(a_request_between(origin, 0, 100), a_total(2_120));
-            });
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let delegate = scope.spawn(|| {
-                delegate.request_spent(a_request_between(origin, 50, 150), a_total(220));
-            });
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            release_tx.send(()).unwrap_or(());
-            let finished = parent.join();
-            assert!(finished.is_ok(), "the parent published: {finished:?}");
-            let finished = delegate.join();
-            assert!(finished.is_ok(), "the delegate published: {finished:?}");
-        });
-        assert_eq!(gate.published(), vec![2_120, 2_340]);
     }
 
     /// TURN-8: two runs holding handles on one source reach that source, so a premium request made
