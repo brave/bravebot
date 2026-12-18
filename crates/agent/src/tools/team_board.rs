@@ -280,7 +280,7 @@ fn groups_in(arguments: &Value) -> Result<Vec<bravebot_core::board::Communicatio
 /// takes the flag, so one that names it beside `tasks` or an append is refused rather than ignored.
 fn open_work_in(arguments: &Value) -> Result<bool, String> {
     let flag = match arguments.get("open_work") {
-        None | Some(Value::Null) => return Ok(false),
+        None => return Ok(false),
         Some(Value::Bool(flag)) => *flag,
         Some(_) => return Err("error: 'open_work' must be true or false".to_string()),
     };

@@ -65,7 +65,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`search_skills`](search-skills.md) | `query` | none | matching skills' names and descriptions, or a count of further matches |
 | [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request |
 | [`todo_write`](todo-write.md) | none | `todos` | confirmation |
-| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal`, `peer_count` | the task count and the ids that start at once |
+| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `peer_count`, `open_work`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal` | the task count and the ids that start at once |
 | [`work_items`](team-board.md#TEAMBOARD-9) (offered only to the delegates of a shared-goal board with `open_work`) | `action`, `item` | `title`, `description` | the list, or whether the change was made |
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |

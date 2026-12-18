@@ -268,10 +268,10 @@ fn team_message_to_group<S: Sink, R: Reporter>(
     }
     let recipients = match team.mail.group_reach(group, &team.own, team.known) {
         GroupReach::NoSuchGroup | GroupReach::NotMember => {
-            return Produced::problem(format!(
-                "refused: you are not a member of a group named '{group}' on this board. Nothing \
-                 was sent."
-            ));
+            return Produced::problem(
+                "refused: you are not a member of a group of that name on this board. Nothing \
+                 was sent.",
+            );
         }
         GroupReach::Members(members) if members.is_empty() => {
             return Produced::problem(format!(
@@ -301,7 +301,17 @@ fn send_to_each<S: Sink, R: Reporter>(
 ) -> Produced {
     let mut lines = Vec::new();
     let mut accepted = 0_usize;
-    for name in recipients {
+    for (index, name) in recipients.iter().enumerate() {
+        // A name the board does not declare is the peer's own word, so it is not repeated: the
+        // line says which place in the list it held, and the gate is not asked, since its denial
+        // for an unknown task names the task.
+        if !declared.contains(name) {
+            lines.push(format!(
+                "refused: recipient {}: the board names no such task",
+                index + 1
+            ));
+            continue;
+        }
         let target = untrusted_argument(name.clone());
         let message = match policy.before_team_message(&target, text, &team.own, declared) {
             Ok(message) => message,

@@ -2646,7 +2646,7 @@ the sender and never to a task that is not a member. It goes through the gate of
 [DELEGATE-43](#DELEGATE-43) once and each recipient through the bounds of [DELEGATE-46](#DELEGATE-46)
 on its own, is counted for each sender and receiver pair as [DELEGATE-56](#DELEGATE-56) says, and
 keeps the label of the sender's context. A sender that is not a member and a name that is no group
-of the board get the same refusal, `you are not a member of a group named '...' on this board`, and
+of the board get the same refusal, `you are not a member of a group of that name on this board`, and
 nothing is delivered, so the refusal does not tell a sender which names are groups. A context that
 has met untrusted content is refused before the groups are read, without naming one. A message
 creates no group and changes no membership.

@@ -274,6 +274,7 @@ peer picks an id. Each item is `open`, `claimed` by one task, or `done`.
 `verified-by: bravebot_agent::tools::tests::work_items::a_context_that_has_met_untrusted_content_cannot_change_the_list`
 `verified-by: bravebot_agent::tools::tests::work_items::a_message_cannot_create_claim_or_complete_an_item`
 `verified-by: bravebot_agent::tools::tests::work_items::an_unknown_action_or_a_missing_argument_is_refused_and_changes_nothing`
+`verified-by: bravebot_agent::tools::tests::work_items::a_listed_item_is_untrusted_while_its_proposers_own_context_stays_trusted`
 `verified-by: bravebot_agent::conversation::the_open_work_list_survives_a_save_and_an_older_record_has_none`
 `verified-by: bravebot_agent::team_board::a_shared_goal_that_opts_in_gives_its_peers_a_list_whose_claims_end_with_their_owners`
 `verified-by: bravebot_agent::team_board::a_shared_goal_that_does_not_opt_in_offers_no_list`

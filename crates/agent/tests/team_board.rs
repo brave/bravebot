@@ -2780,7 +2780,7 @@ fn a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused() {
     assert!(
         requests_of(&bodies, "You are peer-3,")
             .iter()
-            .any(|body| body.contains("you are not a member of a group named")),
+            .any(|body| body.contains("you are not a member of a group of that name")),
         "the outsider was not told its send was refused"
     );
     let saved = conversation.snapshot().board;

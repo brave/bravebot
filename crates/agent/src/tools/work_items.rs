@@ -6,15 +6,16 @@
 //! claim is always the calling delegate's own task id, taken from the driver's record of who it
 //! started, and never from an argument. What is routing here is the item id and the action, which a
 //! context that has met something untrusted may not decide. The words of a title and description
-//! are a peer's: they are stored under the label the proposer's context gave them, read by nothing
-//! here but for their length, and handed back under the join of the labels of what is shown.
+//! are a peer's: they are stored as untrusted with the confidentiality of the proposer's context,
+//! read by nothing here but for their length, and handed back under the join of the labels of what
+//! is shown.
 //!
 //! A call creates no delegate, adds no route and widens no tool: it changes the list and nothing
 //! else.
 
 use super::{Produced, Tools, named_argument};
 use bravebot_core::event::Sink;
-use bravebot_core::label::taint_all;
+use bravebot_core::label::{Integrity, Label, taint_all};
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
 use bravebot_core::work::{Item, Refusal, WorkList};
@@ -63,7 +64,9 @@ pub(super) fn work_items<S: Sink>(
                 }
                 None => String::new(),
             };
-            let label = policy.context_label();
+            // The words are a peer's: kept as untrusted whatever the proposer's context is, with the
+            // confidentiality of that context, as a restored item is (TEAMBOARD-9).
+            let label = Label::new(Integrity::Untrusted, policy.context_label().confidentiality);
             mail.with_work(|list| match list.propose(&own, &title, &description, label) {
                 Ok(item) => Produced::new(
                     Labelled::trusted(format!(
@@ -86,10 +89,10 @@ pub(super) fn work_items<S: Sink>(
             };
             mail.with_work(|list| change(list, action, &item, &own))
         }
-        other => {
-            return Produced::problem(format!(
-                "error: 'action' must be list, propose, claim, release or complete, not '{other}'"
-            ));
+        _ => {
+            return Produced::problem(
+                "error: 'action' must be list, propose, claim, release or complete",
+            );
         }
     };
     result.unwrap_or_else(|| Produced::problem("error: no such tool 'work_items'"))

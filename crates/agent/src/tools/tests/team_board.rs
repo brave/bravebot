@@ -217,7 +217,13 @@ fn the_open_work_flag_belongs_to_the_shared_goal_form() {
     appending["expected_revision"] = json!(1);
     let mut worded = shared(json!(2));
     worded["open_work"] = json!("yes");
-    for arguments in [with_tasks, appending, worded] {
+    // TEAMBOARD-9 refuses `null` as it refuses a word: alone on the shared-goal form, and beside
+    // `tasks`, where it is not read as "no value".
+    let mut null_alone = shared(json!(2));
+    null_alone["open_work"] = json!(null);
+    let mut null_with_tasks = tasks(&[("a", &[])]);
+    null_with_tasks["open_work"] = json!(null);
+    for arguments in [with_tasks, appending, worded, null_alone, null_with_tasks] {
         let (answer, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
         assert!(
             answer.starts_with("error:") || answer.starts_with("refused:"),
@@ -1341,7 +1347,8 @@ fn a_send_to_a_list_with_one_refused_task_delivers_to_the_others_and_names_the_r
         answers[0].contains("2 of 3 recipient(s) accepted and 1 refused")
             && answers[0].contains("accepted: task 'two'")
             && answers[0].contains("accepted: task 'three'")
-            && answers[0].contains("refused: task 'nowhere'"),
+            && answers[0].contains("refused: recipient 2: the board names no such task")
+            && !answers[0].contains("nowhere"),
         "{}",
         answers[0]
     );
@@ -1402,6 +1409,12 @@ fn a_list_of_refused_tasks_delivers_nothing_and_a_repeated_task_is_sent_once() {
         answers[0]
     );
     assert!(answers[0].contains("refused: task 'one'"), "{}", answers[0]);
+    assert!(
+        answers[0].contains("refused: recipient 2: the board names no such task")
+            && !answers[0].contains("nowhere"),
+        "a name the board does not hold was given back as the driver's words: {}",
+        answers[0]
+    );
     assert!(mail.take("one").is_empty());
     assert_eq!(texts_held_for(&mail, "two"), ["ONCE"]);
 }

@@ -153,9 +153,12 @@ fn a_task_outside_a_group_cannot_send_to_it_and_nothing_is_delivered() {
         "{outsider}"
     );
     assert_eq!(
-        outsider.replace("pair", "X"),
-        nowhere.replace("nowhere", "X"),
+        outsider, nowhere,
         "an outsider could tell a group from a name that is none"
+    );
+    assert!(
+        !outsider.contains("pair") && !nowhere.contains("nowhere"),
+        "the refusal gave the peer's group name back as the driver's words: {outsider} / {nowhere}"
     );
     for task in TASKS {
         assert!(mail.take(task).is_empty(), "{task} was sent to");

@@ -9,7 +9,7 @@ use crate::messages::{Team, TeamMail};
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::delegate::DelegateId;
 use bravebot_core::event::RecordingSink;
-use bravebot_core::label::Integrity;
+use bravebot_core::label::{Confidentiality, Integrity, Label};
 use bravebot_core::policy::{ReleasePlan, Routing};
 use bravebot_core::work::{MOST_ITEMS, WorkList};
 use std::sync::Arc;
@@ -57,7 +57,6 @@ fn a_team(opted_in: bool) -> Arc<TeamMail> {
 /// What `dispatch` answers a `work_items` call from the delegate of task `own` with, where `swarm`
 /// and `met` say what the turn and that delegate's context are. `mail` is `None` for a delegate the
 /// driver did not start from a board.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn work_call(
     mail: Option<&Arc<TeamMail>>,
     own: &str,
@@ -65,6 +64,20 @@ fn work_call(
     swarm: bool,
     met: Integrity,
 ) -> String {
+    work_labelled(mail, own, arguments, swarm, met, Confidentiality::Public).0
+}
+
+/// [`work_call`] for a context that holds `held`, with the label of the answer and the label of the
+/// context after the call as well.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn work_labelled(
+    mail: Option<&Arc<TeamMail>>,
+    own: &str,
+    arguments: &serde_json::Value,
+    swarm: bool,
+    met: Integrity,
+    held_content: Confidentiality,
+) -> (String, Label, Label) {
     let scratch = Scratch::new("work-items");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let held: &'static CapabilitySet = Box::leak(Box::new(CapabilitySet::from_iter([
@@ -72,7 +85,7 @@ fn work_call(
         Capability::WebFetch,
     ])));
     let mut sink = RecordingSink::new();
-    let mut policy = policy(&mut sink, swarm).resuming(met);
+    let mut policy = policy(&mut sink, swarm).resuming(met).holding(held_content);
     let number = own.trim_start_matches("peer-").parse().unwrap_or(1);
     let output = with_tools(&workspace, |tools| {
         tools.delegated = true;
@@ -92,7 +105,9 @@ fn work_call(
         )
     });
     assert!(output.board.is_none(), "a work call produced a board");
-    told(&mut policy, &output.text)
+    let answer_label = output.text.label();
+    let text = told(&mut policy, &output.text);
+    (text, answer_label, policy.context_label())
 }
 
 fn trusted(mail: &Arc<TeamMail>, own: &str, arguments: &serde_json::Value) -> String {
@@ -417,9 +432,10 @@ fn a_message_cannot_create_claim_or_complete_an_item() {
 }
 
 /// Everything a call to the tool answers is the driver's words and ids, and a refused call names no
-/// action of its own.
+/// action of its own: the answer to a word that is no action does not hold the word.
 ///
-/// Rejects: an action outside the five and a claim with no item.
+/// Rejects: an action outside the five, a claim with no item and a refusal that gives a peer's word
+/// back as the driver's own.
 #[test]
 fn an_unknown_action_or_a_missing_argument_is_refused_and_changes_nothing() {
     let mail = a_team(true);
@@ -432,5 +448,81 @@ fn an_unknown_action_or_a_missing_argument_is_refused_and_changes_nothing() {
         let said = trusted(&mail, "peer-1", &arguments);
         assert!(said.starts_with("error:"), "{said}");
     }
+    let said = trusted(&mail, "peer-1", &json!({"action": "assign"}));
+    assert!(
+        said.starts_with("error:") && !said.contains("assign"),
+        "the refusal gave the peer's word back: {said}"
+    );
+    assert!(
+        said.contains("list, propose, claim, release or complete"),
+        "{said}"
+    );
     assert!(rows(&mail).is_empty());
+}
+
+/// TEAMBOARD-9. The words of an item are a peer's and are kept as untrusted, whatever the proposer's
+/// context is: a live `list` answers under an untrusted label, while the proposer's own context
+/// stays trusted. The confidentiality of the proposer's context is kept, so words written from a
+/// context that holds private content stay private.
+///
+/// Rejects: an item stored under the proposer's trusted label, a list that hands one peer's words
+/// to another as trusted, a proposal that lowers its own proposer's context, and a private item
+/// that is listed as public.
+#[test]
+fn a_listed_item_is_untrusted_while_its_proposers_own_context_stays_trusted() {
+    let mail = a_team(true);
+    let (_, _, after) = work_labelled(
+        Some(&mail),
+        "peer-1",
+        &json!({"action": "propose", "title": "Fix the parser", "description": "see parse.rs"}),
+        true,
+        Integrity::Trusted,
+        Confidentiality::Public,
+    );
+    assert_eq!(
+        after,
+        Label::trusted_public(),
+        "proposing changed the context of the proposer"
+    );
+    let (listed, label, _) = work_labelled(
+        Some(&mail),
+        "peer-2",
+        &json!({"action": "list"}),
+        true,
+        Integrity::Trusted,
+        Confidentiality::Public,
+    );
+    assert!(listed.contains("Fix the parser"), "{listed}");
+    assert_eq!(
+        label,
+        Label::untrusted_public(),
+        "another peer's words were listed as trusted"
+    );
+    let stored = mail.with_work(|list| {
+        list.items()
+            .iter()
+            .map(|item| item.label())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(stored, Some(vec![Label::untrusted_public()]));
+
+    // Words written from a context that holds private content keep that confidentiality.
+    let (_, _, after) = work_labelled(
+        Some(&mail),
+        "peer-3",
+        &json!({"action": "propose", "title": "Private note"}),
+        true,
+        Integrity::Trusted,
+        Confidentiality::Private,
+    );
+    assert_eq!(after, Label::trusted_private());
+    let (_, label, _) = work_labelled(
+        Some(&mail),
+        "peer-2",
+        &json!({"action": "list"}),
+        true,
+        Integrity::Trusted,
+        Confidentiality::Public,
+    );
+    assert_eq!(label, Label::untrusted_private());
 }
