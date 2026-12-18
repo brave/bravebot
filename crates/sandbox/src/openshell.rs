@@ -598,7 +598,8 @@ impl OpenShell {
     /// The rule is YAML text, so a path that is not UTF-8 cannot be named in it. It is refused rather
     /// than converted, which would grant the hosts to a name that is not the file that runs.
     fn real_path(&self, program: &OsStr) -> Result<String, SandboxError> {
-        let output = self.run(
+        let resolved = self.run_ok_bytes(
+            "finding the program inside the sandbox",
             &[
                 OsStr::new("sandbox"),
                 OsStr::new("exec"),
@@ -614,19 +615,6 @@ impl OpenShell {
             ],
             ANSWERED_WITHIN,
         )?;
-        if !output.status.success() {
-            // An image with no shell, as a distroless one, cannot say where the program is. One
-            // given as an absolute path is named as given: if it is a link, the rule matches
-            // nothing and the program reaches no host, so a wrong guess fails closed (SANDBOX-33).
-            return match program.to_str().filter(|given| is_given_path(given)) {
-                Some(given) => Ok(given.to_string()),
-                None => Err(setup(format!(
-                    "finding the program inside the sandbox failed: {}",
-                    last_line(&output.stderr).unwrap_or("no reason given")
-                ))),
-            };
-        }
-        let resolved = output.stdout;
         let Ok(resolved) = std::str::from_utf8(&resolved) else {
             return Err(setup(format!(
                 "the path of `{}` in the image `{}` is not UTF-8, so no network rule can name it",
@@ -1405,16 +1393,6 @@ fn is_host_rule(host: &str) -> bool {
 /// Whether `path` is an absolute path with nothing a policy file or a reader could misread.
 fn is_real_path(path: &str) -> bool {
     path.starts_with('/') && !path.chars().any(|c| c.is_control())
-}
-
-/// Whether `path`, as a declaration gives it, may be named in a rule unresolved: absolute, with no
-/// `.` or `..` component and no empty one, so it names one file the way OpenShell compares it.
-fn is_given_path(path: &str) -> bool {
-    is_real_path(path)
-        && path.len() > 1
-        && path[1..]
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// The phase `openshell sandbox get` reports, from its `Phase:` line.
@@ -3155,52 +3133,6 @@ mod tests {
             !lines.iter().any(|line| line.starts_with("policy set")),
             "{lines:?}"
         );
-    }
-
-    /// SANDBOX-33: in an image with no shell, as a distroless one, the program's real path cannot
-    /// be read. A program given as an absolute path is named in the rule as given; one given by
-    /// name is refused before any rule is set. The regressions it rejects are a distroless image
-    /// that can never be started, and a rule written for a name the image never resolved.
-    #[test]
-    fn an_image_with_no_shell_names_an_absolute_program_as_given_and_refuses_a_bare_name() {
-        let run = |program: &str| {
-            let cli = FakeCli::scripted("sandbox exec", "", Some("0"));
-            let shell = cli.shell(&["api.github.com".to_string()]);
-            let started = shell.spawn(
-                OsStr::new(program),
-                &[],
-                &SandboxPolicy::strict(),
-                crate::testutil::nothing_attached(),
-                Environment::Inherited,
-            );
-            let set = std::fs::read_to_string(cli.dir.join("read-policy-set")).ok();
-            drop(started);
-            drop(shell);
-            (set, cli)
-        };
-        let (set, _cli) = run("/server/github-mcp-server");
-        let set = set.unwrap_or_default();
-        assert!(
-            set.contains("binaries:\n      - path: \"/server/github-mcp-server\""),
-            "{set}"
-        );
-        let (set, cli) = run("python3");
-        assert!(set.is_none(), "{set:?}");
-        assert!(
-            !cli.lines()
-                .iter()
-                .any(|line| line.starts_with("policy set")),
-            "{:?}",
-            cli.lines()
-        );
-        for path in ["/server/x", "/usr/bin/tool"] {
-            assert!(is_given_path(path), "{path}");
-        }
-        for path in [
-            "/", "server/x", "/a/../b", "/a/./b", "/a//b", "/a/b/", "/a\nb",
-        ] {
-            assert!(!is_given_path(path), "{path:?}");
-        }
     }
 
     /// The program is handed to `sandbox exec` as the bytes it is. A name that is not UTF-8 and its

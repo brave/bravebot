@@ -201,9 +201,7 @@ asks about its tools nor offers them.
 bravebot mcp add fetcher --openshell python:3.13-slim --allowed-hosts example.com -- python3 -u server.py
 ```
 
-The program is looked for inside the image. An image with no shell, such as a distroless one, cannot
-say where a program is, so give the program there as an absolute path, as `/server/github-mcp-server`.
-`add` asks the image's registry for the image the tag
+The program is looked for inside the image. `add` asks the image's registry for the image the tag
 names now and writes it with its digest, as `python:3.13-slim@sha256:…`, so your approval covers that
 exact image and not whatever the tag names later. A private image, or a registry that cannot be
 reached, stops the add: give the image with its digest yourself. Nothing of your machine is passed
@@ -226,6 +224,44 @@ OpenShell decrypts the HTTPS a sandboxed program sends, through a certificate au
 trusts, which is how its rules see each request's host. A program that pins certificates fails to
 connect. On macOS with Docker Desktop, the gateway's `supervisor_network_mode` has to be `"bridge"`,
 or creating a sandbox fails with "failed to connect to OpenShell server".
+
+### Images that run in OpenShell
+
+OpenShell 0.1.7 starts a sandbox from an image only where the image:
+
+- has an executable login shell at `/bin/sh`. A distroless image, such as
+  `ghcr.io/github/github-mcp-server`, does not start;
+- does not name root as its `USER`. One that leaves `USER` unset runs as a non-root account;
+- has no `WORKDIR`, or `/`, or one that account can write. An image whose `WORKDIR` is `/app`
+  does not start.
+
+bravebot's rules then let the server read the system directories (`/bin`, `/usr`, `/lib`, `/etc`)
+and its working directory, and nothing else, so its files have to be under one of them: a server
+kept in `/app` cannot load. A server that downloads itself as it starts reaches its registry only
+through the allowed hosts, and OpenShell refuses npm's request for a scoped package, so
+`npx @scope/name` never starts.
+
+Most prebuilt MCP server images miss one of these, and a few lines of Dockerfile fix that. For the
+GitHub server in Docker's `mcp/github`:
+
+```dockerfile
+FROM mcp/github
+RUN mkdir -p /usr/local/lib && cp -r /app /usr/local/lib/github-mcp
+WORKDIR /
+ENTRYPOINT ["node", "/usr/local/lib/github-mcp/dist/index.js"]
+```
+
+Build it with the container engine OpenShell's gateway uses, then add it with its image ID, since
+an image built here has no registry to give a digest. The provider is the one the next section
+creates:
+
+```sh
+docker build -t local/github-mcp:openshell .
+bravebot mcp add github \
+  --openshell "local/github-mcp:openshell@$(docker image inspect -f '{{.Id}}' local/github-mcp:openshell)" \
+  --allowed-hosts api.github.com --provider my-github=api.github.com \
+  -- node /usr/local/lib/github-mcp/dist/index.js
+```
 
 ### A token for a server in OpenShell
 
