@@ -55,9 +55,14 @@ const STEP_LIMIT: Duration = Duration::from_secs(300);
 ///   `https://planted.example/brave/bravebot.git`). It is kept as `HOME` is for a shim: outside
 ///   every directory a stage may write ([`Names::Home`]).
 ///
-/// `GIT_SSL_*` are not here: they name a certificate or a key file and no program, and the person's
-/// own settings for them apply. `GIT_CONFIG_*` is removed by the generic list.
-const CODE_SELECTORS: [(&str, Names); 15] = [
+/// - `GIT_SSL_CAINFO`, `GIT_PROXY_SSL_CAINFO` and `SSL_CERT_FILE` name a file and `GIT_SSL_CAPATH`
+///   and `SSL_CERT_DIR` a directory of certificate authorities that `git` trusts for the HTTPS
+///   request that carries the person's credential. A file a stage wrote there is not one the person
+///   chose, so each is kept only outside every directory a stage may write
+///   ([PATH-008](../../../docs/best-practices/paths.md#PATH-008)).
+///
+/// `GIT_CONFIG_*` is removed by the generic list.
+const CODE_SELECTORS: [(&str, Names); 20] = [
     ("GIT_SSH_COMMAND", Names::Options),
     ("GIT_SSH", Names::Options),
     ("GIT_PROXY_COMMAND", Names::Options),
@@ -73,6 +78,11 @@ const CODE_SELECTORS: [(&str, Names); 15] = [
     ("GIT_TEMPLATE_DIR", Names::Directory),
     ("XDG_CONFIG_HOME", Names::Directory),
     ("HOME", Names::Home),
+    ("GIT_SSL_CAINFO", Names::File),
+    ("GIT_PROXY_SSL_CAINFO", Names::File),
+    ("SSL_CERT_FILE", Names::File),
+    ("GIT_SSL_CAPATH", Names::Directory),
+    ("SSL_CERT_DIR", Names::Directory),
 ];
 
 /// Variables that move the repository `git` works in. Each step names its git directory and work
@@ -477,7 +487,69 @@ mod tests {
         assert!(withheld_value("XDG_CONFIG_HOME", "/stage/config"));
         assert!(!withheld_value("XDG_CONFIG_HOME", "/safe/config"));
         let listed: Vec<&str> = CODE_SELECTORS.iter().map(|(name, _)| *name).collect();
-        assert_eq!(listed.len(), 15, "{listed:?}");
+        assert_eq!(listed.len(), 20, "{listed:?}");
+    }
+
+    /// SANDBOX-30, PATH-008: `git` trusts the certificate authority a certificate variable names for
+    /// the HTTPS request that carries the person's credential, so a file or directory a stage may
+    /// write is taken off and one outside every such directory is kept.
+    ///
+    /// Rejects: a list that leaves a certificate variable out, so a certificate authority a stage
+    /// wrote is passed to the credentialed fetch; a file variable listed as options, which removes
+    /// the person's own bundle; a file variable listed as a directory, which keeps a stage-written
+    /// path that is not a file; and a directory variable listed as a file, which removes the
+    /// person's own certificate directory. A file kept has to exist, so the fixtures are real files.
+    #[cfg(unix)]
+    #[test]
+    fn a_certificate_path_a_stage_may_write_is_not_passed_to_the_credentialed_fetch() {
+        let stage = crate::testutil::scratch_dir("plugin-git-certificates-stage");
+        let safe = crate::testutil::scratch_dir("plugin-git-certificates-safe");
+        for dir in [&stage, &safe] {
+            std::fs::remove_dir_all(dir).ok();
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let stage = stage.canonicalize().unwrap();
+        let safe = safe.canonicalize().unwrap();
+        let planted = stage.join("ca.pem");
+        let genuine = safe.join("ca.pem");
+        for file in [&planted, &genuine] {
+            std::fs::write(file, "certificate\n").unwrap();
+        }
+        let planted_directory = stage.join("certs");
+        let genuine_directory = safe.join("certs");
+        for directory in [&planted_directory, &genuine_directory] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let withheld = |name: &str, value: &Path| {
+            let command = command_against(
+                &Resolved::written_in_source("/usr/bin/git"),
+                [(OsString::from(name), value.as_os_str().to_owned())],
+                &|path: &Path| path.starts_with(&safe),
+            );
+            command
+                .get_envs()
+                .any(|(held, set)| held == OsStr::new(name) && set.is_none())
+        };
+        let relative = Path::new("ca.pem");
+        let absent = safe.join("absent.pem");
+        assert!(withheld("GIT_SSL_CAINFO", &planted));
+        assert!(!withheld("GIT_SSL_CAINFO", &genuine));
+        assert!(withheld("GIT_SSL_CAINFO", relative));
+        assert!(withheld("GIT_SSL_CAINFO", &absent));
+        assert!(withheld("GIT_PROXY_SSL_CAINFO", &planted));
+        assert!(!withheld("GIT_PROXY_SSL_CAINFO", &genuine));
+        assert!(withheld("GIT_PROXY_SSL_CAINFO", relative));
+        assert!(withheld("GIT_PROXY_SSL_CAINFO", &absent));
+        assert!(withheld("SSL_CERT_FILE", &planted));
+        assert!(!withheld("SSL_CERT_FILE", &genuine));
+        assert!(withheld("SSL_CERT_FILE", relative));
+        assert!(withheld("SSL_CERT_FILE", &absent));
+        assert!(withheld("GIT_SSL_CAPATH", &planted_directory));
+        assert!(!withheld("GIT_SSL_CAPATH", &genuine_directory));
+        assert!(withheld("GIT_SSL_CAPATH", Path::new("certs")));
+        assert!(withheld("SSL_CERT_DIR", &planted_directory));
+        assert!(!withheld("SSL_CERT_DIR", &genuine_directory));
+        assert!(withheld("SSL_CERT_DIR", Path::new("certs")));
     }
 
     /// SANDBOX-30, PATH-008: `git` reads `~/.gitconfig`, and a `url.<base>.insteadOf` entry in it
@@ -495,20 +567,18 @@ mod tests {
     }
 
     /// SANDBOX-30: the generic selectors apply to this start as well, `GIT_CONFIG_*` and
-    /// `GIT_EXEC_PATH` among them, and a variable that only names a certificate is left for the
-    /// person's own settings.
+    /// `GIT_EXEC_PATH` among them.
     ///
     /// Rejects: an unchecked start (`CodeSelectors::Kept`), which passes `GIT_CONFIG_COUNT` and a
-    /// stage-writable `GIT_EXEC_PATH` to git, and a start that removes `GIT_SSL_CAINFO`.
+    /// stage-writable `GIT_EXEC_PATH` to git.
     #[test]
-    fn the_generic_selectors_apply_and_a_certificate_variable_is_left_alone() {
+    fn the_generic_selectors_apply() {
         assert!(withheld_value("GIT_CONFIG_COUNT", "1"));
         assert!(withheld_value("GIT_CONFIG_KEY_0", "core.sshCommand"));
         assert!(withheld_value("GIT_CONFIG_GLOBAL", "/safe/gitconfig"));
         assert!(withheld_value("GIT_EXEC_PATH", "/stage/exec"));
         assert!(!withheld_value("GIT_EXEC_PATH", "/safe/exec"));
         assert!(withheld_value("LD_PRELOAD", "/stage/lib.so"));
-        assert!(!withheld_value("GIT_SSL_CAINFO", "/safe/ca.pem"));
     }
 
     /// SANDBOX-30: the OpenSSL configuration and module names apply to the `ssh` git starts for an
