@@ -1011,6 +1011,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         previous: vec![],
         board_target: None,
         board_revision: None,
+        open_work: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: report.map(str::to_string),
@@ -2395,6 +2396,102 @@ fn a_shared_goal_starts_equal_peers_that_each_see_their_id_the_goal_and_the_rost
         .map(|task| (task.id, task.instruction))
         .collect();
     assert_eq!(again, first, "the peers' identities changed over a resume");
+}
+
+fn open_work_call(count: u32, open: bool) -> String {
+    serde_json::json!({"goal": SHARED_GOAL, "peer_count": count, "kind": "reader", "open_work": open})
+        .to_string()
+}
+
+/// TEAMBOARD-9. A shared goal that opts in gives every peer `work_items`; a peer proposes and claims
+/// an item, ends still holding it, and the item is back open in the saved board, which restores
+/// with the list. Proposing starts no delegate beyond the three.
+///
+/// Rejects: a list not offered to a peer, a claim that outlives its owner, a list not saved, one
+/// lost over a resume, and a proposal that starts a task.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_shared_goal_that_opts_in_gives_its_peers_a_list_whose_claims_end_with_their_owners() {
+    let propose = serde_json::json!({"action": "propose", "title": "FLAKY-ITEM"}).to_string();
+    let claim = serde_json::json!({"action": "claim", "item": "item-1"}).to_string();
+    let mut conversation = Conversation::new();
+    let bodies = run_turn(
+        "team-open-work",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &open_work_call(3, true))),
+            ("You are peer-3,", vec![reply_with("peer three done")]),
+            ("You are peer-2,", vec![reply_with("peer two done")]),
+            (
+                "You are peer-1,",
+                vec![
+                    tool_request("work_items", &propose),
+                    tool_request("work_items", &claim),
+                    reply_with("peer one done"),
+                ],
+            ),
+        ],
+    );
+    for n in 1..=3 {
+        for body in requests_of(&bodies, &format!("You are peer-{n},")) {
+            assert!(
+                tool_names(body).iter().any(|name| name == "work_items"),
+                "peer-{n} was not offered work_items"
+            );
+        }
+    }
+    assert!(
+        !delegates(&bodies)
+            .iter()
+            .any(|body| body.contains("You are peer-4,")),
+        "a proposal started a task"
+    );
+    let saved = conversation.snapshot().board;
+    let items = saved[0].open_work.clone().expect("the list is saved");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "FLAKY-ITEM");
+    assert_eq!(items[0].proposer, "peer-1");
+    assert_eq!(items[0].status, "open", "the claim outlived its owner");
+    assert_eq!(items[0].owner, None);
+    let again = round_trip(&conversation).snapshot().board;
+    assert_eq!(
+        again[0].open_work, saved[0].open_work,
+        "the list was lost over a resume"
+    );
+}
+
+/// TEAMBOARD-9. A shared goal that does not opt in, or says no, offers `work_items` to no peer.
+///
+/// Rejects: a tool offered where the person's planner did not ask for a list.
+#[test]
+fn a_shared_goal_that_does_not_opt_in_offers_no_list() {
+    for call in [shared_goal_call(2), open_work_call(2, false)] {
+        let mut conversation = Conversation::new();
+        let bodies = run_turn(
+            "team-no-open-work",
+            true,
+            Integrity::Trusted,
+            PLANNER,
+            &mut conversation,
+            vec![
+                the_planner(tool_request("team_board", &call)),
+                ("You are peer-2,", vec![reply_with("two")]),
+                ("You are peer-1,", vec![reply_with("one")]),
+            ],
+        );
+        let started = delegates(&bodies);
+        assert!(!started.is_empty(), "no peer started");
+        for body in started {
+            assert!(
+                !tool_names(body).iter().any(|name| name == "work_items"),
+                "work_items was offered without the opt-in"
+            );
+        }
+        assert!(conversation.snapshot().board[0].open_work.is_none());
+    }
 }
 
 /// TEAMBOARD-8. A call that mixes the two forms starts nobody and writes no board, and the planner

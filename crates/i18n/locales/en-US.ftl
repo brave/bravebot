@@ -6253,6 +6253,7 @@ verb-advisor = Advise
 verb-propose-plan = Plan
 verb-message-session = Message
 verb-team-board = Team
+verb-work-items = Work
 verb-remember = Remember
 verb-propose-rule = Propose
 verb-set-link = Link

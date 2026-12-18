@@ -188,6 +188,45 @@ fn shared(count: impl Into<serde_json::Value>) -> serde_json::Value {
     json!({"goal": "Find the flaky tests", "peer_count": count, "kind": "reader"})
 }
 
+/// TEAMBOARD-9. The flag belongs to the shared-goal form: it opts the board in, a board without it
+/// has no list, and the flag with `tasks`, an append or a non-boolean is refused and reaches no
+/// board.
+///
+/// Rejects: a flag that is silently ignored beside tasks, a list on a board that did not ask and a
+/// flag that is read as true from a word.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_open_work_flag_belongs_to_the_shared_goal_form() {
+    let mut opted = shared(json!(2));
+    opted["open_work"] = json!(true);
+    let (said, board) = board_call(&opted, true, Integrity::Trusted, |_| {});
+    assert!(said.contains("the board has 2 task(s)"), "{said}");
+    assert!(board.expect("a board").open_work());
+
+    let mut declined = shared(json!(2));
+    declined["open_work"] = json!(false);
+    let (_, board) = board_call(&declined, true, Integrity::Trusted, |_| {});
+    assert!(!board.expect("a board").open_work());
+    let (_, board) = board_call(&shared(json!(2)), true, Integrity::Trusted, |_| {});
+    assert!(!board.expect("a board").open_work());
+
+    let mut with_tasks = tasks(&[("a", &[])]);
+    with_tasks["open_work"] = json!(true);
+    let mut appending = shared(json!(2));
+    appending["open_work"] = json!(true);
+    appending["expected_revision"] = json!(1);
+    let mut worded = shared(json!(2));
+    worded["open_work"] = json!("yes");
+    for arguments in [with_tasks, appending, worded] {
+        let (answer, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+        assert!(
+            answer.starts_with("error:") || answer.starts_with("refused:"),
+            "{answer}"
+        );
+        assert!(board.is_none(), "a refused call reached the turn: {answer}");
+    }
+}
+
 /// TEAMBOARD-8, DELEGATE-37. A goal, a peer count and one kind make that many tasks with stable
 /// ids, no dependency and no isolation, which all start at once. Every peer's instruction holds its
 /// own id, the identical goal, the full roster and the direction to divide the work through

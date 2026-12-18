@@ -2659,6 +2659,9 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     // of the planner's own (DELEGATE-42). The list is the same for every task of the team.
     let mut team_tools = state.offered.clone();
     tools::offer_team_message(&mut team_tools);
+    if conversation.board().open_work() {
+        tools::offer_work_items(&mut team_tools);
+    }
     let inherited = super::Inherited {
         tools: team_tools,
         system: system.clone().without_trusted("kept facts"),

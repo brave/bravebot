@@ -1820,6 +1820,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "propose_plan" => t!(verb_propose_plan),
         "message_session" => t!(verb_message_session),
         "team_board" => t!(verb_team_board),
+        "work_items" => t!(verb_work_items),
         "remember" => t!(verb_remember),
         "propose_rule" => t!(verb_propose_rule),
         "set_link" => t!(verb_set_link),

@@ -737,6 +737,10 @@ impl Conversation {
         if let Some(first) = rows.first_mut() {
             first.board_target = Some(self.board.target());
             first.board_revision = Some(self.board.revision());
+            first.open_work = self
+                .mail
+                .work_rows()
+                .map(|items| items.into_iter().map(StoredItem::from_row).collect());
         }
         rows
     }
@@ -772,6 +776,12 @@ impl Conversation {
                 .map(|task| task.id().to_string())
                 .collect(),
         ));
+        // A board written with the opt-in starts with an empty list, and one without has none
+        // (TEAMBOARD-9).
+        if board.open_work() {
+            self.mail
+                .open_work(bravebot_core::work::WorkList::default());
+        }
         self.board = board;
     }
 
@@ -2396,6 +2406,11 @@ pub struct StoredTask {
     /// holds the revision of the rows it writes (DELEGATE-41).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_revision: Option<u64>,
+    /// The board's open-work list (TEAMBOARD-9), on the first row with `board_target`. Present, even
+    /// when empty, only where the person opted in, so a record written without it reads as a board
+    /// with no list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_work: Option<Vec<StoredItem>>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2421,11 +2436,50 @@ pub struct StoredTask {
     pub report: Option<String>,
 }
 
+/// One item of the open-work list as the session record holds it: plain words, and no label,
+/// since a record cannot prove one ([`bravebot_core::work::ItemRow`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    pub proposer: String,
+}
+
+impl StoredItem {
+    fn from_row(row: bravebot_core::work::ItemRow) -> Self {
+        Self {
+            id: row.id,
+            title: row.title,
+            description: row.description,
+            status: row.status,
+            owner: row.owner,
+            proposer: row.proposer,
+        }
+    }
+
+    fn into_row(self) -> bravebot_core::work::ItemRow {
+        bravebot_core::work::ItemRow {
+            id: self.id,
+            title: self.title,
+            description: self.description,
+            status: self.status,
+            owner: self.owner,
+            proposer: self.proposer,
+        }
+    }
+}
+
 impl StoredTask {
     fn from_row(row: bravebot_core::board::Row) -> Self {
         Self {
             board_target: None,
             board_revision: None,
+            open_work: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2621,7 +2675,7 @@ impl Conversation {
     /// anything, so without this the first thing a resumed session does with quarantined content
     /// is spend a call finding out. Saying so is cheap and needs no content: the note is written
     /// from the slot occupancy flag and the reservation counter alone.
-    pub fn restored(snapshot: Snapshot) -> Self {
+    pub fn restored(mut snapshot: Snapshot) -> Self {
         let mut messages = snapshot.messages;
         // A cut past the end is a record something else shortened, and is not trusted to say
         // where the request starts.
@@ -2646,6 +2700,10 @@ impl Conversation {
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
         let target = snapshot.board.first().and_then(|row| row.board_target);
+        let stored_work = snapshot
+            .board
+            .first_mut()
+            .and_then(|row| row.open_work.take());
         // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
         let revision = snapshot
             .board
@@ -2660,7 +2718,8 @@ impl Conversation {
                 .collect(),
             snapshot.acceptance.map(StoredAcceptance::into_row),
         )
-        .at_revision(revision);
+        .at_revision(revision)
+        .with_open_work(stored_work.is_some());
         if let Some(count) = target {
             board.control().set(count);
         }
@@ -2671,6 +2730,24 @@ impl Conversation {
                 .map(|task| task.id().to_string())
                 .collect(),
         ));
+        if board.open_work() {
+            let mut list = bravebot_core::work::WorkList::restored(
+                stored_work
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(StoredItem::into_row)
+                    .collect(),
+            );
+            // A task that was running restarts as a new delegate that knows nothing of a claim
+            // its earlier one made, so a claim is kept only where its owner is still running,
+            // which a restored board never has: none is held forever (TEAMBOARD-9).
+            list.retain_claims(|owner| {
+                board.tasks().iter().any(|task| {
+                    task.id() == owner && task.status() == bravebot_core::board::Status::Running
+                })
+            });
+            mail.open_work(list);
+        }
 
         Self {
             messages,
@@ -3717,6 +3794,67 @@ mod tests {
             resumed.messages()[0].message.content.text(),
             "what is 2 + 2?"
         );
+    }
+
+    /// TEAMBOARD-9. The open-work list is part of the record: items, owners and the opt-in come
+    /// back, the claim of a task that was running goes back to the list (its delegate is gone), and
+    /// a record written before the list existed reads as a board with none.
+    ///
+    /// Rejects: a list dropped by a save, a claim kept for an owner that no longer runs, a restored
+    /// board that gains a list it never had, and an older record that fails to read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_open_work_list_survives_a_save_and_an_older_record_has_none() {
+        let declared = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![declared("peer-1"), declared("peer-2")])
+                .expect("a board")
+                .with_open_work(true),
+        );
+        let label = bravebot_core::label::Label::trusted_public();
+        conversation.mail().with_work(|list| {
+            list.propose("peer-1", "first", "words", label)
+                .expect("proposed");
+            list.propose("peer-2", "second", "", label)
+                .expect("proposed");
+            list.claim("item-1", "peer-1").expect("claimed");
+            list.claim("item-2", "peer-2").expect("claimed");
+            list.complete("item-2", "peer-2").expect("completed");
+        });
+        let written = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+        let read: Snapshot = serde_json::from_str(&written).expect("reads");
+        let restored = Conversation::restored(read);
+        assert!(restored.board().open_work());
+        let rows = restored.mail().work_rows().expect("a list came back");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].title, "first");
+        assert_eq!(
+            rows[0].status, "open",
+            "a claim of a delegate that is gone was kept"
+        );
+        assert_eq!(rows[0].owner, None);
+        assert_eq!(rows[1].status, "done");
+        assert_eq!(rows[1].owner.as_deref(), Some("peer-2"));
+
+        let mut older = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        older["board"][0]
+            .as_object_mut()
+            .expect("a row")
+            .remove("open_work")
+            .expect("the list is written on the first row");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        let resumed = Conversation::restored(older);
+        assert!(!resumed.board().open_work());
+        assert!(resumed.mail().work_rows().is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
     }
 
     /// A session that outlives the process has to come back as what it was, integrity included.

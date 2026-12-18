@@ -34,6 +34,10 @@ pub(super) fn team_board<S: Sink>(
         Ok(proposed) => proposed,
         Err(refusal) => return Produced::problem(refusal),
     };
+    let open_work = match open_work_in(arguments) {
+        Ok(open_work) => open_work,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     let acceptance = match acceptance_in(arguments) {
         Ok(acceptance) => acceptance,
         Err(refusal) => return Produced::problem(refusal),
@@ -68,7 +72,9 @@ pub(super) fn team_board<S: Sink>(
     let count = board.tasks().len();
     // A replacement continues the count of the board it replaces, so an append written against the
     // old board names a revision that no longer exists (TEAMBOARD-6).
-    let board = board.at_revision(tools.board.as_ref().map_or(0, |held| held.revision()) + 1);
+    let board = board
+        .at_revision(tools.board.as_ref().map_or(0, |held| held.revision()) + 1)
+        .with_open_work(open_work);
     let starting = board.starting_ids().join(", ");
     let starting = match starting.is_empty() {
         true => "none".to_string(),
@@ -195,6 +201,27 @@ fn acceptance_in(arguments: &Value) -> Result<Option<ProposedAcceptance>, String
 
 /// The inputs of the shared-goal form, which are mutually exclusive with `tasks` (TEAMBOARD-8).
 const SHARED_INPUTS: [&str; 3] = ["goal", "peer_count", "kind"];
+
+/// Whether the call opts the peers into an open-work list (TEAMBOARD-9). Only the shared-goal form
+/// takes the flag, so one that names it beside `tasks` or an append is refused rather than ignored.
+fn open_work_in(arguments: &Value) -> Result<bool, String> {
+    let flag = match arguments.get("open_work") {
+        None | Some(Value::Null) => return Ok(false),
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => return Err("error: 'open_work' must be true or false".to_string()),
+    };
+    let shared = SHARED_INPUTS
+        .into_iter()
+        .all(|key| !matches!(arguments.get(key), None | Some(Value::Null)));
+    if !shared || !matches!(arguments.get("tasks"), None | Some(Value::Null)) {
+        return Err(
+            "error: 'open_work' belongs to the shared-goal form: give 'goal', 'peer_count' and \
+             'kind' with it, and not with 'tasks'"
+                .to_string(),
+        );
+    }
+    Ok(flag)
+}
 
 /// The tasks a `team_board` call declares: the explicit list, or the peers a shared goal expands
 /// into. A shared goal is one initial board, so it cannot append or name a checkpoint.

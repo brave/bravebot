@@ -4472,6 +4472,7 @@ verb-advisor = Conseiller
 verb-propose-plan = Planifier
 verb-message-session = Message
 verb-team-board = Équipe
+verb-work-items = Travail
 verb-remember = Retenir
 verb-propose-rule = Proposer
 verb-set-link = Lier

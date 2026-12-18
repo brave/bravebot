@@ -309,6 +309,9 @@ struct Mail {
     inboxes: std::collections::BTreeMap<String, std::collections::VecDeque<Waiting>>,
     /// How many messages each task has put to each other task.
     sent: std::collections::BTreeMap<(String, String), usize>,
+    /// The open-work list of a board whose person opted in (TEAMBOARD-9), under the same lock as
+    /// the inboxes, so a claim and the end of its owner are ordered by one mutex.
+    work: Option<bravebot_core::work::WorkList>,
 }
 
 /// The inboxes of the delegates of one team, and the counts the bounds of DELEGATE-46 are read from.
@@ -338,6 +341,34 @@ impl TeamMail {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Give the board an open-work list, the one given or an empty one (TEAMBOARD-9).
+    pub fn open_work(&self, list: bravebot_core::work::WorkList) {
+        self.lock().work = Some(list);
+    }
+
+    /// Whether this board has an open-work list.
+    pub fn has_work(&self) -> bool {
+        self.lock().work.is_some()
+    }
+
+    /// Run `act` on the open-work list under the lock, or `None` where the board has none. Every
+    /// change to the list goes through here, so two callers are ordered and the second sees the
+    /// first's result.
+    pub fn with_work<R>(
+        &self,
+        act: impl FnOnce(&mut bravebot_core::work::WorkList) -> R,
+    ) -> Option<R> {
+        self.lock().work.as_mut().map(act)
+    }
+
+    /// The list as a session record holds it, or `None` where the board has none.
+    pub fn work_rows(&self) -> Option<Vec<bravebot_core::work::ItemRow>> {
+        self.lock()
+            .work
+            .as_ref()
+            .map(bravebot_core::work::WorkList::rows)
     }
 
     /// The ids of the tasks the board declares, which are the targets a message may name.
@@ -383,6 +414,10 @@ impl TeamMail {
             .map(|(task, _)| task.clone());
         if let Some(task) = task {
             mail.inboxes.remove(&task);
+            // What the task held goes back to the list, so no claim outlives its owner.
+            if let Some(work) = mail.work.as_mut() {
+                work.release_all(&task);
+            }
             mail.ended.insert(task);
         }
     }
