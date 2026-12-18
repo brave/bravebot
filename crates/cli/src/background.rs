@@ -179,6 +179,10 @@ enum Opened {
 /// session that ended and a connection that closed are `Left`, and a session that could not be
 /// attached to is `Refused` with the ending that was already given for it.
 #[derive(Debug)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only the unix attachment ends so")
+)]
 enum Attachment {
     Detached,
     Left,
