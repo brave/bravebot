@@ -125,6 +125,24 @@ A problem the project has written down and accepted is known, even if no issue n
 - The exceptions written down in
   [reviewing-for-the-rule.md](../../../docs/development/reviewing-for-the-rule.md).
 - A spec clause that states the behaviour on purpose.
+- **A stage that may write under the home directory.** The known cost "What a write under the home
+  directory costs" in [sandboxing.md](../../../docs/specs/sandboxing.md) says that a session
+  opened on the home directory, above it, or on a directory inside it that a program reads as code
+  (a version manager's root or plug-in checkout, a toolchain directory), or a write grant there,
+  is outside what a checked start promises for any place no clause names. Write access there is
+  not given by default, and the places a started program reads as code cannot all be listed.
+  Before calling a report KNOWN on this entry, check it against the checks
+  [SANDBOX-30](../../../docs/specs/sandboxing.md#SANDBOX-30) and
+  [SANDBOX-18](../../../docs/specs/sandboxing.md#SANDBOX-18) promise: the removal of `HOME`,
+  `ASDF_DATA_DIR` and `PYENV_ROOT` for an asdf or pyenv shim when a stage may write inside the
+  root, and the lookup that skips a pyenv `shims` directory. A report that gets past one of those
+  is a defect and goes to Step 5 like any other. A report whose precondition is a write under the
+  home directory to a place no clause names is KNOWN, however the stage's write is reached, and
+  its award recommendation is in Step 7. The next report of another program or directory is
+  another instance of the same cost, so do not draft an issue or sweep the class. A report that
+  gets the same effect from the default session directory, the temporary directory or a toolchain
+  cache is not covered, and is assessed as any other. Keep the Step 5 technical verdict in every
+  case.
 
 Also read **the inverse mistake** in
 [reviewing-for-the-rule.md](../../../docs/development/reviewing-for-the-rule.md) before deciding
@@ -211,10 +229,13 @@ duplicate. When unavailable, say so and leave the award to the human analyst.
 | **UNRELEASED** | Technically confirmed and actionable on `main`, but absent from released builds | Cite the release comparison; sweep and draft issues as below |
 | **VALID** | Technically confirmed, actionable, on `main` and in a release, with no existing coverage | Sweep and draft issues as below |
 
-Recommend `no` award for a confirmed false positive; otherwise determine eligibility separately
+Recommend `no` award for a confirmed false positive, and for a report KNOWN on the home directory
+write cost in Step 4 (its Step 5 verdict still stands and the award stays the user's decision);
+otherwise determine eligibility separately
 using report date, affected released versions, prior knowledge, HackerOne duplicates, and program
 policy. Existing GitHub coverage, `FIXED`, `KNOWN`, or `UNRELEASED` may affect eligibility, but do
-not alone prove a false positive or justify an automatic bounty decision.
+not alone prove a false positive or justify an automatic bounty decision, apart from the home
+directory write cost named above.
 
 Where the evidence is split, for instance valid but only partly overlapping an existing issue,
 say so and leave the award to the user rather than rounding either way. Where the report is valid
