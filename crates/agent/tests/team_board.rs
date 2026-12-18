@@ -2569,9 +2569,12 @@ fn a_peer_reads_the_ids_of_the_list_and_claims_by_one_and_is_handed_the_words_ap
     let propose = serde_json::json!({"action": "propose", "title": WORDS}).to_string();
     let list = serde_json::json!({"action": "list"}).to_string();
     let claim = serde_json::json!({"action": "claim", "item": "item-1"}).to_string();
-    // Peer-2 holds back behind a wait nobody ends, so peer-1 has proposed before it lists. If it
-    // listed first it would see no item and the test would fail on that.
-    let hold_back = serde_json::json!({"timeout_seconds": 1}).to_string();
+    // Peer-2 waits for a message that peer-1 sends only after its proposal has been answered, so
+    // the item is on the list when peer-2 lists: the delivery orders them, not elapsed time. The
+    // timeout is a deadline for a test that is broken, and the assertion below names it.
+    let tell = serde_json::json!({"to": ["peer-2"], "text": "proposed", "why": "it is listed"})
+        .to_string();
+    let hold_back = serde_json::json!({"timeout_seconds": 30}).to_string();
     let mut conversation = Conversation::new();
     let bodies = run_turn(
         "team-open-work-list",
@@ -2594,12 +2597,18 @@ fn a_peer_reads_the_ids_of_the_list_and_claims_by_one_and_is_handed_the_words_ap
                 "You are peer-1,",
                 vec![
                     tool_request("work_items", &propose),
+                    tool_request("message_session", &tell),
                     reply_with("peer one done"),
                 ],
             ),
         ],
     );
     let own = requests_of(&bodies, "You are peer-2,");
+    assert!(
+        !own.iter()
+            .any(|body| body.contains("timeout: no message arrived")),
+        "peer-2's wait ran out: peer-1 never proposed and told it"
+    );
     let after_list = own
         .iter()
         .find(|body| body.contains("item-1 [open] proposed by peer-1"))
