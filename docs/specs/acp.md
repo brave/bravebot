@@ -724,3 +724,36 @@ turns is told nothing a second time.
 `verified-by: bravebot_ui_bridge::acp::a_titles_control_characters_are_pictured`
 `verified-by: bravebot_ui_bridge::bridge::the_title_is_announced_once_set_and_again_on_rename`
 `verified-by: bravebot_ui_bridge::acp::a_turn_sends_a_usage_update_and_the_sessions_title`
+
+<a id="ACP-20"></a>
+### ACP-20: a started call names its kind and, where it has one, its path
+
+The `tool_call` a call's start sends carries a `kind` chosen from a closed table of the tool's own
+name: `read_file`, `list_files`, `read_git`, `repo_map`, `lsp`, `read_output`, `vet_content`,
+`job_output` and `recall` are `read`, `write_file`, `edit_file`, `apply_checkout`, `download_url`
+and `image_generate` are `edit`, `search`, `search_skills` and `web_search` are `search`, `run`,
+`spawn_agent` and `propose_plan` are `execute`, `spawn_processor` and `advisor` are `think`,
+`fetch_url` is `fetch`, and every other name, including a server's own tool, is `other`. The table
+sits beside the one the permission request's own kind comes from ([ACP-3](#ACP-3)), and gives the
+same kind to the same action: a write is `edit` there too, `run` is `execute`, `fetch_url` is
+`fetch`.
+
+The same update carries `locations`, one `{ path }`, where the tool's own routing field names a
+path or a directory, the same field that decides whether a screen spells the call's target as a
+file's name ([PROMPT-1](prompting.md#PROMPT-1)). The path is `shownFile`, the target with the
+`ref:N(label):` slot a reference was drawn under and a leading `./` taken off, joined onto the
+session's directory as a landed write's diff path is ([ACP-12](#ACP-12)), so the editor is offered
+an absolute path and not the slot, and then pictured, so a control character the target carried
+does not reach the editor raw ([ACP-6](#ACP-6)). A call whose routing field is not a path, such as
+`run` or `fetch_url`, and a call whose target is empty, sends no `locations`.
+
+Both are decided from the tool's own name and routing field, which dispatch matched and a person
+could approve, and never from anything the call returned.
+
+`verified-by: bravebot_ui_bridge::acp::a_tool_calls_kind_comes_from_the_closed_table`
+`verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_a_file_sends_the_editor_a_location_with_the_path_pictured`
+`verified-by: bravebot_ui_bridge::acp::an_activity_naming_a_file_sends_a_location_through_wires_own_json`
+`verified-by: bravebot_ui_bridge::acp::a_call_with_a_reference_slot_in_its_shown_target_opens_the_file_the_slot_names`
+`verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_no_file_sends_no_locations`
+`verified-by: bravebot_ui_bridge::acp::a_call_with_namesafile_true_and_an_empty_target_sends_no_locations`
+`verified-by: bravebot_ui_bridge::wire::a_call_naming_a_file_sends_its_tool_and_names_a_file_under_those_names`

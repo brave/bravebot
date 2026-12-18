@@ -550,6 +550,7 @@ fn call(id: u64, turn: u64, event: &str, note: &Value, failed: bool) -> Arc<Row>
         event,
         json!({
             "call": id, "verb": "read", "target": "a.md", "shownTarget": "a.md", "shownFile": "a.md",
+            "tool": "read_file", "namesAFile": true,
             "why": "", "note": note, "failed": failed, "untrusted": true, "changes": [],
             "waitedSeconds": null,
         }),

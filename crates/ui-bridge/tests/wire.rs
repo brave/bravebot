@@ -131,6 +131,23 @@ fn a_call_carries_the_reason_it_was_made() {
     assert_eq!(unexplained["why"], json!(""));
 }
 
+/// ACP-20 builds a `tool_call`'s protocol `kind` and `locations` from `tool` and `namesAFile`,
+/// read off the names this test pins, so a rename on either side of the wire is caught here
+/// rather than only where the two happen to agree.
+#[test]
+fn a_call_naming_a_file_sends_its_tool_and_names_a_file_under_those_names() {
+    let activity = Activity::running("Read", "src/main.rs")
+        .of_tool("read_file")
+        .naming_a_file(true);
+    let value = wire::activity(&activity);
+    assert_eq!(value["tool"], json!("read_file"));
+    assert_eq!(value["namesAFile"], json!(true));
+
+    let not_a_file = wire::activity(&Activity::running("run", "make").of_tool("run"));
+    assert_eq!(not_a_file["tool"], json!("run"));
+    assert_eq!(not_a_file["namesAFile"], json!(false));
+}
+
 #[test]
 fn quarantined_content_says_how_much_it_left_out() {
     let value = wire::shown(&Shown {
