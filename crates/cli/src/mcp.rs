@@ -2340,6 +2340,10 @@ mod no_repository;
 mod tests {
     use super::*;
 
+    /// An image pinned by digest, as `mcp add --openshell` requires.
+    const PINNED: &str =
+        "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
+
     /// A new directory under a temporary directory no repository holds, for a test to declare a
     /// server's directory in. The scratch directory under `target/` is inside this checkout. `None`
     /// where no temporary directory of the host's is outside a repository.
@@ -3818,6 +3822,8 @@ mod tests {
     /// what is taken is written to the file. The regressions it rejects are a flag that keeps only
     /// its last provider, one that binds a host the server may not reach, and one the native or
     /// remote transport takes silently.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn the_provider_flag_names_a_provider_and_its_token_hosts_beside_openshell() {
         let declared_by = |flags: &[&str]| declared(&words(flags), 1, &mut None);
@@ -3967,7 +3973,6 @@ mod tests {
 
         let directory = scratch("cli-mcp-add-provider");
         let here = requesting(&directory, &[]);
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let (outcome, _) = typing_in(
             &directory,
             &here,
@@ -4326,11 +4331,15 @@ mod tests {
 
     /// SERVERS-31: `list` and `get` name each provider a server in OpenShell is given and its token
     /// hosts, in the words the question uses, under that server's row and no other.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
     #[test]
     fn list_and_get_name_each_provider_and_its_token_hosts_under_the_server() {
         let directory = scratch("cli-mcp-list-providers");
         let here = requesting(&directory, &[]);
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let said = t!(
             mcp_provider,
             provider = "my-github",
@@ -4388,7 +4397,6 @@ mod tests {
     fn list_and_get_say_which_server_runs_in_openshell_and_from_what_image() {
         let directory = scratch("cli-mcp-list-openshell");
         let here = requesting(&directory, &[]);
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let said = t!(mcp_openshell, image = PINNED);
         for args in [
             &["add", "boxed", "--openshell", PINNED, "--", "python3"][..],
@@ -4462,7 +4470,6 @@ mod tests {
     #[test]
     fn an_openshell_server_whose_arguments_name_a_file_here_is_refused_before_anything_is_written()
     {
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let directory = scratch("cli-mcp-openshell-names-a-file");
         let elsewhere = scratch("cli-mcp-openshell-names-a-file-elsewhere");
         let script = elsewhere.join("server.py");
@@ -4496,7 +4503,6 @@ mod tests {
     fn doctor_is_told_the_servers_declared_for_openshell_and_no_others() {
         let directory = scratch("cli-mcp-in-openshell");
         let here = requesting(&directory, &[]);
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         for args in [
             &["add", "plain", "--", "/opt/srv"][..],
             &["add", "boxed", "--openshell", PINNED, "--", "python3"],
@@ -4522,7 +4528,6 @@ mod tests {
     /// checked, which a session would then refuse or, worse, start without them.
     #[test]
     fn an_add_whose_provider_is_refused_writes_nothing() {
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let in_openshell = |more: &[&'static str]| {
             let mut args = vec![
                 "add",
@@ -4589,9 +4594,9 @@ mod tests {
     /// SERVERS-31, D14: pinning an image keeps the providers `--provider` gave. `pinning` asks the
     /// registry and then sets the pinned image with `running_in`, which is what this does with the
     /// digest a registry would give.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_pinned_image_keeps_the_providers_the_flag_gave() {
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let taken = declared(
             &words(&[
                 "--openshell",
@@ -4628,7 +4633,6 @@ mod tests {
     fn doctor_is_told_the_providers_each_openshell_server_names() {
         let directory = scratch("cli-mcp-in-openshell-providers");
         let here = requesting(&directory, &[]);
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let args = [
             "add",
             "gh",

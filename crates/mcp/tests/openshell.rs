@@ -354,9 +354,8 @@ fn a_recorded_sandbox_of_an_ended_process_is_removed_and_no_other() {
     );
 }
 
-/// The two tools of the demo server in `browser-try/openshell-creds-demo` that need no real token:
-/// what the server holds where its token would be, and what a host the token is not bound to
-/// answers when the server sends it there.
+/// A server with two tools that need no real token: what it holds where its token would be, and
+/// what a host the token is not bound to answers when it sends the token there.
 const TOKEN_SERVER: &str = r#"
 import json, os, sys, urllib.request, urllib.error
 TOKEN = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "")
@@ -387,6 +386,7 @@ for line in sys.stdin:
 "#;
 
 /// The `openshell` program, run with this process's `HOME` alone.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn openshell() -> std::process::Command {
     bravebot_sandbox::programs::start(
         &bravebot_sandbox::programs::Resolved::find(std::ffi::OsStr::new("openshell"))
@@ -399,7 +399,7 @@ fn openshell() -> std::process::Command {
 
 /// A profile and a provider of it that this test made, holding a made-up value and no real
 /// credential, removed from OpenShell when this is dropped. bravebot itself never makes or removes
-/// either (SERVERS-32); a person does, as the demo's setup does.
+/// either (SERVERS-32); a person does, as [`TestProvider::made`] does here.
 struct TestProvider {
     name: String,
     directory: PolicyDirectory,
@@ -408,6 +408,7 @@ struct TestProvider {
 impl TestProvider {
     /// A provider named `name`, of a profile named `name` too, whose profile declares `endpoints`
     /// as the YAML lines given, or none.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn made(name: &str, endpoints: &str) -> Self {
         let directory = PolicyDirectory::named(&format!("{name}-profile"));
         std::fs::create_dir_all(directory.path()).expect("a directory for the profile");
@@ -471,6 +472,7 @@ impl TestProvider {
 }
 
 impl Drop for TestProvider {
+    #[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
     fn drop(&mut self) {
         let _ = openshell()
             .args(["provider", "delete", &self.name, "--color", "never"])
@@ -482,6 +484,7 @@ impl Drop for TestProvider {
     }
 }
 
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn sandbox_listed(name: &str) -> bool {
     let listed = openshell()
         .args(["sandbox", "list", "--color", "never"])
@@ -494,6 +497,7 @@ fn sandbox_listed(name: &str) -> bool {
 /// its hosts starts, holds a placeholder where its token would be, and a request carrying it to
 /// another host it may reach is refused with 403 `credential_endpoint_mismatch`. That the program
 /// starts only after the readiness wait is held by the sandbox crate's own tests.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn a_provider_bound_to_one_host_gives_a_placeholder_refused_at_every_other_host() {
     if !enabled() {
@@ -538,6 +542,7 @@ fn a_provider_bound_to_one_host_gives_a_placeholder_refused_at_every_other_host(
 
 /// SERVERS-32, R4: a provider whose profile declares endpoints of its own refuses the start
 /// before any sandbox is made, and says what to use instead.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn a_provider_whose_profile_declares_endpoints_refuses_the_start_before_a_sandbox() {
     if !enabled() {

@@ -783,7 +783,6 @@ doctor-openshell-provider = { $alias } provider { $provider }
 doctor-openshell-provider-endpointless = exists, and its profile { $profile } declares no endpoint
 # Where the providers could not be asked about at all.
 doctor-openshell-providers = providers
-doctor-openshell-providers-unasked = not checked: openshell was not found in a directory a confined program cannot write
 doctor-aws-session = session
 doctor-aws-signed-in = signed in
 doctor-aws-signed-out = not signed in (run `bravebot auth login bedrock`)

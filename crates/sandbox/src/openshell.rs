@@ -22,6 +22,7 @@
 use crate::policy::{Capabilities, ConfinementLevel, SandboxPolicy};
 use crate::process::{self, ConfinedChild, Environment, Streams};
 use crate::programs::{CodeSelectors, Inherits, Resolved, SearchPath};
+use crate::providers::{MAX_PROVIDER_NAME, is_provider_name};
 use crate::{Sandbox, SandboxError};
 use std::ffi::{OsStr, OsString};
 use std::process::Output;
@@ -66,9 +67,6 @@ const PROVIDER_READY_WITHIN_SECS: u32 = 30;
 /// How long waiting for a provider may take: OpenShell's own wait, and time for it to say so.
 const PROVIDER_STATUS_WITHIN: Duration =
     Duration::from_secs(PROVIDER_READY_WITHIN_SECS as u64 + 30);
-
-/// The longest name a provider may have.
-const MAX_PROVIDER_NAME: usize = 63;
 
 /// The variables the `openshell` program itself is given: it finds its gateway and its client
 /// certificates under the home directory.
@@ -193,19 +191,25 @@ fn find_cli() -> Result<Resolved, SandboxError> {
     })
 }
 
+/// A start of the `openshell` program `cli`, given `HOME` alone and the reduced search path, to
+/// which each caller adds its arguments.
+fn cli_command(cli: &Resolved) -> std::process::Command {
+    crate::programs::start(
+        cli,
+        Inherits::Only(CLI_INHERITS),
+        SearchPath::Reduced,
+        // Given `HOME` alone, so no generic name reaches the CLI (SANDBOX-30, empty-list starts).
+        CodeSelectors::Checked(&[]),
+    )
+}
+
 /// Run `openshell` with `args` and `HOME` alone, to its end or for `within` at most.
 fn run_cli<I, S>(cli: &Resolved, args: I, within: Duration) -> Result<Output, SandboxError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut command = crate::programs::start(
-        cli,
-        Inherits::Only(CLI_INHERITS),
-        SearchPath::Reduced,
-        // Given `HOME` alone, so no generic name reaches the CLI (SANDBOX-30, empty-list starts).
-        CodeSelectors::Checked(&[]),
-    );
+    let mut command = cli_command(cli);
     command.args(args);
     output_of(command, within)
 }
@@ -220,12 +224,7 @@ fn ask_cli(
     args: &[&str],
     within: Duration,
 ) -> Result<Output, SandboxError> {
-    let mut command = crate::programs::start(
-        cli,
-        Inherits::Only(CLI_INHERITS),
-        SearchPath::Reduced,
-        CodeSelectors::Checked(&[]),
-    );
+    let mut command = cli_command(cli);
     command.args(args).args(["-o", "json", "--color", "never"]);
     output_limited(command, within, Some(PROVIDER_ANSWER_LIMIT)).map_err(|error| match error {
         SandboxError::SetupFailed { detail, .. } => setup(format!("{what}: {detail}")),
@@ -698,14 +697,7 @@ impl Sandbox for OpenShell {
             )));
         }
         self.prepare(program)?;
-        let mut command = crate::programs::start(
-            &self.cli,
-            Inherits::Only(CLI_INHERITS),
-            SearchPath::Reduced,
-            // Given `HOME` alone, so no generic name reaches the CLI (SANDBOX-30, empty-list
-            // starts).
-            CodeSelectors::Checked(&[]),
-        );
+        let mut command = cli_command(&self.cli);
         command
             .args([
                 "sandbox", "exec", "-n", &self.name, "--no-tty", "--color", "never", "--",
@@ -851,7 +843,7 @@ impl ProviderCheck {
 ///
 /// `Err` where a command fails, prints more than [`PROVIDER_ANSWER_LIMIT`] bytes or an answer that
 /// does not parse, or where OpenShell lists more than [`MAX_PROVIDER_PAGES`] pages of providers.
-pub fn check_providers(
+fn check_providers(
     cli: &Resolved,
     names: &[String],
 ) -> Result<Vec<(String, ProviderCheck)>, SandboxError> {
@@ -1087,6 +1079,23 @@ pub struct Probe {
     pub version: Option<String>,
     /// Whether the gateway answers, and why not where it does not.
     pub gateway: Result<(), String>,
+    /// The program asked, which [`Probe::check_providers`] asks again.
+    cli: Resolved,
+}
+
+impl Probe {
+    /// Ask the OpenShell this probe found for each provider in `names`, as a start does: whether it
+    /// exists in the active workspace and whether its profile declares endpoints (SERVERS-32).
+    /// Only `provider list` and `profile describe` are run.
+    ///
+    /// `Err` where a command fails, prints more than [`PROVIDER_ANSWER_LIMIT`] bytes or an answer
+    /// that does not parse, or where OpenShell lists more than [`MAX_PROVIDER_PAGES`] pages.
+    pub fn check_providers(
+        &self,
+        names: &[String],
+    ) -> Result<Vec<(String, ProviderCheck)>, SandboxError> {
+        check_providers(&self.cli, names)
+    }
 }
 
 /// Ask the `openshell` program its version and whether its gateway is connected. `Err` where the
@@ -1105,6 +1114,7 @@ pub fn probe() -> Result<Probe, SandboxError> {
     Ok(Probe {
         version: version_in(&String::from_utf8_lossy(&version.stdout)),
         gateway: gateway_in(&said),
+        cli,
     })
 }
 
@@ -1347,17 +1357,6 @@ fn left_behind(
     (ended, kept)
 }
 
-/// Whether `name` may name a provider: 1 to [`MAX_PROVIDER_NAME`] lower-case ASCII letters, digits
-/// and `-`, starting with a letter, as a declaration's provider is (SERVERS-31), so nothing a
-/// command line could read as a flag.
-fn is_provider_name(name: &str) -> bool {
-    name.len() <= MAX_PROVIDER_NAME
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
 /// Whether `name` is a name OpenShell accepts for a sandbox and nothing a command line could read
 /// as anything else.
 fn is_sandbox_name(name: &str) -> bool {
@@ -1528,6 +1527,7 @@ mod tests {
     impl ProviderCli {
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn new(pages: &[(&str, String)], profiles: &[(&str, &str)]) -> Self {
+            use std::os::unix::fs::PermissionsExt;
             static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let dir = std::env::temp_dir().join(format!(
                 "bravebot-provider-openshell-{}-{}",
@@ -1548,7 +1548,6 @@ mod tests {
             );
             let program = dir.join("openshell");
             std::fs::write(&program, script).expect("the script");
-            use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
                 .expect("executable");
             Self { dir }
@@ -1582,7 +1581,7 @@ mod tests {
         }
     }
 
-    fn page(providers: serde_json::Value, next: &str) -> String {
+    fn page(providers: &serde_json::Value, next: &str) -> String {
         serde_json::json!({ "next_page_token": next, "providers": providers }).to_string()
     }
 
@@ -1597,6 +1596,12 @@ mod tests {
     /// each for JSON, and fields other than the name, the type, the page token and the endpoints
     /// change nothing. The regressions it rejects are a check that stops at the first page, one that
     /// takes a provider of another name, and one that attaches a profile that adds network rules.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn a_provider_is_found_by_name_across_pages_and_its_profile_read_for_endpoints() {
         let mut leaking = named("decoy", "github");
@@ -1606,12 +1611,12 @@ mod tests {
             &[
                 (
                     "",
-                    page(serde_json::json!([named("other", "x"), leaking]), "p2"),
+                    page(&serde_json::json!([named("other", "x"), leaking]), "p2"),
                 ),
                 (
                     "p2",
                     page(
-                        serde_json::json!([
+                        &serde_json::json!([
                             named("my-github", "github-pat"),
                             named("second", "github-pat"),
                             named("bad", "github"),
@@ -1721,18 +1726,14 @@ mod tests {
         }
     }
 
-    /// SERVERS-32: an answer longer than the bound, one that does not parse, a list that pages past
-    /// ten, and a command that fails each refuse the check as a whole, whatever else was found;
-    /// a list of exactly ten pages is read. The regressions it rejects are a check that holds an
-    /// answer of any size, one that reads a malformed answer as no provider or no endpoint, and one
-    /// that follows page tokens without end.
     /// A provider's type comes from OpenShell's answer and is put on its command line, so one that
     /// would be read as a flag is never passed: the provider has no profile, and no `profile
     /// describe` runs for it.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_provider_type_that_reads_as_a_flag_is_never_passed_to_openshell() {
         let cli = ProviderCli::new(
-            &[("", page(serde_json::json!([named("odd", "--global")]), ""))],
+            &[("", page(&serde_json::json!([named("odd", "--global")]), ""))],
             &[],
         );
         let checked = cli.check(&["odd"]).expect("checked");
@@ -1755,9 +1756,26 @@ mod tests {
         );
     }
 
+    /// SERVERS-32: an answer longer than the bound, one that does not parse, a list that pages past
+    /// ten, and a command that fails each refuse the check as a whole, whatever else was found;
+    /// a list of exactly ten pages is read. The regressions it rejects are a check that holds an
+    /// answer of any size, one that reads a malformed answer as no provider or no endpoint, and one
+    /// that follows page tokens without end.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn a_provider_answer_too_long_unparsable_or_paged_past_the_bound_is_refused() {
-        let found = page(serde_json::json!([named("gh", "pat")]), "");
+        fn as_pages(pages: &[(String, String)]) -> Vec<(&str, String)> {
+            pages
+                .iter()
+                .map(|(token, answer)| (token.as_str(), answer.clone()))
+                .collect()
+        }
+        let found = page(&serde_json::json!([named("gh", "pat")]), "");
         let endpointless = r#"{"profile": {"endpoints": []}}"#;
         let refused = |cli: &ProviderCli, why: &str| match cli.check(&["gh"]) {
             Err(SandboxError::SetupFailed { detail, .. }) => detail,
@@ -1782,16 +1800,10 @@ mod tests {
                     } else {
                         serde_json::json!([])
                     };
-                    (token, page(providers, &next))
+                    (token, page(&providers, &next))
                 })
                 .collect()
         };
-        fn as_pages(pages: &[(String, String)]) -> Vec<(&str, String)> {
-            pages
-                .iter()
-                .map(|(token, answer)| (token.as_str(), answer.clone()))
-                .collect()
-        }
         let ten = chained(MAX_PROVIDER_PAGES);
         let cli = ProviderCli::new(&as_pages(&ten), &[("pat", endpointless)]);
         let read = cli.check(&["gh"]).expect("ten pages are read");
@@ -1845,20 +1857,20 @@ mod tests {
             ),
             (
                 "a provider with no name",
-                page(serde_json::json!([{ "type": "pat" }]), ""),
+                page(&serde_json::json!([{ "type": "pat" }]), ""),
                 endpointless,
             ),
             (
                 "a provider whose name is not where OpenShell 0.1.7 puts it",
                 page(
-                    serde_json::json!([{ "metadata": { "name": "gh" }, "type": "pat" }]),
+                    &serde_json::json!([{ "metadata": { "name": "gh" }, "type": "pat" }]),
                     "",
                 ),
                 endpointless,
             ),
             (
                 "a provider with no type",
-                page(serde_json::json!([{ "name": "gh" }]), ""),
+                page(&serde_json::json!([{ "name": "gh" }]), ""),
                 endpointless,
             ),
             (
@@ -1890,6 +1902,7 @@ mod tests {
     /// `ready`; every other state, an answer with no target or no state, and one that does not parse
     /// are refused, naming what was said; and a `ready` anywhere but a target's own state changes
     /// nothing.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn only_a_provider_status_of_ready_is_ready() {
         assert_eq!(readiness(status(&["ready"]).as_bytes()), Ok(()));
@@ -2227,6 +2240,7 @@ mod tests {
             Self::scripted("none", "/usr/local/bin/python3.13", Some(delay))
         }
 
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn scripted(failing: &str, resolved: &str, reads_policy_after: Option<&str>) -> Self {
             static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let dir = std::env::temp_dir().join(format!(
@@ -2389,6 +2403,7 @@ mod tests {
     }
 
     /// The first logged line starting with `command`, by its place in the log.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn at(lines: &[String], command: &str) -> usize {
         lines
             .iter()
@@ -2410,8 +2425,19 @@ mod tests {
     /// status`, none carrying a credential; a sandbox without providers runs none of them. The
     /// regressions it reject are a provider attached without its check, a program started before
     /// its placeholder is applied, and a command that sets or reads a credential value.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     #[test]
     fn a_sandbox_with_providers_is_checked_attached_bound_and_waited_on_before_the_program() {
+        const ASKED: [&str; 8] = [
+            "provider list ",
+            "profile describe ",
+            "sandbox provider status ",
+            "sandbox create ",
+            "sandbox get ",
+            "sandbox exec ",
+            "policy set ",
+            "sandbox delete ",
+        ];
         let cli = FakeCli::reading_the_policy_after("0");
         let hosts: Vec<String> = vec!["api.github.com".into(), "httpbin.org".into()];
         let shell = cli.shell_providing(
@@ -2461,16 +2487,6 @@ mod tests {
         let created = String::from_utf8_lossy(&read_by(&cli, "sandbox-create")).into_owned();
         assert!(!created.contains("network_policies"), "{created}");
 
-        const ASKED: [&str; 8] = [
-            "provider list ",
-            "profile describe ",
-            "sandbox provider status ",
-            "sandbox create ",
-            "sandbox get ",
-            "sandbox exec ",
-            "policy set ",
-            "sandbox delete ",
-        ];
         // The fake's note that a program's stderr is the null device is not a command.
         for line in lines
             .iter()
@@ -2504,6 +2520,8 @@ mod tests {
     /// after the rules load, with the sandbox deleted and the program never started. The
     /// regressions it rejects are a check that is logged and passed over and a program started on
     /// a wait that did not end in `ready`.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn a_provider_that_fails_its_check_or_is_never_ready_refuses_the_start() {
         let hosts: Vec<String> = vec!["api.github.com".into()];
@@ -2616,6 +2634,7 @@ mod tests {
     /// SERVERS-32: a readiness wait that outlives its bound refuses the start like any other state
     /// that is not `ready`: the program never starts and the sandbox is deleted. The regression it
     /// rejects is a wait given no bound of its own, or one the start outlives.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     #[test]
     fn a_readiness_wait_past_its_bound_refuses_the_start_and_deletes_the_sandbox() {
         let hosts: Vec<String> = vec!["api.github.com".into()];
@@ -2650,6 +2669,7 @@ mod tests {
     /// the sandbox may reach, at least one; anything else is refused before anything is run. The
     /// regressions it rejects are a name read as a flag of `sandbox create` and a binding that
     /// would bind a host the policy does not allow.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_provider_that_is_not_a_name_or_is_bound_outside_the_hosts_is_refused() {
         let cli = FakeCli::failing("none");

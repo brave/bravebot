@@ -598,6 +598,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::state::Speaker;
 
+    /// SERVERS-31: a person who approved a token needs `/mcp` to say which hosts receive it, under
+    /// that server's row and no other's, and to say apart the hosts the server only reaches. The
+    /// regressions it rejects are token rows shown under the wrong server, and a token row for a
+    /// server that has no provider, or for one not in an OpenShell sandbox at all.
     #[test]
     fn mcp_names_the_token_hosts_of_each_provider_under_its_server_and_nothing_without_one() {
         let sandboxed = |bound: Vec<(String, Vec<String>)>| bravebot_agent::mcp::Sandboxed {

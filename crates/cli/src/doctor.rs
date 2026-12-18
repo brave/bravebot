@@ -1665,12 +1665,7 @@ fn report_openshell(servers: &[(String, Vec<String>)], ending: &mut Ending) {
     if names.is_empty() || !supported {
         return;
     }
-    let checked = bravebot_sandbox::programs::Resolved::find(std::ffi::OsStr::new("openshell"))
-        .ok_or_else(|| t!(doctor_openshell_providers_unasked).to_string())
-        .and_then(|cli| {
-            openshell::check_providers(&cli, &names).map_err(|error| error.to_string())
-        });
-    match checked {
+    match probe.check_providers(&names) {
         Ok(checked) => {
             let (rows, failed) = provider_rows(servers, &checked);
             for (label, value) in &rows {
@@ -1680,8 +1675,8 @@ fn report_openshell(servers: &[(String, Vec<String>)], ending: &mut Ending) {
                 *ending = ends_on(*ending, Ending::Failed);
             }
         }
-        Err(reason) => {
-            row(t!(doctor_openshell_providers), &reason);
+        Err(error) => {
+            row(t!(doctor_openshell_providers), &error.to_string());
             *ending = ends_on(*ending, Ending::Failed);
         }
     }
@@ -1718,7 +1713,7 @@ fn provider_rows(
                     refused.refusal(provider).unwrap_or_default()
                 }
             };
-            rows.push((label.to_string(), value));
+            rows.push((label, value));
         }
     }
     (rows, failed)

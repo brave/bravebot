@@ -10365,6 +10365,11 @@ done
     /// token may be sent to, in the order they were written, beside the image and the hosts it may
     /// reach; a declaration that names none says nothing of providers. The regression it rejects is
     /// an approval of a provider the person was never shown, or of token hosts they never saw.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
     #[test]
     fn the_question_names_each_provider_and_the_hosts_its_token_may_be_sent_to() {
         let reaching = in_openshell(&["python3"])
@@ -10606,6 +10611,11 @@ done
     /// denial removes, or that a closed network leaves none, refuses the start and says which; a
     /// server with no provider binds nothing. The plan carries the providers the declaration names.
     #[cfg(unix)]
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
     #[test]
     fn a_provider_is_bound_to_the_token_hosts_the_session_leaves_and_refuses_the_start_with_none() {
         use bravebot_config::sandbox_network::HostEntry;
@@ -10700,6 +10710,7 @@ done
     /// written for a sandbox, so no `openshell` command ran for it. The regression it rejects is a
     /// start scheduled anyway, which would make a sandbox whose provider OpenShell withholds.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_session_skips_a_server_whose_provider_has_no_token_host_left() {
         use bravebot_sandbox::network::Network;

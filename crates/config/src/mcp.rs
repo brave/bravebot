@@ -38,6 +38,8 @@
 //! ```
 
 use bravebot_sandbox::hosts::HostRule;
+pub use bravebot_sandbox::providers::MAX_PROVIDER_NAME;
+use bravebot_sandbox::providers::is_provider_name;
 use bravebot_sandbox::rules::is_network_path;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -356,7 +358,7 @@ pub enum Problem {
     /// [`MAX_EVENT_SENDER`] characters with no control character in it.
     EventSenders,
     /// `providers` is not a list of at most [`MAX_PROVIDERS`] entries, each with a name
-    /// [`is_provider_name`] accepts, given once, and one or more hosts, each in `allowed_hosts`, none
+    /// [`is_provider_name`](bravebot_sandbox::providers::is_provider_name) accepts, given once, and one or more hosts, each in `allowed_hosts`, none
     /// a `*.` domain and none under two entries (SERVERS-31).
     Providers,
     /// `providers` is given to a local server that does not run in OpenShell.
@@ -471,9 +473,6 @@ impl Backend {
 /// The most providers one declaration may name (SERVERS-31).
 pub const MAX_PROVIDERS: usize = 4;
 
-/// The longest name a provider may have.
-pub const MAX_PROVIDER_NAME: usize = 63;
-
 /// One NVIDIA OpenShell provider a declaration names, and the hosts its token may be sent to
 /// (SERVERS-31). The provider is a credential the person created in OpenShell; this holds its name
 /// and no value of it.
@@ -484,16 +483,6 @@ pub struct Provider {
     /// Its token hosts: each in the declaration's `allowed_hosts`, lower case with no trailing dot,
     /// kept once, in the order they were written.
     pub hosts: Vec<String>,
-}
-
-/// Whether `name` may name a provider: 1 to [`MAX_PROVIDER_NAME`] lower-case ASCII letters, digits
-/// and `-`, starting with a letter.
-pub fn is_provider_name(name: &str) -> bool {
-    name.len() <= MAX_PROVIDER_NAME
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// `providers` checked against `hosts`, the declaration's allowed hosts: each name accepted and
@@ -2203,13 +2192,7 @@ impl Declaration {
                     entry.insert("event_senders".into(), event_senders.clone().into());
                 }
                 if !providers.is_empty() {
-                    let providers: Vec<serde_json::Value> = providers
-                        .iter()
-                        .map(|provider| {
-                            serde_json::json!({ "name": provider.name, "hosts": provider.hosts })
-                        })
-                        .collect();
-                    entry.insert("providers".into(), providers.into());
+                    entry.insert("providers".into(), providers_value(providers));
                 }
             }
             Self::Http {
@@ -2511,6 +2494,16 @@ fn hosts_in(
             .ok_or_else(|| Problem::Hosts(String::new())),
         Some(_) => Err(Problem::Hosts(String::new())),
     }
+}
+
+/// `providers` as the file holds them: a list of objects, each with its `name` and `hosts`, which
+/// [`providers_in`] reads back.
+fn providers_value(providers: &[Provider]) -> serde_json::Value {
+    providers
+        .iter()
+        .map(|provider| serde_json::json!({ "name": provider.name, "hosts": provider.hosts }))
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// The providers an entry names: a list of objects, each with a `name` and a list of `hosts` and
@@ -3698,7 +3691,11 @@ mod tests {
 
     /// A declaration as a file states it: a local server in OpenShell reaching `hosts`, with
     /// `extra` keys on top.
-    fn in_openshell_with(hosts: &[&str], extra: serde_json::Value) -> Result<Declaration, Problem> {
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn in_openshell_with(
+        hosts: &[&str],
+        extra: &serde_json::Value,
+    ) -> Result<Declaration, Problem> {
         let mut entry = serde_json::json!({
             "transport": "stdio",
             "argv": ["python3"],
@@ -3731,11 +3728,13 @@ mod tests {
     /// spelled as a host rule spells them. Each way an entry can break the rules is a problem of
     /// that entry, as is a list on a server that does not run in OpenShell, and a later change to
     /// the backend or the hosts that would leave a provider outside them is refused.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn a_provider_names_an_openshell_credential_and_hosts_among_the_allowed_ones() {
         let given = in_openshell_with(
             &REACHED,
-            serde_json::json!({ "providers": [
+            &serde_json::json!({ "providers": [
                 { "name": "my-github", "hosts": ["API.GitHub.com.", "uploads.github.com", "api.github.com"] }
             ] }),
         )
@@ -3748,8 +3747,6 @@ mod tests {
             )]
         );
         let longest = format!("a{}", "b".repeat(MAX_PROVIDER_NAME - 1));
-        assert!(is_provider_name(&longest));
-        assert!(is_provider_name("gh-2"));
         for name in [
             "",
             "My-github",
@@ -3760,11 +3757,10 @@ mod tests {
             "gïthub",
             &format!("{longest}c"),
         ] {
-            assert!(!is_provider_name(name), "{name:?}");
             assert_eq!(
                 in_openshell_with(
                     &REACHED,
-                    serde_json::json!({ "providers": [{ "name": name, "hosts": ["api.github.com"] }] })
+                    &serde_json::json!({ "providers": [{ "name": name, "hosts": ["api.github.com"] }] })
                 )
                 .unwrap_err(),
                 Problem::Providers,
@@ -3813,7 +3809,7 @@ mod tests {
                 serde_json::json!([{ "name": "gh", "hosts": [1] }]),
             ),
         ] {
-            let read = in_openshell_with(&REACHED, serde_json::json!({ "providers": providers }));
+            let read = in_openshell_with(&REACHED, &serde_json::json!({ "providers": providers }));
             match why {
                 "four entries" => assert_eq!(read.expect(why).providers().len(), MAX_PROVIDERS),
                 _ => assert_eq!(read.unwrap_err(), Problem::Providers, "{why}"),
@@ -3824,7 +3820,7 @@ mod tests {
         assert_eq!(
             in_openshell_with(
                 &["*.github.com"],
-                serde_json::json!({ "providers": [{ "name": "gh", "hosts": ["*.github.com"] }] })
+                &serde_json::json!({ "providers": [{ "name": "gh", "hosts": ["*.github.com"] }] })
             )
             .unwrap_err(),
             Problem::Providers
@@ -3911,13 +3907,14 @@ mod tests {
     /// SERVERS-31: the providers and their token hosts are part of what an approval binds to, so
     /// adding, removing or changing one asks again naming `providers`; a declaration that names
     /// none digests as it did before there were providers; and the list survives the file.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn providers_are_part_of_the_digest_name_the_field_and_survive_the_file() {
         let with = |providers: serde_json::Value| {
-            in_openshell_with(&REACHED, serde_json::json!({ "providers": providers }))
+            in_openshell_with(&REACHED, &serde_json::json!({ "providers": providers }))
                 .expect("a declaration")
         };
-        let none = in_openshell_with(&REACHED, serde_json::json!({})).expect("a declaration");
+        let none = in_openshell_with(&REACHED, &serde_json::json!({})).expect("a declaration");
         assert_eq!(with(serde_json::json!([])).digest(), none.digest());
         let approved = with(serde_json::json!([{ "name": "gh", "hosts": ["api.github.com"] }]));
         let changed = [

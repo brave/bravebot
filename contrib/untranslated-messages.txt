@@ -94,7 +94,6 @@ fr:doctor-openshell-missing
 fr:doctor-openshell-provider
 fr:doctor-openshell-provider-endpointless
 fr:doctor-openshell-providers
-fr:doctor-openshell-providers-unasked
 fr:doctor-openshell-servers
 fr:doctor-openshell-too-old
 fr:doctor-openshell-unsupported
