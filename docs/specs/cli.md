@@ -3389,6 +3389,8 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_session::compare::a_failed_stopped_or_unconfirmed_run_has_no_ratio_whatever_it_carries`
 `verified-by: bravebot_session::compare::a_report_claiming_success_is_not_read_and_confirms_nothing`
 `verified-by: bravebot_session::compare::a_baseline_that_failed_or_is_unconfirmed_leaves_every_run_without_a_ratio`
+`verified-by: bravebot_session::compare::a_left_out_baseline_is_listed_in_the_order_of_the_file`
+`verified-by: bravebot_session::compare::a_baseline_with_incomplete_tokens_gives_no_run_a_token_ratio_and_keeps_the_speedups`
 `verified-by: bravebot_session::compare::a_file_with_a_repeated_id_or_no_workers_or_the_wrong_shape_is_refused`
 `verified-by: bravebot_session::compare::a_ratio_is_cut_to_hundredths_and_the_largest_figures_do_not_wrap`
 `verified-by: bravebot_cli::compare::a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused`

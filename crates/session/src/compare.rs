@@ -226,9 +226,7 @@ pub fn compare<'a>(runs: &'a [Run], baseline: &str) -> Result<Comparison<'a>, Fa
 
     let mut rows = Vec::new();
     let mut left_out = Vec::new();
-    let mut ordered: Vec<&Run> = vec![base];
-    ordered.extend(runs.iter().filter(|run| run.id != base.id));
-    for run in ordered {
+    for run in runs {
         let fields = differs(run, base);
         let elapsed = match (fields.is_empty(), standing(run)) {
             (false, _) => {
@@ -252,12 +250,17 @@ pub fn compare<'a>(runs: &'a [Run], baseline: &str) -> Result<Comparison<'a>, Fa
             ),
             Err(_) => (None, None),
         };
-        rows.push(Row {
+        let row = Row {
             run,
             tokens,
             speedup,
             token_ratio,
-        });
+        };
+        if run.id == base.id {
+            rows.insert(0, row);
+        } else {
+            rows.push(row);
+        }
     }
     Ok(Comparison {
         baseline: base,
@@ -493,6 +496,46 @@ mod tests {
             let other = row(&comparison, "other");
             assert_eq!((other.speedup, other.token_ratio), (None, None));
         }
+    }
+
+    /// A baseline that failed and sits after another left-out run in the file is listed in the
+    /// order of the file, after that run, and not first because it is the baseline.
+    #[test]
+    fn a_left_out_baseline_is_listed_in_the_order_of_the_file() {
+        let mut earlier = run("earlier", 10, 30, 100);
+        earlier.outcome = Outcome::Stopped;
+        let mut base = run("base", 5, 60, 100);
+        base.outcome = Outcome::Failed;
+        let runs = [earlier, base, run("other", 10, 30, 100)];
+
+        let comparison = compare(&runs, "base").expect("a baseline");
+
+        let left: Vec<(&str, &Why)> = comparison
+            .left_out
+            .iter()
+            .map(|(run, why)| (run.id.as_str(), why))
+            .collect();
+        assert_eq!(left, [("earlier", &Why::Stopped), ("base", &Why::Failed)]);
+    }
+
+    /// A baseline with one worker's usage missing has no total to measure tokens against, so no
+    /// run has a token ratio, and its own timing is a measurement, so every speedup stands.
+    /// Summing the workers that were measured would give every run a ratio over an undercount.
+    #[test]
+    fn a_baseline_with_incomplete_tokens_gives_no_run_a_token_ratio_and_keeps_the_speedups() {
+        let mut base = run("base", 5, 60, 100);
+        base.usage.pop();
+        let runs = [base, run("other", 10, 30, 100)];
+
+        let comparison = compare(&runs, "base").expect("a baseline");
+
+        assert!(!comparison.ratios_withheld);
+        assert!(comparison.left_out.is_empty(), "{comparison:?}");
+        let base = row(&comparison, "base");
+        assert_eq!(base.tokens, Tokens::Partial { covered: 4 });
+        assert_eq!((base.speedup, base.token_ratio), (Some(Ratio(100)), None));
+        let other = row(&comparison, "other");
+        assert_eq!((other.speedup, other.token_ratio), (Some(Ratio(200)), None));
     }
 
     /// A file that cannot say which run is the baseline, or has a run with no workers, or is not a
