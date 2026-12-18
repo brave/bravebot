@@ -2493,7 +2493,10 @@ pub(super) fn tools_for_a_call<'a>(
         classifying: (task.delegate.is_none()
             && !typed.is_empty()
             && task.permission_mode.get() == crate::PermissionMode::Auto)
-            .then_some(crate::classifier::Classifying { typed }),
+            .then_some(crate::classifier::Classifying {
+                typed,
+                environment: task.permissions.auto_environment(),
+            }),
         typed: if task.delegate.is_none() { typed } else { &[] },
         messaging: task
             .courier

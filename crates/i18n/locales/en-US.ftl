@@ -913,6 +913,11 @@ doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-private-values-ignored =
     privateValues in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot register a private value
+# What the auto mode classifier is told about the person's environment is the person's to say, so a
+# checkout's file or the managed file cannot write it. The managed file is named here as well, since
+# an administrator who wrote it there believes it binds.
+doctor-settings-auto-environment-ignored =
+    autoMode.environment in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot describe an environment to the classifier
 # Which sessions open in auto decides who answers a command and a fetch, so a checkout's file or the
 # managed file cannot choose it. The managed file is named here as well, since an administrator who
 # wrote it there believes it binds.
