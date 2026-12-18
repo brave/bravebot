@@ -20824,6 +20824,7 @@ fn typing_detach_leaves_a_session_running_without_sending_it() {
 /// answered by the end of the attachment.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn detaching_from_a_session_that_holds_a_question_leaves_it_held() {
     let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
     let home = ShortHome::new();
