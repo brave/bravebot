@@ -518,6 +518,7 @@ channel opened on a path nobody named.
 `verified-by: bravebot_tui::state::tests::a_person_arming_a_ninth_watch_is_refused`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::typing_watch_on_a_path_already_watched_arms_nothing_new`
 `verified-by: bravebot_agent::watch::watching_does_not_match_a_relative_watch_armed_under_another_directory`
+`verified-by: bravebot_agent::watch::a_person_asking_for_a_watch_is_answered_with_what_came_of_it`
 `verified-by: bravebot_agent::watch::a_path_is_armable_unless_empty_or_holding_a_control_character`
 `verified-by: bravebot_tui::state::tests::a_path_the_person_cannot_reach_is_refused_and_said_so`
 `verified-by: bravebot_tui::state::tests::a_watch_the_person_armed_is_listed_as_armed_by_them`

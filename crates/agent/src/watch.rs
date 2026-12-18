@@ -264,6 +264,40 @@ pub enum Refused {
     NothingToLookAt,
 }
 
+/// The session a person asks for a watch in, as [`Watches::arm_by_the_person`] reads it.
+#[derive(Clone, Copy)]
+pub struct AskedIn<'a> {
+    /// The workspace every later look is taken in, so the first one is judged as they are.
+    pub workspace: &'a Workspace,
+    /// The session's live permission mode.
+    pub mode: &'a crate::LiveMode,
+    /// The session's trust map.
+    pub trust: &'a bravebot_core::trust::TrustStore,
+    /// Whether a loop is live in the session.
+    pub looping: bool,
+    /// Whether a goal is set, paused or not.
+    pub goal_set: bool,
+}
+
+/// What came of a person asking for a watch on a path. A client words it and decides nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Armed, under this number.
+    Armed(usize),
+    /// The watch with this number is already on the file, so nothing new was armed.
+    Already(usize),
+    /// The path names something other than a file (FSWATCH-2).
+    Directory,
+    /// A loop is live, and it is the person's to end.
+    UnderALoop,
+    /// A goal is set, and it is the person's to clear.
+    UnderAGoal,
+    /// Every slot is taken.
+    Full,
+    /// The session cannot reach the path.
+    OutOfReach,
+}
+
 /// One standing watch.
 #[derive(Debug, Clone)]
 pub struct Watch {
@@ -427,6 +461,45 @@ impl Watches {
             firing: false,
         });
         Ok(number)
+    }
+
+    /// Arm a watch on the path a person typed after `/watch`, or say why none is armed
+    /// (FSWATCH-13). The path comes back as the watch holds it, for the client's sentence.
+    ///
+    /// The terminal and the desktop both call this, so the checks and their order are one. A loop
+    /// or a goal refuses the watch rather than ending, because it is the person's own. The first
+    /// look goes through the gate every later look does (FSWATCH-7, FSWATCH-12), and is taken only
+    /// where nothing before it refused. A typed path is the person's own choice of file, so no read
+    /// is promoted for it.
+    pub fn arm_by_the_person(
+        &mut self,
+        path: &str,
+        session: AskedIn<'_>,
+        now: Instant,
+    ) -> (String, Outcome) {
+        let workspace = session.workspace;
+        // A `~` spelled out, so a later look from a moved working directory reads the same path.
+        let path = workspace.expanded(path);
+        // A path already watched under any spelling arms nothing new, and takes no second look.
+        let outcome = if let Some(number) = self.watching(workspace, &path) {
+            Outcome::Already(number)
+        } else if workspace.names_something_else(&path) {
+            Outcome::Directory
+        } else if session.looping {
+            Outcome::UnderALoop
+        } else if session.goal_set {
+            Outcome::UnderAGoal
+        } else {
+            let root = workspace.root();
+            let first =
+                crate::tools::look_at_a_watch(workspace, session.mode, session.trust, &path, root);
+            match self.arm(path.clone(), root.to_path_buf(), BY_THE_PERSON, first, now) {
+                Ok(number) => Outcome::Armed(number),
+                Err(Refused::Full) => Outcome::Full,
+                Err(Refused::NothingToLookAt) => Outcome::OutOfReach,
+            }
+        };
+        (path, outcome)
     }
 
     /// Look at every watched path whose look is due, and give back the watches that ended doing
@@ -1105,6 +1178,53 @@ mod tests {
         armed(&mut watches, "b.txt", Instant::now());
         assert_eq!(watches.watching(&workspace, "./b.txt"), None);
         assert_eq!(watches.watching(&workspace, "b.txt"), None);
+    }
+
+    /// FSWATCH-13: what a person's typed path comes to, for every client. Rejects a check left
+    /// out, a path already watched refused under a loop instead of named, a directory answered as
+    /// a loop's refusal, and a refusal that arms a watch anyway.
+    #[test]
+    fn a_person_asking_for_a_watch_is_answered_with_what_came_of_it() {
+        let scratch = tempfile::tempdir().unwrap();
+        let project = scratch.path().join("project");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(project.join("notes.md"), "notes").unwrap();
+        let outside = scratch.path().join("outside.md");
+        std::fs::write(&outside, "outside").unwrap();
+        let workspace = Workspace::new(&project).unwrap();
+        let trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        let mode = crate::LiveMode::new(crate::PermissionMode::default());
+        let idle = AskedIn {
+            workspace: &workspace,
+            mode: &mode,
+            trust: &trust,
+            looping: false,
+            goal_set: false,
+        };
+        let looping = AskedIn {
+            looping: true,
+            ..idle
+        };
+        let under_a_goal = AskedIn {
+            goal_set: true,
+            ..idle
+        };
+        let now = Instant::now();
+        let mut watches = Watches::new();
+        let mut asked = |path: &str, session| watches.arm_by_the_person(path, session, now).1;
+
+        assert_eq!(asked("notes.md", looping), Outcome::UnderALoop);
+        assert_eq!(asked("notes.md", under_a_goal), Outcome::UnderAGoal);
+        assert_eq!(asked("notes.md", idle), Outcome::Armed(1));
+        assert_eq!(asked("./notes.md", looping), Outcome::Already(1));
+        assert_eq!(asked("src", looping), Outcome::Directory);
+        assert_eq!(asked(outside.to_str().unwrap(), idle), Outcome::OutOfReach);
+        for n in 2..=MAX_LIVE {
+            assert_eq!(asked(&format!("{n}.md"), idle), Outcome::Armed(n));
+        }
+        assert_eq!(asked("ninth.md", idle), Outcome::Full);
+        assert_eq!(watches.live().len(), MAX_LIVE);
+        assert!(watches.live().iter().all(Watch::armed_by_the_person));
     }
 
     /// An empty path or one holding a control character is refused before anything looks at it.
