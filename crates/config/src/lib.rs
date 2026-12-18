@@ -124,6 +124,14 @@ fn compiled_in_premium_endpoint(free: &str) -> &'static str {
     }
 }
 
+fn names_a_brave_host(endpoint: &str) -> bool {
+    provider::reached_at(endpoint).is_some_and(|(host, _)| {
+        [".brave.com", ".brave.software", ".bravesoftware.com"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+    })
+}
+
 /// The routing names this product no longer sends. Remembered choices and configuration may still
 /// say one; [`normalize_model`] rewrites those to [`DEFAULT_MODEL`].
 const RETIRED_AUTOMATIC: [&str; 2] = ["automatic", "automatic-bravebot"];
@@ -2015,7 +2023,13 @@ impl Config {
         //
         // Blank rather than absent is what the rest of this reads to decide whether the Brave roster
         // is offered at all. See [`Config::serves_aichat`].
-        let optional = bedrock.is_some() || !providers.is_empty();
+        let premium_named = lookup(env_var::PREMIUM_ENDPOINT)
+            .map(|value| value.trim().to_string())
+            .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
+            .filter(|value| !value.contains(['?', '#']))
+            .map(|value| value.trim_end_matches('/').to_string());
+        let premium_only = premium_named.as_deref().is_some_and(names_a_brave_host);
+        let optional = bedrock.is_some() || !providers.is_empty() || premium_only;
 
         let required = |name: &'static str| -> Result<String, ConfigError> {
             match lookup(name) {
@@ -2070,14 +2084,9 @@ impl Config {
         //
         // None for a build that reaches no Brave backend, which has no free endpoint to say which
         // environment's premium host it would be.
-        let premium_endpoint = lookup(env_var::PREMIUM_ENDPOINT)
-            .map(|value| value.trim().to_string())
-            .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
-            .filter(|value| !value.contains(['?', '#']))
-            .map(|value| value.trim_end_matches('/').to_string())
-            .or_else(|| {
-                (!endpoint.is_empty()).then(|| compiled_in_premium_endpoint(&endpoint).to_string())
-            });
+        let premium_endpoint = premium_named.or_else(|| {
+            (!endpoint.is_empty()).then(|| compiled_in_premium_endpoint(&endpoint).to_string())
+        });
 
         // Nonsense falls back to the default rather than disabling compaction, which is what a
         // zero or an unparseable value would otherwise quietly do. A mistyped budget should cost
