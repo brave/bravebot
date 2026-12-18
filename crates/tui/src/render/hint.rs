@@ -220,22 +220,23 @@ mod shell {
 
 /// Where each part of the ordinary line sits in the array `ordinary_parts` builds.
 mod ordinary {
-    // 1 is the vi mode, which `MODES` covers with the permission mode.
+    // 1 is the vi mode and 2 is the voice mode indicator, which `MODES` covers with the permission
+    // mode.
     pub const MODE: usize = 0;
-    pub const TRAIL: usize = 2;
-    pub const CONTEXT: usize = 3;
-    pub const CACHE: usize = 4;
-    pub const LOOP: usize = 5;
-    pub const JOBS: usize = 6;
-    pub const WATCHABLE: usize = 7;
-    pub const PRINTED: usize = 8;
-    pub const MOVABLE: usize = 9;
-    pub const SHORTCUTS: usize = 10;
-    pub const INFO: usize = 11;
-    pub const HELD: usize = 12;
-    pub const EVENTS: usize = 13;
-    /// How many parts lead the line in the accent colour: the permission mode and the vi mode.
-    pub const MODES: usize = 2;
+    pub const TRAIL: usize = 3;
+    pub const CONTEXT: usize = 4;
+    pub const CACHE: usize = 5;
+    pub const LOOP: usize = 6;
+    pub const JOBS: usize = 7;
+    pub const WATCHABLE: usize = 8;
+    pub const PRINTED: usize = 9;
+    pub const MOVABLE: usize = 10;
+    pub const SHORTCUTS: usize = 11;
+    pub const INFO: usize = 12;
+    pub const HELD: usize = 13;
+    pub const EVENTS: usize = 14;
+    /// How many parts lead the line in the accent colour: permission mode, vi mode, and voice mode.
+    pub const MODES: usize = 3;
 }
 
 /// The parts of the hint line that do not depend on which mode the box is in.
@@ -362,7 +363,7 @@ fn ordinary_parts(
     area: Rect,
     screen_height: u16,
     facts: HintFacts,
-) -> [String; 14] {
+) -> [String; 15] {
     // The panel shows the context and the cache while it has the rows for them, so the line drops
     // both rather than saying them twice (PANEL-8). Offered while it is closed and there is room to
     // draw it.
@@ -418,6 +419,7 @@ fn ordinary_parts(
             None => mode.as_str().to_string(),
         })
         .unwrap_or_default();
+    let voice = session.voice().indicator().unwrap_or_default();
     // What is going to happen here without anybody touching the keyboard. Between ticks the screen
     // is a transcript of things that have already happened, so a loop that is quietly spending a
     // turn every five minutes is the one fact about the session nothing on it reports: the note
@@ -425,6 +427,7 @@ fn ordinary_parts(
     [
         mode.unwrap_or_default().to_string(),
         editing,
+        voice,
         facts.trail,
         context,
         cache,

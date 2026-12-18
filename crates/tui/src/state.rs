@@ -33,6 +33,7 @@ mod settings;
 mod standing;
 mod targets;
 mod vi;
+mod voice;
 mod watching;
 
 use attachments::{previews_restaged, put_back_to_names, put_back_to_words};
@@ -64,6 +65,7 @@ pub use scroller::{Bar, Footer, HintRow, Laid, Panel, Popup, Scroller, TopOfView
 pub use settings::{ProjectClear, wheel_rows_named};
 pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
+pub use voice::VoiceUi;
 pub(crate) use watching::GuidanceDraft;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
 
@@ -980,6 +982,8 @@ pub struct Session {
     pub(crate) links_listed: Option<Vec<crate::text_links::Target>>,
     /// The issues and pull requests the session has met, in the order first met (PANEL-16).
     references: Vec<bravebot_agent::links::Reference>,
+    /// Live voice-to-voice session display state.
+    voice: VoiceUi,
     /// What starts the browser for an address a click or `/open` named, which says whether it was
     /// started. A test names one that starts nothing.
     pub(crate) opens_an_address: fn(&str) -> bool,
@@ -1648,6 +1652,7 @@ impl Session {
             hunks_listed: None,
             links_listed: None,
             references: Vec::new(),
+            voice: VoiceUi::default(),
             // A unit test that clicks a link must not start the tester's browser; it names an
             // opener of its own to see the address.
             #[cfg(test)]
