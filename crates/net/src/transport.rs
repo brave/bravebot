@@ -818,12 +818,18 @@ fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
         if entry == "*" {
             return true;
         }
-        let entry_host = entry
-            .split_once(':')
-            .map_or(entry.as_str(), |(h, _)| h)
-            .trim_matches(['[', ']']);
+        let entry_host = if let Some(rest) = entry.strip_prefix('[') {
+            rest.split_once(']').map_or(rest, |(h, _)| h)
+        } else if entry.matches(':').count() > 1 {
+            // Bare IPv6 literal (e.g. `::1`), not `host:port`.
+            entry.as_str()
+        } else {
+            entry.split_once(':').map_or(entry.as_str(), |(h, _)| h)
+        };
         let suffix = entry_host.trim_start_matches('.');
-        if host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")) {
+        if !suffix.is_empty()
+            && (host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")))
+        {
             return true;
         }
     }

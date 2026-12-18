@@ -857,7 +857,7 @@ mod tests {
         let transport = Transport::stated(
             TrustRoots::Bundled,
             Some("http://proxy.internal:8080"),
-            Some("127.0.0.1,.corp.local"),
+            Some("127.0.0.1,.corp.local,::1,[::1]:9,[fe80::1]:8080"),
         );
         let external = transport.proxy_for("api.openai.com").unwrap();
         assert_eq!(external.host, "proxy.internal");
@@ -865,6 +865,18 @@ mod tests {
 
         assert!(transport.proxy_for("127.0.0.1").is_none());
         assert!(transport.proxy_for("voice.corp.local").is_none());
+        assert!(transport.proxy_for("::1").is_none());
+        assert!(transport.proxy_for("[::1]").is_none());
+        assert!(transport.proxy_for("fe80::1").is_none());
+
+        // Bracketed IPv6 with port alone also matches bare IPv6 host.
+        let bracketed_only = Transport::stated(
+            TrustRoots::Bundled,
+            Some("http://proxy.internal:8080"),
+            Some("[::1]:9"),
+        );
+        assert!(bracketed_only.proxy_for("::1").is_none());
+        assert!(bracketed_only.proxy_for("api.openai.com").is_some());
     }
 
     fn fetch_policy(

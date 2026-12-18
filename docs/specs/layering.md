@@ -260,7 +260,7 @@ so an `unsafe` block there is one of the crate's own and is named the same way.
 **Why.** Nearly every crate here contains no `unsafe` at all. Undeclared, that is a property
 nothing records: it holds by accident, and the first `unsafe` to arrive arrives silently. Declared,
 the compiler decides it, and what a reviewer reads is the sites that name themselves rather than
-every crate in the workspace. Six crates name sites: `bravebot-sandbox`, whose landlock
+every crate in the workspace. Seven crates name sites: `bravebot-sandbox`, whose landlock
 syscalls and whose Win32 calls creating a process inside a container are its reason for existing,
 and which also makes the calls on this process's own limits and pages that a crate holding a
 credential forbids itself ([CRED-23](credential-protection.md#CRED-23)), and whose test harness

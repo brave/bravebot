@@ -220,9 +220,11 @@ mod shell {
 
 /// Where each part of the ordinary line sits in the array `ordinary_parts` builds.
 mod ordinary {
-    // 1 is the vi mode and 2 is the voice mode indicator, which `MODES` covers with the permission
-    // mode.
+    // 1 is the vi mode; 2 is the voice mode indicator (shown in the accent colour with the modes
+    // and listed last in `expendable_parts` so it outlasts every other expendable part but is
+    // dropped before the permission mode is cleared on a narrow terminal).
     pub const MODE: usize = 0;
+    pub const VOICE: usize = 2;
     pub const TRAIL: usize = 3;
     pub const CONTEXT: usize = 4;
     pub const CACHE: usize = 5;
@@ -509,20 +511,20 @@ pub(super) fn hint_spans(
 
 /// The parts of the ordinary line in the order they are given up, as indices into `ordinary_parts`.
 /// `draw_hint` says why they stand in this order.
-fn expendable_parts(context_is_unmeasured: bool) -> [usize; 12] {
+fn expendable_parts(context_is_unmeasured: bool) -> [usize; 13] {
     use ordinary::{
-        CACHE, CONTEXT, EVENTS, HELD, INFO, JOBS, LOOP, MOVABLE, PRINTED, SHORTCUTS, TRAIL,
+        CACHE, CONTEXT, EVENTS, HELD, INFO, JOBS, LOOP, MOVABLE, PRINTED, SHORTCUTS, TRAIL, VOICE,
         WATCHABLE,
     };
     if context_is_unmeasured {
         [
             INFO, CONTEXT, SHORTCUTS, TRAIL, CACHE, PRINTED, WATCHABLE, MOVABLE, HELD, EVENTS,
-            JOBS, LOOP,
+            JOBS, LOOP, VOICE,
         ]
     } else {
         [
             INFO, SHORTCUTS, TRAIL, CONTEXT, CACHE, PRINTED, WATCHABLE, MOVABLE, HELD, EVENTS,
-            JOBS, LOOP,
+            JOBS, LOOP, VOICE,
         ]
     }
 }

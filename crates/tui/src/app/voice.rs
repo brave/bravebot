@@ -469,6 +469,33 @@ mod tests {
             .unwrap();
         assert!(buffer_text(&terminal).contains("● voice: listening"));
 
+        // Narrow terminal with an active mode and expendable parts: voice outlasts expendable
+        // parts (e.g. shortcuts) when mode + voice fit, then is given up before the mode is
+        // cleared on an even narrower terminal (INPUT-13).
+        let mut narrow_session = Session::new("test-model").starting_in_bypass();
+        narrow_session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        narrow_session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+
+        let mut mid = Terminal::new(TestBackend::new(55, 20)).unwrap();
+        mid.draw(|frame| {
+            crate::render::draw(frame, &narrow_session);
+        })
+        .unwrap();
+        let mid_text = buffer_text(&mid);
+        assert!(mid_text.contains("bypass permissions on"));
+        assert!(mid_text.contains("● voice: listening"));
+        assert!(!mid_text.contains("shortcuts"));
+
+        let mut very_narrow = Terminal::new(TestBackend::new(32, 20)).unwrap();
+        very_narrow
+            .draw(|frame| {
+                crate::render::draw(frame, &narrow_session);
+            })
+            .unwrap();
+        let narrow_text = buffer_text(&very_narrow);
+        assert!(narrow_text.contains("bypass permissions on"));
+        assert!(!narrow_text.contains("● voice: listening"));
+
         session.set_voice_off();
         terminal
             .draw(|frame| {
