@@ -7,6 +7,7 @@ governs:
   - crates/agent/src/tools/offered.rs
   - crates/agent/src/tools/team_board.rs
   - crates/agent/src/tools/work_items.rs
+  - crates/agent/src/tools/wait_for_message.rs
   - crates/core/src/board.rs
   - crates/core/src/work.rs
   - crates/core/src/policy.rs
@@ -276,3 +277,30 @@ peer picks an id. Each item is `open`, `claimed` by one task, or `done`.
 `verified-by: bravebot_agent::conversation::the_open_work_list_survives_a_save_and_an_older_record_has_none`
 `verified-by: bravebot_agent::team_board::a_shared_goal_that_opts_in_gives_its_peers_a_list_whose_claims_end_with_their_owners`
 `verified-by: bravebot_agent::team_board::a_shared_goal_that_does_not_opt_in_offers_no_list`
+
+<a id="TEAMBOARD-10"></a>
+### TEAMBOARD-10: a shared goal may declare named groups of its peers
+
+The shared-goal form ([TEAMBOARD-8](#TEAMBOARD-8)) takes an optional `groups`, a list of objects with
+`name` and `members`. A `name` is written as a task id is ([TEAMBOARD-1](#TEAMBOARD-1)) and is at
+most `MOST_GROUP_NAME_CHARACTERS` (32) characters. `members` names `peer-1` to `peer-N` of the board
+and holds at least 2 and at most `MOST_GROUP_MEMBERS` (32) distinct ids. A board holds at most
+`MOST_GROUPS` (8) groups, no two with one name. A bad name, a repeated name, an unknown or repeated
+member, a group of fewer than 2 or more than the cap, and more groups than the cap are each refused
+with the whole call, and no task starts. `groups` on the `tasks` form, on a call to append, or with
+the shared form missing one of its three inputs is refused naming the input. No value is a board
+with no groups.
+
+The groups are the planner's, written from a context that has met nothing untrusted, and are
+saved with the board in a field with a serde default, so a record from before them loads with none
+and a record whose group names a task the board lacks restores no group. Members send to a group
+with `message_session` and wait with `wait_for_message` ([DELEGATE-55](../delegation.md#DELEGATE-55)).
+A group is an audience for messages only: it grants no route, path or capability and does not
+isolate files, so peers on one checkout can still read and write each other's files.
+
+`verified-by: bravebot_core::board::groups_are_kept_as_declared_and_a_board_has_none_by_default`
+`verified-by: bravebot_core::board::groups_are_checked_against_the_board_and_the_caps`
+`verified-by: bravebot_core::board::an_append_keeps_the_groups_and_adds_no_member`
+`verified-by: bravebot_agent::tools::tests::groups::the_shared_goal_form_declares_groups_over_its_peers`
+`verified-by: bravebot_agent::tools::tests::groups::a_groups_argument_is_refused_on_the_tasks_form_and_for_anything_the_board_does_not_hold`
+`verified-by: bravebot_agent::conversation::the_groups_survive_a_save_and_an_older_record_has_none`
