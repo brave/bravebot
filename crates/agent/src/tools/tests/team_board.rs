@@ -559,13 +559,32 @@ fn team_message_call(
 
 /// [`team_message_call`] from a context that has been given content labelled `held`, as a delegate
 /// is that read a private file.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn team_message_call_holding(
     calls: &[(&str, &str)],
     swarm: bool,
     met: Integrity,
     mail: Option<&Arc<TeamMail>>,
     held_label: Option<bravebot_core::label::Label>,
+) -> (Vec<String>, Vec<Event>) {
+    team_message_call_reporting(
+        calls,
+        swarm,
+        met,
+        mail,
+        held_label,
+        &mut crate::report::IgnoreReports,
+    )
+}
+
+/// [`team_message_call_holding`] with the reporter the person's screen is drawn from.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn team_message_call_reporting<R: crate::report::Reporter>(
+    calls: &[(&str, &str)],
+    swarm: bool,
+    met: Integrity,
+    mail: Option<&Arc<TeamMail>>,
+    held_label: Option<bravebot_core::label::Label>,
+    reporter: &mut R,
 ) -> (Vec<String>, Vec<Event>) {
     let scratch = Scratch::new("team-message");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -596,7 +615,7 @@ fn team_message_call_holding(
                     &mut policy,
                     tools,
                     &mut person,
-                    &mut crate::report::IgnoreReports,
+                    reporter,
                     &message_call(target, text),
                 )
             });
@@ -972,5 +991,118 @@ fn a_team_delegate_is_held_to_its_tools_line_for_message_session() {
     assert!(
         !may(None, false) && !may(Some(&with_message), false),
         "a delegate that is no team's task was let call message_session"
+    );
+}
+
+/// DELEGATE-54. With an allowance of two, the third send of a task is refused to it as spent while
+/// the two accepted ones are still held for their receivers, and the person is told once, in the
+/// driver's words and not the sender's answer.
+///
+/// Rejects: an allowance the dispatch never sets on the mail, a refusal that drops a queued
+/// message, a refusal said to the planner as the person's notice, and a notice on every refusal.
+#[test]
+fn a_send_past_the_allowance_is_refused_to_the_sender_and_said_once_to_the_person() {
+    let mail = a_team();
+    mail.allow_at_most(Some(2));
+    let mut reporter = crate::report::RecordingReporter::default();
+    let (answers, events) = team_message_call_reporting(
+        &[
+            ("two", "first"),
+            ("three", "second"),
+            ("two", "third"),
+            ("three", "fourth"),
+        ],
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+        None,
+        &mut reporter,
+    );
+    assert!(answers[0].contains("held for") && answers[1].contains("held for"));
+    for refused in &answers[2..] {
+        assert!(
+            refused.starts_with("refused:") && refused.contains("as many messages in all"),
+            "{refused}"
+        );
+        assert!(!refused.contains("swarmMessageAllowance"), "{refused}");
+    }
+    assert_eq!(mail.take("two").len(), 1, "an accepted message was dropped");
+    assert_eq!(
+        mail.take("three").len(),
+        1,
+        "an accepted message was dropped"
+    );
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+    assert!(
+        reporter.notices[0].contains("swarmMessageAllowance") && reporter.notices[0].contains('2'),
+        "{}",
+        reporter.notices[0]
+    );
+    let words: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "message",
+                detail,
+            } => Some(detail.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        words[2].ends_with(": exhausted") && words[3].ends_with(": exhausted"),
+        "{words:?}"
+    );
+}
+
+/// DELEGATE-55. Fifty sends to the board with no task finished, most of them refused, reach the
+/// person as one warning naming the pair and the counts, reach the trail as one line with the same
+/// facts, and reach the sender in no answer. The words of the messages are in neither.
+///
+/// Rejects: a warning that is never taken from the mail, one put in the sender's answer, one that
+/// is not recorded in the trail, and one that carries the text of a message.
+#[test]
+fn a_traffic_warning_reaches_the_person_and_the_trail_and_never_the_sender() {
+    let mail = a_team();
+    let mut reporter = crate::report::RecordingReporter::default();
+    let calls: Vec<(&str, &str)> = (0..50).map(|_| ("two", "SECRET-WORDS-LOOP")).collect();
+    let (answers, events) = team_message_call_reporting(
+        &calls,
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+        None,
+        &mut reporter,
+    );
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+    let said = &reporter.notices[0];
+    assert!(
+        said.contains("50 messages") && said.contains("one to two") && said.contains("no task"),
+        "{said}"
+    );
+    assert!(
+        answers
+            .iter()
+            .all(|answer| !answer.contains("50 messages") && !answer.contains("loop")),
+        "the warning reached a sender's answer"
+    );
+    let trail: Vec<&String> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "message",
+                detail,
+            } if detail.contains("traffic is high") => Some(detail),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(trail.len(), 1, "{events:?}");
+    assert!(
+        trail[0].contains("50 message(s)") && trail[0].contains("task one to task two: 50 sent"),
+        "{}",
+        trail[0]
+    );
+    assert!(
+        !said.contains("SECRET") && !trail[0].contains("SECRET"),
+        "the words of a message reached the warning"
     );
 }

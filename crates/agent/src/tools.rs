@@ -3958,7 +3958,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // A delegate the driver started from a board, with swarm on, sends text to another task of
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
-            message::team_message(policy, tools, &arguments)
+            message::team_message(policy, tools, reporter, &arguments)
         }
         // Offered only with `swarm` on and never to a delegate, so with it off, or from a
         // delegate, a call is answered as an unknown name is (TEAMBOARD-4).

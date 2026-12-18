@@ -332,7 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `imageGif`, `swarm` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `imageGif`, `swarm`, `swarmMessageAllowance` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto` and `acp.slashCommands` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -405,6 +405,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `limitAskPercentLeft` | the share of the limit left at which a session asks once, before the limit ([below](#limitaskpercentleft)) |
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
 | `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
+| `swarmMessageAllowance` | the most messages a swarm's board accepts in all ([below](#swarmmessageallowance)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -975,6 +976,16 @@ Between turns, `r` in that view selects a failed or stopped task that can be tri
 after the full question requests a fresh attempt. Nothing starts a task again unless you press `y`.
 [Trying a failed swarm task again](../using/interactive-mode.md#trying-a-failed-swarm-task-again)
 says what the view shows and warns about.
+
+### `swarmMessageAllowance`
+
+```json
+{ "swarmMessageAllowance": 200 }
+```
+
+Caps the messages a swarm's board accepts in all. Past it a send is refused and you are told once.
+Only your own file and the `--settings` file are read for it. You are also warned, and nothing
+stops, at 50 sends in 10 minutes with no task done.
 
 ### `deferMcpToolsAbove`
 

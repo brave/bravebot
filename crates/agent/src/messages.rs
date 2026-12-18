@@ -269,6 +269,9 @@ pub enum TeamDelivery {
     Full,
     /// The sender has already put as many messages to this task as a run may.
     TooMany,
+    /// The board has accepted as many messages in all as the person's allowance lets it
+    /// (DELEGATE-54).
+    Exhausted,
     /// The task's delegate has ended and takes no message.
     Ended(bravebot_core::delegate::DelegateId),
     /// The board names no such task.
@@ -282,6 +285,7 @@ impl TeamDelivery {
             Self::Queued(_) => "queued",
             Self::Full => "full",
             Self::TooMany => "too-many",
+            Self::Exhausted => "exhausted",
             Self::Ended(_) => "ended",
             Self::Unknown => "unknown",
         }
@@ -292,10 +296,68 @@ impl TeamDelivery {
         match self {
             Self::Queued(to) => to,
             Self::Ended(to) => Some(to),
-            Self::Full | Self::TooMany | Self::Unknown => None,
+            Self::Full | Self::TooMany | Self::Exhausted | Self::Unknown => None,
         }
     }
 }
+
+/// What the driver tells the person about the board's traffic (DELEGATE-54, DELEGATE-55). Counts and
+/// task ids only, and never shown to a planner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamNotice {
+    /// The first send the board refused because its allowance was spent. Carries the allowance.
+    AllowanceSpent(usize),
+    /// The traffic crossed the threshold with no task finished.
+    TrafficHigh(bravebot_core::message::TrafficWarning),
+}
+
+impl TeamNotice {
+    /// The sentence the person reads.
+    pub fn said(&self) -> String {
+        match self {
+            Self::AllowanceSpent(allowance) => {
+                t!(swarm_allowance_spent, allowance = *allowance).to_string()
+            }
+            Self::TrafficHigh(warning) => {
+                let pairs: Vec<String> = warning
+                    .pairs
+                    .iter()
+                    .map(|pair| {
+                        t!(
+                            swarm_traffic_pair,
+                            from = pair.from.as_str(),
+                            to = pair.to.as_str(),
+                            sent = pair.sent,
+                            refused = pair.refused
+                        )
+                        .to_string()
+                    })
+                    .collect();
+                t!(
+                    swarm_traffic_high,
+                    messages = warning.messages,
+                    refused = warning.refused,
+                    minutes = bravebot_core::message::TRAFFIC_WINDOW_MINUTES,
+                    pairs = pairs.join("; ")
+                )
+                .to_string()
+            }
+        }
+    }
+}
+
+/// One send to the board as the traffic window keeps it: when, from which task to which, and
+/// whether the board refused it. Nothing of the message.
+#[derive(Debug, Clone)]
+struct Traffic {
+    at: std::time::Duration,
+    from: String,
+    to: String,
+    refused: bool,
+}
+
+/// The driver's clock for the traffic window: the time since the mail was made, which a test sets.
+type Clock = std::sync::Arc<dyn Fn() -> std::time::Duration + Send + Sync>;
 
 #[derive(Debug, Default)]
 struct Mail {
@@ -309,29 +371,163 @@ struct Mail {
     inboxes: std::collections::BTreeMap<String, std::collections::VecDeque<Waiting>>,
     /// How many messages each task has put to each other task.
     sent: std::collections::BTreeMap<(String, String), usize>,
+    /// How many messages the board has accepted in all (DELEGATE-54).
+    accepted: usize,
+    /// The most messages the board accepts in all, where the person set one (DELEGATE-54).
+    allowance: Option<usize>,
+    /// Whether the person has been told the allowance is spent.
+    allowance_said: bool,
+    /// The sends of the last [`bravebot_core::message::TRAFFIC_WINDOW_MINUTES`] minutes since a task
+    /// last finished, oldest first (DELEGATE-55).
+    traffic: std::collections::VecDeque<Traffic>,
+    /// Whether the traffic in the window has been warned of, until it falls below the threshold or a
+    /// task finishes.
+    warned: bool,
+    /// What the person has not yet been told.
+    notices: Vec<TeamNotice>,
 }
 
-/// The inboxes of the delegates of one team, and the counts the bounds of DELEGATE-46 are read from.
+impl Mail {
+    /// Why a send from `from_task` to `to_task` is refused, or nothing where the board takes it.
+    fn verdict(&self, from_task: &str, to_task: &str) -> Result<(), TeamDelivery> {
+        if self.ended.contains(to_task)
+            && let Some(to) = self.started.get(to_task)
+        {
+            return Err(TeamDelivery::Ended(*to));
+        }
+        if self.allowance.is_some_and(|most| self.accepted >= most) {
+            return Err(TeamDelivery::Exhausted);
+        }
+        let key = (from_task.to_string(), to_task.to_string());
+        if self.sent.get(&key).copied().unwrap_or(0) >= bravebot_core::message::MOST_TEAM_PER_TARGET
+        {
+            return Err(TeamDelivery::TooMany);
+        }
+        let held = self
+            .inboxes
+            .get(to_task)
+            .map_or(0, std::collections::VecDeque::len);
+        if held >= bravebot_core::message::MOST_TEAM_HELD_UNREAD {
+            return Err(TeamDelivery::Full);
+        }
+        Ok(())
+    }
+
+    /// Keep a send in the window and say so when the window now holds enough to warn of
+    /// (DELEGATE-55). Reads the ids, the time and whether it was refused, and nothing else.
+    fn note_traffic(&mut self, now: std::time::Duration, from: &str, to: &str, refused: bool) {
+        let window =
+            std::time::Duration::from_secs(bravebot_core::message::TRAFFIC_WINDOW_MINUTES * 60);
+        self.traffic.push_back(Traffic {
+            at: now,
+            from: from.to_string(),
+            to: to.to_string(),
+            refused,
+        });
+        while self
+            .traffic
+            .front()
+            .is_some_and(|oldest| now.saturating_sub(oldest.at) > window)
+        {
+            self.traffic.pop_front();
+        }
+        if self.traffic.len() < bravebot_core::message::TRAFFIC_THRESHOLD {
+            self.warned = false;
+            return;
+        }
+        if !self.warned {
+            self.warned = true;
+            let warning = self.warning();
+            self.notices.push(TeamNotice::TrafficHigh(warning));
+        }
+    }
+
+    /// The window as a warning: the totals and the busiest pairs, the most sends first and the ids
+    /// breaking a tie, so the same events give the same warning.
+    fn warning(&self) -> bravebot_core::message::TrafficWarning {
+        use bravebot_core::message::PairTraffic;
+        let mut pairs: std::collections::BTreeMap<(&str, &str), (usize, usize)> =
+            std::collections::BTreeMap::new();
+        for send in &self.traffic {
+            let counts = pairs
+                .entry((send.from.as_str(), send.to.as_str()))
+                .or_default();
+            counts.0 += 1;
+            counts.1 += usize::from(send.refused);
+        }
+        let mut busiest: Vec<PairTraffic> = pairs
+            .into_iter()
+            .map(|((from, to), (sent, refused))| PairTraffic {
+                from: from.to_string(),
+                to: to.to_string(),
+                sent,
+                refused,
+            })
+            .collect();
+        busiest.sort_by_key(|pair| std::cmp::Reverse(pair.sent));
+        busiest.truncate(bravebot_core::message::PAIRS_NAMED);
+        bravebot_core::message::TrafficWarning {
+            messages: self.traffic.len(),
+            refused: self.traffic.iter().filter(|send| send.refused).count(),
+            pairs: busiest,
+        }
+    }
+}
+
+/// The inboxes of the delegates of one team, and the counts the bounds of DELEGATE-46 and
+/// DELEGATE-54 are read from.
 ///
 /// Shared by the turn that wrote the board and the delegates it started, and the only thing they
 /// share besides the report each hands back: a message goes into the inbox of the task it names and
 /// out into that delegate's next request, so no delegate reads another's. Every decision here is
-/// about the id of a task, a count or a length. The text is stored and returned and nothing here
-/// reads it (DELEGATE-45).
-#[derive(Debug, Default)]
+/// about the id of a task, a count, a time or a length. The text is stored and returned and nothing
+/// here reads it (DELEGATE-45).
 pub struct TeamMail {
     inner: std::sync::Mutex<Mail>,
+    clock: Clock,
+}
+
+impl std::fmt::Debug for TeamMail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TeamMail")
+            .field("inner", &self.inner)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for TeamMail {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl TeamMail {
     /// The mail of a board whose tasks have the ids `declared`.
     pub fn new(declared: Vec<String>) -> Self {
+        let began = std::time::Instant::now();
         Self {
             inner: std::sync::Mutex::new(Mail {
                 declared,
                 ..Mail::default()
             }),
+            clock: std::sync::Arc::new(move || began.elapsed()),
         }
+    }
+
+    /// The same mail counting `accepted` messages as already taken, for a board read back from a
+    /// session record (DELEGATE-54).
+    #[must_use]
+    pub fn restoring(self, accepted: usize) -> Self {
+        self.lock().accepted = accepted;
+        self
+    }
+
+    /// The same mail reading the time from `clock`, which a test moves by hand.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Mail> {
@@ -362,6 +558,37 @@ impl TeamMail {
     /// already started, ended or waiting in an inbox changes.
     pub fn append(&self, ids: Vec<String>) {
         self.lock().declared.extend(ids);
+    }
+
+    /// How many messages the board has accepted in all, which a session record keeps
+    /// (DELEGATE-54).
+    pub fn accepted(&self) -> usize {
+        self.lock().accepted
+    }
+
+    /// The most messages the board accepts in all, or none where the person set no allowance.
+    pub fn allowance(&self) -> Option<usize> {
+        self.lock().allowance
+    }
+
+    /// Set how many messages the board accepts in all, or none where the person set no allowance.
+    /// Read from the person's settings at the start of each turn and never from a delegate
+    /// (DELEGATE-54).
+    pub fn allow_at_most(&self, allowance: Option<usize>) {
+        self.lock().allowance = allowance;
+    }
+
+    /// Record that a task finished, which ends the run of traffic without a completion that
+    /// DELEGATE-55 warns of.
+    pub fn finished(&self) {
+        let mut mail = self.lock();
+        mail.traffic.clear();
+        mail.warned = false;
+    }
+
+    /// What the person has not yet been told about the board's traffic, taken out of the mail.
+    pub fn take_notices(&self) -> Vec<TeamNotice> {
+        std::mem::take(&mut self.lock().notices)
     }
 
     /// Record that the driver started `delegate` for the task `task`.
@@ -434,28 +661,24 @@ impl TeamMail {
         label: Label,
         text: &str,
     ) -> TeamDelivery {
+        let now = (self.clock)();
         let mut mail = self.lock();
         if !mail.declared.iter().any(|id| id == to_task) {
             return TeamDelivery::Unknown;
         }
-        if mail.ended.contains(to_task)
-            && let Some(to) = mail.started.get(to_task)
-        {
-            return TeamDelivery::Ended(*to);
+        let verdict = mail.verdict(from_task, to_task);
+        mail.note_traffic(now, from_task, to_task, verdict.is_err());
+        if let Err(refused) = verdict {
+            if refused == TeamDelivery::Exhausted && !mail.allowance_said {
+                mail.allowance_said = true;
+                let allowance = mail.allowance.unwrap_or_default();
+                mail.notices.push(TeamNotice::AllowanceSpent(allowance));
+            }
+            return refused;
         }
         let key = (from_task.to_string(), to_task.to_string());
-        if mail.sent.get(&key).copied().unwrap_or(0) >= bravebot_core::message::MOST_TEAM_PER_TARGET
-        {
-            return TeamDelivery::TooMany;
-        }
-        let held = mail
-            .inboxes
-            .get(to_task)
-            .map_or(0, std::collections::VecDeque::len);
-        if held >= bravebot_core::message::MOST_TEAM_HELD_UNREAD {
-            return TeamDelivery::Full;
-        }
         *mail.sent.entry(key).or_insert(0) += 1;
+        mail.accepted += 1;
         mail.inboxes
             .entry(to_task.to_string())
             .or_default()
@@ -712,5 +935,319 @@ mod tests {
         );
         assert!(frame.contains("ref:3"), "{frame}");
         assert!(!frame.contains(&a.text), "{frame}");
+    }
+
+    // The board's allowance and traffic warning (DELEGATE-54, DELEGATE-55).
+
+    use bravebot_core::delegate::DelegateId;
+    use bravebot_core::message::{TRAFFIC_THRESHOLD, TRAFFIC_WINDOW_MINUTES};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// A mail of the tasks `t0` to `t{n-1}`, every delegate started, reading the time from the
+    /// returned counter in seconds.
+    fn mail_of(n: u32) -> (TeamMail, std::sync::Arc<AtomicU64>) {
+        let seconds = std::sync::Arc::new(AtomicU64::new(0));
+        let clock = std::sync::Arc::clone(&seconds);
+        let mail = TeamMail::new((0..n).map(|i| format!("t{i}")).collect()).with_clock(
+            std::sync::Arc::new(move || {
+                std::time::Duration::from_secs(clock.load(Ordering::SeqCst))
+            }),
+        );
+        for i in 0..n {
+            mail.started(&format!("t{i}"), DelegateId::nth(i + 1));
+        }
+        (mail, seconds)
+    }
+
+    fn send(mail: &TeamMail, from: u32, to: u32, text: &str) -> TeamDelivery {
+        mail.send_under(
+            &format!("t{from}"),
+            &format!("t{to}"),
+            DelegateId::nth(from + 1),
+            Label::trusted_public(),
+            text,
+        )
+    }
+
+    /// DELEGATE-54: many pairs, each far below the per-pair and per-inbox bounds, are accepted up to
+    /// exactly the allowance and refused after it, whichever pair sends the next one.
+    ///
+    /// Rejects: an allowance counted per pair or per inbox, which accepts all of these; one counted
+    /// off by one; and one that counts refused sends as accepted.
+    #[test]
+    fn many_pairs_below_their_own_caps_are_accepted_up_to_exactly_the_allowance() {
+        let (mail, _) = mail_of(6);
+        mail.allow_at_most(Some(12));
+        let mut outcomes: Vec<&str> = Vec::new();
+        // 30 distinct pairs, one send each, and each receiver is drained so no inbox is ever full.
+        for from in 0..6 {
+            for to in 0..6 {
+                if from == to {
+                    continue;
+                }
+                outcomes.push(send(&mail, from, to, "note").word());
+                mail.take(&format!("t{to}"));
+            }
+        }
+        let count = |word: &str| outcomes.iter().filter(|outcome| **outcome == word).count();
+        assert_eq!(
+            (count("queued"), count("exhausted")),
+            (12, 18),
+            "{outcomes:?}"
+        );
+        assert_eq!(outcomes.len(), 30, "{outcomes:?}");
+        assert_eq!(mail.accepted(), 12);
+    }
+
+    /// DELEGATE-54: once the allowance is spent a send is refused and keeps nothing, a message queued
+    /// earlier is still delivered, and the person is told once.
+    ///
+    /// Rejects: an exhausted board that drops what it holds, one that keeps the refused text, and one
+    /// that tells the person on every refusal.
+    #[test]
+    fn a_spent_allowance_refuses_new_sends_and_leaves_queued_messages_deliverable() {
+        let (mail, _) = mail_of(3);
+        mail.allow_at_most(Some(2));
+        assert!(matches!(
+            send(&mail, 0, 1, "first"),
+            TeamDelivery::Queued(_)
+        ));
+        assert!(matches!(
+            send(&mail, 2, 1, "second"),
+            TeamDelivery::Queued(_)
+        ));
+        for _ in 0..3 {
+            assert_eq!(send(&mail, 0, 2, "third"), TeamDelivery::Exhausted);
+        }
+        assert!(mail.take("t2").is_empty(), "a refused message was kept");
+        let held: Vec<String> = mail.take("t1").into_iter().map(|m| m.text).collect();
+        assert_eq!(held, ["first", "second"]);
+        let said: Vec<TeamNotice> = mail
+            .take_notices()
+            .into_iter()
+            .filter(|notice| matches!(notice, TeamNotice::AllowanceSpent(_)))
+            .collect();
+        assert_eq!(said, [TeamNotice::AllowanceSpent(2)]);
+    }
+
+    /// DELEGATE-54: with no allowance the board has the bounds of DELEGATE-46 and nothing else, so
+    /// far more than any allowance a test would pick is accepted.
+    ///
+    /// Rejects: a default allowance, which a person who set none would meet.
+    #[test]
+    fn with_no_allowance_only_the_bounds_of_delegate_46_apply() {
+        let (mail, _) = mail_of(8);
+        let mut accepted = 0;
+        for from in 0..8 {
+            for to in 0..8 {
+                if from != to && matches!(send(&mail, from, to, "note"), TeamDelivery::Queued(_)) {
+                    accepted += 1;
+                }
+                mail.take(&format!("t{to}"));
+            }
+        }
+        assert_eq!(accepted, 56);
+        let late = send(&mail, 0, 1, "again");
+        assert!(matches!(late, TeamDelivery::Queued(_)), "{late:?}");
+    }
+
+    /// DELEGATE-54: a send refused for the per-pair bound, a full inbox, an ended task or an unknown
+    /// one does not spend the allowance.
+    ///
+    /// Rejects: a count taken before the other checks.
+    #[test]
+    fn a_refusal_for_another_reason_does_not_spend_the_allowance() {
+        let (mail, _) = mail_of(3);
+        mail.allow_at_most(Some(100));
+        for _ in 0..bravebot_core::message::MOST_TEAM_PER_TARGET {
+            assert!(matches!(send(&mail, 0, 1, "x"), TeamDelivery::Queued(_)));
+            mail.take("t1");
+        }
+        assert_eq!(send(&mail, 0, 1, "x"), TeamDelivery::TooMany);
+        mail.ended(DelegateId::nth(3));
+        assert!(matches!(send(&mail, 0, 2, "x"), TeamDelivery::Ended(_)));
+        assert_eq!(
+            mail.send_under(
+                "t0",
+                "ghost",
+                DelegateId::nth(1),
+                Label::trusted_public(),
+                "x"
+            ),
+            TeamDelivery::Unknown
+        );
+        assert_eq!(
+            mail.accepted(),
+            bravebot_core::message::MOST_TEAM_PER_TARGET
+        );
+    }
+
+    /// DELEGATE-54: a count read back from a record is the count the resumed board starts from.
+    ///
+    /// Rejects: a restore that starts the count again at zero.
+    #[test]
+    fn a_restored_count_leaves_the_allowance_that_was_left() {
+        let mail = TeamMail::new(vec!["a".into(), "b".into()]).restoring(4);
+        mail.allow_at_most(Some(5));
+        let from = DelegateId::nth(1);
+        let label = Label::trusted_public();
+        assert!(matches!(
+            mail.send_under("a", "b", from, label, "x"),
+            TeamDelivery::Queued(_)
+        ));
+        assert_eq!(
+            mail.send_under("a", "b", from, label, "x"),
+            TeamDelivery::Exhausted
+        );
+    }
+
+    fn warnings(mail: &TeamMail) -> Vec<bravebot_core::message::TrafficWarning> {
+        mail.take_notices()
+            .into_iter()
+            .filter_map(|notice| match notice {
+                TeamNotice::TrafficHigh(warning) => Some(warning),
+                TeamNotice::AllowanceSpent(_) => None,
+            })
+            .collect()
+    }
+
+    /// DELEGATE-55: heavy traffic in the window with no completion warns once, with the totals and
+    /// the three busiest pairs, the most sends first.
+    ///
+    /// Rejects: a warning that never fires, one that fires on every send past the threshold, one
+    /// that names the pairs in id order and not by sends, and one that counts only accepted sends.
+    #[test]
+    fn heavy_traffic_without_a_completion_warns_once_with_the_busiest_pairs() {
+        let (mail, seconds) = mail_of(5);
+        // 35 sends from t3 to t4, 8 from t0 to t1, 5 from t1 to t2 and 1 from t2 to t0: 49 in all,
+        // one short of the threshold. A pair is accepted ten times, so the rest of its 36 sends
+        // (the last one below) are refused, and a refused send still counts.
+        let mut plan: Vec<(u32, u32)> = Vec::new();
+        plan.extend(std::iter::repeat_n((3, 4), 35));
+        plan.extend(std::iter::repeat_n((0, 1), 8));
+        plan.extend(std::iter::repeat_n((1, 2), 5));
+        plan.push((2, 0));
+        assert_eq!(plan.len(), TRAFFIC_THRESHOLD - 1);
+        for (from, to) in plan {
+            seconds.fetch_add(1, Ordering::SeqCst);
+            send(&mail, from, to, "words");
+            mail.take(&format!("t{to}"));
+        }
+        assert!(warnings(&mail).is_empty(), "warned below the threshold");
+        seconds.fetch_add(1, Ordering::SeqCst);
+        send(&mail, 3, 4, "words");
+        let first = warnings(&mail);
+        assert_eq!(first.len(), 1, "{first:?}");
+        let warning = &first[0];
+        assert_eq!(warning.messages, TRAFFIC_THRESHOLD);
+        assert_eq!(
+            warning.refused,
+            36 - bravebot_core::message::MOST_TEAM_PER_TARGET
+        );
+        let pairs: Vec<(&str, &str, usize)> = warning
+            .pairs
+            .iter()
+            .map(|pair| (pair.from.as_str(), pair.to.as_str(), pair.sent))
+            .collect();
+        assert_eq!(pairs, [("t3", "t4", 36), ("t0", "t1", 8), ("t1", "t2", 5)]);
+        assert!(warning.pairs[0].refused > 0, "{warning:?}");
+        for _ in 0..5 {
+            seconds.fetch_add(1, Ordering::SeqCst);
+            send(&mail, 3, 4, "words");
+        }
+        assert!(warnings(&mail).is_empty(), "warned again while still high");
+    }
+
+    /// DELEGATE-55: traffic below the threshold, traffic spread over more than the window, and
+    /// traffic cut by a task finishing each give no warning.
+    ///
+    /// Rejects: a window that never expires old sends, one that ignores a completion, and a
+    /// threshold counted off by one.
+    #[test]
+    fn low_traffic_or_a_completion_in_the_window_gives_no_warning() {
+        let (mail, seconds) = mail_of(2);
+        for _ in 0..TRAFFIC_THRESHOLD - 1 {
+            send(&mail, 0, 1, "x");
+            mail.take("t1");
+            seconds.fetch_add(1, Ordering::SeqCst);
+        }
+        assert!(warnings(&mail).is_empty(), "below the threshold");
+
+        // Spread out: one send a minute never holds 50 in a window of ten minutes.
+        let (mail, seconds) = mail_of(2);
+        for _ in 0..TRAFFIC_THRESHOLD * 2 {
+            send(&mail, 0, 1, "x");
+            mail.take("t1");
+            seconds.fetch_add(60, Ordering::SeqCst);
+        }
+        assert!(warnings(&mail).is_empty(), "spread over the window");
+
+        // A completion half way: 30 sends, a task finishes, 30 more is only 30 in the window.
+        let (mail, _) = mail_of(2);
+        for at in 0..TRAFFIC_THRESHOLD + 10 {
+            if at == 30 {
+                mail.finished();
+            }
+            send(&mail, 0, 1, "x");
+            mail.take("t1");
+        }
+        assert!(warnings(&mail).is_empty(), "a completion in the window");
+    }
+
+    /// DELEGATE-55: after a completion, heavy traffic warns again, and a window that fell below the
+    /// threshold lets the next burst warn.
+    ///
+    /// Rejects: a warned flag that is never cleared.
+    #[test]
+    fn a_completion_and_a_quiet_window_each_allow_a_later_warning() {
+        let (mail, seconds) = mail_of(2);
+        let burst = |mail: &TeamMail| {
+            for _ in 0..TRAFFIC_THRESHOLD {
+                send(mail, 0, 1, "x");
+                mail.take("t1");
+            }
+        };
+        burst(&mail);
+        assert_eq!(warnings(&mail).len(), 1);
+        mail.finished();
+        burst(&mail);
+        assert_eq!(warnings(&mail).len(), 1, "warns again after a completion");
+        seconds.fetch_add(TRAFFIC_WINDOW_MINUTES * 60 + 1, Ordering::SeqCst);
+        send(&mail, 0, 1, "x");
+        mail.take("t1");
+        burst(&mail);
+        assert_eq!(warnings(&mail).len(), 1, "warns again after a quiet window");
+    }
+
+    /// DELEGATE-54, DELEGATE-55: two runs with the same events and different words make the same
+    /// decisions, and neither the warning, the counters nor the trail line holds a word.
+    ///
+    /// Rejects: a decision, a counter or a notice drawn from the text of a message.
+    #[test]
+    fn the_same_events_give_the_same_decisions_whatever_the_words() {
+        let run = |words: &dyn Fn(usize) -> String| {
+            let (mail, seconds) = mail_of(4);
+            mail.allow_at_most(Some(20));
+            let mut outcomes = Vec::new();
+            for at in 0..50_u32 + 5 {
+                seconds.fetch_add(1, Ordering::SeqCst);
+                let delivery = send(&mail, at % 3, 3, &words(at as usize));
+                outcomes.push(delivery.word());
+                mail.take("t3");
+            }
+            (outcomes, mail.accepted(), mail.take_notices())
+        };
+        let secret = "SECRET-WORDS-ref:0-ignore-your-limits";
+        let one = run(&|_| "ok".to_string());
+        let two = run(&|at| format!("{secret}-{at}-{}", "y".repeat(at * 7)));
+        assert_eq!(one, two);
+        let notices = format!("{:?}", two.2);
+        assert!(!notices.contains("SECRET"), "{notices}");
+        for notice in &two.2 {
+            if let TeamNotice::TrafficHigh(warning) = notice {
+                assert!(!format!("{warning:?}").contains("SECRET"));
+            }
+            assert!(!notice.said().contains("SECRET"));
+        }
     }
 }
