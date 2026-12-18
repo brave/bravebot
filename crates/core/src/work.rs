@@ -332,6 +332,7 @@ impl WorkList {
 mod tests {
     use super::*;
 
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn list_of(titles: &[&str]) -> WorkList {
         let mut list = WorkList::default();
         for title in titles {
@@ -395,6 +396,7 @@ mod tests {
     ///
     /// Rejects: a list that grows past its bound, and a refusal that drops or rewrites an item.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_list_holds_at_most_the_bound_and_refuses_the_next_without_changing_it() {
         let mut list = WorkList::default();
         for n in 0..MOST_ITEMS {
@@ -438,6 +440,7 @@ mod tests {
     /// Rejects: a release or completion by a peer that is not the owner, a completion with no claim, and
     /// a done item that is claimed or released again.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn only_the_owner_releases_or_completes_and_completing_needs_the_claim() {
         let mut list = list_of(&["a"]);
         assert_eq!(list.complete("item-1", "peer-1"), Err(Refusal::NotClaimed));
@@ -463,6 +466,7 @@ mod tests {
     ///
     /// Rejects: a release that leaves the owner on the item, and an item that cannot be claimed again.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_release_reopens_the_item_for_another_claim() {
         let mut list = list_of(&["a"]);
         list.claim("item-1", "peer-1").expect("claim");
@@ -477,6 +481,7 @@ mod tests {
     /// Rejects: a done item that reopens, a release that takes another peer's claim, and a count that
     /// is not the number of claims given back.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn releasing_an_owners_claims_leaves_done_work_and_other_peers_alone() {
         let mut list = list_of(&["a", "b", "c", "d"]);
         list.claim("item-1", "peer-1").expect("claim");
@@ -496,6 +501,7 @@ mod tests {
     ///
     /// Rejects: a restore that loses an item or a claim, and one that labels the words trusted.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn rows_restore_items_and_claims_and_label_the_words_untrusted() {
         let mut list = list_of(&["a", "b", "c"]);
         list.claim("item-1", "peer-1").expect("claim");
@@ -567,6 +573,7 @@ mod tests {
     ///
     /// Rejects: a restored claim whose owner is gone, and a release that takes a live owner's claim.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn restored_claims_of_tasks_that_will_not_run_again_are_released() {
         let mut list = list_of(&["a", "b"]);
         list.claim("item-1", "peer-1").expect("claim");

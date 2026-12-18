@@ -2608,6 +2608,94 @@ impl Snapshot {
     }
 }
 
+/// The groups the first row of a stored board holds, as the name and members a board takes, with
+/// the row left holding none.
+fn take_stored_groups(rows: &mut [StoredTask]) -> Vec<(String, Vec<String>)> {
+    rows.first_mut()
+        .map(|row| std::mem::take(&mut row.groups))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|group| (group.name, group.members))
+        .collect()
+}
+
+/// The open-work list of a restored board, from the rows its record held.
+///
+/// A task that was running restarts as a new delegate that knows nothing of a claim its earlier one
+/// made, so a claim is kept only where its owner is still running, which a restored board never
+/// has: none is held forever (TEAMBOARD-9).
+fn restored_work_list(
+    board: &bravebot_core::board::Board,
+    stored: Option<Vec<StoredItem>>,
+) -> bravebot_core::work::WorkList {
+    let mut list = bravebot_core::work::WorkList::restored(
+        stored
+            .unwrap_or_default()
+            .into_iter()
+            .map(StoredItem::into_row)
+            .collect(),
+    );
+    list.retain_claims(|owner| {
+        board.tasks().iter().any(|task| {
+            task.id() == owner && task.status() == bravebot_core::board::Status::Running
+        })
+    });
+    list
+}
+
+/// The board a record holds and the inboxes of its team: the rows, the open-work list, the shared-goal
+/// mark and the groups it was saved with, and the target the planner set.
+fn restored_board(
+    mut rows: Vec<StoredTask>,
+    acceptance: Option<StoredAcceptance>,
+    board_revision: u64,
+    board_messages: usize,
+) -> (
+    bravebot_core::board::Board,
+    std::sync::Arc<crate::messages::TeamMail>,
+) {
+    let target = rows.first().and_then(|row| row.board_target);
+    let stored_work = rows.first_mut().and_then(|row| row.open_work.take());
+    let stored_shared_goal = rows.first().is_some_and(|row| row.shared_goal);
+    let stored_groups = take_stored_groups(&mut rows);
+    // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
+    let revision = rows
+        .first()
+        .and_then(|row| row.board_revision)
+        .unwrap_or(board_revision);
+    let board = bravebot_core::board::Board::restored_with(
+        rows.into_iter().map(StoredTask::into_row).collect(),
+        acceptance.map(StoredAcceptance::into_row),
+    )
+    .at_revision(revision)
+    .with_open_work(stored_work.is_some())
+    .with_shared_goal(stored_shared_goal);
+    // The record can be edited, so the groups are checked against the tasks as a written call is,
+    // and a record whose groups fail restores none: a board with fewer groups sends nothing a group
+    // would have allowed.
+    let board = match board.clone().with_groups(stored_groups) {
+        Ok(grouped) => grouped,
+        Err(_) => board,
+    };
+    if let Some(count) = target {
+        board.control().set(count);
+    }
+    let mail = crate::messages::TeamMail::new(
+        board
+            .tasks()
+            .iter()
+            .map(|task| task.id().to_string())
+            .collect(),
+    )
+    .restoring(board_messages);
+    if board.open_work() {
+        mail.open_work(restored_work_list(&board, stored_work));
+    }
+    mail.declare_groups(board.groups().to_vec());
+    mail.declare_shared_goal(board.shared_goal());
+    (board, std::sync::Arc::new(mail))
+}
+
 /// Whether any of `messages` is a [`Composed::ModeNotice`].
 fn holds_a_mode_notice<'a>(mut messages: impl Iterator<Item = &'a Stored>) -> bool {
     messages.any(|stored| matches!(stored.composed, Some(Composed::ModeNotice { .. })))
@@ -2724,7 +2812,7 @@ impl Conversation {
     /// anything, so without this the first thing a resumed session does with quarantined content
     /// is spend a call finding out. Saying so is cheap and needs no content: the note is written
     /// from the slot occupancy flag and the reservation counter alone.
-    pub fn restored(mut snapshot: Snapshot) -> Self {
+    pub fn restored(snapshot: Snapshot) -> Self {
         let mut messages = snapshot.messages;
         // A cut past the end is a record something else shortened, and is not trusted to say
         // where the request starts.
@@ -2748,76 +2836,12 @@ impl Conversation {
         let untagged_plan_mode_told = snapshot.plan_mode_told
             && !holds_a_mode_notice(snapshot.archive.iter().chain(&messages));
 
-        let target = snapshot.board.first().and_then(|row| row.board_target);
-        let stored_work = snapshot
-            .board
-            .first_mut()
-            .and_then(|row| row.open_work.take());
-        let stored_shared_goal = snapshot.board.first().is_some_and(|row| row.shared_goal);
-        let stored_groups: Vec<(String, Vec<String>)> = snapshot
-            .board
-            .first_mut()
-            .map(|row| std::mem::take(&mut row.groups))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|group| (group.name, group.members))
-            .collect();
-        // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
-        let revision = snapshot
-            .board
-            .first()
-            .and_then(|row| row.board_revision)
-            .unwrap_or(snapshot.board_revision);
-        let board = bravebot_core::board::Board::restored_with(
-            snapshot
-                .board
-                .into_iter()
-                .map(StoredTask::into_row)
-                .collect(),
-            snapshot.acceptance.map(StoredAcceptance::into_row),
-        )
-        .at_revision(revision)
-        .with_open_work(stored_work.is_some())
-        .with_shared_goal(stored_shared_goal);
-        // The record can be edited, so the groups are checked against the tasks as a written call
-        // is, and a record whose groups fail restores none: a board with fewer groups sends
-        // nothing a group would have allowed.
-        let board = match board.clone().with_groups(stored_groups) {
-            Ok(grouped) => grouped,
-            Err(_) => board,
-        };
-        if let Some(count) = target {
-            board.control().set(count);
-        }
-        let mail = crate::messages::TeamMail::new(
-            board
-                .tasks()
-                .iter()
-                .map(|task| task.id().to_string())
-                .collect(),
-        )
-        .restoring(snapshot.board_messages);
-        if board.open_work() {
-            let mut list = bravebot_core::work::WorkList::restored(
-                stored_work
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(StoredItem::into_row)
-                    .collect(),
-            );
-            // A task that was running restarts as a new delegate that knows nothing of a claim
-            // its earlier one made, so a claim is kept only where its owner is still running,
-            // which a restored board never has: none is held forever (TEAMBOARD-9).
-            list.retain_claims(|owner| {
-                board.tasks().iter().any(|task| {
-                    task.id() == owner && task.status() == bravebot_core::board::Status::Running
-                })
-            });
-            mail.open_work(list);
-        }
-        mail.declare_groups(board.groups().to_vec());
-        mail.declare_shared_goal(board.shared_goal());
-        let mail = std::sync::Arc::new(mail);
+        let (board, mail) = restored_board(
+            snapshot.board,
+            snapshot.acceptance,
+            snapshot.board_revision,
+            snapshot.board_messages,
+        );
 
         Self {
             messages,

@@ -113,6 +113,7 @@ fn trusted(mail: &Arc<TeamMail>, own: &str, arguments: &serde_json::Value) -> St
 }
 
 /// The list as its rows say, for a comparison before and after a call.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn rows(mail: &Arc<TeamMail>) -> Vec<bravebot_core::work::ItemRow> {
     mail.work_rows().expect("a list")
 }
@@ -394,6 +395,7 @@ fn a_context_that_has_met_untrusted_content_cannot_change_the_list() {
 ///
 /// Rejects: any path from a message to the list.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_message_cannot_create_claim_or_complete_an_item() {
     let mail = a_team(true);
     trusted(&mail, "peer-1", &json!({"action": "propose", "title": "t"}));

@@ -2197,6 +2197,7 @@ mod tests {
         assert!(Board::declare_with(tasks(), Some(acceptance("a", "b", &["c"]))).is_ok());
     }
 
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn three_peers() -> Board {
         Board::declare(vec![task("a", &[]), task("b", &[]), task("c", &[])])
             .unwrap_or_else(|fault| panic!("a board: {fault}"))
@@ -2241,6 +2242,7 @@ mod tests {
     /// Rejects: a name with a space or a colon, a one-member group, a group naming a task that does
     /// not exist, and a cap that truncates.
     #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn groups_are_checked_against_the_board_and_the_caps() {
         let refused = |groups: Vec<CommunicationGroup>| match three_peers().with_groups(groups) {
             Ok(_) => panic!("the groups were accepted"),
@@ -2344,6 +2346,7 @@ mod tests {
     /// Rejects: a board that is a shared-goal board by default, an append that drops the mark, and a
     /// mark on a board with no task.
     #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_board_is_a_shared_goal_board_only_where_the_driver_marked_it() {
         assert!(!three_peers().shared_goal());
         assert!(!Board::default().with_shared_goal(true).shared_goal());

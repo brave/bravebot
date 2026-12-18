@@ -532,7 +532,7 @@ fn a_message_that_arrives_from_another_thread_ends_the_wait() {
         &json!({"timeout_seconds": 100}),
         Duration::from_secs(1),
     );
-    let _ = sender.join();
+    assert!(sender.join().is_ok(), "the sending thread panicked");
     assert!(said.starts_with("message:"), "{said}");
     assert!(
         began.elapsed() < Duration::from_secs(10),
@@ -655,7 +655,7 @@ fn a_stop_ends_the_wait_at_once_and_leaves_the_queued_message_deliverable() {
         Integrity::Trusted,
         true,
     );
-    let _ = asker.join();
+    assert!(asker.join().is_ok(), "the asking thread panicked");
     assert!(said.starts_with("cancelled:"), "{said}");
     assert!(began.elapsed() < Duration::from_secs(10));
 }
