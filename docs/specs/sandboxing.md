@@ -2096,12 +2096,12 @@ directory by default. It writes the session directory, the temporary directory a
 caches. A person who opens a session on the home directory, on a directory above it or on a
 directory inside it that a program reads as code or configuration, or who grants write there, lets
 a stage write places the programs they installed read later and run as them outside the sandbox.
-Those places cannot be listed. Version managers keep code under the home directory (`~/.asdf`,
-`~/.pyenv`, `~/.local/share/mise` with its plug-in `bin/exec-env` and its installs), and so do
+Those places cannot be listed. Version managers keep code under the home directory, and so do
 language toolchains, editors, shells and desktop components, and each program added to the machine
-adds more. The checked starts judge the places this clause names and not every place, and
-bravebot does not promise to judge every place. A place that is not named, such as mise's data
-directory, is not judged. A new report of a place under the home directory that a started program
+adds more. The checked starts judge the places this clause and [SANDBOX-30](#SANDBOX-30) name,
+which include the asdf and pyenv roots for an asdf or pyenv shim, and not every place, and
+bravebot does not promise to judge every place. A place that no clause names, such as mise's data
+directory (`~/.local/share/mise` with its plug-in `bin/exec-env` and its installs), is not judged. A new report of a place under the home directory that a started program
 reads as code is another instance of this cost, not a separate defect, and closing one place leaves
 the next. A person avoids it by opening sessions on a project directory, and does not grant write
 under the home directory.
