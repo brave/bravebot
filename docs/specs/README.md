@@ -129,7 +129,7 @@ the routing-versus-content split they share.
 | [tools/load-skill.md](tools/load-skill.md) | `LOAD` | 5 | `load_skill` |
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |
-| [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 8 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
+| [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 9 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
 | [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 5 | `schedule_next` |
 | [tools/watch-file.md](tools/watch-file.md) | `ARM` | 6 | `watch_file` |
 | [tools/ask-user.md](tools/ask-user.md) | `ASK` | 13 | `ask_user` |

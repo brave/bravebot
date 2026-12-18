@@ -12,7 +12,8 @@ guards:
       - crates/agent/src/tools.rs: 268
       - crates/agent/src/tools/image_generate.rs: 31
       - crates/agent/src/tools/message.rs: 21
-      - crates/agent/src/tools/team_board.rs: 8
+      - crates/agent/src/tools/team_board.rs: 9
+      - crates/agent/src/tools/work_items.rs: 11
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29
       - crates/agent/src/tools/web_search.rs: 8
@@ -64,6 +65,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request |
 | [`todo_write`](todo-write.md) | none | `todos` | confirmation |
 | [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal`, `peer_count` | the task count and the ids that start at once |
+| [`work_items`](team-board.md#TEAMBOARD-9) (offered only to the delegates of a shared-goal board with `open_work`) | `action`, `item` | `title`, `description` | the list, or whether the change was made |
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |
 | [`advisor`](advisor.md) | none | `question` | the advisor's reply |

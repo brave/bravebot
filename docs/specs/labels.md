@@ -24,6 +24,7 @@ guards:
       - crates/agent/src/tools.rs: 35
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
+      - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
       - crates/agent/src/workspace.rs: 21
@@ -93,6 +94,7 @@ guards:
       - crates/agent/src/connectors.rs: 1
       - crates/agent/src/tools/message.rs: 2
       - crates/agent/src/tools/team_board.rs: 2
+      - crates/agent/src/tools/work_items.rs: 2
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/mcp.rs: 1
@@ -264,6 +266,7 @@ guards:
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/tools/web_search.rs: 1
+      - crates/agent/src/tools/work_items.rs: 3
       - crates/agent/src/workspace.rs: 1
       - crates/core/src/policy.rs: 16
   - symbol: Policy::promote_confined_read

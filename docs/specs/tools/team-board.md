@@ -6,7 +6,9 @@ governs:
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
   - crates/agent/src/tools/team_board.rs
+  - crates/agent/src/tools/work_items.rs
   - crates/core/src/board.rs
+  - crates/core/src/work.rs
   - crates/core/src/policy.rs
 documented-by:
   - docs/website/docs/using/interactive-mode.md
@@ -222,3 +224,54 @@ refusal names the input. A call with `tasks` is unchanged.
 `verified-by: bravebot_agent::tools::tests::team_board::a_shared_goal_is_held_to_the_same_gates_as_an_explicit_board`
 `verified-by: bravebot_agent::team_board::a_shared_goal_starts_equal_peers_that_each_see_their_id_the_goal_and_the_roster`
 `verified-by: bravebot_agent::team_board::a_shared_goal_mixed_with_tasks_starts_no_delegate_and_leaves_no_board`
+
+<a id="TEAMBOARD-9"></a>
+### TEAMBOARD-9: a shared goal may opt in to an open-work list the peers propose to and claim from
+
+The shared-goal form ([TEAMBOARD-8](#TEAMBOARD-8)) takes an optional boolean `open_work`. A string, a
+number or `null` is refused, and so is any `open_work` on the `tasks` form, with the whole call and
+naming the input; `false` or no value is a board with no list. With `true` the driver keeps one list
+for the board, in the team's mail under the lock that guards the inboxes, and offers the board's
+delegates, and no one else, a tool `work_items`. Without the opt-in, with `swarm` off or from a
+planner, the tool is not offered and a call that names it is answered as an unknown tool.
+
+`work_items` takes `action`, one of `list`, `propose`, `claim`, `release` and `complete`, with `title`
+and `description` for a proposal and `item` for the others. The list holds at most 64 items, a title
+of at most 120 characters and a description of at most 1000. The driver numbers the items, so no
+peer picks an id. Each item is `open`, `claimed` by one task, or `done`.
+
+- The owner of a claim is the calling delegate's own board task id, taken from the driver's record of
+  the call and never from an argument, so no peer claims, releases or completes in another's name.
+- Every change is made under the one lock. Of several peers claiming one item exactly one wins; each
+  loser is told who holds it and the list is unchanged. Only the holder releases or completes a
+  claimed item. A proposal over a bound, with no title, or on a full list is refused and changes
+  nothing.
+- A claim is released when its owner's task ends, by finishing, failing or being cancelled, and goes
+  back to `open`. A `done` item stays done. No loop retries it: another peer claims it.
+- Titles and descriptions are content. They are read from the call through the same gate a team
+  message is, kept as untrusted, and `list` returns them labelled by every item's label. A delegate
+  that has read content nobody vouched for cannot propose, claim, release or complete. Nothing in an
+  item, and no `message_session` text, creates, claims or completes one, starts a delegate or adds a
+  route; the list names no path, host or capability.
+- The list is saved with the board and restored with it. A record from before it has none and loads
+  as a board with no list. A restored claim held by a task that will not run again is released.
+
+`verified-by: bravebot_core::work::the_driver_numbers_the_items_in_order`
+`verified-by: bravebot_core::work::a_proposal_over_a_bound_or_without_a_title_changes_nothing`
+`verified-by: bravebot_core::work::a_second_claim_names_the_owner_and_changes_nothing`
+`verified-by: bravebot_core::work::only_the_owner_releases_or_completes_and_completing_needs_the_claim`
+`verified-by: bravebot_core::work::releasing_an_owners_claims_leaves_done_work_and_other_peers_alone`
+`verified-by: bravebot_core::work::restored_claims_of_tasks_that_will_not_run_again_are_released`
+`verified-by: bravebot_agent::tools::tests::team_board::the_open_work_flag_belongs_to_the_shared_goal_form`
+`verified-by: bravebot_agent::tools::tests::work_items::a_peer_proposes_an_item_and_the_others_see_it_open_without_a_new_route`
+`verified-by: bravebot_agent::tools::tests::work_items::of_several_peers_claiming_one_item_exactly_one_wins_and_the_losers_change_nothing`
+`verified-by: bravebot_agent::tools::tests::work_items::a_claim_goes_back_to_the_list_when_its_owner_ends`
+`verified-by: bravebot_agent::tools::tests::work_items::only_the_holder_of_an_item_releases_or_completes_it`
+`verified-by: bravebot_agent::tools::tests::work_items::a_proposal_over_a_bound_is_refused_and_leaves_the_list_unchanged`
+`verified-by: bravebot_agent::tools::tests::work_items::a_board_without_the_opt_in_refuses_the_tool_and_offers_it_to_no_one`
+`verified-by: bravebot_agent::tools::tests::work_items::a_context_that_has_met_untrusted_content_cannot_change_the_list`
+`verified-by: bravebot_agent::tools::tests::work_items::a_message_cannot_create_claim_or_complete_an_item`
+`verified-by: bravebot_agent::tools::tests::work_items::an_unknown_action_or_a_missing_argument_is_refused_and_changes_nothing`
+`verified-by: bravebot_agent::conversation::the_open_work_list_survives_a_save_and_an_older_record_has_none`
+`verified-by: bravebot_agent::team_board::a_shared_goal_that_opts_in_gives_its_peers_a_list_whose_claims_end_with_their_owners`
+`verified-by: bravebot_agent::team_board::a_shared_goal_that_does_not_opt_in_offers_no_list`
