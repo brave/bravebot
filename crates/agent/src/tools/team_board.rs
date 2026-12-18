@@ -74,11 +74,16 @@ pub(super) fn team_board<S: Sink>(
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
     let count = board.tasks().len();
+    let shared_goal = ["goal", "peer_count", "kind"]
+        .into_iter()
+        .any(|key| !matches!(arguments.get(key), None | Some(Value::Null)));
     // A replacement continues the count of the board it replaces, so an append written against the
-    // old board names a revision that no longer exists (TEAMBOARD-6).
+    // old board names a revision that no longer exists (TEAMBOARD-6). The shared-goal mark is the
+    // form the call used, which `proposed_in` has already held apart from `tasks` (DELEGATE-57).
     let board = board
         .at_revision(tools.board.as_ref().map_or(0, |held| held.revision()) + 1)
-        .with_open_work(open_work);
+        .with_open_work(open_work)
+        .with_shared_goal(shared_goal);
     // The groups are checked against the ids the board declared, and a call whose groups fail any
     // check declares no board (DELEGATE-57).
     let board = match board.with_groups(groups) {

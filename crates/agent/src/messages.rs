@@ -379,6 +379,9 @@ struct Mail {
     /// The open-work list of a board whose person opted in (TEAMBOARD-9), under the same lock as
     /// the inboxes, so a claim and the end of its owner are ordered by one mutex.
     work: Option<bravebot_core::work::WorkList>,
+    /// Whether the board was written in the shared-goal form (DELEGATE-57). Set by the driver when it
+    /// accepts or restores the board, and by nothing a message or a tool call says.
+    shared_goal: bool,
     /// The communication groups a shared-goal board declared (DELEGATE-57): name to the ids of the
     /// tasks that are members, in the order the planner wrote them. Set once by the driver when it
     /// accepts the board, and by nothing a message or a tool call says.
@@ -590,6 +593,18 @@ impl TeamMail {
             arrived: std::sync::Condvar::new(),
             clock: std::sync::Arc::new(move || began.elapsed()),
         }
+    }
+
+    /// Whether this board is the peers of a shared goal (DELEGATE-57), which is the only board whose
+    /// delegates may call `wait_for_message`.
+    pub fn is_shared_goal(&self) -> bool {
+        self.lock().shared_goal
+    }
+
+    /// Record whether the board was written in the shared-goal form. Called by the driver when it
+    /// accepts or restores a board, with the mark the board carries.
+    pub fn declare_shared_goal(&self, shared_goal: bool) {
+        self.lock().shared_goal = shared_goal;
     }
 
     /// Record the groups the board declared, replacing any (DELEGATE-57). Called by the driver when

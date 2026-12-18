@@ -1541,8 +1541,8 @@ fn a_list_over_the_cap_is_refused_whole_and_nothing_is_delivered() {
     assert_eq!(texts_held_for(&mail, "three"), ["EXACTLY-THE-CAP"]);
 }
 
-/// DELEGATE-56, DELEGATE-42. A send with only `target` is answered as it was before `to` existed:
-/// the same sentence, one message held, and a refusal for an undeclared task.
+/// DELEGATE-56, DELEGATE-42. A send with only `target` is answered with the single-send sentence of
+/// DELEGATE-42: one message held, and a refusal for an undeclared task.
 ///
 /// Rejects: a single send that is answered in the list's form.
 #[test]

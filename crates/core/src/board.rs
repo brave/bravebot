@@ -598,6 +598,11 @@ pub struct Board {
     /// Whether the peers of this board also share a driver-owned list of open work (TEAMBOARD-9).
     /// Set by the driver when a shared-goal board opts in, and by nothing a peer says.
     open_work: bool,
+    /// Whether the tasks of this board are the peers of a shared goal, as the shared-goal form of
+    /// `team_board` writes them (TEAMBOARD-8). Set by the driver from the form the call used, and by
+    /// nothing a peer says. `wait_for_message` is offered to the delegates of such a board and no
+    /// other (DELEGATE-57).
+    shared_goal: bool,
     /// The communication groups of a shared-goal board (DELEGATE-57), checked against the task ids.
     /// Set by the driver from the planner's own call or from a session record, and by nothing a
     /// peer says.
@@ -632,6 +637,7 @@ impl Board {
             tasks: declared.into_iter().map(Task::waiting).collect(),
             revision: 1,
             open_work: false,
+            shared_goal: false,
             groups: Vec::new(),
         })
     }
@@ -737,6 +743,9 @@ impl Board {
             checkpoint: self.checkpoint.clone(),
             // An append keeps the board's opt-in, as it keeps its checkpoint.
             open_work: self.open_work,
+            // An append keeps the form the board was written in: the peers of a shared goal stay
+            // peers however many tasks are added.
+            shared_goal: self.shared_goal,
             // An append keeps the groups as declared: a task it adds is a member of none.
             groups: self.groups.clone(),
         })
@@ -801,6 +810,20 @@ impl Board {
     /// Whether the peers of this board share a list of open work (TEAMBOARD-9).
     pub fn open_work(&self) -> bool {
         self.open_work
+    }
+
+    /// This board marked as the peers of a shared goal, or not (DELEGATE-57). Only driver code calls
+    /// it: from the form of the `team_board` call that wrote the board, or from a session record. A
+    /// board with no task is never marked.
+    #[must_use]
+    pub fn with_shared_goal(mut self, shared_goal: bool) -> Self {
+        self.shared_goal = shared_goal && !self.tasks.is_empty();
+        self
+    }
+
+    /// Whether this board was written in the shared-goal form (DELEGATE-57).
+    pub fn shared_goal(&self) -> bool {
+        self.shared_goal
     }
 
     /// How many times the task list has been written, 0 where there is no board (TEAMBOARD-6).
@@ -2313,5 +2336,24 @@ mod tests {
             .expect("groups");
         let appended = board.appended(1, vec![task("d", &[])]).expect("an append");
         assert_eq!(appended.groups(), [group("g", &["a", "b"])]);
+    }
+
+    /// DELEGATE-57. A board is not a shared-goal board until the driver marks it, the mark is kept by
+    /// an append, a board with no task is never marked, and a mark can be taken off.
+    ///
+    /// Rejects: a board that is a shared-goal board by default, an append that drops the mark, and a
+    /// mark on a board with no task.
+    #[test]
+    fn a_board_is_a_shared_goal_board_only_where_the_driver_marked_it() {
+        assert!(!three_peers().shared_goal());
+        assert!(!Board::default().with_shared_goal(true).shared_goal());
+        let marked = three_peers().with_shared_goal(true);
+        assert!(marked.shared_goal());
+        let appended = marked
+            .clone()
+            .appended(1, vec![task("d", &[])])
+            .unwrap_or_else(|fault| panic!("an append: {fault}"));
+        assert!(appended.shared_goal(), "an append dropped the mark");
+        assert!(!marked.with_shared_goal(false).shared_goal());
     }
 }

@@ -2613,7 +2613,7 @@ own. A refusal of one stops none of the others. The answer says how many were ac
 refused, and names each task with `accepted` or `refused` and the reason. Every accepted message is
 the same one as a single send: it keeps the label of the sender's context, lands in the receiver's
 inbox in the order the mailbox lock took it ([DELEGATE-44](#DELEGATE-44)), and has an entry in the trail
-([DELEGATE-47](#DELEGATE-47)). A call with only `target` is answered and delivered as before.
+([DELEGATE-47](#DELEGATE-47)). A call that gives only `target` is the single-task send of DELEGATE-42.
 
 The sender shown to the receiver is the task and delegate number the driver started the sender as,
 never anything the text says. Accepted means the driver holds the message for the task, not that
@@ -2633,6 +2633,7 @@ none of the words.
 `verified-by: bravebot_agent::tools::tests::team_board::accepted_delivered_and_undelivered_are_counted_for_each_recipient_on_its_own`
 `verified-by: bravebot_agent::tools::tests::team_board::simultaneous_sends_to_one_task_are_all_delivered_once_in_arrival_order`
 `verified-by: bravebot_agent::team_board::a_broadcast_and_a_list_with_a_refused_name_reach_each_peer_once_in_the_drivers_frame`
+`verified-by: bravebot_agent::delegate::a_message_held_for_a_task_that_ends_is_recorded_as_accepted_undelivered_without_its_words`
 
 <a id="DELEGATE-57"></a>
 ### DELEGATE-57: a peer may send to a named group it belongs to, and may wait a bounded time for a message
@@ -2659,8 +2660,11 @@ on the team's mailbox and is woken by a delivery, and it ends as `message`, `tim
 delegate once, with its next request, as any message is, and is not given again. `timeout` says
 nothing was delivered. A stop or a cancellation ends the wait at once, is checked before a message
 that is held, and leaves every queued message queued. The wait reads no argument but the number,
-runs no tool and starts no task. Outside a team board, or with `swarm` off, it is not offered and a
-call is refused.
+runs no tool and starts no task. Outside a shared-goal board, a delegate of an explicit-tasks board
+included, or with `swarm` off, it is not offered and a call is answered as an unknown tool. The
+driver marks a board as a shared-goal board from the form of the `team_board` call that wrote it,
+keeps the mark when tasks are appended, and saves it with the board, so a restored board offers it
+and a record written without the mark does not.
 
 Decision D6: a group is an audience for messages and nothing else. It is not isolation. Peers of one
 board work in the same checkout unless a task names an `isolation`, so a peer outside a group can
@@ -2676,6 +2680,9 @@ from the inbox cannot lose or repeat a message.
 `verified-by: bravebot_agent::tools::tests::groups::a_message_cannot_create_a_group_or_change_its_members`
 `verified-by: bravebot_agent::tools::tests::groups::groups_and_the_wait_are_refused_outside_a_team_board`
 `verified-by: bravebot_agent::tools::tests::groups::the_wait_is_offered_and_allowed_to_a_team_task_that_its_definition_names`
+`verified-by: bravebot_agent::tools::tests::groups::the_wait_belongs_to_the_delegates_of_a_shared_goal_board_and_no_other`
+`verified-by: bravebot_agent::conversation::the_shared_goal_mark_survives_a_save_and_an_older_record_has_none`
+`verified-by: bravebot_core::board::a_board_is_a_shared_goal_board_only_where_the_driver_marked_it`
 `verified-by: bravebot_agent::tools::tests::groups::a_wait_with_a_message_held_ends_at_once_and_the_message_is_delivered_once`
 `verified-by: bravebot_agent::tools::tests::groups::a_message_that_arrives_from_another_thread_ends_the_wait`
 `verified-by: bravebot_agent::tools::tests::groups::a_wait_that_runs_out_says_timeout_and_delivers_nothing`

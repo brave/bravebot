@@ -341,6 +341,10 @@ mod tests {
         list
     }
 
+    /// TEAMBOARD-9. The driver numbers the items, so no peer picks an id and a claim names an item the
+    /// way every peer reads it.
+    ///
+    /// Rejects: ids that skip or repeat, and counts that do not match the list.
     #[test]
     fn the_driver_numbers_the_items_in_order() {
         let list = list_of(&["a", "b", "c"]);
@@ -356,6 +360,11 @@ mod tests {
         );
     }
 
+    /// TEAMBOARD-9. The list is bounded and a refused proposal leaves it as it was, so a peer cannot
+    /// grow the board's memory or half-write an item.
+    ///
+    /// Rejects: a title or description over its bound that is stored or clamped, a blank title that
+    /// is stored, and a refusal that changes the list.
     #[test]
     fn a_proposal_over_a_bound_or_without_a_title_changes_nothing() {
         let mut list = list_of(&["a"]);
@@ -381,8 +390,12 @@ mod tests {
         assert!(list.propose("p", &at_bound, "", label).is_ok());
     }
 
+    /// TEAMBOARD-9. The list holds at most `MOST_ITEMS` items and the next proposal is refused with the
+    /// list as it was.
+    ///
+    /// Rejects: a list that grows past its bound, and a refusal that drops or rewrites an item.
     #[test]
-    fn the_list_holds_at_most_the_bound_and_refuses_the_next_unchanged() {
+    fn the_list_holds_at_most_the_bound_and_refuses_the_next_without_changing_it() {
         let mut list = WorkList::default();
         for n in 0..MOST_ITEMS {
             list.propose("p", &format!("t{n}"), "", Label::trusted_public())
@@ -397,6 +410,11 @@ mod tests {
         assert_eq!(list, before);
     }
 
+    /// TEAMBOARD-9. Of two peers claiming one item the second is told who holds it, so two peers never
+    /// do the same work, and a refused claim changes nothing.
+    ///
+    /// Rejects: a second claim that takes the item over, a refusal that does not name the owner, and a
+    /// claim on an item that does not exist that changes the list.
     #[test]
     fn a_second_claim_names_the_owner_and_changes_nothing() {
         let mut list = list_of(&["a"]);
@@ -414,6 +432,11 @@ mod tests {
         assert_eq!(list, before);
     }
 
+    /// TEAMBOARD-9. Only the holder releases or completes a claim, and a done item is final, so no
+    /// peer undoes or finishes another's work.
+    ///
+    /// Rejects: a release or completion by a peer that is not the owner, a completion with no claim, and
+    /// a done item that is claimed or released again.
     #[test]
     fn only_the_owner_releases_or_completes_and_completing_needs_the_claim() {
         let mut list = list_of(&["a"]);
@@ -436,6 +459,9 @@ mod tests {
         assert_eq!(list.items()[0].status(), ItemStatus::Done);
     }
 
+    /// TEAMBOARD-9. A released item is open for any peer, so work its owner dropped is not lost.
+    ///
+    /// Rejects: a release that leaves the owner on the item, and an item that cannot be claimed again.
     #[test]
     fn a_release_reopens_the_item_for_another_claim() {
         let mut list = list_of(&["a"]);
@@ -445,6 +471,11 @@ mod tests {
         assert_eq!(list.claim("item-1", "peer-2"), Ok(()));
     }
 
+    /// TEAMBOARD-9. A task that ends gives its open claims back and nothing else: finished work stays
+    /// finished and another peer's claims stay theirs.
+    ///
+    /// Rejects: a done item that reopens, a release that takes another peer's claim, and a count that
+    /// is not the number of claims given back.
     #[test]
     fn releasing_an_owners_claims_leaves_done_work_and_other_peers_alone() {
         let mut list = list_of(&["a", "b", "c", "d"]);
@@ -460,6 +491,10 @@ mod tests {
         assert_eq!(list.release_all("peer-1"), 0);
     }
 
+    /// TEAMBOARD-9. A saved list comes back with its claims, and what a peer wrote is untrusted again
+    /// after a restore, so a record cannot launder a peer's words into trusted ones.
+    ///
+    /// Rejects: a restore that loses an item or a claim, and one that labels the words trusted.
     #[test]
     fn rows_restore_items_and_claims_and_label_the_words_untrusted() {
         let mut list = list_of(&["a", "b", "c"]);
@@ -476,8 +511,13 @@ mod tests {
         );
     }
 
+    /// TEAMBOARD-9. A record can be edited, so one that fails a check restores no list: a list with
+    /// fewer items sends no peer to work the record invented.
+    ///
+    /// Rejects: a skipped id, a blank title, an over-long description or too many items that restore
+    /// a list.
     #[test]
-    fn a_record_that_fails_a_check_restores_no_list_and_a_odd_status_restores_open() {
+    fn a_record_that_fails_a_check_restores_no_list() {
         let good = list_of(&["a", "b"]).rows();
         let mut skipped = good.clone();
         skipped[1].id = "item-5".into();
@@ -485,7 +525,7 @@ mod tests {
         let mut untitled = good.clone();
         untitled[0].title = " ".into();
         assert!(WorkList::restored(untitled).items().is_empty());
-        let mut long = good.clone();
+        let mut long = good;
         long[0].description = "d".repeat(MOST_DESCRIPTION_CHARACTERS + 1);
         assert!(WorkList::restored(long).items().is_empty());
         let too_many: Vec<ItemRow> = (1..=MOST_ITEMS + 1)
@@ -499,8 +539,16 @@ mod tests {
             })
             .collect();
         assert!(WorkList::restored(too_many).items().is_empty());
+    }
 
-        let mut odd = good;
+    /// TEAMBOARD-9. A status the driver does not write, or a claim with no owner, restores as open, so an
+    /// edited record cannot give an item an owner or a state no peer holds.
+    ///
+    /// Rejects: an unknown status that is kept, a claim with no owner that is kept, and an owner kept
+    /// on an item restored as open.
+    #[test]
+    fn an_odd_status_restores_open() {
+        let mut odd = list_of(&["a", "b"]).rows();
         odd[0].status = "finished".into();
         odd[0].owner = Some("peer-1".into());
         odd[1].status = CLAIMED.into();
@@ -514,6 +562,10 @@ mod tests {
         );
     }
 
+    /// TEAMBOARD-9. A claim held by a task that will not run again goes back to the list on a restore,
+    /// so no item is held by a peer that cannot finish it.
+    ///
+    /// Rejects: a restored claim whose owner is gone, and a release that takes a live owner's claim.
     #[test]
     fn restored_claims_of_tasks_that_will_not_run_again_are_released() {
         let mut list = list_of(&["a", "b"]);

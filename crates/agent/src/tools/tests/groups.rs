@@ -1,6 +1,4 @@
-// Named groups of a shared-goal board and the bounded `wait_for_message` (DELEGATE-57). New in this
-// slice, so each test below has nothing of the earlier semantics to fail on: a board had no group,
-// a send named a task or a list of tasks, and a delegate had no way to wait for a peer.
+// Named groups of a shared-goal board and the bounded `wait_for_message` (DELEGATE-57).
 
 use super::arguments::{Scratch, told, with_tools};
 use super::*;
@@ -42,9 +40,10 @@ fn call(name: &str, arguments: &serde_json::Value) -> ToolCall {
 const TASKS: [&str; 4] = ["one", "two", "three", "four"];
 
 /// Tasks `one` to `four` whose delegates are d1 to d4, with the groups `groups` declared by the
-/// driver.
+/// driver, on a board marked as a shared-goal board.
 fn a_board(groups: &[(&str, &[&str])]) -> Arc<TeamMail> {
     let mail = Arc::new(TeamMail::new(TASKS.map(str::to_string).to_vec()));
+    mail.declare_shared_goal(true);
     for (n, task) in TASKS.into_iter().enumerate() {
         mail.started(task, DelegateId::nth(u32::try_from(n + 1).unwrap_or(1)));
     }
@@ -341,6 +340,52 @@ fn groups_and_the_wait_are_refused_outside_a_team_board() {
     for task in TASKS {
         assert!(mail.take(task).is_empty(), "{task} was sent to");
     }
+}
+
+/// DELEGATE-57. `wait_for_message` belongs to the delegates of a shared-goal board and no other: a
+/// delegate of an explicit-tasks board is not offered it and is answered as for an unknown name,
+/// and a delegate of a shared-goal board is offered it and waits. Message sending is offered to both.
+///
+/// Rejects: a wait offered or dispatched for every team, and a gate that also takes `message_session`
+/// away from an explicit-tasks board.
+#[test]
+fn the_wait_belongs_to_the_delegates_of_a_shared_goal_board_and_no_other() {
+    let names = |shared_goal: bool| {
+        let mut offered = Vec::new();
+        super::super::offer_team_tools(&mut offered, shared_goal, false);
+        offered
+            .into_iter()
+            .map(|tool| tool.function.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(true), ["message_session", "wait_for_message"]);
+    assert_eq!(names(false), ["message_session"]);
+
+    let explicit = a_board(&[]);
+    explicit.declare_shared_goal(false);
+    let said = answer(
+        Some(team_of(&explicit, "one")),
+        "wait_for_message",
+        &json!({"timeout_seconds": 1}),
+        true,
+        Integrity::Trusted,
+        true,
+    );
+    assert!(
+        said.contains("no such tool 'wait_for_message'"),
+        "a delegate of an explicit-tasks board was let wait: {said}"
+    );
+    let said = sent(&explicit, "one", &json!({"target": "two", "text": "HELLO"}));
+    assert!(said.contains("is held for the task 'two'"), "{said}");
+
+    let shared = a_board(&[]);
+    let said = waited(
+        &shared,
+        "one",
+        &json!({"timeout_seconds": 1}),
+        Duration::from_millis(5),
+    );
+    assert!(said.starts_with("timeout:"), "{said}");
 }
 
 /// DELEGATE-57. `wait_for_message` is allowed to a task of a team through `team_may_call`, held to

@@ -2751,6 +2751,21 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
     tools.push(message);
 }
 
+/// The list a delegate that is a task of a team is offered, from `tools`, the planner's own: the
+/// message tool for every board, `wait_for_message` on a board written in the shared-goal form and no
+/// other (DELEGATE-57), and `work_items` on a board whose person opted into an open-work list
+/// (TEAMBOARD-9). `shared_goal` and `open_work` are what the driver marked the board with, never
+/// anything a task or a message said.
+pub fn offer_team_tools(tools: &mut Vec<Tool>, shared_goal: bool, open_work: bool) {
+    offer_team_message(tools);
+    if shared_goal {
+        offer_wait_for_message(tools);
+    }
+    if open_work {
+        offer_work_items(tools);
+    }
+}
+
 /// Add `wait_for_message` to the list of a delegate that is a task of a team (DELEGATE-57).
 /// Built here, for the reason [`offer_team_message`] is.
 pub fn offer_wait_for_message(tools: &mut Vec<Tool>) {
@@ -2828,6 +2843,8 @@ pub fn offer_work_items(tools: &mut Vec<Tool>) {
 
 /// Whether a delegate that is a task of a team may call `name`: [`delegate_may_call`], and also
 /// `message_session` where the delegate is a task of a board with `swarm` on (DELEGATE-42).
+/// `wait_for_message` and `work_items` are named here too, and each is further held to the board's
+/// own mark at the dispatch arm and in [`offer_team_tools`]: this function does not see the board.
 ///
 /// `team` is a fact the driver set when it started the delegate, never a path, argument or result.
 /// A definition's `tools:` line still confines it.

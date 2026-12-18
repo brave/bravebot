@@ -741,6 +741,7 @@ impl Conversation {
                 .mail
                 .work_rows()
                 .map(|items| items.into_iter().map(StoredItem::from_row).collect());
+            first.shared_goal = self.board.shared_goal();
             first.groups = self
                 .board
                 .groups()
@@ -795,6 +796,7 @@ impl Conversation {
             mail.open_work(bravebot_core::work::WorkList::default());
         }
         mail.declare_groups(board.groups().to_vec());
+        mail.declare_shared_goal(board.shared_goal());
         self.mail = std::sync::Arc::new(mail);
         self.board = board;
     }
@@ -2429,6 +2431,11 @@ pub struct StoredTask {
     /// with no list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_work: Option<Vec<StoredItem>>,
+    /// Whether the board was written in the shared-goal form (DELEGATE-57), on the first row with
+    /// `board_target`. Left out where it is false, which is where a record written without it reads:
+    /// such a board has no peers to wait on one another, so it is offered no `wait_for_message`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shared_goal: bool,
     /// The board's communication groups (DELEGATE-57), on the first row with `board_target`. Left
     /// out where there are none, which is where a record written without it reads. A record is
     /// checked against the tasks as a written call is, and one that fails restores no group.
@@ -2511,6 +2518,7 @@ impl StoredTask {
             board_target: None,
             board_revision: None,
             open_work: None,
+            shared_goal: false,
             groups: Vec::new(),
             id: row.id,
             title: row.title,
@@ -2574,6 +2582,14 @@ fn is_zero(value: &usize) -> bool {
 )]
 fn is_zero_attempts(value: &u32) -> bool {
     *value == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Snapshot {
@@ -2737,6 +2753,7 @@ impl Conversation {
             .board
             .first_mut()
             .and_then(|row| row.open_work.take());
+        let stored_shared_goal = snapshot.board.first().is_some_and(|row| row.shared_goal);
         let stored_groups: Vec<(String, Vec<String>)> = snapshot
             .board
             .first_mut()
@@ -2760,7 +2777,8 @@ impl Conversation {
             snapshot.acceptance.map(StoredAcceptance::into_row),
         )
         .at_revision(revision)
-        .with_open_work(stored_work.is_some());
+        .with_open_work(stored_work.is_some())
+        .with_shared_goal(stored_shared_goal);
         // The record can be edited, so the groups are checked against the tasks as a written call
         // is, and a record whose groups fail restores none: a board with fewer groups sends
         // nothing a group would have allowed.
@@ -2798,6 +2816,7 @@ impl Conversation {
             mail.open_work(list);
         }
         mail.declare_groups(board.groups().to_vec());
+        mail.declare_shared_goal(board.shared_goal());
         let mail = std::sync::Arc::new(mail);
 
         Self {
@@ -4014,6 +4033,62 @@ mod tests {
         assert!(!resumed.board().open_work());
         assert!(resumed.mail().work_rows().is_none());
         assert_eq!(resumed.board().tasks().len(), 2);
+    }
+
+    /// DELEGATE-57. The shared-goal mark is part of the record: it comes back in the board and in the
+    /// mailbox, so a restored shared-goal board still lets its delegates wait, and a record written
+    /// before the mark existed reads as a board that is not one.
+    ///
+    /// Rejects: a mark dropped by a save, a restored board that gains a mark it never had, and an
+    /// older record that fails to read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_shared_goal_mark_survives_a_save_and_an_older_record_has_none() {
+        let declared = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let board = |marked: bool| {
+            bravebot_core::board::Board::declare(vec![declared("peer-1"), declared("peer-2")])
+                .expect("a board")
+                .with_shared_goal(marked)
+        };
+        let mut conversation = Conversation::new();
+        conversation.declare_board(board(true));
+        assert!(conversation.mail().is_shared_goal());
+        let written = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+        let restored = Conversation::restored(serde_json::from_str(&written).expect("reads"));
+        assert!(restored.board().shared_goal());
+        assert!(restored.mail().is_shared_goal());
+
+        let mut older = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        older["board"][0]
+            .as_object_mut()
+            .expect("a row")
+            .remove("shared_goal")
+            .expect("the mark is written on the first row");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        let resumed = Conversation::restored(older);
+        assert!(!resumed.board().shared_goal());
+        assert!(!resumed.mail().is_shared_goal());
+        assert_eq!(resumed.board().tasks().len(), 2);
+
+        let mut unmarked = Conversation::new();
+        unmarked.declare_board(board(false));
+        let written = serde_json::to_value(unmarked.snapshot()).expect("serialises");
+        assert!(
+            written["board"][0].get("shared_goal").is_none(),
+            "an unmarked board wrote the field"
+        );
+        assert!(
+            !Conversation::restored(serde_json::from_value(written).expect("reads"))
+                .board()
+                .shared_goal()
+        );
     }
 
     /// DELEGATE-57. The groups are part of the record: they come back in the board and in the

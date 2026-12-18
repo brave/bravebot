@@ -202,6 +202,9 @@ number from 1 to 64 and a `kind` from the list ([TEAMBOARD-1](#TEAMBOARD-1)). Th
 isolation, and the driver starts them as it starts any board's tasks ([DELEGATE-38](../delegation.md#DELEGATE-38)).
 The board is then read as an explicit one is: the same gate ([TEAMBOARD-3](#TEAMBOARD-3),
 [TEAMBOARD-4](#TEAMBOARD-4)), the same checks ([TEAMBOARD-2](#TEAMBOARD-2)), the same saved board.
+The driver marks the board it writes as a shared-goal board and a `tasks` board as not one; the mark
+is kept when tasks are appended and is saved with the board, and it decides whether the delegates are
+offered `wait_for_message` ([DELEGATE-57](../delegation.md#DELEGATE-57)).
 
 Each task's instruction holds that task's own id, the one `goal` and the roster of every peer's id, and
 tells the delegate that nobody leads and nobody has assigned it a part, so it settles with the other
@@ -218,7 +221,7 @@ The call is refused whole, and no task starts, when `tasks` is given with any of
 any of the three is missing or of the wrong type, when `peer_count` is not a whole number from 1 to 64
 (it is checked before any task is built, never clamped), when `goal` is empty, when `kind` is outside
 the list, or when `expected_revision` or `acceptance` is given: the form only starts a new board. The
-refusal names the input. A call with `tasks` is unchanged.
+refusal names the input. A call with `tasks` is the explicit form of TEAMBOARD-1.
 
 `verified-by: bravebot_agent::tools::tests::team_board::a_shared_goal_launches_equal_peers_that_each_know_their_id_the_goal_and_the_roster`
 `verified-by: bravebot_agent::tools::tests::team_board::a_lone_shared_goal_peer_does_it_all_and_a_peer_without_message_session_has_a_fallback`
@@ -255,7 +258,7 @@ peer picks an id. Each item is `open`, `claimed` by one task, or `done`.
   that has read content nobody vouched for cannot propose, claim, release or complete. Nothing in an
   item, and no `message_session` text, creates, claims or completes one, starts a delegate or adds a
   route; the list names no path, host or capability.
-- The list is saved with the board and restored with it. A record from before it has none and loads
+- The list is saved with the board and restored with it. A record written without it loads
   as a board with no list. A restored claim held by a task that will not run again is released.
 
 `verified-by: bravebot_core::work::the_driver_numbers_the_items_in_order`
@@ -293,7 +296,7 @@ the shared form missing one of its three inputs is refused naming the input. No 
 with no groups.
 
 The groups are the planner's, written from a context that has met nothing untrusted, and are
-saved with the board in a field with a serde default, so a record from before them loads with none
+saved with the board in a field with a serde default, so a record written without them loads with none
 and a record whose group names a task the board lacks restores no group. Members send to a group
 with `message_session` and wait with `wait_for_message` ([DELEGATE-57](../delegation.md#DELEGATE-57)).
 A group is an audience for messages only: it grants no route, path or capability and does not

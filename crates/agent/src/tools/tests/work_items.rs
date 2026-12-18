@@ -1,6 +1,4 @@
-// The open-work list the peers of a shared-goal board share (TEAMBOARD-9). New in this slice, so
-// each test below has nothing of the earlier semantics to fail on: a board had no list and no
-// `work_items` tool.
+// The open-work list the peers of a shared-goal board share (TEAMBOARD-9).
 
 use super::arguments::{Scratch, told, with_tools};
 use super::*;

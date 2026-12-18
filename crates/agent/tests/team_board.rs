@@ -1012,6 +1012,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         board_target: None,
         board_revision: None,
         open_work: None,
+        shared_goal: false,
         groups: Vec::new(),
         remaining_rounds: None,
         remaining_tokens: None,

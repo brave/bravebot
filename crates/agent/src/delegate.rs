@@ -1285,6 +1285,63 @@ mod tests {
         );
     }
 
+    /// DELEGATE-56. A message accepted for a task whose delegate ends before its request is dropped
+    /// unread, and the trail keeps one entry for it with the outcome `accepted-undelivered`, naming
+    /// the sender's and the receiver's delegate numbers and the length in characters, and none of the
+    /// words.
+    ///
+    /// Rejects: a dropped message that leaves no entry, an entry that names the wrong delegate or a
+    /// byte length for multibyte text, one that carries the words, and one for a message that was
+    /// delivered.
+    #[test]
+    fn a_message_held_for_a_task_that_ends_is_recorded_as_accepted_undelivered_without_its_words() {
+        use bravebot_core::delegate::DelegateId;
+        let mail = std::sync::Arc::new(crate::messages::TeamMail::new(vec![
+            "one".to_string(),
+            "two".to_string(),
+        ]));
+        mail.started("one", DelegateId::nth(1));
+        mail.started("two", DelegateId::nth(2));
+        let words = "révise SECRET-WORDS";
+        mail.send_under(
+            "one",
+            "two",
+            DelegateId::nth(1),
+            bravebot_core::label::Label::trusted_public(),
+            words,
+        );
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        drop(EndsItsTask {
+            team: Some(crate::messages::Team::new(
+                std::sync::Arc::clone(&mail),
+                "two",
+                DelegateId::nth(2),
+            )),
+            stop: &stop,
+            id: DelegateId::nth(2),
+            sink: &mut sink,
+        });
+        let detail = format!(
+            "a message of {} character(s) from delegate d1 to delegate d2, labelled (T,pub): \
+             accepted-undelivered",
+            words.chars().count()
+        );
+        assert_eq!(
+            sink.events(),
+            &[bravebot_core::event::Event::GatePassed {
+                gate: "message",
+                detail: detail.clone(),
+            }]
+        );
+        assert!(
+            !detail.contains("SECRET") && !detail.contains("révise"),
+            "the entry carries the words: {detail}"
+        );
+        assert_eq!(mail.accounting("one", "two").undelivered, 1);
+        assert!(mail.take("two").is_empty());
+    }
+
     /// The middle of a delegate's prompt is the planner's own, so guidance improved for one is
     /// improved for the other. A copy would drift, and what it would drift away from is the
     /// hard-won part: how to change a file nobody may read.

@@ -32,8 +32,8 @@ pub(super) fn team_message<S: Sink, R: Reporter>(
     reporter: &mut R,
     arguments: &Value,
 ) -> Produced {
-    // A call that gives a `to` list is a send to several tasks or to the board (DELEGATE-56). One
-    // that gives only `target` is the send of DELEGATE-42, unchanged.
+    // A call that gives a `to` list is a send to several tasks or to the board (DELEGATE-56). A call
+    // that gives only `target` is the single-task send of DELEGATE-42.
     if names(arguments, "group") {
         return team_message_to_group(policy, tools, reporter, arguments);
     }
