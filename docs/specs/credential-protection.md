@@ -1077,8 +1077,9 @@ defend against a debugger attached to a live process, which is the same account 
 the authority holding the value instead.
 
 **What holds today.** The core dumps, the pages a `Secret` is held in, the buffers reading a
-settings file makes on the way to one, the buffers a stored gateway key passes through, and the buffers
-the stored premium key passes through.
+settings file makes on the way to one, the buffers a stored gateway key passes through, the buffers
+the stored premium key passes through, and the client-key passphrase a mutual-TLS handshake holds
+([NET-11](network-egress.md#NET-11)).
 The process lowers its core dump limit to nothing before it reads the first credential, and every
 credential the backend configuration resolves is kept in a `Secret`, the gateway token in a settings
 file and a Bedrock API key ([BACKEND-77](backends.md#BACKEND-77)) included. Reading that file fills buffers of its own: the text it was read into, the document
@@ -1101,6 +1102,12 @@ carries a region and a model name, and what a person may put in it is anything. 
 `Settings` for the length of the run, which would be a map that never goes: the one place that used
 to, the list of variables a subprocess is not handed, keeps the names it read out of one rather than
 the settings themselves, and a name is not a credential.
+
+The client-key passphrase a mutual-TLS handshake holds ([NET-11](network-egress.md#NET-11)) is read
+by `named_passphrase` into a `Zeroizing<String>` rather than a bare `String`, and `Transport` keeps
+that one value in `client_passphrase`: `use_client_pair`, which stores it, and `reread_client_pair`,
+which rereads the key with it, each borrow it as `&str` rather than making a second copy, so what is
+cleared when the transport goes is the whole of it.
 
 A gateway key stored with `bravebot auth login gateway` is in a `Secret` from the Enter that ends
 it until it is written, and every buffer it passes through on either side is overwritten. The
@@ -1195,6 +1202,7 @@ access key it started from.
 `verified-by: by-construction (the env block a Settings holds is unreachable once the Settings is gone, so what a test can run is the overwriting rather than the drop; the drop body is one call to the method the test above pins and does nothing else)`
 `verified-by: by-construction (the document a credential reply was parsed into and the buffer a SigV4 signing key is seeded from are each unreachable once the value owning them is gone, so what a test can run is the overwriting rather than the drop; each drop body is one call to a scrub the tests above pin and does nothing else)`
 `verified-by: by-construction (the terminal reader's buffer is unreachable once the read ends, so what a test can run is the Ctrl-U wipe rather than the drop; the drop body is one call to that wipe, which resizes the buffer to its whole allocation and calls the byte scrub the tests above pin, and a move to a larger allocation hands the one it leaves to the same overwrite before it is dropped; reading and writing the file of gateway keys each call the text or document scrub the tests above pin on every way out of the call)`
+`verified-by: by-construction (the client-key passphrase is a Zeroizing<String> from the moment named_passphrase reads it, so what a test can run is that it is still that type at each point it is passed on rather than the drop; use_client_pair and reread_client_pair each take &str, not String or Zeroizing<String>, so neither makes a second owned copy, and the one Transport keeps in client_passphrase is the only buffer the zeroize crate's own drop impl, not this crate's, clears)`
 
 <a id="CRED-24"></a>
 ### CRED-24: a credential never travels as a command-line argument
