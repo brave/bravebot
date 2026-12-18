@@ -192,6 +192,7 @@ the whole of what they asked for.
 `verified-by: bravebot_session::jobs::each_refusal_of_a_hand_over_is_its_own_and_comes_in_one_order`
 `verified-by: bravebot_cli::main::a_background_start_reads_a_model_and_a_level_only_before_its_prompt`
 `verified-by: bravebot_cli::background::a_typed_model_the_managed_layer_refuses_starts_nothing_and_leaves_the_roster_empty`
+`verified-by: bravebot_cli::background::a_background_start_leaves_the_typed_choice_before_it_starts_the_process`
 `verified-by: bravebot_session::jobs::a_launch_choice_is_read_each_time_and_checked_each_time`
 `verified-by: bravebot_session::jobs::a_launch_choice_that_cannot_be_written_leaves_nothing_behind`
 `verified-by: bravebot_cli::plain::a_model_typed_for_a_background_session_is_in_force_as_the_model_it_names`

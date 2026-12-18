@@ -383,6 +383,19 @@ fn launch(
     prompt: &str,
     choice: &bravebot_session::jobs::LaunchChoice,
 ) -> ExitCode {
+    launch_through(config, roster, choice, |id| {
+        start_host(roster, id, prompt, None, Mode::Ask)
+    })
+}
+
+/// [`launch`], starting the process with `start`, which is given the new session's id after the
+/// choice has been left in its directory.
+fn launch_through(
+    config: &mut bravebot_config::Config,
+    roster: &Roster,
+    choice: &bravebot_session::jobs::LaunchChoice,
+    start: impl FnOnce(&str) -> Result<(), ExitCode>,
+) -> ExitCode {
     if let Some(ended) = crate::import::before_the_session(config, choice.model.as_deref()) {
         return ended;
     }
@@ -390,7 +403,7 @@ fn launch(
     if let Err(problem) = roster.leave_launch_choice(&id, choice) {
         return fail(Ending::Failed, t!(bg_spawn_failed, problem = problem));
     }
-    match start_host(roster, &id, prompt, None, Mode::Ask) {
+    match start(&id) {
         Ok(()) => {
             println!("{}", t!(bg_started, id = short_id(&id)));
             ExitCode::SUCCESS
@@ -1853,6 +1866,47 @@ mod tests {
             crate::import::before_the_session(&mut config, Some("an-allowed-pick")).is_none(),
             "the fixture refuses a model the layer allows"
         );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// BG-2 (R6): the model and level typed for a background start are left in the new session's
+    /// directory before the process is started, and are the ones read back from it, so the process
+    /// and each later one that hosts the session run under them. The start is given the session's
+    /// id and sees the choice already there.
+    ///
+    /// Rejects a start that does not leave the choice (the roster reads back the default), one that
+    /// leaves it after starting the process, and one that leaves a different choice.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_background_start_leaves_the_typed_choice_before_it_starts_the_process() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch")
+            .join(format!("bg-launch-choice-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("a scratch directory");
+        let mut config = bravebot_config::Config::from_lookup(|name| match name {
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".into()),
+            bravebot_config::env_var::KEY_ID => Some("a-key-id".into()),
+            bravebot_config::env_var::SIGNING_KEY => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .expect("a configured gateway");
+        let roster = Roster::at(root.join("jobs"));
+        let choice = bravebot_session::jobs::LaunchChoice {
+            model: Some("an-allowed-pick".into()),
+            effort: Some(bravebot_session::store::Effort::Low),
+        };
+        let mut seen_by_the_start = None;
+
+        let ended = launch_through(&mut config, &roster, &choice, |id| {
+            seen_by_the_start = Some((id.to_string(), roster.launch_choice(id)));
+            Ok(())
+        });
+
+        assert_eq!(ended, ExitCode::SUCCESS);
+        let (id, at_the_start) = seen_by_the_start.expect("the process was never started");
+        assert_eq!(at_the_start.expect("a choice"), choice);
+        assert_eq!(roster.launch_choice(&id).expect("a choice"), choice);
         std::fs::remove_dir_all(&root).ok();
     }
 }

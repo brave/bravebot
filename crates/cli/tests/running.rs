@@ -22661,6 +22661,7 @@ fn a_first_turn_of(
     let mut shown = shown_until(&mut seen, "trust this directory?");
     // The question is drawn a moment before the session reads an answer to it, and a line sent in
     // that moment is refused, so it is sent again.
+    let until = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         writeln!(terminal, "n").expect("answer the question");
         let more = shown_until_any(&mut seen, &["all done", "Not sent"]);
@@ -22668,6 +22669,10 @@ fn a_first_turn_of(
         if more.contains("all done") {
             break;
         }
+        assert!(
+            std::time::Instant::now() < until,
+            "the answer was never taken: {shown}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     let first = gateway
