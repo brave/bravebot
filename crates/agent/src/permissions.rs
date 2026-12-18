@@ -228,6 +228,7 @@ pub fn for_an_unattended_run(
     permissions = permissions.with_private_values(
         bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
     );
+    permissions = permissions.with_auto_environment(settings.auto_environment().to_vec());
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     // Read for its rejects and then dropped, rather than not read at all. A line the person
@@ -474,6 +475,7 @@ pub fn with_granted(
     permissions = permissions.with_private_values(
         bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
     );
+    permissions = permissions.with_auto_environment(settings.auto_environment().to_vec());
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     rejected.extend(entries_that_are_not_lines(lists));
