@@ -1,5 +1,5 @@
 //! `wait_for_message`: a peer of a shared-goal board waits, for a bounded time, for a message from
-//! another peer (DELEGATE-55).
+//! another peer (DELEGATE-57).
 //!
 //! The wait sleeps on the team's mailbox under its own lock and is woken by the condition variable
 //! a delivery signals, so nothing polls the inbox. It ends in one of three ways, and says which:

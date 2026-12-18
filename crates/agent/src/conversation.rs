@@ -777,21 +777,25 @@ impl Conversation {
     }
 
     /// Keep the board a `team_board` call declared in place of the one before it (DELEGATE-39).
+    ///
+    /// The new board's mail keeps the allowance the turn set on the one it replaces, since the
+    /// delegates it starts run in the same turn (DELEGATE-54).
     pub(crate) fn declare_board(&mut self, board: bravebot_core::board::Board) {
-        self.mail = std::sync::Arc::new(crate::messages::TeamMail::new(
+        let mail = crate::messages::TeamMail::new(
             board
                 .tasks()
                 .iter()
                 .map(|task| task.id().to_string())
                 .collect(),
-        ));
+        );
+        mail.allow_at_most(self.mail.allowance());
         // A board written with the opt-in starts with an empty list, and one without has none
         // (TEAMBOARD-9).
         if board.open_work() {
-            self.mail
-                .open_work(bravebot_core::work::WorkList::default());
+            mail.open_work(bravebot_core::work::WorkList::default());
         }
-        self.mail.declare_groups(board.groups().to_vec());
+        mail.declare_groups(board.groups().to_vec());
+        self.mail = std::sync::Arc::new(mail);
         self.board = board;
     }
 
@@ -2352,6 +2356,10 @@ pub struct Snapshot {
     /// it reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceptance: Option<StoredAcceptance>,
+    /// How many messages the board had accepted in all (DELEGATE-54), so a resumed board has the
+    /// allowance it had left. Left out at none, which is where a record written without it reads.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub board_messages: usize,
 }
 
 /// A board's checkpoint as the session record holds it ([`bravebot_core::board::AcceptanceRow`]).
@@ -2421,7 +2429,7 @@ pub struct StoredTask {
     /// with no list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_work: Option<Vec<StoredItem>>,
-    /// The board's communication groups (DELEGATE-55), on the first row with `board_target`. Left
+    /// The board's communication groups (DELEGATE-57), on the first row with `board_target`. Left
     /// out where there are none, which is where a record written without it reads. A record is
     /// checked against the tasks as a written call is, and one that fails restores no group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2451,7 +2459,7 @@ pub struct StoredTask {
     pub report: Option<String>,
 }
 
-/// One communication group as the session record holds it (DELEGATE-55).
+/// One communication group as the session record holds it (DELEGATE-57).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredGroup {
     pub name: String,
@@ -2655,6 +2663,7 @@ impl Conversation {
             board: self.stored_board(),
             board_revision: self.board.revision(),
             acceptance: self.board.acceptance_row().map(StoredAcceptance::from_row),
+            board_messages: self.mail.accepted(),
         }
     }
 
@@ -2762,13 +2771,14 @@ impl Conversation {
         if let Some(count) = target {
             board.control().set(count);
         }
-        let mail = std::sync::Arc::new(crate::messages::TeamMail::new(
+        let mail = crate::messages::TeamMail::new(
             board
                 .tasks()
                 .iter()
                 .map(|task| task.id().to_string())
                 .collect(),
-        ));
+        )
+        .restoring(snapshot.board_messages);
         if board.open_work() {
             let mut list = bravebot_core::work::WorkList::restored(
                 stored_work
@@ -2788,6 +2798,7 @@ impl Conversation {
             mail.open_work(list);
         }
         mail.declare_groups(board.groups().to_vec());
+        let mail = std::sync::Arc::new(mail);
 
         Self {
             messages,
@@ -3836,6 +3847,114 @@ mod tests {
         );
     }
 
+    /// DELEGATE-54. A board a `team_board` call declares in the middle of a turn has the allowance
+    /// the turn set on the board before it, because its delegates start in the same turn and the
+    /// allowance is read only when a turn starts.
+    ///
+    /// Rejects: a replacement board whose mail starts with no allowance, which accepts every send
+    /// for the rest of the turn that declared it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_board_declared_in_a_turn_keeps_the_allowance_the_turn_set() {
+        use bravebot_core::delegate::DelegateId;
+        use bravebot_core::label::Label;
+
+        let task = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let declare = |conversation: &mut Conversation| {
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![task("a"), task("b")]).expect("a board"),
+            );
+        };
+        let mut conversation = Conversation::new();
+        conversation.mail().allow_at_most(Some(1));
+        declare(&mut conversation);
+        assert_eq!(conversation.mail().allowance(), Some(1));
+        let from = DelegateId::nth(1);
+        let label = Label::trusted_public();
+        assert!(matches!(
+            conversation.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Queued(_)
+        ));
+        assert_eq!(
+            conversation.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Exhausted
+        );
+
+        // A turn that set none leaves the next board with none.
+        let mut unlimited = Conversation::new();
+        declare(&mut unlimited);
+        assert_eq!(unlimited.mail().allowance(), None);
+    }
+
+    /// DELEGATE-54. The count of messages a board accepted is written with the board and read back,
+    /// so a resumed board has the allowance it had left, and a record written without the count
+    /// reads as none accepted.
+    ///
+    /// Rejects: a snapshot that leaves the count out, a restore that starts it at zero, and a
+    /// `board_messages` field with no `#[serde(default)]`, which makes older records unreadable.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_resumed_board_keeps_the_count_of_messages_it_accepted() {
+        use bravebot_core::delegate::DelegateId;
+        use bravebot_core::label::Label;
+
+        let task = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![task("a"), task("b")]).expect("a board"),
+        );
+        for _ in 0..3 {
+            conversation.mail().send_under(
+                "a",
+                "b",
+                DelegateId::nth(1),
+                Label::trusted_public(),
+                "x",
+            );
+            conversation.mail().take("b");
+        }
+        let written = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        assert_eq!(written["board_messages"], 3);
+
+        let resumed = Conversation::restored(
+            serde_json::from_value(written.clone()).expect("the record reads"),
+        );
+        assert_eq!(resumed.mail().accepted(), 3);
+        resumed.mail().allow_at_most(Some(4));
+        let from = DelegateId::nth(1);
+        let label = Label::trusted_public();
+        assert!(matches!(
+            resumed.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Queued(_)
+        ));
+        assert_eq!(
+            resumed.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Exhausted
+        );
+
+        let mut older = written;
+        older
+            .as_object_mut()
+            .expect("an object")
+            .remove("board_messages");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        assert_eq!(Conversation::restored(older).mail().accepted(), 0);
+    }
+
     /// TEAMBOARD-9. The open-work list is part of the record: items, owners and the opt-in come
     /// back, the claim of a task that was running goes back to the list (its delegate is gone), and
     /// a record written before the list existed reads as a board with none.
@@ -3897,7 +4016,7 @@ mod tests {
         assert_eq!(resumed.board().tasks().len(), 2);
     }
 
-    /// DELEGATE-55. The groups are part of the record: they come back in the board and in the
+    /// DELEGATE-57. The groups are part of the record: they come back in the board and in the
     /// mailbox, so a restored member still reaches the others, a non-member still does not, a record
     /// written before groups existed reads as a board with none, and a record edited to name a task
     /// the board does not have restores no group.
@@ -5920,6 +6039,7 @@ mod tests {
                 board: Vec::new(),
                 board_revision: 0,
                 acceptance: None,
+                board_messages: 0,
             });
             assert_eq!(
                 restored.context(),
@@ -5990,6 +6110,7 @@ mod tests {
                 board: Vec::new(),
                 board_revision: 0,
                 acceptance: None,
+                board_messages: 0,
             });
             assert_eq!(
                 restored.holds(),

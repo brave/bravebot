@@ -3961,9 +3961,9 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // A delegate the driver started from a board, with swarm on, sends text to another task of
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
-            message::team_message(policy, tools, &arguments)
+            message::team_message(policy, tools, reporter, &arguments)
         }
-        // A delegate that is a task of a team may wait for a message from another (DELEGATE-55).
+        // A delegate that is a task of a team may wait for a message from another (DELEGATE-57).
         // Anything else is answered as an unknown name.
         "wait_for_message" if tools.delegated && policy.swarm() && tools.team.is_some() => {
             wait_for_message::wait_for_message(tools, &arguments)
@@ -18367,7 +18367,7 @@ mod tests {
     mod session_messages;
     mod team_board;
 
-    /// DELEGATE-55: the named groups of a shared-goal board and the bounded wait for a message.
+    /// DELEGATE-57: the named groups of a shared-goal board and the bounded wait for a message.
     mod groups;
 
     /// TEAMBOARD-9: the open-work list the peers of a shared-goal board share.

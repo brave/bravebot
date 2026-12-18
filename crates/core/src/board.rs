@@ -37,18 +37,18 @@ pub const MOST_TASKS: usize = 64;
 /// The most characters an id holds.
 pub const MOST_ID_CHARACTERS: usize = 64;
 
-/// The most communication groups a shared-goal board declares (DELEGATE-55).
+/// The most communication groups a shared-goal board declares (DELEGATE-57).
 pub const MOST_GROUPS: usize = 8;
 
-/// The most members one group holds (DELEGATE-55).
+/// The most members one group holds (DELEGATE-57).
 pub const MOST_GROUP_MEMBERS: usize = 32;
 
-/// The most characters a group's name holds (DELEGATE-55). A name is of the form [`valid_id`]
+/// The most characters a group's name holds (DELEGATE-57). A name is of the form [`valid_id`]
 /// describes, so it holds no ':' and no space.
 pub const MOST_GROUP_NAME_CHARACTERS: usize = 32;
 
 /// One communication group as a board holds it: its name and the ids of its members, in the order
-/// the planner wrote them (DELEGATE-55).
+/// the planner wrote them (DELEGATE-57).
 pub type CommunicationGroup = (String, Vec<String>);
 
 /// The values a task's `isolation` may take, the two `spawn_agent` takes for a delegate that works
@@ -181,7 +181,7 @@ pub enum Fault {
     ProtectedDoesNotFollowReviewer { task: String, reviewer: String },
     /// The protected task is the producer or the reviewer.
     ProtectedIsPartOfThePair(String),
-    /// More than [`MOST_GROUPS`] groups, said with the count (DELEGATE-55).
+    /// More than [`MOST_GROUPS`] groups, said with the count (DELEGATE-57).
     TooManyGroups(usize),
     /// A group name that is not of the form [`valid_id`] describes within
     /// [`MOST_GROUP_NAME_CHARACTERS`] characters.
@@ -598,7 +598,7 @@ pub struct Board {
     /// Whether the peers of this board also share a driver-owned list of open work (TEAMBOARD-9).
     /// Set by the driver when a shared-goal board opts in, and by nothing a peer says.
     open_work: bool,
-    /// The communication groups of a shared-goal board (DELEGATE-55), checked against the task ids.
+    /// The communication groups of a shared-goal board (DELEGATE-57), checked against the task ids.
     /// Set by the driver from the planner's own call or from a session record, and by nothing a
     /// peer says.
     groups: Vec<CommunicationGroup>,
@@ -742,7 +742,7 @@ impl Board {
         })
     }
 
-    /// This board with the communication `groups` the planner declared (DELEGATE-55), or the fault
+    /// This board with the communication `groups` the planner declared (DELEGATE-57), or the fault
     /// that refuses them.
     ///
     /// Checks the count, each name's form and length, repeated names, each group's size, a member
@@ -785,7 +785,7 @@ impl Board {
         Ok(self)
     }
 
-    /// The communication groups this board declared, in the order written (DELEGATE-55).
+    /// The communication groups this board declared, in the order written (DELEGATE-57).
     pub fn groups(&self) -> &[CommunicationGroup] {
         &self.groups
     }
@@ -2186,7 +2186,7 @@ mod tests {
         )
     }
 
-    /// DELEGATE-55. A group is a name and two or more distinct ids the board declares: a good list
+    /// DELEGATE-57. A group is a name and two or more distinct ids the board declares: a good list
     /// is kept in the order written, and a board holds none until one is declared.
     ///
     /// Rejects: groups that are dropped, reordered or invented.
@@ -2211,7 +2211,7 @@ mod tests {
         assert!(none.groups().is_empty());
     }
 
-    /// DELEGATE-55. A group is refused whole, with its reason, for a name that is not an id or is
+    /// DELEGATE-57. A group is refused whole, with its reason, for a name that is not an id or is
     /// over its cap, a repeated name, a size outside 2 to the cap, a member the board does not
     /// declare, a member named twice and more groups than the cap. Nothing of a refused list is kept.
     ///
@@ -2302,7 +2302,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-55. An append keeps the groups as declared and gives a new task no membership.
+    /// DELEGATE-57. An append keeps the groups as declared and gives a new task no membership.
     ///
     /// Rejects: an append that drops the groups or adds the new task to one.
     #[test]

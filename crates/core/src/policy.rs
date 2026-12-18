@@ -6706,6 +6706,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the traffic between the delegates of a team crossed the threshold of
+    /// DELEGATE-55 with no task finished: the counts and the task ids of the busiest pairs, and none
+    /// of any message's words.
+    pub fn record_team_traffic(&mut self, warning: &crate::message::TrafficWarning) {
+        self.allow("message", warning.detail());
+    }
+
     /// Record that the driver started the delegate `delegate` for the task `task` of the board
     /// (DELEGATE-47). The id is one the board accepted, so it holds only ASCII letters, digits, `.`,
     /// `_` and `-` ([`crate::board::valid_id`]). Nothing of the task's title or instruction is in it.

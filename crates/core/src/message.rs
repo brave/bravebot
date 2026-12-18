@@ -19,20 +19,82 @@ pub const MOST_TEAM_PER_TARGET: usize = 10;
 pub const MOST_TEAM_HELD_UNREAD: usize = 8;
 
 /// How many tasks one `message_session` call of a team's delegate may name in its `to` list
-/// (DELEGATE-54). A longer list is refused whole and nothing is delivered. The word that means every
+/// (DELEGATE-56). A longer list is refused whole and nothing is delivered. The word that means every
 /// reachable peer ([`EVERYONE`]) is not counted: the board bounds what it expands to.
 pub const MOST_TEAM_RECIPIENTS: usize = 16;
 
-/// The recipient that means every task of the board the sender may reach (DELEGATE-54). Not a valid
+/// The recipient that means every task of the board the sender may reach (DELEGATE-56). Not a valid
 /// task id ([`crate::board::valid_id`] takes only ASCII letters, digits, `.`, `_` and `-`), so it
 /// can never name a task.
 pub const EVERYONE: &str = "*";
 
-/// The most seconds one `wait_for_message` call waits (DELEGATE-55).
+/// The most seconds one `wait_for_message` call waits (DELEGATE-57).
 pub const MOST_WAIT_SECONDS: u64 = 120;
 
-/// The seconds a `wait_for_message` call waits where it names none (DELEGATE-55).
+/// The seconds a `wait_for_message` call waits where it names none (DELEGATE-57).
 pub const DEFAULT_WAIT_SECONDS: u64 = 30;
+
+/// How long, in minutes, the board's traffic is watched for a run of sends with no task finished
+/// (DELEGATE-55).
+pub const TRAFFIC_WINDOW_MINUTES: u64 = 10;
+
+/// How many sends to the board within [`TRAFFIC_WINDOW_MINUTES`], accepted or refused, make the
+/// traffic high (DELEGATE-55). A send counts when it names a declared task, whatever became of it.
+pub const TRAFFIC_THRESHOLD: usize = 50;
+
+/// How many sender and receiver pairs a traffic warning names, the busiest first (DELEGATE-55).
+pub const PAIRS_NAMED: usize = 3;
+
+/// One sender and receiver pair of the board and what it sent in the window of a warning.
+///
+/// The ids are the board's, written by a planner whose context had met nothing untrusted
+/// (DELEGATE-37), and the counts are the driver's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairTraffic {
+    pub from: String,
+    pub to: String,
+    /// Sends from `from` to `to` in the window, accepted or refused.
+    pub sent: usize,
+    /// Of those, the ones the board refused.
+    pub refused: usize,
+}
+
+/// What the driver tells the person when the board's traffic is high and no task has finished
+/// (DELEGATE-55). Counts and task ids only: nothing of any message is in it, so it is the same for
+/// two runs whose events are the same and whose words differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrafficWarning {
+    /// Sends to the board in the window, accepted or refused.
+    pub messages: usize,
+    /// Of those, the ones the board refused.
+    pub refused: usize,
+    /// The busiest pairs, the most sends first, at most [`PAIRS_NAMED`].
+    pub pairs: Vec<PairTraffic>,
+}
+
+impl TrafficWarning {
+    /// The line the trail keeps for the warning, from the same facts the person is shown.
+    pub(crate) fn detail(&self) -> String {
+        let pairs: Vec<String> = self
+            .pairs
+            .iter()
+            .map(|pair| {
+                format!(
+                    "task {} to task {}: {} sent, {} refused",
+                    pair.from, pair.to, pair.sent, pair.refused
+                )
+            })
+            .collect();
+        format!(
+            "swarm message traffic is high: {} message(s), {} refused, in {} minutes with no task \
+             finished; busiest pairs: {}",
+            self.messages,
+            self.refused,
+            TRAFFIC_WINDOW_MINUTES,
+            pairs.join("; ")
+        )
+    }
+}
 
 /// The facts about one message between delegates of a team that the trail keeps, and none of its
 /// words (DELEGATE-47, MSG-11).

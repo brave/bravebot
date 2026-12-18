@@ -26,18 +26,19 @@ use serde_json::Value;
 /// compared with the ids the board declares after the gate has passed, so a delegate that has met
 /// untrusted content learns nothing about the board (DELEGATE-43). The text is stored for the
 /// receiver and read by nothing on the way (DELEGATE-45).
-pub(super) fn team_message<S: Sink>(
+pub(super) fn team_message<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
+    reporter: &mut R,
     arguments: &Value,
 ) -> Produced {
-    // A call that gives a `to` list is a send to several tasks or to the board (DELEGATE-54). One
+    // A call that gives a `to` list is a send to several tasks or to the board (DELEGATE-56). One
     // that gives only `target` is the send of DELEGATE-42, unchanged.
     if names(arguments, "group") {
-        return team_message_to_group(policy, tools, arguments);
+        return team_message_to_group(policy, tools, reporter, arguments);
     }
     if names(arguments, "to") {
-        return team_message_to_many(policy, tools, arguments);
+        return team_message_to_many(policy, tools, reporter, arguments);
     }
     let (Some(target), Some(text)) = (
         named_argument(arguments, "target"),
@@ -57,7 +58,7 @@ pub(super) fn team_message<S: Sink>(
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
     let asked_for = message.target();
-    let delivery = deliver_to_task(policy, team, &message);
+    let delivery = deliver_to_task(policy, team, &message, reporter);
     match delivery {
         TeamDelivery::Queued(_) => Produced::new(
             Labelled::trusted(format!(
@@ -72,11 +73,18 @@ pub(super) fn team_message<S: Sink>(
 }
 
 /// Put one gated message in the inbox of the task it names and record it, with the sender's
-/// delegate number as the driver holds it and the label the gate gave (DELEGATE-43, DELEGATE-54).
-fn deliver_to_task<S: Sink>(
+/// delegate number as the driver holds it and the label the gate gave (DELEGATE-43, DELEGATE-56).
+///
+/// What the person is told about the board's traffic is counts and task ids the driver holds, so
+/// it is said to the person and never put in the sender's answer (DELEGATE-54, DELEGATE-55). Every
+/// delivery of a send to several tasks, to the board or to a group goes through here on its own,
+/// so the board's allowance and traffic window count each recipient exactly as they count a send
+/// to one task.
+fn deliver_to_task<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     team: &crate::messages::Team,
     message: &bravebot_core::message::SessionMessage,
+    reporter: &mut R,
 ) -> TeamDelivery {
     let delivery = team.mail.send(&team.own, team.id, message);
     policy.record_team_message(&bravebot_core::message::TeamSent {
@@ -86,6 +94,12 @@ fn deliver_to_task<S: Sink>(
         length: message.text().chars().count(),
         outcome: delivery.word(),
     });
+    for notice in team.mail.take_notices() {
+        if let crate::messages::TeamNotice::TrafficHigh(warning) = &notice {
+            policy.record_team_traffic(warning);
+        }
+        reporter.notice(notice.said());
+    }
     delivery
 }
 
@@ -102,6 +116,12 @@ fn refusal_for(delivery: TeamDelivery, asked_for: &str) -> String {
              '{asked_for}', which is as many as a run may. Say what is left in your report \
              instead."
         ),
+        TeamDelivery::Exhausted => {
+            "refused: the board has accepted as many messages in all as the \
+             person allowed, and kept none of this one. Messages already sent are still \
+             delivered, and your task goes on. Say what is left in your report instead."
+                .to_string()
+        }
         TeamDelivery::Ended(_) => format!(
             "refused: the delegate of the task '{asked_for}' has ended, so it would not read the \
              message."
@@ -132,7 +152,7 @@ fn recipients_named(arguments: &Value) -> Option<Vec<String>> {
 }
 
 /// Put the text to several tasks or to every task the sender may reach, and say for each what
-/// became of it (DELEGATE-54).
+/// became of it (DELEGATE-56).
 ///
 /// Each name is put through [`Policy::before_team_message`] on its own, against the routes the
 /// sender was started with, so a refusal of one stops none of the others and nothing is delivered
@@ -140,9 +160,10 @@ fn recipients_named(arguments: &Value) -> Option<Vec<String>> {
 /// its own whose delegates have not ended: the board's own record, expanded only after the gate has
 /// passed for the sender's context, so a delegate that has met untrusted content learns nothing of
 /// the board. A list over [`MOST_TEAM_RECIPIENTS`] is refused whole before anything is read.
-fn team_message_to_many<S: Sink>(
+fn team_message_to_many<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
+    reporter: &mut R,
     arguments: &Value,
 ) -> Produced {
     let Some(text) = named_argument(arguments, "text") else {
@@ -198,11 +219,11 @@ fn team_message_to_many<S: Sink>(
              board has no other. Nothing was sent.",
         );
     }
-    send_to_each(policy, team, &text, &recipients, &declared)
+    send_to_each(policy, team, reporter, &text, &recipients, &declared)
 }
 
 /// Put the text to the members of the group the call names, and say for each what became of it
-/// (DELEGATE-55).
+/// (DELEGATE-57).
 ///
 /// The group is the board's own record: its name is looked up and the sender's membership read
 /// after the gate has passed for the sender's context, so a delegate that has met untrusted
@@ -211,9 +232,10 @@ fn team_message_to_many<S: Sink>(
 /// sender's routes whose delegates have not ended, never the sender, and each goes through the
 /// gate on its own as in [`team_message_to_many`]. `group` may not be combined with `target` or
 /// `to`, so one send names one audience.
-fn team_message_to_group<S: Sink>(
+fn team_message_to_group<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
+    reporter: &mut R,
     arguments: &Value,
 ) -> Produced {
     let Some(text) = named_argument(arguments, "text") else {
@@ -259,14 +281,20 @@ fn team_message_to_group<S: Sink>(
         }
         GroupReach::Members(members) => members,
     };
-    send_to_each(policy, team, &text, &recipients, &declared)
+    send_to_each(policy, team, reporter, &text, &recipients, &declared)
 }
 
 /// Put `text` to each of `recipients` through the gate on its own and answer with what became of
-/// each: the one body DELEGATE-54 and DELEGATE-55 sends share.
-fn send_to_each<S: Sink>(
+/// each: the one body DELEGATE-56 and DELEGATE-57 sends share.
+///
+/// The board's allowance and traffic window are decided for each recipient by
+/// [`deliver_to_task`], never once for the whole send: a send to the board counts one for every
+/// recipient the board accepts, refuses the recipients past the allowance the way a send to one
+/// task is refused, and cannot get around the allowance by naming many tasks (DELEGATE-54).
+fn send_to_each<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     team: &crate::messages::Team,
+    reporter: &mut R,
     text: &Labelled<String>,
     recipients: &[String],
     declared: &[String],
@@ -282,7 +310,7 @@ fn send_to_each<S: Sink>(
                 continue;
             }
         };
-        match deliver_to_task(policy, team, &message) {
+        match deliver_to_task(policy, team, &message, reporter) {
             TeamDelivery::Queued(_) => {
                 accepted += 1;
                 lines.push(format!("accepted: task '{name}'"));

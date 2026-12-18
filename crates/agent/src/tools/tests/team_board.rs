@@ -811,13 +811,32 @@ fn team_message_call(
 
 /// [`team_message_call`] from a context that has been given content labelled `held`, as a delegate
 /// is that read a private file.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn team_message_call_holding(
     calls: &[(&str, &str)],
     swarm: bool,
     met: Integrity,
     mail: Option<&Arc<TeamMail>>,
     held_label: Option<bravebot_core::label::Label>,
+) -> (Vec<String>, Vec<Event>) {
+    team_message_call_reporting(
+        calls,
+        swarm,
+        met,
+        mail,
+        held_label,
+        &mut crate::report::IgnoreReports,
+    )
+}
+
+/// [`team_message_call_holding`] with the reporter the person's screen is drawn from.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn team_message_call_reporting<R: crate::report::Reporter>(
+    calls: &[(&str, &str)],
+    swarm: bool,
+    met: Integrity,
+    mail: Option<&Arc<TeamMail>>,
+    held_label: Option<bravebot_core::label::Label>,
+    reporter: &mut R,
 ) -> (Vec<String>, Vec<Event>) {
     let scratch = Scratch::new("team-message");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -848,7 +867,7 @@ fn team_message_call_holding(
                     &mut policy,
                     tools,
                     &mut person,
-                    &mut crate::report::IgnoreReports,
+                    reporter,
                     &message_call(target, text),
                 )
             });
@@ -1086,8 +1105,8 @@ fn a_message_is_text_only_and_a_text_written_like_a_reference_is_carried_as_the_
         .map(String::as_str)
         .collect();
     fields.sort_unstable();
-    // `to` is the recipient list of DELEGATE-54 and `group` the name of one of the board's groups
-    // (DELEGATE-55): task ids and a name as text, which the gate reads on its own for each name.
+    // `to` is the recipient list of DELEGATE-56 and `group` the name of one of the board's groups
+    // (DELEGATE-57): task ids and a name as text, which the gate reads on its own for each name.
     // Neither takes a file, reference or content.
     assert_eq!(
         fields,
@@ -1234,7 +1253,7 @@ fn a_team_delegate_is_held_to_its_tools_line_for_message_session() {
     );
 }
 
-// Messages to several tasks and to the whole board (DELEGATE-54).
+// Messages to several tasks and to the whole board (DELEGATE-56).
 
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn message_with(arguments: &serde_json::Value) -> ToolCall {
@@ -1247,8 +1266,18 @@ fn message_with(arguments: &serde_json::Value) -> ToolCall {
 
 /// What `dispatch` answers each call in `calls` with, made by the delegate `team` stands for, and
 /// the events the gate recorded.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn sent_by(team: &Team, calls: &[serde_json::Value], met: Integrity) -> (Vec<String>, Vec<Event>) {
+    sent_by_reporting(team, calls, met, &mut crate::report::IgnoreReports)
+}
+
+/// [`sent_by`] with the reporter the person's screen is drawn from.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sent_by_reporting<R: crate::report::Reporter>(
+    team: &Team,
+    calls: &[serde_json::Value],
+    met: Integrity,
+    reporter: &mut R,
+) -> (Vec<String>, Vec<Event>) {
     let scratch = Scratch::new("team-messages");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let held: &'static CapabilitySet = Box::leak(Box::new(CapabilitySet::from_iter([
@@ -1273,7 +1302,7 @@ fn sent_by(team: &Team, calls: &[serde_json::Value], met: Integrity) -> (Vec<Str
                     &mut policy,
                     tools,
                     &mut Unattended,
-                    &mut crate::report::IgnoreReports,
+                    reporter,
                     &message_with(arguments),
                 )
             });
@@ -1291,7 +1320,7 @@ fn texts_held_for(mail: &TeamMail, task: &str) -> Vec<String> {
     mail.take(task).into_iter().map(|held| held.text).collect()
 }
 
-/// DELEGATE-54. A send to a list of tasks checks each on its own: the one the board does not name is
+/// DELEGATE-56. A send to a list of tasks checks each on its own: the one the board does not name is
 /// refused with its reason, the others are accepted and held, and the answer says which is which.
 /// A `to` of one string is a list of one.
 ///
@@ -1351,7 +1380,7 @@ fn a_send_to_a_list_with_one_refused_task_delivers_to_the_others_and_names_the_r
     );
 }
 
-/// DELEGATE-54. A list where every name is refused delivers nothing and is answered as a refusal, a
+/// DELEGATE-56. A list where every name is refused delivers nothing and is answered as a refusal, a
 /// name repeated is delivered once, and the sender's own name is refused like any other.
 ///
 /// Rejects: a send that reports success with nothing held, a repeated name that is delivered twice,
@@ -1377,7 +1406,7 @@ fn a_list_of_refused_tasks_delivers_nothing_and_a_repeated_task_is_sent_once() {
     assert_eq!(texts_held_for(&mail, "two"), ["ONCE"]);
 }
 
-/// DELEGATE-54. A `to` of `*` reaches the tasks of the sender's own routes, which are the tasks the
+/// DELEGATE-56. A `to` of `*` reaches the tasks of the sender's own routes, which are the tasks the
 /// board held when it started: not a task appended since, not the sender's own, and not a task whose
 /// delegate has ended. The answer names each task it reached.
 ///
@@ -1436,7 +1465,7 @@ fn a_broadcast_reaches_only_the_peers_within_the_senders_routes_that_have_not_en
     );
 }
 
-/// DELEGATE-54, DELEGATE-43. A delegate whose context has met untrusted content cannot broadcast or
+/// DELEGATE-56, DELEGATE-43. A delegate whose context has met untrusted content cannot broadcast or
 /// send to a list: the call is refused before the board is read, so the refusal names no task, and
 /// nothing is held.
 ///
@@ -1465,7 +1494,7 @@ fn a_delegate_that_has_met_untrusted_content_cannot_broadcast_or_send_to_a_list(
     }
 }
 
-/// DELEGATE-54. A list of more than `MOST_TEAM_RECIPIENTS` names is refused whole and nothing is
+/// DELEGATE-56. A list of more than `MOST_TEAM_RECIPIENTS` names is refused whole and nothing is
 /// held, even for the names that are valid; a list of exactly that many is read.
 ///
 /// Rejects: a list cap that truncates and delivers the rest.
@@ -1499,7 +1528,7 @@ fn a_list_over_the_cap_is_refused_whole_and_nothing_is_delivered() {
     assert_eq!(texts_held_for(&mail, "three"), ["EXACTLY-THE-CAP"]);
 }
 
-/// DELEGATE-54, DELEGATE-42. A send with only `target` is answered as it was before `to` existed:
+/// DELEGATE-56, DELEGATE-42. A send with only `target` is answered as it was before `to` existed:
 /// the same sentence, one message held, and a refusal for an undeclared task.
 ///
 /// Rejects: a single send that is answered in the list's form.
@@ -1524,7 +1553,7 @@ fn a_send_with_only_a_target_is_answered_as_a_single_send() {
     assert_eq!(texts_held_for(&mail, "two"), ["ONE"]);
 }
 
-/// DELEGATE-54, DELEGATE-44. The sender of a held message is the task and delegate the driver
+/// DELEGATE-56, DELEGATE-44. The sender of a held message is the task and delegate the driver
 /// started the sender as, whatever the text says, and the frame the receiver reads names it once
 /// outside the quoted text.
 ///
@@ -1564,7 +1593,7 @@ fn a_text_that_claims_another_sender_does_not_change_the_sender_shown() {
     }
 }
 
-/// DELEGATE-54, DELEGATE-46. Acceptance and delivery are counted for each pair of tasks on its own:
+/// DELEGATE-56, DELEGATE-46. Acceptance and delivery are counted for each pair of tasks on its own:
 /// a message the receiver takes is delivered, one held for a delegate that ends first is dropped and
 /// reported as accepted and undelivered, and the count of one pair is not the count of another.
 ///
@@ -1601,7 +1630,7 @@ fn accepted_delivered_and_undelivered_are_counted_for_each_recipient_on_its_own(
     assert!(mail.ended(DelegateId::nth(3)).is_empty(), "reported twice");
 }
 
-/// DELEGATE-54, DELEGATE-46. Sends from several tasks at once to one task are each accepted and
+/// DELEGATE-56, DELEGATE-46. Sends from several tasks at once to one task are each accepted and
 /// each delivered once, in the order the mailbox lock took them: the order of one sender's own
 /// messages is kept, and the next message after eight are held is refused as full whichever sender
 /// made it.
@@ -1676,4 +1705,286 @@ fn simultaneous_sends_to_one_task_are_all_delivered_once_in_arrival_order() {
         ),
         crate::messages::TeamDelivery::Full
     ));
+}
+
+/// DELEGATE-54. With an allowance of two, the third send of a task is refused to it as spent while
+/// the two accepted ones are still held for their receivers, and the person is told once, in the
+/// driver's words and not the sender's answer.
+///
+/// Rejects: an allowance the dispatch never sets on the mail, a refusal that drops a queued
+/// message, a refusal said to the planner as the person's notice, and a notice on every refusal.
+#[test]
+fn a_send_past_the_allowance_is_refused_to_the_sender_and_said_once_to_the_person() {
+    let mail = a_team();
+    mail.allow_at_most(Some(2));
+    let mut reporter = crate::report::RecordingReporter::default();
+    let (answers, events) = team_message_call_reporting(
+        &[
+            ("two", "first"),
+            ("three", "second"),
+            ("two", "third"),
+            ("three", "fourth"),
+        ],
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+        None,
+        &mut reporter,
+    );
+    assert!(answers[0].contains("held for") && answers[1].contains("held for"));
+    for refused in &answers[2..] {
+        assert!(
+            refused.starts_with("refused:") && refused.contains("as many messages in all"),
+            "{refused}"
+        );
+        assert!(!refused.contains("swarmMessageAllowance"), "{refused}");
+    }
+    assert_eq!(mail.take("two").len(), 1, "an accepted message was dropped");
+    assert_eq!(
+        mail.take("three").len(),
+        1,
+        "an accepted message was dropped"
+    );
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+    assert!(
+        reporter.notices[0].contains("swarmMessageAllowance") && reporter.notices[0].contains('2'),
+        "{}",
+        reporter.notices[0]
+    );
+    let words: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "message",
+                detail,
+            } => Some(detail.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        words[2].ends_with(": exhausted") && words[3].ends_with(": exhausted"),
+        "{words:?}"
+    );
+}
+
+/// DELEGATE-55. Fifty sends to the board with no task finished, most of them refused, reach the
+/// person as one warning naming the pair and the counts, reach the trail as one line with the same
+/// facts, and reach the sender in no answer. The words of the messages are in neither.
+///
+/// Rejects: a warning that is never taken from the mail, one put in the sender's answer, one that
+/// is not recorded in the trail, and one that carries the text of a message.
+#[test]
+fn a_traffic_warning_reaches_the_person_and_the_trail_and_never_the_sender() {
+    let mail = a_team();
+    let mut reporter = crate::report::RecordingReporter::default();
+    let calls: Vec<(&str, &str)> = (0..50).map(|_| ("two", "SECRET-WORDS-LOOP")).collect();
+    let (answers, events) = team_message_call_reporting(
+        &calls,
+        true,
+        Integrity::Trusted,
+        Some(&mail),
+        None,
+        &mut reporter,
+    );
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+    let said = &reporter.notices[0];
+    assert!(
+        said.contains("50 messages") && said.contains("one to two") && said.contains("no task"),
+        "{said}"
+    );
+    assert!(
+        answers
+            .iter()
+            .all(|answer| !answer.contains("50 messages") && !answer.contains("loop")),
+        "the warning reached a sender's answer"
+    );
+    let trail: Vec<&String> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "message",
+                detail,
+            } if detail.contains("traffic is high") => Some(detail),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(trail.len(), 1, "{events:?}");
+    assert!(
+        trail[0].contains("50 message(s)") && trail[0].contains("task one to task two: 50 sent"),
+        "{}",
+        trail[0]
+    );
+    assert!(
+        !said.contains("SECRET") && !trail[0].contains("SECRET"),
+        "the words of a message reached the warning"
+    );
+}
+
+/// DELEGATE-54 with DELEGATE-56. With an allowance of three, a broadcast to the two peers counts one
+/// for each recipient: the next broadcast is accepted for the first peer, refused to the second as
+/// spent, and the person is told once. The count is for each delivery and not for each call.
+///
+/// Rejects: a broadcast that counts once for all its recipients, one that gets past a spent
+/// allowance, a refusal that drops an accepted message, and a notice for each refused recipient.
+#[test]
+fn a_broadcast_counts_each_delivery_against_the_board_allowance() {
+    let mail = a_team();
+    mail.allow_at_most(Some(3));
+    let mut reporter = crate::report::RecordingReporter::default();
+    let (answers, events) = sent_by_reporting(
+        &from_one(&mail),
+        &[
+            json!({"to": "*", "text": "FIRST"}),
+            json!({"to": "*", "text": "SECOND"}),
+            json!({"to": "*", "text": "THIRD"}),
+        ],
+        Integrity::Trusted,
+        &mut reporter,
+    );
+    assert!(
+        answers[0].contains("2 of 2 recipient(s) accepted"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains("1 of 2 recipient(s) accepted and 1 refused")
+            && answers[1].contains("as many messages in all"),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[2].contains("0 of 2 recipient(s) accepted")
+            && answers[2].contains("as many messages in all"),
+        "{}",
+        answers[2]
+    );
+    assert!(
+        answers
+            .iter()
+            .all(|answer| !answer.contains("swarmMessageAllowance")),
+        "the allowance setting reached a sender"
+    );
+    assert_eq!(texts_held_for(&mail, "two"), ["FIRST", "SECOND"]);
+    assert_eq!(texts_held_for(&mail, "three"), ["FIRST"]);
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+    assert!(
+        reporter.notices[0].contains("swarmMessageAllowance") && reporter.notices[0].contains('3'),
+        "{}",
+        reporter.notices[0]
+    );
+    let exhausted = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::GatePassed { gate: "message", detail } if detail.ends_with(": exhausted")
+            )
+        })
+        .count();
+    assert_eq!(exhausted, 3, "{events:?}");
+}
+
+/// DELEGATE-54 with DELEGATE-56. Twenty-five broadcasts to two peers are fifty deliveries, which is
+/// the traffic threshold: the person gets one warning, the trail one line, and no sender's answer
+/// carries it.
+///
+/// Rejects: a broadcast counted as one send in the traffic window, and a warning put in an answer.
+#[test]
+fn a_broadcast_counts_each_delivery_in_the_traffic_window() {
+    let mail = a_team();
+    let mut reporter = crate::report::RecordingReporter::default();
+    let calls: Vec<serde_json::Value> = (0..25)
+        .map(|_| json!({"to": "*", "text": "SECRET-WORDS-LOOP"}))
+        .collect();
+    let (answers, events) =
+        sent_by_reporting(&from_one(&mail), &calls, Integrity::Trusted, &mut reporter);
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+    let said = &reporter.notices[0];
+    assert!(
+        said.contains("50 messages") && said.contains("no task") && !said.contains("SECRET"),
+        "{said}"
+    );
+    assert!(
+        answers.iter().all(|answer| !answer.contains("50 messages")),
+        "the warning reached a sender's answer"
+    );
+    let trail = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::GatePassed { gate: "message", detail } if detail.contains("traffic is high")
+            )
+        })
+        .count();
+    assert_eq!(trail, 1, "{events:?}");
+}
+
+/// DELEGATE-54 with DELEGATE-57. A send to a named group counts each member it reaches against the
+/// board allowance and the traffic window as a send to one task does.
+///
+/// Rejects: a group send that counts once, one that gets past a spent allowance, and a group send
+/// that is left out of the traffic window.
+#[test]
+fn a_group_send_counts_each_delivery_against_the_allowance_and_the_traffic_window() {
+    let group = || {
+        let mail = a_team();
+        mail.declare_groups(vec![(
+            "trio".to_string(),
+            ["one", "two", "three"].map(str::to_string).to_vec(),
+        )]);
+        mail
+    };
+
+    let mail = group();
+    mail.allow_at_most(Some(3));
+    let mut reporter = crate::report::RecordingReporter::default();
+    let (answers, _) = sent_by_reporting(
+        &from_one(&mail),
+        &[
+            json!({"group": "trio", "text": "FIRST"}),
+            json!({"group": "trio", "text": "SECOND"}),
+            json!({"group": "trio", "text": "THIRD"}),
+        ],
+        Integrity::Trusted,
+        &mut reporter,
+    );
+    assert!(
+        answers[0].contains("2 of 2 recipient(s) accepted"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains("1 of 2 recipient(s) accepted and 1 refused")
+            && answers[1].contains("as many messages in all"),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[2].contains("0 of 2 recipient(s) accepted")
+            && answers[2].contains("as many messages in all"),
+        "{}",
+        answers[2]
+    );
+    assert_eq!(texts_held_for(&mail, "two"), ["FIRST", "SECOND"]);
+    assert_eq!(texts_held_for(&mail, "three"), ["FIRST"]);
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+
+    let mail = group();
+    let mut reporter = crate::report::RecordingReporter::default();
+    let calls: Vec<serde_json::Value> = (0..25)
+        .map(|_| json!({"group": "trio", "text": "SECRET-WORDS-LOOP"}))
+        .collect();
+    let (answers, _) =
+        sent_by_reporting(&from_one(&mail), &calls, Integrity::Trusted, &mut reporter);
+    assert_eq!(reporter.notices.len(), 1, "{:?}", reporter.notices);
+    assert!(
+        reporter.notices[0].contains("50 messages") && !reporter.notices[0].contains("SECRET"),
+        "{}",
+        reporter.notices[0]
+    );
+    assert!(
+        answers.iter().all(|answer| !answer.contains("50 messages")),
+        "the warning reached a sender's answer"
+    );
 }

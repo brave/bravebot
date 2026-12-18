@@ -2052,7 +2052,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-55](#DELEGATE-55). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-57](#DELEGATE-57). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2207,7 +2207,8 @@ cannot prove the label a report had, so a report read back from it is labelled u
 and a task that depends on it is given a reference and not the words ([DELEGATE-40](#DELEGATE-40)).
 Saving the board again writes the words back as they were read. The board's revision
 ([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) is saved with it and read back, so an append written
-against a revision before a resume is judged against the same revision after it.
+against a revision before a resume is judged against the same revision after it. The count of
+messages the board has accepted is saved and read back with it ([DELEGATE-54](#DELEGATE-54)).
 
 The first task row of each saved board carries `board_target` for the whole board. A missing
 field means 64. A saved zero keeps the board on hold across resume, including any task restored
@@ -2322,7 +2323,9 @@ its caller's choosing.
 A delegate sends at most ten messages to one task in one run, and a message of more than 4,000
 characters is refused whole, the numbers [MSG-10](session-messages.md#MSG-10) and
 [MSG-6](session-messages.md#MSG-6) give. At most eight messages are held unread for one delegate, and a
-ninth is refused to its sender as full. A refused send asks nobody.
+ninth is refused to its sender as full. A refused send asks nobody. A person may also bound the whole
+board ([DELEGATE-54](#DELEGATE-54)), and the traffic across it is watched
+([DELEGATE-55](#DELEGATE-55)).
 
 **Why.** A delegate in a loop could otherwise fill another's inbox or its own request.
 
@@ -2520,7 +2523,80 @@ its delegate after cancellation.
 `verified-by: bravebot_core::board::snapshot_times_only_the_current_run_and_counts_each_task_once`
 
 <a id="DELEGATE-54"></a>
-### DELEGATE-54: a delegate may send one text to several tasks or to every task it may reach, each recipient is judged on its own, and acceptance is not delivery
+### DELEGATE-54: a person may set how many messages the whole board accepts, and a send past it is refused where the person sees it
+
+`swarmMessageAllowance` is a whole number above zero, read from the person's home settings file and
+the file named with `--settings` and from no other layer, as `swarm` is
+([DELEGATE-36](#DELEGATE-36)). Zero, a negative or fractional number, a string, `null` and the key
+inside another block state nothing. Where it states nothing the board has the bounds of
+[DELEGATE-46](#DELEGATE-46) and no count of its own. A project or local layer that names it is not
+obeyed and `doctor` reports it.
+
+The driver counts the messages the board accepts, in all and across every sender and receiver. Once
+the count equals the allowance, a send is refused to its sender as spent, nothing is kept, and no
+one is asked. The refusal changes nothing else: a message already queued is delivered at the
+receiver's next request ([DELEGATE-44](#DELEGATE-44)), every task keeps running, and the gates of
+[DELEGATE-42](#DELEGATE-42), [DELEGATE-43](#DELEGATE-43) and [DELEGATE-46](#DELEGATE-46) apply to
+each send as before. A send the board refuses for another reason is not counted. The person is
+told once, in the driver's words with the allowance, when the first send is refused as spent, and the
+trail records each refusal with the outcome `exhausted` ([DELEGATE-47](#DELEGATE-47)). The planner of
+the turn is not told.
+
+The driver reads the allowance when each turn starts, so a change to the file applies to the board
+already declared. The count is saved in the session record with the board and read back when the
+session is resumed ([DELEGATE-41](#DELEGATE-41)), so a resumed board has the allowance it had left.
+A record written without it reads as none accepted.
+
+The decision reads the allowance, the count, the ids of the sender and receiver and the bounds of
+[DELEGATE-46](#DELEGATE-46). It reads no message text, so two runs that differ only in their words
+accept and refuse the same sends ([DELEGATE-45](#DELEGATE-45), [LABEL-5](labels.md#LABEL-5)).
+
+**Why.** Many pairs can each stay inside the per-pair and per-inbox bounds and still send a great
+number of messages. A count over the whole board is the one bound that does not grow with the
+number of pairs.
+
+`verified-by: bravebot_config::settings::swarm_message_allowance_is_a_positive_count_from_the_persons_files_only`
+`verified-by: bravebot_agent::messages::many_pairs_below_their_own_caps_are_accepted_up_to_exactly_the_allowance`
+`verified-by: bravebot_agent::messages::a_spent_allowance_refuses_new_sends_and_leaves_queued_messages_deliverable`
+`verified-by: bravebot_agent::messages::with_no_allowance_only_the_bounds_of_delegate_46_apply`
+`verified-by: bravebot_agent::messages::a_refusal_for_another_reason_does_not_spend_the_allowance`
+`verified-by: bravebot_agent::tools::tests::team_board::a_send_past_the_allowance_is_refused_to_the_sender_and_said_once_to_the_person`
+`verified-by: bravebot_agent::conversation::a_resumed_board_keeps_the_count_of_messages_it_accepted`
+`verified-by: bravebot_agent::conversation::a_board_declared_in_a_turn_keeps_the_allowance_the_turn_set`
+`verified-by: bravebot_agent::team_board::the_allowance_in_the_settings_holds_for_a_board_declared_in_the_same_turn`
+
+<a id="DELEGATE-55"></a>
+### DELEGATE-55: the person is warned when message traffic is high and no task has finished, and the warning stops nothing
+
+The driver keeps the sends to the board from the last 10 minutes since a task last finished: for
+each, the time, the sender's task id, the receiver's task id and whether the board refused it. A
+send counts whether it was accepted or refused. When the window holds 50 or more, the driver tells
+the person once, in its own words: how many messages, how many refused, that no task has finished
+in the window, the three busiest sender and receiver pairs with their send and refusal counts, and
+that the pattern can mean a loop. Pairs are ordered by sends and then by id. The numbers are
+`TRAFFIC_WINDOW_MINUTES`, `TRAFFIC_THRESHOLD` and `PAIRS_NAMED` in `crates/core/src/message.rs`.
+The trail records the same facts ([DELEGATE-47](#DELEGATE-47)).
+
+A task finishing ([DELEGATE-38](#DELEGATE-38)) empties the window, so a window with a completion in
+it gives no warning. A window that falls below the threshold allows a later warning. The warning
+is said once for as long as the window stays at or over the threshold.
+
+The warning stops no task, refuses no send and changes no bound. It is not shown to a planner or a
+delegate. It reads only the driver's event counts, task ids and its own clock: no message text, no
+report text and no label ([DELEGATE-45](#DELEGATE-45), [LABEL-5](labels.md#LABEL-5)). The ids are
+ones the board accepted ([DELEGATE-39](#DELEGATE-39)), which hold only ASCII letters, digits, `.`, `_`
+and `-`.
+
+The window is kept in the process and is not saved: a resumed session starts with an empty one.
+
+`verified-by: bravebot_agent::messages::heavy_traffic_without_a_completion_warns_once_with_the_busiest_pairs`
+`verified-by: bravebot_agent::messages::low_traffic_or_a_completion_in_the_window_gives_no_warning`
+`verified-by: bravebot_agent::messages::the_same_events_give_the_same_decisions_whatever_the_words`
+`verified-by: bravebot_agent::tools::tests::team_board::a_traffic_warning_reaches_the_person_and_the_trail_and_never_the_sender`
+`verified-by: bravebot_agent::turn::collecting_a_finished_delegate_clears_the_traffic_window_and_a_stopped_one_does_not`
+
+<a id="DELEGATE-56"></a>
+### DELEGATE-56: a delegate may send one text to several tasks or to every task it may reach, each recipient is judged on its own, and acceptance is not delivery
 
 On a board, `message_session` takes an optional `to`, a list of task ids or one id, beside the single
 `target` of [DELEGATE-42](#DELEGATE-42). The word `*` in `to` stands for every other task among the
@@ -2558,8 +2634,8 @@ none of the words.
 `verified-by: bravebot_agent::tools::tests::team_board::simultaneous_sends_to_one_task_are_all_delivered_once_in_arrival_order`
 `verified-by: bravebot_agent::team_board::a_broadcast_and_a_list_with_a_refused_name_reach_each_peer_once_in_the_drivers_frame`
 
-<a id="DELEGATE-55"></a>
-### DELEGATE-55: a peer may send to a named group it belongs to, and may wait a bounded time for a message
+<a id="DELEGATE-57"></a>
+### DELEGATE-57: a peer may send to a named group it belongs to, and may wait a bounded time for a message
 
 A shared-goal board may declare named groups of its peers ([TEAMBOARD-10](tools/team-board.md#TEAMBOARD-10)).
 The driver keeps them in the team's mail, and `message_session` takes an optional `group`, a name,
@@ -2568,7 +2644,7 @@ sends to a group: the sender is the task the driver started the call for, never 
 argument or in the text. The text goes to every other member whose delegate has not ended, never to
 the sender and never to a task that is not a member. It goes through the gate of
 [DELEGATE-43](#DELEGATE-43) once and each recipient through the bounds of [DELEGATE-46](#DELEGATE-46)
-on its own, is counted for each sender and receiver pair as [DELEGATE-54](#DELEGATE-54) says, and
+on its own, is counted for each sender and receiver pair as [DELEGATE-56](#DELEGATE-56) says, and
 keeps the label of the sender's context. A sender that is not a member and a name that is no group
 of the board get the same refusal, `you are not a member of a group named '...' on this board`, and
 nothing is delivered, so the refusal does not tell a sender which names are groups. A context that

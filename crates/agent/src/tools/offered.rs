@@ -2751,7 +2751,7 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
     tools.push(message);
 }
 
-/// Add `wait_for_message` to the list of a delegate that is a task of a team (DELEGATE-55).
+/// Add `wait_for_message` to the list of a delegate that is a task of a team (DELEGATE-57).
 /// Built here, for the reason [`offer_team_message`] is.
 pub fn offer_wait_for_message(tools: &mut Vec<Tool>) {
     tools.retain(|tool| tool.function.name != "wait_for_message");

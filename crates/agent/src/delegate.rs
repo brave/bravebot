@@ -731,7 +731,7 @@ impl Drop for EndsItsTask<'_> {
         let unread = self.stop.finish_guidance();
         if let Some(team) = &self.team {
             // What was accepted for this task and never read is recorded as such, so the trail
-            // shows accepted-and-undelivered apart from delivered (DELEGATE-54).
+            // shows accepted-and-undelivered apart from delivered (DELEGATE-56).
             for lost in team.mail.ended(team.id) {
                 let sent = bravebot_core::message::TeamSent {
                     from: lost.from,

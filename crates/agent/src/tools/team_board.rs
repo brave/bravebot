@@ -80,7 +80,7 @@ pub(super) fn team_board<S: Sink>(
         .at_revision(tools.board.as_ref().map_or(0, |held| held.revision()) + 1)
         .with_open_work(open_work);
     // The groups are checked against the ids the board declared, and a call whose groups fail any
-    // check declares no board (DELEGATE-55).
+    // check declares no board (DELEGATE-57).
     let board = match board.with_groups(groups) {
         Ok(board) => board,
         Err(fault) => return Produced::problem(format!("refused: {fault}")),
@@ -212,7 +212,7 @@ fn acceptance_in(arguments: &Value) -> Result<Option<ProposedAcceptance>, String
 /// The inputs of the shared-goal form, which are mutually exclusive with `tasks` (TEAMBOARD-8).
 const SHARED_INPUTS: [&str; 3] = ["goal", "peer_count", "kind"];
 
-/// The communication groups a call declares (DELEGATE-55): a list of `{name, members}`. Only the
+/// The communication groups a call declares (DELEGATE-57): a list of `{name, members}`. Only the
 /// shared-goal form takes them, so a call that names them beside `tasks` or an append is refused
 /// rather than ignored. The form of each name and the members are checked against the board by
 /// [`bravebot_core::board::Board::with_groups`], and a list longer than the cap is refused before

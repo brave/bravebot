@@ -209,7 +209,7 @@ peers, by `message_session` ([DELEGATE-42](../delegation.md#DELEGATE-42)), what 
 leader, no role is assigned and the parent relays nothing; the peers' messages reach one another by
 the means every team's delegates have. A single peer has nobody to message, since a delegate may not
 message itself, so its instruction tells it to do all of the goal. A peer may name several peers, or
-`*` for all of them, in one send ([DELEGATE-54](../delegation.md#DELEGATE-54)). A kind whose definition leaves
+`*` for all of them, in one send ([DELEGATE-56](../delegation.md#DELEGATE-56)). A kind whose definition leaves
 `message_session` out of its `tools:` line is not widened: the instruction tells a peer that cannot
 send to take the equal part its own place in the roster names and to say so in its report. The ids
 are written by the tool, not by the planner, so they are stable across a save and a resume.
@@ -294,7 +294,7 @@ with no groups.
 The groups are the planner's, written from a context that has met nothing untrusted, and are
 saved with the board in a field with a serde default, so a record from before them loads with none
 and a record whose group names a task the board lacks restores no group. Members send to a group
-with `message_session` and wait with `wait_for_message` ([DELEGATE-55](../delegation.md#DELEGATE-55)).
+with `message_session` and wait with `wait_for_message` ([DELEGATE-57](../delegation.md#DELEGATE-57)).
 A group is an audience for messages only: it grants no route, path or capability and does not
 isolate files, so peers on one checkout can still read and write each other's files.
 

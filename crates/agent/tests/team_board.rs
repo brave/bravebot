@@ -1097,6 +1097,96 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
 
 const NOTE: &str = "NOTE-FROM-THE-FIRST-TASK";
 
+/// Run one turn in swarm mode with the person's `swarmMessageAllowance` set to `allowance`, and
+/// return every request body.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_allowed(
+    name: &str,
+    allowance: Option<u64>,
+    rules: Vec<(&'static str, Vec<String>)>,
+) -> Vec<String> {
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    config.swarm_message_allowance = allowance;
+    turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(PLANNER).offering_every_tool_in_full(),
+        &mut Conversation::new(),
+        &mut answers::Answers::new(RunDecision::reject()),
+        &mut Boards::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    received.try_iter().collect()
+}
+
+/// DELEGATE-54. The allowance in the person's settings holds for a board the planner declares in
+/// the same turn: with an allowance of one the first message a task sends is queued for its
+/// receiver and the second is refused to the sender as spent, and the receiver never reads it. With
+/// no allowance both arrive.
+///
+/// Rejects: an allowance never read from the configuration into the turn, and one that a board
+/// declared during the turn drops, which leaves that turn's delegates with no count.
+#[test]
+fn the_allowance_in_the_settings_holds_for_a_board_declared_in_the_same_turn() {
+    const ONE: &str = "NOTE-ONE-OF-TWO";
+    const TWO: &str = "NOTE-TWO-OF-TWO";
+    let rules = || {
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (
+                FIRST,
+                vec![
+                    tool_request("message_session", &a_note_to_second(ONE)),
+                    tool_request("message_session", &a_note_to_second(TWO)),
+                    reply_with(FIRST_WORDS),
+                ],
+            ),
+        ]
+    };
+    let spent = "the board has accepted as many messages in all as the person allowed";
+    let reads = |bodies: &[String], marker: &str, words: &str| {
+        requests_of(bodies, marker)
+            .iter()
+            .any(|body| body.contains(words))
+    };
+
+    let limited = run_allowed("team-allowance-one", Some(1), rules());
+    assert!(
+        reads(&limited, FIRST, spent),
+        "the sender was not told the allowance was spent"
+    );
+    assert!(
+        reads(&limited, SECOND, ONE),
+        "the message inside the allowance did not arrive"
+    );
+    assert!(
+        !reads(&limited, SECOND, TWO),
+        "a message past the allowance reached its receiver"
+    );
+
+    let unlimited = run_allowed("team-allowance-none", None, rules());
+    assert!(
+        !reads(&unlimited, FIRST, spent),
+        "a send was refused as spent with no allowance set"
+    );
+    assert!(
+        reads(&unlimited, SECOND, ONE) && reads(&unlimited, SECOND, TWO),
+        "both messages should arrive with no allowance"
+    );
+}
+
 fn a_note_to_second(text: &str) -> String {
     serde_json::json!({"target": "second", "text": text, "why": "it needs to know"}).to_string()
 }
@@ -2541,7 +2631,7 @@ fn three_tasks_after_first() -> String {
     .to_string()
 }
 
-/// DELEGATE-54. The first task sends to `*` and, in the same call, by name to the second task and to
+/// DELEGATE-56. The first task sends to `*` and, in the same call, by name to the second task and to
 /// one the board does not declare. The second and third tasks each read the text once, in the
 /// driver's frame naming the first task, and the refusal of the undeclared name stops nothing.
 ///
@@ -2608,7 +2698,7 @@ fn grouped_goal(count: u32) -> String {
     .to_string()
 }
 
-/// DELEGATE-55. A shared goal that declares the group `pair` of two of its three peers: a member
+/// DELEGATE-57. A shared goal that declares the group `pair` of two of its three peers: a member
 /// sends to it and the other member, which waits, has the text on its next request exactly once, in
 /// the driver's frame; the peer outside the group is refused when it sends and sees nothing of the
 /// text; `wait_for_message` and `message_session` are offered to the peers; and the saved board

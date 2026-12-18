@@ -1,4 +1,4 @@
-// Named groups of a shared-goal board and the bounded `wait_for_message` (DELEGATE-55). New in this
+// Named groups of a shared-goal board and the bounded `wait_for_message` (DELEGATE-57). New in this
 // slice, so each test below has nothing of the earlier semantics to fail on: a board had no group,
 // a send named a task or a list of tasks, and a delegate had no way to wait for a peer.
 
@@ -127,7 +127,7 @@ fn texts_held_for(mail: &TeamMail, task: &str) -> Vec<String> {
     mail.take(task).into_iter().map(|held| held.text).collect()
 }
 
-/// DELEGATE-55. A task that is not a member of a group cannot send to it: the send is refused with
+/// DELEGATE-57. A task that is not a member of a group cannot send to it: the send is refused with
 /// a reason, nothing is held for anyone, and no count of acceptance moves. A group the board does not
 /// declare is refused in the same words, so a refusal does not say which names are groups.
 ///
@@ -165,7 +165,7 @@ fn a_task_outside_a_group_cannot_send_to_it_and_nothing_is_delivered() {
     }
 }
 
-/// DELEGATE-55. A member's send reaches the other members and nobody else: not the sender, not a task
+/// DELEGATE-57. A member's send reaches the other members and nobody else: not the sender, not a task
 /// outside the group, and not a member whose delegate has ended. Each recipient is counted on its own
 /// and the answer names each.
 ///
@@ -215,7 +215,7 @@ fn a_member_reaches_only_the_other_members_that_have_not_ended() {
     }
 }
 
-/// DELEGATE-55. A send names one audience: a group with a target or a list is refused whole. A
+/// DELEGATE-57. A send names one audience: a group with a target or a list is refused whole. A
 /// delegate whose context has met untrusted content cannot send to a group, and its refusal names no
 /// group or member.
 ///
@@ -249,7 +249,7 @@ fn a_group_is_the_only_audience_of_a_send_and_a_fallen_context_cannot_use_one() 
     }
 }
 
-/// DELEGATE-55. Text a peer sends cannot make a group or change who is in one: a message that asks
+/// DELEGATE-57. Text a peer sends cannot make a group or change who is in one: a message that asks
 /// for it, a send that names a group that does not exist, and a send with a `members` or `groups`
 /// field of its own leave the driver's groups as they were.
 ///
@@ -291,7 +291,7 @@ fn a_message_cannot_create_a_group_or_change_its_members() {
     assert!(said.starts_with("refused:"), "{said}");
 }
 
-/// DELEGATE-55. A group is a name inside a team: a delegate that is no team's task, or any delegate
+/// DELEGATE-57. A group is a name inside a team: a delegate that is no team's task, or any delegate
 /// where swarm is off, is refused `message_session` and `wait_for_message` at dispatch before a group
 /// or a wait is read, and nothing is held.
 ///
@@ -340,7 +340,7 @@ fn groups_and_the_wait_are_refused_outside_a_team_board() {
     }
 }
 
-/// DELEGATE-55. `wait_for_message` is allowed to a task of a team through `team_may_call`, held to
+/// DELEGATE-57. `wait_for_message` is allowed to a task of a team through `team_may_call`, held to
 /// the definition's `tools:` line as `message_session` is, and is offered by `offer_wait_for_message`
 /// as one entry whose only argument is the bounded timeout. A planner's list holds none until the
 /// driver adds it for a team.
@@ -406,7 +406,7 @@ fn waited(
     said
 }
 
-/// DELEGATE-55. A wait with a message already held ends at once with `message`, and takes nothing
+/// DELEGATE-57. A wait with a message already held ends at once with `message`, and takes nothing
 /// out of the inbox: the message is still held, is taken once by the request that follows, and
 /// counts as delivered once.
 ///
@@ -457,7 +457,7 @@ fn a_wait_with_a_message_held_ends_at_once_and_the_message_is_delivered_once() {
     assert_eq!(mail.accounting("two", "one").delivered, 1);
 }
 
-/// DELEGATE-55. A message that arrives from another thread while the wait sleeps wakes it at once,
+/// DELEGATE-57. A message that arrives from another thread while the wait sleeps wakes it at once,
 /// well before its bound, and is held for the next request.
 ///
 /// Rejects: a wait that ignores the signal until its time runs out.
@@ -493,7 +493,7 @@ fn a_message_that_arrives_from_another_thread_ends_the_wait() {
     assert_eq!(texts_held_for(&mail, "one"), ["FROM-ANOTHER-THREAD"]);
 }
 
-/// DELEGATE-55. A wait that runs out says `timeout`, and no empty message is delivered in its place:
+/// DELEGATE-57. A wait that runs out says `timeout`, and no empty message is delivered in its place:
 /// nothing is held afterwards and nothing is counted. A message for another task does not end it.
 /// The bound is checked: a timeout of zero, over the cap or not a whole number is refused and waits
 /// for nothing.
@@ -546,7 +546,7 @@ fn a_wait_that_runs_out_says_timeout_and_delivers_nothing() {
     }
 }
 
-/// DELEGATE-55. A delegate asked to stop is told `cancelled` at once, however long the wait was, and
+/// DELEGATE-57. A delegate asked to stop is told `cancelled` at once, however long the wait was, and
 /// a message held for it stays held and can still be delivered afterwards. The check comes before the
 /// inbox, so a stopped delegate does not go on because a message is waiting.
 ///
@@ -605,7 +605,7 @@ fn a_stop_ends_the_wait_at_once_and_leaves_the_queued_message_deliverable() {
     assert!(began.elapsed() < Duration::from_secs(10));
 }
 
-/// DELEGATE-55. The turn's own cancellation ends a wait at the mailbox as a stop does, and says
+/// DELEGATE-57. The turn's own cancellation ends a wait at the mailbox as a stop does, and says
 /// `cancelled` before it looks at the inbox.
 ///
 /// Rejects: a mailbox wait that only looks at its own timer.
@@ -639,7 +639,7 @@ fn the_mailbox_wait_reports_cancellation_before_a_held_message_and_a_timeout_bef
     assert_eq!(texts_held_for(&mail, "one"), ["HELD"]);
 }
 
-/// DELEGATE-55. A wait runs no tool and changes no list, group or board: after one, the groups are
+/// DELEGATE-57. A wait runs no tool and changes no list, group or board: after one, the groups are
 /// as they were and it produced no board.
 ///
 /// Rejects: a wait that is a way to change the board.
@@ -666,7 +666,7 @@ fn declared_groups(arguments: &serde_json::Value) -> (String, Option<bravebot_co
     super::team_board::board_call(arguments, true, Integrity::Trusted, |_| {})
 }
 
-/// DELEGATE-55. The shared-goal form takes groups over the ids `peer-1` to `peer-N` it makes: the
+/// DELEGATE-57. The shared-goal form takes groups over the ids `peer-1` to `peer-N` it makes: the
 /// board holds them as written and the answer is the ordinary one.
 ///
 /// Rejects: groups dropped from the board a call declared, and a form that cannot name the peers.
@@ -703,7 +703,7 @@ fn the_shared_goal_form_declares_groups_over_its_peers() {
     assert!(empty.expect("a board").groups().is_empty());
 }
 
-/// DELEGATE-55. A groups argument is refused, with nothing declared, on the explicit-tasks form,
+/// DELEGATE-57. A groups argument is refused, with nothing declared, on the explicit-tasks form,
 /// on an append, for a member id the board does not have, for a bad or repeated name, for a group of
 /// one, for more groups than the cap and for a group over the member cap. The cap is read before
 /// the elements.
