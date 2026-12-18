@@ -1170,7 +1170,8 @@ impl Session {
         }
     }
 
-    /// Whether Tip of the Day is shown on the opening screen (default on).
+    /// Whether Tip of the Day is shown on the opening screen. A new session has it off until the
+    /// resolved `tipOfTheDay` setting is applied.
     pub fn tip_of_the_day(&self) -> bool {
         self.tip_of_the_day
     }

@@ -1212,7 +1212,12 @@ pub struct Session {
     /// write the developer's own history, and one that ran twice would see the first run's
     /// prompts. The real session turns it on with [`Session::with_stored_history`].
     persist: bool,
-    /// Whether Tip of the Day is shown on the opening screen (default on).
+    /// Whether Tip of the Day is shown on the opening screen.
+    ///
+    /// Off by default, like `persist`: the tip is chosen by the UTC day, so a session that drew
+    /// it would show different text on different days and a test that counts or searches the
+    /// screen would fail on the days whose tip holds the text. The real session sets it from the
+    /// `tipOfTheDay` setting (on unless the person turned it off) when it starts.
     tip_of_the_day: bool,
     /// Notes already said once, so a standing condition is not repeated every turn.
     ///
@@ -1647,7 +1652,7 @@ impl Session {
             pasted_text: Vec::new(),
             turn_names: NamesFrom::nothing(),
             persist: false,
-            tip_of_the_day: true,
+            tip_of_the_day: false,
             said: Vec::new(),
             started: None,
             model: None,
