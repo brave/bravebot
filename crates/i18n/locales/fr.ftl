@@ -1760,6 +1760,8 @@ servers-program-without-path =
     { $program } se trouve par PATH, que la déclaration ne nomme pas : déclarez-le avec
     --env PATH, ou donnez le programme sous forme de chemin absolu
 servers-program-not-found = { $program } n'est dans aucun répertoire du PATH qu'elle nomme
+servers-program-network-path =
+    { $path } est un chemin réseau, et un programme ou une entrée de PATH n'est jamais cherché sur une autre machine : nommez un programme de cette machine
 servers-requested-by = demandé par { $file }
 servers-program = exécute { $path }
 servers-changed = modifié depuis son approbation
