@@ -651,13 +651,13 @@ mod tests {
     #[test]
     fn the_watch_command_is_denied_to_a_client_of_the_host() {
         assert!(DENIED.contains(&"watch.command"));
-        let failure = check(&request(
+        let refused = check(&request(
             "watch.command",
             json!({"session": "s1", "argument": "notes.md"}),
         ))
         .err()
-        .expect("refused");
-        assert_eq!(failure.code, ErrorCode::NotAllowed);
+        .map(|failure| failure.code);
+        assert_eq!(refused, Some(ErrorCode::NotAllowed));
     }
 
     /// Rejects `session.goal` for a client of the host: the condition is a line a person typed
