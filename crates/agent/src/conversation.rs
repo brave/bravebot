@@ -764,14 +764,19 @@ impl Conversation {
     }
 
     /// Keep the board a `team_board` call declared in place of the one before it (DELEGATE-39).
+    ///
+    /// The new board's mail keeps the allowance the turn set on the one it replaces, since the
+    /// delegates it starts run in the same turn (DELEGATE-54).
     pub(crate) fn declare_board(&mut self, board: bravebot_core::board::Board) {
-        self.mail = std::sync::Arc::new(crate::messages::TeamMail::new(
+        let mail = crate::messages::TeamMail::new(
             board
                 .tasks()
                 .iter()
                 .map(|task| task.id().to_string())
                 .collect(),
-        ));
+        );
+        mail.allow_at_most(self.mail.allowance());
+        self.mail = std::sync::Arc::new(mail);
         self.board = board;
     }
 
@@ -3725,6 +3730,52 @@ mod tests {
             resumed.messages()[0].message.content.text(),
             "what is 2 + 2?"
         );
+    }
+
+    /// DELEGATE-54. A board a `team_board` call declares in the middle of a turn has the allowance
+    /// the turn set on the board before it, because its delegates start in the same turn and the
+    /// allowance is read only when a turn starts.
+    ///
+    /// Rejects: a replacement board whose mail starts with no allowance, which accepts every send
+    /// for the rest of the turn that declared it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_board_declared_in_a_turn_keeps_the_allowance_the_turn_set() {
+        use bravebot_core::delegate::DelegateId;
+        use bravebot_core::label::Label;
+
+        let task = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+        };
+        let declare = |conversation: &mut Conversation| {
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![task("a"), task("b")]).expect("a board"),
+            );
+        };
+        let mut conversation = Conversation::new();
+        conversation.mail().allow_at_most(Some(1));
+        declare(&mut conversation);
+        assert_eq!(conversation.mail().allowance(), Some(1));
+        let from = DelegateId::nth(1);
+        let label = Label::trusted_public();
+        assert!(matches!(
+            conversation.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Queued(_)
+        ));
+        assert_eq!(
+            conversation.mail().send_under("a", "b", from, label, "x"),
+            crate::messages::TeamDelivery::Exhausted
+        );
+
+        // A turn that set none leaves the next board with none.
+        let mut unlimited = Conversation::new();
+        declare(&mut unlimited);
+        assert_eq!(unlimited.mail().allowance(), None);
     }
 
     /// DELEGATE-54. The count of messages a board accepted is written with the board and read back,

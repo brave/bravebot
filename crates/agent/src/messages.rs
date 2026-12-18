@@ -566,6 +566,11 @@ impl TeamMail {
         self.lock().accepted
     }
 
+    /// The most messages the board accepts in all, or none where the person set no allowance.
+    pub fn allowance(&self) -> Option<usize> {
+        self.lock().allowance
+    }
+
     /// Set how many messages the board accepts in all, or none where the person set no allowance.
     /// Read from the person's settings at the start of each turn and never from a delegate
     /// (DELEGATE-54).

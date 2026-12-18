@@ -2562,6 +2562,8 @@ number of pairs.
 `verified-by: bravebot_agent::messages::a_refusal_for_another_reason_does_not_spend_the_allowance`
 `verified-by: bravebot_agent::tools::tests::team_board::a_send_past_the_allowance_is_refused_to_the_sender_and_said_once_to_the_person`
 `verified-by: bravebot_agent::conversation::a_resumed_board_keeps_the_count_of_messages_it_accepted`
+`verified-by: bravebot_agent::conversation::a_board_declared_in_a_turn_keeps_the_allowance_the_turn_set`
+`verified-by: bravebot_agent::team_board::the_allowance_in_the_settings_holds_for_a_board_declared_in_the_same_turn`
 
 <a id="DELEGATE-55"></a>
 ### DELEGATE-55: the person is warned when message traffic is high and no task has finished, and the warning stops nothing
@@ -2591,6 +2593,7 @@ The window is kept in the process and is not saved: a resumed session starts wit
 `verified-by: bravebot_agent::messages::low_traffic_or_a_completion_in_the_window_gives_no_warning`
 `verified-by: bravebot_agent::messages::the_same_events_give_the_same_decisions_whatever_the_words`
 `verified-by: bravebot_agent::tools::tests::team_board::a_traffic_warning_reaches_the_person_and_the_trail_and_never_the_sender`
+`verified-by: bravebot_agent::turn::collecting_a_finished_delegate_clears_the_traffic_window_and_a_stopped_one_does_not`
 
 ## Guidance from a person
 

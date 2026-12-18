@@ -7790,6 +7790,144 @@ mod tests {
         );
     }
 
+    /// DELEGATE-55. Collecting a delegate that finished empties the board's window of traffic, so the
+    /// next send does not reach the threshold; collecting one that was stopped at its bound leaves
+    /// the window as it was, so the same send does.
+    ///
+    /// Rejects: a collection that never tells the mail a task finished, and one that tells it for a
+    /// task that did not.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one board, one delegate and its collection are built once for two cases"
+    )]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn collecting_a_finished_delegate_clears_the_traffic_window_and_a_stopped_one_does_not() {
+        use crate::messages::TeamNotice;
+        use bravebot_core::label::Label;
+        use bravebot_core::message::TRAFFIC_THRESHOLD;
+        type Joined = (
+            crate::delegate::Ended,
+            crate::outcome::Spent,
+            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
+        );
+        let warned_after = |rounds_made: usize, bound: usize| {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "collect a delegate of a board");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .expect("policy");
+            let seeded = policy.vouched();
+            let declared = |id: &str| bravebot_core::board::Declared {
+                id: id.to_string(),
+                title: id.to_string(),
+                instruction: format!("do {id}"),
+                dependencies: Vec::new(),
+                kind: "reader".to_string(),
+                isolation: None,
+            };
+            let mut conversation = Conversation::new();
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![declared("a"), declared("b")])
+                    .expect("a board"),
+            );
+            conversation.board_mut().started(0, DelegateId::nth(1));
+            // One short of the threshold, so a single send more decides whether it warns.
+            for _ in 0..TRAFFIC_THRESHOLD - 1 {
+                conversation.mail().send_under(
+                    "a",
+                    "b",
+                    DelegateId::nth(1),
+                    Label::trusted_public(),
+                    "x",
+                );
+                conversation.mail().take("b");
+            }
+            assert!(
+                conversation.mail().take_notices().is_empty(),
+                "warned below the threshold"
+            );
+            let mut reporter = crate::report::RecordingReporter::default();
+            std::thread::scope(|scope| {
+                let handed = seeded.clone();
+                let answered = scope.spawn(move || -> Joined {
+                    (
+                        crate::delegate::Ended {
+                            delegated: Ok(crate::delegate::Delegated {
+                                report: bravebot_core::value::Labelled::trusted("done".to_string()),
+                                kind: "reader".to_string(),
+                                usage: Default::default(),
+                                cache_misses: Default::default(),
+                                budgeted_tokens: 0,
+                                requests: 0,
+                            }),
+                            vouched: handed,
+                            notices: Vec::new(),
+                            rounds: rounds_made,
+                            took: Duration::from_millis(10),
+                            worked: Default::default(),
+                        },
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                });
+                let mut delegates = vec![Working {
+                    join_started: None,
+                    id: DelegateId::nth(1),
+                    seeded: seeded.clone(),
+                    checkout: None,
+                    rounds: bound,
+                    budget: None,
+                    stop: Default::default(),
+                    batch: super::Batch::alone(DelegateId::nth(1)),
+                    handle: answered,
+                }];
+                collect_delegates(
+                    &mut delegates,
+                    &mut policy,
+                    &mut conversation,
+                    &mut reporter,
+                    &mut crate::outcome::Spent::default(),
+                    true,
+                    &mut crate::timing::DelegateWait::default(),
+                    &mut Elapsed::default(),
+                    &mut Vec::new(),
+                    &mut Worked::default(),
+                    0,
+                    tools::Beside::every(),
+                )
+                .expect("collected");
+            });
+            conversation.mail().send_under(
+                "a",
+                "b",
+                DelegateId::nth(1),
+                Label::trusted_public(),
+                "x",
+            );
+            conversation
+                .mail()
+                .take_notices()
+                .iter()
+                .any(|notice| matches!(notice, TeamNotice::TrafficHigh(_)))
+        };
+        assert!(
+            !warned_after(3, 5),
+            "a finished task did not empty the window"
+        );
+        assert!(
+            warned_after(5, 5),
+            "a task stopped at its bound emptied the window"
+        );
+    }
+
     /// DELEGATE-38. A delegate the person stopped leaves its task `stopped` whether it returned a
     /// report or an error, so a task that depends on it does not start on work that may be half
     /// done. The same delegate not stopped by the person is `finished` with a report and `failed`
