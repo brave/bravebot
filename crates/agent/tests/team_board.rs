@@ -2586,6 +2586,71 @@ fn a_shared_goal_that_does_not_opt_in_offers_no_list() {
     }
 }
 
+/// DELEGATE-57. The `team_board` call marks a board as a shared-goal board when it gives a goal, a
+/// peer count and a kind, and not when it gives explicit tasks. The delegates of the marked board
+/// are offered `wait_for_message` on every request; those of an explicit-tasks board are never
+/// offered it.
+///
+/// Rejects: a call that marks every board it writes, one that marks none, and a wait offered to
+/// the delegates of an explicit-tasks board.
+#[test]
+fn only_a_board_written_as_a_shared_goal_offers_its_delegates_the_wait() {
+    let mut explicit = Conversation::new();
+    let bodies = run_turn(
+        "team-explicit-no-wait",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut explicit,
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+    );
+    assert!(
+        !explicit.board().shared_goal(),
+        "an explicit-tasks board was marked as a shared goal"
+    );
+    let started = delegates(&bodies);
+    assert!(!started.is_empty(), "no delegate started");
+    for body in started {
+        assert!(
+            !tool_names(body)
+                .iter()
+                .any(|name| name == "wait_for_message"),
+            "a delegate of an explicit-tasks board was offered wait_for_message"
+        );
+    }
+    let mut shared = Conversation::new();
+    let bodies = run_turn(
+        "team-shared-wait",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut shared,
+        vec![
+            the_planner(tool_request("team_board", &shared_goal_call(2))),
+            ("You are peer-2,", vec![reply_with("two")]),
+            ("You are peer-1,", vec![reply_with("one")]),
+        ],
+    );
+    assert!(
+        shared.board().shared_goal(),
+        "a shared-goal board was not marked"
+    );
+    let started = delegates(&bodies);
+    assert!(!started.is_empty(), "no peer started");
+    for body in started {
+        assert!(
+            tool_names(body)
+                .iter()
+                .any(|name| name == "wait_for_message"),
+            "a peer of a shared-goal board was not offered wait_for_message"
+        );
+    }
+}
+
 /// TEAMBOARD-8. A call that mixes the two forms starts nobody and writes no board, and the planner
 /// is told which input is wrong.
 ///
