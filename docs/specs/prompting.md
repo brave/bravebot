@@ -26,6 +26,8 @@ governs:
   - ui/scripts/unconfined-run.test.mjs
   - ui/scripts/answer-note.test.mjs
   - ui/scripts/path-card.test.mjs
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardsTest.kt
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt
 documented-by:
   - docs/website/docs/security/permissions.md
   - docs/website/docs/security/permission-modes.md
@@ -215,6 +217,10 @@ bound to the arguments as held.
 `verified-by: bravebot_core::command::the_text_of_a_spelling_draws_apart_from_the_character_it_spells`
 `verified-by: bravebot_core::command::an_invisible_character_in_an_environment_value_or_a_redirect_is_spelled`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_draws_names_that_differ_in_an_invisible_character_apart`
+
+The Android app draws a write question with the path and the changed lines the presenter gives, each piece set apart as content and each mark the presenter made kept as a mark, and the effect on the file in words. A question it cannot show whole offers no answer and says so, and it does not draw part of it.
+
+`verified-by: by-construction (the Android app's unit tests apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardsTest.kt, which asserts the write card's path, effect and changed lines and that a question it cannot draw offers no answer, and apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt, which asserts each piece of the write card is set apart and keeps its marks; both run with make check-android)`
 
 A terminal question lays its rows out in one layout, and counts them in 16 bits. A question whose
 body, or whose rows that decide the answer, reach that count is one the layout cannot number, so a
