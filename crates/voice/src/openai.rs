@@ -5,19 +5,28 @@
 //! Exposes a single `run_task` tool to the voice model so all actual workspace/tool execution
 //! remains in bravebot's existing planner and driver.
 
-use crate::config::VoiceConfig;
+use crate::config::{PLAIN_WS_PREFIX, VoiceConfig};
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::NullSink;
+use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
+use bravebot_core::url::host_of;
 use bravebot_net::websocket::{WebSocket, WsMessage};
+use bravebot_net::{Egress, EgressError, Request, Zeroizing, names_this_machine};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Name of the single handoff tool exposed to the voice model.
 pub const RUN_TASK_TOOL_NAME: &str = "run_task";
+
+/// Path, on the realtime endpoint's origin, that mints an ephemeral client secret.
+pub const CLIENT_SECRETS_PATH: &str = "/v1/realtime/client_secrets";
+
+/// Most bytes of a mint response that are parsed. A client secret reply is a few hundred bytes.
+const MOST_MINT_REPLY_BYTES: usize = 16 * 1024;
 
 /// Connection timeout for the initial WebSocket handshake.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -31,11 +40,13 @@ pub struct OpenAiRealtime {
 }
 
 impl OpenAiRealtime {
-    /// Connect to the OpenAI Realtime API and send the initial `session.update` configuration.
+    /// Mint an ephemeral client secret with the long-lived key, then connect with only the secret.
+    ///
+    /// The long-lived key goes on one ordinary HTTP request to the endpoint's origin, which
+    /// refuses redirects so the key is never re-sent. The WebSocket upgrade request carries the
+    /// minted secret and never the key. The secret is carried to the upgrade request and is
+    /// refused when absent or empty; nothing here branches on what else the reply says.
     pub fn connect(config: &VoiceConfig) -> Result<Self, VoiceError> {
-        let url = build_realtime_url(&config.endpoint, &config.model);
-        let auth = format!("Bearer {}", config.api_key.expose());
-        let headers = [("Authorization", auth.as_str())];
         let mut routing = Routing::new();
         routing.insert_trusted("task", "voice realtime session");
         let mut sink = NullSink;
@@ -46,6 +57,11 @@ impl OpenAiRealtime {
             &mut sink,
         )
         .map_err(|err| VoiceError::Connect(err.to_string()))?;
+
+        let secret = mint_client_secret(&mut policy, config)?;
+        let url = build_realtime_url(&config.endpoint, &config.model);
+        let auth = Zeroizing::new(format!("Bearer {}", secret.as_str()));
+        let headers = [("Authorization", auth.as_str())];
         let mut ws = WebSocket::connect(&mut policy, &url, &headers, CONNECT_TIMEOUT)
             .map_err(|err| VoiceError::Connect(err.to_string()))?;
         ws.set_read_timeout(Some(POLL_TIMEOUT))
@@ -57,6 +73,107 @@ impl OpenAiRealtime {
 
         Ok(Self { ws })
     }
+}
+
+/// The URL that mints a client secret for `endpoint`: the same scheme (`wss` as `https`, a plain
+/// `ws` as `http`) and authority, and [`CLIENT_SECRETS_PATH`].
+///
+/// Refuses an endpoint with userinfo, so the long-lived key is never sent to a host the text
+/// before an `@` only appears to name. Refuses a plain `ws` endpoint whose host is not this
+/// machine, because the egress gate allows plain `http` to any host and the key would travel
+/// unencrypted. The refusal is made here, before any request, and names the host and never the key.
+pub fn mint_url(endpoint: &str) -> Result<String, VoiceError> {
+    let (scheme, rest) = if let Some(rest) = endpoint.strip_prefix("wss://") {
+        ("https", rest)
+    } else if let Some(rest) = endpoint.strip_prefix(PLAIN_WS_PREFIX) {
+        ("http", rest)
+    } else {
+        return Err(VoiceError::Connect(
+            "the realtime endpoint is not a ws or wss URL".to_string(),
+        ));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err(VoiceError::Connect(
+            "the realtime endpoint has no host or has userinfo".to_string(),
+        ));
+    }
+    if scheme == "http" {
+        let host = host_of(&format!("http://{rest}")).unwrap_or_default();
+        if !names_this_machine(&host) {
+            return Err(VoiceError::Connect(format!(
+                "refusing to mint a client secret over a plain ws connection to {host}: the API key would travel unencrypted, and a plain ws connection is only used for this machine"
+            )));
+        }
+    }
+    Ok(format!("{scheme}://{authority}{CLIENT_SECRETS_PATH}"))
+}
+
+/// POST the long-lived key to the mint URL and return the secret the reply holds.
+fn mint_client_secret<S: bravebot_core::event::Sink>(
+    policy: &mut Policy<'_, S>,
+    config: &VoiceConfig,
+) -> Result<Zeroizing<String>, VoiceError> {
+    let url = mint_url(&config.endpoint)?;
+    let body = json!({ "session": { "type": "realtime", "model": config.model } });
+    let body = serde_json::to_vec(&body).map_err(|err| VoiceError::Connect(err.to_string()))?;
+    let long_lived = Zeroizing::new(format!("Bearer {}", config.api_key.expose()));
+    // `Request::header` takes an owned `String`, so the request holds a copy of the header value
+    // that is not cleared when the request is dropped. Only `long_lived` is cleared.
+    let request = Request::post(url, body)
+        .header("content-type", "application/json")
+        .header("authorization", long_lived.as_str())
+        .reply_within(CONNECT_TIMEOUT)
+        .refusing_redirects();
+    let response = Egress::new()
+        .fetch(policy, request, Label::untrusted_public())
+        .map_err(|err| match err {
+            // The status and URL only, so a reply body never reaches the screen.
+            EgressError::Status { status, .. } => VoiceError::Connect(format!(
+                "minting a client secret failed: the endpoint answered HTTP {status}"
+            )),
+            other => VoiceError::Connect(format!("minting a client secret failed: {other}")),
+        })?;
+    let truncated = response.truncated;
+    let label = response.body.label();
+    let (bytes, _) = policy
+        .decode_transport("voice client secret", label)
+        .decode(response.body);
+    let bytes = Zeroizing::new(bytes);
+    if truncated || bytes.len() > MOST_MINT_REPLY_BYTES {
+        return Err(VoiceError::Connect(
+            "the client secret reply was larger than expected".to_string(),
+        ));
+    }
+    client_secret_from(&bytes)
+}
+
+/// Take the secret out of a mint reply: `{"value": ..}` or `{"client_secret": {"value": ..}}`.
+///
+/// Refuses a reply with no non-empty string there. The refusal names neither the key nor any text
+/// of the reply.
+pub fn client_secret_from(reply: &[u8]) -> Result<Zeroizing<String>, VoiceError> {
+    let absent =
+        || VoiceError::Connect("the client secret reply held no client secret".to_string());
+    let Ok(Value::Object(mut top)) = serde_json::from_slice::<Value>(reply) else {
+        return Err(absent());
+    };
+    let found = match top.remove("value") {
+        Some(Value::String(secret)) => secret,
+        _ => match top.remove("client_secret") {
+            Some(Value::Object(mut nested)) => match nested.remove("value") {
+                Some(Value::String(secret)) => secret,
+                _ => return Err(absent()),
+            },
+            _ => return Err(absent()),
+        },
+    };
+    // The secret is moved out of the parsed value, so no second copy of it is left in `top`.
+    let found = Zeroizing::new(found);
+    if found.is_empty() {
+        return Err(absent());
+    }
+    Ok(found)
 }
 
 impl VoiceProvider for OpenAiRealtime {
@@ -309,6 +426,107 @@ mod tests {
     use super::*;
     use crate::config::{VoiceConfig, VoiceProviderKind};
     use bravebot_config::Secret;
+
+    /// A plain `ws` URL for `rest`, built from the prefix the code under test reads, so the
+    /// fixtures below are not each a cleartext WebSocket literal.
+    fn plain(rest: &str) -> String {
+        format!("{PLAIN_WS_PREFIX}{rest}")
+    }
+
+    #[test]
+    fn mint_url_follows_the_endpoint_origin() {
+        assert_eq!(
+            mint_url("wss://api.openai.com/v1/realtime").unwrap(),
+            "https://api.openai.com/v1/realtime/client_secrets"
+        );
+        assert_eq!(
+            mint_url(&plain("127.0.0.1:9999/realtime?x=1")).unwrap(),
+            "http://127.0.0.1:9999/v1/realtime/client_secrets"
+        );
+        for refused in [
+            "https://api.openai.com/v1/realtime".to_string(),
+            plain("evil.example/v1/realtime"),
+            plain("[2001:db8::1]:8080/v1/realtime"),
+            plain("127.0.0.1.evil.example/v1/realtime"),
+            "wss://api.openai.com@evil.example/v1/realtime".to_string(),
+            "wss:///v1/realtime".to_string(),
+        ] {
+            assert!(mint_url(&refused).is_err(), "{refused}");
+        }
+    }
+
+    /// A plain `ws` endpoint off this machine is refused before a request, with the host named and
+    /// not the key. The regression it rejects is a mint POST that carries the key in cleartext.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_cleartext_mint_to_another_host_is_refused_naming_the_host() {
+        let err = mint_url(&plain("evil.example:8080/realtime")).unwrap_err();
+        let shown = err.to_string();
+        assert!(matches!(err, VoiceError::Connect(_)), "{shown}");
+        assert!(shown.contains("evil.example"), "{shown}");
+        assert!(shown.contains("unencrypted"), "{shown}");
+        for allowed in [
+            "localhost:9/x",
+            "LOCALHOST/x",
+            "127.0.0.1:9/x",
+            "127.9.9.9/x",
+            "[::1]:9/x",
+            "[::ffff:127.0.0.1]:9/x",
+        ] {
+            mint_url(&plain(allowed)).expect(allowed);
+        }
+    }
+
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn connect_refuses_a_cleartext_endpoint_off_this_machine_before_any_request() {
+        let cfg = VoiceConfig {
+            provider: VoiceProviderKind::OpenAiRealtime,
+            endpoint: plain("evil.example/v1/realtime"),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: Secret::new("sk-cleartext-key"),
+            instructions: String::new(),
+        };
+        let Err(err) = OpenAiRealtime::connect(&cfg) else {
+            panic!("a cleartext mint to another host was attempted");
+        };
+        let shown = err.to_string();
+        assert!(shown.contains("evil.example"), "{shown}");
+        assert!(shown.contains("unencrypted"), "{shown}");
+        assert!(!shown.contains("sk-cleartext-key"), "{shown}");
+    }
+
+    #[test]
+    fn reads_a_client_secret_in_either_reply_shape() {
+        let flat = client_secret_from(br#"{"value":"ek_a","expires_at":1}"#).unwrap();
+        assert_eq!(flat.as_str(), "ek_a");
+        let nested = client_secret_from(br#"{"client_secret":{"value":"ek_b"}}"#).unwrap();
+        assert_eq!(nested.as_str(), "ek_b");
+    }
+
+    /// A reply with no secret is refused, and the refusal holds neither the long-lived key nor any
+    /// text of the reply. The regression it rejects is an error built from the reply or the
+    /// request, which would print the key or a server's words.
+    #[test]
+    fn a_reply_with_no_secret_is_refused_without_echoing_anything() {
+        for reply in [
+            &br#"{"value":""}"#[..],
+            br#"{"value":7}"#,
+            br#"{"client_secret":{"value":""}}"#,
+            br#"{"client_secret":"sk-live-key reflected by the server"}"#,
+            br#"{"error":"sk-live-key reflected by the server"}"#,
+            b"not json sk-live-key reflected by the server",
+            b"",
+        ] {
+            let err = client_secret_from(reply).unwrap_err();
+            let shown = err.to_string();
+            assert!(matches!(err, VoiceError::Connect(_)), "{shown}");
+            assert!(!shown.contains("sk-live-key"), "{shown}");
+            assert!(!shown.contains("reflected"), "{shown}");
+        }
+    }
 
     #[test]
     fn pcm16_base64_roundtrip() {
