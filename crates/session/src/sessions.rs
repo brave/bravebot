@@ -1088,6 +1088,7 @@ pub fn failure_words(
     if let Some(account) = diagnosis.account {
         return bravebot_agent::chatgpt::told_of_failure(account);
     }
+    let no_endpoint = names_no_endpoint_at_the_gateway(diagnosis);
     let what: std::borrow::Cow<'_, str> = match diagnosis.category {
         Category::Unauthorized => t!(failure_unauthorized).into(),
         // The wait is a bounded number the network layer parsed, said in minutes rounded up so a
@@ -1101,6 +1102,11 @@ pub fn failure_words(
             None => t!(failure_rate_limited).into(),
         },
         Category::Unavailable => t!(failure_unavailable).into(),
+        // A gateway that answered a request with a 404 has no endpoint for the model and account,
+        // which a wrong model id and an account policy that excludes the model both give. The
+        // sentence says both, chosen from the status the network layer parsed and the backend
+        // variant that sent the request (BACKEND-37).
+        Category::Refused if no_endpoint => t!(failure_gateway_no_endpoint).into(),
         Category::Refused => t!(failure_refused).into(),
         Category::Transport => transport_words(diagnosis),
         // A reply that began and then went quiet past the gap says the gap, as a transport
@@ -1124,8 +1130,9 @@ pub fn failure_words(
         said = t!(failure_with_status, what = said, status = status);
     }
     // The backend a refused request went to, a closed word chosen by this program from the variant
-    // that sent it (BACKEND-37).
+    // that sent it (BACKEND-37). The no-endpoint sentence already says it was a gateway.
     if diagnosis.category == Category::Refused
+        && !no_endpoint
         && let Some(backend) = diagnosis.backend
     {
         said = t!(
@@ -1165,7 +1172,11 @@ pub fn failure_words(
         diagnosis.category,
         Category::Refused | Category::Unrecognised
     ) {
-        said = joined.next(said, t!(failure_refused_next));
+        let next = match no_endpoint {
+            true => t!(failure_gateway_no_endpoint_next),
+            false => t!(failure_refused_next),
+        };
+        said = joined.next(said, next);
     }
     // A rate limit ends with the settings that lengthen the wait or move the turn to another model.
     // Which of the three sentences is chosen by where the backend that sent the request lets a person
@@ -1225,6 +1236,19 @@ pub fn failure_words(
         said = joined.next(said, &next);
     }
     said
+}
+
+/// Whether a failure is a configured gateway's 404 for a chat request, which says that the gateway
+/// has no endpoint for the model and account ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+///
+/// The inputs are the category, the status the network layer parsed and the variant of the backend
+/// that sent the request. No byte of a reply, a header or an address decides it. Every front end
+/// asks this one function, so the terminal, the one-shot run and the window say the same words.
+pub fn names_no_endpoint_at_the_gateway(diagnosis: bravebot_agent::Diagnosis) -> bool {
+    diagnosis.category == bravebot_agent::Category::Refused
+        && diagnosis.status == Some(404)
+        && diagnosis.backend == Some(bravebot_agent::BackendKind::Gateway)
+        && diagnosis.account.is_none()
 }
 
 /// Whether an incomplete reply ended because it went quiet past the gap, with the gap in force
@@ -6181,6 +6205,97 @@ mod tests {
             hostile.contains("a\u{241b}[2Jb\u{240a}c\u{2421}d\u{2039}U+0085\u{203a}e"),
             "{hostile:?}"
         );
+    }
+
+    /// BACKEND-37: a configured gateway's 404 for a chat request is said as the gateway having no
+    /// endpoint for the model and account, with the status, both causes to check and the step that
+    /// names them, in the terminal's sentences and in the desktop's one sentence. The status 404 from
+    /// any other backend, any other status from a gateway, and a diagnosis with no backend keep the
+    /// refused request's words.
+    ///
+    /// The regressions it rejects are the sentence chosen from the status alone (so the Brave
+    /// endpoint, Bedrock and the accounts say it), chosen from the backend alone (so a gateway's 400
+    /// says it), the status or the model left out of it, the generic next step kept after it, the
+    /// backend named a second time, and the one-sentence form that keeps the full stop between the
+    /// steps.
+    #[test]
+    fn a_gateways_404_is_said_as_no_endpoint_for_the_model_and_account() {
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+
+        let gateway_404 = Diagnosis::of(Category::Refused)
+            .with_status(404)
+            .on_backend(BackendKind::Gateway);
+        let causes = "The model id may be wrong, or the data-policy or privacy settings of your \
+                      account on the gateway may exclude the model; choose another model with \
+                      `/model`, or check the gateway's own account settings for what the account \
+                      allows";
+        assert_eq!(
+            failure_reason(gateway_404, None),
+            format!(
+                "error: the gateway has no endpoint available for this model and account \
+                 (HTTP 404). {causes}"
+            )
+        );
+        assert_eq!(
+            failure_reason_with_model(gateway_404.after(2), None, Some("reasons-only")),
+            format!(
+                "error: the gateway has no endpoint available for this model and account \
+                 (HTTP 404), using the model reasons-only, after 2 attempts. {causes}"
+            )
+        );
+        let one_sentence = failure_words(gateway_404, None, Some("m"), Joined::OneSentence);
+        assert_eq!(
+            one_sentence,
+            "the gateway has no endpoint available for this model and account (HTTP 404), using \
+             the model m; the model id may be wrong, or the data-policy or privacy settings of \
+             your account on the gateway may exclude the model; choose another model with \
+             `/model`, or check the gateway's own account settings for what the account allows"
+        );
+        assert!(!one_sentence.contains("sent to"), "{one_sentence}");
+        assert!(!one_sentence.contains("bravebot doctor"), "{one_sentence}");
+
+        // The same status from another backend, another status from the gateway, and a refusal
+        // that records no backend are the refused request's own words.
+        for kind in [
+            BackendKind::Aichat,
+            BackendKind::Bedrock,
+            BackendKind::Chatgpt,
+            BackendKind::Xai,
+        ] {
+            let said = failure_reason(
+                Diagnosis::of(Category::Refused)
+                    .with_status(404)
+                    .on_backend(kind),
+                None,
+            );
+            assert!(
+                said.contains("the service rejected the request (HTTP 404)"),
+                "{said}"
+            );
+            assert!(!said.contains("no endpoint"), "{said}");
+        }
+        for status in [400, 410, 422] {
+            let said = failure_reason(
+                Diagnosis::of(Category::Refused)
+                    .with_status(status)
+                    .on_backend(BackendKind::Gateway),
+                None,
+            );
+            assert!(
+                said.contains(&format!(
+                    "the service rejected the request (HTTP {status}), sent to a configured gateway"
+                )),
+                "{said}"
+            );
+            assert!(said.contains("bravebot doctor"), "{said}");
+            assert!(!said.contains("no endpoint"), "{said}");
+        }
+        let no_backend = failure_reason(Diagnosis::of(Category::Refused).with_status(404), None);
+        assert!(!no_backend.contains("no endpoint"), "{no_backend}");
+        assert!(names_no_endpoint_at_the_gateway(gateway_404));
+        assert!(!names_no_endpoint_at_the_gateway(
+            gateway_404.with_status(404).on_backend(BackendKind::Xai)
+        ));
     }
 
     /// The name is printed on the way out and pasted into a command, so it has to be the shape a

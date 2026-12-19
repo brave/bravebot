@@ -5293,6 +5293,11 @@ failure-with-backend = { $what }, sent to { $backend }
 failure-with-model = { $what }, using the model { $model }
 failure-with-conceded = { $what }, with the retries leaving out { $fields }
 failure-refused-next = Choose another model with `/model`, or run `bravebot doctor` to see the endpoint and where the diagnostic log is kept
+# Said for a configured gateway's 404 to a chat request, with the status after it. The gateway gives
+# the same answer for a model id it does not have and for an account whose data-policy or privacy
+# settings exclude the model, so the next step names both. Every word is this program's own.
+failure-gateway-no-endpoint = the gateway has no endpoint available for this model and account
+failure-gateway-no-endpoint-next = The model id may be wrong, or the data-policy or privacy settings of your account on the gateway may exclude the model; choose another model with `/model`, or check the gateway's own account settings for what the account allows
 failure-backend-aichat = the Brave endpoint
 failure-backend-bedrock = AWS Bedrock
 failure-backend-gateway = a configured gateway

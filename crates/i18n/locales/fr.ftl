@@ -3710,6 +3710,9 @@ failure-with-backend = { $what }, envoyée vers { $backend }
 failure-with-model = { $what }, avec le modèle { $model }
 failure-with-conceded = { $what }, les nouvelles tentatives ayant retiré { $fields }
 failure-refused-next = Choisissez un autre modèle avec `/model`, ou lancez `bravebot doctor` pour voir le point d'accès et l'endroit où le journal de diagnostic est conservé
+# Dit pour le 404 d'une passerelle configurée à une requête de conversation, avec le statut après.
+failure-gateway-no-endpoint = la passerelle n'a aucun point d'accès disponible pour ce modèle et ce compte
+failure-gateway-no-endpoint-next = L'identifiant du modèle est peut-être erroné, ou les paramètres de confidentialité ou de politique de données de votre compte sur la passerelle l'excluent peut-être; choisissez un autre modèle avec `/model`, ou consultez les paramètres de compte de la passerelle pour voir ce que le compte autorise
 failure-backend-aichat = le point d'accès Brave
 failure-backend-bedrock = AWS Bedrock
 failure-backend-gateway = une passerelle configurée
