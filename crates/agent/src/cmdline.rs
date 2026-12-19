@@ -319,6 +319,10 @@ pub enum Reason {
     /// redirection. A `<` or `>` written inside an argument is read as one, so the refusal names
     /// it and says to quote the argument.
     NotOnePath(&'static str),
+    /// A redirection operator followed by nothing a target can be: the end of the line, a `|`, a
+    /// `;`, an `&&`, a `||` or a `)`. It carries the operator that was read. A `<` or `>` written
+    /// inside an argument is read as one, so the refusal names it and says to quote the argument.
+    NoTarget(&'static str),
     /// An invocation that would want a terminal, with what to do instead.
     Interactive(&'static str),
     /// An editor in command position. Worded apart from the other interactive refusals because it
@@ -476,6 +480,10 @@ impl fmt::Display for Reason {
             Self::NotOnePath(operator) => write!(
                 f,
                 "an unquoted `{operator}` is a redirection, and a redirection has to name exactly one file. A destination worked out from what is on disk is a destination that moves when the tree does. Where you mean the character as text, as in a `--format` argument, quote the whole argument"
+            ),
+            Self::NoTarget(operator) => write!(
+                f,
+                "a redirection with no target: an unquoted `{operator}` is a redirection, and it has to be followed by the one file it names. Where you mean the character as text, as in a `--format` argument, quote the whole argument"
             ),
             Self::Interactive(alternative) => f.write_str(alternative),
             Self::Editor => f.write_str(EDITOR_WITH_EDIT_FILE),
@@ -652,6 +660,21 @@ enum Op {
     ErrToOut,
 }
 
+impl Op {
+    /// How the operator is written in a line.
+    fn text(self) -> &'static str {
+        match self {
+            Self::Out => ">",
+            Self::OutAppend => ">>",
+            Self::In => "<",
+            Self::Err => "2>",
+            Self::ErrAppend => "2>>",
+            Self::Both => "&>",
+            Self::ErrToOut => "2>&1",
+        }
+    }
+}
+
 impl Tok {
     fn span(&self) -> Span {
         match self {
@@ -676,16 +699,7 @@ impl Tok {
             Self::Semi(_) => ";".to_string(),
             Self::Open(_) => "(".to_string(),
             Self::Close(_) => ")".to_string(),
-            Self::Redirect(op, _) => match op {
-                Op::Out => ">",
-                Op::OutAppend => ">>",
-                Op::In => "<",
-                Op::Err => "2>",
-                Op::ErrAppend => "2>>",
-                Op::Both => "&>",
-                Op::ErrToOut => "2>&1",
-            }
-            .to_string(),
+            Self::Redirect(op, _) => op.text().to_string(),
         }
     }
 }
@@ -1734,9 +1748,7 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     let Some(Tok::Word(target)) = self.peek() else {
-                        return Err(
-                            self.refuse(span, Reason::Syntax("a redirection with no target"))
-                        );
+                        return Err(self.refuse(span, Reason::NoTarget(op.text())));
                     };
                     let target = target.clone();
                     self.at += 1;
@@ -3827,8 +3839,47 @@ mod tests {
 
     #[test]
     fn a_redirection_with_no_target_is_refused() {
-        assert!(matches!(refused("cmd >").reason, Reason::Syntax(_)));
-        assert!(matches!(refused("cmd > | wc").reason, Reason::Syntax(_)));
+        assert!(matches!(refused("cmd >").reason, Reason::NoTarget(">")));
+        assert!(matches!(
+            refused("cmd > | wc").reason,
+            Reason::NoTarget(">")
+        ));
+    }
+
+    /// An unquoted `<` or `>` inside a format argument, as in `--format=%h|%an <%ae>|%s`, is a
+    /// redirection to this grammar, and the `|` after it ends the line with the redirection still
+    /// waiting for a target. The planner can only repair the line if that refusal names the
+    /// operator it read and says to quote the argument.
+    ///
+    /// Rejects an implementation that keeps the plain "no target" sentence, one that always names
+    /// `>` whatever operator was read, and one that gives the advice only where a `|` follows.
+    #[test]
+    fn a_redirection_with_no_target_names_its_operator_and_says_to_quote() {
+        for (line, operator, text) in [
+            ("git log --format=%h|%an <%ae>|%s -1", ">", ">"),
+            ("cmd <|wc", "<", "<"),
+            ("cmd >> | wc", ">>", ">>"),
+            ("cmd 2>;echo", "2>", "2>"),
+            ("cmd 2>>", "2>>", "2>>"),
+            ("cmd &>", "&>", "&>"),
+            ("cmd >", ">", ">"),
+        ] {
+            let refusal = refused(line);
+            assert_eq!(refusal.text, text, "{line}");
+            let said = refusal.to_string();
+            assert!(
+                said.contains(&format!("an unquoted `{operator}` is a redirection")),
+                "`{line}` was refused without naming `{operator}`: {said}"
+            );
+            assert!(
+                said.contains("quote the whole argument"),
+                "`{line}` was refused without saying to quote the argument: {said}"
+            );
+        }
+        assert_eq!(
+            argv("git log '--format=%h|%an <%ae>|%s' -1"),
+            ["git", "log", "--format=%h|%an <%ae>|%s", "-1"]
+        );
     }
 
     #[test]
