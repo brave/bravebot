@@ -66920,6 +66920,7 @@ fn the_planner_is_asked_again_when_the_first_delegate_ends_and_the_turn_then_wai
 ///
 /// Rejects: a start result that says only that the report will arrive.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it() {
     let scratch = Scratch::new("delegate-stop-sentence");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -71248,13 +71249,14 @@ fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
 }
 
 /// DELEGATE-29: a fan-out that starts the delegates one call at a time divides what its parent has
-/// left as a fan-out of one call does. Each call read what the parent had left and ignored what its
-/// earlier delegates in the same round were already allowed, so two of them could carry twice what
-/// the parent had (#5411).
+/// left as a fan-out of one call does. A call that reads only what the parent has left, and not the
+/// budgets of the delegates it has started and not collected, hands the same tokens out again, so
+/// two delegates carry twice what the parent had (#5411).
 ///
 /// The parent carries 5000 and has reported 4000 when it asks for two delegates in two calls of one
 /// reply, each naming 600. The first carries 600 and the second what is left, 400.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had() {
     let scratch = Scratch::new("delegate-budget-separate-calls");
     let workspace = Workspace::new(&scratch.path).expect("workspace");

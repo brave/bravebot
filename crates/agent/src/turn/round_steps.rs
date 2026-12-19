@@ -2429,6 +2429,16 @@ pub(super) fn reserved_by(delegates: &[Working<'_>]) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
+/// What a delegate's budget leaves for the delegates it starts: the budget less what the delegate
+/// has spent and less `reserved`, the budgets of the delegates it started and has not collected
+/// (DELEGATE-29). `None` for a run that is not a delegate or has no budget. Counts only.
+fn budget_left(task: &Task, spent: u64, reserved: u64) -> Option<u64> {
+    task.delegate
+        .as_ref()
+        .and_then(bravebot_core::delegate::DelegateSpec::budget)
+        .map(|budget| budget.saturating_sub(spent).saturating_sub(reserved))
+}
+
 /// Everything a tool works with for one call of a round: the turn's inputs, what the plan settled,
 /// the counters and handles the tools change, and the conversation's quarantine and shown reads.
 ///
@@ -2492,15 +2502,7 @@ pub(super) fn tools_for_a_call<'a>(
         cache: task.cache.as_deref(),
         remembering: task.remembering.as_deref(),
         deadline: state.deadline,
-        budget_left: task
-            .delegate
-            .as_ref()
-            .and_then(bravebot_core::delegate::DelegateSpec::budget)
-            .map(|budget| {
-                budget
-                    .saturating_sub(state.account.budgeted_tokens)
-                    .saturating_sub(reserved)
-            }),
+        budget_left: budget_left(task, state.account.budgeted_tokens, reserved),
         advising: advisor.map(|model| crate::advisor::Advising {
             model,
             context: messages,
