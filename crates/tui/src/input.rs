@@ -257,7 +257,7 @@ pub fn text_of(key: &KeyEvent) -> Option<char> {
 pub fn poll(timeout: Duration) -> io::Result<bool> {
     #[cfg(test)]
     if script::installed() {
-        return Ok(true);
+        return Ok(script::answers_a_poll(timeout));
     }
     if !pending().is_empty() {
         return Ok(true);
@@ -371,6 +371,7 @@ pub(crate) mod script {
         static EVENTS: RefCell<Option<VecDeque<TermEvent>>> = const { RefCell::new(None) };
         static RAN_DRY: Cell<bool> = const { Cell::new(false) };
         static TOGETHER: Cell<bool> = const { Cell::new(false) };
+        static IDLE: Cell<bool> = const { Cell::new(false) };
     }
 
     /// The script, until it is dropped.
@@ -380,7 +381,27 @@ pub(crate) mod script {
         fn drop(&mut self) {
             EVENTS.with(|events| *events.borrow_mut() = None);
             TOGETHER.with(|together| together.set(false));
+            IDLE.with(|idle| idle.set(false));
         }
+    }
+
+    /// Make this thread read a terminal nobody touches: a poll waits out its timeout and finds
+    /// nothing, where [`hold`] with no events answers that an event is waiting and the read after
+    /// it is the stream being lost. For a test that runs a whole turn through a loop that polls.
+    pub(crate) fn hold_idle() -> Held {
+        let held = hold([]);
+        IDLE.with(|idle| idle.set(true));
+        held
+    }
+
+    /// What a poll answers while a script is held: that an event is waiting, unless the terminal is
+    /// idle and the script has none, which waits out `timeout` and answers that there is not.
+    pub(super) fn answers_a_poll(timeout: std::time::Duration) -> bool {
+        if IDLE.with(Cell::get) && unread() == 0 {
+            std::thread::sleep(timeout);
+            return false;
+        }
+        true
     }
 
     /// Make `events` what this thread reads, each arriving alone.
