@@ -3381,6 +3381,11 @@ fn a_task_waits_for_a_slot_held_by_another_board_and_the_unpooled_task_starts_me
             watch.wait_until("the older waiter to be given the slot", |_| {
                 ahead.holds_a_slot()
             });
+            // The slot has already moved to the older waiter when the wait above returns, and the
+            // driver sends no signal for a start it declines to make. The pause stands in for the
+            // driver's passes (the planner is asked again at each wake), long enough for a start on
+            // this slot to have shown; the assertion is then a check that none happened, and the
+            // positive start below is awaited properly.
             watch.drain();
             assert!(
                 !watch.delegate_started(FIRST),
@@ -3462,9 +3467,9 @@ fn a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue() {
 /// and a slot comes back whichever way its delegate ended: the first finishes, the second fails
 /// because the model refuses its request, and the third still starts. Nothing is held at the end.
 ///
-/// Rejects: a slot given back only when a delegate finishes (the third never starts), one never
-/// given back (the second never starts), and a start that ignores the count (all three start in the
-/// first pass, which the order check cannot tell apart, so the registry is read at the end).
+/// Rejects: a slot given back only when a delegate finishes (the third never starts), and one never
+/// given back (the second never starts). A start that ignores the count is rejected by the
+/// cross-board test above, not by this one.
 #[test]
 fn a_slot_comes_back_when_its_delegate_finishes_and_when_it_fails() {
     let pool = "pool-release-paths";
@@ -3558,6 +3563,82 @@ fn a_restored_board_waits_for_a_free_slot_before_it_starts_a_task() {
     );
     assert!(ran.ended_ok);
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+}
+
+/// DELEGATE-56. A restored task whose pool the settings no longer declare is failed and never
+/// started, takes no place in the pool registry, and the planner is told why.
+///
+/// Rejects: a restore that starts the task with no slot, one that leaves it waiting for a pool that
+/// can never be declared, and one that fails it without telling the planner.
+#[test]
+fn a_restored_task_naming_a_pool_the_settings_no_longer_declare_is_failed() {
+    let pool = "pool-no-longer-declared";
+    let mut saved = Conversation::new().snapshot();
+    saved.board = vec![StoredTask {
+        id: "first".to_string(),
+        title: "first".to_string(),
+        instruction: FIRST.to_string(),
+        dependencies: Vec::new(),
+        kind: "reader".to_string(),
+        isolation: None,
+        pool: Some(pool.to_string()),
+        status: "waiting".to_string(),
+        attempt: 0,
+        previous: vec![],
+        board_target: None,
+        board_revision: None,
+        remaining_rounds: None,
+        remaining_tokens: None,
+        report: None,
+    }];
+    let mut conversation = Conversation::restored(saved);
+    let ran = run_pooled(
+        "pool-no-longer-declared",
+        &[("pool-other", 1)],
+        None,
+        "RESUME-UNDECLARED",
+        &mut conversation,
+        vec![(
+            "RESUME-UNDECLARED",
+            (0..12).map(|_| reply_with("waiting")).collect(),
+        )],
+        |watch| {
+            watch.wait_until(
+                "the planner to be told the pool is not declared",
+                |observer| {
+                    observer
+                        .seen
+                        .borrow()
+                        .iter()
+                        .any(|body| body.contains("is not declared by the settings"))
+                },
+            );
+        },
+    );
+    assert!(ran.ended_ok);
+    assert!(
+        ran.bodies.iter().any(|body| body
+            .contains("The pool 'pool-no-longer-declared' is not declared by the settings")),
+        "the planner was not told the pool is not declared"
+    );
+    assert!(
+        ran.bodies
+            .iter()
+            .all(|body| body.contains("RESUME-UNDECLARED") || !body.contains(FIRST)),
+        "a task naming an undeclared pool was started"
+    );
+    assert_eq!(
+        Pools::shared().usage(pool),
+        (0, 0),
+        "the task took a place in a pool the settings do not declare"
+    );
+    let statuses: Vec<_> = conversation
+        .snapshot()
+        .board
+        .into_iter()
+        .map(|task| task.status)
+        .collect();
+    assert_eq!(statuses, ["failed"]);
 }
 
 /// DELEGATE-56, TEAMBOARD-2. A board naming a pool the settings do not declare is refused whole
