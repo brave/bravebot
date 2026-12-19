@@ -180,7 +180,7 @@ impl Shared {
     /// Take `io` for a write. If a reader is waiting for `io`, wait a millisecond at a time, up to
     /// [`YIELD_LIMIT`] times, so the reader takes it first, then count as a waiting writer.
     fn lock_for_write(&self) -> std::sync::MutexGuard<'_, WsStream> {
-        self.yield_to(&self.readers_waiting);
+        Self::yield_to(&self.readers_waiting);
         self.writers_waiting
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let guard = self.lock();
@@ -192,7 +192,7 @@ impl Shared {
     /// Take `io` for a read. If a writer is waiting for `io`, wait a millisecond at a time, up to
     /// [`YIELD_LIMIT`] times, so the writer takes it first, then count as a waiting reader.
     fn lock_for_read(&self) -> std::sync::MutexGuard<'_, WsStream> {
-        self.yield_to(&self.writers_waiting);
+        Self::yield_to(&self.writers_waiting);
         self.readers_waiting
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let guard = self.lock();
@@ -204,7 +204,7 @@ impl Shared {
     /// Wait while `other` is above zero, a millisecond at a time and at most [`YIELD_LIMIT`] times.
     /// Each side counts itself only while it is blocked on `io`, so two sides that retry in turn
     /// hand `io` back and forth and neither starves the other.
-    fn yield_to(&self, other: &std::sync::atomic::AtomicUsize) {
+    fn yield_to(other: &std::sync::atomic::AtomicUsize) {
         for _ in 0..YIELD_LIMIT {
             if other.load(std::sync::atomic::Ordering::Acquire) == 0 {
                 break;
