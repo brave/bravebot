@@ -248,6 +248,7 @@ dependencies = [
  "pkcs8",
  "rustls",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]
