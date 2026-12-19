@@ -497,7 +497,10 @@ both ended it.
 
 **A delegate under delegate.** A child is given the least of its own figures and the tokens its
 parent has left under its own budget when the child starts. The delegates of one fan-out divide
-what is left between them, so together they carry no more than the parent had. A parent with
+what is left between them, so together they carry no more than the parent had. Delegates started
+by separate calls of one round divide it the same way: what the parent has left is its budget less
+what it has spent and less the budgets of the delegates it started and has not collected, since
+what those spend reaches the total only when they are collected (#5411). A parent with
 nothing left starts no delegate, and the refusal takes no number. What a child spends, its
 checks and processors excluded, is added to its parent's budgeted total when the parent collects
 its report, and all of it to the parent's spend, so a parent cannot spend more than its budget by
@@ -569,6 +572,7 @@ tool result or a command's deadline enters it.
 `verified-by: bravebot_agent::turn::a_delegates_own_rounds_still_spend_its_budget_beside_a_check`
 `verified-by: bravebot_agent::turn::a_delegates_check_does_not_shrink_the_budget_it_hands_its_child`
 `verified-by: bravebot_agent::turn::a_fan_out_divides_what_its_parent_has_left_between_its_delegates`
+`verified-by: bravebot_agent::turn::delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had`
 `verified-by: bravebot_core::policy::a_delegates_end_names_the_budget_it_spent`
 `verified-by: bravebot_agent::agents::a_definition_reads_the_token_budget_it_names`
 `verified-by: bravebot_agent::agents::a_budget_line_that_is_not_a_count_of_tokens_is_not_a_definition`

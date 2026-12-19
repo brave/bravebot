@@ -5227,6 +5227,10 @@ where
             if let Some((offer, _)) = &state.mcp {
                 offer.dispatching(Some(index));
             }
+            // The budgets of the delegates already started, which the account does not show until
+            // they are collected, so a call after another in the same round does not hand them out
+            // again (DELEGATE-29).
+            let reserved = round_steps::reserved_by(delegates);
             let mut output = match refused {
                 Some(refused) => refused,
                 None => tools::dispatch_with(
@@ -5243,6 +5247,7 @@ where
                         delegate_may_delegate,
                         board_running,
                         board_held,
+                        reserved,
                     ),
                     &mut asking,
                     reporter,
