@@ -144,6 +144,7 @@ pub(super) fn offered_tools<S: Sink>(
             &reached_before,
             running,
             policy.swarm(),
+            &policy.pool_names(),
         );
         let names: Vec<&str> = offered
             .iter()
@@ -177,6 +178,7 @@ pub(super) fn offered_tools<S: Sink>(
                     &reached,
                     running,
                     policy.swarm(),
+                    &policy.pool_names(),
                 );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
@@ -219,6 +221,7 @@ fn planner_table(
     reached: &Definitions,
     running: tools::Running,
     swarm: bool,
+    pools: &[String],
 ) -> Vec<Tool> {
     let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
     if advisor {
@@ -244,7 +247,7 @@ fn planner_table(
     // settings and the definitions, never content.
     if swarm && !reached.is_empty() {
         let kinds: Vec<String> = reached.names().into_iter().map(str::to_string).collect();
-        tools::offer_team_board(&mut offered, &kinds);
+        tools::offer_team_board(&mut offered, &kinds, pools);
     }
     if task.permission_mode.get() == crate::PermissionMode::Plan {
         tools::offer_propose_plan(&mut offered);

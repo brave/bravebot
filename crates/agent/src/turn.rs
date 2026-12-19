@@ -1809,6 +1809,10 @@ fn a_call_has_enough_ended(delegates: &[Working<'_>]) -> bool {
 ///
 /// A delegate never wakes on a typed line: the line was aimed at the turn the person is watching
 /// ([`take_interjections`]).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the delegates, task, cancel, confirmer, reporter, waits and the two facts about the pools are separate state"
+)]
 fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     delegates: &[Working<'_>],
     task: &Task,
@@ -1817,8 +1821,13 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     reporter: &mut R,
     waits: &mut crate::timing::DelegateWait,
     board: Option<(&bravebot_core::board::Board, usize)>,
+    // Whether the turn holds a place in a pool for a task not yet started, and whether one of those
+    // places was given a slot since the start pass last looked (DELEGATE-56). Both are read from the
+    // driver's own tickets.
+    pool_waits: bool,
+    pool_woke: &dyn Fn() -> bool,
 ) -> bool {
-    if delegates.is_empty() {
+    if delegates.is_empty() && !pool_waits {
         return false;
     }
     let arrival = confirmer.arrival();
@@ -1833,6 +1842,7 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     while !cancel.is_cancelled()
         && !a_call_has_enough_ended(delegates)
         && !a_typed_line_wakes(task, &arrival, seen)
+        && !pool_woke()
     {
         if board.is_some_and(|(board, scheduled)| board.target() != scheduled) {
             waits.end_wait();
@@ -2982,6 +2992,12 @@ struct State<'s> {
     retry_scope: Option<std::collections::BTreeSet<String>>,
     /// Last target considered by the scheduler, for the ordinary delegate wait.
     scheduled_target: Option<usize>,
+    /// The place each ready task of the board that names a pool holds in that pool's queue
+    /// (DELEGATE-56).
+    team_pools: crate::pools::TeamPools,
+    /// The tasks that wait for a slot of a pool, each with the pool and how many of its slots are in
+    /// use, until the planner is told.
+    pool_waits: Vec<(String, String, usize)>,
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -3083,6 +3099,8 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
                 .map(|most| usize::try_from(most).unwrap_or(usize::MAX)),
         );
     }
+    // The pools the person declared, by name, so a board can name only those (DELEGATE-56).
+    policy = policy.with_pools(inputs.config.resource_pools.keys().cloned());
 
     // The mode the session opened in and each change since the last turn, before the line that
     // names the mode this turn began in. A delegate shares its parent's handle and leaves the
@@ -4346,6 +4364,8 @@ where
         acceptance_asked: None,
         retry_scope: None,
         scheduled_target: None,
+        team_pools: crate::pools::TeamPools::new(crate::pools::Pools::shared()),
+        pool_waits: Vec::new(),
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4687,6 +4707,8 @@ where
                 reporter,
                 waits,
                 state.scheduled_target.map(|n| (conversation.board(), n)),
+                state.team_pools.has_tickets(),
+                &|| state.team_pools.granted_since_start_pass(),
             );
             if !reschedule {
                 waits.end_wait();
@@ -4700,7 +4722,7 @@ where
         if task.board_retry.is_some() || task.board_release {
             // Collect and schedule until the board settles. A planner reply cannot replace the
             // board or initiate additional work during this operator action.
-            if !delegates.is_empty() {
+            if !delegates.is_empty() || state.team_pools.has_tickets() {
                 wait_for_a_wake(
                     delegates,
                     task,
@@ -4709,6 +4731,8 @@ where
                     reporter,
                     waits,
                     state.scheduled_target.map(|n| (conversation.board(), n)),
+                    state.team_pools.has_tickets(),
+                    &|| state.team_pools.granted_since_start_pass(),
                 );
                 continue;
             }
@@ -7577,6 +7601,7 @@ mod tests {
                     dependencies: Vec::new(),
                     kind: "reader".to_string(),
                     isolation: None,
+                    pool: None,
                 }])
                 .expect("a board"),
             );
@@ -7694,6 +7719,7 @@ mod tests {
                 dependencies: after.iter().map(|d| (*d).to_string()).collect(),
                 kind: "reader".to_string(),
                 isolation: None,
+                pool: None,
             };
             let mut conversation = Conversation::new();
             conversation.declare_board(
@@ -7831,6 +7857,7 @@ mod tests {
                 dependencies: Vec::new(),
                 kind: "reader".to_string(),
                 isolation: None,
+                pool: None,
             };
             let mut conversation = Conversation::new();
             conversation.declare_board(
@@ -7969,6 +7996,7 @@ mod tests {
                 dependencies: after.iter().map(|d| (*d).to_string()).collect(),
                 kind: "reader".to_string(),
                 isolation: None,
+                pool: None,
             };
             let mut conversation = Conversation::new();
             conversation.declare_board(
@@ -8378,6 +8406,8 @@ mod tests {
                     &mut reporter,
                     &mut waits,
                     None,
+                    false,
+                    &|| false,
                 );
                 collected = collect_delegates(
                     &mut delegates,

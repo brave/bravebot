@@ -332,7 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance`, `resourcePools` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -406,6 +406,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
 | `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
 | `swarmMessageAllowance` | the most messages a swarm's board accepts in all ([below](#swarmmessageallowance)) |
+| `resourcePools` | named pools of slots that tasks of every board share, such as `{"build": 2}` ([below](#resourcepools)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -890,7 +891,7 @@ A choice made with [`/config`](../reference/commands.md#config) outranks this fi
 somebody who has never made one. The style is a preference about the person rather than a property of
 a checkout, which is why a file in a repository is the weaker claim.
 
-## Limit, delegate, retention and idle keys
+## Limit and delegate keys
 
 ### `limit`
 
@@ -987,6 +988,24 @@ Caps the messages a swarm's board accepts in all. Past it a send is refused and 
 Only your own file and the `--settings` file are read for it. You are also warned, and nothing
 stops, at 50 sends in 10 minutes with no task done.
 
+### `resourcePools`
+
+```json
+{ "swarm": true, "resourcePools": { "build": 2, "simulator": 1 } }
+```
+
+Names pools of slots that the tasks of every board in one bravebot process share, such as two
+builds or one simulator. Each pool is a name and a whole number above zero. Only your own file and
+the file `--settings` names are read for it, and a project or local file that names it is ignored
+and reported.
+
+With `swarm` on, a task of a `team_board` call may name one pool in `pool`. The driver starts it
+only while the pool has a free slot, in the order tasks became ready across every board, and a
+waiting task holds back no task that names another pool or none. The slot goes back when the task's
+delegate ends for any reason. A task waiting when its turn is stopped never starts, and an unknown
+pool name refuses the whole board. A pool grants no permission and does not lift
+[`maxRunningDelegates`](#maxrunningdelegates) or a dependency.
+
 ### `deferMcpToolsAbove`
 
 ```json
@@ -1009,6 +1028,8 @@ A project's `.bravebot/settings.json` or `settings.local.json` may lower the siz
 your own `~/.bravebot/settings.json` and a file named with `--settings` state none. It cannot raise
 the size or remove it: a larger figure, or a value such as `0` or `null`, is ignored and
 `bravebot doctor` names the file.
+
+## Retention and idle keys
 
 ### `retentionDays`
 

@@ -787,6 +787,11 @@ doctor-settings-swarm-ignored =
 # personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-swarm-message-allowance-ignored =
     swarmMessageAllowance dans { $path } n'est pas appliqué : le nombre de messages qu'accepte le tableau d'une équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# déclarer les réserves qui limitent combien de tâches d'une équipe tournent à la fois d'un tableau
+# à l'autre, ce que seuls les réglages de la personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-resource-pools-ignored =
+    resourcePools dans { $path } n'est pas appliqué : les réserves qui limitent combien de tâches tournent à la fois ne sont déclarées que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
 # quota de la personne est épuisé.
 swarm-allowance-spent =

@@ -1166,6 +1166,9 @@ struct Places {
     /// starts (DELEGATE-36). Carried here so every delegate of the tree reads the turn's figure and
     /// none can set its own.
     swarm: bool,
+    /// The names of the pools of slots the person's settings declare, read once when the turn
+    /// starts (DELEGATE-56). A board names a pool only from this set.
+    pools: std::collections::BTreeSet<String>,
 }
 
 impl Tree {
@@ -1175,6 +1178,7 @@ impl Tree {
             held: std::sync::atomic::AtomicU32::new(0),
             bound,
             swarm: false,
+            pools: std::collections::BTreeSet::new(),
         }))
     }
 
@@ -1185,7 +1189,29 @@ impl Tree {
             held: std::sync::atomic::AtomicU32::new(0),
             bound: self.0.bound,
             swarm,
+            pools: self.0.pools.clone(),
         }))
+    }
+
+    /// The same bound and swarm mode with no place held and `pools` as the pool names a board may
+    /// use (DELEGATE-56). Made when a turn starts, before any delegate holds a place.
+    pub(crate) fn with_pools(&self, pools: std::collections::BTreeSet<String>) -> Self {
+        Self(std::sync::Arc::new(Places {
+            held: std::sync::atomic::AtomicU32::new(0),
+            bound: self.0.bound,
+            swarm: self.0.swarm,
+            pools,
+        }))
+    }
+
+    /// Whether `name` is a pool the person's settings declare.
+    pub(crate) fn has_pool(&self, name: &str) -> bool {
+        self.0.pools.contains(name)
+    }
+
+    /// The declared pool names, in order.
+    pub(crate) fn pool_names(&self) -> Vec<String> {
+        self.0.pools.iter().cloned().collect()
     }
 
     /// Whether the turn this tree belongs to runs in swarm mode.
