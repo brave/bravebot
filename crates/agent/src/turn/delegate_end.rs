@@ -112,20 +112,32 @@ pub(super) fn answered_sentences(
     rounds: usize,
     bound: usize,
     stop_honoured: bool,
+    by_planner: bool,
 ) -> (String, String, String) {
     let reached = rounds >= bound;
     // One lookup per sentence with a name written here (LOCALE-2). The catalog's language counts
     // the rounds (LOCALE-5).
     let note = match (stop_honoured, reached) {
+        (true, _) if by_planner => t!(
+            delegate_answered_stopped_by_planner,
+            kind = kind,
+            rounds = rounds
+        ),
         (true, _) => t!(delegate_answered_stopped, kind = kind, rounds = rounds),
         (false, true) => t!(delegate_answered_at_limit, kind = kind, rounds = rounds),
         (false, false) => t!(delegate_answered, kind = kind, rounds = rounds),
     };
     // Said before the report, in the driver's own words, as whose work a report is
-    // is (DELEGATE-14). The report keeps the label its own context earned.
-    let stopped = match stop_honoured {
-        true => format!("The person stopped the {kind} delegate {id} before it reported. "),
-        false => String::new(),
+    // is (DELEGATE-14). The report keeps the label its own context earned. Who asked for the stop
+    // is read from the flag the ask set (DELEGATE-67).
+    let stopped = match (stop_honoured, by_planner) {
+        (true, true) => {
+            format!("The planner stopped the {kind} delegate {id} before it reported. ")
+        }
+        (true, false) => {
+            format!("The person stopped the {kind} delegate {id} before it reported. ")
+        }
+        (false, _) => String::new(),
     };
     // Beside the report rather than inside it, so the planner reads the same sentence
     // whether it is shown the words or handed a reference to them (AGENT-4). The
@@ -1463,8 +1475,8 @@ mod tests {
             last_command_failed: false,
         };
         let english = (
-            answered_sentences("review", id, 3, 3, false),
-            answered_sentences("review", id, 3, 3, true),
+            answered_sentences("review", id, 3, 3, false, false),
+            answered_sentences("review", id, 3, 3, true, false),
             budget_sentences(Some(1000), 1000, true),
             budget_sentences(Some(1000), 1000, false),
             work_sentences(work(2, 3), 1, false),
@@ -1476,8 +1488,9 @@ mod tests {
         }
 
         // A delegate that answered. French counts none as singular, so 0 and 1 are `tour`.
-        let said =
-            |rounds, bound, stopped| answered_sentences("review", id, rounds, bound, stopped);
+        let said = |rounds, bound, stopped| {
+            answered_sentences("review", id, rounds, bound, stopped, false)
+        };
         assert_eq!(
             said(0, 3, false).0,
             "un delegue review a repondu apres 0 tour"

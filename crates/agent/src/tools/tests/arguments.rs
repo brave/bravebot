@@ -176,6 +176,7 @@ pub(super) fn with_tools_over<R>(
         asks_about_unconfined: false,
         board_running: false,
         board: None,
+        running_delegates: Vec::new(),
         team: None,
         remembering: None,
         budget_left: None,

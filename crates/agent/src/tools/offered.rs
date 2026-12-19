@@ -501,6 +501,14 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
         [one] => format!("a reference to pass to {one}"),
         [init @ .., last] => format!("a reference to pass to {} or {last}", init.join(", ")),
     };
+    // Only a turn that can start a delegate has one to ask about (DELEGATE-67).
+    let delegate = if beside("spawn_agent") {
+        " Naming a delegate that is still working returns the driver's counts of how far it has \
+         got (minutes running, rounds, commands, writes and the tool it is in), and with kill \
+         stops that delegate, which then answers with what it has."
+    } else {
+        ""
+    };
     format!(
         "See what a background job printed since your last look, and whether it ended. Each \
          look is a slice; the result gives its line range, and earlier slices are in the \
@@ -508,7 +516,7 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
          for every command in the line, otherwise {reference}. wait_seconds waits for new \
          output, the end or a typed line; until_exit waits for the end. A wait stays inside \
          this turn; the job's start says whether it outlives the turn. The same call without \
-         wait_seconds, or on an ended job, is held at the third in a row."
+         wait_seconds, or on an ended job, is held at the third in a row.{delegate}"
     )
 }
 
@@ -1809,7 +1817,7 @@ fn table(
                     },
                     "kill": {
                         "type": "boolean",
-                        "description": "Stop the job after reading."
+                        "description": "Stop the job, or the delegate, after reading."
                     },
                     "wait_seconds": {
                         "type": "integer",

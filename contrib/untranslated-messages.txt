@@ -188,7 +188,9 @@ fr:cost-reported-usd
 fr:cost-served-label
 fr:cost-served-requests
 fr:cost-served-split
+fr:delegate-answered-stopped-by-planner
 fr:delegate-model-unconfigured
+fr:delegate-stopped-by-planner-narration
 fr:desktop-accounts-gateway-key-file-unusable
 fr:desktop-after-active
 fr:desktop-after-delay-capped

@@ -1377,8 +1377,11 @@ that started a server could never talk to it.
 **A delegate's number is not a job name.** A delegate is numbered `d1`
 ([DELEGATE-14](../delegation.md#DELEGATE-14)), and how it ended reaches the planner without being
 asked for, before the turn answers ([DELEGATE-17](../delegation.md#DELEGATE-17)). `job_output`
-neither reads one nor stops one. A name that is no job but is the number of a delegate this run
-started is answered as that: the planner is told it named a delegate, and that a message saying the
+reads no output of one and stops none of its jobs. A name that is the number of a delegate this run
+started that is still working is answered with the driver's counts of how far it has got, and
+`kill` on it asks it to stop ([DELEGATE-67](../delegation.md#DELEGATE-67)). A name that is no job
+but is the number of a delegate this run
+started whose thread has ended is answered as a delegate and not a job: the planner is told it named a delegate, and that a message saying the
 delegate has finished or did not finish reaches it on its own. It is also told that with only
 delegates left it ends the round with one line naming what is outstanding, and that the turn asks
 it again no later than when as many of the delegates of the `spawn_agent` call that started that
@@ -1422,6 +1425,7 @@ the job names the driver minted.
 `verified-by: bravebot_agent::turn::a_refused_background_run_starts_nothing`
 `verified-by: bravebot_agent::turn::asking_about_a_job_that_does_not_exist_says_so`
 `verified-by: bravebot_agent::turn::a_job_output_call_naming_a_delegate_says_its_report_arrives_on_its_own`
+`verified-by: bravebot_agent::turn::a_planner_can_see_how_far_a_delegate_has_got_and_stop_it`
 `verified-by: bravebot_core::policy::the_delegates_a_run_started_are_the_numbers_it_minted`
 `verified-by: bravebot_agent::tools::tests::job_looks::a_look_counts_the_lines_the_job_has_handed_over_across_looks`
 `verified-by: bravebot_agent::tools::tests::job_looks::a_line_cut_between_two_looks_is_counted_once`

@@ -92589,14 +92589,19 @@ fn a_job_output_call_naming_a_delegate_says_its_report_arrives_on_its_own() {
     let reported = last
         .find("THE-MEETING-MOVED")
         .expect("the delegate's report never reached the planner");
+    let working = "d1 is a delegate that is still working, not a background job.";
+    assert!(
+        last.find(working).is_some_and(|at| at < reported),
+        "a delegate still working was not named one before its report: {last}"
+    );
     let answered: Vec<usize> = last.match_indices(answer).map(|(at, _)| at).collect();
     assert!(
-        answered.first().is_some_and(|&at| at < reported),
-        "a delegate still working was not named one: {last}"
+        answered.first().is_some_and(|&at| at > reported),
+        "a delegate whose report was in was not named one: {last}"
     );
     assert!(
-        answered.last().is_some_and(|&at| at > reported),
-        "a delegate whose report was in was not named one: {last}"
+        !last.split_at(reported).1.contains(working),
+        "a delegate that had ended was still said to be working: {last}"
     );
     assert!(
         !last.contains("no background job called 'd1'"),
@@ -92605,6 +92610,200 @@ fn a_job_output_call_naming_a_delegate_says_its_report_arrives_on_its_own() {
     assert!(
         last.contains("no background job called 'd2'"),
         "a delegate number nothing started was not reported as no job: {last}"
+    );
+}
+
+/// DELEGATE-67. A planner waiting on a delegate that is still working is told how far it has got
+/// from the driver's counts, and a `kill` on it stops that delegate alone: the delegate is told the
+/// planner stopped it, the report that follows says the planner and not the person stopped it, and
+/// the trail records the planner's decision.
+///
+/// Rejects a look at a working delegate that is refused as before, a `kill` that is ignored (the
+/// delegate answers as if never stopped), a stop reported as the person's, and a stop the trail
+/// does not record.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_planner_can_see_how_far_a_delegate_has_got_and_stop_it() {
+    let scratch = Scratch::new("job-output-delegate-stop");
+    std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    // The delegate is not answered until the planner's fifth request, so the look and both stops
+    // find it working with no round begun.
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-HOW-FAR-THEN-STOP",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-THE-NOTES"}"#,
+                    ),
+                    tool_request("job_output", r#"{"job":"d1"}"#),
+                    tool_request("job_output", r#"{"job":"d1","kill":true}"#),
+                    tool_request("job_output", r#"{"job":"d1","kill":true}"#),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "READ-THE-NOTES",
+                vec![
+                    tool_request("read_file", r#"{"path":"notes.txt"}"#),
+                    reply_with("THE-HALF-DONE-NOTES"),
+                ],
+            ),
+        ],
+        Order::After {
+            held: "READ-THE-NOTES",
+            after: "ASK-HOW-FAR-THEN-STOP",
+            asked: 5,
+        },
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("ASK-HOW-FAR-THEN-STOP"),
+        &mut bravebot_agent::confirm::Unattended,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the delegate was answered before the planner had asked about it, so this proves nothing"
+    );
+
+    let asked = every_request(&received);
+    let planner = asked
+        .iter()
+        .rfind(|body| body.contains("ASK-HOW-FAR-THEN-STOP"))
+        .expect("the planner was asked");
+    assert!(
+        planner.contains(
+            "d1 is a delegate that is still working, not a background job. It has run for under \
+             a minute, begun 0 rounds, run 0 commands and made 0 writes."
+        ),
+        "the planner was not given the delegate's counts: {planner}"
+    );
+    assert!(
+        planner.contains("You asked d1 to stop."),
+        "the kill was not answered as a stop: {planner}"
+    );
+    assert!(
+        planner.contains("d1 was already asked to stop"),
+        "a second kill was answered as a new stop: {planner}"
+    );
+    assert!(
+        planner.contains("The planner stopped the reader delegate d1 before it reported."),
+        "the report did not say the planner stopped the delegate: {planner}"
+    );
+    assert!(
+        !planner.contains("The person stopped"),
+        "a stop the planner asked for was reported as the person's: {planner}"
+    );
+    assert!(
+        asked.iter().any(|body| body.contains("READ-THE-NOTES")
+            && body.contains("The planner that started you stopped you")),
+        "the delegate was not told its planner stopped it: {asked:?}"
+    );
+    assert_eq!(
+        details_of(sink.events(), "delegate_stop").len(),
+        1,
+        "{:?}",
+        sink.events()
+    );
+}
+
+/// DELEGATE-67. The figures a planner is told are the ones the delegate's own turn counted: after
+/// the delegate has made one round with one write in it, the planner reads one round, no command
+/// and one write.
+///
+/// Rejects a delegate's turn that never records its rounds or its work, which leaves the planner
+/// reading zeroes for a delegate that has got somewhere.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_planner_is_told_the_rounds_and_writes_a_delegate_has_made() {
+    let scratch = Scratch::new("job-output-delegate-counts");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    // Two markers for each run, so that a run's first request is not held with its later ones.
+    // The planner is answered after its first request only once the delegate has asked a second
+    // time, which is after its write. That second request is answered only once the planner has
+    // looked.
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "PLANNER-STARTS",
+                vec![tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELEGATE-BEGINS DELEGATE-GOES-ON"}"#,
+                )],
+            ),
+            (
+                "PLANNER-LOOKS",
+                vec![
+                    tool_request("job_output", r#"{"job":"d1"}"#),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "DELEGATE-BEGINS",
+                vec![tool_request(
+                    "write_file",
+                    r#"{"path":"made.txt","contents":"a line"}"#,
+                )],
+            ),
+            ("DELEGATE-GOES-ON", vec![reply_with("written")]),
+        ],
+        Order::StagedAll(&[
+            ("PLANNER-LOOKS", "DELEGATE-GOES-ON", 1),
+            ("DELEGATE-GOES-ON", "PLANNER-LOOKS", 2),
+        ]),
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("PLANNER-STARTS PLANNER-LOOKS"),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the looks and the delegate's rounds did not come in the order this needs"
+    );
+    assert!(
+        scratch.path.join("made.txt").exists(),
+        "the delegate wrote nothing, so there is no write to count"
+    );
+
+    let asked = every_request(&received);
+    let planner = asked
+        .iter()
+        .rfind(|body| body.contains("PLANNER-STARTS"))
+        .expect("the planner was asked");
+    assert!(
+        planner.contains("begun 1 round, run 0 commands and made 1 write."),
+        "the planner was not given what the delegate had done: {planner}"
     );
 }
 

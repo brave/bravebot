@@ -12654,6 +12654,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the planner asked one running delegate to stop, and how long it had run.
+    ///
+    /// The planner's own decision, recorded as such so that somebody reading the session back can
+    /// tell it from a person's stop of a delegate (DELEGATE-25). The delegate's number is one the
+    /// kernel minted, and the figure is a clock reading (DELEGATE-67).
+    pub fn record_delegate_stop_by_planner(
+        &mut self,
+        delegate: crate::delegate::DelegateId,
+        ran_for: std::time::Duration,
+    ) {
+        self.allow(
+            "delegate_stop",
+            format!(
+                "{delegate} asked to stop by the planner after {:.1}s",
+                ran_for.as_secs_f64()
+            ),
+        );
+    }
+
     /// The gate a command line passes immediately before anything executes. Returns the label its
     /// output will carry.
     ///
