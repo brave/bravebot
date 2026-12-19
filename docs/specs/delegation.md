@@ -2650,6 +2650,9 @@ A limit that lived in a board would be a limit per board, which the person did n
 `verified-by: bravebot_agent::pools::a_slot_is_given_back_when_the_thread_holding_it_panics`
 `verified-by: bravebot_agent::pools::a_turn_gives_up_the_place_of_a_task_that_is_no_longer_waiting`
 `verified-by: bravebot_agent::pools::a_slot_given_after_the_start_pass_is_seen_once`
+`verified-by: bravebot_agent::pools::a_task_id_reused_for_another_pool_takes_a_new_place`
+`verified-by: bravebot_agent::team_board::a_board_held_at_a_target_of_zero_gives_up_its_places_in_a_pool`
+`verified-by: bravebot_agent::tools::tests::team_board::a_pool_that_is_not_a_string_is_refused_before_a_board_is_declared`
 `verified-by: bravebot_agent::tools::tests::team_board::a_tasks_pool_is_offered_only_with_declared_pools_and_only_by_their_names`
 `verified-by: bravebot_agent::team_board::a_task_waits_for_a_slot_held_by_another_board_and_the_unpooled_task_starts_meanwhile`
 `verified-by: bravebot_agent::team_board::a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue`

@@ -1821,8 +1821,9 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     reporter: &mut R,
     waits: &mut crate::timing::DelegateWait,
     board: Option<(&bravebot_core::board::Board, usize)>,
-    // Whether the turn has a task that waits for a slot of a pool, and whether one has been given
-    // a slot since the wait began (DELEGATE-56). Both are counts of the driver's own tickets.
+    // Whether the turn holds a place in a pool for a task not yet started, and whether one of those
+    // places was given a slot since the start pass last looked (DELEGATE-56). Both are read from the
+    // driver's own tickets.
     pool_waits: bool,
     pool_woke: &dyn Fn() -> bool,
 ) -> bool {
@@ -4721,7 +4722,7 @@ where
         if task.board_retry.is_some() || task.board_release {
             // Collect and schedule until the board settles. A planner reply cannot replace the
             // board or initiate additional work during this operator action.
-            if !delegates.is_empty() {
+            if !delegates.is_empty() || state.team_pools.has_tickets() {
                 wait_for_a_wake(
                     delegates,
                     task,
