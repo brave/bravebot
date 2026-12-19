@@ -281,7 +281,7 @@ fn query_keyboard_enhancement_flags_raw(
                     "The keyboard enhancement status could not be read within a normal duration",
                 ));
             }
-            Err(_) => {}
+            Err(e) => return Err(e),
         }
     }
 }

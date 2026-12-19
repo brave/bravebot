@@ -18,7 +18,13 @@ Differences from the published crate:
   `CHANGELOG.md`, `Cargo.lock`, `Cargo.toml.orig`, `docs` and `examples`.
 - `src/terminal/sys/unix.rs`: `size()` returns the error of the window-size query, and `tput_value`
   and `tput_size`, which started `tput` by bare name, are removed (SANDBOX-30, #3802). A stray pair
-  of parentheses that rustc warns about is dropped from `window_size()`.
+  of parentheses that rustc warns about is dropped from `window_size()`. The keyboard query returns
+  the error of any poll that fails, where the published query polls again. An event reader
+  that could not be set up fails every poll at once, so the published query never ends; on macOS
+  that is a process whose stdin is not a terminal while `/dev/tty` is. A resize whose window-size
+  query fails now ends the query too.
+- `src/cursor/sys/unix.rs`: the cursor position query returns the error of a poll that fails, as
+  the keyboard query above does.
 - `src/event.rs`, `src/event/read.rs`, `src/terminal/sys/*.rs`: `push_input()` hands input another
   reader took off the terminal to the event queue ahead of what is still unread, as bytes on Unix
   and as `INPUT_RECORD`s on Windows, and returns how much of it was no event.
