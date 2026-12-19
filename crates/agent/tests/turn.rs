@@ -269,6 +269,23 @@ fn two_tool_requests(first: (&str, &str), second: (&str, &str)) -> String {
     )
 }
 
+/// A response asking for two tool calls in one round, reporting the usage of the request.
+fn two_tool_requests_with_usage(
+    first: (&str, &str),
+    second: (&str, &str),
+    prompt: u64,
+    completion: u64,
+) -> String {
+    let escape = |a: &str| a.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        r#"{{"model":"test-model","usage":{{"prompt_tokens":{prompt},"completion_tokens":{completion}}},"choices":[{{"message":{{"role":"assistant","tool_calls":[{{"id":"c1","type":"function","function":{{"name":"{}","arguments":"{}"}}}},{{"id":"c2","type":"function","function":{{"name":"{}","arguments":"{}"}}}}]}}}}]}}"#,
+        first.0,
+        escape(first.1),
+        second.0,
+        escape(second.1)
+    )
+}
+
 fn reply_with(content: &str) -> String {
     // Escaped, so a reply may contain the newlines a real one does. A model handing back a file
     // is the ordinary case here, and a file has lines.
@@ -71171,6 +71188,87 @@ fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
                 .iter()
                 .any(|d| d.starts_with(id) && d.contains("rounds and 500 tokens")),
             "{id}was not given half of what its parent had left: {approved:?}"
+        );
+    }
+}
+
+/// DELEGATE-29: a fan-out that starts the delegates one call at a time divides what its parent has
+/// left as a fan-out of one call does. Each call read what the parent had left and ignored what its
+/// earlier delegates in the same round were already allowed, so two of them could carry twice what
+/// the parent had (#5411).
+///
+/// The parent carries 5000 and has reported 4000 when it asks for two delegates in two calls of one
+/// reply, each naming 600. The first carries 600 and the second what is left, 400.
+#[test]
+fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had() {
+    let scratch = Scratch::new("delegate-budget-separate-calls");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "DELEGATE-THE-WORK",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO-THE-WORK","budget":5000}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DO-THE-WORK",
+            vec![
+                two_tool_requests_with_usage(
+                    (
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-DEEPER ONE","budget":600}"#,
+                    ),
+                    (
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-DEEPER TWO","budget":600}"#,
+                    ),
+                    3000,
+                    1000,
+                ),
+                reply_with("waiting"),
+                reply_with("still waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        (
+            "READ-DEEPER",
+            vec![reply_with("FIRST-REPORT"), reply_with("SECOND-REPORT")],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("DELEGATE-THE-WORK"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let approved: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::GatePassed { gate, detail } if *gate == "delegate" => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    for (id, tokens) in [("d1.1 ", "600 tokens"), ("d1.2 ", "400 tokens")] {
+        assert!(
+            approved
+                .iter()
+                .any(|d| d.starts_with(id) && d.contains(tokens)),
+            "{id}was not started on {tokens}, what its parent had left after its sibling: {approved:?}"
         );
     }
 }
