@@ -140,8 +140,11 @@ struct Shared {
     broken: std::sync::atomic::AtomicBool,
     /// Held for the whole of one frame, so two frames never interleave on the wire.
     gate: Mutex<()>,
-    /// A ping's answer that arrived while a frame was being written.
+    /// A ping's answer, sent by the writer after its next frame or by [`WsWriter::flush_pong`].
     pending_pong: Mutex<Option<Vec<u8>>>,
+    /// Why a write closed the connection. Set before the socket is shut down, so a thread that
+    /// sees the connection closed can already read the reason.
+    failure: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -157,6 +160,7 @@ impl Shared {
             broken: std::sync::atomic::AtomicBool::new(false),
             gate: Mutex::new(()),
             pending_pong: Mutex::new(None),
+            failure: Mutex::new(None),
         }))
     }
 
@@ -455,8 +459,13 @@ impl Shared {
         }
     }
 
-    /// Close the connection and report why.
+    /// Record why, close the connection, and report why. The reason is recorded first, so no
+    /// thread can see the closed connection without it.
     fn fail(&self, reason: String) -> WsError {
+        self.failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| reason.clone());
         self.close();
         WsError::Io(reason)
     }
@@ -495,19 +504,45 @@ impl WsWriter {
         self.shared.is_broken()
     }
 
-    /// Answer a ping without waiting behind a frame that is being written: a pong is queued as the
-    /// next thing the writer sends when another frame holds the connection.
+    /// Why a write closed the connection, if one did. A thread that finds the connection closed
+    /// can use this to report the write failure instead of a plain close.
+    pub fn failure(&self) -> Option<WsError> {
+        self.shared
+            .failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .map(WsError::Io)
+    }
+
+    /// Queue the answer to a ping. The reader never writes to the socket, so it never waits on a
+    /// peer that is not reading: the writer sends the pong after its next frame, or when it calls
+    /// [`WsWriter::flush_pong`].
     fn send_pong(&self, payload: &[u8]) {
-        let Ok(gate) = self.shared.gate.try_lock() else {
-            *self
+        *self
+            .shared
+            .pending_pong
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(payload.to_vec());
+    }
+
+    /// Send the answer to a ping that has not been sent yet, if there is one. Call it from the
+    /// thread that writes, between frames.
+    pub fn flush_pong(&self) {
+        let pending = self
+            .shared
+            .pending_pong
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(pong) = pending {
+            let _gate = self
                 .shared
-                .pending_pong
+                .gate
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(payload.to_vec());
-            return;
-        };
-        drop(self.write_encoded(OP_PONG, payload));
-        drop(gate);
+                .unwrap_or_else(PoisonError::into_inner);
+            drop(self.write_encoded(OP_PONG, &pong));
+        }
     }
 
     fn write_frame(&self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
@@ -962,8 +997,11 @@ impl WebSocket {
     }
 
     /// Read the next message, returning `Ok(None)` if the read timed out (`WouldBlock`/`TimedOut`).
+    /// A ping that arrived is answered before this returns.
     pub fn read(&mut self) -> Result<Option<WsMessage>, WsError> {
-        self.reader.read()
+        let result = self.reader.read();
+        self.writer.flush_pong();
+        result
     }
 }
 
@@ -1398,8 +1436,10 @@ mod tests {
                 }
             })
         };
-        // The writer reports before each send, so no report for a second means the last send is
-        // blocked on the peer.
+        // The writer reports before each send. No signal says that a send is blocked inside the
+        // socket write, so the test takes one second without a report as the stall (TS-005) and then
+        // checks after the read that no later report arrived and the sender is still running: the
+        // same send was blocked while the read completed.
         let mut started = 0;
         while progress_rx.recv_timeout(Duration::from_secs(1)).is_ok() {
             started += 1;
@@ -1416,6 +1456,17 @@ mod tests {
             received,
             Some(WsMessage::Text("barge-in".to_string())),
             "the read completes while the write is blocked"
+        );
+        assert!(
+            matches!(
+                progress_rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty)
+            ),
+            "the writer started another send, so it was not blocked when the read returned"
+        );
+        assert!(
+            !sender.is_finished(),
+            "the blocked send ended before the read returned"
         );
         assert!(
             !writer.is_closed(),
@@ -1451,6 +1502,62 @@ mod tests {
             "got {after:?}"
         );
         drop(to_server);
+        server.join().unwrap();
+    }
+
+    /// A ping read while the socket cannot take a write is answered by the writer, never by the
+    /// reader, so the reader never waits on a peer that is not reading.
+    #[test]
+    fn reader_queues_the_pong_and_the_writer_sends_it() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // An unmasked ping with a one byte payload.
+            ws.write_raw(&[0x89, 0x01, b'p']);
+            release_rx.recv_timeout(Duration::from_secs(10)).ok();
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let (mut reader, writer) = client.split();
+        reader
+            .shared
+            .lock()
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pending = |reader: &WsReader| {
+            reader
+                .shared
+                .pending_pong
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        };
+        while Instant::now() < deadline && pending(&reader).is_none() {
+            assert_eq!(reader.read().unwrap(), None);
+        }
+        assert_eq!(
+            pending(&reader),
+            Some(b"p".to_vec()),
+            "the reader queued the pong for the writer"
+        );
+        writer.flush_pong();
+        assert_eq!(pending(&reader), None, "the writer sent the pong");
+        drop(release_tx);
         server.join().unwrap();
     }
 

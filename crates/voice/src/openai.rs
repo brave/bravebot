@@ -131,12 +131,22 @@ fn fail(incoming: &Queue<Incoming>, writer: &WsWriter, error: VoiceError) {
     writer.abort();
 }
 
+/// What the reader reports when the connection ends. A write that failed or timed out closes the
+/// socket, and the reader can see that close before the writer thread has queued the write's error.
+/// The writer records the reason before it closes the socket, so the reader reports that reason
+/// and the session ends with an error and not silently.
+fn closed_error(writer: &WsWriter) -> VoiceError {
+    writer.failure().map_or(VoiceError::Closed, |err| {
+        VoiceError::Protocol(err.to_string())
+    })
+}
+
 fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter) {
     while !incoming.is_closed() {
         match reader.read() {
             Ok(None) => {}
             Ok(Some(WsMessage::Close)) => {
-                fail(incoming, writer, VoiceError::Closed);
+                fail(incoming, writer, closed_error(writer));
                 return;
             }
             // OpenAI Realtime uses JSON text frames.
@@ -173,6 +183,8 @@ fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter
 
 fn write_loop(outgoing: &Queue<ClientCommand>, incoming: &Queue<Incoming>, writer: &WsWriter) {
     loop {
+        // Answers to pings are written here, so the reader thread never waits on the network.
+        writer.flush_pong();
         let Some(command) = outgoing.pop_wait(WRITER_WAIT) else {
             if outgoing.is_closed() {
                 drop(writer.send_close());
@@ -537,6 +549,65 @@ mod tests {
             audio += 1;
         }
         assert_eq!(audio, OUTGOING_BOUND - 1, "the oldest audio made room");
+    }
+
+    /// A write that times out closes the socket before its error is queued, so the reader thread
+    /// can see the close first. `poll` still returns the write's error and not a plain close,
+    /// which the session loop would end on without telling the person why.
+    #[test]
+    fn write_timeout_is_reported_as_the_error_and_not_as_a_plain_close() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (_ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // Read nothing, so the client's socket buffers fill.
+            release_rx.recv_timeout(Duration::from_secs(30)).ok();
+        });
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "voice test");
+        let mut sink = NullSink;
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .unwrap();
+        let mut ws = WebSocket::connect(
+            &mut policy,
+            &format!("ws://127.0.0.1:{port}/realtime"),
+            &[],
+            CONNECT_TIMEOUT,
+        )
+        .unwrap();
+        ws.set_read_timeout(Some(POLL_TIMEOUT)).unwrap();
+        ws.set_write_deadline(Duration::from_millis(300));
+        let mut provider = OpenAiRealtime::over(ws);
+        for _ in 0..16 {
+            provider
+                .send(ClientCommand::SendAudio(vec![1; 4 * 1024 * 1024]))
+                .unwrap();
+        }
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut outcome = None;
+        while std::time::Instant::now() < deadline && outcome.is_none() {
+            match provider.poll() {
+                Ok(_) => thread::sleep(Duration::from_millis(5)),
+                Err(err) => outcome = Some(err),
+            }
+        }
+        provider.close();
+        drop(release_tx);
+        server.join().unwrap();
+        assert!(
+            matches!(&outcome, Some(VoiceError::Protocol(msg)) if msg.contains("timed out")),
+            "expected the write timeout, got {outcome:?}"
+        );
     }
 
     #[test]
