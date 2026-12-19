@@ -1879,6 +1879,7 @@ mod tests {
             outcome: bravebot_agent::report::Outcome::Failed {
                 detail: "exit 3".to_string(),
                 confinement: None,
+                hardened_python: false,
             },
         });
 

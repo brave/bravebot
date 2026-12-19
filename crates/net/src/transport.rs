@@ -20,6 +20,7 @@ use ureq::ProxyProtocol;
 use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, ClientCert, PemItem, PrivateKey, RootCerts, TlsConfig, parse_pem};
 use ureq::typestate::AgentScope;
+use zeroize::Zeroizing;
 
 /// The variable naming a file of certificates to trust instead of the built-in set.
 pub const CERTIFICATE_FILE: &str = "SSL_CERT_FILE";
@@ -109,11 +110,13 @@ impl TrustRoots {
     }
 }
 
-/// The passphrase the environment states, where it states one. Empty names none.
-fn named_passphrase(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<String> {
+/// The passphrase the environment states, where it states one. Empty names none. Returned
+/// zeroizing, so a copy of it is never left behind by whoever reads it from here.
+fn named_passphrase(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<Zeroizing<String>> {
     lookup(CLIENT_KEY_PASSPHRASE)
         .and_then(|value| value.into_string().ok())
         .filter(|value| !value.is_empty())
+        .map(Zeroizing::new)
 }
 
 /// A variable that is set but empty names nothing. A shell that exports one unconditionally leaves
@@ -183,8 +186,11 @@ pub struct Transport {
     /// Every named path that could not be used, in the order the paths are read.
     client_problems: Vec<TrustError>,
     /// The passphrase of the key, kept to open it again when the files are read again (NET-11).
-    /// Never printed: [`Transport`]'s `Debug` says only whether one was given.
-    client_passphrase: Option<String>,
+    /// Never printed: [`Transport`]'s `Debug` says only whether one was given. Zeroized on drop,
+    /// so a clone of this transport, and the one a test or `doctor` builds, leave no copy behind.
+    /// [`SHARED`] itself is never dropped, so its own copy lives as long as the process does, and
+    /// so does one [`CLIENT_FROM_FILE`] holds as a bare `String`, where a settings file stated it.
+    client_passphrase: Option<Zeroizing<String>>,
     /// Whether the client certificate in force is what a settings file named, the environment
     /// naming neither path.
     client_from_file: bool,
@@ -479,13 +485,14 @@ impl Transport {
                 certificate: certificate.map(Path::to_path_buf),
                 key: key.map(Path::to_path_buf),
             },
-            Some(passphrase.to_string()),
+            Some(Zeroizing::new(passphrase.to_string())),
         );
         transport
     }
 
-    fn use_client_pair(&mut self, paths: ClientPaths, passphrase: Option<String>) {
-        (self.client, self.client_problems) = load_client_pair(&paths, passphrase.as_deref());
+    fn use_client_pair(&mut self, paths: ClientPaths, passphrase: Option<Zeroizing<String>>) {
+        let borrowed = passphrase.as_ref().map(|value| value.as_str());
+        (self.client, self.client_problems) = load_client_pair(&paths, borrowed);
         self.client_paths = paths;
         self.client_passphrase = passphrase;
     }
@@ -502,8 +509,8 @@ impl Transport {
     /// finds the whole of it. Both files are read together and loaded as one pair, so a new
     /// certificate is never presented with the old key.
     pub fn reread_client_pair(&self, previous: &ClientPair) -> Reread {
-        let (cert, problems) =
-            load_client_pair(&self.client_paths, self.client_passphrase.as_deref());
+        let passphrase = self.client_passphrase.as_ref().map(|value| value.as_str());
+        let (cert, problems) = load_client_pair(&self.client_paths, passphrase);
         let failed = problems
             .iter()
             .filter_map(|problem| {
@@ -732,6 +739,108 @@ impl Transport {
             TrustRoots::Named { .. } => RootCerts::new_with_certs(&self.certificates),
         }
     }
+
+    /// Build a `rustls::ClientConfig` honouring this transport's trust roots (NET-7).
+    ///
+    /// Returns an error when named trust roots yielded no certificates (`trusts_nothing()`) or
+    /// when a configured client certificate failed to load, matching [`Self::root_certs_given`].
+    pub(crate) fn rustls_client_config(
+        &self,
+    ) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+        if !self.client_problems.is_empty() {
+            return Err("configured client certificate could not be loaded".to_string());
+        }
+        if self.trusts_nothing() {
+            return Err("configured trust roots yielded no usable certificates".to_string());
+        }
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let mut store = rustls::RootCertStore::empty();
+        match self.roots {
+            TrustRoots::Bundled => {
+                store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            }
+            TrustRoots::Named { .. } => {
+                let ders: Vec<rustls::pki_types::CertificateDer<'static>> = self
+                    .certificates
+                    .iter()
+                    .map(|cert| rustls::pki_types::CertificateDer::from(cert.der().to_vec()))
+                    .collect();
+                let (added, _) = store.add_parsable_certificates(ders);
+                if added == 0 {
+                    return Err("configured trust roots yielded no usable certificates".to_string());
+                }
+            }
+        }
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|err| err.to_string())?
+            .with_root_certificates(store)
+            .with_no_client_auth();
+        Ok(std::sync::Arc::new(config))
+    }
+
+    /// The HTTP proxy to tunnel a connection to `host` through, or `None` when no proxy is set or
+    /// `NO_PROXY` excludes `host` (NET-8).
+    pub(crate) fn proxy_for(&self, host: &str) -> Option<ProxyHop> {
+        let proxy = self.proxy.as_ref()?;
+        if host_matches_no_proxy(host, self.no_proxy.as_deref()) {
+            return None;
+        }
+        let auth_header = proxy.username().map(|user| {
+            use base64::Engine as _;
+            let pass = proxy.password().unwrap_or("");
+            let encoded =
+                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
+            format!("Basic {encoded}")
+        });
+        Some(ProxyHop {
+            host: proxy.host().to_string(),
+            port: proxy.port(),
+            tls: proxy.protocol() == ProxyProtocol::Https,
+            auth_header,
+        })
+    }
+}
+
+/// Resolved proxy destination for an outbound WebSocket `CONNECT` tunnel (NET-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProxyHop {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) tls: bool,
+    pub(crate) auth_header: Option<String>,
+}
+
+/// Whether `host` is excluded from proxying by a comma-separated `NO_PROXY` list.
+fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
+    let Some(list) = no_proxy else {
+        return false;
+    };
+    let host_lower = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    for raw in list.split(',') {
+        let entry = raw.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        let entry_host = if let Some(rest) = entry.strip_prefix('[') {
+            rest.split_once(']').map_or(rest, |(h, _)| h)
+        } else if entry.matches(':').count() > 1 {
+            // Bare IPv6 literal (e.g. `::1`), not `host:port`.
+            entry.as_str()
+        } else {
+            entry.split_once(':').map_or(entry.as_str(), |(h, _)| h)
+        };
+        let suffix = entry_host.trim_start_matches('.');
+        if !suffix.is_empty()
+            && (host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 impl fmt::Debug for Transport {
@@ -1057,7 +1166,7 @@ fn stated_client_names(
 fn client_pair_stated(
     environment: &impl Fn(&str) -> Option<OsString>,
     file: &impl Fn(&str) -> Option<OsString>,
-) -> (ClientPaths, Option<String>, bool) {
+) -> (ClientPaths, Option<Zeroizing<String>>, bool) {
     let from_environment = ClientPaths::from_env(environment);
     if from_environment.certificate.is_some() || from_environment.key.is_some() {
         return (from_environment, named_passphrase(environment), false);

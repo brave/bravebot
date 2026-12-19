@@ -266,6 +266,14 @@ pub(crate) const TODOS_COMMAND: &str = "/todos";
 /// The line that turns holding off system sleep on or off.
 pub(crate) const CAFFEINATE_COMMAND: &str = "/caffeinate";
 
+/// The line that toggles or controls live voice-to-voice mode.
+pub(crate) const VOICE_COMMAND: &str = "/voice";
+/// Words accepted after `/voice`.
+pub(crate) const VOICE_ON: &str = "on";
+pub(crate) const VOICE_OFF: &str = "off";
+pub(crate) const VOICE_MUTE: &str = "mute";
+pub(crate) const VOICE_STATUS: &str = "status";
+
 /// The line that gives the terminal's modes back, asks for them again and draws the whole screen.
 ///
 /// For a terminal that was reset or cleared from outside, such as by a shortcut of the emulator,
@@ -799,6 +807,12 @@ pub fn commands() -> Vec<Command> {
             name: CAFFEINATE_COMMAND,
             argument: "",
             description: t!(command_caffeinate),
+            mid_turn: MidTurn::Runs,
+        },
+        Command {
+            name: VOICE_COMMAND,
+            argument: "[on | off | mute | status]",
+            description: t!(command_voice),
             mid_turn: MidTurn::Runs,
         },
         Command {

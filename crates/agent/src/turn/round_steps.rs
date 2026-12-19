@@ -2661,7 +2661,11 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     // The team's delegates are offered `message_session` for the other tasks of the board in place
     // of the planner's own (DELEGATE-42). The list is the same for every task of the team.
     let mut team_tools = state.offered.clone();
-    tools::offer_team_message(&mut team_tools);
+    tools::offer_team_tools(
+        &mut team_tools,
+        conversation.board().shared_goal(),
+        conversation.board().open_work(),
+    );
     let inherited = super::Inherited {
         tools: team_tools,
         system: system.clone().without_trusted("kept facts"),

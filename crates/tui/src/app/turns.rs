@@ -1040,6 +1040,7 @@ pub(super) fn with_session_style(task: Task, session: &Session) -> Task {
 /// number in a command the planner writes is read as belonging to it (PANEL-16).
 pub(super) fn with_own_repository(task: Task, session: &Session) -> Task {
     use bravebot_agent::links::LinkKind;
+    let task = task.with_held_links(session.held_links());
     match session
         .own_reference(LinkKind::PullRequest)
         .or_else(|| session.own_reference(LinkKind::Issue))

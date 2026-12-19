@@ -14,9 +14,13 @@ workspace = true
 bravebot-core = { path = "../core" }
 bravebot-diag = { path = "../diag" }
 bravebot-sandbox = { path = "../sandbox" }
+base64 = { workspace = true }
 pkcs8 = { workspace = true }
+ring = { workspace = true }
 rustls = { workspace = true }
 ureq = { workspace = true }
+webpki-roots = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

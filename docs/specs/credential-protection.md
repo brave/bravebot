@@ -649,7 +649,10 @@ own is covered without a list of well-known gateways. A Bedrock API key, `AWS_BE
 ([BACKEND-77](backends.md#BACKEND-77)), is one of the credentials this agent holds for itself and is
 withheld in the same way: it is the fourth name that is always withheld, beside the signing key, its
 key id and the crash report submission URL, so no program a stage runs and no `aws` this crate
-starts is handed it.
+starts is handed it. The passphrase that opens an encrypted client key for a mutual-TLS handshake,
+`BRAVEBOT_CLIENT_KEY_PASSPHRASE` ([NET-11](network-egress.md#NET-11)), is withheld the same way, as
+the fifth name: this agent presents the handshake to the host it is configured for, and a program a
+stage runs has no use for a passphrase it never holds.
 
 **Why not wider.** The person's own environment is left alone: asking a program to use credentials
 they already have is an ordinary request, and a name filter cannot tell one of those from an
@@ -738,6 +741,7 @@ is owed there is the test, which scans the trail for every secret the process ho
 `verified-by: bravebot_bedrock::credentials::the_machines_own_aws_configuration_still_reaches_the_cli`
 `verified-by: bravebot_config::scrub::a_name_from_the_settings_file_is_not_one_of_this_agents_own`
 `verified-by: bravebot_config::scrub::a_bedrock_api_key_is_withheld_without_being_configured`
+`verified-by: bravebot_config::scrub::a_client_key_passphrase_is_withheld_without_being_configured`
 `verified-by: bravebot_config::scrub::the_variables_a_provider_block_names_are_withheld`
 `verified-by: bravebot_agent::exec::a_gateways_environment_token_does_not_reach_a_program_it_runs`
 `verified-by: bravebot_agent::confine::tests::a_windows_session_on_the_home_directory_is_refused_for_the_state_directory`
@@ -1073,8 +1077,9 @@ defend against a debugger attached to a live process, which is the same account 
 the authority holding the value instead.
 
 **What holds today.** The core dumps, the pages a `Secret` is held in, the buffers reading a
-settings file makes on the way to one, the buffers a stored gateway key passes through, and the buffers
-the stored premium key passes through.
+settings file makes on the way to one, the buffers a stored gateway key passes through, the buffers
+the stored premium key passes through, and the client-key passphrase a mutual-TLS handshake holds
+([NET-11](network-egress.md#NET-11)).
 The process lowers its core dump limit to nothing before it reads the first credential, and every
 credential the backend configuration resolves is kept in a `Secret`, the gateway token in a settings
 file and a Bedrock API key ([BACKEND-77](backends.md#BACKEND-77)) included. Reading that file fills buffers of its own: the text it was read into, the document
@@ -1097,6 +1102,13 @@ carries a region and a model name, and what a person may put in it is anything. 
 `Settings` for the length of the run, which would be a map that never goes: the one place that used
 to, the list of variables a subprocess is not handed, keeps the names it read out of one rather than
 the settings themselves, and a name is not a credential.
+
+The client-key passphrase a mutual-TLS handshake holds ([NET-11](network-egress.md#NET-11)) is read
+by `named_passphrase` into a `Zeroizing<String>` rather than a bare `String`, and `Transport` keeps
+that one value in `client_passphrase`. `use_client_pair` and `reread_client_pair` each pass
+`load_client_pair` an `Option<&str>` borrowed from it rather than a second owned copy, so dropping a
+transport clears the whole of what it held: every clone made from one, and the one `doctor` or a
+test builds for itself.
 
 A gateway key stored with `bravebot auth login gateway` is in a `Secret` from the Enter that ends
 it until it is written, and every buffer it passes through on either side is overwritten. The
@@ -1131,7 +1143,7 @@ buffer is overwritten where it lies once the first step has read it. `bravebot-s
 overwriting out itself, for the reason `bravebot-skus` does, since
 [LAYER-1](layering.md#LAYER-1) gives it no dependency on another crate here.
 
-**What does not, and why.** Three things.
+**What does not, and why.** Four things.
 
 Only a `Secret`'s pages are kept off swap. What holds a credential on its way into one is on the
 ordinary heap: the text of a settings file and the document parsed from it, the bytes the AWS CLI
@@ -1158,6 +1170,16 @@ does not keep out of that file.
 What the cryptography turns a credential into is not cleared. A SigV4 signing key is the case: the
 chain authorises one service in one region on one day, so what each step hands back is not the
 access key it started from.
+
+The client-key passphrase the transport every request actually uses holds is not cleared either.
+`Transport::shared` reads the environment or a settings file once and keeps the answer in a
+`static` this process never drops, so the one copy of the passphrase a `Zeroizing<String>` could
+clear on drop outlives every request that reads it, same as the credential an environment variable
+holds (above). Where it came from a settings file it is also still sitting, as a bare `String`, in
+`CLIENT_FROM_FILE`, the other `static` `Transport::settle` filled with it
+([NET-11](network-egress.md#NET-11)): nothing reads that map again once `Transport::shared` has
+resolved, so a second copy that is never a `Zeroizing<String>` and is never dropped either outlives
+it for exactly as long.
 
 `verified-by: bravebot_config::lib::scrubbing_overwrites_the_bytes_where_they_lie`
 `verified-by: bravebot_config::lib::scrubbing_counts_the_bytes_rather_than_the_characters`
@@ -1191,6 +1213,7 @@ access key it started from.
 `verified-by: by-construction (the env block a Settings holds is unreachable once the Settings is gone, so what a test can run is the overwriting rather than the drop; the drop body is one call to the method the test above pins and does nothing else)`
 `verified-by: by-construction (the document a credential reply was parsed into and the buffer a SigV4 signing key is seeded from are each unreachable once the value owning them is gone, so what a test can run is the overwriting rather than the drop; each drop body is one call to a scrub the tests above pin and does nothing else)`
 `verified-by: by-construction (the terminal reader's buffer is unreachable once the read ends, so what a test can run is the Ctrl-U wipe rather than the drop; the drop body is one call to that wipe, which resizes the buffer to its whole allocation and calls the byte scrub the tests above pin, and a move to a larger allocation hands the one it leaves to the same overwrite before it is dropped; reading and writing the file of gateway keys each call the text or document scrub the tests above pin on every way out of the call)`
+`verified-by: by-construction (the client-key passphrase is a Zeroizing<String> from the moment named_passphrase reads it, so what a test can run is that it is still that type at each point it is passed on rather than the drop; use_client_pair and reread_client_pair each pass load_client_pair an Option<&str> borrowed from the one Zeroizing<String>, not a second owned copy, so the only buffer the zeroize crate's own drop impl, not this crate's, clears is the one field it is stored in; that field is reachable on Transport::shared only through a static this process never drops, so this pins what a clone and a doctor or test transport clear and claims nothing about that one)`
 
 <a id="CRED-24"></a>
 ### CRED-24: a credential never travels as a command-line argument

@@ -49,7 +49,9 @@ mod link;
 mod message;
 mod recall;
 mod team_board;
+mod wait_for_message;
 mod web_search;
+mod work_items;
 use image_generate::image_generate;
 use link::set_link;
 use recall::{propose_rule, recall, remember};
@@ -63,9 +65,10 @@ pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
     for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
     offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
-    offer_team_message, offer_tool_loader, offer_web_search, state_confinement,
-    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
-    state_what_is_held, state_withheld_variables, team_may_call,
+    offer_team_message, offer_team_tools, offer_tool_loader, offer_wait_for_message,
+    offer_web_search, offer_work_items, state_confinement, state_read_output_answer,
+    state_vet_content_answer, state_watching_route, state_what_is_beside, state_what_is_held,
+    state_withheld_variables, team_may_call,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -1669,9 +1672,13 @@ impl Jobs {
                 job.signal_outcome()
             } else if job.running.ended() {
                 how_it_ended(
-                    job.running.codes(),
-                    job.running.signals(),
-                    &job.running.closed(),
+                    &StepsEnded {
+                        codes: job.running.codes(),
+                        signals: job.running.signals(),
+                        closed: &job.running.closed(),
+                        handled: &[],
+                        hardened: job.running.hardened(),
+                    },
                     job.confinement.as_deref(),
                 )
             } else {
@@ -1767,9 +1774,13 @@ impl Jobs {
                 crate::report::JobEvent::Ended {
                     name,
                     outcome: how_it_ended(
-                        job.running.codes(),
-                        job.running.signals(),
-                        &job.running.closed(),
+                        &StepsEnded {
+                            codes: job.running.codes(),
+                            signals: job.running.signals(),
+                            closed: &job.running.closed(),
+                            handled: &[],
+                            hardened: job.running.hardened(),
+                        },
                         job.confinement.as_deref(),
                     ),
                 }
@@ -1889,27 +1900,74 @@ fn checkout_reader(beside: Beside) -> &'static str {
     }
 }
 
+/// What the driver knows of how each step of a run or job ended, read off the exit codes, the
+/// signals and the layout of the line, and nothing a step printed.
+///
+/// One argument rather than a list of slices, so what a later reading of the layout needs is added
+/// here once and not at the four places an ending is told.
+struct StepsEnded<'a> {
+    codes: &'a [Option<i32>],
+    signals: &'a [Option<i32>],
+    /// Steps ended by `SIGPIPE` behind a later step of the same pipeline that exited 0 (RUN-13).
+    closed: &'a [bool],
+    /// Steps of the left side of a `||` that failed and whose right side then ended well, so the
+    /// line went on after them on purpose (RUN-13). Empty for a job, which is one pipeline.
+    handled: &'a [bool],
+    /// Steps whose argument vector the compiler hardened, so a failure of one may be the option
+    /// the driver added (CMDLINE-18).
+    hardened: &'a [bool],
+}
+
+impl StepsEnded<'_> {
+    /// Which steps are not told as failures: those a later step of their pipeline closed, and
+    /// those a `||` handled.
+    fn excused(&self) -> Vec<bool> {
+        (0..self.codes.len())
+            .map(|at| {
+                self.closed.get(at).copied().unwrap_or(false)
+                    || self.handled.get(at).copied().unwrap_or(false)
+            })
+            .collect()
+    }
+
+    /// Which steps are told as handled: those a `||` handled that were not also closed.
+    fn not_handled(&self) -> Vec<bool> {
+        (0..self.codes.len())
+            .map(|at| {
+                !self.handled.get(at).copied().unwrap_or(false)
+                    || self.closed.get(at).copied().unwrap_or(false)
+            })
+            .collect()
+    }
+}
+
 /// How a job that has ended finished, read off the exit code and the signal of each of its steps.
 ///
 /// Structure and nothing else: no byte of what the pipeline printed reaches this. Failed rather
 /// than succeeded where a step did not exit zero, because a planner that waited for a build and was
 /// told it exited 0 reports a red build as green, and where the output is quarantined that sentence
 /// is the only account of it the planner ever gets.
-fn how_it_ended(
-    codes: &[Option<i32>],
-    signals: &[Option<i32>],
-    closed: &[bool],
-    confinement: Option<&str>,
-) -> crate::report::Outcome {
-    let failed = failed_steps(codes, signals, closed);
+fn how_it_ended(ended: &StepsEnded<'_>, confinement: Option<&str>) -> crate::report::Outcome {
+    let failed = failed_steps(ended.codes, ended.signals, &ended.excused());
+    let handled = failed_steps(ended.codes, ended.signals, &ended.not_handled());
     if !failed.is_empty() {
+        // A step the line handled is told beside the one it did not, so the planner is not left
+        // to think the earlier failure went unnoticed.
+        let detail = match handled.is_empty() {
+            true => failed,
+            false => format!("{failed} ({handled} and the line went on after ||)"),
+        };
         crate::report::Outcome::Failed {
-            detail: failed,
+            detail,
             confinement: confinement.map(str::to_string),
+            hardened_python: a_hardened_step_exited_nonzero(ended),
         }
-    } else if closed.iter().any(|closed| *closed) {
+    } else if !handled.is_empty() {
+        crate::report::Outcome::Handled { detail: handled }
+    } else if ended.closed.iter().any(|closed| *closed) {
         crate::report::Outcome::Closed {
-            steps: closed
+            steps: ended
+                .closed
                 .iter()
                 .enumerate()
                 .filter(|(_, closed)| **closed)
@@ -1919,6 +1977,22 @@ fn how_it_ended(
     } else {
         crate::report::Outcome::Succeeded
     }
+}
+
+/// Whether a step the compiler hardened exited with a non-zero code (CMDLINE-18).
+///
+/// Decided from the plan's marks and the exit codes alone, so the planner is told the driver added
+/// `-P` whether or not the failure was an import, which only what the step printed could say. A
+/// step a signal ended, or whose status was not read, has no code to read and is not counted. A
+/// step `SIGPIPE` ended behind a later step is such a step, so the closed marks need no second look.
+/// A step a `||` handled is not counted either: the line went on after it, so the sentence about the
+/// option would be about a failure the line meant to ignore.
+fn a_hardened_step_exited_nonzero(ended: &StepsEnded<'_>) -> bool {
+    ended.codes.iter().enumerate().any(|(at, code)| {
+        matches!(code, Some(code) if *code != 0)
+            && ended.hardened.get(at).copied().unwrap_or(false)
+            && !ended.handled.get(at).copied().unwrap_or(false)
+    })
 }
 
 /// The steps that did not exit zero, each numbered from 1 by its place among the steps that ran,
@@ -3959,6 +4033,28 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
             message::team_message(policy, tools, reporter, &arguments)
+        }
+        // A delegate that is a task of a shared-goal board may wait for a message from another
+        // (DELEGATE-57). A delegate of an explicit-tasks board, and anything else, is answered as an
+        // unknown name.
+        "wait_for_message"
+            if tools.delegated
+                && policy.swarm()
+                && tools
+                    .team
+                    .as_ref()
+                    .is_some_and(|team| team.mail.is_shared_goal()) =>
+        {
+            wait_for_message::wait_for_message(tools, &arguments)
+        }
+        // The peers of a board that opted in share a list of open work (TEAMBOARD-9). A delegate of
+        // a board with no list, or a turn that is not a delegate, is answered as an unknown name.
+        "work_items"
+            if tools.delegated
+                && policy.swarm()
+                && tools.team.as_ref().is_some_and(|team| team.mail.has_work()) =>
+        {
+            work_items::work_items(policy, tools, &arguments)
         }
         // Offered only with `swarm` on and never to a delegate, so with it off, or from a
         // delegate, a call is answered as an unknown name is (TEAMBOARD-4).
@@ -14339,8 +14435,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             let text = crate::exec::both_streams(&ran.stdout, &ran.stderr);
 
             // A line with a sandbox that did not exit zero earns one request for a line with none.
-            // Read off the exit codes and whether the deadline stopped it, not off what it printed.
-            if confinement.is_some() && ran.stopped.is_none() && !ran.stages_ended_well() {
+            // Read off the exit codes, the layout of the line and whether the deadline stopped it,
+            // not off what it printed. A step a `||` handled does not earn it: the line went on
+            // after it on purpose, so the sandbox is not what the planner should look at (RUN-13).
+            if confinement.is_some() && ran.stopped.is_none() && !ran.unhandled_stages_ended_well()
+            {
                 tools.confined_failures.note();
             }
 
@@ -14385,9 +14484,13 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                         .profile_offering(&plan.steps(), unconfined_is_offered(policy, tools))
                 });
                 how_it_ended(
-                    &ran.codes,
-                    &ran.signals,
-                    &ran.closed,
+                    &StepsEnded {
+                        codes: &ran.codes,
+                        signals: &ran.signals,
+                        closed: &ran.closed,
+                        handled: &ran.handled,
+                        hardened: &ran.hardened,
+                    },
                     confinement.as_deref(),
                 )
             };
@@ -15365,9 +15468,13 @@ fn job_output<S: Sink, R: Reporter>(
         job.signal_outcome()
     } else if ended {
         how_it_ended(
-            job.running.codes(),
-            job.running.signals(),
-            &job.running.closed(),
+            &StepsEnded {
+                codes: job.running.codes(),
+                signals: job.running.signals(),
+                closed: &job.running.closed(),
+                handled: &[],
+                hardened: job.running.hardened(),
+            },
             job.confinement.as_deref(),
         )
     } else if kill {
@@ -18349,6 +18456,12 @@ mod tests {
     /// told (MSG-1 to MSG-5, MSG-10, MSG-12).
     mod session_messages;
     mod team_board;
+
+    /// DELEGATE-57: the named groups of a shared-goal board and the bounded wait for a message.
+    mod groups;
+
+    /// TEAMBOARD-9: the open-work list the peers of a shared-goal board share.
+    mod work_items;
 
     /// TRUST-4 at the `read_file` call: the stamp is taken beside the preview and handed to the
     /// vouch, so a yes given while a `run` line started is not spent on the file.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/agent", "crates/approval", "crates/backtrace", "crates/bedrock", "crates/browser", "crates/choice", "crates/i18n", "crates/session", "crates/diag", "crates/stamp", "crates/tui", "crates/aichat", "crates/cli", "crates/config", "crates/connector", "crates/core", "crates/filetype", "crates/herdr", "crates/listener", "crates/lsp", "crates/mcp", "crates/mentions", "crates/net", "crates/qr", "crates/sandbox", "crates/sandbox-rules", "crates/schedule", "crates/session-client", "crates/session-bindings", "crates/session-presenter", "crates/signing", "crates/skus", "crates/ui-bridge", "crates/ui-files", "crates/update", "crates/usage-ping", "crates/view-wire", "crates/windows-setup"]
+members = ["crates/agent", "crates/approval", "crates/backtrace", "crates/bedrock", "crates/browser", "crates/choice", "crates/i18n", "crates/session", "crates/diag", "crates/stamp", "crates/tui", "crates/aichat", "crates/cli", "crates/config", "crates/connector", "crates/core", "crates/filetype", "crates/herdr", "crates/listener", "crates/lsp", "crates/mcp", "crates/mentions", "crates/net", "crates/qr", "crates/sandbox", "crates/sandbox-rules", "crates/schedule", "crates/session-client", "crates/session-bindings", "crates/session-presenter", "crates/signing", "crates/skus", "crates/ui-bridge", "crates/ui-files", "crates/update", "crates/usage-ping", "crates/view-wire", "crates/voice", "crates/windows-setup"]
 
 exclude = ["third_party/crossterm", "third_party/ratatui-image"]
 
@@ -89,7 +89,21 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # I/O, which the decoder the tests read frames back with needs. The one crate it brings is `twox-hash`,
 # for the checksum, with only its `xxhash64`.
 ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"] }
+# Bundled Mozilla root certificates for rustls WebSocket TLS connections. Already in Cargo.lock
+# at this version through ureq, so nothing new is compiled.
+webpki-roots = "1.0"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Zeroizes a Transport's copy of the client-key passphrase when that Transport is dropped (NET-11):
+# a clone made from the process-wide shared one, and the one a test or `doctor` builds. The shared
+# Transport itself is a static this process never drops, so its own copy, and a copy a settings
+# file stated and left behind in CLIENT_FROM_FILE, last for the life of the process either way.
+# Already in Cargo.lock at this version through pkcs8/der, which use it to zeroize the decrypted key
+# document; this makes it a direct dependency so bravebot-net can zeroize the passphrase string
+# itself, the one secret on that path der's own zeroizing types do not cover. No build script and
+# no native code, MIT or Apache-2.0, maintained by RustCrypto. The alternative is a hand-written
+# `Drop` that overwrites the string's bytes, which needs a volatile write the compiler cannot
+# optimize away, exactly what this crate exists to get right once.
+zeroize = "1"
 # `unstable-rendered-line-info` is `Paragraph::line_count`, which is how the transcript knows
 # how tall it will be once wrapped. Counting logical lines instead loses the bottom of any reply
 # that wraps, and counting wrapped rows by hand means guessing at the widget's own rules.

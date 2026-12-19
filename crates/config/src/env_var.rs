@@ -246,21 +246,33 @@ pub const SUBPROCESS_ENV_SCRUB: &str = "BRAVEBOT_SUBPROCESS_ENV_SCRUB";
 
 /// The credentials this agent holds, which are removed from the environment of a program it runs.
 ///
-/// The signing key, the key id, the crash report submission URL and the Bedrock API key
-/// (`AWS_BEARER_TOKEN_BEDROCK`), which are always withheld. The variables a gateway's provider
-/// block names are withheld as well, read from the configuration by [`crate::scrub`] rather than
-/// listed here. The first two name a secret that reaches Brave's backend, the third carries the
-/// token that adds reports to a Backtrace project, and the fourth is the key a Bedrock request
-/// carries as a bearer token. No subprocess has any use for one: a program the planner chose is
-/// doing whatever the person approved, never authenticating as this agent. Everything else is left
-/// alone, including the endpoints and the model names, which are hosts and identifiers rather than
-/// secrets.
+/// The signing key, the key id, the crash report submission URL, the Bedrock API key
+/// (`AWS_BEARER_TOKEN_BEDROCK`) and the client-key passphrase (NET-11), which are always withheld.
+/// The variables a gateway's provider block names are withheld as well, read from the configuration
+/// by [`crate::scrub`] rather than listed here. The first two name a secret that reaches Brave's
+/// backend, the third carries the token that adds reports to a Backtrace project, the fourth is the
+/// key a Bedrock request carries as a bearer token, and the fifth opens the private key a mTLS
+/// handshake presents. No subprocess has any use for one: a program the planner chose is doing
+/// whatever the person approved, never authenticating as this agent and never presenting its
+/// client certificate. Everything else is left alone, including the endpoints and the model names,
+/// which are hosts and identifiers rather than secrets.
+///
+/// `CLIENT_KEY_PASSPHRASE` is also in [`CLIENT_CERT`] and read by [`person_only`]: a checkout's
+/// files decide nothing for it, the same as the other names there, and it is withheld from a
+/// subprocess as well, the same as [`BEDROCK_BEARER_TOKEN`] is despite also being in [`BEDROCK`].
+/// The two lists answer different questions and a name can be the answer to both.
 ///
 /// **Not a list of every credential on the machine.** `AWS_PROFILE`, `GITHUB_TOKEN` and the rest of
 /// the user's own environment stay, because `run aws s3 ls` and `run gh pr list` are things people
 /// ask for and a name-matching filter cannot tell one of those from an exfiltration. What holds
 /// here is narrow and exact: this agent's own secrets are not handed to programs it starts.
-pub const SCRUBBED: [&str; 4] = [SIGNING_KEY, KEY_ID, CRASH_REPORT_URL, BEDROCK_BEARER_TOKEN];
+pub const SCRUBBED: [&str; 5] = [
+    SIGNING_KEY,
+    KEY_ID,
+    CRASH_REPORT_URL,
+    BEDROCK_BEARER_TOKEN,
+    CLIENT_KEY_PASSPHRASE,
+];
 
 /// How this copy of bravebot was installed, set by a launcher that knows.
 ///

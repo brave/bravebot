@@ -169,6 +169,7 @@ Refused, as a compile error with the offending span named:
 | `(` or `)` written onto the end of an argument | grouping is syntax, so an argument holding a parenthesis has to be quoted, and the refusal says so |
 | a program that cannot be found after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument, such as `--format=%h\|%an` | the character ends the command and the text after it is looked up as a program; the refusal names the separator and says to quote the whole argument where the character is meant as text. After a space the separator is a pipeline or a sequence the writer meant, and the refusal is the plain one |
 | a redirection whose target is a pattern or brace expression, including a `<` or `>` written inside an argument such as `--format=%an <%ae>%G?` | a destination worked out from what is on disk is a destination that moves when the tree does; the refusal names the operator it read and says to quote the whole argument where the character is meant as text |
+| a redirection operator followed by the end of the line, a `\|`, `\|\|`, `;`, `&&` or `)`, including a `<` or `>` written inside an argument such as `--format=%h\|%an <%ae>\|%s` | the operator has no file to name; the refusal names the operator it read and says to quote the whole argument where the character is meant as text |
 | a glob in program position | a program worked out from what is on disk is a program that changes when the tree does |
 
 **A refusal returns an error and runs nothing.** There is no degraded mode, no "fall back to
@@ -227,6 +228,7 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::a_parenthesis_not_written_onto_an_argument_keeps_the_general_refusal`
 `verified-by: bravebot_agent::cmdline::a_program_not_found_after_a_separator_written_onto_an_argument_says_to_quote_it`
 `verified-by: bravebot_agent::cmdline::a_redirection_target_that_is_not_one_path_names_its_operator_and_says_to_quote`
+`verified-by: bravebot_agent::cmdline::a_redirection_with_no_target_names_its_operator_and_says_to_quote`
 `verified-by: bravebot_agent::cmdline::a_pattern_in_program_position_is_refused`
 `verified-by: bravebot_agent::cmdline::quoting_makes_a_refused_construct_ordinary_text`
 `verified-by: bravebot_agent::cmdline::a_line_that_half_compiles_yields_nothing`
@@ -1651,6 +1653,16 @@ so a rule for `python3 build.py` still covers the line. The text the planner is 
 vector that runs. A step records that the first argument was inserted by the compiler
 (`Step::hardened`), set from the name and the line's own words only.
 
+A step that exited non-zero with `Step::hardened` set adds one sentence to how the run ended
+([RUN-13](run.md#RUN-13)), in the foreground and for a background job: bravebot started python
+with `-P`, so the script directory is not on the module path, and if the failure is an import
+error the planner sets `PYTHONPATH` to that directory or runs with `env PYTHONPATH=.`. It is said
+for every non-zero exit of such a step, whether the step failed on an import or not, because only
+what the step printed could tell the two apart and the driver does not branch on what a step
+printed ([LABEL-4](../labels.md#LABEL-4)). The sentence is worded as a condition so that it stays
+true after an exit that was not an import error. A step that exited 0, one a signal ended, and a
+step the compiler did not harden do not add it.
+
 A line that needs a sibling module of its script, or of the working directory, names it with an
 explicit module path (`PYTHONPATH=. python3 ...` is an assignment and is asked about as
 [RUN-8](run.md#RUN-8) says, `env PYTHONPATH=. python3 ...` shows the assignment in the argv) or
@@ -1675,6 +1687,12 @@ and installed packages may rely on.
 `verified-by: bravebot_agent::cmdline::a_python_line_that_already_isolates_its_path_is_not_changed`
 `verified-by: bravebot_agent::cmdline::a_link_is_hardened_by_the_file_it_leads_to`
 `verified-by: bravebot_agent::cmdline::the_marks_of_a_hardened_step_stay_with_their_arguments`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_failed_hardened_step_is_told_the_driver_started_python_with_p`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::the_hardened_python_sentence_needs_the_failed_step_to_be_the_hardened_one`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::the_hardened_python_sentence_comes_before_the_confinement_sentence`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_hardened_step_closed_by_the_next_does_not_earn_the_sentence`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_failed_background_python_is_told_the_driver_started_it_with_p`
+`verified-by: bravebot_agent::turn::a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not`
 `verified-by: bravebot_agent::cmdline::the_rules_are_asked_about_the_words_the_line_wrote`
 `verified-by: bravebot_agent::cmdline::the_vector_that_is_shown_and_told_is_the_hardened_one`
 `verified-by: bravebot_core::command::a_hardened_step_hides_its_inserted_option_from_the_rules_and_not_from_its_key`

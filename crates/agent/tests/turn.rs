@@ -42675,6 +42675,38 @@ fn result_of_running_line(
     message_from(&second, "Result of run").to_string()
 }
 
+/// RUN-13: a failure the line handled with `||` is told as an exit 0 that names the step, and a
+/// confined turn adds no confinement paragraph. A failure the line did not handle (`false ; echo
+/// done`, `false || false`) is still told as one. The faults rejected are the line told as failed
+/// beside a fallback that worked, and the handled rule applied to every non-zero step.
+#[test]
+#[cfg(unix)]
+fn a_failure_the_line_went_on_after_with_or_is_told_as_handled_and_another_is_not() {
+    if cannot_confine_here() {
+        return;
+    }
+    let scratch = Scratch::new("run-status-handled");
+    let mode = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+    let handled = result_of_running_line(&scratch.path, "false || true", mode);
+    assert!(
+        handled.contains("It exited 0. step 1 exited 1 and the line went on after ||."),
+        "{handled}"
+    );
+    assert!(!handled.contains("It failed"), "{handled}");
+    assert!(!handled.contains("Confinement"), "{handled}");
+
+    let unhandled = result_of_running_line(&scratch.path, "false ; true", mode);
+    assert!(
+        unhandled.contains("It failed: step 1 exited 1."),
+        "{unhandled}"
+    );
+    let both = result_of_running_line(&scratch.path, "false || false", mode);
+    assert!(
+        both.contains("It failed: step 1 exited 1, step 2 exited 1."),
+        "{both}"
+    );
+}
+
 /// RUN-13: the issue's own shape. The producer is ended by SIGPIPE when `head` has read what it
 /// wanted, and the planner is told the run exited 0 with the step that stopped, and is given no
 /// confinement paragraph for a result that is complete. The fault it rejects is the step named as
@@ -42728,6 +42760,88 @@ fn a_step_killed_beside_head_is_still_told_as_a_failure() {
         result.contains("It failed: step 1 was ended by signal 13 (SIGPIPE)"),
         "{result}"
     );
+}
+
+/// CMDLINE-18, RUN-13: a Python the compiler started with `-P` that exits non-zero is told to the
+/// planner with the sentence about the option, in the result of a real run, so the wording is the
+/// text a planner receives and not only what `describe` returns. A line the compiler did not
+/// harden (`false`) that fails the same way is told without it. The regressions it rejects are a
+/// result that omits the option the driver added, and a sentence said for every failed line.
+#[test]
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not() {
+    if cannot_confine_here() {
+        return;
+    }
+    let scratch = Scratch::new("run-status-hardened-python");
+    let Some(real) = bravebot_agent::programs::resolve("python3", std::path::Path::new("/")) else {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    };
+    let versioned = real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("python3."));
+    let new_enough = std::process::Command::new(&real)
+        .args([
+            "-c",
+            "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)",
+        ])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !versioned || !new_enough {
+        eprintln!("skipped: python3 here is not a versioned interpreter of 3.11 or later");
+        return;
+    }
+    std::os::unix::fs::symlink(&real, scratch.path.join("python3")).expect("link the interpreter");
+    let mode = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+
+    let hardened =
+        result_of_running_line(&scratch.path, "./python3 -c 'import nosuchmodule'", mode);
+    assert!(
+        hardened.contains("It failed: step 1 exited 1."),
+        "{hardened}"
+    );
+    assert!(hardened.contains("started python with -P"), "{hardened}");
+    assert!(hardened.contains("PYTHONPATH"), "{hardened}");
+
+    let left_as_written =
+        result_of_running_line(&scratch.path, "./python3 -I -c 'import nosuchmodule'", mode);
+    assert!(
+        left_as_written.contains("It failed: step 1 exited 1."),
+        "{left_as_written}"
+    );
+    assert!(
+        !left_as_written.contains("started python with -P"),
+        "{left_as_written}"
+    );
+
+    // The brief's shape: a sibling module that only the script directory supplies.
+    std::fs::write(scratch.path.join("a.py"), "x = 1\n").expect("write a.py");
+    std::fs::write(scratch.path.join("b.py"), "from a import *\n").expect("write b.py");
+    let sibling = result_of_running_line(&scratch.path, "./python3 b.py", mode);
+    assert!(sibling.contains("It failed: step 1 exited 1."), "{sibling}");
+    assert!(sibling.contains("started python with -P"), "{sibling}");
+    let control = result_of_running_line(&scratch.path, "env PYTHONPATH=. ./python3 b.py", mode);
+    assert!(control.contains("It exited 0."), "{control}");
+    assert!(!control.contains("started python with -P"), "{control}");
+
+    // Marks follow the steps across the pipelines of a line joined with `;`.
+    let later = result_of_running_line(
+        &scratch.path,
+        "./python3 -c 'pass' ; ./python3 -c 'import nosuchmodule'",
+        mode,
+    );
+    assert!(later.contains("It failed: step 2 exited 1."), "{later}");
+    assert!(later.contains("started python with -P"), "{later}");
+    let earlier = result_of_running_line(
+        &scratch.path,
+        "./python3 -c 'pass' ; ./python3 -I -c 'import nosuchmodule'",
+        mode,
+    );
+    assert!(earlier.contains("It failed: step 2 exited 1."), "{earlier}");
+    assert!(!earlier.contains("started python with -P"), "{earlier}");
 }
 
 /// The exit status is structure rather than content, so it is told even where none of the bytes
@@ -42897,6 +43011,7 @@ fn a_turn_tells_the_planner_which_variables_run_removes() {
         "`BRAVE_SERVICES_KEY_ID`",
         "`BACKTRACE_SUBMIT_URL`",
         "`AWS_BEARER_TOKEN_BEDROCK`",
+        "`BRAVEBOT_CLIENT_KEY_PASSPHRASE`",
         "says nothing about whether the person set it",
     ] {
         assert!(
@@ -45642,6 +45757,49 @@ fn a_request_for_no_sandbox_before_a_confined_line_failed_is_refused_unasked() {
         said.contains("run the same line with the sandbox first, in the foreground"),
         "the refusal does not say what to do: {said}"
     );
+}
+
+/// SANDBOX-29, RUN-13: a line whose only failed step a `||` handled earns no request for no
+/// sandbox, so a request after it is refused before anybody is asked and does not run, and the same
+/// request after `false ; true`, which did fail, is put to the person and runs. The regression it
+/// rejects is a handled failure counted as a confined failure, which points the planner at the
+/// sandbox for a failure the line meant to ignore.
+#[test]
+fn a_failure_the_line_handled_with_or_earns_no_request_for_no_sandbox() {
+    if cannot_confine_here() {
+        return;
+    }
+    let after = |name: &str, line: &str| {
+        let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+        let seen = confirmer.seen.clone();
+        let result = runs(
+            name,
+            vec![
+                serde_json::json!({ "command": line }),
+                serde_json::json!({ "command": writing_the_marker(name, "first"), "unconfined": true }),
+            ],
+            bravebot_sandbox::SandboxMode::WorkspaceWrite,
+            bravebot_agent::PermissionMode::default(),
+            trusting_the_workspace(),
+            no_programs,
+            &mut confirmer,
+        );
+        let asked = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.unconfined);
+        clear_the_markers(name);
+        (result.first_wrote, asked)
+    };
+    let (wrote, asked) = after("unconfined-after-handled", "false || true");
+    assert!(
+        !wrote,
+        "a handled failure earned the request and the line ran"
+    );
+    assert!(!asked, "the person was asked after a handled failure");
+    let (wrote, asked) = after("unconfined-after-unhandled", "false ; true");
+    assert!(asked && wrote, "an unhandled failure earned no request");
 }
 
 /// SANDBOX-29: a line stopped at its deadline earns no request for no sandbox, since it was cut
@@ -92703,11 +92861,12 @@ fn a_failed_read_of_a_dropped_file_or_an_attachment_carries_no_name() {
 }
 
 /// BACKEND-53: the client makes its attempts at the model it was asked for, and the request after
-/// them names the fallback the person's settings gave. A 503 is attempted three times and a 529,
+/// them names the fallback the person's settings gave. A 503 or a 520, which a proxy in front of
+/// the service answers when the service is unreachable, is attempted three times and a 529,
 /// which the client does not send again, once.
 #[test]
 fn a_model_the_service_keeps_failing_is_followed_by_a_request_naming_the_fallback() {
-    for (status, attempts) in [(503, 3), (529, 1)] {
+    for (status, attempts) in [(503, 3), (520, 3), (529, 1)] {
         let scratch = Scratch::new("fallback-after-overload");
         let workspace = Workspace::new(&scratch.path).expect("workspace");
 

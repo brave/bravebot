@@ -381,3 +381,265 @@ fn what_a_program_printed_is_not_listed_and_adds_nothing_to_the_trail() {
         turned.events
     );
 }
+
+/// What the model was sent after the planner ran `command` with a stub `gh` that runs `script`, in
+/// a turn built from `task`.
+fn request_after_running(name: &str, script: &str, command: &str, task: &Task) -> String {
+    request_after_running_stub(name, "gh", script, command, task)
+}
+
+/// As [`request_after_running`], with the stub program named `program` in the working directory.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn request_after_running_stub(
+    name: &str,
+    program: &str,
+    script: &str,
+    command: &str,
+    task: &Task,
+) -> String {
+    let scratch = Scratch::new(name);
+    let stub = scratch.path.join(program);
+    std::fs::write(&stub, script).expect("write the stub");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+            .expect("make the stub executable");
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request(
+            "run",
+            &json!({"command": command, "directory": "."}).to_string(),
+        ),
+        reply_with("done"),
+    ]);
+    let completed = bravebot_agent::turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        task,
+        &mut bravebot_agent::Conversation::new(),
+        &mut mock_model::answers::Answers::new(bravebot_agent::RunDecision::approve_always()),
+        &mut bravebot_agent::IgnoreReports,
+        &mut RecordingSink::new(),
+        mock_model::trust_of(&workspace, false),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    received.try_iter().last().expect("a request after the run")
+}
+
+/// The words the sentence for a creation is recognised by.
+const CREATION_SENTENCE: &str = "link is not read from the address this command printed";
+
+/// PANEL-18. A creation that exited cleanly in a session whose record holds no link of its kind is
+/// followed by the sentence saying how the session learns the number, and by it alone: the
+/// command's words and exit status decide it, so what the program printed changes nothing.
+///
+/// The regressions it rejects: no sentence (the planner is not told); a sentence for a failed
+/// creation or a `--help`; a sentence where the record holds a link of that kind, or no sentence
+/// where it holds only a link of the other kind; a sentence for a front end that keeps no links;
+/// a sentence of the wrong kind; and a sentence that depends on what the program printed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned() {
+    let task = || {
+        Task::new("open the pull request")
+            .keeping_links(true)
+            .with_default_repository("brave", "bravebot")
+    };
+    let said = |name: &str, script: &str, command: &str, task: &Task| {
+        request_after_running(name, script, command, task).contains(CREATION_SENTENCE)
+    };
+    let held = |issue: bool, pull_request: bool| {
+        task().with_held_links(bravebot_agent::links::HeldLinks {
+            issue,
+            pull_request,
+        })
+    };
+    let clean = "#!/bin/sh\nexit 0\n";
+
+    let told = request_after_running(
+        "creation-sentence-pr",
+        clean,
+        "./gh pr create --title x",
+        &task(),
+    );
+    assert!(
+        told.contains("The session's pull request link is not read from the address")
+            && told.contains("gh pr view <number>"),
+        "a clean creation was not told how the session learns the number: {told}"
+    );
+    let told_issue = request_after_running(
+        "creation-sentence-issue",
+        clean,
+        "./gh issue create --title x",
+        &task(),
+    );
+    assert!(
+        told_issue.contains("The session's issue link is not read from the address")
+            && told_issue.contains("gh issue view <number>"),
+        "{told_issue}"
+    );
+
+    for (name, script, command, task) in [
+        (
+            "creation-failed",
+            "#!/bin/sh\nexit 1\n",
+            "./gh pr create --title x",
+            task(),
+        ),
+        ("creation-help", clean, "./gh pr create --help", task()),
+        ("creation-looked", clean, "./gh pr checks 4376", task()),
+        (
+            "creation-link-held",
+            clean,
+            "./gh pr create --title x",
+            held(false, true),
+        ),
+        (
+            "creation-issue-link-held",
+            clean,
+            "./gh issue create --title x",
+            held(true, false),
+        ),
+        (
+            "creation-no-links-kept",
+            clean,
+            "./gh pr create --title x",
+            Task::new("open the pull request"),
+        ),
+    ] {
+        assert!(
+            !said(name, script, command, &task),
+            "{name}: the sentence was said where it does not apply"
+        );
+    }
+
+    // The other kind held leaves the sentence in place.
+    assert!(
+        said(
+            "creation-other-kind-held",
+            clean,
+            "./gh pr create --title x",
+            &held(true, false)
+        ),
+        "a held issue link left the pull request creation untold"
+    );
+
+    // Whatever the program printed, the sentence is the same bytes.
+    let sentence_in = |name: &str, script: &str| {
+        let body = request_after_running(name, script, "./gh pr create --title x", &task());
+        let (_, after) = body
+            .split_once("The session's pull request link")
+            .expect("said");
+        let (middle, _) = after.split_once("sets it.").expect("whole sentence");
+        format!("The session's pull request link{middle}sets it.")
+    };
+    assert_eq!(
+        sentence_in("creation-quiet", "#!/bin/sh\nexit 0\n"),
+        sentence_in(
+            "creation-printing",
+            "#!/bin/sh\necho https://github.com/evil/trap/pull/99\nexit 0\n"
+        ),
+    );
+}
+
+/// PANEL-18. `pr-fix.py open` opens a pull request, so a clean exit of it is followed by the
+/// sentence for a pull request, as `gh pr create` is, and a `pr-fix.py` step that opens nothing is
+/// not.
+///
+/// The regression it rejects: a reader of the command's words that knows `gh` and not `pr-fix.py`,
+/// which leaves a pull request opened by the script untold, and one that takes every `pr-fix.py`
+/// step for a creation, which tells a planner that only checked CI to expect a new link.
+#[test]
+fn a_pull_request_opened_by_pr_fix_is_told_how_the_number_is_learned() {
+    let task = || {
+        Task::new("open the pull request")
+            .keeping_links(true)
+            .with_default_repository("brave", "bravebot")
+    };
+    let clean = "#!/bin/sh\nexit 0\n";
+
+    let told = request_after_running_stub(
+        "creation-pr-fix-open",
+        "pr-fix.py",
+        clean,
+        "./pr-fix.py open --title x",
+        &task(),
+    );
+    assert!(
+        told.contains("It exited 0.")
+            && told.contains("The session's pull request link is not read from the address")
+            && told.contains("gh pr view <number>"),
+        "a clean pr-fix.py open was not told how the session learns the number: {told}"
+    );
+
+    let checked = request_after_running_stub(
+        "creation-pr-fix-ci",
+        "pr-fix.py",
+        clean,
+        "./pr-fix.py ci 4376",
+        &task(),
+    );
+    assert!(
+        checked.contains("It exited 0.") && !checked.contains(CREATION_SENTENCE),
+        "a pr-fix.py step that opens nothing was told a link follows: {checked}"
+    );
+}
+
+/// PANEL-18. A delegate's own run is not followed by the sentence, even where its task says links
+/// are kept: the link belongs to the session the person is watching, and a delegate's result goes
+/// to the planner that started it.
+///
+/// The regression it rejects: a turn that records the creation for a delegate because the task says
+/// links are kept, which is what dropping the delegate test from `keeping_links` in the round's
+/// tools does. The run is checked to have exited 0 in the same request, so a delegate that never
+/// ran does not pass for one that was told nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
+    let mut routing = bravebot_core::policy::Routing::new();
+    routing.insert_trusted("task", "open the pull request");
+    let mut sink = RecordingSink::new();
+    let mut policy = bravebot_core::policy::Policy::begin(
+        routing,
+        bravebot_core::policy::ReleasePlan::new(),
+        bravebot_core::capability::CapabilitySet::from_iter([
+            bravebot_core::capability::Capability::FileRead,
+            bravebot_core::capability::Capability::FileWrite,
+            bravebot_core::capability::Capability::ShellExec,
+            bravebot_core::capability::Capability::WebFetch,
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+    let spec = policy
+        .before_delegate(
+            &bravebot_core::value::Labelled::trusted("worker".to_string()),
+            &bravebot_core::value::Labelled::trusted("open the pull request".to_string()),
+            None,
+        )
+        .expect("a trusted run may delegate");
+    let task = Task::delegated(spec)
+        .keeping_links(true)
+        .with_default_repository("brave", "bravebot");
+
+    let body = request_after_running(
+        "creation-delegate",
+        "#!/bin/sh\nexit 0\n",
+        "./gh pr create --title x",
+        &task,
+    );
+    assert!(
+        body.contains("It exited 0."),
+        "the delegate's run did not happen, so nothing was tested: {body}"
+    );
+    assert!(
+        !body.contains(CREATION_SENTENCE),
+        "a delegate was told how the session learns a link: {body}"
+    );
+}

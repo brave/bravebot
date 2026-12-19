@@ -6606,6 +6606,20 @@ fn work(work: Work) {
         .with_spend_limit(state.spend_limit.clone(), state.tokens)
         // This front end writes the links `set_link` records to the session record (SETLINK-2).
         .keeping_links(true)
+        .with_held_links(
+            state
+                .handle
+                .as_ref()
+                .map(|stored| bravebot_agent::links::HeldLinks {
+                    issue: stored
+                        .link(bravebot_session::sessions::Link::Issue)
+                        .is_some(),
+                    pull_request: stored
+                        .link(bravebot_session::sessions::Link::PullRequest)
+                        .is_some(),
+                })
+                .unwrap_or_default(),
+        )
         .in_front_end(front_end)
         .with_model(model)
         .with_effort(effort)
@@ -7401,7 +7415,8 @@ impl bravebot_agent::servers::Asker for FollowingTheMode<'_> {
 /// are `null` otherwise. `chosen` is the model that was asked for, which decides one category below.
 ///
 /// `failureMessage` is the agent's own failure line for a request that did not get through, for a
-/// reply that went quiet past the gap, and for a reply that reached its output limit, from the one
+/// reply that went quiet past the gap, for a reply that reached its output limit, and for a
+/// configured gateway's 404, from the one
 /// function the terminal's line is made by ([`bravebot_session::sessions::failure_words`]), so the
 /// window says the cause, the figure, the setting and the next step in the same words and keeps no
 /// table of them (BACKEND-37). It is joined into one sentence, as the card says a failure, and is
@@ -7494,13 +7509,15 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
 }
 
 /// Whether the window is sent the agent's line for a failure, chosen by its closed category and
-/// cause: a request that did not get through, a reply that went quiet past the gap, and a reply
-/// that reached its output limit.
+/// cause: a request that did not get through, a reply that went quiet past the gap, a reply
+/// that reached its output limit, and a configured gateway's 404, which has no endpoint for the
+/// model and account.
 fn says_the_agents_line(diagnosis: bravebot_agent::Diagnosis) -> bool {
     matches!(
         diagnosis.category,
         bravebot_agent::Category::Transport | bravebot_agent::Category::TooLong
     ) || bravebot_session::sessions::went_quiet_past_the_gap(diagnosis)
+        || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis)
 }
 
 /// The terminal's words as the window draws them, and the words they write between backticks. The

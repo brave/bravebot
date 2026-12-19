@@ -56,7 +56,7 @@ An open loop is one of these, and nothing else:
 | Kind | Open while |
 |---|---|
 | unbuilt changes | a file has been written since the last command ran, by the work record ([GROUND-1](grounding.md#GROUND-1)) |
-| a failed command | the last command line that ran ended with a non-zero status, or was stopped |
+| a failed command | the last command line that ran had a step that ended with a non-zero status, one a `\|\|` handled included ([RUN-13](tools/run.md#RUN-13)), or was stopped |
 | open todos | the task list has items that are not done and not cancelled ([TODO-2](tools/todo-write.md#TODO-2), [TODO-3](tools/todo-write.md#TODO-3)) |
 | running jobs | a background job is still running ([RUN-15](tools/run.md#RUN-15)) |
 | kept checkouts | a delegate's checkout was kept and has been neither applied nor removed ([CHECKOUT-15](checkouts.md#CHECKOUT-15)). Applied means its files came back, by `/checkouts apply` or the planner's `apply_checkout` ([CHECKOUT-14](checkouts.md#CHECKOUT-14)), and the record keeps it |

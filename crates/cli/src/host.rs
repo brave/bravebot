@@ -487,6 +487,10 @@ pub(crate) struct Hosting {
     pub(crate) inbox: Arc<dyn Inbox>,
     /// How this session's planner reaches the other background sessions (MSG-1, MSG-5).
     pub(crate) courier: Arc<dyn Courier>,
+    /// The model and level the person typed when they started this session, read again from the
+    /// session's directory by every process that hosts it. They outrank the stored and configured
+    /// ones for this session only and are written to none of them (BG-2).
+    pub(crate) choice: bravebot_session::jobs::LaunchChoice,
 }
 
 impl Hosting {
@@ -511,7 +515,12 @@ impl Hosting {
             watch: Box::new(Watching(Arc::clone(shared))),
             after_an_interruption: false,
             inbox: Arc::clone(shared) as Arc<dyn Inbox>,
+            choice: bravebot_session::jobs::LaunchChoice::default(),
         }
+    }
+
+    pub(crate) fn choosing(self, choice: bravebot_session::jobs::LaunchChoice) -> Self {
+        Self { choice, ..self }
     }
 
     pub(crate) fn after_an_interruption(self, interrupted: bool) -> Self {
@@ -947,6 +956,14 @@ mod socket {
         let Some(roster) = Roster::writable() else {
             return ExitCode::FAILURE;
         };
+        // What the person typed for the model and level, read from the session's directory on every
+        // start and never taken, so a session started again by `reply`, `attach` or the supervisor
+        // runs as it was started. The file is read back from disk, so it is checked again; one that
+        // is there and cannot be read as a choice ends the start rather than run on another model
+        // than the one typed. Read before the first prompt is taken, which is left for the next try.
+        let Ok(choice) = roster.launch_choice(id) else {
+            return ExitCode::FAILURE;
+        };
         // Left by a terminal that was asked to start a session. Nothing else has anything to start
         // with, and a process run by hand finds nothing here (BG-2).
         let Some(first) = roster.take_first_prompt(id) else {
@@ -996,7 +1013,11 @@ mod socket {
                 std::thread::spawn(move || serve(stream, &shared, &token));
             }
         });
-        let code = crate::plain::hosted(Hosting::of(&shared).after_an_interruption(interrupted));
+        let code = crate::plain::hosted(
+            Hosting::of(&shared)
+                .after_an_interruption(interrupted)
+                .choosing(choice),
+        );
         shared.finish();
         code
     }

@@ -68,8 +68,9 @@ use crate::flags::{
     without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
 };
 use crate::invocation::{
-    Given, Invocation, approve_input_lines_conflict, input_lines_conflict, limit_not_with_a_goal,
-    limit_not_with_a_manifest, manifest_conflict, parse_invocation, prompt_to_open_on,
+    Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
+    limit_not_with_a_goal, limit_not_with_a_manifest, manifest_conflict, parse_invocation,
+    prompt_to_open_on,
 };
 use crate::model::{
     model_asked_for, model_for_this_run, model_not_served, nothing_serves,
@@ -890,7 +891,8 @@ fn background_start(
     prompts: &SystemPrompts,
 ) -> ExitCode {
     // Every one-shot option `parse_invocation` reads, less `--processor-model` (already refused
-    // below, with `carried`): a condition is judged by the run that took it (CLI-35), a limit is
+    // below, with `carried`) and `--model` and `--effort`, which `--bg` reads before its prompt and
+    // refuses by name after it (BG-2): a condition is judged by the run that took it (CLI-35), a limit is
     // counted by the run that was given it (CLI-38), and the rest name a model, a file, a session or
     // a result shape for the one-shot run that reads them. The words after `--bg` are all one
     // prompt, so none of this is read, and each is refused by the name of the first that appears
@@ -898,8 +900,6 @@ fn background_start(
     const ONE_SHOT_OPTIONS: &[&str] = &[
         "--goal",
         "--mode",
-        "--model",
-        "--effort",
         "--advisor",
         "--file",
         "--session-ref",
@@ -925,16 +925,23 @@ fn background_start(
     if let Some(flag) = flag_named(prompts) {
         return fail(Ending::Argument, t!(bg_takes_nothing_else, flag = flag));
     }
-    if let Some(flag) = words
-        .iter()
-        .find(|word| ONE_SHOT_OPTIONS.contains(&word.as_str()))
-    {
+    // The model and level are read only from the options that lead the line. What is left is the
+    // prompt, in which a word that names a one-shot option, `--model` and `--effort` included, is
+    // refused as before.
+    let (choice, prompt) = match background_choice(words) {
+        Ok(read) => read,
+        Err(refused) => return fail(Ending::Argument, refused),
+    };
+    let refused = prompt.iter().find(|word| {
+        ONE_SHOT_OPTIONS.contains(&word.as_str()) || matches!(word.as_str(), "--model" | "--effort")
+    });
+    if let Some(flag) = refused {
         return fail(
             Ending::Argument,
             t!(bg_takes_nothing_else, flag = flag.as_str()),
         );
     }
-    background::start(words)
+    background::start(prompt, &choice)
 }
 
 /// Whether a one-shot puts its plan to somebody: only where both ends of the conversation are a
@@ -2427,14 +2434,17 @@ fn report_a_failed_turn(
 /// credentials were not accepted, with the commands that replace or drop the premium key where the
 /// request carried it (BACKEND-37). The error's own text for it is the address and the status, which
 /// names no credential and no command, and an address can hold one. The sentence still says the
-/// status, as `(HTTP 401)`. Every other failure keeps the error's own text, which for a missing
+/// status, as `(HTTP 401)`. A configured gateway's 404 is said as the terminal says it too: that the
+/// gateway has no endpoint for the model and account, with the status and what to check, in place of
+/// the address and the status. Every other failure keeps the error's own text, which for a missing
 /// gateway key or a refused flag says more than its category does.
 fn failure_message(error: &bravebot_agent::TurnError) -> String {
     match error.ending() {
         bravebot_agent::Ending::Failed(diagnosis)
-            if diagnosis.category == bravebot_agent::Category::Unauthorized
+            if (diagnosis.category == bravebot_agent::Category::Unauthorized
                 && diagnosis.status.is_some()
-                && diagnosis.account.is_none() =>
+                && diagnosis.account.is_none())
+                || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis) =>
         {
             // No model and no cut-off: only a refused request names a model, and only a reply
             // that spent its ceiling has a cut-off.
@@ -4659,6 +4669,59 @@ mod tests {
         assert_eq!(failure_message(&cancelled), "cancelled");
     }
 
+    /// BACKEND-37, CLI-12: a 404 that a configured gateway answered the chat request with is worded
+    /// as the gateway having no endpoint for the model and account, with the status and no address.
+    /// The same 404 from another backend, a 404 the request did not record a backend for, and any
+    /// other refusal from the gateway keep the error's own text.
+    ///
+    /// The regressions it rejects are a message chosen from the status alone, which words a Brave
+    /// endpoint's or an uncounted failure's 404 as a gateway's, and one chosen from the backend
+    /// alone, which words every gateway refusal that way.
+    #[test]
+    fn a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not() {
+        use bravebot_agent::backend::BackendError;
+        let refusal = |status: u16| {
+            BackendError::Aichat(
+                bravebot_net::EgressError::Status {
+                    url: "https://gateway.example.invalid/v1/chat/completions".to_string(),
+                    status,
+                    retry_after: None,
+                    body: None,
+                }
+                .into(),
+            )
+        };
+        let sent_by = |status: u16, kind| {
+            bravebot_agent::TurnError::Chat(BackendError::Attempted {
+                attempts: 1,
+                usage: None,
+                cache_misses: Default::default(),
+                context_tokens: None,
+                conceded: Default::default(),
+                backend: Some(kind),
+                retry_setting: bravebot_agent::RetrySetting::None,
+                idle_gap: None,
+                cause: Box::new(refusal(status)),
+            })
+        };
+        let said = failure_message(&sent_by(404, bravebot_agent::BackendKind::Gateway));
+        assert!(
+            said.starts_with(
+                "the gateway has no endpoint available for this model and account (HTTP 404). "
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("invalid"), "{said}");
+
+        for kept in [
+            sent_by(404, bravebot_agent::BackendKind::Aichat),
+            sent_by(410, bravebot_agent::BackendKind::Gateway),
+            bravebot_agent::TurnError::Chat(refusal(404)),
+        ] {
+            assert_eq!(failure_message(&kept), kept.to_string());
+        }
+    }
+
     fn a_question(text: &str) -> bravebot_core::ask::Asking {
         bravebot_core::ask::Asking {
             prompts: vec![bravebot_core::ask::Prompt {
@@ -6547,6 +6610,87 @@ mod tests {
                 refused.contains(&format!("'{named}'")),
                 "{words:?}: {refused}"
             );
+        }
+    }
+
+    /// BG-2. `--bg` reads `--model` and `--effort` only as pairs at the start of its words, checks
+    /// them as `-i` does, and leaves every other word as the prompt. An option's value is never the
+    /// prompt, a sentence that mentions the flags sets no choice, and an option after the prompt is
+    /// left in the prompt, where `background_start` refuses it by name.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_background_start_reads_a_model_and_a_level_only_before_its_prompt() {
+        use bravebot_session::jobs::LaunchChoice;
+        let read = |typed: &[&str]| {
+            let words = args(typed);
+            crate::invocation::background_choice(&words)
+                .map(|(choice, rest)| (choice, rest.to_vec()))
+        };
+        let one = |typed: &[&str]| -> (LaunchChoice, Vec<String>) {
+            read(typed).unwrap_or_else(|refused| panic!("{typed:?}: {refused}"))
+        };
+        assert_eq!(
+            one(&["--model", "brave/x", "fix", "the", "tests"]),
+            (
+                LaunchChoice {
+                    model: Some("brave/x".into()),
+                    effort: None
+                },
+                args(&["fix", "the", "tests"])
+            )
+        );
+        assert_eq!(
+            one(&["--effort", "high", "--model", "b", "p2"]),
+            (
+                LaunchChoice {
+                    model: Some("b".into()),
+                    effort: Some(Effort::High)
+                },
+                args(&["p2"])
+            )
+        );
+        // No options: the same words come back and no choice is set.
+        assert_eq!(
+            one(&["fix it"]),
+            (LaunchChoice::default(), args(&["fix it"]))
+        );
+        // A quoted sentence that mentions the flags is one prompt and sets nothing.
+        for sentence in ["explain --model and --effort", "use --effort high"] {
+            assert_eq!(
+                one(&[sentence]),
+                (LaunchChoice::default(), args(&[sentence])),
+                "{sentence}"
+            );
+        }
+        // After the prompt the words stay in it, for `background_start` to refuse by name.
+        assert_eq!(
+            one(&["say hello", "--model", "haiku"]),
+            (
+                LaunchChoice::default(),
+                args(&["say hello", "--model", "haiku"])
+            )
+        );
+        // The value is never the prompt, even when it is the last word.
+        assert_eq!(
+            one(&["--model", "brave/x"]),
+            (
+                LaunchChoice {
+                    model: Some("brave/x".into()),
+                    effort: None
+                },
+                Vec::new()
+            )
+        );
+        // Missing, blank, flag-like and non-level values are refused, as for `-i`.
+        for typed in [
+            &["--model"][..],
+            &["--model", "  ", "p"][..],
+            &["--model", "--effort", "high", "p"][..],
+            &["--effort"][..],
+            &["--effort", "extreme", "p"][..],
+            &["--effort", "", "p"][..],
+        ] {
+            assert!(read(typed).is_err(), "{typed:?} was read");
         }
     }
 

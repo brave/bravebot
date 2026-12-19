@@ -2305,6 +2305,8 @@ servers-program-without-path =
     { $program } is found through PATH, which the declaration does not name: declare it with
     --env PATH, or give the program as an absolute path
 servers-program-not-found = { $program } is in no directory the PATH it names lists
+servers-program-network-path =
+    { $path } is a network path, and a program or a PATH entry is never looked for on another machine: name a program on this one
 servers-program-not-text = { $program } is not text, so it cannot be started
 servers-requested-by = requested by { $file }
 servers-program = runs { $path }
@@ -4654,6 +4656,21 @@ command-diff = List the files the session wrote and show every edit to the one h
 command-todos = Print the whole plan, every task with its status
 command-unfinished = List what this session left open, and whose move each is
 command-caffeinate = Keep the computer awake while a turn or loop is pending
+command-voice = Toggle live voice-to-voice mode (on, off, mute, status)
+voice-already-active = Voice mode is already active (F8 to mute, F7 or /voice off to stop).
+voice-already-off = Voice mode is already off.
+voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | status]
+voice-off-hint = Voice mode is off. Run /voice or press F7 to start it.
+voice-muted = Voice microphone muted (F8 to unmute).
+voice-unmuted = Voice microphone unmuted.
+voice-started = Voice mode active ({ $model }, voice: { $voice }). Speak naturally; F8 mutes, F7 or /voice off stops.
+voice-start-failed = Could not start voice mode: { $error }
+voice-stopped = Voice mode stopped.
+voice-status-active = Voice mode: { $state } (model: { $model }, voice: { $voice }, muted: { $muted })
+voice-status-off = Voice mode: off (run /voice or press F7 to start).
+voice-error = Voice error: { $error }
+voice-muted-yes = yes
+voice-muted-no = no
 command-redraw = Redraw the whole screen, for a terminal that was cleared or reset
 command-thinking = Show or hide the model's thinking as it arrives
 command-checkouts = List kept checkouts, bring their files back, or remove one
@@ -5276,6 +5293,11 @@ failure-with-backend = { $what }, sent to { $backend }
 failure-with-model = { $what }, using the model { $model }
 failure-with-conceded = { $what }, with the retries leaving out { $fields }
 failure-refused-next = Choose another model with `/model`, or run `bravebot doctor` to see the endpoint and where the diagnostic log is kept
+# Said for a configured gateway's 404 to a chat request, with the status after it. The gateway gives
+# the same answer for a model id it does not have and for an account whose data-policy or privacy
+# settings exclude the model, so the next step names both. Every word is this program's own.
+failure-gateway-no-endpoint = the gateway has no endpoint available for this model and account
+failure-gateway-no-endpoint-next = The model id may be wrong, or the data-policy or privacy settings of your account on the gateway may exclude the model; choose another model with `/model`, or check the gateway's own account settings for what the account allows
 failure-backend-aichat = the Brave endpoint
 failure-backend-bedrock = AWS Bedrock
 failure-backend-gateway = a configured gateway
@@ -6270,6 +6292,8 @@ verb-advisor = Advise
 verb-propose-plan = Plan
 verb-message-session = Message
 verb-team-board = Team
+verb-work-items = Work
+verb-wait-for-message = Wait
 verb-remember = Remember
 verb-propose-rule = Propose
 verb-set-link = Link
@@ -6633,7 +6657,7 @@ doctor-direnv-missing = not found on PATH; see https://direnv.net/ or run `brew 
 
 status-undecided = not decided
 
-sessions-usage = sessions takes --json, stop, delete and a session's id, purge, list, import and a tool's name, or search and some text
+sessions-usage = sessions takes --json and --cwd and a directory, stop, delete and a session's id, purge, list, import and a tool's name, or search and some text
 sessions-none = No background sessions.
 sessions-no-home = There is no state directory to find background sessions in.
 sessions-missing = No background session { $id }.
@@ -7006,7 +7030,7 @@ sessions-screen-open-not-a-session = That is not the name of a session.
 sessions-screen-open-failed = Could not start the session: { $problem }
 bg-needs-a-prompt = --bg takes the prompt to start with
 bg-needs-a-terminal = --bg starts a session from a terminal, and this is not one
-bg-takes-nothing-else = --bg takes a prompt and no other option, and { $flag } cannot reach the session it starts
+bg-takes-nothing-else = --bg takes --model and --effort before its prompt and no other option, and { $flag } cannot reach the session it starts
 bg-bypass-refused = --dangerously-skip-permissions is refused for a background session, because a session nobody is watching does not run in a mode that answers every question. Use a one-shot run (-p) to ask for that.
 # Said to whoever is attached, the mode being fixed for as long as the process runs (BG-8).
 bg-mode = Mode: { $mode }. It stays this for as long as the session runs; attaching cannot change it.

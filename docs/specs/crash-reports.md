@@ -203,8 +203,8 @@ replaced is told to the service after anyone could act on it.
 A report is deleted when the service answers with a 2xx, and when it answers with any status other
 than one that says to try later. A redirect is such a status, since redirects are not followed. A
 connection that fails, a server that closes without answering and a status that says to try later
-(408, 429, 500, 502, 503, 504) keep the report for a later launch, and the reports behind it are
-not tried in the same launch. The body of the reply is never read.
+(408, 429, 500, 502, 503, 504, 520 to 524) keep the report for a later launch, and the reports
+behind it are not tried in the same launch. The body of the reply is never read.
 
 **Why.** An offline machine, a captive portal and a firewall look the same from here as a service
 that is down, and what is kept is already bounded by CRASH-6, so only an answer is a reason to

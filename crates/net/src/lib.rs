@@ -32,6 +32,7 @@ mod address;
 #[cfg(test)]
 mod fixtures;
 pub mod transport;
+pub mod websocket;
 
 pub use transport::{Transport, TrustError, TrustRoots};
 
@@ -379,8 +380,11 @@ fn http_date_seconds(value: &str) -> Option<u64> {
 /// Statuses a server uses to say "not now" rather than "no".
 ///
 /// 408 and 504 are timeouts, 429 is a rate limit, and 500, 502 and 503 are a server that is
-/// unwell rather than a request that is wrong.
-const RETRYABLE_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
+/// unwell rather than a request that is wrong. 520 to 524 are what a proxy in front of a service
+/// answers when the service behind it fails, closes the connection, does not answer in time or
+/// cannot be reached. 525 and 526 are a certificate the proxy cannot accept, which a second
+/// request meets again, so they are not in the set.
+const RETRYABLE_STATUSES: [u16; 11] = [408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524];
 
 impl std::error::Error for EgressError {}
 
@@ -2660,10 +2664,15 @@ mod tests {
         };
 
         // Every status a server can send, so a status added to the set or dropped from it is
-        // named here: 501 and 505 are server statuses that will not change on a second try, and
-        // 403 and 451 are refusals.
+        // named here: 501 and 505 are server statuses that will not change on a second try, 403
+        // and 451 are refusals, and 525 and 526 are a certificate the origin presents that a second
+        // try meets again. 520 to 524 are what a proxy in front of a service answers when the
+        // service behind it is unreachable or slow.
         let retryable: Vec<u16> = (100..=599).filter(|status| at(*status)).collect();
-        assert_eq!(retryable, [408, 429, 500, 502, 503, 504]);
+        assert_eq!(
+            retryable,
+            [408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]
+        );
     }
 
     /// NET-12: nothing of a refusal's body is in the failure's words, its debug form or the
