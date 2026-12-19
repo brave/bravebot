@@ -80,8 +80,5 @@ export function mockedSessionOpen({ model = 'sample/fast', said = [], todos = {}
     context: '',
     trust: { known: true, rules: [] },
     archived: 0,
-    branchNote: null,
-    buildNote: null,
-    frontNote: null,
   }
 }
