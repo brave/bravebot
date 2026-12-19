@@ -223,7 +223,7 @@ pub const MOST_SWARM_MESSAGES_HELD_UNREAD: u32 = 64;
 pub const DEFAULT_SWARM_MESSAGE_CHARACTERS: u32 = 4000;
 /// The largest `swarmMessageCharacters` read. A larger number states nothing.
 pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
-/// The key naming the pools of slots that tasks of a swarm's boards share (DELEGATE-56): an object
+/// The key naming the pools of slots that tasks of a swarm's boards share (DELEGATE-63): an object
 /// of pool name to a whole positive count.
 ///
 /// Named as a constant because the table of keys a checkout may not name, the list of keys this
@@ -391,7 +391,7 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // choosing how much text one message may carry.
     (SWARM_MESSAGE_CHARACTERS_KEY, Entitled::OwnOrNamed),
     // The pools decide how many tasks of a team run at once, and a checkout's file arrives with a
-    // clone, so it cannot choose how much of the machine a team may take (DELEGATE-56).
+    // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
     (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
@@ -1059,7 +1059,7 @@ pub struct Settings {
     /// with any other value is left out.
     ///
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is a session that
-    /// names no pool (DELEGATE-56).
+    /// names no pool (DELEGATE-63).
     resource_pools: BTreeMap<String, u32>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
@@ -3710,7 +3710,7 @@ impl Settings {
     }
 
     /// The pools of slots the settings in force name, each with its count, which only the person's
-    /// own file and the file `--settings` names can say (DELEGATE-56).
+    /// own file and the file `--settings` names can say (DELEGATE-63).
     ///
     /// An entry whose count is not a whole number above zero is left out. Whether a name is one a
     /// board may use is the kernel's to decide. A checkout's file and the managed file are never
@@ -14242,7 +14242,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-56: `resourcePools` is the person's to say, so a checkout's layers cannot name a
+    /// DELEGATE-63: `resourcePools` is the person's to say, so a checkout's layers cannot name a
     /// pool and each is reported, and the managed file is not read for it. Only an object of whole
     /// positive counts names a pool. Rejects: a project or local layer read for the key, a checkout
     /// raising the person's count, and a count of zero, a word or a fraction read as a pool.

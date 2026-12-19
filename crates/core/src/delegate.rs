@@ -1241,7 +1241,7 @@ struct Places {
     /// the turn's figure and none can set its own. Never above [`MOST_DEPTH`].
     depth_ceiling: usize,
     /// The names of the pools of slots the person's settings declare, read once when the turn
-    /// starts (DELEGATE-56). A board names a pool only from this set.
+    /// starts (DELEGATE-63). A board names a pool only from this set.
     pools: std::collections::BTreeSet<String>,
 }
 

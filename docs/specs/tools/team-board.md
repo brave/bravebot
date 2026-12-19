@@ -51,7 +51,7 @@ The call takes one argument, `tasks`, a list, or the shared-goal form ([TEAMBOAR
   refuses a checkout, are each refused with the whole board. A task that gives none works in the
   directory the planner works in.
 - `pool` is optional and names one of the pools the person's settings declare
-  ([DELEGATE-56](../delegation.md#DELEGATE-56)). It decides when a task may start and nothing else:
+  ([DELEGATE-63](../delegation.md#DELEGATE-63)). It decides when a task may start and nothing else:
   it grants no capability, changes no dependency and lifts no bound. The gate compares it with the
   declared names, and a name outside them is refused with the whole board. It is offered in the
   tool's schema only where the settings declare a pool. A task that gives none takes no slot.

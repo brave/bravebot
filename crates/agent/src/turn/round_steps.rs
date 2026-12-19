@@ -2678,7 +2678,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     // A task that started, failed or left the board gives up its place in a pool's queue. A task
     // that is ready and names a pool takes its place the first time it is seen ready, so the queue
     // of a pool is in the order tasks became ready, across every board of the process
-    // (DELEGATE-56). Read from the ready tasks' ids and pools, which the driver holds.
+    // (DELEGATE-63). Read from the ready tasks' ids and pools, which the driver holds.
     // Only a task that names a pool keeps a place, so a board that replaces another and reuses an id
     // for a task with no pool gives the old place up.
     let ready_ids: std::collections::BTreeSet<&str> = ready
@@ -2795,7 +2795,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             reporter.save_board(conversation.stored_board());
             policy.record_team_start(&task_id, *id);
             mail.started(&task_id, *id);
-            // The delegate holds the slot until its thread ends, by any route (DELEGATE-56).
+            // The delegate holds the slot until its thread ends, by any route (DELEGATE-63).
             first.pool_ticket = state.team_pools.take(&task_id);
             first.team = Some(crate::messages::Team::new(
                 std::sync::Arc::clone(&mail),

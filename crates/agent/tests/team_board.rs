@@ -3170,7 +3170,7 @@ fn a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused() {
     );
 }
 
-// ---- DELEGATE-56: named pools shared by every board in the process ----
+// ---- DELEGATE-63: named pools shared by every board in the process ----
 
 use bravebot_agent::pools::Pools;
 use std::sync::mpsc::Receiver;
@@ -3375,7 +3375,7 @@ fn waiting_in(pool: &str) -> impl Fn(&Observer<'_>) -> bool + '_ {
     move |_| Pools::shared().usage(pool).1 >= 1
 }
 
-/// DELEGATE-56. A task of a pool starts only when a slot is free. A slot held by another board is
+/// DELEGATE-63. A task of a pool starts only when a slot is free. A slot held by another board is
 /// held against it, a waiter that queued before it is served first, a task with no pool starts
 /// meanwhile, the planner is told which pool is full, and the waiter starts once the slots ahead of
 /// it are given back.
@@ -3446,7 +3446,7 @@ fn a_task_waits_for_a_slot_held_by_another_board_and_the_unpooled_task_starts_me
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
 }
 
-/// DELEGATE-56. A board whose target drops to 0 while its tasks wait for a slot gives up their
+/// DELEGATE-63. A board whose target drops to 0 while its tasks wait for a slot gives up their
 /// places, so the turn ends as it does without pools and the pool is free for the next holder.
 ///
 /// Rejects: a held board that keeps its tickets, which keeps the turn waiting until the target
@@ -3506,7 +3506,7 @@ fn a_board_held_at_a_target_of_zero_gives_up_its_places_in_a_pool() {
     );
 }
 
-/// DELEGATE-56. A person who stops the turn while a task waits leaves the queue: the task never
+/// DELEGATE-63. A person who stops the turn while a task waits leaves the queue: the task never
 /// starts, and the slot the other board held is free for the next holder afterwards.
 ///
 /// Rejects: a waiter that stays queued after its turn ended, which would later be given a slot and
@@ -3565,7 +3565,7 @@ fn a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue() {
     );
 }
 
-/// DELEGATE-56. With one slot, three tasks run one after another in the order the board lists them,
+/// DELEGATE-63. With one slot, three tasks run one after another in the order the board lists them,
 /// and a slot comes back whichever way its delegate ended: the first finishes, the second fails
 /// because the model refuses its request, and the third still starts. Nothing is held at the end.
 ///
@@ -3611,7 +3611,7 @@ fn a_slot_comes_back_when_its_delegate_finishes_and_when_it_fails() {
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
 }
 
-/// DELEGATE-56, DELEGATE-41. A board restored while its pool is full waits for a slot, and a task
+/// DELEGATE-63, DELEGATE-41. A board restored while its pool is full waits for a slot, and a task
 /// that was running when the session ended takes a new one: the slot it held before is not carried.
 ///
 /// Rejects: a restore that starts a task without asking the pool, and one that treats the earlier
@@ -3670,7 +3670,7 @@ fn a_restored_board_waits_for_a_free_slot_before_it_starts_a_task() {
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
 }
 
-/// DELEGATE-56. A restored task whose pool the settings no longer declare is failed and never
+/// DELEGATE-63. A restored task whose pool the settings no longer declare is failed and never
 /// started, takes no place in the pool registry, and the planner is told why.
 ///
 /// Rejects: a restore that starts the task with no slot, one that leaves it waiting for a pool that
@@ -3749,7 +3749,7 @@ fn a_restored_task_naming_a_pool_the_settings_no_longer_declare_is_failed() {
     assert_eq!(statuses, ["failed"]);
 }
 
-/// DELEGATE-56, TEAMBOARD-2. A board naming a pool the settings do not declare is refused whole
+/// DELEGATE-63, TEAMBOARD-2. A board naming a pool the settings do not declare is refused whole
 /// before any task starts, and the planner is told so. The same board naming a declared pool starts.
 ///
 /// Rejects: a gate that accepts any name, which would let a planner invent a pool of its own.
@@ -3798,7 +3798,7 @@ fn a_board_naming_an_undeclared_pool_is_refused_before_any_task_starts() {
     assert_eq!(tasks, 0, "a refused board was kept");
 }
 
-/// DELEGATE-56, DELEGATE-7, DELEGATE-38. A pool is scheduling only. With a pool large enough for
+/// DELEGATE-63, DELEGATE-7, DELEGATE-38. A pool is scheduling only. With a pool large enough for
 /// every task, the ceiling on running delegates still holds the tasks back, and a task after a
 /// dependency still starts only once the dependency has finished.
 ///
@@ -3845,7 +3845,7 @@ fn a_pool_does_not_lift_the_ceiling_on_delegates_or_a_dependency() {
     assert_eq!(started.len(), 3, "a task did not start: {started:?}");
 }
 
-/// DELEGATE-56. A board that replaces another and reuses the id of a task that waits for a slot for a
+/// DELEGATE-63. A board that replaces another and reuses the id of a task that waits for a slot for a
 /// task with no pool gives the old place up: the pool's queue shows no waiter once the new task runs.
 ///
 /// Rejects: a driver that keeps a place for every ready task and not only for the ones that name a
@@ -3935,7 +3935,7 @@ fn a_replacement_board_reusing_a_waiting_tasks_id_for_a_task_with_no_pool_gives_
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
 }
 
-/// DELEGATE-56, DELEGATE-53. An operator's retry of a task of a pool that is full, with no delegate
+/// DELEGATE-63, DELEGATE-53. An operator's retry of a task of a pool that is full, with no delegate
 /// of the turn running, waits for the slot and starts the task once the other holder gives it up.
 ///
 /// Rejects: a retry turn that ends, with the planner not asked, as soon as no delegate of it runs.

@@ -167,7 +167,7 @@ fn a_call_to_team_board_with_swarm_off_or_from_a_delegate_is_an_unknown_tool() {
     assert!(board.is_none(), "a delegate wrote a board");
 }
 
-/// DELEGATE-56. A task's `pool` that is not a string is refused with the shape of the call, and no
+/// DELEGATE-63. A task's `pool` that is not a string is refused with the shape of the call, and no
 /// board is declared.
 ///
 /// Rejects: a tool that takes a number or an object for a pool name.
@@ -180,7 +180,7 @@ fn a_pool_that_is_not_a_string_is_refused_before_a_board_is_declared() {
     assert!(board.is_none());
 }
 
-/// DELEGATE-56. A task's `pool` is offered to the planner only where the person declared a pool, and
+/// DELEGATE-63. A task's `pool` is offered to the planner only where the person declared a pool, and
 /// then it accepts exactly the declared names.
 ///
 /// Rejects: a schema that names a field the planner cannot use, one that leaves the names open so a

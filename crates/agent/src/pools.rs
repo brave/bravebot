@@ -1,4 +1,4 @@
-//! Named pools of slots that the tasks of every board in one host process share (DELEGATE-56).
+//! Named pools of slots that the tasks of every board in one host process share (DELEGATE-63).
 //!
 //! A pool is a name and a count the person's settings declare. A task of a board may name one pool,
 //! and the driver starts the task only while it holds one of that pool's slots. A slot is a
@@ -152,7 +152,7 @@ impl std::fmt::Debug for Ticket {
 /// pool, and the sentences still to be said to the planner about the tasks that wait.
 ///
 /// Kept by the turn and gone with it, so a turn that ends or is stopped leaves every queue it was
-/// in, and a board that is restored takes new tickets and queues behind what is there (DELEGATE-56).
+/// in, and a board that is restored takes new tickets and queues behind what is there (DELEGATE-63).
 pub struct TeamPools {
     pools: Arc<Pools>,
     /// The ticket of each task that is ready and names a pool, by task id.
@@ -281,7 +281,7 @@ mod tests {
         Arc::new(Pools::default())
     }
 
-    /// DELEGATE-56. A pool of two gives its slots to the first two tickets and holds the rest in the
+    /// DELEGATE-63. A pool of two gives its slots to the first two tickets and holds the rest in the
     /// order they were taken, and each slot given back goes to the oldest waiter.
     ///
     /// Rejects: a pool that grants more than its count, one that serves waiters out of order, and
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(pools.usage("build"), (2, 0));
     }
 
-    /// DELEGATE-56. A ticket dropped while it waits never holds a slot, and the waiters behind it
+    /// DELEGATE-63. A ticket dropped while it waits never holds a slot, and the waiters behind it
     /// are served as if it had not queued. Pools do not share slots.
     ///
     /// Rejects: a cancelled waiter that is later given a slot, which would start a task nobody
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(pools.usage("simulator"), (1, 0));
     }
 
-    /// DELEGATE-56. A pool that is emptied is forgotten, and a ticket taken after it holds a slot
+    /// DELEGATE-63. A pool that is emptied is forgotten, and a ticket taken after it holds a slot
     /// at once: nothing leaks from earlier tickets.
     ///
     /// Rejects: a release that does not lower the count of slots held.
@@ -349,7 +349,7 @@ mod tests {
         assert!(pools.ticket("gpu", 1).holds_a_slot());
     }
 
-    /// DELEGATE-56. A ticket held by a thread that panics is given back as the thread unwinds, and
+    /// DELEGATE-63. A ticket held by a thread that panics is given back as the thread unwinds, and
     /// the oldest waiter holds its slot. A delegate whose thread dies is one of the ways a run ends.
     ///
     /// Rejects: a release that is a call the end of a run has to make, which a panic skips.
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(pools.usage("build"), (1, 0));
     }
 
-    /// DELEGATE-56. A turn's tickets are kept only for the tasks that still wait, and a ticket taken
+    /// DELEGATE-63. A turn's tickets are kept only for the tasks that still wait, and a ticket taken
     /// out for a started task is the one that held the slot.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(pools.usage("build"), (0, 0));
     }
 
-    /// DELEGATE-56. A slot given to a waiting ticket after the start pass looked at it is seen as
+    /// DELEGATE-63. A slot given to a waiting ticket after the start pass looked at it is seen as
     /// given, and it is seen once the pass has looked again.
     ///
     /// Rejects: a baseline read after the slot came, and a wake that stays true for a slot the pass
@@ -428,7 +428,7 @@ mod tests {
         assert!(!team.granted_since_start_pass());
     }
 
-    /// DELEGATE-56. A board that replaces another and reuses a task id for a task naming another
+    /// DELEGATE-63. A board that replaces another and reuses a task id for a task naming another
     /// pool does not keep the old board's place in the queue.
     ///
     /// Rejects: a ticket kept by task id alone, which would start the task on a slot of the wrong

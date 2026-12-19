@@ -115,7 +115,7 @@ pub struct Declared {
     /// directory.
     pub isolation: Option<String>,
     /// The named pool of slots the task takes one of while its delegate runs, or `None` for a task
-    /// that takes none (DELEGATE-56). Compared with the pools the person configured by the gate
+    /// that takes none (DELEGATE-63). Compared with the pools the person configured by the gate
     /// that takes the board.
     pub pool: Option<String>,
 }
@@ -411,7 +411,7 @@ impl Task {
     }
 
     /// The pool of slots the task takes one of while it runs, or `None` for a task that takes none
-    /// (DELEGATE-56).
+    /// (DELEGATE-63).
     pub fn pool(&self) -> Option<&str> {
         self.pool.as_deref()
     }
@@ -1962,7 +1962,7 @@ mod tests {
         assert_eq!(Board::restored(Vec::new()).at_revision(5).revision(), 0);
     }
 
-    /// DELEGATE-56. A pool name has the form of an id and refuses the board whole when it does not,
+    /// DELEGATE-63. A pool name has the form of an id and refuses the board whole when it does not,
     /// and a task's pool survives a save and a restore while an edited record with a bad name
     /// restores no board.
     ///

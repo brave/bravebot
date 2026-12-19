@@ -1543,7 +1543,7 @@ pub struct Config {
     pub swarm_message_characters: u32,
     /// The pools of slots that tasks of a swarm's boards share, from the `resourcePools` setting,
     /// which only the person's own file and the file `--settings` names can state. Empty names no
-    /// pool (`delegation.md` DELEGATE-56).
+    /// pool (`delegation.md` DELEGATE-63).
     pub resource_pools: std::collections::BTreeMap<String, u32>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
@@ -5809,7 +5809,7 @@ mod tests {
         assert!(!config.swarm);
     }
 
-    /// DELEGATE-56: the `resourcePools` setting reaches the configuration as pool names with whole
+    /// DELEGATE-63: the `resourcePools` setting reaches the configuration as pool names with whole
     /// positive counts, only from the person's own file, and an entry with any other count is
     /// dropped.
     #[test]

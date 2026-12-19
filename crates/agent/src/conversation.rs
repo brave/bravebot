@@ -2453,7 +2453,7 @@ pub struct StoredTask {
     /// names none, which is where a record written without it reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<String>,
-    /// The pool of slots the task takes one of while it runs (DELEGATE-56). Left out where the task
+    /// The pool of slots the task takes one of while it runs (DELEGATE-63). Left out where the task
     /// names none, which is where a record written without it reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,

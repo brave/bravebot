@@ -669,7 +669,7 @@ pub struct Seeded {
     /// (DELEGATE-29). Copied from the parent's clock reading, never from anything read.
     pub deadline: Option<std::time::Instant>,
     /// The slot of a named pool the task holds while its delegate runs, for a task of a board that
-    /// names one (DELEGATE-56). Held by the delegate's thread and dropped as it ends by any route,
+    /// names one (DELEGATE-63). Held by the delegate's thread and dropped as it ends by any route,
     /// which gives the slot to the oldest waiter. Never read.
     pub pool_ticket: Option<crate::pools::Ticket>,
 }
