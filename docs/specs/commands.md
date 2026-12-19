@@ -2535,6 +2535,7 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_tui::app::voice::an_interrupted_question_declines_the_voice_task`
 `verified-by: bravebot_tui::app::voice::a_confirmed_voice_task_starts_the_turn_and_sends_nothing_yet`
 `verified-by: bravebot_tui::app::voice::a_voice_task_is_asked_about_only_while_the_box_holds_no_draft`
+`verified-by: bravebot_tui::app::voice::a_held_voice_task_is_dropped_once_the_voice_session_has_ended`
 `verified-by: bravebot_tui::app::voice::a_second_voice_task_while_one_is_held_is_declined_and_the_first_is_kept`
 `verified-by: bravebot_tui::app::tests::naming::a_name_in_a_voice_task_gives_the_turn_no_file`
 `verified-by: bravebot_core::policy::a_voice_task_is_recorded_as_spoken_and_confirmed_and_does_not_lower_the_context`

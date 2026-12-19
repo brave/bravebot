@@ -642,6 +642,23 @@ mod tests {
         stop_voice(&mut session);
     }
 
+    /// A held task is dropped once the voice session has ended, even with the box empty, because
+    /// no call is left to answer. Nothing is handed out to be asked about and nothing stays held.
+    ///
+    /// Rejects: a held task handed out to be asked about although no call is left to answer.
+    #[test]
+    fn a_held_voice_task_is_dropped_once_the_voice_session_has_ended() {
+        let (mut session, drained, _sent) = a_session_asked_for("run the tests");
+        let mut pending = Some(drained);
+        stop_voice(&mut session);
+        assert!(session.voice_handle().is_none());
+
+        let asked = ready_voice_task(&session, &mut pending);
+
+        assert!(asked.is_none());
+        assert!(pending.is_none());
+    }
+
     /// A task that arrives while another is held is declined with the fixed sentence and does not
     /// replace the held one, so none runs unasked and every call is answered.
     ///
