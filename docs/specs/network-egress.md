@@ -188,7 +188,10 @@ however long its reply was going to be.
 
 A connection that gave out is worth another attempt: a timeout, a socket that went away, a name that
 did not resolve, and a network that is down or unreachable. A refusal is not, and only the statuses
-that mean the server is temporarily unable are treated as retryable.
+that mean the server is temporarily unable are treated as retryable: 408, 429, 500, 502, 503 and
+504, and 520 to 524, which a proxy in front of the service answers when the service behind it
+fails, closes the connection, does not answer in time or cannot be reached. 525 and 526, a
+certificate the proxy cannot accept, are not, since a second request meets the same one.
 
 A reply that stopped arriving, meaning the gap allowed between two pieces of it ran out
 ([NET-5](#NET-5)), is a timeout of the connection and is worth another attempt, whether the failure

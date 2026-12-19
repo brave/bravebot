@@ -92860,11 +92860,12 @@ fn a_failed_read_of_a_dropped_file_or_an_attachment_carries_no_name() {
 }
 
 /// BACKEND-53: the client makes its attempts at the model it was asked for, and the request after
-/// them names the fallback the person's settings gave. A 503 is attempted three times and a 529,
+/// them names the fallback the person's settings gave. A 503 or a 520, which a proxy in front of
+/// the service answers when the service is unreachable, is attempted three times and a 529,
 /// which the client does not send again, once.
 #[test]
 fn a_model_the_service_keeps_failing_is_followed_by_a_request_naming_the_fallback() {
-    for (status, attempts) in [(503, 3), (529, 1)] {
+    for (status, attempts) in [(503, 3), (520, 3), (529, 1)] {
         let scratch = Scratch::new("fallback-after-overload");
         let workspace = Workspace::new(&scratch.path).expect("workspace");
 
