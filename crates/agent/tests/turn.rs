@@ -49461,7 +49461,8 @@ fn bypassing_with_no_screening_attaches_a_picture_unshown() {
         &mut confirmer,
         &mut bravebot_agent::report::RecordingReporter::default(),
         &mut sink,
-        trusting_the_workspace(),
+        // Not vouched for: a picture from a vouched directory is attached by the read (READ-5).
+        bravebot_core::trust::TrustStore::new("/work"),
         bravebot_core::programs::TrustedPrograms::new(),
         None,
         &bravebot_core::cancel::Cancel::new(),
@@ -50796,7 +50797,8 @@ fn with_auto_vetting_the_row_says_a_check_attached_the_picture_unasked() {
         &mut confirmer,
         &mut reporter,
         &mut sink,
-        trusting_the_workspace(),
+        // Not vouched for: a picture from a vouched directory is attached by the read (READ-5).
+        bravebot_core::trust::TrustStore::new("/work"),
         bravebot_core::programs::TrustedPrograms::new(),
         None,
         &bravebot_core::cancel::Cancel::new(),
@@ -88922,6 +88924,24 @@ fn a_read_of_a_file_under(
     trust: bravebot_core::trust::TrustStore,
     configure: impl FnOnce(&mut Config),
 ) -> (Vec<String>, bravebot_agent::report::RecordingReporter) {
+    let (bodies, reporter, _sink, _clean) =
+        a_traced_read_of_a_file_under(test, name, bytes, trust, configure);
+    (bodies, reporter)
+}
+
+/// [`a_read_of_a_file_under`] with the trail the turn left and whether it ended as clean.
+fn a_traced_read_of_a_file_under(
+    test: &str,
+    name: &str,
+    bytes: Vec<u8>,
+    trust: bravebot_core::trust::TrustStore,
+    configure: impl FnOnce(&mut Config),
+) -> (
+    Vec<String>,
+    bravebot_agent::report::RecordingReporter,
+    RecordingSink,
+    bool,
+) {
     let scratch = Scratch::new(&format!("trusted-read-{test}-{}", name.replace('.', "-")));
     std::fs::write(scratch.path.join(name), bytes).unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -88935,7 +88955,7 @@ fn a_read_of_a_file_under(
     let mut sink = RecordingSink::new();
     let mut reporter = bravebot_agent::report::RecordingReporter::default();
 
-    turn::resume(
+    let outcome = turn::resume(
         &config,
         &egress,
         &workspace,
@@ -88955,6 +88975,8 @@ fn a_read_of_a_file_under(
     (
         std::iter::from_fn(|| received.try_recv().ok()).collect(),
         reporter,
+        sink,
+        outcome.clean,
     )
 }
 
@@ -88964,15 +88986,23 @@ fn a_read_of_a_file_under(
 /// attached rather than that it was kept from the model.
 #[test]
 fn a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking() {
-    for (name, bytes, marker, part) in [
-        ("shot.png", a_png(), "iVBORw0KGgo", "data:image/png;base64,"),
+    for (name, bytes, marker, part, kind) in [
+        (
+            "shot.png",
+            a_png(),
+            "iVBORw0KGgo",
+            "data:image/png;base64,",
+            "a picture, image/png",
+        ),
         (
             "notes.pdf",
             a_pdf(),
             "JVBERi",
             "data:application/pdf;base64,",
+            "a PDF",
         ),
     ] {
+        let size = bytes.len();
         let (bodies, reporter) =
             a_read_of_a_file_under("trusted", name, bytes, trusting_the_workspace(), |_| {});
         let second = bodies.get(1).expect("the round after the read");
@@ -88993,11 +89023,22 @@ fn a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking() {
             !rows.contains("kept from the model") && !rows.contains(marker),
             "{name}: the person was shown a kept-back block or the bytes: {rows}"
         );
+        let notices = reporter.notices.join("\n");
+        assert!(
+            notices.contains(kind)
+                && notices.contains(&format!("{size} bytes"))
+                && notices.contains("attached for the model as ref:1"),
+            "{name}: the person was not shown the attached row: {notices}"
+        );
+        assert!(
+            !notices.contains(marker) && !notices.contains("base64"),
+            "{name}: the attached row holds the file's bytes: {notices}"
+        );
     }
 }
 
-/// READ-5. A directory nobody vouched for keeps a PDF held and out of the planner's context, so
-/// the rule widened for a vouched directory and no further.
+/// READ-5. A PDF read from a directory nobody vouched for stays held and out of the planner's
+/// context: only a trusted label attaches one.
 #[test]
 fn a_pdf_in_a_directory_nobody_vouched_for_stays_held() {
     let (bodies, _reporter) = a_read_of_a_file_under(
@@ -89018,25 +89059,46 @@ fn a_pdf_in_a_directory_nobody_vouched_for_stays_held() {
     );
 }
 
-/// READ-5 and the roster. A model listed as taking no pictures is not sent one even from a vouched
-/// directory, since the request would be refused or the file read as words.
+/// READ-5 and the roster. A model whose roster entry lacks the input a file needs (`image` for a
+/// picture, `file` for a PDF) is not sent that file even from a vouched directory. The read is not
+/// a refusal: the planner holds the reference, no gate records a block and the turn is clean.
 #[test]
-fn a_model_listed_as_taking_no_pictures_is_not_sent_one_from_a_trusted_directory() {
-    let (bodies, _reporter) = a_read_of_a_file_under(
-        "roster",
-        "shot.png",
-        a_png(),
-        trusting_the_workspace(),
-        |config| {
-            let model = config.default_model.clone();
-            config.adopt_inputs(&model, &["text".to_string()]);
-        },
-    );
-    let second = bodies.get(1).expect("the round after the read");
-    assert!(
-        !second.contains("iVBORw0KGgo"),
-        "a picture reached a model listed as not taking one: {second}"
-    );
+fn a_model_listed_as_not_taking_a_file_is_not_sent_it_from_a_trusted_directory() {
+    for (name, bytes, marker, listed) in [
+        ("shot.png", a_png(), "iVBORw0KGgo", vec!["text", "file"]),
+        ("notes.pdf", a_pdf(), "JVBERi", vec!["text", "image"]),
+    ] {
+        let (bodies, _reporter, sink, clean) = a_traced_read_of_a_file_under(
+            "roster",
+            name,
+            bytes,
+            trusting_the_workspace(),
+            |config| {
+                let model = config.default_model.clone();
+                let inputs: Vec<String> = listed.iter().map(ToString::to_string).collect();
+                config.adopt_inputs(&model, &inputs);
+            },
+        );
+        let second = bodies.get(1).expect("the round after the read");
+        assert!(
+            !second.contains(marker),
+            "{name}: a file reached a model listed as not taking it: {second}"
+        );
+        assert!(
+            second.contains("ref:1"),
+            "{name}: the planner was not given the held reference: {second}"
+        );
+        assert!(
+            clean,
+            "{name}: the roster's word was recorded as a refusal: {:?}",
+            sink.blocked().collect::<Vec<_>>()
+        );
+        assert!(
+            sink.blocked().next().is_none(),
+            "{name}: a gate block was emitted for a read that succeeded: {:?}",
+            sink.blocked().collect::<Vec<_>>()
+        );
+    }
 }
 
 /// VIEW-3 for a picture. The person watching is shown a sentence about a picture read from a file:
@@ -126738,11 +126800,11 @@ fn a_picture_and_an_absolute_path_are_respelled() {
             Some(trust.clone()),
             &mut bravebot_agent::confirm::ApproveWrites,
         );
-        // A vouched directory attaches the picture (READ-5), which says "attached" where a held one
-        // says "ref:". The respelling note beside it is what this test is about.
+        // Both paths are read under vouched directories, so READ-5 attaches the picture; a held
+        // reference here would mean the trusted label was lost on the respelled path.
         assert!(
-            told.contains("ref:") || told.contains("is attached to the next message"),
-            "{path}: neither a reference nor an attachment: {told}"
+            told.contains("is attached to the next message"),
+            "{path}: the picture was not attached: {told}"
         );
         assert!(
             told.contains("differs only in the kind of space"),

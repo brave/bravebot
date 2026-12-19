@@ -238,6 +238,26 @@ pub enum Checking {
 /// The media type a PDF is read under, from the driver's own table of extensions.
 pub const PDF: &str = "application/pdf";
 
+/// The roster's word for the input a media type needs, `image` for a raster picture and `file` for
+/// a PDF, where the roster lists inputs and leaves that one out. An empty list claims nothing.
+#[must_use]
+pub fn input_the_roster_lacks(media: &str, inputs: &[String]) -> Option<&'static str> {
+    let needs = if media == PDF { "file" } else { "image" };
+    (!inputs.is_empty() && !inputs.iter().any(|input| input == needs)).then_some(needs)
+}
+
+/// Whether the model in force may be sent a picture or PDF of this media type, by the roster's
+/// word, with nothing recorded and nothing denied.
+///
+/// [`crate::policy::Policy::before_promoting`] is the refusal a promotion that was asked for
+/// answers with, and it records the denial. A caller that only decides whether to attach a file
+/// the trust map vouches for asks this instead: a model the roster lists as not taking it leaves
+/// the read a held reference, which is not a refusal and does not end the turn as one.
+#[must_use]
+pub fn roster_takes(media: &str, inputs: &[String]) -> bool {
+    input_the_roster_lacks(media, inputs).is_none()
+}
+
 /// A picture somebody endorsed for the planner, on its way into the next request.
 ///
 /// Opaque, and built only by [`crate::policy::Policy::promote_vetted_picture`]: the only thing that

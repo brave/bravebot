@@ -188,11 +188,6 @@ by it and one in a home nobody opened is refused as outside the workspace.
 `verified-by: bravebot_agent::turn::a_model_cannot_escape_the_workspace_with_a_picture`
 `verified-by: bravebot_agent::workspace::only_a_dropped_attachment_may_come_from_outside_the_workspace`
 `verified-by: bravebot_agent::workspace::an_attachment_inside_an_added_directory_is_readable`
-`verified-by: bravebot_agent::turn::a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking`
-`verified-by: bravebot_agent::turn::a_pdf_in_a_directory_nobody_vouched_for_stays_held`
-`verified-by: bravebot_agent::turn::a_model_listed_as_taking_no_pictures_is_not_sent_one_from_a_trusted_directory`
-`verified-by: bravebot_core::policy::a_picture_the_trust_map_vouches_for_is_attached_without_a_grant`
-`verified-by: bravebot_core::policy::a_picture_the_trust_map_does_not_vouch_for_is_never_attached_by_it`
 
 <a id="READ-5"></a>
 ### READ-5: a picture is quarantined unless the trust map vouches for its directory, and otherwise leaves quarantine only through `vet_content`
@@ -206,8 +201,8 @@ trusts and is attached, and the person is shown one row saying the same, with th
 size and none of the base64. The file is a binary one and is not read as text: the planner looks at
 it, or reads the PDF as the model's backend reads one. Where the label is not trusted, the file is
 handed back as a reference, and the planner is shown it only where `vet_content` let it through.
-Nothing offers to vouch for a picture either, because a yes would grant the reading of text there is
-none of. That holds for a name the planner typed. A `path_ref`
+Nothing offers to vouch for a picture either, because a vouch for a file grants the reading of its
+text and a picture has none ([TRUST-8](../trust-map.md#TRUST-8)). That holds for a name the planner typed. A `path_ref`
 is offered for a vouch whatever extension the name behind it has ([TRUST-8](../trust-map.md#TRUST-8)),
 since the name is not the planner's to learn. What the read hands back for a `path_ref` does not
 depend on that extension either: where the file may be read it is read as any file is, by what it
@@ -267,6 +262,11 @@ of a file the kernel labelled trusted, as the scaling of a dropped picture is ([
 and it yields one bit. The cost of the uninspected reads is under [Known costs](#known-costs).
 
 `verified-by: bravebot_agent::turn::a_picture_is_never_shown_to_the_planner`
+`verified-by: bravebot_agent::turn::a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking`
+`verified-by: bravebot_agent::turn::a_pdf_in_a_directory_nobody_vouched_for_stays_held`
+`verified-by: bravebot_agent::turn::a_model_listed_as_not_taking_a_file_is_not_sent_it_from_a_trusted_directory`
+`verified-by: bravebot_core::policy::a_picture_the_trust_map_vouches_for_is_attached_without_a_grant`
+`verified-by: bravebot_core::policy::a_picture_the_trust_map_does_not_vouch_for_is_never_attached_by_it`
 `verified-by: bravebot_agent::turn::a_picture_is_not_offered_for_vouching`
 `verified-by: bravebot_agent::turn::a_reference_is_offered_for_vouching_whatever_the_name_behind_it_is`
 `verified-by: bravebot_agent::turn::a_processor_is_given_a_picture_as_a_picture`

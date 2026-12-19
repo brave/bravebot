@@ -8917,12 +8917,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let Some(media) = slots.picture_of(slot) else {
             return Ok(());
         };
-        let needs = if media == crate::vetting::PDF {
-            "file"
-        } else {
-            "image"
-        };
-        if !inputs.is_empty() && !inputs.iter().any(|input| input == needs) {
+        if let Some(needs) = crate::vetting::input_the_roster_lacks(media, inputs) {
             let listed = inputs.join(", ");
             return Err(self.deny(
                 "vetting",
@@ -9425,6 +9420,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         })
     }
 
+    /// Refuse to attach a picture whose label the trust map did not give as trusted.
+    ///
+    /// The one test [`Policy::promote_trusted_picture`] makes before it declassifies a slot: the
+    /// label is the one the kernel gave the path when it was read, so an untrusted one is a file
+    /// nobody vouched for, or what an untrusted result held, and it stays quarantined. Passes
+    /// exactly where the label's integrity is trusted.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> label.integrity == Integrity::Trusted,
+    ))]
+    fn refuse_unvouched_picture(&mut self, what: &str, label: Label) -> Gated<()> {
+        self.refuse_untrusted("read_file", what, label)
+    }
+
     /// Attach a picture or a PDF the trust map already vouches for, with nobody asked.
     ///
     /// A file in a directory the person vouched for is trusted, as its text would be, and a
@@ -9457,16 +9466,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 format!("{slot} holds nothing to attach"),
             ));
         };
-        if !was.is_trusted() {
-            return Err(self.deny(
-                "read_file",
-                Principle::IntegrityGate,
-                format!(
-                    "{slot} was {was}, so the trust map does not vouch for it and it stays \
-                     quarantined"
-                ),
-            ));
-        }
+        // The guard below is the one a contract covers: a slot whose label is not trusted is
+        // refused, and only the trust map's own label lets a picture through here.
+        let what = format!("the planner's context ({slot})");
+        self.refuse_unvouched_picture(&what, was)?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,

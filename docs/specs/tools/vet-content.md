@@ -159,7 +159,7 @@ and the person is told what it found rather than shown the text.
 
 **It goes the way text goes.** A picture read from a directory the trust map vouches for needs none
 of what follows: it is attached, and the check, the copy and the prompt are not reached
-([READ-5](read-file.md#READ-5)). That leaves the roster refusal below as it was. A check looks at the picture first, and its verdict counts as a
+([READ-5](read-file.md#READ-5)). The roster refusal below applies to such a picture too. A check looks at the picture first, and its verdict counts as a
 verdict about text does ([CHECK-15](../vetting.md#CHECK-15)). With auto-vetting off the prompt is
 drawn carrying the verdict, and a yes promotes. With it on, a safe verdict promotes with no prompt
 drawn and any other verdict draws one ([CHECK-12](../vetting.md#CHECK-12)). A one-shot run refuses

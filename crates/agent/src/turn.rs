@@ -6024,20 +6024,19 @@ where
                             // picture or a PDF out of it is no different from its text: it is
                             // attached for the planner to look at, with nobody asked. The label
                             // is the one the trust map gave the path, so a file nobody vouched
-                            // for is refused here and stays the reference it was.
+                            // for is refused here and stays the reference it was. The roster is
+                            // asked without a refusal: a model listed as not taking the file keeps
+                            // a held reference, and the read that gave it was not denied.
                             if reference.label.is_trusted()
-                                && policy
-                                    .before_promoting(
-                                        &reference.slot,
-                                        conversation.quarantine(),
-                                        config.listed_inputs(
-                                            state
-                                                .turn_model
-                                                .as_deref()
-                                                .unwrap_or(&config.default_model),
-                                        ),
-                                    )
-                                    .is_ok()
+                                && bravebot_core::vetting::roster_takes(
+                                    media,
+                                    config.listed_inputs(
+                                        state
+                                            .turn_model
+                                            .as_deref()
+                                            .unwrap_or(&config.default_model),
+                                    ),
+                                )
                                 && let Ok(picture) = policy.promote_trusted_picture(
                                     &reference.slot,
                                     conversation.quarantine(),

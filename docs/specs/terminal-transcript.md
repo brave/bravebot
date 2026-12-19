@@ -174,6 +174,7 @@ whether the run is a delegate and by whether its list of tools holds `write_file
 `verified-by: bravebot_tui::marking::a_wrapped_preview_line_is_marked_on_every_row_it_reaches`
 `verified-by: bravebot_tui::marking::wrapped_content_cannot_paint_a_bar_in_the_margin_column`
 `verified-by: bravebot_tui::marking::a_long_origin_keeps_the_heading_inside_the_block`
+`verified-by: bravebot_agent::turn::a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking`
 `verified-by: bravebot_agent::turn::quarantined_content_reaches_the_person_and_not_the_planner`
 `verified-by: bravebot_tui::manifest_answer_tests::an_untrusted_answer_is_drawn_behind_the_bar_and_is_not_the_assistants_reply`
 `verified-by: bravebot_tui::manifest_answer_tests::an_untrusted_answer_with_control_characters_draws_none_of_them_and_keeps_the_bar_on_every_row`
