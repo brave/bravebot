@@ -9605,11 +9605,11 @@ fn context_does_not_count_toward_the_match_cap_or_the_offset() {
 #[test]
 fn a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete() {
     let scratch = Scratch::new("grep-context-cap");
-    // Matches far enough apart that no two share a neighbour: 200 matches, 20 lines around each.
-    // The filler is one character, so the 1,000 context lines and the 200 matches come to well
+    // Matches far enough apart that no two share a neighbour: 100 matches, 20 lines around each.
+    // The filler is one character, so the 1,000 context lines and the 100 matches come to well
     // under the character budget and it is the cap on context lines that stops the result.
     let mut body = String::new();
-    for n in 0..200 {
+    for n in 0..100 {
         body.push_str(&format!("needle {n}\n"));
         for _ in 0..20 {
             body.push_str("f\n");
@@ -9618,7 +9618,7 @@ fn a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete() {
     std::fs::write(scratch.path.join("a.txt"), body).unwrap();
 
     let found = search_around(&scratch.path, "needle", 1, 10);
-    assert_eq!(found.matches.len(), 200);
+    assert_eq!(found.matches.len(), 100);
     assert!(!found.truncated, "the matches themselves were complete");
     assert!(
         !found.size_truncated,
@@ -9758,7 +9758,7 @@ fn a_context_past_the_maximum_is_held_to_it() {
 }
 
 /// The point of the one-file form is that the path is written once, so the size a result is held to
-/// (SEARCH-14) counts it once. The same 190 matches of 91 characters come back whole from a file
+/// (SEARCH-14) counts it once. The same 160 matches of 91 characters come back whole from a file
 /// named as the target and cut from a directory holding that file, where each row also carries its
 /// path.
 ///
@@ -9770,7 +9770,7 @@ fn a_one_file_result_is_counted_without_the_path_in_front_of_each_row() {
     let scratch = Scratch::new("grep-budget-one-file");
     let directory = "a_directory_with_a_long_name/and_another_long_name_inside_it";
     std::fs::create_dir_all(scratch.path.join(directory)).unwrap();
-    let body: String = (1..=190)
+    let body: String = (1..=160)
         .map(|n| format!("needle {n:03} {}\n", "x".repeat(80)))
         .collect();
     std::fs::write(scratch.path.join(directory).join("a.txt"), body).unwrap();
@@ -9789,7 +9789,7 @@ fn a_one_file_result_is_counted_without_the_path_in_front_of_each_row() {
     assert!(named.of_one_file);
     assert_eq!(
         named.matches.len(),
-        190,
+        160,
         "the path was counted against every row of a result that prints it once"
     );
     assert!(!named.size_truncated && !named.truncated);
@@ -9797,8 +9797,8 @@ fn a_one_file_result_is_counted_without_the_path_in_front_of_each_row() {
     let walked = search(directory);
     assert!(!walked.of_one_file);
     assert!(
-        walked.matches.len() < 190 && walked.size_truncated && walked.truncated,
-        "a walk's rows carry the path and the 190 of them passed the size"
+        walked.matches.len() < 160 && walked.size_truncated && walked.truncated,
+        "a walk's rows carry the path and the 160 of them passed the size"
     );
 }
 

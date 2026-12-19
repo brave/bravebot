@@ -532,8 +532,9 @@ sent again about 21 million times in token terms. The match cap and the paging o
 the planner a page and a sentence. 16,000 characters is about 4,000 tokens at four characters a
 token. It is below the 16,384 bytes a result may be for `read: true` to release it
 ([VET-6](vet-content.md#VET-6)), with room for the sentences the turn writes beside the lines, so a
-search that reached the size is still returned by the call that asked to read it (#5410). At
-20,000 every such result was 20,101 to 20,235 bytes and stayed behind a reference.
+search that reached the size is still returned by the call that asked to read it (#5410). Those
+sentences add up to about 235 bytes, so a figure within 300 bytes of 16,384 would leave a capped
+result over it.
 
 `verified-by: bravebot_agent::workspace::a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues_it`
 `verified-by: bravebot_agent::workspace::context_past_the_character_budget_is_cut_without_dropping_a_match`
