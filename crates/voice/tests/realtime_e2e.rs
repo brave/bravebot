@@ -236,11 +236,7 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
             .iter()
             .any(|(k, v)| k == "authorization" && v == "Bearer sk-e2e-test-key")
     );
-    assert!(
-        headers
-            .iter()
-            .any(|(k, v)| k == "openai-beta" && v == "realtime=v1")
-    );
+    assert!(!headers.iter().any(|(k, _)| k == "openai-beta"));
 
     // Verify all frames received by the server over the wire.
     let msgs = server_received.lock().unwrap();

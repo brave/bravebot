@@ -35,10 +35,7 @@ impl OpenAiRealtime {
     pub fn connect(config: &VoiceConfig) -> Result<Self, VoiceError> {
         let url = build_realtime_url(&config.endpoint, &config.model);
         let auth = format!("Bearer {}", config.api_key.expose());
-        let headers = [
-            ("Authorization", auth.as_str()),
-            ("OpenAI-Beta", "realtime=v1"),
-        ];
+        let headers = [("Authorization", auth.as_str())];
         let mut routing = Routing::new();
         routing.insert_trusted("task", "voice realtime session");
         let mut sink = NullSink;
@@ -112,19 +109,26 @@ pub fn build_session_update(config: &VoiceConfig) -> Value {
     json!({
         "type": "session.update",
         "session": {
-            "modalities": ["text", "audio"],
+            "type": "realtime",
+            "output_modalities": ["audio"],
             "instructions": config.instructions,
-            "voice": config.voice,
-            "input_audio_format": "pcm16",
-            "output_audio_format": "pcm16",
-            "input_audio_transcription": {
-                "model": config.transcription_model
-            },
-            "turn_detection": {
-                "type": "server_vad",
-                "threshold": 0.5,
-                "prefix_padding_ms": 300,
-                "silence_duration_ms": 500
+            "audio": {
+                "input": {
+                    "format": { "type": "audio/pcm", "rate": 24000 },
+                    "transcription": {
+                        "model": config.transcription_model
+                    },
+                    "turn_detection": {
+                        "type": "server_vad",
+                        "threshold": 0.5,
+                        "prefix_padding_ms": 300,
+                        "silence_duration_ms": 500
+                    }
+                },
+                "output": {
+                    "format": { "type": "audio/pcm", "rate": 24000 },
+                    "voice": config.voice
+                }
             },
             "tools": [
                 {
@@ -343,7 +347,13 @@ mod tests {
         let payload = build_session_update(&cfg);
         assert_eq!(payload["type"], "session.update");
         assert_eq!(payload["session"]["tools"][0]["name"], RUN_TASK_TOOL_NAME);
-        assert_eq!(payload["session"]["input_audio_format"], "pcm16");
+        assert_eq!(payload["session"]["type"], "realtime");
+        assert_eq!(
+            payload["session"]["audio"]["input"]["format"]["type"],
+            "audio/pcm"
+        );
+        assert_eq!(payload["session"]["audio"]["output"]["voice"], "alloy");
+        assert!(payload["session"].get("modalities").is_none());
     }
 
     #[test]
