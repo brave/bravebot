@@ -487,6 +487,10 @@ fn this_agents_own_credentials_do_not_reach_a_program_it_runs() {
             "BACKTRACE_SUBMIT_URL",
             Some("https://a-live-token.example/post"),
         ),
+        (
+            "BRAVEBOT_CLIENT_KEY_PASSPHRASE",
+            Some("a-live-client-key-passphrase"),
+        ),
     ]);
 
     // `env` rather than a shell expansion: the point is what the process was handed, and a stage
@@ -509,6 +513,10 @@ fn this_agents_own_credentials_do_not_reach_a_program_it_runs() {
     assert!(
         !ran.stdout.contains("a-live-token.example"),
         "the crash report address reached a program the planner chose"
+    );
+    assert!(
+        !ran.stdout.contains("a-live-client-key-passphrase"),
+        "the client-key passphrase reached a program the planner chose"
     );
 }
 

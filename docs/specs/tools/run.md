@@ -941,8 +941,10 @@ one of them back: the removal is applied again after the line's own assignments,
 the planner's and not the person's own.
 
 Those credentials are the signing key, its key id, the crash report submission URL
-(`BACKTRACE_SUBMIT_URL`, whose path holds the project's submission token) and a Bedrock API key
-(`AWS_BEARER_TOKEN_BEDROCK`, [BACKEND-77](../backends.md#BACKEND-77)), every variable the `env` of a gateway in
+(`BACKTRACE_SUBMIT_URL`, whose path holds the project's submission token), a Bedrock API key
+(`AWS_BEARER_TOKEN_BEDROCK`, [BACKEND-77](../backends.md#BACKEND-77)) and the passphrase that opens
+an encrypted client key for a mutual-TLS handshake (`BRAVEBOT_CLIENT_KEY_PASSPHRASE`,
+[NET-11](../network-egress.md#NET-11)), every variable the `env` of a gateway in
 force names as a place its bearer token may live, and every variable `webSearch.env` names as a place
 the Brave Search key may live. The gateways in force are the managed layer's where
 it states any, otherwise the person's own provider blocks and the Vertex AI service the environment
@@ -959,8 +961,8 @@ read ([BACKEND-24](../backends.md#BACKEND-24)).
 `BRAVEBOT_SUBPROCESS_ENV_SCRUB=0` restores every variable, gateway variables included.
 
 **The planner is told what is removed.** The description of `run`, on a turn that offers it, names
-the credentials this agent holds, the signing key, its key id and the crash report submission URL,
-and says that the variables the
+the credentials this agent holds, the signing key, its key id, the crash report submission URL, the
+Bedrock API key and the client-key passphrase, and says that the variables the
 person's settings name as a gateway's token, as a search key or to be withheld are removed as well,
 without listing them. It says that a program reporting one of them unset, or failing for want of one, says nothing
 about whether the person has set it. Nothing is said where the filtering is switched off. The build
@@ -979,7 +981,7 @@ person's setup, and a planner that cannot tell the removal from a gap reports it
 instructs the person to configure what their shell already holds. Every build, test and check that
 needs a removed variable then fails for a reason nothing in the planner's context explains.
 
-**Why only the fixed names are listed.** The three names are the same for everyone and fixed in
+**Why only the fixed names are listed.** The five names are the same for everyone and fixed in
 the source. The other names are strings from a settings file: an entry in a provider's `env` is
 free-form and can be a key pasted into the wrong field, and `run.scrubEnv` is a string the person
 chose. Listing them would send a person's mistake to the model provider with every

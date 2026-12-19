@@ -718,16 +718,18 @@ run and nobody is asked.
 ## What a program is handed
 
 A step gets the environment bravebot is running in, **less the credentials bravebot holds for itself**:
-`SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, the crash report address, `BACKTRACE_SUBMIT_URL`, and a
+`SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, the crash report address, `BACKTRACE_SUBMIT_URL`, a
 Bedrock API key, `AWS_BEARER_TOKEN_BEDROCK`, which bravebot reads only from your own files and the
-environment and sends only to Bedrock. Every step, not only the
+environment and sends only to Bedrock, and the passphrase that opens an encrypted client key for a
+mutual-TLS handshake, `BRAVEBOT_CLIENT_KEY_PASSPHRASE`, which bravebot presents only to the host that
+handshake is with. Every step, not only the
 first, and removed rather than blanked, so a program that tells an unset variable from an empty one
 sees what a machine that never held the credential sees. A `NAME=value` written in front of a program
 does not bring one of the removed credentials back: the removal is applied again after the line's own
 assignments. You approve the plan, the resolved binaries
 and the directory. The environment is not among them.
 
-The description of `run` tells the planner that these three are removed, and that the variables your
+The description of `run` tells the planner that these five are removed, and that the variables your
 settings name as a gateway's token, as the Brave Search key or in `run.scrubEnv` are removed too,
 without listing those. It
 also says that a program reporting one of them unset says nothing about whether you have set it, so a

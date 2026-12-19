@@ -20,6 +20,7 @@ ring = { workspace = true }
 rustls = { workspace = true }
 ureq = { workspace = true }
 webpki-roots = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
