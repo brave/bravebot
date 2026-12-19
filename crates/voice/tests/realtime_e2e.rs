@@ -260,6 +260,145 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
     assert!(msgs.iter().any(|m| m["type"] == "response.create"));
 }
 
+/// A peer that accepts the connection, sends `script` after `delay`, and never reads anything the
+/// client writes. Returns the endpoint and a sender whose drop releases the server.
+fn start_peer_that_never_reads(
+    delay: Duration,
+    script: Vec<Value>,
+) -> (String, std::sync::mpsc::Sender<()>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        thread::sleep(delay);
+        for frame in script {
+            if ws.send_text(&frame.to_string()).is_err() {
+                return;
+            }
+        }
+        // Hold the connection open, reading nothing, until the test is done.
+        release_rx.recv_timeout(Duration::from_secs(30)).ok();
+    });
+    (
+        format!("ws://127.0.0.1:{port}/realtime"),
+        release_tx,
+        server,
+    )
+}
+
+fn config_for(endpoint: String) -> VoiceConfig {
+    VoiceConfig {
+        provider: VoiceProviderKind::OpenAiRealtime,
+        endpoint,
+        model: "gpt-realtime".to_string(),
+        voice: "alloy".to_string(),
+        transcription_model: "gpt-4o-mini-transcribe".to_string(),
+        api_key: Secret::new("sk-e2e-test-key"),
+        instructions: "delegate tools".to_string(),
+    }
+}
+
+/// While the network write is stalled because the peer reads nothing, a barge-in from the peer
+/// still clears playback and cancels the response. A session loop that writes to the socket
+/// itself is stuck in that write and handles the barge-in only after the write times out.
+#[test]
+fn stalled_network_write_does_not_delay_barge_in_or_playback() {
+    let assistant_b64 = encode_pcm16_base64(&[7_i16; 480]);
+    let (endpoint, release, server) = start_peer_that_never_reads(
+        Duration::from_secs(1),
+        vec![
+            json!({ "type": "session.created", "session": { "id": "s" } }),
+            json!({ "type": "response.output_audio.delta", "delta": assistant_b64 }),
+            json!({ "type": "input_audio_buffer.speech_started" }),
+        ],
+    );
+    let provider = OpenAiRealtime::connect(&config_for(endpoint)).unwrap();
+
+    // 16 MiB of microphone audio, far more than the socket buffers hold, so the writer stalls.
+    let mic_queue = Arc::new(Mutex::new(VecDeque::from(vec![1_i16; 8 * 1024 * 1024])));
+    let played = Arc::new(Mutex::new(Vec::new()));
+    let clears = Arc::new(Mutex::new(0));
+    let mut handle = VoiceHandle::start_with(
+        Box::new(provider),
+        Box::new(SharedAudio {
+            mic_queue: Arc::clone(&mic_queue),
+            played: Arc::clone(&played),
+            clears: Arc::clone(&clears),
+        }),
+        "gpt-realtime".to_string(),
+        "alloy".to_string(),
+    );
+
+    let started = Instant::now();
+    let events = wait_for_event(&handle, |e| {
+        matches!(e, VoiceEvent::StateChanged(VoiceState::UserSpeaking))
+    });
+    assert!(
+        events.contains(&VoiceEvent::StateChanged(VoiceState::UserSpeaking)),
+        "the barge-in was handled while the write was stalled, saw {events:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the barge-in waited behind the stalled write: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(played.lock().unwrap().len(), 480, "playback was queued");
+    assert!(*clears.lock().unwrap() >= 1, "playback was cleared");
+    assert!(
+        mic_queue.lock().unwrap().is_empty(),
+        "the microphone kept being drained while the write was stalled"
+    );
+
+    handle.stop();
+    drop(release);
+    server.join().unwrap();
+}
+
+/// A peer that drops the connection makes the next write fail, and the session reports the
+/// failure and stops instead of continuing on a connection that cannot be written.
+#[test]
+fn failed_network_write_ends_the_session_with_an_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        drop(ws);
+    });
+    let provider = OpenAiRealtime::connect(&config_for(format!("ws://127.0.0.1:{port}/realtime")));
+    // The peer may already have gone by the time the first frame is written.
+    let Ok(provider) = provider else {
+        server.join().unwrap();
+        return;
+    };
+    let mic_queue = Arc::new(Mutex::new(VecDeque::new()));
+    let mut handle = VoiceHandle::start_with(
+        Box::new(provider),
+        Box::new(SharedAudio {
+            mic_queue: Arc::clone(&mic_queue),
+            played: Arc::new(Mutex::new(Vec::new())),
+            clears: Arc::new(Mutex::new(0)),
+        }),
+        "gpt-realtime".to_string(),
+        "alloy".to_string(),
+    );
+    server.join().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stopped = false;
+    while Instant::now() < deadline && !stopped {
+        mic_queue.lock().unwrap().extend([5_i16; 2400]);
+        while let Some(event) = handle.try_recv() {
+            stopped |= event == VoiceEvent::Stopped;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(stopped, "the session stopped after the connection failed");
+    handle.stop_and_join();
+}
+
 #[test]
 fn cpal_audio_smoke_or_graceful_no_device() {
     match CpalAudio::open() {

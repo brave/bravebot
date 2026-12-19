@@ -41,6 +41,7 @@ mod audio_windows;
 pub mod config;
 pub mod openai;
 pub mod provider;
+pub(crate) mod queue;
 pub mod session;
 
 pub use audio::{AudioError, AudioIO, CpalAudio, NativeAudio, NullAudio, SAMPLE_RATE};
