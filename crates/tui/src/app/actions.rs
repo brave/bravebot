@@ -29,7 +29,7 @@ use super::records::{
 use super::side_requests::{
     compact_animated, goal_check_animated, handoff_answered, handoff_refusal,
 };
-use super::turns::{Continued, next_after_a_turn, run_turn_animated, whose_line};
+use super::turns::{Continued, Wrote, next_after_a_turn, run_turn_animated, whose_line};
 use super::{
     BACKGROUND_LOSES, Ended, RunSettings, Suggesting, Switch, branch_session,
     handed_to_the_background, left_behind, opened_scratch, record_to_resume, run_command,
@@ -976,13 +976,23 @@ impl Held<'_> {
         config: &mut Config,
         prompt: String,
     ) -> io::Result<Option<Suggesting>> {
+        let whose = whose_line(self.session);
+        self.submit_with_author(terminal, config, prompt, whose)
+    }
+
+    /// Send `prompt` with an explicit author (`Wrote::TheDriver` for non-person sources such as
+    /// voice-delegated tasks so `@path` in the model's words does not vouch for a file).
+    pub(super) fn submit_with_author(
+        &mut self,
+        terminal: &mut Tty,
+        config: &mut Config,
+        prompt: String,
+        whose: Wrote,
+    ) -> io::Result<Option<Suggesting>> {
         // A prompt sent while this one was running goes when it ends, in the order it was
         // typed, and so does anything typed during that one. Looping here rather than
         // going back round the outer loop keeps a queued prompt from waiting on a key
         // press that nobody is there to make.
-        // Whose line each one is, which decides whether a `@path` in it vouches for a
-        // file.
-        let whose = whose_line(self.session);
         // Whatever was offered is not the next prompt any more. An answer still on its way
         // is for a state that has passed, and is dropped when the chain's own request
         // replaces it below.

@@ -669,7 +669,12 @@ const READERS: &[(&str, usize, &str)] = &[
     ("inline_select.rs", 1, "a list to pick from, not a question"),
     ("list_picker.rs", 1, "a list to pick from, not a question"),
     ("theme_prompt.rs", 1, "a list to pick from, not a question"),
-    ("sessions_view.rs", 2, "a list to read, not a question"),
+    (
+        "sessions_view.rs",
+        4,
+        "a list to read, not a question; two of the four drop input that was already waiting when \
+         the list opens again after a detach",
+    ),
     ("app.rs", 7, "the loops of a session, which ask nothing"),
 ];
 

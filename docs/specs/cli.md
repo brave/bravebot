@@ -2482,7 +2482,7 @@ The flag is refused with the status for an argument (CLI-6) before anything is s
 condition follows it, when the condition is blank or is the next flag, with `--mode manifest`, which
 is planned once and has no conversation to send the work back into, with `--max-rounds`,
 `--max-tokens` or `--max-seconds`, which count from nothing in each round (CLI-38), and where a background session
-is started, whose words after `--bg` are all its prompt. A model for the judge
+is started, whose prompt is all that follows its `--model` and `--effort`. A model for the judge
 that cannot be used, because `summaryModel` names one that needs a sign-in this machine has not
 made or that the machine-level layer excludes ([COMPACT-15](compaction.md#COMPACT-15)), is refused
 with the status for a configuration before the first round is sent.

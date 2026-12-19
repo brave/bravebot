@@ -111,6 +111,9 @@ pub use turns::with_submitted_attachments;
 pub(crate) use turns::progress_of_a_turn;
 use turns::*;
 
+mod voice;
+use voice::*;
+
 /// How long to wait for a key before redrawing. Short enough that a status change appears
 /// promptly, long enough not to spin.
 const POLL: Duration = Duration::from_millis(100);
@@ -416,6 +419,7 @@ fn carry_out_while_working(
         }),
         Action::ChooseEffort(scope) => open_effort_picker(session, scope),
         Action::ChooseEditing => open_editing_picker(session),
+        action if voice::try_carry_out_while_working(session, beside.config, &action) => {}
         action => return act_while_working(session, action, crate::clipboard::paste),
     }
     Action::None
@@ -613,6 +617,9 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(word) = argument_to(line, CRASH_REPORTS_COMMAND) {
         return Action::CrashReports(word.to_string());
+    }
+    if let Some(word) = argument_to(line, VOICE_COMMAND) {
+        return Action::Voice(word.to_string());
     }
     if line.trim() == CONFIG_COMMAND {
         return Action::ChooseEditing;
@@ -3124,6 +3131,31 @@ fn event_loop(
     let mut suggesting: Option<Suggesting> = None;
 
     loop {
+        if let Some(delegated) = drain_voice_events(&mut session, &mut needs_draw) {
+            if needs_draw {
+                redraw(terminal, &mut session)?;
+                drawn_at = Instant::now();
+            }
+            let before = session.transcript.len();
+            let prompt = session.start_voice_task(delegated.task);
+            let mut held = Held {
+                session: &mut session,
+                conversation: &mut conversation,
+                stored: &mut stored,
+                answers: &mut answers,
+                workspace: &mut workspace,
+                scratch: &mut scratch,
+                settings: &settings,
+                run_settings: &run_settings,
+            };
+            suggesting = held.submit_with_author(terminal, config, prompt, Wrote::TheDriver)?;
+            let summary = held.session.voice_task_summary_since(before);
+            if let Some(handle) = held.session.voice_handle() {
+                handle.complete_task(delegated.call_id, summary);
+            }
+            needs_draw = true;
+            continue;
+        }
         settle_between_frames(
             &mut session,
             config,
@@ -3283,6 +3315,11 @@ fn event_loop(
                 &word,
                 &bravebot_config::Managed::load(),
             ),
+            Action::Voice(argument) => {
+                handle_voice_command(held.session, config, &argument);
+            }
+            Action::ToggleVoice => toggle_voice(held.session, config),
+            Action::ToggleVoiceMute => toggle_mute(held.session),
             Action::ChooseEditing => choose_editing(terminal, held.session),
             Action::AddDirectory(directory) => held.add_directory_command(&directory),
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),

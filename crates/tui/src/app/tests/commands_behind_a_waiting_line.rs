@@ -380,6 +380,7 @@ fn only_the_commands_that_touch_nothing_the_turn_holds_skip_the_queue() {
             THINKING_COMMAND,
             TODOS_COMMAND,
             VARIANT_COMMAND,
+            VOICE_COMMAND,
             WATCH_COMMAND,
         ]
     );

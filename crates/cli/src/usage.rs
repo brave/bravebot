@@ -87,7 +87,10 @@ pub(crate) fn print_help() {
             "bravebot trigger serve [--port <n>]",
             t!(cli_usage_trigger_serve),
         ),
-        ("bravebot --bg <prompt>", t!(cli_usage_bg)),
+        (
+            "bravebot --bg [--model <name>] [--effort <level>] <prompt>",
+            t!(cli_usage_bg),
+        ),
         ("bravebot attach <id>", t!(cli_usage_attach)),
         ("bravebot reply <id> <prompt>", t!(cli_usage_reply)),
         ("bravebot auth login [way]", t!(cli_usage_auth_login)),

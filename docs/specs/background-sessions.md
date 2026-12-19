@@ -87,13 +87,51 @@ rules to keep in step with the first, and the second set is the one nobody reads
 <a id="BG-2"></a>
 ### BG-2: only a line a person typed starts one
 
-`bravebot --bg "prompt"` starts a background session whose first turn is the prompt as typed. A
-one-shot option given as a word of its own after the prompt is refused by name, the first that
+`bravebot --bg [--model <name>] [--effort <level>] "prompt"` starts a background session whose first
+turn is the prompt as typed. `--model` and `--effort` are read only as the words that lead the line,
+each followed by its value, in either order, and a repeat replaces the earlier value. They are checked as `-i` checks
+them ([CLI-31](cli.md#CLI-31)): a missing, blank or flag-like value, and a level that is not one of
+the levels, end the start with the status for an argument and start nothing. The first word that is
+neither is the start of the prompt, so the value of an option is never taken as the prompt, and a
+prompt whose own sentence uses either word is the prompt it is.
+
+A one-shot option given as a word of its own after the prompt is refused by name, the first that
 appears, rather than joined into it: `--model`, `--effort`, `--advisor`, `--file`, `--session-ref`,
 `--add-dir`, `--trust-workspace`, `--trace`, `--json`, `--json-stream`, `--output-schema`, `--mode`,
-`--max-rounds`, `--max-tokens`, `--max-seconds` and `--goal`. None of them reaches the session; the match is the word
-standing alone, so a prompt whose own sentence uses one of those words keeps running as the prompt
-it is.
+`--max-rounds`, `--max-tokens`, `--max-seconds` and `--goal`. Before the prompt, only `--model` and
+`--effort` are read, and every other one of them is refused as it is after it. None of the others
+reaches the session; the match is the word standing alone, so a prompt whose own sentence uses one
+of those words keeps running as the prompt it is.
+
+The model and level are local to the session they start. The terminal that ran `--bg` writes them to
+the `launch-choice` file of the session's directory (`~/.bravebot/jobs/<id>/launch-choice`, mode
+0600, a JSON object with at most the keys `model` and `effort`) before it starts the process, and
+writes nothing when neither was typed. The value is what the person typed and nothing the session
+produced, so the supervisor, which reads no file of the directory ([BG-3](#BG-3)), and the closed set
+of fields of `state.json` ([BG-4](#BG-4)) are as they were. The session's process reads the file again
+every time it starts, whether the terminal started it, a reply or an attach started it from
+`stopped` or `interrupted`, or the supervisor started it again, so each turn the session takes runs on
+the model and level the line named. The file is read as a line typed afresh: a file over 4096 bytes,
+one that is not a JSON object, one with a key other than those two or a value that is not a string,
+a model that is blank, holds a control character or is over 512 bytes, and a level that is not one
+of the levels end the process before it takes a prompt or opens a socket, and the session is not
+run on the default instead. When a start ends because the file cannot be written, nothing is left
+behind.
+
+The chosen model outranks the model the record holds and the stored pick, and the chosen level
+outranks the stored level of the project, for that session only: neither is written, so the next
+session opens on the pick it would have had without the line ([BACKEND-11](backends.md#BACKEND-11),
+[BACKEND-43](backends.md#BACKEND-43)). A level the chosen model does not read is not sent, and the
+attached terminal says so as a foreground session does. A model the machine-level layer denies
+([BACKEND-48](backends.md#BACKEND-48)) ends `--bg` in the terminal that typed it, with the status for
+a configuration, before an id is made or anything is written, and the process refuses it again at its
+own start.
+
+`/bg` and the desktop window's Continue in Background… do not carry the foreground session's model
+or level: they write no `launch-choice`, so the background process takes the model and level it would
+take with no option on the line, as a session opened afresh does. A person who wants a model for a
+background session starts it with `--bg --model`.
+
 `/bg` between two turns of a foreground session hands that conversation to a background session and
 ends the foreground process once the record is written. The new process resumes that record and
 opens idle. `/bg` typed while a turn is running waits for the turn to end ([CMD-8](commands.md#CMD-8)),
@@ -152,6 +190,21 @@ the whole of what they asked for.
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_handed_to_the_background_runs_there_and_is_refused_when_opened`
 `verified-by: bravebot_ui_bridge::backgrounding::a_chat_whose_background_session_does_not_start_is_left_to_be_opened_again`
 `verified-by: bravebot_session::jobs::each_refusal_of_a_hand_over_is_its_own_and_comes_in_one_order`
+`verified-by: bravebot_cli::main::a_background_start_reads_a_model_and_a_level_only_before_its_prompt`
+`verified-by: bravebot_cli::background::a_typed_model_the_managed_layer_refuses_starts_nothing_and_leaves_the_roster_empty`
+`verified-by: bravebot_cli::background::a_background_start_leaves_the_typed_choice_before_it_starts_the_process`
+`verified-by: bravebot_session::jobs::a_launch_choice_is_read_each_time_and_checked_each_time`
+`verified-by: bravebot_session::jobs::a_launch_choice_that_cannot_be_written_leaves_nothing_behind`
+`verified-by: bravebot_session::jobs::a_launch_choice_that_cannot_replace_an_earlier_one_leaves_it_as_it_was`
+`verified-by: bravebot_cli::plain::a_model_typed_for_a_background_session_is_in_force_as_the_model_it_names`
+`verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
+`verified-by: bravebot_cli::running::a_tier_word_left_as_the_model_reaches_the_gateway_as_the_model_it_names`
+`verified-by: bravebot_cli::running::a_launch_choice_that_is_not_one_ends_the_start`
+`verified-by: bravebot_cli::running::two_sessions_started_with_different_choices_each_use_their_own_and_write_no_pick`
+`verified-by: bravebot_cli::running::a_reply_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with`
+`verified-by: bravebot_cli::running::an_attach_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with`
+`verified-by: bravebot_cli::running::a_launch_level_for_a_model_that_reads_none_is_withheld_and_said_so`
+`verified-by: bravebot_cli::running::a_goal_is_refused_where_a_background_session_starts`
 
 <a id="BG-3"></a>
 ### BG-3: the supervisor moves process state and decides nothing from content
@@ -182,6 +235,7 @@ a supervisor that can read a conversation can be made to act on one.
 `verified-by: bravebot_session::jobs::the_facts_a_supervisor_reads_are_the_state_the_directory_and_whether_it_is_alive`
 `verified-by: bravebot_cli::supervisor::a_process_that_ends_in_a_turn_or_a_question_is_not_started_again`
 `verified-by: bravebot_cli::supervisor::a_process_is_started_again_in_its_directory_asking`
+`verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
 
 <a id="BG-4"></a>
 ### BG-4: the roster is a closed set of fields in the person's own state directory
@@ -192,7 +246,9 @@ directory and the checkout the session works in ([BG-14](#BG-14)), the session's
 prompt the person typed, the state ([BG-6](#BG-6)), the kind of the held prompt if there is one
 ([BG-7](#BG-7)), the process id and the time it started, the time of the last turn, and the mode the
 session runs in. A field added later states where its value comes from, and it is added only if that
-is something the person typed or a fact about the process.
+is something the person typed or a fact about the process. The model and level a person typed after
+`--bg` are not fields of `state.json`: they are in the `launch-choice` file of the directory
+([BG-2](#BG-2)), whose only source is the line the person typed.
 
 The directory is created with mode 0700 and the files in it with mode 0600, the same as everything
 else in the state directory. The roster lists sessions from every project, which the per-directory
@@ -211,11 +267,13 @@ was nearest.
 `verified-by: bravebot_session::jobs::the_directory_and_its_files_are_private`
 `verified-by: bravebot_session::jobs::an_id_that_is_a_path_names_nothing`
 `verified-by: bravebot_session::jobs::a_prompt_is_bounded_when_it_is_stored`
+`verified-by: bravebot_cli::running::a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again`
 
 <a id="BG-5"></a>
 ### BG-5: the list shows labels and states, never content
 
-`bravebot sessions` prints one line per background session, across every project, wherever it does
+`bravebot sessions` prints one line per background session, across every project unless `--cwd <path>`
+limits it, wherever it does
 not open the list of [BG-16](#BG-16): the first eight characters of its id, its name, its state, its working directory, how long since it was last written, and the last prompt the person typed,
 cut as a title is cut. The sessions, their order and their names are those the Sessions screen lists
 for the same sessions ([SCREEN-16](sessions-screen.md#SCREEN-16)), and the state is named in the words of
@@ -224,6 +282,22 @@ holds them ([BG-4](#BG-4)) with the state names of BG-6, and is not a view of th
 the line says that the session needs input and names the kind of prompt it is, by one word from a fixed set with
 a word for each kind a foreground session puts and one for a message the session's planner wants to send
 ([MSG-3](session-messages.md#MSG-3)), and shows nothing of what the prompt is about.
+
+`--cwd <path>` limits the lines, and the sessions `--json` prints, to those whose roster entry
+says they started in that directory or beneath it: the entry's working directory (BG-4) has the
+typed path as a prefix by path component, so `/work/app/sub` is under `/work/app` and
+`/work/app-two` is not. A relative path is taken from the current directory, `.` and `..` and a
+trailing slash are settled, and nothing is read from disk to do it: a link is not followed, so the
+comparison is between two paths as written, and a path no session started in lists nothing
+(`No background sessions.`, or `[]` with `--json`). A session in a worktree has the directory it
+was launched from as its working directory ([BG-14](#BG-14) does not yet record a separate
+checkout), so it is listed under that directory and the checkout is not compared. `--json` and
+`--cwd <path>` are each given at most once and in either order. A `--cwd` with no path or with
+another flag as its path, a repeat, and any other word with them, including `stop`, are refused
+with the argument status and the usage sentence. The limit changes which sessions are shown and
+nothing else: `stop`, `attach` and `reply` still find a session of any project by its id. The
+working directory is a field of the roster that the person's own process wrote, so comparing it is
+not a decision made on content ([BG-3](#BG-3), [BG-4](#BG-4)).
 
 Every part of a line is something the person typed, a fact about the process, or one of a fixed set
 of words. No part of it comes from a reply, a tool result, a file's contents, a command's output or
@@ -242,6 +316,12 @@ sentence, which is the reason the info panel draws nothing from either.
 `verified-by: bravebot_cli::background::a_session_holding_a_message_to_send_is_listed_with_that_kind`
 `verified-by: bravebot_cli::background::a_session_with_no_process_is_not_listed_as_working`
 `verified-by: bravebot_cli::running::sessions_lists_an_entry_with_no_process_as_interrupted`
+`verified-by: bravebot_session::jobs::a_directory_is_under_another_by_component_and_not_by_the_start_of_its_name`
+`verified-by: bravebot_cli::background::the_flags_of_sessions_are_read_in_either_order_once_each`
+`verified-by: bravebot_cli::background::a_typed_directory_is_made_absolute_without_reading_the_disk`
+`verified-by: bravebot_cli::background::the_directory_limit_keeps_the_directory_and_beneath_it_and_not_a_sibling_by_name`
+`verified-by: bravebot_cli::running::sessions_cwd_limits_the_lines_and_the_json_to_a_directory_and_what_is_beneath_it`
+`verified-by: bravebot_cli::running::sessions_cwd_is_refused_without_a_path_twice_or_with_another_word`
 
 <a id="BG-6"></a>
 ### BG-6: a session is in one of five states, and the state is a fact about the process
@@ -362,7 +442,9 @@ attached to.
 One terminal is attached at a time. A second `attach` is refused and names the session. Closing the
 terminal, losing its connection or typing `/detach` ends the attachment and nothing
 else: a turn that is running keeps running, and a held prompt stays held. The line `/detach` is not
-sent to the session. The terminal looks at whether its input has ended every quarter of a second
+sent to the session. Where the attachment was made from the list of [BG-16](#BG-16), a typed
+`/detach` also opens that list again; the end of the terminal's input, a lost connection and a
+session that ended do not, and `bravebot attach <id>` never does. The terminal looks at whether its input has ended every quarter of a second
 while it waits for the session to send, so it leaves when its input ends or `/detach` is typed
 though the session sends nothing and nothing wakes its read.
 
@@ -407,6 +489,8 @@ conversation.
 `verified-by: bravebot_cli::host::a_line_sent_as_the_prompt_is_drawn_is_taken`
 `verified-by: bravebot_cli::plain::a_line_is_waited_for_before_what_asks_for_it_is_written`
 `verified-by: bravebot_cli::background::an_attached_terminal_whose_input_ended_stops_though_the_session_sends_nothing`
+`verified-by: bravebot_cli::background::bravebot_attach_leaves_after_a_detach_and_keeps_the_refusal_code`
+`verified-by: bravebot_cli::running::detaching_from_a_session_that_holds_a_question_leaves_it_held`
 `verified-by: bravebot_cli::background::a_session_that_never_answers_fails_the_attach_at_the_deadline`
 `verified-by: bravebot_cli::background::a_session_that_trickles_bytes_without_a_newline_fails_at_the_same_deadline`
 `verified-by: bravebot_cli::background::a_session_that_closes_without_answering_is_not_running`
@@ -678,7 +762,7 @@ passes it. Only a thing the confined program cannot read can tell the person's t
 ### BG-16: on a terminal, `bravebot sessions` is a list grouped by state, and a row attaches
 
 Where standard input, standard output and standard error are all terminals, `bravebot sessions`
-with no other word opens a full-screen list of the roster. It groups sessions under a heading for their state
+with no other word than `--cwd <path>` opens a full-screen list of the roster. It groups sessions under a heading for their state
 ([BG-6](#BG-6)), in the words and the order the Sessions screen gives the same statuses
 ([SCREEN-16](sessions-screen.md#SCREEN-16)): `needs input`, `interrupted`, `working`, `ready` (which
 BG-6 calls `idle`), `stopped`. A heading
@@ -704,11 +788,25 @@ the roster, the cursor goes to the row now in its place, or to the last row.
 
 Up and Down, and `k` and `j`, move the cursor and stop at the ends. Enter leaves the list and
 attaches to the session under the cursor as `bravebot attach` does ([BG-9](#BG-9)), starting a
-`stopped` or `interrupted` session again as `attach` does. Escape, `q` and Ctrl-C leave and do
+`stopped` or `interrupted` session again as `attach` does. When the person types `/detach` in that
+attachment, the list opens again: the roster is read again, the cursor is on the same whole id if
+that session is still in the roster and on the first row if not, and what was typed during the
+attachment and not yet read is dropped, so none of it is taken as a key of the list. The list keeps
+the `--cwd` limit it was opened with. Nothing else opens it again: the end of the terminal's input,
+a connection that closed, a session that ended and an attachment that could not be made leave for
+the shell as `bravebot attach` does, and so does `bravebot attach <id>` run directly. Only the line
+the person typed decides this, and nothing the session sent. When the roster is empty on reopening,
+the line of [BG-5](#BG-5) is printed. Escape, `q` and Ctrl-C leave and do
 nothing else. No other key does anything, and a key with a modifier is not the key without it, so no
 key in the list answers a held prompt, sends a reply or stops a process ([BG-7](#BG-7),
 [BG-10](#BG-10), [BG-11](#BG-11)). A terminal that cannot be taken, or fails while the list is open,
 gets a line on standard error saying why, and then the lines of [BG-5](#BG-5).
+
+`bravebot sessions --cwd <path>` without `--json` opens the same list limited as [BG-5](#BG-5) says.
+The limit is applied to the roster on every read, before the sessions are grouped, so the headings
+and their counts are those of the limited sessions, and a session that starts under the directory
+while the list is open appears on the next read. When no session is under the directory nothing
+opens, and the line of BG-5 is printed.
 
 **Why.** Many sessions are listed at once, and the ones waiting on the person are the ones to find
 first. The state of the process ([BG-6](#BG-6)) is a fact, so grouping by it reads no content. The
@@ -728,6 +826,16 @@ in, so the mode ([BG-8](#BG-8)) and a held prompt ([BG-7](#BG-7)) are as they ar
 `verified-by: bravebot_tui::sessions_view::a_list_longer_than_the_screen_scrolls_to_keep_the_cursor_row_drawn`
 `verified-by: bravebot_tui::sessions_view::moving_up_a_long_list_moves_the_cursor_before_it_scrolls`
 `verified-by: bravebot_tui::sessions_view_theme::a_theme_that_paints_the_frame_paints_the_whole_list`
+`verified-by: bravebot_cli::background::the_rows_of_an_open_list_are_limited_again_on_each_read`
+`verified-by: bravebot_cli::background::a_detach_from_a_session_chosen_in_the_list_opens_the_list_on_that_session_again`
+`verified-by: bravebot_cli::background::an_attachment_that_did_not_end_in_a_typed_detach_ends_the_command`
+`verified-by: bravebot_cli::background::a_list_left_after_a_detach_ends_the_command`
+`verified-by: bravebot_cli::background::a_typed_detach_ends_the_attachment_as_detached_and_is_not_sent`
+`verified-by: bravebot_cli::background::the_end_of_input_without_a_detach_ends_the_attachment_as_left`
+`verified-by: bravebot_cli::background::a_session_that_closes_its_socket_ends_the_attachment_as_left`
+`verified-by: bravebot_cli::background::a_line_that_is_not_only_a_detach_is_sent_on_and_does_not_detach`
+`verified-by: bravebot_tui::sessions_view::a_list_opened_after_a_detach_selects_the_session_left_or_the_first_row`
+`verified-by: bravebot_cli::background::the_list_opens_only_for_no_other_word_on_three_terminals`
 `verified-by: bravebot_tui::sessions_view::an_empty_roster_says_there_are_no_sessions`
 `verified-by: bravebot_tui::sessions_view::a_list_that_fits_again_is_drawn_from_its_top`
 `verified-by: bravebot_tui::sessions_view::moving_up_to_the_first_row_of_a_group_shows_its_heading`

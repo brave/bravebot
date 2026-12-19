@@ -496,7 +496,7 @@ not the one you want.
 
 ## Sessions in the background
 
-`bravebot --bg "<prompt>"` starts a session whose process keeps running after the terminal closes,
+`bravebot --bg [--model <name>] [--effort <level>] "<prompt>"` starts a session whose process keeps running after the terminal closes,
 and [`/bg`](../reference/commands.md#bg) hands a running session to one. Only a line you typed starts
 one: the planner, a delegate, a hook, a loop tick or piped input cannot. `--bg` asks about everything,
 as a new session does. `/bg` keeps the permission mode the session was in. Bypass is refused, and a
@@ -504,18 +504,23 @@ rule in a settings file that allows something does not answer a question for you
 background session states its mode on its opening lines and again when `attach` joins it. The
 refusal of bypass says that a session nobody watches does not run in a mode that answers every
 question, and names a one-shot run (`-p`) as the way to ask for that. `--dangerously-bypass-approvals-and-sandbox`
-is refused the same way. Every word after the prompt is part of the prompt, so a one-shot option given there
+is refused the same way. `--model <name>` and `--effort <level>` are read when they come before the prompt, and the session runs on
+them: every turn it takes, including one after it was stopped and started again, uses that model and level, and neither is
+saved as your pick for the next session. The model is checked against your [managed settings](../customize/managed-settings.md)
+in the terminal you typed it in, and a model they refuse starts nothing. `/bg` and Continue in Background do not carry the
+model or level of the session they hand over; the background session takes the ones a new session would. Every other word after the prompt is part of the prompt, so a one-shot option given there
 (`--model`, `--effort`, `--advisor`, `--file`, `--session-ref`, `--add-dir`, `--trust-workspace`, `--trace`,
 `--json`, `--json-stream`, `--output-schema`, `--mode`, `--max-rounds`, `--max-tokens`, `--max-seconds` or `--goal`) is refused
-by name, the first that appears, and none of it reaches the session. A prompt whose sentence merely contains
+by name, the first that appears, and none of it reaches the session. The same options other than `--model` and `--effort` are refused before the prompt too. A prompt whose sentence merely contains
 one of those words keeps running as the prompt it is. With no model service configured, `--bg` is refused in the terminal you
 typed it in, with the configuration status and the five routes (Bedrock, an OpenAI-compatible
 gateway, a ChatGPT sign-in, an xAI sign-in, Brave's premium service), and no background process is started.
 
 | Command | What it does |
 |---|---|
-| `bravebot sessions` | one line per background session of every project: id, name, state, directory, time since it was last written and your last prompt. In a terminal it opens a list grouped by state, in the words and the order the [Sessions screen](./sessions-screen.md) uses (`Ready` where a line says `idle`), where Enter attaches |
+| `bravebot sessions` | one line per background session of every project: id, name, state, directory, time since it was last written and your last prompt. In a terminal it opens a list grouped by state, in the words and the order the [Sessions screen](./sessions-screen.md) uses (`Ready` where a line says `idle`), where Enter attaches and `/detach` opens the list again |
 | `bravebot sessions --json` | the same fields as JSON |
+| `bravebot sessions --cwd <path>` | the same list, limited to the sessions that started in that directory or beneath it. A relative path is taken from the current directory. The path is compared by name and is not looked up on disk, so a directory that only shares the start of a name (`/work/app-two` for `/work/app`) is not included. In a terminal it opens the list limited the same way, and the list keeps the limit as it refreshes. `--cwd <path> --json` limits the JSON. `stop`, `attach` and `reply` still find a session of any project by its id |
 | `bravebot attach <id>` | draw the session as a foreground one, with a held question put to you. One terminal attaches at a time |
 | `bravebot reply <id> "<text>"` | send the text as the session's next prompt. It is refused while the session is working or waiting for an answer, and it never answers a held question |
 | `bravebot sessions stop <id>` | stop the turn and the process. The record is kept |
@@ -527,7 +532,10 @@ starting an [MCP server](../customize/mcp-servers.md) nobody has approved, which
 `needs input (server)` and drawn as a foreground session draws it. The question about sending a
 [message to another session](../reference/tools.md#message_session) is held the same way. Closing the terminal, losing the
 connection or typing `/detach` leaves the session running, with a turn in progress and a held question
-unchanged. `/detach` is not sent to the planner. A foreground terminal session whose terminal has
+unchanged. `/detach` is not sent to the planner. When you attached by pressing Enter on a row of the
+list that `bravebot sessions` opens, `/detach` also opens the list again, refreshed, with the cursor
+on the session you left if it is still listed and on the first row if not. `bravebot attach <id>`,
+the end of your input and a session that ended leave for the shell instead. A foreground terminal session whose terminal has
 closed ends with exit status 129, the status a shell reports for a program ended by a hangup, even
 where the closing terminal sent no signal.
 

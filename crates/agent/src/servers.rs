@@ -1839,6 +1839,18 @@ fn resolved_directory(declared: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Whether `path`, the program a declaration names or an entry of the `PATH` it gives, is a network
+/// path or leads to one through a link, which only an absolute name or one spelled as a network path
+/// can be: a relative name is judged where it is searched for.
+///
+/// Asked before the first call on the name, since on Windows `metadata` and `canonicalize` on
+/// `\\host\share` connect to the host and offer the person's credentials, and a plugin's
+/// `servers.json` supplies both fields before anyone has been asked about the server.
+fn names_a_network_path(path: &Path) -> bool {
+    (path.is_absolute() || bravebot_filetype::network_path::is_network_path(path))
+        && leads_to_a_network_path(path)
+}
+
 /// Whether `directory`, a place [`resolved_directory`] found, still leads to itself: no part of
 /// its name has become a link or been removed since.
 fn holds(directory: &Path) -> bool {
@@ -2148,17 +2160,27 @@ fn planned(
         .iter()
         .find(|(name, _)| name == "PATH")
         .map(|(_, value)| value.clone());
-    let searched: Vec<PathBuf> = path
+    let entries: Vec<PathBuf> = path
         .as_deref()
-        .map(|path| {
-            std::env::split_paths(path)
-                .filter(|directory| directory.is_absolute())
-                .collect()
-        })
+        .map(|path| std::env::split_paths(path).collect())
         .unwrap_or_default();
     let (named, arguments) = argv
         .split_first()
         .ok_or_else(|| problem(&mcp::Problem::Program))?;
+    // Judged from the text before `resolve` makes a call on any of them.
+    if let Some(network) = std::iter::once(Path::new(named))
+        .chain(entries.iter().map(PathBuf::as_path))
+        .find(|path| names_a_network_path(path))
+    {
+        return Err(t!(
+            servers_program_network_path,
+            path = shown(&network.display().to_string())
+        ));
+    }
+    let searched: Vec<PathBuf> = entries
+        .into_iter()
+        .filter(|directory| directory.is_absolute())
+        .collect();
     // Read only where it means something, so another platform's environment is asked for nothing.
     let pathext = match cfg!(windows) {
         true => executable_extensions(environment("PATHEXT").as_deref()),
@@ -2204,6 +2226,11 @@ pub fn unreached(
     else {
         return files;
     };
+    // A program that is a network path is refused by `planned`, and the name as written is not
+    // handed to a confinement either, since reading its program makes a call on it.
+    if names_a_network_path(Path::new(&argv[0])) {
+        return files;
+    }
     let (program, searched) = match planned(declaration, environment) {
         Ok(Plan::Stdio {
             program, searched, ..
@@ -5415,6 +5442,162 @@ mod tests {
             Err(t!(servers_directory_not_found, path = shown(&declared)))
         );
         assert!(!holds(&link));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #5345: a `PATH` entry or an absolute program that is a network path is refused
+    /// before `resolve` makes a call on it, on every host, with the sentence that names it. The
+    /// regression it rejects: keeping an absolute entry for the lookup, where on Windows `metadata`
+    /// on `\\host\share\npx.cmd` connects to the host and offers the person's credentials.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_program_or_path_entry_that_is_a_network_path_is_refused_before_any_lookup() {
+        let stored = |path: &str| {
+            Declaration::stdio(words(&["npx", "-y", "x"]), Vec::new(), None)
+                .expect("declaration")
+                .storing(
+                    [("PATH".to_string(), path.to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .expect("stored")
+        };
+        for entry in [r"\\host\share", r"\\?\UNC\host\share", "//host/share"] {
+            assert_eq!(
+                planned(&stored(entry), &|_| None).err(),
+                Some(t!(servers_program_network_path, path = shown(entry))),
+                "PATH={entry}"
+            );
+            let program =
+                Declaration::stdio(words(&[entry]), Vec::new(), None).expect("declaration");
+            assert_eq!(
+                planned(&program, &|_| None).err(),
+                Some(t!(servers_program_network_path, path = shown(entry))),
+                "argv[0]={entry}"
+            );
+        }
+    }
+
+    /// SERVERS-10, #5345: `//dir` leads to a real directory on Unix, so a refusal made after the
+    /// directory is looked in would find the program there and start it. The regression it rejects:
+    /// judging a `PATH` entry or an absolute program by what the platform resolves it to.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing the scratch directory is best effort"
+    )]
+    #[test]
+    fn a_path_entry_spelled_as_a_network_path_is_not_searched_though_it_leads_to_a_directory() {
+        let root = scratch("cli-servers-path-entry-network-spelling");
+        let bin = root.join("bin");
+        let program = installed(&bin, "weather-mcp");
+        let doubled = format!("/{}", bin.display());
+        let declared = Declaration::stdio(words(&["weather-mcp"]), Vec::new(), None)
+            .expect("declaration")
+            .storing(
+                [("PATH".to_string(), doubled.clone())]
+                    .into_iter()
+                    .collect(),
+            )
+            .expect("stored");
+        assert_eq!(
+            planned(&declared, &|_| None).err(),
+            Some(t!(servers_program_network_path, path = shown(&doubled)))
+        );
+        let absolute =
+            Declaration::stdio(vec![format!("/{}", program.display())], Vec::new(), None)
+                .expect("declaration");
+        assert_eq!(
+            planned(&absolute, &|_| None).err(),
+            Some(t!(
+                servers_program_network_path,
+                path = shown(&format!("/{}", program.display()))
+            ))
+        );
+        let plain = Declaration::stdio(words(&["weather-mcp"]), Vec::new(), None)
+            .expect("declaration")
+            .storing(
+                [("PATH".to_string(), bin.display().to_string())]
+                    .into_iter()
+                    .collect(),
+            )
+            .expect("stored");
+        assert!(
+            planned(&plain, &|_| None).is_ok(),
+            "a local PATH entry is still searched"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #5345: a `PATH` entry, or the directory of an absolute program, that is a link
+    /// to a network path is refused with the sentence that names it, though its text is an
+    /// ordinary name. `//tmp` leads to a real directory on Unix. The regression it rejects: judging
+    /// a program or `PATH` entry by its spelling and not by where a link on it leads.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing the scratch directory is best effort"
+    )]
+    #[test]
+    fn a_program_or_path_entry_that_is_a_link_to_a_network_path_is_refused_before_any_lookup() {
+        let root = scratch("cli-servers-program-link-to-network-path");
+        let link = root.join("link");
+        std::os::unix::fs::symlink("//tmp", &link).expect("a link");
+        let entry = link.display().to_string();
+        let on_path = Declaration::stdio(words(&["weather-mcp"]), Vec::new(), None)
+            .expect("declaration")
+            .storing([("PATH".to_string(), entry.clone())].into_iter().collect())
+            .expect("stored");
+        assert_eq!(
+            planned(&on_path, &|_| None).err(),
+            Some(t!(servers_program_network_path, path = shown(&entry)))
+        );
+        let program = link.join("weather-mcp").display().to_string();
+        let named =
+            Declaration::stdio(words(&[program.as_str()]), Vec::new(), None).expect("declaration");
+        assert_eq!(
+            planned(&named, &|_| None).err(),
+            Some(t!(servers_program_network_path, path = shown(&program)))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SERVERS-10, #5345: `unreached` builds no confinement for a program that is a network path,
+    /// since reading the program of one makes a call on its name, and so keeps every file. `//dir`
+    /// leads to a real directory on Unix, so a confinement built from the name would cover a file
+    /// beside the program. The regression it rejects: falling back to the name as written where
+    /// `planned` refuses it.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing the scratch directory is best effort"
+    )]
+    #[test]
+    fn unreached_builds_no_confinement_for_a_program_that_is_a_network_path() {
+        if Prelude::current().is_none() {
+            return;
+        }
+        let root = scratch("cli-servers-unreached-network-program")
+            .canonicalize()
+            .expect("the scratch directory resolves");
+        let bin = root.join("bin");
+        let program = installed(&bin, "weather-mcp");
+        let data = bin.join("data");
+        let plain = Declaration::stdio(vec![program.display().to_string()], Vec::new(), None)
+            .expect("declaration");
+        assert!(
+            unreached(&plain, vec![data.clone()], &|_| None).is_empty(),
+            "control: a file beside a local program is covered"
+        );
+        let network = Declaration::stdio(vec![format!("/{}", program.display())], Vec::new(), None)
+            .expect("declaration");
+        assert_eq!(
+            unreached(&network, vec![data.clone()], &|_| None),
+            vec![data]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

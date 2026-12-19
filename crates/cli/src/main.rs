@@ -68,8 +68,9 @@ use crate::flags::{
     without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
 };
 use crate::invocation::{
-    Given, Invocation, approve_input_lines_conflict, input_lines_conflict, limit_not_with_a_goal,
-    limit_not_with_a_manifest, manifest_conflict, parse_invocation, prompt_to_open_on,
+    Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
+    limit_not_with_a_goal, limit_not_with_a_manifest, manifest_conflict, parse_invocation,
+    prompt_to_open_on,
 };
 use crate::model::{
     model_asked_for, model_for_this_run, model_not_served, nothing_serves,
@@ -890,7 +891,8 @@ fn background_start(
     prompts: &SystemPrompts,
 ) -> ExitCode {
     // Every one-shot option `parse_invocation` reads, less `--processor-model` (already refused
-    // below, with `carried`): a condition is judged by the run that took it (CLI-35), a limit is
+    // below, with `carried`) and `--model` and `--effort`, which `--bg` reads before its prompt and
+    // refuses by name after it (BG-2): a condition is judged by the run that took it (CLI-35), a limit is
     // counted by the run that was given it (CLI-38), and the rest name a model, a file, a session or
     // a result shape for the one-shot run that reads them. The words after `--bg` are all one
     // prompt, so none of this is read, and each is refused by the name of the first that appears
@@ -898,8 +900,6 @@ fn background_start(
     const ONE_SHOT_OPTIONS: &[&str] = &[
         "--goal",
         "--mode",
-        "--model",
-        "--effort",
         "--advisor",
         "--file",
         "--session-ref",
@@ -925,16 +925,23 @@ fn background_start(
     if let Some(flag) = flag_named(prompts) {
         return fail(Ending::Argument, t!(bg_takes_nothing_else, flag = flag));
     }
-    if let Some(flag) = words
-        .iter()
-        .find(|word| ONE_SHOT_OPTIONS.contains(&word.as_str()))
-    {
+    // The model and level are read only from the options that lead the line. What is left is the
+    // prompt, in which a word that names a one-shot option, `--model` and `--effort` included, is
+    // refused as before.
+    let (choice, prompt) = match background_choice(words) {
+        Ok(read) => read,
+        Err(refused) => return fail(Ending::Argument, refused),
+    };
+    let refused = prompt.iter().find(|word| {
+        ONE_SHOT_OPTIONS.contains(&word.as_str()) || matches!(word.as_str(), "--model" | "--effort")
+    });
+    if let Some(flag) = refused {
         return fail(
             Ending::Argument,
             t!(bg_takes_nothing_else, flag = flag.as_str()),
         );
     }
-    background::start(words)
+    background::start(prompt, &choice)
 }
 
 /// Whether a one-shot puts its plan to somebody: only where both ends of the conversation are a
@@ -6547,6 +6554,87 @@ mod tests {
                 refused.contains(&format!("'{named}'")),
                 "{words:?}: {refused}"
             );
+        }
+    }
+
+    /// BG-2. `--bg` reads `--model` and `--effort` only as pairs at the start of its words, checks
+    /// them as `-i` does, and leaves every other word as the prompt. An option's value is never the
+    /// prompt, a sentence that mentions the flags sets no choice, and an option after the prompt is
+    /// left in the prompt, where `background_start` refuses it by name.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_background_start_reads_a_model_and_a_level_only_before_its_prompt() {
+        use bravebot_session::jobs::LaunchChoice;
+        let read = |typed: &[&str]| {
+            let words = args(typed);
+            crate::invocation::background_choice(&words)
+                .map(|(choice, rest)| (choice, rest.to_vec()))
+        };
+        let one = |typed: &[&str]| -> (LaunchChoice, Vec<String>) {
+            read(typed).unwrap_or_else(|refused| panic!("{typed:?}: {refused}"))
+        };
+        assert_eq!(
+            one(&["--model", "brave/x", "fix", "the", "tests"]),
+            (
+                LaunchChoice {
+                    model: Some("brave/x".into()),
+                    effort: None
+                },
+                args(&["fix", "the", "tests"])
+            )
+        );
+        assert_eq!(
+            one(&["--effort", "high", "--model", "b", "p2"]),
+            (
+                LaunchChoice {
+                    model: Some("b".into()),
+                    effort: Some(Effort::High)
+                },
+                args(&["p2"])
+            )
+        );
+        // No options: the same words come back and no choice is set.
+        assert_eq!(
+            one(&["fix it"]),
+            (LaunchChoice::default(), args(&["fix it"]))
+        );
+        // A quoted sentence that mentions the flags is one prompt and sets nothing.
+        for sentence in ["explain --model and --effort", "use --effort high"] {
+            assert_eq!(
+                one(&[sentence]),
+                (LaunchChoice::default(), args(&[sentence])),
+                "{sentence}"
+            );
+        }
+        // After the prompt the words stay in it, for `background_start` to refuse by name.
+        assert_eq!(
+            one(&["say hello", "--model", "haiku"]),
+            (
+                LaunchChoice::default(),
+                args(&["say hello", "--model", "haiku"])
+            )
+        );
+        // The value is never the prompt, even when it is the last word.
+        assert_eq!(
+            one(&["--model", "brave/x"]),
+            (
+                LaunchChoice {
+                    model: Some("brave/x".into()),
+                    effort: None
+                },
+                Vec::new()
+            )
+        );
+        // Missing, blank, flag-like and non-level values are refused, as for `-i`.
+        for typed in [
+            &["--model"][..],
+            &["--model", "  ", "p"][..],
+            &["--model", "--effort", "high", "p"][..],
+            &["--effort"][..],
+            &["--effort", "extreme", "p"][..],
+            &["--effort", "", "p"][..],
+        ] {
+            assert!(read(typed).is_err(), "{typed:?} was read");
         }
     }
 

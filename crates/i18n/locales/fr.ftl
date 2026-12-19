@@ -1760,6 +1760,8 @@ servers-program-without-path =
     { $program } se trouve par PATH, que la déclaration ne nomme pas : déclarez-le avec
     --env PATH, ou donnez le programme sous forme de chemin absolu
 servers-program-not-found = { $program } n'est dans aucun répertoire du PATH qu'elle nomme
+servers-program-network-path =
+    { $path } est un chemin réseau, et un programme ou une entrée de PATH n'est jamais cherché sur une autre machine : nommez un programme de cette machine
 servers-requested-by = demandé par { $file }
 servers-program = exécute { $path }
 servers-changed = modifié depuis son approbation
@@ -3194,6 +3196,21 @@ command-sidebar = Choisir les sections que le panneau d'informations affiche
 command-diff = Lister les fichiers écrits par la session et afficher chaque modification de celui qui est sélectionné
 command-todos = Afficher le plan en entier, chaque tâche avec son état
 command-caffeinate = Garder l'ordinateur éveillé tant qu'un tour ou une boucle est en attente
+command-voice = Activer ou désactiver le mode vocal en direct (on, off, mute, status)
+voice-already-active = Le mode vocal est déjà actif (F8 pour couper le micro, F7 ou /voice off pour arrêter).
+voice-already-off = Le mode vocal est déjà désactivé.
+voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status]
+voice-off-hint = Le mode vocal est désactivé. Lancez /voice ou appuyez sur F7 pour l'activer.
+voice-muted = Microphone vocal coupé (F8 pour réactiver).
+voice-unmuted = Microphone vocal réactivé.
+voice-started = Mode vocal actif ({ $model }, voix : { $voice }). Parlez naturellement ; F8 coupe le micro, F7 ou /voice off arrête.
+voice-start-failed = Impossible de démarrer le mode vocal : { $error }
+voice-stopped = Mode vocal arrêté.
+voice-status-active = Mode vocal : { $state } (modèle : { $model }, voix : { $voice }, muet : { $muted })
+voice-status-off = Mode vocal : désactivé (lancez /voice ou appuyez sur F7 pour l'activer).
+voice-error = Erreur vocale : { $error }
+voice-muted-yes = oui
+voice-muted-no = non
 command-redraw = Redessiner tout l'écran, pour un terminal qui a été effacé ou réinitialisé
 command-thinking = Afficher ou masquer la réflexion du modèle à mesure qu'elle arrive
 command-checkouts = Lister les copies gardées, en rapporter les fichiers, ou en supprimer une
@@ -4949,7 +4966,7 @@ doctor-direnv-ok = disponible dans le PATH
 doctor-direnv-missing = introuvable dans le PATH ; consultez https://direnv.net/ ou lancez `brew install direnv`
 
 status-undecided = non décidé
-sessions-usage = sessions accepte --json, stop, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
+sessions-usage = sessions accepte --json et --cwd suivi d'un répertoire, stop, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
 sessions-none = Aucune session en arrière-plan.
 sessions-no-home = Il n'y a pas de répertoire d'état où chercher des sessions en arrière-plan.
 sessions-missing = Aucune session en arrière-plan { $id }.
@@ -5072,7 +5089,7 @@ sessions-view-keys = ↑↓ choisir  ·  Entrée rejoindre  ·  Échap quitter
 sessions-view-failed = Impossible d'afficher la liste des sessions en arrière-plan : { $problem }
 bg-needs-a-prompt = --bg exige l'invite par laquelle commencer
 bg-needs-a-terminal = --bg démarre une session depuis un terminal, et ceci n'en est pas un
-bg-takes-nothing-else = --bg accepte une invite et aucune autre option, et { $flag } ne peut pas atteindre la session qu'il démarre
+bg-takes-nothing-else = --bg accepte --model et --effort avant son invite et aucune autre option, et { $flag } ne peut pas atteindre la session qu'il démarre
 bg-bypass-refused = --dangerously-skip-permissions est refusé pour une session en arrière-plan, car une session que personne ne surveille ne tourne pas dans un mode qui répond à toutes les questions. Utilisez une exécution unique (-p) pour le demander.
 # Dit à qui est attaché, le mode étant fixé tant que le processus tourne (BG-8).
 bg-mode = Mode : { $mode }. Il le reste tant que la session tourne ; s'attacher ne peut pas le changer.

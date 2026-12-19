@@ -32,6 +32,7 @@ mod address;
 #[cfg(test)]
 mod fixtures;
 pub mod transport;
+pub mod websocket;
 
 pub use transport::{Transport, TrustError, TrustRoots};
 

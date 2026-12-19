@@ -7616,6 +7616,7 @@ fn every_command_row_reads_the_label_the_spec_table_gives_it() {
         "/btw",
         "/theme",
         "/sessions",
+        "/voice",
     ];
     // Carried out or waiting, by the words after it and by what already waits.
     const EITHER: &[&str] = &[
