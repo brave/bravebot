@@ -8,7 +8,9 @@
 //! A missing value fails the build rather than producing a binary that only works in
 //! the tree it came from, since that failure would otherwise surface as a confusing
 //! runtime error for whoever was given the binary. Builds that genuinely have no
-//! credentials, CI in particular, set BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1.
+//! credentials, CI in particular, set BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1. A build that names a
+//! premium host (BRAVE_AI_CHAT_PREMIUM_ENDPOINT) is configured for the premium tier alone and
+//! needs no signing key.
 
 #![forbid(unsafe_code)]
 
@@ -21,7 +23,12 @@ include!("src/obfuscate.rs");
 
 fn main() {
     println!("cargo:rerun-if-env-changed={ALLOW_UNCONFIGURED_BUILD}");
+    println!("cargo:rerun-if-env-changed={PREMIUM_ENDPOINT}");
     let unconfigured_allowed = env::var(ALLOW_UNCONFIGURED_BUILD).as_deref() == Ok("1");
+
+    let premium_only = env::var(PREMIUM_ENDPOINT)
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty());
 
     let missing: Vec<&str> = REQUIRED
         .into_iter()
@@ -33,7 +40,7 @@ fn main() {
         })
         .collect();
 
-    if !missing.is_empty() && !unconfigured_allowed {
+    if !missing.is_empty() && !unconfigured_allowed && !premium_only {
         for name in &missing {
             println!("cargo:warning={name} is not set");
         }
@@ -58,8 +65,8 @@ fn main() {
         };
         panic!(
             "missing configuration: {}. Copy contrib/envrc.example to .envrc and run `direnv allow`, \
-             or set {ALLOW_UNCONFIGURED_BUILD}=1 to build a binary that must be configured \
-             at run time.{withheld}",
+             set {PREMIUM_ENDPOINT} to build for the premium tier alone, or set \
+             {ALLOW_UNCONFIGURED_BUILD}=1 to build a binary that must be configured at run time.{withheld}",
             missing.join(", ")
         );
     }
