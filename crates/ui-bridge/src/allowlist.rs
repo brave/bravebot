@@ -393,6 +393,9 @@ pub const DENIED: &[&str] = &[
     "loop.command",
     // A `/after` line, which takes a place among the same loops (LOOP-18).
     "after.command",
+    // Lists, ends and arms the watches of a session, for a `/watch` line a person typed into the
+    // window's own composer (CMD-1, FSWATCH-13). A program never types that line.
+    "watch.command",
     "loops.list",
     // The loop clock, which sends a due tick as a turn. Called by the desktop's main process and
     // by nothing else, as `watches.poll` is.
@@ -641,6 +644,20 @@ mod tests {
         .err()
         .expect("refused");
         assert_eq!(failure.code, ErrorCode::NotAllowed);
+    }
+
+    /// Rejects `watch.command` for a client of the host: a program never types the `/watch` line
+    /// (CMD-1, FSWATCH-13), so the method is the window's alone.
+    #[test]
+    fn the_watch_command_is_denied_to_a_client_of_the_host() {
+        assert!(DENIED.contains(&"watch.command"));
+        let refused = check(&request(
+            "watch.command",
+            json!({"session": "s1", "argument": "notes.md"}),
+        ))
+        .err()
+        .map(|failure| failure.code);
+        assert_eq!(refused, Some(ErrorCode::NotAllowed));
     }
 
     /// Rejects `session.goal` for a client of the host: the condition is a line a person typed

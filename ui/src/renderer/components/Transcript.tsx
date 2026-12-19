@@ -2488,7 +2488,8 @@ function Card({
 
     case 'narration':
       if (entry.modeNotice) return <ModeNotice text={entry.text} />
-      return <div className={entry.refused ? 'narration refused' : 'narration'}><Icon name={entry.refused ? 'warning-triangle-outline' : 'file-text'} /><span><FailureSentence text={entry.text} command={entry.command} /></span></div>
+      // A typed `/watch` answer carries the File watches icon, which a refusal trades for its warning.
+      return <div className={`narration${entry.refused ? ' refused' : ''}${entry.watch ? ' watch-answer' : ''}`}><Icon name={entry.refused ? 'warning-triangle-outline' : entry.watch ? 'eye-on' : 'file-text'} /><span><FailureSentence text={entry.text} command={entry.command} codes={entry.codes} /></span></div>
 
     case 'ask-settled':
       // The kernel's words for each question and what became of it, in the register of the other
