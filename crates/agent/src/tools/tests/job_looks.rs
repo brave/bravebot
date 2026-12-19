@@ -902,19 +902,14 @@ fn the_turns_end_does_not_wait_for_a_jobs_pipes_to_drain() {
     );
 }
 
-/// CMDLINE-18, RUN-26, RUN-13: a background job whose hardened Python step exited non-zero is told
-/// with the sentence about the option, and a job whose failed step the compiler did not harden is
-/// not. The regression it rejects is a background path that builds its ending without the plan's
-/// marks, so that only a run in the foreground is told.
+/// The python3 the compiler hardens, or `None` where this machine has none. The compiler adds `-I`
+/// only to a versioned interpreter of 3.11 or later, so a test of that mark skips where python3
+/// is missing, unversioned or older.
 #[cfg(unix)]
-#[test]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
-fn a_failed_background_python_is_told_the_driver_started_it_with_p() {
-    use crate::report::{JobEvent, Outcome};
-
+fn a_python_the_compiler_hardens() -> Option<std::path::PathBuf> {
     let Some(real) = crate::programs::resolve("python3", std::path::Path::new("/")) else {
         eprintln!("skipped: python3 is not installed");
-        return;
+        return None;
     };
     let versioned = real
         .file_name()
@@ -929,13 +924,67 @@ fn a_failed_background_python_is_told_the_driver_started_it_with_p() {
         .is_ok_and(|status| status.success());
     if !versioned || !new_enough {
         eprintln!("skipped: python3 here is not a versioned interpreter of 3.11 or later");
-        return;
+        return None;
     }
+    Some(real)
+}
+
+/// Start two Python jobs that fail on a missing module and wait for their steps to exit. The first
+/// is written without `-I`, so the compiler hardens it. The second is written with `-I`, so the
+/// compiler leaves it as written and the driver did not add the option.
+#[cfg(unix)]
+fn start_a_hardened_and_an_unhardened_failing_python(jobs: &mut Jobs, real: &std::path::Path) {
+    let python = real.display();
+    start_a_job_and_wait_for_its_steps(jobs, &format!("{python} -c 'import nosuchmodule'"));
+    start_a_job_and_wait_for_its_steps(jobs, &format!("{python} -I -c 'import nosuchmodule'"));
+}
+
+/// Assert that `job:1` was told with the sentence about the option and `job:2` was not.
+#[cfg(unix)]
+fn assert_only_the_first_python_is_told_it_was_hardened(
+    first: &crate::report::Outcome,
+    second: &crate::report::Outcome,
+) {
+    use crate::report::Outcome;
+
+    assert!(
+        matches!(
+            first,
+            Outcome::Failed {
+                hardened_python: true,
+                ..
+            }
+        ),
+        "{first:?}"
+    );
+    assert!(
+        matches!(
+            second,
+            Outcome::Failed {
+                hardened_python: false,
+                ..
+            }
+        ),
+        "{second:?}"
+    );
+}
+
+/// CMDLINE-18, RUN-26, RUN-13: a background job whose hardened Python step exited non-zero is told
+/// with the sentence about the option, and a job whose failed step the compiler did not harden is
+/// not. The regression it rejects is a background path that builds its ending without the plan's
+/// marks, so that only a run in the foreground is told.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_failed_background_python_is_told_the_driver_started_it_with_p() {
+    use crate::report::JobEvent;
+
+    let Some(real) = a_python_the_compiler_hardens() else {
+        return;
+    };
 
     let mut jobs = Jobs::new();
-    let python = real.display();
-    start_a_job_and_wait_for_its_steps(&mut jobs, &format!("{python} -c 'import nosuchmodule'"));
-    start_a_job_and_wait_for_its_steps(&mut jobs, &format!("{python} -I -c 'import nosuchmodule'"));
+    start_a_hardened_and_an_unhardened_failing_python(&mut jobs, &real);
 
     let told = end_the_turn_over(&mut jobs);
 
@@ -951,24 +1000,89 @@ fn a_failed_background_python_is_told_the_driver_started_it_with_p() {
     else {
         panic!("{told:?}");
     };
-    assert!(
-        matches!(
-            hardened,
-            Outcome::Failed {
-                hardened_python: true,
-                ..
-            }
-        ),
-        "{hardened:?}"
+    assert_only_the_first_python_is_told_it_was_hardened(hardened, as_written);
+}
+
+/// CMDLINE-18, RUN-14: the later look at the turn's jobs, which reports each job that has ended,
+/// tells a hardened Python step's failure with the sentence about the option and a failure the
+/// compiler did not harden without it. The regression it rejects is a later look that builds its
+/// ending with no hardened marks, so that a job told correctly at the turn's end is told wrongly
+/// when the look comes first.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_failed_background_python_is_told_the_driver_started_it_with_p_at_the_later_look() {
+    let Some(real) = a_python_the_compiler_hardens() else {
+        return;
+    };
+
+    let mut jobs = Jobs::new();
+    start_a_hardened_and_an_unhardened_failing_python(&mut jobs, &real);
+
+    let mut told = jobs.ended(OUTPUT_CAP);
+    told.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let [first, second] = told.as_slice() else {
+        panic!("{:?}", told.iter().map(|e| &e.outcome).collect::<Vec<_>>());
+    };
+    assert_eq!(
+        (first.name.as_str(), second.name.as_str()),
+        ("job:1", "job:2")
     );
-    assert!(
-        matches!(
-            as_written,
-            Outcome::Failed {
-                hardened_python: false,
-                ..
-            }
-        ),
-        "{as_written:?}"
-    );
+    assert_only_the_first_python_is_told_it_was_hardened(&first.outcome, &second.outcome);
+}
+
+/// CMDLINE-18, RUN-22: a `job_output` call on an ended job tells a hardened Python step's failure
+/// with the sentence about the option and a failure the compiler did not harden without it. The
+/// regression it rejects is a `job_output` ending built with no hardened marks, so that the look
+/// the planner asks for tells a different story from the turn's end.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_failed_background_python_is_told_the_driver_started_it_with_p_by_job_output() {
+    use super::arguments::{Scratch, with_tools};
+    use crate::report::{JobEvent, RecordingReporter};
+    use bravebot_core::capability::CapabilitySet;
+    use bravebot_core::event::RecordingSink;
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let Some(real) = a_python_the_compiler_hardens() else {
+        return;
+    };
+
+    let scratch = Scratch::new("job-output-hardened");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "look at jobs");
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::none(),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut reporter = RecordingReporter::default();
+
+    with_tools(&workspace, |tools| {
+        start_a_hardened_and_an_unhardened_failing_python(tools.jobs, &real);
+        for name in ["job:1", "job:2"] {
+            job_output(&mut policy, tools, &mut reporter, &json!({"job": name}));
+        }
+    });
+
+    let [
+        JobEvent::Ended {
+            outcome: hardened, ..
+        },
+        JobEvent::Ended {
+            outcome: as_written,
+            ..
+        },
+    ] = reporter.jobs.as_slice()
+    else {
+        panic!("{:?}", reporter.jobs);
+    };
+    assert_only_the_first_python_is_told_it_was_hardened(hardened, as_written);
 }
