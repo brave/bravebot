@@ -21,6 +21,7 @@ use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// Maximum time to wait for the remainder of a frame once its first byte has arrived.
 const MID_FRAME_DEADLINE: Duration = Duration::from_secs(15);
@@ -320,7 +321,10 @@ fn open_proxy_tunnel(
     } else {
         format!("{target_host}:{target_port}")
     };
-    let mut req = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    // Holds the Proxy-Authorization line, so it is cleared on drop.
+    let mut req = Zeroizing::new(format!(
+        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n"
+    ));
     if let Some(auth) = &proxy.auth_header {
         req.push_str("Proxy-Authorization: ");
         req.push_str(auth);
@@ -397,7 +401,8 @@ impl WebSocket {
         let ws_key = BASE64.encode(nonce);
         let expected_accept = compute_accept_key(&ws_key);
 
-        let mut req = format!(
+        // Holds the caller's headers, which can include Authorization, so it is cleared on drop.
+        let mut req = Zeroizing::new(format!(
             "GET {} HTTP/1.1\r\n\
              Host: {}\r\n\
              Upgrade: websocket\r\n\
@@ -405,7 +410,7 @@ impl WebSocket {
              Sec-WebSocket-Key: {}\r\n\
              Sec-WebSocket-Version: 13\r\n",
             target.request_target, target.host_header, ws_key
-        );
+        ));
         for (name, value) in headers {
             if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
                 return Err(WsError::Handshake(
