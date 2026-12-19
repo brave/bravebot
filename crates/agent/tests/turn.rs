@@ -66989,6 +66989,9 @@ fn the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_
                     r#"{"kind":"reader","task":"SHARED-WORK","each":["WORK-FIRST","WORK-SECOND"]}"#,
                 ),
                 reply_with("waiting"),
+                // The planner is asked again at each wake, and the two delegates end in one wake
+                // or in two, so a reply is scripted for each.
+                reply_with("done"),
                 reply_with("done"),
             ],
         ),
