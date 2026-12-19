@@ -5896,6 +5896,20 @@ where
                     Some(command) => format!("{}\n\n", command.outcome.describe()),
                     None => String::new(),
                 };
+                // What the planner is told when its own command created an issue or a pull request
+                // the session does not read the number of (PANEL-18). From the kind the command's
+                // words created, which is set only for a clean exit in a turn that keeps links, and
+                // from whether the record or this turn already holds a link of that kind. Nothing
+                // the program printed reaches it. Left out of an incognito session, which keeps no
+                // link for the sentence to promise, by the question that withholds `set_link`
+                // there, so the flag of the session decides it and no byte of the command does.
+                let held = output.created.is_some_and(|kind| {
+                    task.held_links.holds(kind) || state.links.iter().any(|set| set.kind == kind)
+                });
+                let created = output
+                    .created
+                    .filter(|_| tools::keeps_links(task.keeps_links));
+                let ended = format!("{ended}{}", sentences::creation_note(created, held));
 
                 match &presented {
                     Presentation::Visible(text) => {

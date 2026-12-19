@@ -3473,6 +3473,23 @@ driver's own, so no text from a reply, header, URL or credential is in them, and
 account of a ChatGPT or an xAI sign-in keeps its own sentence. The flag and the commands are for the
 person only: the planner is told the category and the request count and no more.
 
+A failure of the category refused whose status is 404 and whose request was sent to a gateway the
+settings configure is said as the gateway having no endpoint available for the model and account,
+with the status, in place of the refused request's sentence and its next step. The next step says
+that the model id may be wrong or that the data-policy or privacy settings of the account on the
+gateway may exclude the model, and names `/model` and the gateway's own account settings as the
+places to check. A gateway gives the same 404 for both causes, so the sentence names both and does
+not choose. The choice is made from the closed category, the status the network layer parsed and the
+variant of the backend that sent the request, which the driver set, and never from a header, a
+body or an address, so none of them is in the words and [NET-12](network-egress.md#NET-12) is
+unchanged. No other status is chosen: a 400 or a 422 from the same gateway, and a 404 from the Brave
+endpoint, AWS Bedrock or an account, keep the refused request's sentence, and a 401 or a 403, a 429
+and a 5xx keep their own. The terminal, the one-shot run and the window build the choice with
+`names_no_endpoint_at_the_gateway`, so each says the same words. The window is sent the line, in
+its one-sentence form, as it is for a transport failure. Only a 404 is chosen. A 402 and the other
+4xx statuses a gateway gives are not, because they do not say that no endpoint exists. The words
+are for the person only: the planner is told the category and the request count and no more.
+
 A failure of the category rate-limited ends with its next step after the status and the count. The
 sentence is one of three, chosen by where the backend states its retry count ([BACKEND-55](#BACKEND-55)).
 A request sent to a backend that has a `provider` entry is told to raise `maxRetries` in that entry
@@ -3496,6 +3513,10 @@ planner.
 `verified-by: bravebot_config::bedrock::only_an_account_a_block_named_has_a_place_for_max_retries`
 `verified-by: bravebot_config::provider::only_a_provider_written_in_an_entry_has_a_place_for_max_retries`
 `verified-by: bravebot_agent::backend::each_status_a_service_answers_with_is_reported_as_what_it_means`
+`verified-by: bravebot_session::sessions::a_gateways_404_is_said_as_no_endpoint_for_the_model_and_account`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_gateways_404`
+`verified-by: bravebot_cli::main::a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not`
+`verified-by: bravebot_cli::running::a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account`
 `verified-by: bravebot_agent::backend::each_source_of_a_refused_credential_is_diagnosed_as_unauthorized`
 `verified-by: bravebot_agent::backend::a_refusal_of_the_premium_key_is_marked_through_the_count_of_attempts`
 `verified-by: bravebot_agent::backend::a_401_from_the_premium_host_is_marked_as_the_premium_keys_through_the_backend`

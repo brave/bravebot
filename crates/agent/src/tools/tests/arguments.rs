@@ -3898,6 +3898,28 @@ fn a_delegates_background_line_with_a_redirection_in_a_substitution_is_refused()
     );
 }
 
+/// RUN-13: a `background: true` line joined with `||` is refused, so a background job never has a
+/// step a `||` handled and its ending is told with none (`handled` empty at each job call site).
+/// The regression it rejects is a job accepting a join, which would end with a failed left side
+/// that the job's account names as a failure the line went on after.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_background_line_joined_with_or_is_refused_so_no_job_has_a_handled_step() {
+    let (_scratch, state, project) = background_fixture("run-background-or");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_state(&state);
+
+    let (said, ran) = background_in_bypass(&workspace, "false || true", false);
+
+    assert!(
+        said.contains("a background command must be one pipeline with no redirection"),
+        "{said}"
+    );
+    assert!(!ran, "a program ran before the refusal: {said}");
+}
+
 /// CMDLINE-17: a substitution with no redirection still lets a line start in the
 /// background, in bypass mode, for a person's turn and for a delegate's. The regression it
 /// rejects is a fix that refuses every background line holding a substitution, which the

@@ -23,6 +23,26 @@ pub struct LinkSet {
     pub inferred: bool,
 }
 
+/// Which of the session's two links the record holds when a turn begins: whether, never what.
+///
+/// A front end fills it from its record and the turn reads two booleans from it, so the sentence
+/// that follows a creation (PANEL-18) is decided without an address the person or a program wrote.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeldLinks {
+    pub issue: bool,
+    pub pull_request: bool,
+}
+
+impl HeldLinks {
+    /// Whether the record holds a link of `kind`.
+    pub fn holds(self, kind: LinkKind) -> bool {
+        match kind {
+            LinkKind::Issue => self.issue,
+            LinkKind::PullRequest => self.pull_request,
+        }
+    }
+}
+
 /// The characters a sentence puts around an address: brackets, quotes and punctuation.
 fn wraps(c: char) -> bool {
     matches!(

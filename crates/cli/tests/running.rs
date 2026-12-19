@@ -16178,6 +16178,84 @@ fn a_refused_credential_is_reported_by_the_one_shot_run_as_the_terminal_says_it(
     }
 }
 
+/// BACKEND-37, CLI-12: a configured gateway's 404 for the chat request is reported by the one-shot
+/// run as the gateway having no endpoint for the model and account, with the status and what to
+/// check, in the words the terminal and the window use, and not as the address and the status. The
+/// words the service wrote with the 404 and the address of the gateway are in neither stream.
+///
+/// The regressions it rejects are the report that names the address and the status
+/// (`<url> returned HTTP 404`), the generic refused-request words with a next step that names no
+/// cause, a `--json` message that differs from the stderr line, and the service's own words in the
+/// report. A 400 from the same gateway keeps the refused request's words, so the sentence is not
+/// chosen from every refusal.
+#[test]
+fn a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account() {
+    for json in [false, true] {
+        let gateway = a_gateway(r#"["tools"]"#, move |_| {
+            http(404, r#"{"error": {"message": "WORDS-OF-THE-SERVICE"}}"#)
+        });
+        let settings = format!(
+            r#"{{"provider": {{"openrouter": {{"env": ["OPENROUTER_API_KEY"],
+                "options": {{"baseURL": "http://127.0.0.1:{}/api/v1"}}}}}},
+                "model": "openrouter/reasons-only"}}"#,
+            gateway.port
+        );
+        let scratch = Scratch::new(&format!("cli-running-gateway-no-endpoint-{json}"))
+            .with_settings(&settings);
+        let mut environment = NOTHING_CONFIGURED.to_vec();
+        environment.push(("OPENROUTER_API_KEY", "placeholder-variable-key"));
+        let mut arguments = vec!["-p", "say something"];
+        if json {
+            arguments.push("--json");
+        }
+
+        let output = bravebot(&scratch.path, &environment, &arguments);
+
+        let (stdout, stderr) = said(&output);
+        let case = format!("json {json}: {stdout}{stderr}");
+        assert_eq!(output.status.code(), Some(1), "{case}");
+        let sentence = "the gateway has no endpoint available for this model and account \
+             (HTTP 404). The model id may be wrong, or the data-policy or privacy settings of \
+             your account on the gateway may exclude the model; choose another model with \
+             `/model`, or check the gateway's own account settings for what the account allows";
+        assert!(
+            stderr
+                .lines()
+                .any(|found| found == format!("BB1001: {sentence}")),
+            "{case}"
+        );
+        if json {
+            let result: serde_json::Value = serde_json::from_str(stdout.trim_end()).unwrap();
+            assert_eq!(result["message"], sentence, "{case}");
+            assert_eq!(result["identifier"], "BB1001", "{case}");
+        }
+        for said in [&stdout, &stderr] {
+            for left_out in ["returned HTTP", "127.0.0.1", "WORDS-OF-THE-SERVICE"] {
+                assert!(!said.contains(left_out), "{left_out} in {case}");
+            }
+        }
+    }
+
+    // Another refusal from the same gateway is not the sentence for a missing endpoint.
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        http(410, r#"{"error": {"message": "WORDS-OF-THE-SERVICE"}}"#)
+    });
+    let settings = format!(
+        r#"{{"provider": {{"openrouter": {{"env": ["OPENROUTER_API_KEY"],
+            "options": {{"baseURL": "http://127.0.0.1:{}/api/v1"}}}}}},
+            "model": "openrouter/reasons-only"}}"#,
+        gateway.port
+    );
+    let scratch = Scratch::new("cli-running-gateway-410").with_settings(&settings);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("OPENROUTER_API_KEY", "placeholder-variable-key"));
+    let output = bravebot(&scratch.path, &environment, &["-p", "say something"]);
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(!stderr.contains("no endpoint"), "{stderr}");
+    assert!(!stderr.contains("WORDS-OF-THE-SERVICE"), "{stderr}");
+}
+
 /// What `ollama list` shows on a machine with one model that can call tools and one that cannot,
 /// as `/api/tags` answers it.
 const OLLAMA_LISTING: &str = r#"{"models": [

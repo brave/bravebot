@@ -69,6 +69,15 @@ impl Session {
         own.iter().chain(met).cloned().collect()
     }
 
+    /// Whether the session's record holds a link of each kind, as the record's own rule for an
+    /// inferred link reads it: any link the person or `set_link` gave, whatever its shape (PANEL-18).
+    pub(crate) fn held_links(&self) -> bravebot_agent::links::HeldLinks {
+        bravebot_agent::links::HeldLinks {
+            issue: self.identity.issue.is_some(),
+            pull_request: self.identity.pull_request.is_some(),
+        }
+    }
+
     /// The item the session's own link of `kind` names, where that link is a GitHub address whose
     /// path names that kind. A link of any other shape names no reference (PANEL-12).
     pub(crate) fn own_reference(&self, kind: LinkKind) -> Option<Reference> {

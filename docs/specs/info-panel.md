@@ -857,6 +857,20 @@ An inferred link fills an empty slot and nothing else. It never replaces a link 
 [PANEL-16](#PANEL-16) reads, so a context that has met something untrusted infers none, and a
 front end that keeps no links infers none.
 
+The result of the creating call tells the planner how the link is set. Where the `run` that created
+the item exited with status 0, the turn keeps links, it is not a delegate's, and neither the record
+nor an earlier call of the turn holds a link of the created kind, the driver appends one fixed
+sentence after the line saying how the command ended. It says that the session's link of that kind
+is not read from the address the command printed and that a later command naming the number, such
+as `gh pr view <number>`, sets it. The sentence is built from the kind the command's words created
+and from two booleans the front end gives the turn for the links its record holds (never an
+address), so it is the same bytes whatever the program printed. A failed creation, a `--help`, a
+front end that keeps no links, an incognito session (which keeps no link for the sentence to
+promise, and is decided from the session's flag as the offer of `set_link` is
+([SETLINK-2](tools/set-link.md#SETLINK-2))), a delegate and a context that has met something
+untrusted, where the `run` is refused, get none. The `set_link` description says the same, so a
+planner that is not shown the sentence has the rule.
+
 **Why.** A session that opens a pull request by command leaves the session with no link, though the
 planner wrote the number in every later command. The inference reads the planner's own words and the
 exit status, which the driver made. It reads no output, so what a program printed cannot choose a
@@ -867,6 +881,11 @@ link ([RUN-4](tools/run.md#RUN-4), [PANEL-11](#PANEL-11)).
 `verified-by: bravebot_agent::links::the_first_item_of_the_created_kind_a_later_call_names_is_the_link_and_only_once`
 `verified-by: bravebot_agent::links::a_reference_named_before_any_creation_is_not_kept_for_later`
 `verified-by: bravebot_agent::references::the_pull_request_a_clean_creation_is_followed_by_becomes_the_sessions_link`
+`verified-by: bravebot_agent::references::a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned`
+`verified-by: bravebot_agent::references::a_pull_request_opened_by_pr_fix_is_told_how_the_number_is_learned`
+`verified-by: bravebot_agent::references::a_delegates_creation_is_not_told_how_the_number_is_learned`
+`verified-by: bravebot_agent::incognito::a_creation_in_a_private_session_is_not_told_how_the_number_is_learned`
+`verified-by: bravebot_agent::turn::sentences::the_creation_sentence_follows_the_kind_and_whether_a_link_is_held`
 `verified-by: bravebot_session::sessions::an_inferred_link_fills_an_empty_slot_and_never_replaces_one`
 
 <a id="PANEL-19"></a>
@@ -954,7 +973,9 @@ section on.
   ([PANEL-16](#PANEL-16)).** The address `gh issue create` prints is a program's output and is never
   read, so the list does not hold it until something the person or the planner wrote names it.
   The session's own link is inferred the same way ([PANEL-18](#PANEL-18)), from the first later
-  call that names an item of the created kind, which may be an item other than the created one.
+  call that names an item of the created kind, which may be an item other than the created one. The
+  result of the creating call says that a later command naming the number sets the link, so a
+  planner that never names the number again is told at the time and not left to find the empty row.
 
 - **A command a rule then refuses still counts ([PANEL-16](#PANEL-16)).** The command is read where
   the planner's argument is read, before the checks that refuse it, so the items it names are listed

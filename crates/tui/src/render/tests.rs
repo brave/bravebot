@@ -727,6 +727,7 @@ mod delegates {
             bravebot_agent::report::Outcome::Failed {
                 detail: "step 1 exited 101".to_string(),
                 confinement: None,
+                hardened_python: false,
             },
         );
         session.watch_outputs();
@@ -802,6 +803,7 @@ mod delegates {
             bravebot_agent::report::Outcome::Failed {
                 detail: "step 1 exited 101".to_string(),
                 confinement: None,
+                hardened_python: false,
             },
         );
         session.watch_outputs();
@@ -917,6 +919,7 @@ mod delegates {
                 bravebot_agent::report::Outcome::Failed {
                     detail: "exited with code 2".to_string(),
                     confinement: None,
+                    hardened_python: false,
                 },
                 "exited with code 2",
             ),

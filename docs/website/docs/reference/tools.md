@@ -1686,7 +1686,10 @@ second call for the same kind replaces the first, and the link is written to the
 drawn in the info panel. A call from a context that has met something untrusted is refused, and a
 delegate is not offered the tool. The tool is offered only in the terminal interface and the desktop
 app, which keep the link. It is not offered by `bravebot -p`, the plain loop or a goal run, and an
-[incognito](../using/incognito.md) session, which saves nothing, is not offered it either.
+[incognito](../using/incognito.md) session, which saves nothing, is not offered it either. Its
+description also says that an item the planner creates with a command is not recorded by this tool:
+the session takes its link from the next command that names the number, and the creating `run`'s
+result says so ([`run`](run-tool.md#a-creation-that-no-session-link-follows)).
 
 ---
 

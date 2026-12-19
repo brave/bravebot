@@ -2434,14 +2434,17 @@ fn report_a_failed_turn(
 /// credentials were not accepted, with the commands that replace or drop the premium key where the
 /// request carried it (BACKEND-37). The error's own text for it is the address and the status, which
 /// names no credential and no command, and an address can hold one. The sentence still says the
-/// status, as `(HTTP 401)`. Every other failure keeps the error's own text, which for a missing
+/// status, as `(HTTP 401)`. A configured gateway's 404 is said as the terminal says it too: that the
+/// gateway has no endpoint for the model and account, with the status and what to check, in place of
+/// the address and the status. Every other failure keeps the error's own text, which for a missing
 /// gateway key or a refused flag says more than its category does.
 fn failure_message(error: &bravebot_agent::TurnError) -> String {
     match error.ending() {
         bravebot_agent::Ending::Failed(diagnosis)
-            if diagnosis.category == bravebot_agent::Category::Unauthorized
+            if (diagnosis.category == bravebot_agent::Category::Unauthorized
                 && diagnosis.status.is_some()
-                && diagnosis.account.is_none() =>
+                && diagnosis.account.is_none())
+                || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis) =>
         {
             // No model and no cut-off: only a refused request names a model, and only a reply
             // that spent its ceiling has a cut-off.
@@ -4664,6 +4667,59 @@ mod tests {
         assert_eq!(failure_message(&unavailable), unavailable.to_string());
         let cancelled = bravebot_agent::TurnError::Cancelled { attempts: None };
         assert_eq!(failure_message(&cancelled), "cancelled");
+    }
+
+    /// BACKEND-37, CLI-12: a 404 that a configured gateway answered the chat request with is worded
+    /// as the gateway having no endpoint for the model and account, with the status and no address.
+    /// The same 404 from another backend, a 404 the request did not record a backend for, and any
+    /// other refusal from the gateway keep the error's own text.
+    ///
+    /// The regressions it rejects are a message chosen from the status alone, which words a Brave
+    /// endpoint's or an uncounted failure's 404 as a gateway's, and one chosen from the backend
+    /// alone, which words every gateway refusal that way.
+    #[test]
+    fn a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not() {
+        use bravebot_agent::backend::BackendError;
+        let refusal = |status: u16| {
+            BackendError::Aichat(
+                bravebot_net::EgressError::Status {
+                    url: "https://gateway.example.invalid/v1/chat/completions".to_string(),
+                    status,
+                    retry_after: None,
+                    body: None,
+                }
+                .into(),
+            )
+        };
+        let sent_by = |status: u16, kind| {
+            bravebot_agent::TurnError::Chat(BackendError::Attempted {
+                attempts: 1,
+                usage: None,
+                cache_misses: Default::default(),
+                context_tokens: None,
+                conceded: Default::default(),
+                backend: Some(kind),
+                retry_setting: bravebot_agent::RetrySetting::None,
+                idle_gap: None,
+                cause: Box::new(refusal(status)),
+            })
+        };
+        let said = failure_message(&sent_by(404, bravebot_agent::BackendKind::Gateway));
+        assert!(
+            said.starts_with(
+                "the gateway has no endpoint available for this model and account (HTTP 404). "
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("invalid"), "{said}");
+
+        for kept in [
+            sent_by(404, bravebot_agent::BackendKind::Aichat),
+            sent_by(410, bravebot_agent::BackendKind::Gateway),
+            bravebot_agent::TurnError::Chat(refusal(404)),
+        ] {
+            assert_eq!(failure_message(&kept), kept.to_string());
+        }
     }
 
     fn a_question(text: &str) -> bravebot_core::ask::Asking {

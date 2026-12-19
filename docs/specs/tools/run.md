@@ -1088,8 +1088,27 @@ ended by any other signal, is still a failed stage. Each pipeline of a line join
 `||` is judged on its own steps. The decision is read from the exit codes and signals and the
 steps' places, never from what a step printed.
 
+The steps of the left side of a `||` that did not exit zero are handled when the right side then ran
+and ended well: the line went on after them on purpose, as `printenv NAME || true` does. The
+sentence says the run exited 0 and names those steps, as in `It exited 0. step 1 exited 1 and the
+line went on after ||.`, and no confinement sentence follows. A step handled that way is still a
+step that exited non-zero, so the link, the written-file and failed-command records read it as
+failed. A left side of `;` or `&&` is never handled, a right side that also failed leaves both sides
+named as failures (`false || false`), and a failure later in the line is named as one beside the
+handled step (`false || true ; false`). The layout is recorded by the driver as it runs the parts of
+the line, from which parts ran and how they ended. In a chain such as `a || b || c` the left side
+of each `||` is every part before it, so a `c` that ended well handles a failed `a` and a failed
+`b`. A step closed by the next step of its pipeline stays closed inside a handled pipeline, and is
+not named. A `background: true` line is one pipeline with no join, so a job has no handled step.
+
 On a turn that confines the programs `run` starts, a result with a step that did not exit zero
 adds the sentence [SANDBOX-19](../sandboxing.md#SANDBOX-19) describes, after this one.
+
+A failed stage the compiler started Python with `-P` for ([CMDLINE-18](command-line.md#CMDLINE-18))
+adds a sentence saying so, between the account of the failure and the confinement sentence. It is
+chosen from the plan's marks and the stage's exit code, so it is said for any non-zero exit of that
+stage and never from what the stage printed. A job reported at the end of a turn, at a later look, or
+by `job_output` is told the same way as a run in the foreground.
 
 **Why.** A program's own bytes do not say whether it did what it was asked. A test run prints much
 the same lines whether it passed or failed, a command that fails silently prints nothing at all,
@@ -1111,12 +1130,22 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::exec::a_stage_ended_by_sigpipe_behind_head_counts_as_closed_and_the_run_succeeded`
 `verified-by: bravebot_agent::exec::only_sigpipe_with_a_later_stage_that_exited_zero_is_forgiven`
 `verified-by: bravebot_agent::exec::a_background_stage_ended_by_sigpipe_behind_head_is_closed`
+`verified-by: bravebot_agent::exec::only_the_failed_left_side_of_an_or_that_went_on_well_is_marked_handled`
+`verified-by: bravebot_agent::exec::a_chain_of_ors_marks_every_failed_part_before_the_one_that_ended_well`
+`verified-by: bravebot_agent::exec::a_closed_stage_inside_a_handled_pipeline_keeps_its_closed_mark`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_closed_step_in_a_handled_pipeline_is_not_named_beside_the_failed_one`
+`verified-by: bravebot_agent::tools::tests::arguments::a_background_line_joined_with_or_is_refused_so_no_job_has_a_handled_step`
+`verified-by: bravebot_agent::turn::a_failure_the_line_went_on_after_with_or_is_told_as_handled_and_another_is_not`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_step_the_line_went_on_after_with_or_is_told_as_handled_without_confinement`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_failure_beside_a_handled_step_is_still_told_as_a_failure`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is`
 `verified-by: bravebot_agent::turn::the_process_listing_sentence_follows_the_account_of_the_ending_whether_or_not_the_output_is_shown`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::each_failed_step_is_named_by_its_place_and_how_it_ended`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::a_signal_with_no_name_is_told_by_its_number_alone`
 `verified-by: bravebot_agent::turn::a_job_output_call_names_the_signal_that_ended_a_finished_job`
 `verified-by: bravebot_agent::exec::a_substitution_ended_by_a_signal_is_refused_naming_the_signal`
+`verified-by: bravebot_agent::turn::a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_failed_background_python_is_told_the_driver_started_it_with_p`
 
 <a id="RUN-14"></a>
 ### RUN-14: a quarantined result says what would lift the quarantine

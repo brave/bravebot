@@ -350,7 +350,7 @@ mod tests {
     /// reports behind it are not tried, since they would meet the same answer.
     #[test]
     fn a_server_that_is_unwell_keeps_every_report_and_is_asked_once() {
-        for status in [408u16, 429, 500, 502, 503, 504] {
+        for status in [408u16, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524] {
             let server = Server::answering(vec![
                 Reply {
                     status,

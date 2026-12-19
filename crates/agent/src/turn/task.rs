@@ -419,6 +419,10 @@ pub struct Task {
     /// The owner and repository a bare issue or pull request number in a command is read as
     /// belonging to: the session's own `/pr` or `/issue` link, where it has one (PANEL-16).
     pub default_repository: Option<(String, String)>,
+    /// Which of the session's links its record holds, as two booleans and never an address. A
+    /// creation is told how the session learns its number only where the record holds no link of
+    /// that kind (PANEL-18). Supplied per turn by the front end, and empty where it keeps none.
+    pub held_links: crate::links::HeldLinks,
     /// The model to request, when the user has chosen one.
     ///
     /// `None` means the configured default applies. Supplied per turn rather than read here for
@@ -836,6 +840,7 @@ impl Task {
             inherited: None,
             front_end: None,
             default_repository: None,
+            held_links: crate::links::HeldLinks::default(),
             model: None,
             effort: None,
             variant: None,
@@ -1144,6 +1149,13 @@ impl Task {
     /// the session has a link that names one (PANEL-16).
     pub fn with_default_repository(mut self, owner: &str, repo: &str) -> Self {
         self.default_repository = Some((owner.to_string(), repo.to_string()));
+        self
+    }
+
+    /// Say which links the session's record holds, so a creation is told how the session learns its
+    /// number only where the record has no link of that kind (PANEL-18).
+    pub fn with_held_links(mut self, held: crate::links::HeldLinks) -> Self {
+        self.held_links = held;
         self
     }
 

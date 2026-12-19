@@ -2312,7 +2312,7 @@ reads that fact as each turn starts and this sentence reads it when the result i
 sentence is the same words for exit 1 and exit 2.
 A result whose steps all
 exited zero carries no such sentence, and neither does one whose only step that did not exit zero is
-one [RUN-13](tools/run.md#RUN-13) counts as closed: a step ended by `SIGPIPE` behind a step that exited 0. The sentence is composed from the same two decisions the
+one [RUN-13](tools/run.md#RUN-13) counts as closed (a step ended by `SIGPIPE` behind a step that exited 0) or as handled (a step on the left of a `||` whose right side then ended well). The sentence is composed from the same two decisions the
 policy is ([SANDBOX-18](#SANDBOX-18)), so the two cannot name different lists.
 
 A line refused before its program started, because the program could not be confined or could not
@@ -4594,7 +4594,7 @@ none to add to.
   both cases. Whether it is added is decided by the conditions that chose those
   sentences, not by reading the account.
 - **Accepted after a failure.** The driver accepts the request only while a line has run in the
-  foreground with the sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed is not a failure here), or a line whose program the platform could not confine
+  foreground with the sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed or as handled is not a failure here), or a line whose program the platform could not confine
   ([SANDBOX-17](#SANDBOX-17)) was refused, in the foreground or the background, and each such
   failure earns one request: accepting one spends it, so a request the person declines, or a plan
   the policy then refuses, leaves it. Where that refusal is a closed `run.network` the platform
@@ -4651,6 +4651,7 @@ refuse the path.
 `verified-by: bravebot_agent::tools::tests::confinement::a_request_for_no_sandbox_the_person_did_not_accept_leaves_the_earned_one`
 `verified-by: bravebot_agent::tools::tests::confinement::a_redirection_out_of_the_workspace_is_accepted_with_no_failure_counted`
 `verified-by: bravebot_agent::turn::a_line_stopped_at_its_deadline_earns_no_request_for_no_sandbox`
+`verified-by: bravebot_agent::turn::a_failure_the_line_handled_with_or_earns_no_request_for_no_sandbox`
 `verified-by: bravebot_agent::turn::a_request_for_no_sandbox_after_a_failed_background_line_is_told_a_foreground_line_must_fail`
 `verified-by: bravebot_agent::turn::a_failed_signing_job_names_the_unconfined_line_only_where_it_is_accepted`
 `verified-by: bravebot_agent::confine::tests::a_failed_background_line_naming_unconfined_is_told_to_fail_in_the_foreground_first`

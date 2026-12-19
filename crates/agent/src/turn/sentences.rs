@@ -130,6 +130,26 @@ pub(super) fn listing_timed_out_note(timed_out: bool, leading: &str) -> String {
     )
 }
 
+/// What a result says after a `run` whose own words created an issue or a pull request and that
+/// exited with status 0, in a session whose record holds no link of that kind (PANEL-18).
+///
+/// The session does not read the number from what the program printed, so the planner is told how
+/// it learns it: from the next command it writes that names the number. Built from the kind the
+/// command's words created and from whether a link of that kind is held, and from nothing a program
+/// printed. Empty where no creation was seen or a link of that kind is held.
+pub(super) fn creation_note(created: Option<crate::links::LinkKind>, held: bool) -> String {
+    use crate::links::LinkKind;
+    let (item, example) = match (created, held) {
+        (Some(LinkKind::PullRequest), false) => ("pull request", "gh pr view <number>"),
+        (Some(LinkKind::Issue), false) => ("issue", "gh issue view <number>"),
+        _ => return String::new(),
+    };
+    format!(
+        "The session's {item} link is not read from the address this command printed. A later \
+         command that names the number, such as `{example}`, sets it.\n\n"
+    )
+}
+
 /// What a result says about the symbolic links its walk did not enter, written beside the reference
 /// for the reason `capped_note` is: the body that would carry it reaches nobody. A number and never a
 /// name, from the count the walk kept while it read file types.
@@ -560,6 +580,22 @@ mod tests {
     const ABOUT: &str = "\n\nThis is about the command rather than about what it printed, and it is not the end of the road. To see this one, call read_output with the reference.";
     /// What a list holding `spawn_agent` is told about delegating the run, whatever else it holds.
     const DELEGATE: &str = " A delegate is quarantined exactly as you are, so delegating this run does not make what it printed readable.";
+
+    #[test]
+    fn the_creation_sentence_follows_the_kind_and_whether_a_link_is_held() {
+        use crate::links::LinkKind;
+        let pull_request = creation_note(Some(LinkKind::PullRequest), false);
+        let issue = creation_note(Some(LinkKind::Issue), false);
+        assert!(pull_request.starts_with("The session's pull request link is not read"));
+        assert!(pull_request.contains("`gh pr view <number>`"));
+        assert!(pull_request.ends_with("\n\n"));
+        assert!(issue.starts_with("The session's issue link is not read"));
+        assert!(issue.contains("`gh issue view <number>`"));
+        assert_ne!(pull_request, issue);
+        assert_eq!(creation_note(Some(LinkKind::PullRequest), true), "");
+        assert_eq!(creation_note(Some(LinkKind::Issue), true), "");
+        assert_eq!(creation_note(None, false), "");
+    }
 
     #[test]
     fn a_cut_short_result_with_an_offset_names_the_offset() {

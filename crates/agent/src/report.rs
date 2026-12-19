@@ -737,6 +737,11 @@ pub enum Outcome {
     /// of the same pipeline had closed its input and exited zero, as `producer | head` does
     /// (RUN-13). Reported as a success with the places of those stages, numbered from 1.
     Closed { steps: Vec<usize> },
+    /// Every stage exited zero or was closed, except the listed ones, which belong to the left side
+    /// of a `||` that failed and whose right side then ended well, as `printenv NAME || true` does
+    /// (RUN-13). Reported as a success that names those stages. `detail` is the account of them as
+    /// the driver names failed stages.
+    Handled { detail: String },
     /// A stage exited non-zero or was killed, named as the driver names them.
     Failed {
         detail: String,
@@ -744,6 +749,11 @@ pub enum Outcome {
         /// the exit codes. Left out of [`Outcome::summary`]: a person watching chose the
         /// confinement, and the planner is the reader who does not know it applies.
         confinement: Option<String>,
+        /// Whether a stage the driver started with `-P` (CMDLINE-18) exited non-zero, so the
+        /// planner is told the script directory is not on the module path. Set from the plan's
+        /// marks and the exit codes, never from what the stage printed. Left out of
+        /// [`Outcome::summary`], which is the person's few words.
+        hardened_python: bool,
     },
     /// It outstayed the limit and was stopped, with what it had run for by then.
     Stopped(std::time::Duration),
@@ -797,6 +807,15 @@ pub enum Outcome {
 const WHAT_A_STOP_LEAVES: &str = "A stop can leave lock files or partly written output behind, \
      and programs the line started may need checking.";
 
+/// What the planner is told where a stage bravebot started with `-P` exited non-zero (CMDLINE-18).
+///
+/// Said for any non-zero exit of such a stage, because deciding it was an import error would take
+/// reading what the stage printed, which the driver does not do. So it names the cause as a
+/// condition and not as a finding.
+const HARDENED_PYTHON_FAILED: &str = "Bravebot started python with -P, so the script directory is \
+     not on the module path; if the failure is an import error, set PYTHONPATH to that directory \
+     or run with `env PYTHONPATH=.`.";
+
 /// A whole number of seconds with its unit, pluralised.
 ///
 /// Every duration these sentences quote goes through here, so none of them can say "1 seconds".
@@ -832,14 +851,25 @@ impl Outcome {
                 "It exited 0. {} because the next step closed its input.",
                 stopped_steps(steps)
             ),
+            Self::Handled { detail } => {
+                format!("It exited 0. {detail} and the line went on after ||.")
+            }
             Self::Failed {
                 detail,
-                confinement: None,
-            } => format!("It failed: {detail}."),
-            Self::Failed {
-                detail,
-                confinement: Some(confinement),
-            } => format!("It failed: {detail}. {confinement}"),
+                confinement,
+                hardened_python,
+            } => {
+                let mut said = format!("It failed: {detail}.");
+                if *hardened_python {
+                    said.push(' ');
+                    said.push_str(HARDENED_PYTHON_FAILED);
+                }
+                if let Some(confinement) = confinement {
+                    said.push(' ');
+                    said.push_str(confinement);
+                }
+                said
+            }
             Self::Stopped(after) => format!(
                 "It was still running after {} seconds and was stopped, so this is what it had \
                  printed by then and not the whole of what it would print. {WHAT_A_STOP_LEAVES}",
@@ -927,7 +957,7 @@ impl Outcome {
                 seconds(*ran_for),
                 seconds(*waited)
             ),
-            Self::Succeeded | Self::Closed { .. } => "succeeded".to_string(),
+            Self::Succeeded | Self::Closed { .. } | Self::Handled { .. } => "succeeded".to_string(),
             Self::Failed { detail, .. } => detail.clone(),
         }
     }

@@ -565,7 +565,9 @@ stopped at the wall-clock limit. The view says it in the driver's words, beside 
 for a failure names the step and its code.
 
 A step `SIGPIPE` ended behind a step that exited 0 is not a failed stage ([RUN-13](tools/run.md#RUN-13)),
-so a run whose only such step is that one carries the mark of a run that succeeded. A failed
+so a run whose only such step is that one carries the mark of a run that succeeded. So does a
+run whose only non-zero steps are on the left of a `||` whose right side then ended well, as
+`printenv NAME || true` does: the view says `It exited 0.` and names those steps. A failed
 step is named by its place and its code, or by the signal that ended it.
 
 It is said from the exit codes and the clock, and never from a byte the program printed.

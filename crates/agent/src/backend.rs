@@ -8310,6 +8310,10 @@ mod tests {
         assert_eq!(of_status(429).category, Category::RateLimited);
         assert_eq!(of_status(503).category, Category::Unavailable);
         assert_eq!(of_status(400).category, Category::Refused);
+        // A 404 stays a refusal that carries its status, which is the only input the gateway
+        // sentence is chosen from (BACKEND-37).
+        assert_eq!(of_status(404).category, Category::Refused);
+        assert_eq!(of_status(404).status, Some(404));
         assert_eq!(of_status(503).status, Some(503));
     }
 
