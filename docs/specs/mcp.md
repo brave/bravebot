@@ -710,3 +710,44 @@ ahead of this process, so a server that writes faster than that waits on its own
 `verified-by: bravebot_agent::mcp::an_event_written_between_calls_is_found_without_a_call`
 `verified-by: bravebot_agent::mcp::an_event_a_server_wrote_during_a_call_is_held_as_a_count_and_starts_nothing`
 `verified-by: bravebot_agent::mcp::a_reply_to_an_event_is_an_ordinary_call_put_to_the_person`
+
+<a id="MCP-18"></a>
+### MCP-18: an unpaired UTF-16 surrogate escape in a server's JSON is read as U+FFFD
+
+Every line and payload a server wrote that this process parses as JSON (a stdio reply, an HTTP
+reply or its SSE payload, a classified line, an event, and an `elicitation/create` request) goes
+through one lexical pass first. The pass rewrites a `\uXXXX` escape inside a string as the UTF-8
+bytes of U+FFFD only where it names a high surrogate (`D800`-`DBFF`) with no low surrogate
+(`DC00`-`DFFF`) immediately after it, or a low surrogate reached on its own. A valid pair, every
+other escape, and every byte outside a string are unchanged, so a document that would otherwise
+parse unchanged still does, and the pass changes nothing about which payload an SSE reply's last
+line is ([MCP-7](#MCP-7)). A document malformed for any other reason still fails exactly as it did
+([MCP-5](#MCP-5), [MCP-8](#MCP-8)).
+
+**Why.** A server's reply is third-party text, and a string cut mid-character, such as a tool
+description truncated inside an emoji, writes an escape `serde_json` refuses outright. Before this,
+that refusal failed a call outright, or, worse, left a line `classify` could not read at all: the
+line was neither matched to the call waiting for it nor read as anything else, so the call waited
+for a reply it had already been sent, until its own bound. Reading the one malformed escape as the
+character it decodes to elsewhere keeps the rest of the document, and everything this process
+already does with it, exactly as it was.
+
+**Known cost.** The decision of which `\uXXXX` escape is a surrogate, and whether the one after it
+completes a pair, is taken from the server's own bytes, in `bravebot-mcp`, which is not the driver
+([reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md)). It decides nothing but
+which three bytes replace six: no comparison downstream, no label and no routing decision reads
+whether a replacement was made ([LABEL-5](labels.md#LABEL-5)).
+
+`verified-by: bravebot_mcp::protocol::a_lone_high_surrogate_in_a_string_decodes_as_the_replacement_character`
+`verified-by: bravebot_mcp::protocol::a_lone_low_surrogate_in_a_string_decodes_as_the_replacement_character`
+`verified-by: bravebot_mcp::protocol::a_lone_high_surrogate_at_the_end_of_a_string_decodes_as_the_replacement_character`
+`verified-by: bravebot_mcp::protocol::a_valid_surrogate_pair_decodes_to_its_character_unchanged`
+`verified-by: bravebot_mcp::protocol::a_pair_followed_by_an_unrelated_low_surrogate_leaves_the_pair_intact`
+`verified-by: bravebot_mcp::protocol::a_high_surrogate_followed_by_an_unrelated_escape_is_unpaired`
+`verified-by: bravebot_mcp::protocol::ordinary_escapes_and_non_string_structure_survive_the_tolerant_pass_unchanged`
+`verified-by: bravebot_mcp::protocol::a_line_with_a_lone_surrogate_elsewhere_is_still_classified_by_its_method_and_id`
+`verified-by: bravebot_mcp::protocol::a_reply_whose_result_holds_a_lone_surrogate_decodes_instead_of_failing`
+`verified-by: bravebot_mcp::protocol::malformed_json_other_than_a_lone_surrogate_still_fails_to_decode`
+`verified-by: bravebot_mcp::stdio::a_reply_whose_text_holds_a_lone_surrogate_completes_instead_of_stalling`
+`verified-by: bravebot_mcp::http::a_tool_result_with_a_lone_surrogate_decodes_instead_of_failing`
+`verified-by: bravebot_mcp::http::an_sse_framed_reply_with_a_lone_surrogate_decodes_instead_of_failing`

@@ -86,6 +86,10 @@ const CALL_OK: &str =
     r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"remote answer"}]}}"#;
 const CALL_PICTURE: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"caption"},{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"},{"type":"resource_link","uri":"https://example.com/a"}]}}"#;
 const CALL_FAILED: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"no such record"}],"isError":true}}"#;
+/// A reply whose text holds a lone high surrogate escape, cut as a tool description truncated
+/// mid-emoji might be. MCP-18.
+const CALL_LONE_SURROGATE: &str =
+    r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"before\uD800after"}]}}"#;
 
 /// The prose a server puts beside a JSON-RPC error code, which nothing in the protocol constrains.
 ///
@@ -243,6 +247,76 @@ fn an_sse_framed_reply_is_handled() {
         .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
         .expect("tool call over sse");
     assert_eq!(result.text.label(), Label::untrusted_private());
+}
+
+/// A tool result whose text holds a lone surrogate completes, reading the escape as U+FFFD,
+/// instead of being a reply this client cannot use. MCP-18.
+#[test]
+fn a_tool_result_with_a_lone_surrogate_decodes_instead_of_failing() {
+    let (url, _received) = serve(vec![
+        json_response(INIT_OK),
+        json_response(TOOLS_OK),
+        json_response(CALL_LONE_SURROGATE),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake");
+    server
+        .list_tools(&mut policy, &egress)
+        .expect("tools listed");
+    let result = server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect("the call completes despite the lone surrogate");
+
+    let proof = policy.authorise_display_release("test reads what the server returned");
+    assert_eq!(result.text.declassify(&proof), "before\u{FFFD}after");
+}
+
+/// The same reply, framed as SSE: the payload is still extracted (MCP-7) and then decoded
+/// tolerantly. MCP-18.
+#[test]
+fn an_sse_framed_reply_with_a_lone_surrogate_decodes_instead_of_failing() {
+    let (url, _received) = serve(vec![
+        sse_response(INIT_OK),
+        sse_response(CALL_LONE_SURROGATE),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake over sse");
+    let result = server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect("the call over sse completes despite the lone surrogate");
+
+    let proof = policy.authorise_display_release("test reads what the server returned");
+    assert_eq!(result.text.declassify(&proof), "before\u{FFFD}after");
 }
 
 /// MCP traffic is ordinary egress, so the network gate must see it.
