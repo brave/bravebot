@@ -2638,10 +2638,18 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     }
     let running = conversation.board().running_count();
     if running >= scheduled {
-        // Nothing is started or asked about, so the slots the tickets hold now are noted as seen:
-        // a board held at a target of 0 is woken by a slot given after this, once, and not again
-        // by one it already holds.
-        state.team_pools.mark_start_pass();
+        if scheduled == 0 {
+            // A board held at a target of 0 starts nothing, so it holds no place in a pool and its
+            // turn ends as it does without pools. The tasks queue again when the hold is lifted.
+            state
+                .team_pools
+                .keep_only(&std::collections::BTreeSet::new());
+        } else {
+            // The delegates running fill the target. Nothing is started or asked about, so the
+            // slots the tickets hold now are noted as seen, and a slot given after this wakes the
+            // wait once.
+            state.team_pools.mark_start_pass();
+        }
         return;
     }
     let ready: Vec<ReadyTask> = conversation
@@ -2671,8 +2679,13 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     // that is ready and names a pool takes its place the first time it is seen ready, so the queue
     // of a pool is in the order tasks became ready, across every board of the process
     // (DELEGATE-56). Read from the ready tasks' ids and pools, which the driver holds.
-    let ready_ids: std::collections::BTreeSet<&str> =
-        ready.iter().map(|(_, id, ..)| id.as_str()).collect();
+    // Only a task that names a pool keeps a place, so a board that replaces another and reuses an id
+    // for a task with no pool gives the old place up.
+    let ready_ids: std::collections::BTreeSet<&str> = ready
+        .iter()
+        .filter(|(_, _, _, _, pool, _, _)| pool.is_some())
+        .map(|(_, id, ..)| id.as_str())
+        .collect();
     state.team_pools.keep_only(&ready_ids);
     if ready.is_empty() {
         return;

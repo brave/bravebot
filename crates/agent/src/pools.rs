@@ -190,6 +190,15 @@ impl TeamPools {
     /// Whether the task `task` holds a slot of the pool `pool`, taking a place in the queue the
     /// first time it is asked about. A task that waits is noted to be told to the planner once.
     pub fn holds(&mut self, task: &str, pool: &str, capacity: u32) -> bool {
+        // A board that replaced the one before it may reuse a task id for another pool or none, so a
+        // ticket for a different pool is given up and the task queues again where it names a pool.
+        if self
+            .tickets
+            .get(task)
+            .is_some_and(|ticket| ticket.pool() != pool)
+        {
+            drop(self.take(task));
+        }
         let ticket = self
             .tickets
             .entry(task.to_string())
@@ -238,15 +247,6 @@ impl TeamPools {
         self.tickets
             .iter()
             .any(|(task, ticket)| !self.seen_slotted.contains(task) && ticket.holds_a_slot())
-    }
-
-    /// How many tickets this turn holds that have a slot. A rise during a wait means a slot came
-    /// free for one of this turn's tasks, which is a reason to start it.
-    pub fn granted(&self) -> usize {
-        self.tickets
-            .values()
-            .filter(|ticket| ticket.holds_a_slot())
-            .count()
     }
 
     /// Whether any task of this turn waits for a slot.
@@ -391,7 +391,10 @@ mod tests {
         drop(held);
         assert!(!team.any_waits());
         assert!(team.holds("b", "build", 1));
-        assert_eq!(team.granted(), 1);
+        assert!(
+            !team.granted_since_start_pass(),
+            "a slot the pass has just looked at woke the wait"
+        );
         let ticket = team.take("b").expect("b's ticket");
         assert!(ticket.holds_a_slot());
         assert_eq!(pools.usage("build"), (1, 0));
@@ -400,12 +403,10 @@ mod tests {
     }
 
     /// DELEGATE-56. A slot given to a waiting ticket after the start pass looked at it is seen as
-    /// given, however long after and whatever else ran in between, and it is seen once the pass has
-    /// looked again.
+    /// given, and it is seen once the pass has looked again.
     ///
-    /// Rejects: a wake whose baseline is read after the slot came (the wait then never ends while a
-    /// delegate runs), and a wake that stays true for a slot the pass has already seen (the turn then
-    /// goes round without waiting).
+    /// Rejects: a baseline read after the slot came, and a wake that stays true for a slot the pass
+    /// has already seen. How the driver uses the answer is not shown by this test.
     #[test]
     fn a_slot_given_after_the_start_pass_is_seen_once() {
         let pools = pools();
@@ -425,5 +426,25 @@ mod tests {
         );
         assert!(team.holds("a", "build", 1));
         assert!(!team.granted_since_start_pass());
+    }
+
+    /// DELEGATE-56. A board that replaces another and reuses a task id for another pool, or for none,
+    /// does not keep the old board's place in the queue.
+    ///
+    /// Rejects: a ticket kept by task id alone, which would start the task on a slot of the wrong pool.
+    #[test]
+    fn a_task_id_reused_for_another_pool_takes_a_new_place() {
+        let pools = pools();
+        let held = pools.ticket("simulator", 1);
+        let mut team = TeamPools::new(Arc::clone(&pools));
+        assert!(!team.holds("a", "simulator", 1));
+        assert_eq!(pools.usage("simulator"), (1, 1));
+        assert!(
+            team.holds("a", "build", 1),
+            "the task kept the old pool's place"
+        );
+        assert_eq!(pools.usage("simulator"), (1, 0));
+        assert_eq!(pools.usage("build"), (1, 0));
+        drop(held);
     }
 }

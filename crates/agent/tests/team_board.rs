@@ -3401,7 +3401,70 @@ fn a_task_waits_for_a_slot_held_by_another_board_and_the_unpooled_task_starts_me
             && body.contains("the pool 'pool-across-boards' has all 1 of its slots in use")),
         "the planner was not told which pool is full"
     );
+    assert!(
+        board_entries(&ran.trail)
+            .contains(&"the task 'first' waits for a slot of the pool 'pool-across-boards'"),
+        "the trail did not record the wait: {:?}",
+        board_entries(&ran.trail)
+    );
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+}
+
+/// DELEGATE-56. A board whose target drops to 0 while its tasks wait for a slot gives up their
+/// places, so the turn ends as it does without pools and the pool is free for the next holder.
+///
+/// Rejects: a held board that keeps its tickets, which keeps the turn waiting until the target
+/// changes or the person stops it. The driver's wake on a slot given while the board is held is
+/// reasoned from the code and not run here.
+#[test]
+fn a_board_held_at_a_target_of_zero_gives_up_its_places_in_a_pool() {
+    let pool = "pool-held-board";
+    let held = Pools::shared().ticket(pool, 1);
+    let mut saved = Conversation::new().snapshot();
+    saved.board = vec![StoredTask {
+        id: "first".to_string(),
+        title: "first".to_string(),
+        instruction: FIRST.to_string(),
+        dependencies: Vec::new(),
+        kind: "reader".to_string(),
+        isolation: None,
+        pool: Some(pool.to_string()),
+        status: "waiting".to_string(),
+        attempt: 0,
+        previous: vec![],
+        board_target: None,
+        board_revision: None,
+        remaining_rounds: None,
+        remaining_tokens: None,
+        report: None,
+    }];
+    let mut conversation = Conversation::restored(saved);
+    let control = conversation.board().control();
+    let ran = run_pooled(
+        "pool-held-board",
+        &[(pool, 1)],
+        None,
+        "RESUME-HELD",
+        &mut conversation,
+        vec![(
+            "RESUME-HELD",
+            (0..12).map(|_| reply_with("waiting")).collect(),
+        )],
+        |watch| {
+            watch.wait_until("the restored task to queue", waiting_in(pool));
+            control.set(0);
+            watch.wait_until("the held board to give up its place", |_| {
+                Pools::shared().usage(pool).1 == 0
+            });
+        },
+    );
+    drop(held);
+    assert!(ran.ended_ok, "the turn did not end with its board held");
+    assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+    assert!(
+        !ran.bodies.iter().any(|body| body.contains(FIRST)),
+        "a held board started a task"
+    );
 }
 
 /// DELEGATE-56. A person who stops the turn while a task waits leaves the queue: the task never

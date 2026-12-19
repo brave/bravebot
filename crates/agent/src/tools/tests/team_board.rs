@@ -167,6 +167,19 @@ fn a_call_to_team_board_with_swarm_off_or_from_a_delegate_is_an_unknown_tool() {
     assert!(board.is_none(), "a delegate wrote a board");
 }
 
+/// DELEGATE-56. A task's `pool` that is not a string is refused with the shape of the call, and no
+/// board is declared.
+///
+/// Rejects: a tool that takes a number or an object for a pool name.
+#[test]
+fn a_pool_that_is_not_a_string_is_refused_before_a_board_is_declared() {
+    let mut arguments = tasks(&[("a", &[])]);
+    arguments["tasks"][0]["pool"] = json!(3);
+    let (answer, board) = board_call(&arguments, true, Integrity::Trusted, |_| {});
+    assert!(answer.contains("'pool' must be a string"), "{answer}");
+    assert!(board.is_none());
+}
+
 /// DELEGATE-56. A task's `pool` is offered to the planner only where the person declared a pool, and
 /// then it accepts exactly the declared names.
 ///
