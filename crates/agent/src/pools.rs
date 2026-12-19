@@ -428,10 +428,12 @@ mod tests {
         assert!(!team.granted_since_start_pass());
     }
 
-    /// DELEGATE-56. A board that replaces another and reuses a task id for another pool, or for none,
-    /// does not keep the old board's place in the queue.
+    /// DELEGATE-56. A board that replaces another and reuses a task id for a task naming another
+    /// pool does not keep the old board's place in the queue.
     ///
-    /// Rejects: a ticket kept by task id alone, which would start the task on a slot of the wrong pool.
+    /// Rejects: a ticket kept by task id alone, which would start the task on a slot of the wrong
+    /// pool. A reuse of the id for a task with no pool is handled by the driver's `keep_only` over
+    /// the ready tasks that name a pool, which no test runs.
     #[test]
     fn a_task_id_reused_for_another_pool_takes_a_new_place() {
         let pools = pools();
