@@ -167,6 +167,32 @@ fn a_call_to_team_board_with_swarm_off_or_from_a_delegate_is_an_unknown_tool() {
     assert!(board.is_none(), "a delegate wrote a board");
 }
 
+/// DELEGATE-56. A task's `pool` is offered to the planner only where the person declared a pool, and
+/// then it accepts exactly the declared names.
+///
+/// Rejects: a schema that names a field the planner cannot use, one that leaves the names open so a
+/// planner can invent a pool, and one that drops a declared name.
+#[test]
+fn a_tasks_pool_is_offered_only_with_declared_pools_and_only_by_their_names() {
+    let properties = |pools: &[String]| {
+        let mut tools = Vec::new();
+        offer_team_board(&mut tools, &["reader".to_string()], pools);
+        let board = tools
+            .iter()
+            .find(|tool| tool.function.name == "team_board")
+            .expect("team_board is offered");
+        board.function.parameters["properties"]["tasks"]["items"]["properties"].clone()
+    };
+    assert!(
+        properties(&[]).get("pool").is_none(),
+        "a pool field was offered where none is declared"
+    );
+    let declared = vec!["build".to_string(), "simulator".to_string()];
+    let offered = properties(&declared);
+    assert_eq!(offered["pool"]["type"], "string");
+    assert_eq!(offered["pool"]["enum"], serde_json::json!(declared));
+}
+
 /// DELEGATE-39. A board is not replaced while a task of the board before it is running, which is
 /// the driver's record and not anything the call says.
 ///
