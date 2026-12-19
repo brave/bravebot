@@ -494,6 +494,11 @@ wrote and the exit status, never what a program printed, so the item named may b
 the item just created. Check the link in the info panel, and set it with `/pr` or `/issue` if it is
 not the one you want.
 
+Where the session holds no link of the kind a creation made, the result of the creating command also
+tells the planner that the address it printed is not read and that a later command naming the number,
+such as `gh pr view <number>`, sets the link. A failed creation, a `--help`, a session that already
+holds a link of that kind and a front end that keeps no links get no such sentence.
+
 ## Sessions in the background
 
 `bravebot --bg [--model <name>] [--effort <level>] "<prompt>"` starts a session whose process keeps running after the terminal closes,

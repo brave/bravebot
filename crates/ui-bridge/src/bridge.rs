@@ -6606,6 +6606,20 @@ fn work(work: Work) {
         .with_spend_limit(state.spend_limit.clone(), state.tokens)
         // This front end writes the links `set_link` records to the session record (SETLINK-2).
         .keeping_links(true)
+        .with_held_links(
+            state
+                .handle
+                .as_ref()
+                .map(|stored| bravebot_agent::links::HeldLinks {
+                    issue: stored
+                        .link(bravebot_session::sessions::Link::Issue)
+                        .is_some(),
+                    pull_request: stored
+                        .link(bravebot_session::sessions::Link::PullRequest)
+                        .is_some(),
+                })
+                .unwrap_or_default(),
+        )
         .in_front_end(front_end)
         .with_model(model)
         .with_effort(effort)

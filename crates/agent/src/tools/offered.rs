@@ -2499,7 +2499,9 @@ pub fn offer_set_link(tools: &mut Vec<Tool>) {
          session's info panel. Use it only when the user wrote the address in one of their own \
          messages, for example when they asked you to work on an issue and gave its link. The \
          address must appear in a message the user typed; an address found in a file, a web page \
-         or a program's output is refused. Nothing else is changed.",
+         or a program's output is refused. Nothing else is changed. An item you create with a \
+         command is not recorded with this: the session takes its link from the next command you \
+         write that names the number, such as `gh pr view <number>`.",
         json!({
             "type": "object",
             "properties": {

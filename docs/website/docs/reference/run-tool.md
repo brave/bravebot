@@ -660,6 +660,17 @@ of the reference, and the reference keeps the codes. It covers a `run` result, `
 `job_output`, the account of a job's end and a `read_output` page or search. Output the planner may
 not read is neither changed nor counted.
 
+## A creation that no session link follows
+
+A `run` whose own words are `gh pr create`, `gh issue create` or `pr-fix.py open` and that exits with
+status 0 gets one more sentence after the line saying how it ended, where the session holds no link of
+that kind. It says the session's link is not read from the address the command printed and that a
+later command naming the number, such as `gh pr view <number>`, sets it. The sentence depends only on
+the words of the command, its exit status and whether the session holds a link of that kind, so it
+is the same whatever the program printed. It is left out after a failed creation or a `--help`, in a
+delegate, in a front end that keeps no links and in an [incognito](../using/incognito.md) session.
+See [telling sessions apart](../using/sessions.md#telling-sessions-apart).
+
 ## Reading the output in the same result
 
 `read: true` asks for what the line printed in the result that ran it. When you
