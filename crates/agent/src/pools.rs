@@ -433,7 +433,9 @@ mod tests {
     ///
     /// Rejects: a ticket kept by task id alone, which would start the task on a slot of the wrong
     /// pool. A reuse of the id for a task with no pool is handled by the driver's `keep_only` over
-    /// the ready tasks that name a pool, which no test runs.
+    /// the ready tasks that name a pool, and
+    /// `a_replacement_board_reusing_a_waiting_tasks_id_for_a_task_with_no_pool_gives_the_place_up`
+    /// in `tests/team_board.rs` runs it.
     #[test]
     fn a_task_id_reused_for_another_pool_takes_a_new_place() {
         let pools = pools();
