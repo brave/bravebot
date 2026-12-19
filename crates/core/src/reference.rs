@@ -391,8 +391,8 @@ impl Reference {
 /// read_file offers to vouch for the file, through its reference as `path_ref` or a path it types
 /// (TRUST-8), since that is the one way it has to read the file. A file labelled trusted is one the
 /// label lets the planner read, which read_file shows through its reference. Which entries are
-/// pictures would have to be read off the names, so the sentence says a picture still comes back as
-/// a reference instead of telling them apart. Where no file is labelled trusted, one sentence covers
+/// pictures would have to be read off the names, so the sentence says what happens to a picture
+/// from a trusted label instead of telling them apart. Where no file is labelled trusted, one sentence covers
 /// every file and names no label.
 ///
 /// Empty for no references.
@@ -418,9 +418,9 @@ pub fn describe_listing(references: &[Reference]) -> String {
         notes.push(match first.read_file_offered {
             true => {
                 "A file labelled (T,...): its label lets you read it, so read_file shows you what \
-                     it holds when you name its reference as path_ref. A picture or a PDF still \
-                     comes back as a reference, and so does a file that is no longer trusted when \
-                     it is read."
+                     it holds when you name its reference as path_ref. A picture or a PDF is attached to \
+                     your next message, and a file that is no longer trusted when it is read \
+                     comes back as a reference."
                     .to_string()
             }
             false => format!(
@@ -1248,7 +1248,10 @@ mod tests {
             "{described}"
         );
         assert!(!header.contains("vouch"), "{described}");
-        assert!(header.contains("A picture or a PDF still"), "{described}");
+        assert!(
+            header.contains("A picture or a PDF is attached to your next message"),
+            "{described}"
+        );
         assert!(described.contains("[ref:1] file (T,priv)"), "{described}");
         assert!(described.contains("[ref:2] file (U,priv)"), "{described}");
         assert!(

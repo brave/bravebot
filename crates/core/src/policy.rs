@@ -9420,18 +9420,22 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         })
     }
 
-    /// Refuse to attach a picture whose label the trust map did not give as trusted.
+    /// Refuse to attach a picture whose label the trust map did not give as trusted, and give
+    /// back the label it is attached at.
     ///
     /// The one test [`Policy::promote_trusted_picture`] makes before it declassifies a slot: the
     /// label is the one the kernel gave the path when it was read, so an untrusted one is a file
     /// nobody vouched for, or what an untrusted result held, and it stays quarantined. Passes
-    /// exactly where the label's integrity is trusted.
+    /// exactly where the label's integrity is trusted, and the label it hands back is the one it
+    /// was given, which the attached picture carries.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r is Ok <==> label.integrity == Integrity::Trusted,
+            r is Ok ==> r->Ok_0 == label,
     ))]
-    fn refuse_unvouched_picture(&mut self, what: &str, label: Label) -> Gated<()> {
-        self.refuse_untrusted("read_file", what, label)
+    fn trusted_label_of_picture(&mut self, what: &str, label: Label) -> Gated<Label> {
+        self.refuse_untrusted("read_file", what, label)?;
+        Ok(label)
     }
 
     /// Attach a picture or a PDF the trust map already vouches for, with nobody asked.
@@ -9466,10 +9470,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 format!("{slot} holds nothing to attach"),
             ));
         };
-        // The guard below is the one a contract covers: a slot whose label is not trusted is
-        // refused, and only the trust map's own label lets a picture through here.
+        // The label that comes back is the one the picture is attached at, and the call is the
+        // only way to have one: a contract covers it, and the attached data carries it.
         let what = format!("the planner's context ({slot})");
-        self.refuse_unvouched_picture(&what, was)?;
+        let was = self.trusted_label_of_picture(&what, was)?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,
