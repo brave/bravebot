@@ -1530,8 +1530,8 @@ pub struct Config {
     /// How many rounds one delegate may take, from the `maxDelegateRounds` setting, read as
     /// `max_delegate_depth` is. The default is [`DEFAULT_MAX_DELEGATE_ROUNDS`].
     pub max_delegate_rounds: u32,
-    /// How many messages one task may send to a swarm's board, from the `swarmMessagesPerTask`
-    /// setting, read as `max_delegate_depth` is. The default is
+    /// How many messages one task may send to one other task in one run, from the
+    /// `swarmMessagesPerTask` setting, read as `max_delegate_depth` is. The default is
     /// [`DEFAULT_SWARM_MESSAGES_PER_TASK`].
     pub swarm_messages_per_task: u32,
     /// How many unread messages a board holds for one delegate, from the `swarmMessagesHeldUnread`

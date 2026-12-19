@@ -1010,9 +1010,9 @@ doctor-settings-max-delegate-depth-ignored =
 doctor-settings-max-delegate-rounds-ignored =
     maxDelegateRounds in { $path } is not obeyed: how many rounds a delegate may run is set only by ~/.bravebot/settings.json and the file --settings names
 # A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
-# task may be sent; only the person's own settings and the file --settings names can.
+# task may send to one other task; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-messages-per-task-ignored =
-    swarmMessagesPerTask in { $path } is not obeyed: how many messages one task of a team may be sent is set only by ~/.bravebot/settings.json and the file --settings names
+    swarmMessagesPerTask in { $path } is not obeyed: how many messages one task of a team may send to one other task is set only by ~/.bravebot/settings.json and the file --settings names
 # A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
 # task may hold unread; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-messages-held-unread-ignored =

@@ -2747,12 +2747,15 @@ turn. A larger figure would let a loop of rounds run past the bound that protect
 `verified-by: bravebot_agent::agents::a_lowered_max_delegate_rounds_is_what_a_definition_is_told_it_is_held_to`
 
 <a id="DELEGATE-60"></a>
-### DELEGATE-60: a person may set how many messages one task of a team may be sent, up to 100
+### DELEGATE-60: a person may set how many messages one task of a team may send to one other task in one run, up to 100
 
 `swarmMessagesPerTask` is a whole number from one to 100, read and refused as
 [DELEGATE-58](#DELEGATE-58) says, with a default of ten ([DELEGATE-46](#DELEGATE-46)). The driver
 reads it when a turn starts. The refusal a sender is given names the figure in force. A delegate
 cannot set or raise it.
+
+The bound counts the messages from one sender to one target. A sender at the bound to one task can
+still send to another task.
 
 **Why no more than 100.** A delegate in a loop could otherwise fill another's inbox or its own
 request, and a larger figure removes the protection the bound is for.

@@ -408,7 +408,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `swarmMessageAllowance` | the most messages a swarm's board accepts in all ([below](#swarmmessageallowance)) |
 | `maxDelegateDepth` | how many levels of delegates a turn may have, 3 by default and at most 8 ([below](#maxdelegatedepth)) |
 | `maxDelegateRounds` | the most rounds any delegate may run, 200 by default and at most 200, so it can only lower ([below](#maxdelegaterounds)) |
-| `swarmMessagesPerTask` | the most messages one task of a swarm may be sent, 10 by default and at most 100 ([below](#swarmmessagespertask)) |
+| `swarmMessagesPerTask` | the most messages one task of a swarm may send to one other task in one run, 10 by default and at most 100 ([below](#swarmmessagespertask)) |
 | `swarmMessagesHeldUnread` | the most messages one task of a swarm may hold unread, 8 by default and at most 64 ([below](#swarmmessagesheldunread)) |
 | `swarmMessageCharacters` | the most characters in one message between a swarm's tasks, 4,000 by default and at most 16,000 ([below](#swarmmessagecharacters)) |
 | `env` | variables, in Claude Code's own shape |
@@ -1155,9 +1155,10 @@ and the delegates cannot change it.
 { "swarmMessagesPerTask": 20 }
 ```
 
-The most messages one task of a swarm may be sent in one run. Without this key it is 10. A send past
-it is refused to its sender, and the refusal names the number. A whole number from 1 to 100. Zero,
-a negative or fractional number, a number in quotes, `null` or a number above 100 leaves it at 10.
+The most messages one task of a swarm may send to one other task in one run. Without this key it is
+10. A send past it is refused to its sender, and the refusal names the number. A whole number from 1
+to 100. Zero, a negative or fractional number, a number in quotes, `null` or a number above 100
+leaves it at 10.
 The nearest of your own file and the `--settings` file that names it wins. A project or local
 settings file that names it is not obeyed, and `bravebot doctor` names the file. The bound keeps a
 delegate in a loop from filling another's inbox, so it has a largest value. The delegates cannot

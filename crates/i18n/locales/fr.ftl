@@ -798,10 +798,10 @@ doctor-settings-max-delegate-depth-ignored =
 doctor-settings-max-delegate-rounds-ignored =
     maxDelegateRounds dans { $path } n'est pas appliqué : le nombre de tours qu'un délégué peut faire n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
-# choisir combien de messages une tâche peut recevoir, ce que seuls les réglages de la personne et
-# le fichier nommé par --settings peuvent faire.
+# choisir combien de messages une tâche peut envoyer à une autre tâche, ce que seuls les réglages
+# de la personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-swarm-messages-per-task-ignored =
-    swarmMessagesPerTask dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut recevoir n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+    swarmMessagesPerTask dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut envoyer à une autre tâche n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
 # choisir combien de messages une tâche peut garder non lus, ce que seuls les réglages de la
 # personne et le fichier nommé par --settings peuvent faire.

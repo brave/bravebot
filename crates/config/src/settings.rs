@@ -196,7 +196,7 @@ const SWARM_MESSAGE_ALLOWANCE_KEY: &str = "swarmMessageAllowance";
 const MAX_DELEGATE_DEPTH_KEY: &str = "maxDelegateDepth";
 /// The key that sets how many rounds one delegate may take.
 const MAX_DELEGATE_ROUNDS_KEY: &str = "maxDelegateRounds";
-/// The key that sets how many messages one task may send to a swarm's board.
+/// The key that sets how many messages one task may send to one other task in one run.
 const SWARM_MESSAGES_PER_TASK_KEY: &str = "swarmMessagesPerTask";
 /// The key that sets how many unread messages a swarm's board holds for one delegate.
 const SWARM_MESSAGES_HELD_UNREAD_KEY: &str = "swarmMessagesHeldUnread";
@@ -2898,7 +2898,7 @@ impl Settings {
         self.max_delegate_rounds
     }
 
-    /// How many messages one task may send to a swarm's board, if the person's files say.
+    /// How many messages one task may send to one other task in one run, if the person's files say.
     ///
     /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_SWARM_MESSAGES_PER_TASK`], and
     /// absence leaves [`DEFAULT_SWARM_MESSAGES_PER_TASK`].
