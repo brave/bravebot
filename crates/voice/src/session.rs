@@ -6,6 +6,12 @@ use crate::config::VoiceConfig;
 use crate::openai::OpenAiRealtime;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
 use crate::queue::{Lane, PushError, Queue};
+use bravebot_core::capability::{Capability, CapabilitySet};
+use bravebot_core::event::{NullSink, Sink};
+use bravebot_core::label::Label;
+use bravebot_core::policy::{Policy, ReleasePlan, Routing};
+use bravebot_core::slot::SlotId;
+use bravebot_core::value::Labelled;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -25,6 +31,43 @@ const MIC_CHUNK_SAMPLES: usize = (SAMPLE_RATE as usize) / 10;
 
 /// Small sleep when neither audio nor provider had work, to avoid spinning a core.
 const IDLE_SLEEP: Duration = Duration::from_millis(5);
+
+/// The one slot the release plan of a voice session names: the planner's reply to a task the
+/// voice model handed over, on its way back to the voice model.
+pub const TASK_RESULT_SLOT: &str = "task_result";
+
+/// What the voice model is told when the release gate refuses a task's reply.
+///
+/// Written by the driver and never derived from the reply, so the voice model is not left
+/// waiting for a result that will not come.
+pub const TASK_RESULT_WITHHELD: &str =
+    "The result of the task could not be released to the voice session.";
+
+/// What the release plan of a voice session allows: one slot, [`TASK_RESULT_SLOT`], released
+/// from the label the planner's reply may carry to the voice model. The plan is fixed before
+/// any reply exists, so a reply cannot nominate another slot or another place for itself. The
+/// caller caps the reply's length before it reaches the session.
+fn task_result_plan() -> ReleasePlan {
+    ReleasePlan::new().allow(SlotId::new(TASK_RESULT_SLOT))
+}
+
+/// Pass a task's reply through the session's release gate.
+///
+/// The reply is labelled untrusted and private, because the session cannot know what the
+/// planner's context held: it may hold content read from files, the web or command output. The
+/// text is read only where the plan names the slot, and the gate records the release in the
+/// trail. Where the slot is not in the plan the gate refuses and the driver's fixed sentence is
+/// sent in its place. Nothing here looks at the bytes of the reply.
+fn release_task_result<S: Sink>(policy: Option<&mut Policy<'_, S>>, summary: String) -> String {
+    let Some(policy) = policy else {
+        return TASK_RESULT_WITHHELD.to_string();
+    };
+    let labelled = Labelled::new(summary, Label::untrusted_private());
+    match policy.declassify(&SlotId::new(TASK_RESULT_SLOT), labelled.label()) {
+        Ok(proof) => labelled.declassify(&proof),
+        Err(_) => TASK_RESULT_WITHHELD.to_string(),
+    }
+}
 
 /// Observable state of the voice-to-voice session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -186,7 +229,14 @@ impl VoiceHandle {
                         return;
                     }
                 };
-                run_voice_loop(Box::new(provider), Box::new(audio), &cmd_rx, &event_tx);
+                run_voice_loop(
+                    Box::new(provider),
+                    Box::new(audio),
+                    &cmd_rx,
+                    &event_tx,
+                    task_result_plan(),
+                    &mut NullSink,
+                );
             })
             .ok();
 
@@ -206,6 +256,28 @@ impl VoiceHandle {
         model: String,
         voice: String,
     ) -> Self {
+        Self::start_with_trail(provider, audio, model, voice, NullSink)
+    }
+
+    /// Like [`VoiceHandle::start_with`], recording the session's gate decisions to `sink`.
+    pub fn start_with_trail<S: Sink + Send + 'static>(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+        sink: S,
+    ) -> Self {
+        Self::start_gated(provider, audio, model, voice, task_result_plan(), sink)
+    }
+
+    fn start_gated<S: Sink + Send + 'static>(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+        plan: ReleasePlan,
+        mut sink: S,
+    ) -> Self {
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
         let (cmd_rx, event_tx) = (Arc::clone(&commands), Arc::clone(&events));
@@ -213,7 +285,7 @@ impl VoiceHandle {
         let worker = thread::Builder::new()
             .name("bravebot-voice".to_string())
             .spawn(move || {
-                run_voice_loop(provider, audio, &cmd_rx, &event_tx);
+                run_voice_loop(provider, audio, &cmd_rx, &event_tx, plan, &mut sink);
             })
             .ok();
 
@@ -357,12 +429,28 @@ fn handle_provider_event(
     }
 }
 
-fn run_voice_loop(
+#[expect(clippy::too_many_lines, reason = "one loop of one voice session")]
+fn run_voice_loop<S: Sink>(
     mut provider: Box<dyn VoiceProvider>,
     mut audio: Box<dyn AudioIO>,
     cmd_rx: &Queue<VoiceCommand>,
     event_tx: &Events,
+    plan: ReleasePlan,
+    sink: &mut S,
 ) {
+    // The policy lives as long as the session so the trail holds every release. Routing is
+    // never read here: the voice session sends no effect that content could steer. Beginning
+    // fails only on empty routing, which is not the case; were it to fail, every reply is
+    // withheld.
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "voice realtime session");
+    let mut policy = Policy::begin(
+        routing,
+        plan,
+        CapabilitySet::from_iter(std::iter::empty::<Capability>()),
+        sink,
+    )
+    .ok();
     let mut state = VoiceState::Connecting;
     event_tx.send(VoiceEvent::StateChanged(state));
 
@@ -394,10 +482,10 @@ fn run_voice_loop(
                 Some(VoiceCommand::TaskCompleted { call_id, summary }) => {
                     waiting_for_task = false;
                     emit_state(event_tx, &mut state, VoiceState::Thinking);
-                    if let Err(err) = provider.send(ClientCommand::SendToolResult {
-                        call_id,
-                        output: summary,
-                    }) {
+                    let output = release_task_result(policy.as_mut(), summary);
+                    if let Err(err) =
+                        provider.send(ClientCommand::SendToolResult { call_id, output })
+                    {
                         event_tx.send(VoiceEvent::Error(err.to_string()));
                         should_stop = true;
                         break;
@@ -480,6 +568,7 @@ fn run_voice_loop(
 mod tests {
     use super::*;
     use crate::audio::NullAudio;
+    use bravebot_core::event::{Event, RecordingSink};
     use std::collections::VecDeque;
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
@@ -605,6 +694,101 @@ mod tests {
         handle.stop_and_join();
         let recorded = sent.lock().unwrap();
         assert!(recorded.contains(&ClientCommand::CancelResponse));
+    }
+
+    /// A sink the test keeps a handle to after the session thread owns the policy.
+    #[derive(Clone, Default)]
+    struct SharedTrail(Arc<Mutex<RecordingSink>>);
+
+    impl Sink for SharedTrail {
+        fn emit(&mut self, event: Event) {
+            self.0.lock().unwrap().emit(event);
+        }
+
+        fn recording_for(&mut self, delegate: Option<bravebot_core::delegate::DelegateId>) {
+            self.0.lock().unwrap().recording_for(delegate);
+        }
+    }
+
+    fn run_one_task(plan: ReleasePlan, trail: &SharedTrail, summary: &str) -> Vec<ClientCommand> {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let provider = MockProvider {
+            incoming: VecDeque::from([ProviderEvent::TaskRequested {
+                call_id: "call_9".to_string(),
+                task: "list the crates".to_string(),
+            }]),
+            sent: Arc::clone(&sent),
+        };
+        let mut handle = VoiceHandle::start_gated(
+            Box::new(provider),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            plan,
+            trail.clone(),
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
+        handle.complete_task("call_9".to_string(), summary.to_string());
+        drain_until(&handle, |e| {
+            matches!(e, VoiceEvent::StateChanged(VoiceState::Thinking))
+        });
+        handle.stop_and_join();
+        sent.lock().unwrap().clone()
+    }
+
+    /// Rejects a loop that sends the reply without asking the gate: the trail would hold no
+    /// release for the slot.
+    #[test]
+    fn a_task_result_is_released_through_the_plan_and_the_trail_records_it() {
+        let trail = SharedTrail::default();
+        let sent = run_one_task(task_result_plan(), &trail, "Found 38 crates.");
+
+        assert!(sent.contains(&ClientCommand::SendToolResult {
+            call_id: "call_9".to_string(),
+            output: "Found 38 crates.".to_string(),
+        }));
+        let recorded = trail.0.lock().unwrap();
+        let releases: Vec<_> = recorded
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Declassified { slot, from, to, .. } => Some((slot.as_str(), *from, *to)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            releases,
+            [(
+                TASK_RESULT_SLOT,
+                Label::untrusted_private(),
+                Label::untrusted_public()
+            )]
+        );
+        assert!(recorded.clean());
+    }
+
+    /// Rejects a loop that falls back to sending the reply when the gate refuses, or that sends
+    /// nothing and leaves the voice model waiting.
+    #[test]
+    fn a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent() {
+        let trail = SharedTrail::default();
+        let sent = run_one_task(ReleasePlan::new(), &trail, "secret planner reply");
+
+        assert_eq!(
+            sent,
+            [ClientCommand::SendToolResult {
+                call_id: "call_9".to_string(),
+                output: TASK_RESULT_WITHHELD.to_string(),
+            }]
+        );
+        let recorded = trail.0.lock().unwrap();
+        assert_eq!(recorded.blocked().count(), 1);
+        assert!(
+            !recorded
+                .events()
+                .iter()
+                .any(|e| matches!(e, Event::Declassified { .. }))
+        );
     }
 
     struct BlockingProvider {

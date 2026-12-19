@@ -1,6 +1,7 @@
 //! Voice-to-voice session state held by the TUI [`Session`](super::Session).
 
 use super::{Entry, Session, Speaker};
+use bravebot_i18n::t;
 use bravebot_voice::{VoiceEvent, VoiceState};
 
 /// Display and status state for the TUI's live voice-to-voice mode.
@@ -156,18 +157,25 @@ impl Session {
 
     /// Extract a concise summary of the latest turn outcome added after `since_len` transcript
     /// entries, to hand back to the voice model after a delegated `run_task` completes.
+    ///
+    /// The text of the entry is the planner's reply, which can hold content it read from files,
+    /// the web or command output. At most [`VOICE_SUMMARY_MAX_CHARS`] characters of it are
+    /// returned, followed by the catalog's notice when there was more.
     pub fn voice_task_summary_since(&self, since_len: usize) -> String {
         let slice = self.transcript.get(since_len..).unwrap_or(&[]);
         for entry in slice.iter().rev() {
             match entry.speaker {
                 Speaker::Assistant if !entry.text.trim().is_empty() => {
-                    return entry.text.trim().to_string();
+                    return capped_for_voice(entry.text.trim());
                 }
                 Speaker::Failure if !entry.text.trim().is_empty() => {
-                    return format!("The task failed: {}", entry.text.trim());
+                    return format!("The task failed: {}", capped_for_voice(entry.text.trim()));
                 }
                 Speaker::Stopped if !entry.text.trim().is_empty() => {
-                    return format!("The task was stopped: {}", entry.text.trim());
+                    return format!(
+                        "The task was stopped: {}",
+                        capped_for_voice(entry.text.trim())
+                    );
                 }
                 _ => {}
             }
@@ -176,9 +184,61 @@ impl Session {
     }
 }
 
+/// Most characters of the planner's reply handed to the voice model.
+///
+/// The voice model reads the whole result aloud and into its own context, so a long reply costs
+/// time and tokens and a reply that holds read content carries more of it out. Counted in
+/// characters so a cut never lands inside one.
+pub const VOICE_SUMMARY_MAX_CHARS: usize = 2000;
+
+/// The first [`VOICE_SUMMARY_MAX_CHARS`] characters of `text`, then the catalog's notice if
+/// `text` had more.
+///
+/// Always takes the same count, and asks only whether a character follows them. The answer is a
+/// fact about how much there is, never about what it says, so no byte of the reply is read for
+/// its meaning.
+fn capped_for_voice(text: &str) -> String {
+    let mut kept: String = text.chars().take(VOICE_SUMMARY_MAX_CHARS).collect();
+    if text.chars().nth(VOICE_SUMMARY_MAX_CHARS).is_some() {
+        kept.push(' ');
+        kept.push_str(t!(voice_summary_shortened));
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assistant_session(text: &str) -> Session {
+        let mut session = Session::new("none");
+        session
+            .transcript
+            .push(Entry::assistant(text.to_string(), Vec::new()));
+        session
+    }
+
+    /// Rejects a summary that returns the whole reply, and one that cuts a short reply.
+    #[test]
+    fn a_long_summary_is_cut_and_carries_the_notice_and_a_short_one_is_unchanged() {
+        let short = assistant_session("Found 38 crates.");
+        assert_eq!(short.voice_task_summary_since(0), "Found 38 crates.");
+
+        let exactly = "a".repeat(VOICE_SUMMARY_MAX_CHARS);
+        assert_eq!(
+            assistant_session(&exactly).voice_task_summary_since(0),
+            exactly
+        );
+
+        let long = format!("{}tail", "é".repeat(VOICE_SUMMARY_MAX_CHARS));
+        let summary = assistant_session(&long).voice_task_summary_since(0);
+        let notice = t!(voice_summary_shortened);
+        assert_eq!(
+            summary,
+            format!("{} {notice}", "é".repeat(VOICE_SUMMARY_MAX_CHARS))
+        );
+        assert!(!summary.contains("tail"));
+    }
 
     #[test]
     fn indicator_is_none_when_off_and_shows_phase_when_active() {

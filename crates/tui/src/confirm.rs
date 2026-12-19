@@ -29,6 +29,7 @@ mod pinned;
 mod plugin;
 mod run;
 mod vet;
+mod voice;
 mod write;
 
 #[cfg(test)]
@@ -63,6 +64,7 @@ pub use run::{RunAnswer, ask_run};
 pub use vet::{VetAnswer, ask_output, ask_vet, ask_vouch};
 #[cfg(test)]
 use vet::{draw_output, draw_vet, draw_vouch, output_answer_for, vet_answer_for};
+pub use voice::{Verdict, ask_voice_task, verdict};
 pub use write::{Asked, WriteAnswer, ask, ask_editing};
 #[cfg(test)]
 use write::{draw, write_answer_for};

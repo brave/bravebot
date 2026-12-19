@@ -5154,6 +5154,28 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record the task a voice model handed over, which the person at the keyboard confirmed before
+    /// the turn began.
+    ///
+    /// The words are not the person's: a voice model working on microphone audio wrote them, and
+    /// the audio may not have come from the person. They are not the driver's either. What makes
+    /// them admissible as the turn's prompt is the keypress that confirmed them, so the trail says
+    /// both: where the words came from, and that a person agreed to run them. Like
+    /// [`Policy::admit_interjection`] the line may not route, and routing stays what the turn began
+    /// with. This records the input and hands back no label.
+    ///
+    /// This must only ever be reached from a task the person confirmed with a key at the terminal.
+    /// Never point it at a task nobody was asked about, or at model output of any other kind.
+    pub fn admit_voice_task(&mut self, characters: usize) {
+        self.allow(
+            "provenance",
+            format!(
+                "{characters} characters, spoken to a voice model working on microphone audio and \
+                 confirmed by the person at the keyboard before the turn; it may not route"
+            ),
+        );
+    }
+
     /// Record that a line reached the turn from an input channel the person vouched for, while the
     /// turn ran (CLI-36).
     ///
@@ -26104,6 +26126,37 @@ five
                     if detail.contains("31 characters")
                         && detail.contains("channel the person vouched for")
                         && !detail.contains("keyboard")
+            )),
+            "the provenance decision left no trace: {:?}",
+            sink.events()
+        );
+    }
+
+    /// A task a voice model handed over is accounted for as spoken audio the person confirmed, and
+    /// not as the person's typing: the trail line says where the words came from and that a key
+    /// confirmed them. It is a decision about provenance only, so it does not lower what the
+    /// context has met.
+    ///
+    /// Rejects: a recorder that writes the line the person's typing gets (`keyboard while the turn
+    /// was running`), or that writes nothing.
+    #[test]
+    fn a_voice_task_is_recorded_as_spoken_and_confirmed_and_does_not_lower_the_context() {
+        let mut sink = RecordingSink::new();
+        {
+            let mut policy = policy_trusting(&mut sink, &[]);
+            policy.admit_voice_task(31);
+            assert_eq!(policy.context_integrity(), Integrity::Trusted);
+        }
+
+        assert!(
+            sink.events().iter().any(|e| matches!(
+                e,
+                Event::GatePassed { gate: "provenance", detail }
+                    if detail.contains("31 characters")
+                        && detail.contains("voice model working on microphone audio")
+                        && detail.contains("confirmed by the person")
+                        && detail.contains("may not route")
+                        && !detail.contains("typed by the user")
             )),
             "the provenance decision left no trace: {:?}",
             sink.events()

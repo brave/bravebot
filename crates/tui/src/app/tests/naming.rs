@@ -149,6 +149,40 @@ fn a_name_inside_a_folded_paste_gives_the_turn_no_file() {
     );
 }
 
+/// NAME-2: a voice model's task that holds `@README.md` hands the turn no file, since no
+/// keystroke of the person named it, and is not the person's line either. Rejects a `Wrote` for a
+/// voice task that is read as the person's own, which vouches for whatever the audio named.
+#[test]
+fn a_name_in_a_voice_task_gives_the_turn_no_file() {
+    let root = a_workspace_with_a_readme();
+    let mut session = Session::new("none").in_workspace(root.path());
+    for c in "summarise @README.md".chars() {
+        handle_key(&mut session, key(KeyCode::Char(c)));
+    }
+    let action = handle_key(&mut session, key(KeyCode::Enter));
+    assert!(
+        matches!(action, Action::Submit(_)),
+        "the line was not sent: {:?}",
+        session.input()
+    );
+    let Action::Submit(prompt) = action else {
+        return;
+    };
+    assert!(prompt.contains("@README.md"), "{prompt}");
+
+    let by_the_person = named_by_the_person(&session, Wrote::ThePerson, root.path(), &[]);
+    assert!(
+        !by_the_person.files.is_empty(),
+        "the control did not name the file"
+    );
+    let by_a_voice = named_by_the_person(&session, Wrote::AVoiceModel, root.path(), &[]);
+    assert!(
+        by_a_voice.files.is_empty(),
+        "a name in a voice task reached the turn: {:?}",
+        by_a_voice.files
+    );
+}
+
 /// NAME-2, NAME-12: the turn built from `summarise ` and a folded paste holding `@README.md`
 /// leaves no rule for README.md in the trust map, and the same turn with the name typed leaves
 /// one. The turn is the real one against a stand-in model, given the files the seam read, so

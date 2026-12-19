@@ -517,6 +517,7 @@ fr:plugin-update-what-servers
 fr:plugin-update-what-skills
 fr:plugin-update-yes
 fr:processor-model-unconfigured
+fr:request-label-voice-task
 fr:run-allow-and-remember-explained
 fr:run-kept-scope-not-remembered
 fr:run-not-confined-checkout-entry
@@ -835,6 +836,13 @@ fr:unfinished-todos
 fr:unfinished-unbuilt
 fr:unfinished-uncommitted
 fr:verb-web-search
+fr:voice-summary-shortened
+fr:voice-task-declined
+fr:voice-task-explained
+fr:voice-task-heading
+fr:voice-task-no
+fr:voice-task-title
+fr:voice-task-yes
 fr:watching-back
 fr:watching-outputs-title
 fr:write-outgoing

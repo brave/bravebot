@@ -1416,6 +1416,10 @@ pub(super) enum Wrote {
     ThePerson,
     /// This program, carrying the work on towards a condition the person set.
     TheDriver,
+    /// A task a voice model handed over from microphone audio, which the person confirmed with a
+    /// key before the turn began. No `@path` in it vouches for a file, as with [`Wrote::TheDriver`],
+    /// and the planner is told the words are the voice model's.
+    AVoiceModel,
 }
 
 /// Whose line the prompt `App::submit` was handed is, which decides whether a `@path` in it
@@ -1603,7 +1607,11 @@ pub(super) fn the_turn_task(
         workspace.root(),
         &workspace.reference_sources(),
     );
-    if session.take_driver_prompt() || wrote == Wrote::TheDriver {
+    if wrote == Wrote::AVoiceModel {
+        // Taken too, so a pending driver prompt is not left for the next turn.
+        let _ = session.take_driver_prompt();
+        task = task.from_a_voice_task();
+    } else if session.take_driver_prompt() || wrote == Wrote::TheDriver {
         task = task.written_by_the_driver();
     }
     if std::mem::take(&mut session.board_release) {
@@ -1679,7 +1687,7 @@ pub(super) fn named_by_the_person(
                 sessions: names.sessions(),
             }
         }
-        Wrote::TheDriver => NamesRead {
+        Wrote::TheDriver | Wrote::AVoiceModel => NamesRead {
             files: Vec::new(),
             sessions: Vec::new(),
         },
@@ -1774,7 +1782,7 @@ pub(super) fn with_mcp_prompt(
     prompt: &str,
     wrote: Wrote,
 ) -> Task {
-    if wrote == Wrote::TheDriver {
+    if wrote != Wrote::ThePerson {
         return task;
     }
     let Some(asked) = session

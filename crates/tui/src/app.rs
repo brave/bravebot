@@ -3136,8 +3136,16 @@ fn event_loop(
                 redraw(terminal, &mut session)?;
                 drawn_at = Instant::now();
             }
+            let answer =
+                crate::confirm::ask_voice_task(terminal, session.wheel_rows(), &delegated.task);
+            // The turn starts only after a yes, and a declined task is answered with the driver's
+            // own sentence so the voice session leaves the delegated state.
             let before = session.transcript.len();
-            let prompt = session.start_voice_task(delegated.task);
+            let Some((call_id, prompt)) = voice::settle_voice_task(&mut session, delegated, answer)
+            else {
+                needs_draw = true;
+                continue;
+            };
             let mut held = Held {
                 session: &mut session,
                 conversation: &mut conversation,
@@ -3148,10 +3156,10 @@ fn event_loop(
                 settings: &settings,
                 run_settings: &run_settings,
             };
-            suggesting = held.submit_with_author(terminal, config, prompt, Wrote::TheDriver)?;
+            suggesting = held.submit_with_author(terminal, config, prompt, Wrote::AVoiceModel)?;
             let summary = held.session.voice_task_summary_since(before);
             if let Some(handle) = held.session.voice_handle() {
-                handle.complete_task(delegated.call_id, summary);
+                handle.complete_task(call_id, summary);
             }
             needs_draw = true;
             continue;

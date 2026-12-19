@@ -236,6 +236,10 @@ pub struct Task {
     /// Whether the driver wrote this prompt and no person typed it, which the view of the request
     /// says of it. Set only by a caller that composed the line itself.
     pub driver_wrote_the_prompt: bool,
+    /// Whether the prompt is a task a voice model handed over from microphone audio and the person
+    /// confirmed with a key. Such a prompt is also written by the driver for `@path` purposes, so
+    /// a spoken name vouches for no file, and is recorded and labelled as the voice model's words.
+    pub from_a_voice_task: bool,
     /// Whether a question put to this run reaches nobody, as in a one-shot run (ASK-7). Set only by
     /// a caller that knows, from how it was started, that it has no one to ask; the system prompt
     /// then tells the planner to say in its reply what the person can do on another run (TURN-16).
@@ -811,6 +815,7 @@ impl Task {
             // A line somebody typed until a caller says what composed it.
             composed: None,
             driver_wrote_the_prompt: false,
+            from_a_voice_task: false,
             nobody_answers: false,
             open_loops: None,
             shows_open_loops: false,
@@ -965,6 +970,17 @@ impl Task {
     pub fn written_by_the_driver(mut self) -> Self {
         self.driver_wrote_the_prompt = true;
         self
+    }
+
+    /// Say that this prompt is a task a voice model handed over from microphone audio, which the
+    /// person confirmed with a key before the turn.
+    ///
+    /// Only a caller that asked the person first may say so. The prompt is not the person's typing,
+    /// so no `@path` in it vouches for a file, and it is recorded and shown to the planner as a
+    /// voice model's words and not as a sentence the program wrote.
+    pub fn from_a_voice_task(mut self) -> Self {
+        self.from_a_voice_task = true;
+        self.written_by_the_driver()
     }
 
     /// Say that the caller shows the open loops, and tell the planner of `loops` at the start of
