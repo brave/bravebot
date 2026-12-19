@@ -549,6 +549,10 @@ mod tests {
         );
         assert_eq!(session.turns, turns_before + 1);
         assert_eq!(session.status, Status::Working);
+        // Waits for the voice worker thread to forward a command to the provider. The provider's
+        // `send` runs on that thread, so a result sent by mistake would arrive after the
+        // assertions above, not before them. A test that nothing is sent has no event to wait for,
+        // so a fixed delay is the only way to give a stray result time to arrive.
         std::thread::sleep(Duration::from_millis(50));
         assert!(tool_results_now(&sent).is_empty());
         stop_voice(&mut session);

@@ -1200,12 +1200,25 @@ fn a_task_built_with(
     prompt: &str,
     authority: &bravebot_core::file_authority::FileAuthority,
 ) -> Task {
+    let wrote = whose_line(session);
+    a_task_built_as(session, root, prompt, authority, wrote)
+}
+
+/// [`a_task_built_with`] for a line somebody other than `whose_line` would name wrote, as the voice
+/// model whose task the person confirmed.
+fn a_task_built_as(
+    session: &mut Session,
+    root: &std::path::Path,
+    prompt: &str,
+    authority: &bravebot_core::file_authority::FileAuthority,
+    wrote: Wrote,
+) -> Task {
     let stored = bravebot_session::sessions::Handle::begin(
         root,
         bravebot_session::sessions::Front::Terminal,
         bravebot_stamp::BUILD,
     );
-    a_task_built_from_the_record(session, root, prompt, authority, &stored)
+    a_task_built_from_the_record_as(session, root, prompt, authority, &stored, wrote)
 }
 
 /// [`a_task_built_with`] from a session record the test has already written to, for a test that
@@ -1217,9 +1230,21 @@ fn a_task_built_from_the_record(
     authority: &bravebot_core::file_authority::FileAuthority,
     stored: &bravebot_session::sessions::Handle,
 ) -> Task {
+    let wrote = whose_line(session);
+    a_task_built_from_the_record_as(session, root, prompt, authority, stored, wrote)
+}
+
+/// [`a_task_built_from_the_record`] for the named writer of the line.
+fn a_task_built_from_the_record_as(
+    session: &mut Session,
+    root: &std::path::Path,
+    prompt: &str,
+    authority: &bravebot_core::file_authority::FileAuthority,
+    stored: &bravebot_session::sessions::Handle,
+    wrote: Wrote,
+) -> Task {
     let workspace = Workspace::new(root).expect("workspace");
     let run = RunSettings::from_settings(&bravebot_config::Settings::default());
-    let wrote = whose_line(session);
     the_turn_task(
         &run,
         session,
