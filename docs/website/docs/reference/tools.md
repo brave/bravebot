@@ -263,8 +263,9 @@ asked and the mode does not answer the offer, as in a one-shot run that is not i
 delegate is told that `read_file` has nothing to add. A file labelled
 trusted is one its label lets the planner read, which is usually a file you vouched for, and
 `read_file` shows its lines when the planner names its reference
-as `path_ref`. A picture or a PDF still comes back as a reference, as
-[above](#read_file), and so does a file that is no longer trusted when it is read. A run that is
+as `path_ref`. A picture or a PDF is attached to the next message, as
+[above](#read_file), and a file that is no longer trusted when it is read comes back as a
+reference. A run that is
 not offered `read_file` is not told to use it.
 
 A walk does not enter a fixed list of directories, at any depth, and its result does not say that it

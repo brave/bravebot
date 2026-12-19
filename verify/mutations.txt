@@ -49,6 +49,10 @@ mutation: Policy::read_trusted_content hands over content without asking whether
 file: crates/core/src/policy.rs
 replace: self.refuse_untrusted("trusted-read", tool, value.label())?; => let _ = self.refuse_untrusted("trusted-read", tool, value.label());
 
+mutation: Policy::promote_trusted_picture attaches a picture whose label is not trusted
+file: crates/core/src/policy.rs
+replace: self.refuse_untrusted("read_file", what, label)?; => let _ = self.refuse_untrusted("read_file", what, label);
+
 mutation: code_end scans past the most parameters a colour code has
 file: crates/core/src/colour_codes.rs
 replace: while taken < room && taken <= most { => while taken < room {

@@ -167,6 +167,7 @@ crates/core/src/policy.rs::read_trusted_content: r => ensures r is Ok <==> crate
 crates/core/src/policy.rs::promote_reference_for_read: r => ensures r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::release_reference_image: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, path@),
 crates/core/src/policy.rs::may_read_an_event: r => ensures r is Err <==> (spec_rules_for_event(*old(self), alias@, question) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny) || (by_rule && spec_rules_for_event(*old(self), alias@, question) != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow))),
+crates/core/src/policy.rs::trusted_label_of_picture: r => ensures r is Ok <==> label.integrity == Integrity::Trusted, r is Ok ==> r->Ok_0 == label,
 crates/core/src/policy.rs::declassify_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
 crates/core/src/policy.rs::endorsed_for_reading: r => ensures r is Ok <==> (right_kind && spec_granted( *old(self), tool@, "ref"@, spec_slot_name(*slot), )),
 crates/core/src/policy.rs::declassify_into_place: r => ensures r is Ok <==> spec_precommitted_into(*old(self), *slot, destination@),

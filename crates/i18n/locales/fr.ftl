@@ -4584,6 +4584,14 @@ tool-pdf = { $bytes ->
     [one] un PDF, { $bytes } octet, gardé sous { $slot } et tenu hors de portée du modèle
    *[other] un PDF, { $bytes } octets, gardé sous { $slot } et tenu hors de portée du modèle
     }
+tool-picture-attached = { $bytes ->
+    [one] une image, { $media }, { $bytes } octet, lue dans un dossier de confiance et jointe pour le modèle sous { $slot }
+   *[other] une image, { $media }, { $bytes } octets, lue dans un dossier de confiance et jointe pour le modèle sous { $slot }
+    }
+tool-pdf-attached = { $bytes ->
+    [one] un PDF, { $bytes } octet, lu dans un dossier de confiance et joint pour le modèle sous { $slot }
+   *[other] un PDF, { $bytes } octets, lu dans un dossier de confiance et joint pour le modèle sous { $slot }
+    }
 tool-picture-look = Demandez au modèle de l'écrire dans un fichier que vous pouvez ouvrir, ou d'utiliser vet_content dessus, ce qui vous interroge sur une copie avant que le modèle la voie.
 tool-picture-look-vets = Demandez au modèle d'utiliser vet_content dessus, ce qui vous interroge sur une copie avant que le modèle la voie.
 tool-picture-look-writes = Demandez au modèle de l'écrire dans un fichier que vous pouvez ouvrir.

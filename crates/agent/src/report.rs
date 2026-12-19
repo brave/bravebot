@@ -64,6 +64,26 @@ pub enum Holder {
     Delegate { writes: bool },
 }
 
+/// The row a person is shown for a picture or a PDF the trust map vouches for, which the model is
+/// shown too ([READ-5](../../../docs/specs/tools/read-file.md#READ-5)): what it is, how big and
+/// the name it was attached under. One row, because there is nothing to ask or open: the file is in
+/// the planner's next request as it is on disk.
+///
+/// Built from the same closed values as [`picture_rows`], so nothing the file holds is in it.
+pub fn attached_picture_row(media: &str, bytes: usize, slot: &str) -> String {
+    match media == bravebot_core::vetting::PDF {
+        true => bravebot_i18n::t!(tool_pdf_attached, bytes = bytes, slot = slot),
+        false => {
+            bravebot_i18n::t!(
+                tool_picture_attached,
+                media = media,
+                bytes = bytes,
+                slot = slot
+            )
+        }
+    }
+}
+
 /// The rows a person is shown for a picture or a PDF the driver holds in `slot` and the model has
 /// not seen ([VIEW-3](../../../docs/specs/terminal-transcript.md#VIEW-3)): what it is, how big, the
 /// name it is held under, and how to look at it.

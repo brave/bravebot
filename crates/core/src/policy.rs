@@ -8996,12 +8996,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let Some(media) = slots.picture_of(slot) else {
             return Ok(());
         };
-        let needs = if media == crate::vetting::PDF {
-            "file"
-        } else {
-            "image"
-        };
-        if !inputs.is_empty() && !inputs.iter().any(|input| input == needs) {
+        if let Some(needs) = crate::vetting::input_the_roster_lacks(media, inputs) {
             let listed = inputs.join(", ");
             return Err(self.deny(
                 "vetting",
@@ -9500,6 +9495,89 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             slot: slot.clone(),
             media,
             data: Labelled::new(data, label),
+            by_the_trust_map: false,
+        })
+    }
+
+    /// Refuse to attach a picture whose label the trust map did not give as trusted, and give
+    /// back the label it is attached at.
+    ///
+    /// The one test [`Policy::promote_trusted_picture`] makes before it declassifies a slot: the
+    /// label is the one the kernel gave the path when it was read, so an untrusted one is a file
+    /// nobody vouched for, or what an untrusted result held, and it stays quarantined. Passes
+    /// exactly where the label's integrity is trusted, and the label it hands back is the one it
+    /// was given, which the attached picture carries.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> label.integrity == Integrity::Trusted,
+            r is Ok ==> r->Ok_0 == label,
+    ))]
+    fn trusted_label_of_picture(&mut self, what: &str, label: Label) -> Gated<Label> {
+        self.refuse_untrusted("read_file", what, label)?;
+        Ok(label)
+    }
+
+    /// Attach a picture or a PDF the trust map already vouches for, with nobody asked.
+    ///
+    /// A file in a directory the person vouched for is trusted, as its text would be, and a
+    /// picture or a PDF read from there is no different. The label the slot holds is the one the
+    /// kernel gave the path when it was read, from the trust map and nothing the file holds, so
+    /// this refuses a slot whose label is untrusted: that one is quarantined, and only a vouch of
+    /// the person's or a check's verdict ([`Policy::promote_vetted_picture`]) lets it out. What
+    /// comes back is the same [`crate::vetting::Attached`], which opens only as the data URI for a
+    /// part of its own and never as the text of a result.
+    ///
+    /// No endorsement is spent, since none was issued: the vouching was the person's, made when
+    /// they put the directory in the map. The confidentiality the slot held stays on the context,
+    /// as it does for the promotions that are asked.
+    pub fn promote_trusted_picture(
+        &mut self,
+        slot: &SlotId,
+        slots: &crate::slot::SlotStore,
+    ) -> Gated<crate::vetting::Attached> {
+        let Some(media) = slots.picture_of(slot).map(str::to_string) else {
+            return Err(self.refuse_wrong_kind(
+                "read_file",
+                slot,
+                "is not a picture, so there is nothing to attach",
+            ));
+        };
+        let Some(was) = slots.label_of(slot) else {
+            return Err(self.deny(
+                "read_file",
+                Principle::Confinement,
+                format!("{slot} holds nothing to attach"),
+            ));
+        };
+        // The label that comes back is the one the picture is attached at, and the call is the
+        // only way to have one: a contract covers it, and the attached data carries it.
+        let what = format!("the planner's context ({slot})");
+        let was = self.trusted_label_of_picture(&what, was)?;
+
+        let content = slots.take_for_effect(slot).map_err(|e| Denial {
+            principle: Principle::Confinement,
+            message: format!("{slot} could not be read: {e}"),
+        })?;
+        let proof = Declassification::authorise("a picture the trust map vouches for");
+        let data = content.declassify(&proof);
+
+        self.allow(
+            "present",
+            format!(
+                "{slot} was {was}, which the trust map gave the file it was read from, so the \
+                 {media} file it holds is attached to the planner's next request at {was}, in a \
+                 message of its own. {slot} is unchanged"
+            ),
+        );
+        self.hold(
+            was.confidentiality,
+            &format!("{slot} was a private picture the trust map vouches for and was attached"),
+        );
+        Ok(crate::vetting::Attached {
+            slot: slot.clone(),
+            media,
+            data: Labelled::new(data, was),
+            by_the_trust_map: true,
         })
     }
 
@@ -9512,7 +9590,12 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// of the person's own: what let it through was an endorsement of one slot, not a paste, and
     /// the trail records it as that.
     pub fn attach_vetted_picture(&mut self, attached: crate::vetting::Attached) -> String {
-        let crate::vetting::Attached { slot, media, data } = attached;
+        let crate::vetting::Attached {
+            slot,
+            media,
+            data,
+            by_the_trust_map: _,
+        } = attached;
         let label = data.label();
         self.absorb(label.integrity);
         self.allow(
@@ -22593,6 +22676,75 @@ five
         let (mut slots, slot) = fetched(&format!("data:{media};base64,iVBORw0KGgo="));
         slots.mark_picture(&slot, media);
         (slots, slot)
+    }
+
+    /// A slot holding a picture at the label the trust map gave the file it was read from.
+    fn a_picture_labelled(media: &str, label: Label) -> (SlotStore, SlotId) {
+        let mut slots = SlotStore::new();
+        let slot = SlotId::new("ref:1");
+        slots
+            .writer_for(slot.clone(), label)
+            .unwrap()
+            .write(format!("data:{media};base64,JVBERi0="))
+            .unwrap();
+        slots.mark_picture(&slot, media);
+        (slots, slot)
+    }
+
+    /// READ-5: a picture or a PDF read from a directory the person vouched for is attached to the
+    /// planner's next request with nobody asked and no endorsement spent, at the label the trust
+    /// map gave it, and what comes back opens only as the data URI.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_picture_the_trust_map_vouches_for_is_attached_without_a_grant() {
+        for media in ["application/pdf", "image/png"] {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let (slots, slot) = a_picture_labelled(media, Label::trusted_private());
+
+            let attached = policy
+                .promote_trusted_picture(&slot, &slots)
+                .expect("a trusted picture is attached");
+            assert_eq!(attached.media(), media);
+            assert_eq!(attached.slot(), &slot);
+            assert_eq!(
+                policy.attach_vetted_picture(attached),
+                format!("data:{media};base64,JVBERi0=")
+            );
+        }
+    }
+
+    /// READ-5: a file the trust map does not vouch for is refused by name, so a picture from a
+    /// directory nobody vouched for stays quarantined, and so does one an untrusted result held.
+    #[test]
+    fn a_picture_the_trust_map_does_not_vouch_for_is_never_attached_by_it() {
+        for label in [Label::untrusted_private(), Label::untrusted_public()] {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let (slots, slot) = a_picture_labelled("application/pdf", label);
+            assert!(
+                policy.promote_trusted_picture(&slot, &slots).is_err(),
+                "a picture labelled {label} was attached by the trust map"
+            );
+        }
+    }
+
+    /// A slot that is text, however it is labelled, has no picture to attach.
+    #[test]
+    fn a_trusted_slot_that_is_not_a_picture_is_refused_by_the_picture_gate() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut slots = SlotStore::new();
+        let slot = SlotId::new("ref:1");
+        slots
+            .writer_for(slot.clone(), Label::trusted_private())
+            .unwrap()
+            .write("data:application/pdf;base64,JVBERi0=")
+            .unwrap();
+        assert!(
+            policy.promote_trusted_picture(&slot, &slots).is_err(),
+            "text that looked like a picture was attached"
+        );
     }
 
     /// VET-4 and CHECK-15: a check over a picture is fixed as one over a picture. Its input is the
