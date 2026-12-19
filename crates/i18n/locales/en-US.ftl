@@ -1021,6 +1021,11 @@ doctor-settings-swarm-messages-held-unread-ignored =
 # message may be; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-message-characters-ignored =
     swarmMessageCharacters in { $path } is not obeyed: how many characters a team's message may hold is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot declare the pools that limit
+# how many tasks of a team run at once across boards; only the person's own settings and the file
+# --settings names can.
+doctor-settings-resource-pools-ignored =
+    resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
 # Said once, when a team's board first refuses a message because the person's allowance is spent.
 swarm-allowance-spent =
     The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.

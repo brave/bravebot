@@ -161,6 +161,9 @@ pub struct TeamPools {
     told: BTreeSet<String>,
     /// The tasks to tell the planner about at the next request: the task id and the pool.
     to_tell: Vec<(String, String)>,
+    /// The tasks whose ticket held a slot when the driver's start pass last looked at it. A ticket
+    /// that holds a slot and is not in this set was given one since, which is a reason to start it.
+    seen_slotted: BTreeSet<String>,
 }
 
 impl TeamPools {
@@ -170,6 +173,7 @@ impl TeamPools {
             tickets: BTreeMap::new(),
             told: BTreeSet::new(),
             to_tell: Vec::new(),
+            seen_slotted: BTreeSet::new(),
         }
     }
 
@@ -179,6 +183,8 @@ impl TeamPools {
         self.tickets
             .retain(|task, _| waiting.contains(task.as_str()));
         self.told.retain(|task| waiting.contains(task.as_str()));
+        self.seen_slotted
+            .retain(|task| waiting.contains(task.as_str()));
     }
 
     /// Whether the task `task` holds a slot of the pool `pool`, taking a place in the queue the
@@ -189,6 +195,11 @@ impl TeamPools {
             .entry(task.to_string())
             .or_insert_with(|| self.pools.ticket(pool, capacity));
         let holds = ticket.holds_a_slot();
+        if holds {
+            self.seen_slotted.insert(task.to_string());
+        } else {
+            self.seen_slotted.remove(task);
+        }
         if !holds && self.told.insert(task.to_string()) {
             self.to_tell.push((task.to_string(), pool.to_string()));
         }
@@ -198,12 +209,35 @@ impl TeamPools {
     /// The ticket of the task `task`, for the delegate the driver starts to hold until it ends.
     pub fn take(&mut self, task: &str) -> Option<Ticket> {
         self.told.remove(task);
+        self.seen_slotted.remove(task);
         self.tickets.remove(task)
     }
 
     /// Give a task's place back, where its start was refused for good.
     pub fn release(&mut self, task: &str) {
         drop(self.take(task));
+    }
+
+    /// Note every ticket that holds a slot now as one the start pass has looked at, for a pass that
+    /// returns without asking about its tickets (a board held at a target of 0). A slot that comes
+    /// after it is then a rise once, and a slot already held does not wake the wait again.
+    pub fn mark_start_pass(&mut self) {
+        self.seen_slotted = self
+            .tickets
+            .iter()
+            .filter(|(_, ticket)| ticket.holds_a_slot())
+            .map(|(task, _)| task.clone())
+            .collect();
+    }
+
+    /// Whether a ticket of this turn was given a slot after the start pass last looked at it,
+    /// whenever that was, including while a request to the planner was in flight. The pass is the
+    /// baseline, so the answer is true once for each slot given and the wait it wakes ends in a pass
+    /// that looks again.
+    pub fn granted_since_start_pass(&self) -> bool {
+        self.tickets
+            .iter()
+            .any(|(task, ticket)| !self.seen_slotted.contains(task) && ticket.holds_a_slot())
     }
 
     /// How many tickets this turn holds that have a slot. A rise during a wait means a slot came
@@ -363,5 +397,33 @@ mod tests {
         assert_eq!(pools.usage("build"), (1, 0));
         drop(ticket);
         assert_eq!(pools.usage("build"), (0, 0));
+    }
+
+    /// DELEGATE-56. A slot given to a waiting ticket after the start pass looked at it is seen as
+    /// given, however long after and whatever else ran in between, and it is seen once the pass has
+    /// looked again.
+    ///
+    /// Rejects: a wake whose baseline is read after the slot came (the wait then never ends while a
+    /// delegate runs), and a wake that stays true for a slot the pass has already seen (the turn then
+    /// goes round without waiting).
+    #[test]
+    fn a_slot_given_after_the_start_pass_is_seen_once() {
+        let pools = pools();
+        let held = pools.ticket("build", 1);
+        let mut team = TeamPools::new(Arc::clone(&pools));
+        assert!(!team.holds("a", "build", 1));
+        assert!(!team.granted_since_start_pass(), "nothing was given yet");
+        drop(held);
+        assert!(
+            team.granted_since_start_pass(),
+            "a slot given after the pass was not seen"
+        );
+        team.mark_start_pass();
+        assert!(
+            !team.granted_since_start_pass(),
+            "a slot the pass has looked at woke the wait again"
+        );
+        assert!(team.holds("a", "build", 1));
+        assert!(!team.granted_since_start_pass());
     }
 }

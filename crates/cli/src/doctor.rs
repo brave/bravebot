@@ -344,6 +344,7 @@ fn home_only_line(key: &str, path: String) -> String {
                 path = path
             )
         }
+        "resourcePools" => t!(doctor_settings_resource_pools_ignored, path = path),
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }

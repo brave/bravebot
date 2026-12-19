@@ -4753,7 +4753,6 @@ where
         // A target edit alone gives the scheduler work, not the planner. Resume the
         // interrupted wait unless a delegate also finished while we were scheduling.
         if reschedule && !collected && !delegates.is_empty() {
-            let granted_before = state.team_pools.granted();
             reschedule = wait_for_a_wake(
                 delegates,
                 task,
@@ -4763,7 +4762,7 @@ where
                 waits,
                 state.scheduled_target.map(|n| (conversation.board(), n)),
                 state.team_pools.has_tickets(),
-                &|| state.team_pools.granted() > granted_before,
+                &|| state.team_pools.granted_since_start_pass(),
             );
             if !reschedule {
                 waits.end_wait();
@@ -4778,7 +4777,6 @@ where
             // Collect and schedule until the board settles. A planner reply cannot replace the
             // board or initiate additional work during this operator action.
             if !delegates.is_empty() {
-                let granted_before = state.team_pools.granted();
                 wait_for_a_wake(
                     delegates,
                     task,
@@ -4788,7 +4786,7 @@ where
                     waits,
                     state.scheduled_target.map(|n| (conversation.board(), n)),
                     state.team_pools.has_tickets(),
-                    &|| state.team_pools.granted() > granted_before,
+                    &|| state.team_pools.granted_since_start_pass(),
                 );
                 continue;
             }

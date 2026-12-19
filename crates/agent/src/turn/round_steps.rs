@@ -797,11 +797,10 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
-            // A slot given to one of this turn's tasks while it waits is a reason to start it. With
-            // no delegate running, a slot already given is one too, since nothing else will wake
-            // the wait.
-            let granted_before = state.team_pools.granted();
-            let nothing_runs = delegates.is_empty();
+            // A slot given to one of this turn's tasks since the start pass last looked at its
+            // tickets is a reason to start it, including one given while the request was in flight.
+            // The pass is the baseline, and a pass that returns without starting anything notes the
+            // slots it did not use, so the wake is a rise that happens once.
             if wait_for_a_wake(
                 delegates,
                 task,
@@ -811,10 +810,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 waits,
                 state.scheduled_target.map(|n| (conversation.board(), n)),
                 state.team_pools.has_tickets(),
-                &|| {
-                    let granted = state.team_pools.granted();
-                    granted > granted_before || (nothing_runs && granted > 0)
-                },
+                &|| state.team_pools.granted_since_start_pass(),
             ) {
                 return Ok(AfterReply::Reschedule);
             }
@@ -2642,6 +2638,10 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     }
     let running = conversation.board().running_count();
     if running >= scheduled {
+        // Nothing is started or asked about, so the slots the tickets hold now are noted as seen:
+        // a board held at a target of 0 is woken by a slot given after this, once, and not again
+        // by one it already holds.
+        state.team_pools.mark_start_pass();
         return;
     }
     let ready: Vec<ReadyTask> = conversation
