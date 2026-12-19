@@ -359,7 +359,7 @@ struct Traffic {
 /// The driver's clock for the traffic window: the time since the mail was made, which a test sets.
 type Clock = std::sync::Arc<dyn Fn() -> std::time::Duration + Send + Sync>;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Mail {
     /// The ids of the tasks the board declares.
     declared: Vec<String>,
@@ -390,6 +390,12 @@ struct Mail {
     accepted: usize,
     /// The most messages the board accepts in all, where the person set one (DELEGATE-54).
     allowance: Option<usize>,
+    /// How many messages one task may put to one other task in one run (DELEGATE-46). Set from the
+    /// person's settings at the start of each turn.
+    per_target: usize,
+    /// How many messages may be held unread for one task (DELEGATE-46). Set from the person's
+    /// settings at the start of each turn.
+    held_unread: usize,
     /// Whether the person has been told the allowance is spent.
     allowance_said: bool,
     /// The sends of the last [`bravebot_core::message::TRAFFIC_WINDOW_MINUTES`] minutes since a task
@@ -400,6 +406,31 @@ struct Mail {
     warned: bool,
     /// What the person has not yet been told.
     notices: Vec<TeamNotice>,
+}
+
+impl Default for Mail {
+    fn default() -> Self {
+        Self {
+            declared: Vec::new(),
+            started: std::collections::BTreeMap::new(),
+            ended: std::collections::BTreeSet::new(),
+            inboxes: std::collections::BTreeMap::new(),
+            sent: std::collections::BTreeMap::new(),
+            delivered: std::collections::BTreeMap::new(),
+            undelivered: std::collections::BTreeMap::new(),
+            work: None,
+            shared_goal: false,
+            groups: std::collections::BTreeMap::new(),
+            accepted: 0,
+            allowance: None,
+            per_target: bravebot_core::message::MOST_TEAM_PER_TARGET,
+            held_unread: bravebot_core::message::MOST_TEAM_HELD_UNREAD,
+            allowance_said: false,
+            traffic: std::collections::VecDeque::new(),
+            warned: false,
+            notices: Vec::new(),
+        }
+    }
 }
 
 /// What a send to a group found (DELEGATE-57).
@@ -476,15 +507,14 @@ impl Mail {
             return Err(TeamDelivery::Exhausted);
         }
         let key = (from_task.to_string(), to_task.to_string());
-        if self.sent.get(&key).copied().unwrap_or(0) >= bravebot_core::message::MOST_TEAM_PER_TARGET
-        {
+        if self.sent.get(&key).copied().unwrap_or(0) >= self.per_target {
             return Err(TeamDelivery::TooMany);
         }
         let held = self
             .inboxes
             .get(to_task)
             .map_or(0, std::collections::VecDeque::len);
-        if held >= bravebot_core::message::MOST_TEAM_HELD_UNREAD {
+        if held >= self.held_unread {
             return Err(TeamDelivery::Full);
         }
         Ok(())
@@ -815,6 +845,34 @@ impl TeamMail {
         self.lock().allowance = allowance;
     }
 
+    /// The most messages one task may put to one other task in one run, and the most held unread
+    /// for one task, as the turn set them ([`TeamMail::bound`]).
+    pub fn bounds(&self) -> (usize, usize) {
+        let mail = self.lock();
+        (mail.per_target, mail.held_unread)
+    }
+
+    /// Set how many messages one task may put to one other task in one run, and how many may be
+    /// held unread for one task (DELEGATE-46). Read from the person's settings at the start of each
+    /// turn and never from a delegate or a planner: every delegate of the turn's team shares this
+    /// mail, so each reads the turn's figures. A figure of zero is read as the default
+    /// ([`bravebot_core::message::MOST_TEAM_PER_TARGET`] and
+    /// [`bravebot_core::message::MOST_TEAM_HELD_UNREAD`]), since a board that accepts no message
+    /// is `swarm` off and not a count.
+    pub fn bound(&self, per_target: usize, held_unread: usize) {
+        let mut mail = self.lock();
+        mail.per_target = if per_target == 0 {
+            bravebot_core::message::MOST_TEAM_PER_TARGET
+        } else {
+            per_target
+        };
+        mail.held_unread = if held_unread == 0 {
+            bravebot_core::message::MOST_TEAM_HELD_UNREAD
+        } else {
+            held_unread
+        };
+    }
+
     /// Record that a task finished, which ends the run of traffic without a completion that
     /// DELEGATE-55 warns of.
     pub fn finished(&self) {
@@ -882,9 +940,10 @@ impl TeamMail {
     /// [`bravebot_core::policy::Policy::before_team_message`], so a caller cannot send under a label
     /// the sender's context did not give it (DELEGATE-43).
     ///
-    /// Refused as full where eight are already held unread for it, and as too many where the sender
-    /// has already put ten to this task (DELEGATE-46). A refused message is not counted and nothing
-    /// of it is kept.
+    /// Refused as full where as many as the turn's held-unread figure (eight unless the person
+    /// set one) are already held unread for it, and as too many where the sender has already put
+    /// the turn's per-task figure (ten unless the person set one) to this task (DELEGATE-46). A
+    /// refused message is not counted and nothing of it is kept.
     pub fn send(
         &self,
         from_task: &str,
@@ -1244,6 +1303,90 @@ mod tests {
             Label::trusted_public(),
             text,
         )
+    }
+
+    /// DELEGATE-46. The figures the team bounds start at are the ones the settings default to, so a
+    /// turn whose person set nothing keeps today's behaviour.
+    ///
+    /// Rejects: a core constant moved without the setting's default (or the other way), which
+    /// would change what a person who set nothing gets.
+    #[test]
+    fn the_team_bounds_default_to_the_settings_defaults() {
+        assert_eq!(
+            u32::try_from(bravebot_core::message::MOST_TEAM_PER_TARGET),
+            Ok(bravebot_config::DEFAULT_SWARM_MESSAGES_PER_TASK)
+        );
+        assert_eq!(
+            u32::try_from(bravebot_core::message::MOST_TEAM_HELD_UNREAD),
+            Ok(bravebot_config::DEFAULT_SWARM_MESSAGES_HELD_UNREAD)
+        );
+        assert_eq!(
+            u32::try_from(bravebot_core::message::MOST_CHARACTERS),
+            Ok(bravebot_config::DEFAULT_SWARM_MESSAGE_CHARACTERS)
+        );
+        let (per_target, held_unread) = TeamMail::default().bounds();
+        assert_eq!((per_target, held_unread), (10, 8));
+    }
+
+    /// DELEGATE-46. A raised or lowered per-task bound is the one in force: a sender may put
+    /// exactly that many to one task and the next is refused as too many, whichever way the figure
+    /// moved from the default of ten, and a refused send is not counted.
+    ///
+    /// Rejects: a verdict that still compares with the constant ten (a lowered bound would let ten
+    /// through, a raised one would stop at ten), and one off by one at the figure.
+    #[test]
+    fn the_per_task_bound_in_force_is_the_figure_the_turn_set() {
+        for figure in [3_usize, 10, 25] {
+            let (mail, _) = mail_of(3);
+            mail.bound(figure, 100);
+            for sent in 0..figure {
+                assert_eq!(
+                    send(&mail, 0, 1, "note"),
+                    TeamDelivery::Queued(Some(DelegateId::nth(2))),
+                    "send {sent} of {figure} was refused"
+                );
+                mail.take("t1");
+            }
+            assert_eq!(send(&mail, 0, 1, "note"), TeamDelivery::TooMany);
+            assert_eq!(send(&mail, 0, 1, "note"), TeamDelivery::TooMany);
+            assert_eq!(mail.accepted(), figure);
+            assert!(
+                matches!(send(&mail, 0, 2, "note"), TeamDelivery::Queued(_)),
+                "another target shares the count"
+            );
+        }
+    }
+
+    /// DELEGATE-46. A raised or lowered held-unread bound is the one in force: exactly that many
+    /// wait for a task and the next is refused as full and kept nowhere.
+    ///
+    /// Rejects: an inbox check that still compares with the constant eight, and one off by one.
+    #[test]
+    fn the_held_unread_bound_in_force_is_the_figure_the_turn_set() {
+        for figure in [2_usize, 8, 20] {
+            let (mail, _) = mail_of(3);
+            mail.bound(100, figure);
+            for _ in 0..figure {
+                assert!(matches!(send(&mail, 0, 1, "note"), TeamDelivery::Queued(_)));
+            }
+            assert_eq!(send(&mail, 0, 1, "note"), TeamDelivery::Full);
+            assert_eq!(mail.take("t1").len(), figure);
+        }
+    }
+
+    /// DELEGATE-46. A figure of zero is read as the default, not as a board that takes nothing, and
+    /// setting the bounds again replaces them, which is how a turn applies its own figures to a mail
+    /// a resumed session or an earlier turn left.
+    ///
+    /// Rejects: a zero that refuses every send, and a `bound` that keeps the first figure.
+    #[test]
+    fn a_zero_figure_is_the_default_and_a_later_turn_replaces_the_figures() {
+        let (mail, _) = mail_of(2);
+        mail.bound(0, 0);
+        assert_eq!(mail.bounds(), (10, 8));
+        mail.bound(4, 5);
+        mail.bound(6, 7);
+        assert_eq!(mail.bounds(), (6, 7));
     }
 
     /// DELEGATE-54: many pairs, each far below the per-pair and per-inbox bounds, are accepted up to

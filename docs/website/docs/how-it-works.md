@@ -151,7 +151,8 @@ first, the reports are waited for and put in front of it, and it answers again k
 back.
 
 **A delegate can start delegates of its own**, so one handed a task that needs five files read can
-hand them out rather than read them one after another. The tree stops three levels below the turn,
+hand them out rather than read them one after another. The tree stops three levels below the turn, or at the number of levels the
+[`maxDelegateDepth`](customize/configuration.md#maxdelegatedepth) setting names,
 and one turn has at most 64 delegates running at once across every level and branch, a figure the
 [`maxRunningDelegates`](customize/configuration.md#maxrunningdelegates) setting changes. A delegate that has
 finished gives its place back. Each is numbered by its

@@ -41,7 +41,7 @@ facts ([RECALL-9](recall.md#RECALL-9)). A delegate's tool list is therefore not 
 parent's. The list includes tools the delegate may not call. That is a tool its kind lacks the
 capability for, a tool in `NEVER_DELEGATED`, `advisor`, `message_session` (except for a delegate of a swarm,
 [DELEGATE-42](../delegation.md#DELEGATE-42)) and `propose_plan`,
-`spawn_agent` past the depth limit, `lsp` in a checkout, and a tool outside its definition's tools
+`spawn_agent` past the depth limit ([DELEGATE-7](../delegation.md#DELEGATE-7), `maxDelegateDepth`), `lsp` in a checkout, and a tool outside its definition's tools
 line. A call to one is refused by the driver at dispatch, before anyone is asked, with an error that
 names the tool and says the kind may not call it. The delegate's kind, its definition's body, its
 memory, its budget and the driver limits, with the list of tools it cannot call, are in its first
@@ -272,7 +272,8 @@ Each line of the `kind` parameter's description ends with the number of rounds a
 kind makes before it loses its tools, and the description says once what a round is: one reply with
 its tool calls. The number is [`Kind::rounds`](../delegation.md#DELEGATE-6) of the line's kind. A line
 for a definition carries its kind's number, not the definition's own `rounds:` and not the kind's
-ceiling.
+ceiling. A person's `maxDelegateRounds` ([DELEGATE-59](../delegation.md#DELEGATE-59)) lowers the number to
+the setting where it is smaller.
 
 **Why.** The planner writes the task and has no other way to learn how much work fits in a
 delegate. A task sized to a figure it was never given ends with the delegate's tools removed part

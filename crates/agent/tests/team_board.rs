@@ -1100,18 +1100,29 @@ const NOTE: &str = "NOTE-FROM-THE-FIRST-TASK";
 
 /// Run one turn in swarm mode with the person's `swarmMessageAllowance` set to `allowance`, and
 /// return every request body.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn run_allowed(
     name: &str,
     allowance: Option<u64>,
     rules: Vec<(&'static str, Vec<String>)>,
+) -> Vec<String> {
+    run_configured(name, rules, |config| {
+        config.swarm_message_allowance = allowance;
+    })
+}
+
+/// [`run_allowed`] with whatever the person's settings `set` on the configuration.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_configured(
+    name: &str,
+    rules: Vec<(&'static str, Vec<String>)>,
+    set: impl FnOnce(&mut bravebot_config::Config),
 ) -> Vec<String> {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_by_marker(rules);
     let mut config = config_for(&endpoint);
     config.swarm = true;
-    config.swarm_message_allowance = allowance;
+    set(&mut config);
     turn::resume(
         &config,
         &bravebot_net::Egress::new(),
@@ -1190,6 +1201,144 @@ fn the_allowance_in_the_settings_holds_for_a_board_declared_in_the_same_turn() {
 
 fn a_note_to_second(text: &str) -> String {
     serde_json::json!({"target": "second", "text": text, "why": "it needs to know"}).to_string()
+}
+
+/// The rules of a turn in which the first task sends each of `notes` to the second, in order, and
+/// the second does nothing but report.
+fn first_sends(notes: &[String]) -> Vec<(&'static str, Vec<String>)> {
+    let mut sends: Vec<String> = notes
+        .iter()
+        .map(|note| tool_request("message_session", &a_note_to_second(note)))
+        .collect();
+    sends.push(reply_with(FIRST_WORDS));
+    vec![
+        the_planner(tool_request("team_board", &two_tasks())),
+        (SECOND, vec![reply_with("the second task is done")]),
+        (FIRST, sends),
+    ]
+}
+
+/// DELEGATE-46. The figures in the person's settings are the ones in force for the tasks the
+/// turn starts: with the per-task figure at one the second note to the same task is refused to its
+/// sender, naming one, and never reaches the receiver; with it at twelve the eleventh arrives where
+/// the default of ten refuses it; with the held-unread figure at one the second waiting note is
+/// refused as full where the default of eight takes it; a note longer than a lowered character
+/// figure is refused where the default takes it, and one past 4,000 arrives under a raised one.
+/// The delegates are started inside the turn and read the turn's figures, which nothing they send
+/// changes.
+///
+/// Rejects: figures never read from the configuration into the turn, ones a board declared during
+/// the turn drops back to the constants, a delegate of the tree that reads the constants, and a
+/// text bound that is not the one in the turn's tree.
+#[test]
+fn the_message_bounds_in_the_settings_hold_for_the_tasks_the_turn_starts() {
+    let reads = |bodies: &[String], marker: &str, words: &str| {
+        requests_of(bodies, marker)
+            .iter()
+            .any(|body| body.contains(words))
+    };
+    let note = |at: usize| format!("NOTE-NUMBER-{at:02}-END");
+    let notes = |count: usize| (1..=count).map(note).collect::<Vec<String>>();
+
+    // The default: ten reach the receiver and the eleventh is refused. The held-unread figure is
+    // raised so the receiver's inbox, which nothing drains while its task waits, is not what stops it.
+    let default = run_configured("team-bounds-default", first_sends(&notes(11)), |config| {
+        config.swarm_messages_held_unread = 64;
+    });
+    assert!(
+        reads(&default, SECOND, &note(10)),
+        "a note inside the default"
+    );
+    assert!(
+        reads(&default, FIRST, "already sent 10 messages"),
+        "the default of ten was not in force"
+    );
+    assert!(!reads(&default, SECOND, &note(11)));
+
+    // Lowered per task.
+    let lowered = run_configured(
+        "team-bounds-per-task-one",
+        first_sends(&notes(2)),
+        |config| {
+            config.swarm_messages_per_task = 1;
+        },
+    );
+    assert!(
+        reads(&lowered, FIRST, "already sent 1 messages"),
+        "the sender was not refused at the lowered figure"
+    );
+    assert!(reads(&lowered, SECOND, &note(1)));
+    assert!(!reads(&lowered, SECOND, &note(2)));
+
+    // Raised per task, with room to hold them all unread.
+    let raised = run_configured(
+        "team-bounds-per-task-12",
+        first_sends(&notes(11)),
+        |config| {
+            config.swarm_messages_per_task = 12;
+            config.swarm_messages_held_unread = 12;
+        },
+    );
+    assert!(
+        reads(&raised, SECOND, &note(11)),
+        "the eleventh note did not arrive under a raised figure"
+    );
+    assert!(!reads(&raised, FIRST, "already sent"));
+
+    // Held unread, lowered.
+    let held = run_configured("team-bounds-held-one", first_sends(&notes(2)), |config| {
+        config.swarm_messages_held_unread = 1;
+    });
+    assert!(reads(
+        &held,
+        FIRST,
+        "as many unread messages as it will wait for (1)"
+    ));
+    assert!(reads(&held, SECOND, &note(1)));
+    assert!(!reads(&held, SECOND, &note(2)));
+
+    // Held unread, raised over the default of eight.
+    let held_more = run_configured("team-bounds-held-ten", first_sends(&notes(10)), |config| {
+        config.swarm_messages_held_unread = 10;
+    });
+    assert!(reads(&held_more, SECOND, &note(10)));
+    let default_held = run_configured("team-bounds-held-default", first_sends(&notes(10)), |_| {});
+    assert!(!reads(&default_held, SECOND, &note(10)));
+    assert!(reads(
+        &default_held,
+        FIRST,
+        "as many unread messages as it will wait for (8)"
+    ));
+
+    // Characters: a lowered figure refuses a text the default takes, a raised one takes a text the
+    // default refuses.
+    let long = format!("LONG-TEXT-{}", "x".repeat(5_000));
+    let short = vec![format!("SHORT-TEXT-{}", "x".repeat(40))];
+    let cut = run_configured("team-bounds-chars-low", first_sends(&short), |config| {
+        config.swarm_message_characters = 20;
+    });
+    assert!(reads(&cut, FIRST, "at most 20"), "a text over 20 was sent");
+    assert!(!reads(&cut, SECOND, "SHORT-TEXT-"));
+    let kept = run_configured("team-bounds-chars-default", first_sends(&short), |_| {});
+    assert!(reads(&kept, SECOND, "SHORT-TEXT-"));
+    let refused = run_configured(
+        "team-bounds-chars-default-long",
+        first_sends(std::slice::from_ref(&long)),
+        |_| {},
+    );
+    assert!(reads(&refused, FIRST, "at most 4000"));
+    assert!(!reads(&refused, SECOND, "LONG-TEXT-"));
+    let taken = run_configured("team-bounds-chars-high", first_sends(&[long]), |config| {
+        config.swarm_message_characters = 16_000;
+    });
+    assert!(
+        reads(&taken, SECOND, "LONG-TEXT-"),
+        "a text under the raised figure was refused"
+    );
+    assert!(
+        reads(&taken, FIRST, "At most 16,000 characters"),
+        "the delegate was not told the figure in force"
+    );
 }
 
 /// The requests of the delegate whose instruction is `marker`.

@@ -779,8 +779,8 @@ impl Conversation {
 
     /// Keep the board a `team_board` call declared in place of the one before it (DELEGATE-39).
     ///
-    /// The new board's mail keeps the allowance the turn set on the one it replaces, since the
-    /// delegates it starts run in the same turn (DELEGATE-54).
+    /// The new board's mail keeps the allowance and the message bounds the turn set on the one it
+    /// replaces, since the delegates it starts run in the same turn (DELEGATE-54).
     pub(crate) fn declare_board(&mut self, board: bravebot_core::board::Board) {
         let mail = crate::messages::TeamMail::new(
             board
@@ -797,6 +797,8 @@ impl Conversation {
         }
         mail.declare_groups(board.groups().to_vec());
         mail.declare_shared_goal(board.shared_goal());
+        let (per_target, held_unread) = self.mail.bounds();
+        mail.bound(per_target, held_unread);
         self.mail = std::sync::Arc::new(mail);
         self.board = board;
     }
@@ -3917,8 +3919,14 @@ mod tests {
         };
         let mut conversation = Conversation::new();
         conversation.mail().allow_at_most(Some(1));
+        conversation.mail().bound(3, 4);
         declare(&mut conversation);
         assert_eq!(conversation.mail().allowance(), Some(1));
+        assert_eq!(
+            conversation.mail().bounds(),
+            (3, 4),
+            "a board declared in the turn dropped the turn's message bounds"
+        );
         let from = DelegateId::nth(1);
         let label = Label::trusted_public();
         assert!(matches!(

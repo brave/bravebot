@@ -81,10 +81,14 @@ pub use sandbox_filesystem::{
     settled_sandbox_filesystem,
 };
 pub use settings::{
-    Attribution, DEFAULT_RETENTION_DAYS, Narrowing, NotADocument, PermissionLists, Reference,
-    ReferenceFault, Retention, RuleSources, RunDeadlines, Settings, check_document,
-    local_settings_file, lock, locked, name_a_settings_file, named_settings_file,
-    processor_model_named, project_settings_file, user_settings_file,
+    Attribution, DEFAULT_MAX_DELEGATE_DEPTH, DEFAULT_MAX_DELEGATE_ROUNDS, DEFAULT_RETENTION_DAYS,
+    DEFAULT_SWARM_MESSAGE_CHARACTERS, DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
+    DEFAULT_SWARM_MESSAGES_PER_TASK, MOST_MAX_DELEGATE_DEPTH, MOST_MAX_DELEGATE_ROUNDS,
+    MOST_SWARM_MESSAGE_CHARACTERS, MOST_SWARM_MESSAGES_HELD_UNREAD, MOST_SWARM_MESSAGES_PER_TASK,
+    Narrowing, NotADocument, PermissionLists, Reference, ReferenceFault, Retention, RuleSources,
+    RunDeadlines, Settings, check_document, local_settings_file, lock, locked,
+    name_a_settings_file, named_settings_file, processor_model_named, project_settings_file,
+    user_settings_file,
 };
 
 pub mod bedrock;
@@ -1519,6 +1523,24 @@ pub struct Config {
     /// setting, which only the person's own file and the file `--settings` names can state. `None`
     /// leaves the board with the bounds of `delegation.md` DELEGATE-46 alone (DELEGATE-54).
     pub swarm_message_allowance: Option<u64>,
+    /// How deep a tree of delegates may go, from the `maxDelegateDepth` setting, which only the
+    /// person's own file and the file `--settings` names can state. The default is
+    /// [`DEFAULT_MAX_DELEGATE_DEPTH`] and a number above [`MOST_MAX_DELEGATE_DEPTH`] states nothing.
+    pub max_delegate_depth: u32,
+    /// How many rounds one delegate may take, from the `maxDelegateRounds` setting, read as
+    /// `max_delegate_depth` is. The default is [`DEFAULT_MAX_DELEGATE_ROUNDS`].
+    pub max_delegate_rounds: u32,
+    /// How many messages one task may send to a swarm's board, from the `swarmMessagesPerTask`
+    /// setting, read as `max_delegate_depth` is. The default is
+    /// [`DEFAULT_SWARM_MESSAGES_PER_TASK`].
+    pub swarm_messages_per_task: u32,
+    /// How many unread messages a board holds for one delegate, from the `swarmMessagesHeldUnread`
+    /// setting, read as `max_delegate_depth` is. The default is
+    /// [`DEFAULT_SWARM_MESSAGES_HELD_UNREAD`].
+    pub swarm_messages_held_unread: u32,
+    /// How many characters one swarm message may hold, from the `swarmMessageCharacters` setting,
+    /// read as `max_delegate_depth` is. The default is [`DEFAULT_SWARM_MESSAGE_CHARACTERS`].
+    pub swarm_message_characters: u32,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1950,6 +1972,21 @@ impl Config {
         config.max_running_delegates = settings.max_running_delegates();
         config.swarm = settings.swarm();
         config.swarm_message_allowance = settings.swarm_message_allowance();
+        config.max_delegate_depth = settings
+            .max_delegate_depth()
+            .unwrap_or(DEFAULT_MAX_DELEGATE_DEPTH);
+        config.max_delegate_rounds = settings
+            .max_delegate_rounds()
+            .unwrap_or(DEFAULT_MAX_DELEGATE_ROUNDS);
+        config.swarm_messages_per_task = settings
+            .swarm_messages_per_task()
+            .unwrap_or(DEFAULT_SWARM_MESSAGES_PER_TASK);
+        config.swarm_messages_held_unread = settings
+            .swarm_messages_held_unread()
+            .unwrap_or(DEFAULT_SWARM_MESSAGES_HELD_UNREAD);
+        config.swarm_message_characters = settings
+            .swarm_message_characters()
+            .unwrap_or(DEFAULT_SWARM_MESSAGE_CHARACTERS);
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2122,6 +2159,11 @@ impl Config {
             max_running_delegates: None,
             swarm: false,
             swarm_message_allowance: None,
+            max_delegate_depth: DEFAULT_MAX_DELEGATE_DEPTH,
+            max_delegate_rounds: DEFAULT_MAX_DELEGATE_ROUNDS,
+            swarm_messages_per_task: DEFAULT_SWARM_MESSAGES_PER_TASK,
+            swarm_messages_held_unread: DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
+            swarm_message_characters: DEFAULT_SWARM_MESSAGE_CHARACTERS,
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -5772,6 +5814,45 @@ mod tests {
         let silent = Settings::parse("{}");
         let config = resolved(&silent, |_| None, complete_env).expect("configured");
         assert_eq!(config.max_running_delegates, None);
+    }
+
+    /// DELEGATE-bounds: the five bounds reach the configuration as the person's file states them
+    /// and as the built-in defaults where it states none, above its maximum or not a whole count.
+    ///
+    /// Rejects: a default that moved, a field not filled from the settings, and an above-maximum
+    /// number carried through.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_delegation_bounds_reach_the_configuration_with_their_defaults() {
+        let silent = Settings::parse("{}");
+        let config = resolved(&silent, |_| None, complete_env).expect("configured");
+        assert_eq!(config.max_delegate_depth, 3);
+        assert_eq!(config.max_delegate_rounds, 200);
+        assert_eq!(config.swarm_messages_per_task, 10);
+        assert_eq!(config.swarm_messages_held_unread, 8);
+        assert_eq!(config.swarm_message_characters, 4000);
+
+        let named = Settings::parse(
+            r#"{"maxDelegateDepth": 5, "maxDelegateRounds": 50, "swarmMessagesPerTask": 20,
+                "swarmMessagesHeldUnread": 16, "swarmMessageCharacters": 8000}"#,
+        );
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(config.max_delegate_depth, 5);
+        assert_eq!(config.max_delegate_rounds, 50);
+        assert_eq!(config.swarm_messages_per_task, 20);
+        assert_eq!(config.swarm_messages_held_unread, 16);
+        assert_eq!(config.swarm_message_characters, 8000);
+
+        let past = Settings::parse(
+            r#"{"maxDelegateDepth": 9, "maxDelegateRounds": 201, "swarmMessagesPerTask": 101,
+                "swarmMessagesHeldUnread": 65, "swarmMessageCharacters": 16001}"#,
+        );
+        let config = resolved(&past, |_| None, complete_env).expect("configured");
+        assert_eq!(config.max_delegate_depth, 3);
+        assert_eq!(config.max_delegate_rounds, 200);
+        assert_eq!(config.swarm_messages_per_task, 10);
+        assert_eq!(config.swarm_messages_held_unread, 8);
+        assert_eq!(config.swarm_message_characters, 4000);
     }
 
     /// A tier has no block to state a ceiling in, so the variable is the only thing that can raise

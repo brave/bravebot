@@ -3665,6 +3665,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// only those of the set that the list names, so the comparison a name meets and the kinds the
     /// planner is told of are both the intersection (DELEGATE-30).
     pub fn install_delegates(&mut self, delegates: crate::delegate::Definitions) {
+        let delegates = delegates.held_to_rounds(self.tree.rounds_ceiling());
         self.delegates = match &self.spawns {
             Some(only) => delegates.only(only),
             None => delegates,
@@ -3746,6 +3747,87 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// Whether this run belongs to a turn in swarm mode (DELEGATE-36).
     pub fn swarm(&self) -> bool {
         self.tree.swarm()
+    }
+
+    /// Hold the messages the delegates of this turn's team send each other to `characters`
+    /// characters, from the person's `swarmMessageCharacters` setting (DELEGATE-46).
+    ///
+    /// Called once as the turn starts, straight after [`Policy::with_swarm`]. It is the turn's own
+    /// as the bound is: a run that is a delegate draws on the tree its spec carries, so a delegate
+    /// cannot change it by calling this, and nothing a delegate or the planner reads or writes
+    /// reaches it. A figure of zero is read as [`crate::message::MOST_CHARACTERS`], the default,
+    /// since a bound no message fits is a team that cannot send, which the settings say with
+    /// `swarm` and not with a length. It does not touch [`Policy::before_message`], which keeps
+    /// [`crate::message::MOST_CHARACTERS`] (MSG-6).
+    pub fn with_team_message_characters(mut self, characters: u32) -> Self {
+        if self.at.is_none() {
+            let characters = usize::try_from(characters)
+                .ok()
+                .filter(|characters| *characters > 0)
+                .unwrap_or(crate::message::MOST_CHARACTERS);
+            self.tree = self.tree.with_message_characters(characters);
+        }
+        self
+    }
+
+    /// The most characters a message between delegates of this turn's team may hold.
+    pub fn team_message_characters(&self) -> usize {
+        self.tree.message_characters()
+    }
+
+    /// Hold every delegate of this turn to at most `rounds` rounds, from the person's
+    /// `maxDelegateRounds` setting (DELEGATE-6).
+    ///
+    /// Called once as the turn starts, after [`Policy::with_team_message_characters`] and before
+    /// [`Policy::install_delegates`], which tells the set of kinds the figure. It is the turn's own
+    /// as the bound is: a run that is a delegate draws on the tree its spec carries, so a delegate
+    /// cannot change it by calling this, and nothing a delegate or the planner reads or writes
+    /// reaches it. The figure holds each kind's own rounds and its ceiling to it, and a definition's
+    /// `rounds:` with them, so it can only lower what a delegate may make. A figure of zero is read
+    /// as [`crate::delegate::DEFAULT_ROUNDS_CEILING`], the default, and so is one above it, since
+    /// the settings accept none.
+    pub fn with_delegate_rounds(mut self, rounds: u32) -> Self {
+        if self.at.is_none() {
+            let rounds = usize::try_from(rounds)
+                .ok()
+                .filter(|rounds| *rounds > 0)
+                .map_or(crate::delegate::DEFAULT_ROUNDS_CEILING, |rounds| {
+                    rounds.min(crate::delegate::DEFAULT_ROUNDS_CEILING)
+                });
+            self.tree = self.tree.with_rounds_ceiling(rounds);
+        }
+        self
+    }
+
+    /// Hold the tree of this turn to `depth` levels of delegates below the turn, from the person's
+    /// `maxDelegateDepth` setting (DELEGATE-7).
+    ///
+    /// Called once as the turn starts, after [`Policy::with_delegate_rounds`]. It is the turn's own
+    /// as the bound is: a run that is a delegate draws on the tree its spec carries, so a delegate
+    /// cannot change it by calling this, and nothing a delegate or the planner reads or writes
+    /// reaches it. A figure of zero is read as [`crate::delegate::DEFAULT_DEPTH_CEILING`], and one
+    /// above [`crate::delegate::MOST_DEPTH`] as that, since the settings accept none.
+    pub fn with_delegate_depth(mut self, depth: u32) -> Self {
+        if self.at.is_none() {
+            let depth = usize::try_from(depth)
+                .ok()
+                .filter(|depth| *depth > 0)
+                .map_or(crate::delegate::DEFAULT_DEPTH_CEILING, |depth| {
+                    depth.min(crate::delegate::MOST_DEPTH)
+                });
+            self.tree = self.tree.with_depth_ceiling(depth);
+        }
+        self
+    }
+
+    /// How far below the turn a delegate of this turn may sit.
+    pub fn delegate_depth_ceiling(&self) -> usize {
+        self.tree.depth_ceiling()
+    }
+
+    /// The most rounds any delegate of this turn may make.
+    pub fn delegate_rounds_ceiling(&self) -> usize {
+        self.tree.rounds_ceiling()
     }
 
     /// Hold what a delegate's report held, once the planner has been given its words.
@@ -6661,14 +6743,12 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let target = self.read_planner_argument("message_session", "target", target)?;
         let text = self.read_planner_argument("message_session", "text", text)?;
         let length = text.chars().count();
-        if length > crate::message::MOST_CHARACTERS {
+        let most = self.team_message_characters();
+        if length > most {
             return Err(self.deny(
                 "team_message",
                 Principle::Capability,
-                format!(
-                    "the text is {length} characters and a message holds at most {}",
-                    crate::message::MOST_CHARACTERS
-                ),
+                format!("the text is {length} characters and a message holds at most {most}"),
             ));
         }
         if target == own {
@@ -7291,7 +7371,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// The number is minted here, beneath this run's own, and spent only by a delegate that is
     /// approved. A refusal takes none, so the number says which of the run's delegates it was
     /// and not how many requests the run made. Two bounds are this call's to keep: a run at
-    /// [`MAX_DEPTH`] spawns nothing, and a tree already holding as many delegates as its bound
+    /// the turn's depth figure ([`Policy::with_delegate_depth`]) spawns nothing, and a tree already holding as many delegates as its bound
     /// ([`Policy::with_delegate_bound`]) takes no more, whichever run in it asks. A run whose
     /// definition named its tools without `spawn_agent` spawns nothing either, wherever it sits.
     /// Only a delegate that passed everything else takes a place in the tree, and the trail
@@ -7300,8 +7380,6 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// The place is held by the spec this returns and goes back when the spec does, once the
     /// delegate's run has ended or where the caller drops the spec without starting one. A caller
     /// that wants a delegate to count against the tree keeps the spec for as long as it runs.
-    ///
-    /// [`MAX_DEPTH`]: crate::delegate::MAX_DEPTH
     pub fn before_delegate(
         &mut self,
         kind: &Labelled<String>,
@@ -7399,7 +7477,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 format!(
                     "{at}: a delegate {} levels below the turn may not delegate again; do the \
                      work yourself or say in the report what is left",
-                    crate::delegate::MAX_DEPTH
+                    self.tree.depth_ceiling()
                 ),
             ));
         };
@@ -7682,7 +7760,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
         let proof = Declassification::authorise("a delegate's prompt, carried not read");
         let task = task.clone().declassify(&proof);
-        let rounds = selected.rounds();
+        let rounds = selected.rounds_within(self.tree.rounds_ceiling());
         // A figure and nothing else, which can only take away from what the definition set, as
         // the call's server list can (DELEGATE-29).
         let asked = budget.map(|figure| {
@@ -7760,6 +7838,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     fn number(&self, n: u32) -> Option<crate::delegate::DelegateId> {
         match self.at {
             None => Some(crate::delegate::DelegateId::nth(n)),
+            Some(at) if at.depth() >= self.tree.depth_ceiling() => None,
             Some(at) => at.child(n),
         }
     }
@@ -27808,7 +27887,7 @@ five
 
     mod delegates {
         use super::*;
-        use crate::delegate::{DelegateId, DelegateSpec, Kind, MAX_DEPTH};
+        use crate::delegate::{DEFAULT_DEPTH_CEILING as MAX_DEPTH, DelegateId, DelegateSpec, Kind};
 
         /// What a planner's own words look like by the time a tool hands them over: the tool layer
         /// labels every argument pessimistically, because it cannot know where one came from.
@@ -27967,6 +28046,75 @@ five
             send(&mut on, "two", &long).expect_err("a text over the bound");
             let exact = "x".repeat(crate::message::MOST_CHARACTERS);
             send(&mut on, "two", &exact).expect("a text at the bound");
+        }
+
+        /// DELEGATE-46. The most characters a team message holds is the turn's figure, and no other:
+        /// a raised figure takes a text the default refuses, a lowered one refuses a text the default
+        /// takes, the bound is counted in characters at the figure and not past it, a delegate's own
+        /// policy reads the turn's figure whatever it asks for, and the figure does not move what a
+        /// message to another session may hold (MSG-1).
+        ///
+        /// Rejects: a gate that still compares with the constant, a figure counted in bytes or off by
+        /// one, a delegate that can set its own figure, and a team figure that reaches
+        /// `before_message`.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn the_turns_figure_bounds_a_team_message_and_a_delegate_reads_it() {
+            let declared = vec!["one".to_string(), "two".to_string()];
+            let send = |policy: &mut Policy<'_, RecordingSink>, text: &str| {
+                policy.before_team_message(&argument("two"), &argument(text), "one", &declared)
+            };
+            let default = crate::message::MOST_CHARACTERS;
+
+            let mut sink = RecordingSink::new();
+            let mut raised = open_policy(&mut sink)
+                .with_swarm(true)
+                .with_team_message_characters(16_000);
+            assert_eq!(raised.team_message_characters(), 16_000);
+            send(&mut raised, &"x".repeat(default + 1)).expect("a text over the default");
+            send(&mut raised, &"x".repeat(16_000)).expect("a text at the raised figure");
+            let refused = send(&mut raised, &"x".repeat(16_001)).expect_err("over the raised");
+            assert!(
+                refused.to_string().contains("at most 16000"),
+                "the refusal does not name the figure in force: {refused}"
+            );
+            // A message to another session keeps its own bound whatever a team may send (MSG-6).
+            raised
+                .before_message(&argument("other"), &argument(&"x".repeat(default + 1)))
+                .expect_err("the team figure reached a message to another session");
+
+            let mut sink = RecordingSink::new();
+            let mut lowered = open_policy(&mut sink)
+                .with_swarm(true)
+                .with_team_message_characters(50);
+            send(&mut lowered, &"\u{e9}".repeat(50)).expect("50 characters, 100 bytes");
+            let refused = send(&mut lowered, &"x".repeat(51)).expect_err("over the lowered");
+            assert!(refused.to_string().contains("at most 50"), "{refused}");
+
+            // The turn's figure is on its tree, so a delegate of the turn reads it and a call it
+            // makes changes nothing.
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink)
+                .with_swarm(true)
+                .with_team_message_characters(50);
+            let spec = ask_for_a_reader(&mut turn).expect("a delegate");
+            let mut delegate_sink = RecordingSink::new();
+            let mut delegate = open_policy(&mut delegate_sink)
+                .within(&spec)
+                .with_swarm(true)
+                .with_team_message_characters(16_000);
+            assert_eq!(delegate.team_message_characters(), 50);
+            send(&mut delegate, &"x".repeat(51)).expect_err("the delegate raised its own bound");
+            send(&mut delegate, &"x".repeat(50)).expect("a text at the turn's figure");
+
+            // Unset, a tree holds the default.
+            let mut sink = RecordingSink::new();
+            assert_eq!(
+                open_policy(&mut sink)
+                    .with_swarm(true)
+                    .team_message_characters(),
+                default
+            );
         }
 
         /// TEAMBOARD-1, DELEGATE-38. A task may name an `isolation` of `checkout` or
@@ -29224,6 +29372,68 @@ five
             }
         }
 
+        /// The turn's `maxDelegateRounds` holds each kind's own rounds and a definition's number to
+        /// it, can only lower them, and is the figure a delegate of the turn reads, whatever it
+        /// calls (DELEGATE-6).
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn the_turns_rounds_figure_holds_every_delegate_and_a_delegate_reads_it() {
+            // Unset or at the default, every kind keeps its own figure.
+            let default =
+                u32::try_from(crate::delegate::DEFAULT_ROUNDS_CEILING).unwrap_or(u32::MAX);
+            for figure in [default, 0, 5000] {
+                for name in Kind::NAMES {
+                    let mut sink = RecordingSink::new();
+                    let mut policy = open_policy(&mut sink).with_delegate_rounds(figure);
+                    assert_eq!(policy.delegate_rounds_ceiling(), 200, "{figure}");
+                    let spec = policy
+                        .before_delegate(&argument(name), &argument("do it"), None)
+                        .expect("an enumerated kind");
+                    let kind = Kind::from_name(name).expect("enumerated");
+                    assert_eq!(spec.rounds(), kind.rounds(), "{name} at {figure}");
+                }
+            }
+
+            // A lowered figure holds the kind's own figure and the number a definition asked for.
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "migrator",
+                    "moves code",
+                    Kind::Worker,
+                    None,
+                    "",
+                    "x",
+                )
+                .with_rounds(90),
+            );
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink).with_delegate_rounds(70);
+            turn.install_delegates(definitions);
+            assert_eq!(turn.delegate_rounds_ceiling(), 70);
+            assert_eq!(turn.delegates().rounds_ceiling(), 70);
+            let reader = turn
+                .before_delegate(&argument("reader"), &argument("do it"), None)
+                .expect("a reader");
+            assert_eq!(reader.rounds(), 60, "a reader's own 60 is below 70");
+            let worker = turn
+                .before_delegate(&argument("worker"), &argument("do it"), None)
+                .expect("a worker");
+            assert_eq!(worker.rounds(), 70, "a worker's own 120 is held to 70");
+            let migrator = turn
+                .before_delegate(&argument("migrator"), &argument("do it"), None)
+                .expect("a definition");
+            assert_eq!(migrator.rounds(), 70, "the asked 90 is held to 70");
+
+            // The delegate is a run of the same turn: it reads the turn's figure through the tree
+            // its spec carries, and calling the setter changes nothing.
+            let mut delegate_sink = RecordingSink::new();
+            let delegate = open_policy(&mut delegate_sink)
+                .within(&worker)
+                .with_delegate_rounds(200);
+            assert_eq!(delegate.delegate_rounds_ceiling(), 70);
+        }
+
         /// A definition's number reaches the delegate the kernel builds, held to its kind's
         /// ceiling, and the trail says the bound the delegate actually carries.
         #[test]
@@ -29648,6 +29858,110 @@ five
                 "the refusal did not name the run that asked: {err}"
             );
             assert!(!bottom.finish());
+        }
+
+        /// Builds a chain of delegates, each the only child of the last, under a turn held to
+        /// `figure` levels, and returns the specs from the first level down for as long as the
+        /// last one may delegate. A delegate's policy is built with `within` and then told the
+        /// figure again with the default, which it must ignore.
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn chain_under(figure: u32) -> Vec<DelegateSpec> {
+            let mut sinks: Vec<RecordingSink> = std::iter::repeat_with(RecordingSink::new)
+                .take(10)
+                .collect();
+            let mut sinks = sinks.iter_mut();
+            let mut turn =
+                open_policy(sinks.next().expect("one for the turn")).with_delegate_depth(figure);
+            let mut specs = vec![
+                turn.before_delegate(&argument("reader"), &argument("look"), None)
+                    .expect("the turn may delegate"),
+            ];
+            loop {
+                let last = specs.last().expect("one spec").clone();
+                if !last.may_delegate() {
+                    break;
+                }
+                let next = open_policy(sinks.next().expect("one per level"))
+                    .within(&last)
+                    .with_delegate_depth(
+                        u32::try_from(crate::delegate::DEFAULT_DEPTH_CEILING).unwrap_or(u32::MAX),
+                    )
+                    .before_delegate(&argument("reader"), &argument("look"), None)
+                    .expect("a delegate above the figure may delegate");
+                specs.push(next);
+            }
+            specs
+        }
+
+        /// DELEGATE-7: the turn's `maxDelegateDepth` is how deep delegates go. Raised to 5, a
+        /// delegate at levels 4 and 5 exists and one at 6 is refused. The default 3 refuses a
+        /// fourth level as before, and a lowered figure refuses earlier: 1 lets the turn's own
+        /// delegates start nothing, and 2 lets only one level start a further one. A figure of
+        /// zero or above the most reads as the default and the most.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn the_turns_depth_figure_is_how_far_down_a_delegate_may_sit() {
+            for (figure, expected) in [(1, 1), (2, 2), (3, 3), (5, 5), (8, 8), (0, 3), (9, 8)] {
+                let specs = chain_under(figure);
+                let ids: Vec<String> = specs.iter().map(|spec| spec.id().to_string()).collect();
+                assert_eq!(specs.len(), expected, "figure {figure}: {ids:?}");
+                assert_eq!(
+                    specs.last().map(|spec| spec.id().depth()),
+                    Some(expected),
+                    "figure {figure}"
+                );
+            }
+
+            // The refusal for the delegate at the bottom names the figure in force.
+            let specs = chain_under(5);
+            assert_eq!(specs[4].id().to_string(), "d1.1.1.1.1");
+            let mut sink = RecordingSink::new();
+            let mut bottom = open_policy(&mut sink).within(&specs[4]);
+            let err = bottom
+                .before_delegate(&argument("reader"), &argument("look"), None)
+                .expect_err("a delegate at the bottom of five levels was allowed to delegate");
+            assert_eq!(err.principle, Principle::Capability);
+            assert!(
+                err.to_string().contains("d1.1.1.1.1:")
+                    && err
+                        .to_string()
+                        .contains("a delegate 5 levels below the turn"),
+                "the refusal did not name the run and the figure: {err}"
+            );
+            assert_eq!(bottom.delegate_depth_ceiling(), 5);
+        }
+
+        /// A delegate reads the turn's depth figure and nothing it can call raises it:
+        /// `with_delegate_depth` on a delegate's own policy changes nothing, and what it spawns
+        /// carries the same tree.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_delegate_cannot_raise_the_turns_depth_figure() {
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink).with_delegate_depth(2);
+            let first = turn
+                .before_delegate(&argument("reader"), &argument("look"), None)
+                .expect("the turn may delegate");
+            assert!(first.may_delegate());
+
+            let mut delegate_sink = RecordingSink::new();
+            let mut delegate = open_policy(&mut delegate_sink)
+                .within(&first)
+                .with_delegate_depth(8);
+            assert_eq!(delegate.delegate_depth_ceiling(), 2);
+            let second = delegate
+                .before_delegate(&argument("reader"), &argument("look"), None)
+                .expect("two levels are allowed");
+            assert!(!second.may_delegate(), "the figure of 2 was raised below");
+
+            let mut grandchild_sink = RecordingSink::new();
+            let mut grandchild = open_policy(&mut grandchild_sink)
+                .within(&second)
+                .with_delegate_depth(8);
+            assert_eq!(grandchild.delegate_depth_ceiling(), 2);
+            grandchild
+                .before_delegate(&argument("reader"), &argument("look"), None)
+                .expect_err("a third level was allowed under a figure of 2");
         }
 
         /// DELEGATE-7: a request the caller refuses after the gate approved it takes no place

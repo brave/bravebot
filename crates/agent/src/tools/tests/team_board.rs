@@ -835,7 +835,6 @@ fn team_message_call_holding(
 }
 
 /// [`team_message_call_holding`] with the reporter the person's screen is drawn from.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn team_message_call_reporting<R: crate::report::Reporter>(
     calls: &[(&str, &str)],
     swarm: bool,
@@ -843,6 +842,24 @@ fn team_message_call_reporting<R: crate::report::Reporter>(
     mail: Option<&Arc<TeamMail>>,
     held_label: Option<bravebot_core::label::Label>,
     reporter: &mut R,
+) -> (Vec<String>, Vec<Event>) {
+    team_message_call_bounded(calls, swarm, met, mail, held_label, reporter, None)
+}
+
+/// [`team_message_call_reporting`] in a turn whose settings named `characters` as the most a team
+/// message may hold, where one is given.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking, and each is a separate fact of the call"
+)]
+fn team_message_call_bounded<R: crate::report::Reporter>(
+    calls: &[(&str, &str)],
+    swarm: bool,
+    met: Integrity,
+    mail: Option<&Arc<TeamMail>>,
+    held_label: Option<bravebot_core::label::Label>,
+    reporter: &mut R,
+    characters: Option<u32>,
 ) -> (Vec<String>, Vec<Event>) {
     let scratch = Scratch::new("team-message");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -854,6 +871,9 @@ fn team_message_call_reporting<R: crate::report::Reporter>(
     let mut answers = Vec::new();
     {
         let mut policy = policy(&mut sink, swarm).resuming(met);
+        if let Some(characters) = characters {
+            policy = policy.with_team_message_characters(characters);
+        }
         if let Some(label) = held_label {
             policy.heard_from_delegate(label);
         }
@@ -1007,8 +1027,8 @@ fn a_message_from_a_delegate_is_refused_where_swarm_is_off() {
     assert!(mail.take("two").is_empty());
 }
 
-/// DELEGATE-46. A task sends at most ten messages to one task, and a text over 4,000 characters is
-/// refused whole. The refused ones are not counted and nothing of them is kept.
+/// DELEGATE-46. A task sends at most ten messages to one task by default, and a text over 4,000
+/// characters is refused whole. The refused ones are not counted and nothing of them is kept.
 ///
 /// Rejects: no count, a count that includes refused sends, and a text bound that cuts and sends.
 #[test]
@@ -1042,8 +1062,81 @@ fn a_task_sends_at_most_ten_messages_to_one_task_and_no_text_over_the_bound() {
     assert!(mail.take("two").is_empty());
 }
 
-/// DELEGATE-46. At most eight messages are held unread for one task, and the ninth is refused to its
-/// sender as full and kept nowhere.
+/// DELEGATE-46. A text over the turn's character figure is refused whole and one at it goes
+/// through, whether the figure is below or above the default of 4,000, and the refusal and the tool
+/// description name the figure in force.
+///
+/// Rejects: a gate that still compares with 4,000, a lowered figure that lets a longer text through,
+/// a raised one that stops at 4,000, and a description that tells the delegate the default.
+#[test]
+fn a_text_over_the_turns_character_figure_is_refused_and_one_at_it_is_sent() {
+    for figure in [60_u32, 16_000] {
+        let mail = a_team();
+        let at = "x".repeat(figure as usize);
+        let over = "x".repeat(figure as usize + 1);
+        let (said, _) = team_message_call_bounded(
+            &[("two", &at), ("two", &over)],
+            true,
+            Integrity::Trusted,
+            Some(&mail),
+            None,
+            &mut crate::report::IgnoreReports,
+            Some(figure),
+        );
+        assert!(said[0].contains("held for"), "{figure}: {}", said[0]);
+        assert!(
+            said[1].starts_with("refused:") && said[1].contains(&format!("at most {figure}")),
+            "{figure}: {}",
+            said[1]
+        );
+        assert_eq!(mail.take("two").len(), 1, "the refused text was kept");
+    }
+    let mut offered = Vec::new();
+    crate::tools::offer_team_message(&mut offered, 16_000);
+    assert!(
+        offered[0]
+            .function
+            .parameters
+            .to_string()
+            .contains("At most 16,000 characters"),
+        "{}",
+        offered[0].function.parameters
+    );
+    let mut offered = Vec::new();
+    crate::tools::offer_team_message(&mut offered, 4_000);
+    assert!(
+        offered[0]
+            .function
+            .parameters
+            .to_string()
+            .contains("At most 4,000 characters"),
+        "{}",
+        offered[0].function.parameters
+    );
+}
+
+/// DELEGATE-46. The refusals for the per-task and held-unread bounds name the figure in force, which
+/// is the turn's and not the default of ten and eight.
+///
+/// Rejects: a refusal text that still names the constant, and one that names none.
+#[test]
+fn the_refusals_name_the_per_task_and_held_unread_figures_in_force() {
+    let mail = a_team();
+    mail.bound(2, 100);
+    let calls: Vec<(&str, &str)> = (0..3).map(|_| ("two", "note")).collect();
+    let (said, _) = team_message_call(&calls, true, Integrity::Trusted, Some(&mail));
+    assert!(said[2].contains("already sent 2 messages"), "{}", said[2]);
+
+    let mail = a_team();
+    mail.bound(100, 3);
+    let calls: Vec<(&str, &str)> = (0..4).map(|_| ("two", "note")).collect();
+    let (said, _) = team_message_call(&calls, true, Integrity::Trusted, Some(&mail));
+    assert!(said[3].contains("(3)"), "{}", said[3]);
+    assert_eq!(mail.take("two").len(), 3);
+}
+
+/// DELEGATE-46. By default at most eight messages are held unread for one task, and the ninth is
+/// refused to its sender as full and kept nowhere.
 ///
 /// Rejects: an unbounded inbox, and a ninth that replaces one already held.
 #[test]
@@ -1102,7 +1195,7 @@ fn a_message_from_a_task_that_holds_private_content_is_delivered_private() {
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_message_is_text_only_and_a_text_written_like_a_reference_is_carried_as_the_words_it_is() {
     let mut offered = Vec::new();
-    crate::tools::offer_team_message(&mut offered);
+    crate::tools::offer_team_message(&mut offered, 4_000);
     let schema = &offered[0].function.parameters;
     let mut fields: Vec<&str> = schema["properties"]
         .as_object()

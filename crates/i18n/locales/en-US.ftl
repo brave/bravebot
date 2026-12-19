@@ -1001,6 +1001,26 @@ doctor-settings-swarm-ignored =
 # team's board accepts; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-message-allowance-ignored =
     swarmMessageAllowance in { $path } is not obeyed: how many messages a team's board accepts is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how deep a tree of
+# delegates may go; only the person's own settings and the file --settings names can.
+doctor-settings-max-delegate-depth-ignored =
+    maxDelegateDepth in { $path } is not obeyed: how many levels of delegates a turn may have is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many rounds a
+# delegate may run; only the person's own settings and the file --settings names can.
+doctor-settings-max-delegate-rounds-ignored =
+    maxDelegateRounds in { $path } is not obeyed: how many rounds a delegate may run is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
+# task may be sent; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-messages-per-task-ignored =
+    swarmMessagesPerTask in { $path } is not obeyed: how many messages one task of a team may be sent is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
+# task may hold unread; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-messages-held-unread-ignored =
+    swarmMessagesHeldUnread in { $path } is not obeyed: how many messages one task of a team may hold unread is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how long a team
+# message may be; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-message-characters-ignored =
+    swarmMessageCharacters in { $path } is not obeyed: how many characters a team's message may hold is set only by ~/.bravebot/settings.json and the file --settings names
 # Said once, when a team's board first refuses a message because the person's allowance is spent.
 swarm-allowance-spent =
     The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.

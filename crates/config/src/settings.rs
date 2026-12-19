@@ -192,6 +192,38 @@ const SWARM_KEY: &str = "swarm";
 /// Named as a constant for the reason [`SWARM_KEY`] is.
 const SWARM_MESSAGE_ALLOWANCE_KEY: &str = "swarmMessageAllowance";
 
+/// The key that sets how deep a tree of delegates may go.
+const MAX_DELEGATE_DEPTH_KEY: &str = "maxDelegateDepth";
+/// The key that sets how many rounds one delegate may take.
+const MAX_DELEGATE_ROUNDS_KEY: &str = "maxDelegateRounds";
+/// The key that sets how many messages one task may send to a swarm's board.
+const SWARM_MESSAGES_PER_TASK_KEY: &str = "swarmMessagesPerTask";
+/// The key that sets how many unread messages a swarm's board holds for one delegate.
+const SWARM_MESSAGES_HELD_UNREAD_KEY: &str = "swarmMessagesHeldUnread";
+/// The key that sets how many characters one swarm message may hold.
+const SWARM_MESSAGE_CHARACTERS_KEY: &str = "swarmMessageCharacters";
+
+/// The depth of a tree of delegates when no `maxDelegateDepth` is stated.
+pub const DEFAULT_MAX_DELEGATE_DEPTH: u32 = 3;
+/// The largest `maxDelegateDepth` read. A larger number states nothing.
+pub const MOST_MAX_DELEGATE_DEPTH: u32 = 8;
+/// The rounds one delegate may take when no `maxDelegateRounds` is stated.
+pub const DEFAULT_MAX_DELEGATE_ROUNDS: u32 = 200;
+/// The largest `maxDelegateRounds` read. A larger number states nothing.
+pub const MOST_MAX_DELEGATE_ROUNDS: u32 = 200;
+/// The messages one task may send when no `swarmMessagesPerTask` is stated.
+pub const DEFAULT_SWARM_MESSAGES_PER_TASK: u32 = 10;
+/// The largest `swarmMessagesPerTask` read. A larger number states nothing.
+pub const MOST_SWARM_MESSAGES_PER_TASK: u32 = 100;
+/// The unread messages held for one delegate when no `swarmMessagesHeldUnread` is stated.
+pub const DEFAULT_SWARM_MESSAGES_HELD_UNREAD: u32 = 8;
+/// The largest `swarmMessagesHeldUnread` read. A larger number states nothing.
+pub const MOST_SWARM_MESSAGES_HELD_UNREAD: u32 = 64;
+/// The characters one swarm message may hold when no `swarmMessageCharacters` is stated.
+pub const DEFAULT_SWARM_MESSAGE_CHARACTERS: u32 = 4000;
+/// The largest `swarmMessageCharacters` read. A larger number states nothing.
+pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -337,6 +369,21 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // arrives with a clone, would be choosing when a person's team stops being able to talk. The
     // same file could also raise it past what the person allowed (DELEGATE-54).
     (SWARM_MESSAGE_ALLOWANCE_KEY, Entitled::OwnOrNamed),
+    // The depth bounds how far a delegate may start delegates of its own, so a checkout's file,
+    // which arrives with a clone, would be choosing how large a tree a turn may grow.
+    (MAX_DELEGATE_DEPTH_KEY, Entitled::OwnOrNamed),
+    // The count bounds how long one delegate may run, so a checkout's file would be choosing how
+    // much work a delegate may spend on a person's account.
+    (MAX_DELEGATE_ROUNDS_KEY, Entitled::OwnOrNamed),
+    // The count bounds how many messages one task may send between delegates, so a checkout's
+    // file would be choosing how much text a team may pass around.
+    (SWARM_MESSAGES_PER_TASK_KEY, Entitled::OwnOrNamed),
+    // The count bounds how many unread messages a board holds for a delegate, so a checkout's file
+    // would be choosing how much unread text a delegate is handed.
+    (SWARM_MESSAGES_HELD_UNREAD_KEY, Entitled::OwnOrNamed),
+    // The count bounds the length of one message between delegates, so a checkout's file would be
+    // choosing how much text one message may carry.
+    (SWARM_MESSAGE_CHARACTERS_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -714,6 +761,8 @@ const READ_KEYS: &[&str] = &[
     "language",
     "limit",
     "limitAskPercentLeft",
+    MAX_DELEGATE_DEPTH_KEY,
+    MAX_DELEGATE_ROUNDS_KEY,
     "maxRunningDelegates",
     "mcp",
     "mcpServers",
@@ -739,6 +788,9 @@ const READ_KEYS: &[&str] = &[
     "summaryModel",
     SWARM_KEY,
     SWARM_MESSAGE_ALLOWANCE_KEY,
+    SWARM_MESSAGE_CHARACTERS_KEY,
+    SWARM_MESSAGES_HELD_UNREAD_KEY,
+    SWARM_MESSAGES_PER_TASK_KEY,
     "terminalTitle",
     TIP_OF_THE_DAY_KEY,
     "tui",
@@ -998,6 +1050,21 @@ pub struct Settings {
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
     /// delegates, for the reason [`Settings::wheel_rows`] gives about its own count.
     max_running_delegates: Option<u32>,
+    /// What the top-level `maxDelegateDepth` key said, if it said a whole count from one to
+    /// [`MOST_MAX_DELEGATE_DEPTH`]. Read from the layers entitled to say it only: see [`HOME_ONLY`].
+    max_delegate_depth: Option<u32>,
+    /// What the top-level `maxDelegateRounds` key said, if it said a whole count from one to
+    /// [`MOST_MAX_DELEGATE_ROUNDS`]. Read from the layers entitled to say it only.
+    max_delegate_rounds: Option<u32>,
+    /// What the top-level `swarmMessagesPerTask` key said, if it said a whole count from one to
+    /// [`MOST_SWARM_MESSAGES_PER_TASK`]. Read from the layers entitled to say it only.
+    swarm_messages_per_task: Option<u32>,
+    /// What the top-level `swarmMessagesHeldUnread` key said, if it said a whole count from one to
+    /// [`MOST_SWARM_MESSAGES_HELD_UNREAD`]. Read from the layers entitled to say it only.
+    swarm_messages_held_unread: Option<u32>,
+    /// What the top-level `swarmMessageCharacters` key said, if it said a whole count from one to
+    /// [`MOST_SWARM_MESSAGE_CHARACTERS`]. Read from the layers entitled to say it only.
+    swarm_message_characters: Option<u32>,
     /// What the top-level `notificationMethod` key named, if it named anything.
     ///
     /// The word as the file spelled it, for the reason `editor_mode` above keeps one: which words
@@ -2439,6 +2506,22 @@ impl Settings {
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
             .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        settings.max_delegate_depth =
+            positive_at_most(root.get(MAX_DELEGATE_DEPTH_KEY), MOST_MAX_DELEGATE_DEPTH);
+        settings.max_delegate_rounds =
+            positive_at_most(root.get(MAX_DELEGATE_ROUNDS_KEY), MOST_MAX_DELEGATE_ROUNDS);
+        settings.swarm_messages_per_task = positive_at_most(
+            root.get(SWARM_MESSAGES_PER_TASK_KEY),
+            MOST_SWARM_MESSAGES_PER_TASK,
+        );
+        settings.swarm_messages_held_unread = positive_at_most(
+            root.get(SWARM_MESSAGES_HELD_UNREAD_KEY),
+            MOST_SWARM_MESSAGES_HELD_UNREAD,
+        );
+        settings.swarm_message_characters = positive_at_most(
+            root.get(SWARM_MESSAGE_CHARACTERS_KEY),
+            MOST_SWARM_MESSAGE_CHARACTERS,
+        );
         settings.notification_method = word(root, "notificationMethod");
         settings.notification_condition = word(root, "notificationCondition");
         settings.retention_days = root.get(RETENTION_KEY).and_then(retention_days);
@@ -2795,6 +2878,48 @@ impl Settings {
     /// delegation off is for, so it is absence, and so is anything that is not a whole count.
     pub fn max_running_delegates(&self) -> Option<u32> {
         self.max_running_delegates
+    }
+
+    /// How deep a tree of delegates may go, if the person's files say.
+    ///
+    /// `None` where nothing is stated or the value is not a whole number from one to
+    /// [`MOST_MAX_DELEGATE_DEPTH`]: zero, a negative or fractional number, a string, `null` and a
+    /// number above the most are absence, which leaves [`DEFAULT_MAX_DELEGATE_DEPTH`]. A checkout's
+    /// file and the managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn max_delegate_depth(&self) -> Option<u32> {
+        self.max_delegate_depth
+    }
+
+    /// How many rounds one delegate may take, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_MAX_DELEGATE_ROUNDS`], and
+    /// absence leaves [`DEFAULT_MAX_DELEGATE_ROUNDS`].
+    pub fn max_delegate_rounds(&self) -> Option<u32> {
+        self.max_delegate_rounds
+    }
+
+    /// How many messages one task may send to a swarm's board, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_SWARM_MESSAGES_PER_TASK`], and
+    /// absence leaves [`DEFAULT_SWARM_MESSAGES_PER_TASK`].
+    pub fn swarm_messages_per_task(&self) -> Option<u32> {
+        self.swarm_messages_per_task
+    }
+
+    /// How many unread messages a board holds for one delegate, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_SWARM_MESSAGES_HELD_UNREAD`],
+    /// and absence leaves [`DEFAULT_SWARM_MESSAGES_HELD_UNREAD`].
+    pub fn swarm_messages_held_unread(&self) -> Option<u32> {
+        self.swarm_messages_held_unread
+    }
+
+    /// How many characters one swarm message may hold, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_SWARM_MESSAGE_CHARACTERS`], and
+    /// absence leaves [`DEFAULT_SWARM_MESSAGE_CHARACTERS`].
+    pub fn swarm_message_characters(&self) -> Option<u32> {
+        self.swarm_message_characters
     }
 
     /// The way the settings in force ask the terminal to be told a turn ended or a question is
@@ -3274,6 +3399,11 @@ impl Settings {
             && self.away_summary_enabled.is_none()
             && self.away_summary_idle_seconds.is_none()
             && self.max_running_delegates.is_none()
+            && self.max_delegate_depth.is_none()
+            && self.max_delegate_rounds.is_none()
+            && self.swarm_messages_per_task.is_none()
+            && self.swarm_messages_held_unread.is_none()
+            && self.swarm_message_characters.is_none()
             && self.notification_method.is_none()
             && self.notification_condition.is_none()
             && self.retention_days.is_none()
@@ -3698,6 +3828,26 @@ impl Settings {
                 self.swarm_message_allowance
                     .is_some()
                     .then_some(SWARM_MESSAGE_ALLOWANCE_KEY),
+            )
+            .chain(
+                [
+                    (self.max_delegate_depth.is_some(), MAX_DELEGATE_DEPTH_KEY),
+                    (self.max_delegate_rounds.is_some(), MAX_DELEGATE_ROUNDS_KEY),
+                    (
+                        self.swarm_messages_per_task.is_some(),
+                        SWARM_MESSAGES_PER_TASK_KEY,
+                    ),
+                    (
+                        self.swarm_messages_held_unread.is_some(),
+                        SWARM_MESSAGES_HELD_UNREAD_KEY,
+                    ),
+                    (
+                        self.swarm_message_characters.is_some(),
+                        SWARM_MESSAGE_CHARACTERS_KEY,
+                    ),
+                ]
+                .into_iter()
+                .filter_map(|(set, key)| set.then_some(key)),
             )
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
@@ -4457,6 +4607,16 @@ pub(crate) fn positive(value: Option<&serde_json::Value>) -> Option<u64> {
     value
         .and_then(serde_json::Value::as_u64)
         .filter(|figure| *figure > 0)
+}
+
+/// A whole number from one to `most`, where the value is one.
+///
+/// A number above `most` is absence, as zero is, so a key that bounds something cannot be used
+/// to lift the bound past what this build allows.
+pub(crate) fn positive_at_most(value: Option<&serde_json::Value>, most: u32) -> Option<u32> {
+    positive(value)
+        .filter(|figure| *figure <= u64::from(most))
+        .and_then(|figure| u32::try_from(figure).ok())
 }
 
 /// The `vetting` block's `auto` key, as a boolean and nothing else.
@@ -12232,6 +12392,11 @@ mod tests {
         ("acp.slashCommands", false, false),
         ("swarm", false, false),
         ("swarmMessageAllowance", false, false),
+        ("maxDelegateDepth", false, false),
+        ("maxDelegateRounds", false, false),
+        ("swarmMessagesPerTask", false, false),
+        ("swarmMessagesHeldUnread", false, false),
+        ("swarmMessageCharacters", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -13826,6 +13991,161 @@ mod tests {
                 .swarm_message_allowance(),
             None
         );
+    }
+
+    /// The five delegation bounds: key, default, most, and how to read the key back.
+    #[expect(
+        clippy::type_complexity,
+        reason = "a table of key, default, most and reader, read once by the tests"
+    )]
+    fn delegation_bounds() -> [(&'static str, u32, u32, fn(&Settings) -> Option<u32>); 5] {
+        [
+            (
+                "maxDelegateDepth",
+                DEFAULT_MAX_DELEGATE_DEPTH,
+                MOST_MAX_DELEGATE_DEPTH,
+                Settings::max_delegate_depth,
+            ),
+            (
+                "maxDelegateRounds",
+                DEFAULT_MAX_DELEGATE_ROUNDS,
+                MOST_MAX_DELEGATE_ROUNDS,
+                Settings::max_delegate_rounds,
+            ),
+            (
+                "swarmMessagesPerTask",
+                DEFAULT_SWARM_MESSAGES_PER_TASK,
+                MOST_SWARM_MESSAGES_PER_TASK,
+                Settings::swarm_messages_per_task,
+            ),
+            (
+                "swarmMessagesHeldUnread",
+                DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
+                MOST_SWARM_MESSAGES_HELD_UNREAD,
+                Settings::swarm_messages_held_unread,
+            ),
+            (
+                "swarmMessageCharacters",
+                DEFAULT_SWARM_MESSAGE_CHARACTERS,
+                MOST_SWARM_MESSAGE_CHARACTERS,
+                Settings::swarm_message_characters,
+            ),
+        ]
+    }
+
+    /// The built-in defaults and maxima of the five delegation bounds are the figures the issue
+    /// names, written out here so a changed constant disagrees with them.
+    ///
+    /// Rejects: a default or a maximum edited without the spec and the other crates following.
+    #[test]
+    fn the_delegation_bounds_have_the_defaults_and_maxima_the_spec_names() {
+        let figures: Vec<_> = delegation_bounds()
+            .iter()
+            .map(|(key, default, most, _)| (*key, *default, *most))
+            .collect();
+        assert_eq!(
+            figures,
+            [
+                ("maxDelegateDepth", 3, 8),
+                ("maxDelegateRounds", 200, 200),
+                ("swarmMessagesPerTask", 10, 100),
+                ("swarmMessagesHeldUnread", 8, 64),
+                ("swarmMessageCharacters", 4000, 16000),
+            ]
+        );
+    }
+
+    /// Each delegation bound is a whole count from one to its maximum. Zero, a negative or
+    /// fractional number, a string, `null`, the key inside another block and a number above the
+    /// maximum state nothing, and the nearest of the person's files that states one wins.
+    ///
+    /// Rejects: zero read as a bound, a quoted number accepted, a copy inside a block honoured, a
+    /// number above the maximum clamped or carried through, and the maximum itself refused.
+    #[test]
+    fn each_delegation_bound_is_a_count_up_to_its_maximum() {
+        for (key, _, most, read) in delegation_bounds() {
+            let settings = Settings::parse(&format!(r#"{{"{key}": 1}}"#));
+            assert_eq!(read(&settings), Some(1), "{key}");
+            assert!(!settings.is_empty(), "{key}");
+            assert_eq!(settings.names().collect::<Vec<_>>(), [key]);
+            let at_most = Settings::parse(&format!(r#"{{"{key}": {most}}}"#));
+            assert_eq!(read(&at_most), Some(most), "{key}: the maximum itself");
+
+            let above = most + 1;
+            for text in [
+                format!(r#"{{"{key}": 0}}"#),
+                format!(r#"{{"{key}": -1}}"#),
+                format!(r#"{{"{key}": 1.5}}"#),
+                format!(r#"{{"{key}": "5"}}"#),
+                format!(r#"{{"{key}": null}}"#),
+                format!(r#"{{"{key}": {above}}}"#),
+                format!(r#"{{"{key}": 5000000000}}"#),
+                format!(r#"{{"swarm": {{"{key}": 1}}}}"#),
+                "{}".to_string(),
+            ] {
+                let settings = Settings::parse(&text);
+                assert_eq!(read(&settings), None, "{text:?} named a bound");
+            }
+
+            let layers = Layers::new(&format!("bound-layers-{key}"))
+                .global(&format!(r#"{{"{key}": 1}}"#))
+                .named(&format!(r#"{{"{key}": 2}}"#))
+                .read();
+            assert_eq!(read(&layers), Some(2), "{key}: nearest file");
+
+            // A file naming a number above the maximum has spoken and what it said is absence,
+            // as a zero is for every other count here: the default stands, and the number a
+            // weaker file named does not come back.
+            let spoiled = Layers::new(&format!("bound-above-{key}"))
+                .global(&format!(r#"{{"{key}": 1}}"#))
+                .named(&format!(r#"{{"{key}": {above}}}"#))
+                .read();
+            assert_eq!(read(&spoiled), None, "{key}: above the maximum");
+            let alone = Layers::new(&format!("bound-above-alone-{key}"))
+                .named(&format!(r#"{{"{key}": {above}}}"#))
+                .read();
+            assert_eq!(read(&alone), None, "{key}: above the maximum alone");
+        }
+    }
+
+    /// A project or local layer naming a delegation bound is reported and not obeyed, whether it
+    /// would lower or raise the figure, and a person's own files still decide it.
+    ///
+    /// Rejects: a checkout's file setting or raising a bound, and a bound missing from the names
+    /// `doctor` reports.
+    #[test]
+    fn a_checkout_naming_a_delegation_bound_is_not_obeyed() {
+        for (key, _, most, read) in delegation_bounds() {
+            let layers = Layers::new(&format!("bound-checkout-{key}"))
+                .global(&format!(r#"{{"{key}": 1}}"#))
+                .project(&format!(r#"{{"{key}": {most}}}"#))
+                .local(&format!(r#"{{"{key}": 2}}"#))
+                .read();
+            assert_eq!(read(&layers), Some(1), "{key}: a checkout moved it");
+            assert_eq!(layers.not_obeyed(key).count(), 2, "{key}");
+
+            let only_project = Layers::new(&format!("bound-only-project-{key}"))
+                .project(&format!(r#"{{"{key}": 1}}"#))
+                .read();
+            assert_eq!(read(&only_project), None, "{key}: a checkout set it");
+            assert_eq!(only_project.not_obeyed(key).count(), 1, "{key}");
+            assert!(!only_project.is_empty(), "{key}");
+            assert!(
+                only_project.not_obeyed_all().any(|(name, _)| name == key),
+                "{key}: not reported by not_obeyed_all"
+            );
+
+            let managed = pinned(key, &format!(r#"{{"{key}": 1}}"#));
+            assert_eq!(
+                read(
+                    &Layers::new(&format!("bound-managed-{key}"))
+                        .read()
+                        .under(&managed)
+                ),
+                None,
+                "{key}: the managed file set it"
+            );
+        }
     }
 
     /// DELEGATE-36: only a boolean `true` at the top level turns swarm mode on. Absent, `false`, a

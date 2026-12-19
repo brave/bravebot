@@ -1133,12 +1133,12 @@ of capabilities, and gets back one report.
 | `worker` | reading, running programs, asking a language server, writing files, and calling the [MCP servers](../customize/mcp-servers.md) its parent may | finishing a sub-task |
 
 The call answers as soon as the delegate has been approved, so the planner has its round back while
-the work goes on behind it, and what the delegate says arrives on its own later. Several delegates
+the work goes on, and what the delegate says arrives later. Several delegates
 can be going at once, each numbered in the order the turn started them, and every report says whose
 work it describes.
 
 When the planner ends a round with delegates still working, by default the turn asks it again as soon
-as the first one ends, or as soon as you send a line, and puts the reports that have come in in front of it. The
+as the first one ends, or as soon as you send a line, and puts the reports in front of it. The
 other delegates keep working. If the planner has nothing to do with a report it ends its round again
 naming what is outstanding, and the turn waits for the next delegate to end. The turn does not end
 until the last delegate has.
@@ -1187,7 +1187,7 @@ what it is doing.
 **`each` fans one task out**, so the shared half is written once and only the differing part (one
 path per entry, say) is repeated. Every delegate it starts is one like any other: it is approved on
 its own, takes its own number, and holds its own copy of what you vouched for, so a fan-out is
-several runs rather than one run several times. A call naming more than eight, or naming none, is
+several runs. A call naming more than eight, or naming none, is
 refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
 unless [`maxRunningDelegates`](../customize/configuration.md#maxrunningdelegates) says otherwise)
 part-way starts the ones that fit and says how many did not start, and why.
@@ -1251,7 +1251,8 @@ to you, replaces nothing on your screen, and reaches no host.
 A call to one of those tools is refused before anything runs or anyone is asked. What it could not
 settle goes in the report, and the planner asks.
 
-A delegate can call this tool itself, down to three levels below the turn. One at the bottom
+A delegate can call this tool itself, down to three levels below the turn (or
+[`maxDelegateDepth`](../customize/configuration.md#maxdelegatedepth) levels). One at the bottom
 cannot, and nor can one whose [definition](../customize/agents.md) names its tools and
 leaves this one out. A call from either is refused. Every delegate in the tree counts against the
 turn's one ceiling, and each is approved and narrowed by the run that started it.

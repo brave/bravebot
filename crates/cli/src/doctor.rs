@@ -327,6 +327,23 @@ fn home_only_line(key: &str, path: String) -> String {
         "swarmMessageAllowance" => {
             t!(doctor_settings_swarm_message_allowance_ignored, path = path)
         }
+        "maxDelegateDepth" => t!(doctor_settings_max_delegate_depth_ignored, path = path),
+        "maxDelegateRounds" => t!(doctor_settings_max_delegate_rounds_ignored, path = path),
+        "swarmMessagesPerTask" => {
+            t!(doctor_settings_swarm_messages_per_task_ignored, path = path)
+        }
+        "swarmMessagesHeldUnread" => {
+            t!(
+                doctor_settings_swarm_messages_held_unread_ignored,
+                path = path
+            )
+        }
+        "swarmMessageCharacters" => {
+            t!(
+                doctor_settings_swarm_message_characters_ignored,
+                path = path
+            )
+        }
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }
@@ -3283,6 +3300,51 @@ mod tests {
             }),
             "a key of the table is said as one that is read from the person's own settings only"
         );
+    }
+
+    /// DELEGATE-58 to DELEGATE-62: a checkout's project or local file naming one of the five bounds
+    /// on delegation, with a value that would be valid in the person's own file, is reported with the
+    /// key and the file, in the message written for the key, and the person's own value is the one
+    /// in force. Rejects a key left to the general message, a report of the wrong file, and a value
+    /// of the checkout's being obeyed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_checkout_naming_a_delegation_bound_is_reported_with_the_key_and_the_file() {
+        let root = scratch("delegation-bounds-in-a-checkout");
+        let home = root.join("home");
+        let cwd = root.join("cwd");
+        let project_file = bravebot_config::project_settings_file(&cwd);
+        let local_file = bravebot_config::local_settings_file(&cwd);
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(project_file.parent().expect("project directory")).expect("cwd");
+        std::fs::write(home.join("settings.json"), r#"{"maxDelegateDepth": 2}"#)
+            .expect("home settings");
+        let keys = [
+            "maxDelegateDepth",
+            "maxDelegateRounds",
+            "swarmMessagesPerTask",
+            "swarmMessagesHeldUnread",
+            "swarmMessageCharacters",
+        ];
+        for (file, kind) in [(&project_file, "project"), (&local_file, "local")] {
+            for key in keys {
+                std::fs::write(file, format!(r#"{{"{key}": 5}}"#)).expect("checkout file");
+                let settings =
+                    bravebot_config::Settings::layered(Some(home.clone()), Some(&cwd), None);
+                let lines = home_only_lines(&settings);
+                assert_eq!(lines.len(), 1, "{kind} {key}: {lines:?}");
+                assert!(
+                    lines[0].contains(&format!("{key} in {}", file.display())),
+                    "{kind} {key}: {lines:?}"
+                );
+                assert!(
+                    lines[0].contains("is set only by ~/.bravebot/settings.json"),
+                    "{kind} {key} is said in another message: {lines:?}"
+                );
+                assert_eq!(settings.max_delegate_depth(), Some(2), "{kind} {key}");
+            }
+            std::fs::remove_file(file).expect("remove");
+        }
     }
 
     /// BACKEND-24: a key the table gains before its own message is written is said in the general

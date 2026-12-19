@@ -332,7 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -406,6 +406,11 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
 | `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
 | `swarmMessageAllowance` | the most messages a swarm's board accepts in all ([below](#swarmmessageallowance)) |
+| `maxDelegateDepth` | how many levels of delegates a turn may have, 3 by default and at most 8 ([below](#maxdelegatedepth)) |
+| `maxDelegateRounds` | the most rounds any delegate may run, 200 by default and at most 200, so it can only lower ([below](#maxdelegaterounds)) |
+| `swarmMessagesPerTask` | the most messages one task of a swarm may be sent, 10 by default and at most 100 ([below](#swarmmessagespertask)) |
+| `swarmMessagesHeldUnread` | the most messages one task of a swarm may hold unread, 8 by default and at most 64 ([below](#swarmmessagesheldunread)) |
+| `swarmMessageCharacters` | the most characters in one message between a swarm's tasks, 4,000 by default and at most 16,000 ([below](#swarmmessagecharacters)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -1107,6 +1112,83 @@ value that is not `true` or `false` leaves it off.
 
 Only your own file and the file `--settings` names set it. A `.bravebot/settings.json` that arrived
 with a checkout is ignored and named by `bravebot doctor`, and so is the managed file's copy.
+
+## Delegation bound keys
+
+These five keys state how deep and how far a turn's delegates go and how much a swarm's tasks may send each other. Each is read from your own file and the file `--settings` names, and the delegates cannot change any of them.
+
+### `maxDelegateDepth`
+
+```json
+{ "maxDelegateDepth": 5 }
+```
+
+How many levels of delegates a turn may have: a delegate started by the planner is level one, and
+one it starts is level two. Without this key it is 3. A delegate at the last level is not offered
+`spawn_agent`, and a request it makes anyway is refused and says how many levels the turn has. A
+whole number from 1 to 8. Zero, a negative or fractional number, a number in quotes, `null` or a
+number above 8 leaves it at 3. The nearest of your own file and the `--settings` file that names it
+wins. A project or local settings file that names it is not obeyed, and `bravebot doctor` names the
+file. A deeper tree can run more work for one request, so the largest value is 8. The planner and
+the delegates cannot change it, and every delegate of a turn uses that turn's figure.
+
+### `maxDelegateRounds`
+
+```json
+{ "maxDelegateRounds": 100 }
+```
+
+The most rounds any delegate may run, 200 without this key. A round is one reply of the delegate
+with its tool calls. Each kind of delegate runs to its own limit (60 for a `reader`, 80 for a
+`checker`, 120 for a `worker`), and an agent definition may ask for more with `rounds:` up to its
+kind's ceiling. This setting holds every one of those figures to the smaller of its own and the
+setting, so it can only lower them: the largest value is 200, and a number above it leaves the
+default. A whole number above zero; zero, a negative or fractional number, a number in quotes or
+`null` leaves it at 200. The nearest of your own file and the `--settings` file that names it wins.
+A project or local settings file that names it is not obeyed, and `bravebot doctor` names the file.
+It does not change `--max-rounds` or the number of rounds the planner itself may run. The planner
+and the delegates cannot change it.
+
+### `swarmMessagesPerTask`
+
+```json
+{ "swarmMessagesPerTask": 20 }
+```
+
+The most messages one task of a swarm may be sent in one run. Without this key it is 10. A send past
+it is refused to its sender, and the refusal names the number. A whole number from 1 to 100. Zero,
+a negative or fractional number, a number in quotes, `null` or a number above 100 leaves it at 10.
+The nearest of your own file and the `--settings` file that names it wins. A project or local
+settings file that names it is not obeyed, and `bravebot doctor` names the file. The bound keeps a
+delegate in a loop from filling another's inbox, so it has a largest value. The delegates cannot
+change it.
+
+### `swarmMessagesHeldUnread`
+
+```json
+{ "swarmMessagesHeldUnread": 16 }
+```
+
+The most messages one task of a swarm may hold unread. Without this key it is 8. A send to a task
+that holds that many is refused to its sender as full. Each unread message is put in front of that
+delegate's next request. A whole number from 1 to 64. Zero, a negative or fractional number, a
+number in quotes, `null` or a number above 64 leaves it at 8. The nearest of your own file and the
+`--settings` file that names it wins. A project or local settings file that names it is not obeyed,
+and `bravebot doctor` names the file. The delegates cannot change it.
+
+### `swarmMessageCharacters`
+
+```json
+{ "swarmMessageCharacters": 8000 }
+```
+
+The most characters in one message between the tasks of a swarm. Without this key it is 4,000. A
+longer message is refused whole to its sender. A whole number from 1 to 16,000. Zero, a negative or
+fractional number, a number in quotes, `null` or a number above 16,000 leaves it at 4,000. The
+nearest of your own file and the `--settings` file that names it wins. A project or local settings
+file that names it is not obeyed, and `bravebot doctor` names the file. It applies to messages
+between a swarm's tasks only. A message from one session to another keeps its limit of 4,000
+characters. The delegates cannot change it.
 
 ## Notification, interface and mouse keys
 
