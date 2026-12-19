@@ -187,9 +187,6 @@ export function installAcceptanceBridge({ ipcMain, BrowserWindow, dialog }, { di
           context: '',
           trust: { known: true, rules: [] },
           archived: 0,
-          branchNote: null,
-          buildNote: null,
-          frontNote: null,
         },
       }
     }

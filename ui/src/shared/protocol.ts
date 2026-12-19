@@ -506,10 +506,6 @@ export interface OpenedSession extends SessionSettled {
   trust: { known: boolean; rules: { path: string; integrity: string }[] | null }
   /** `record.directory` and `keeping` spelled as `ConfirmRequest.shownPath` is (PROMPT-1). The question draws these. */
   shownDirectory: string
-  branchNote: string | null
-  buildNote: string | null
-  /** Said when the other front end wrote the transcript above: it drew it, and this one will not draw it the same way. */
-  frontNote: string | null
   /**
    * What the session left open, worked out again from the record and the disk (OPEN-6), as one
    * translated line: `open: …`. Null when nothing is open. Absent from an older bridge.
