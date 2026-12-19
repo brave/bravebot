@@ -333,6 +333,10 @@ pub struct Ran {
     ///
     /// [RUN-13]: ../../../docs/specs/tools/run.md
     pub closed: Vec<bool>,
+    /// Whether each stage is one whose argument vector the compiler hardened ([`Step::hardened`]),
+    /// in the same order as [`Ran::codes`]. Copied from the plan's steps, so it is a fact about the
+    /// line the planner wrote and says nothing of what a stage printed.
+    pub hardened: Vec<bool>,
     /// How long the pipeline had run when the limit ran out and it was killed, or `None` if every
     /// stage exited on its own.
     ///
@@ -512,6 +516,14 @@ pub fn closed_by_the_next(codes: &[Option<i32>], signals: &[Option<i32>]) -> Vec
         later_exited_zero |= codes[index] == Some(0);
     }
     closed
+}
+
+/// Whether the compiler hardened each step's argument vector ([`Step::hardened`]), in step order.
+///
+/// Reads one field of a step and builds no key, so it is the only place that field is read for
+/// [`Ran::hardened`].
+fn hardened_of(steps: &[Step]) -> Vec<bool> {
+    steps.iter().map(|step| step.hardened).collect()
 }
 
 /// Whether every stage exited 0 or was closed by the stage after it.
@@ -941,6 +953,7 @@ struct Running<'a> {
     codes: Vec<Option<i32>>,
     signals: Vec<Option<i32>>,
     closed: Vec<bool>,
+    hardened: Vec<bool>,
     stopped: Option<Duration>,
     /// The signal that stopped a stage, where the run was ended for that (see [`Ran::stopped_by_signal`]).
     stopped_by_signal: Option<StopSignal>,
@@ -1007,6 +1020,7 @@ impl<'a> Running<'a> {
             codes: Vec::new(),
             signals: Vec::new(),
             closed: Vec::new(),
+            hardened: Vec::new(),
             stopped: None,
             stopped_by_signal: None,
             scratch,
@@ -1031,6 +1045,7 @@ impl<'a> Running<'a> {
             codes: self.codes,
             signals: self.signals,
             closed: self.closed,
+            hardened: self.hardened,
             stopped: self.stopped,
             stopped_by_signal: self.stopped_by_signal,
             ended_well,
@@ -1361,6 +1376,7 @@ impl<'a> Running<'a> {
                         stderr: std::mem::take(&mut draining),
                         codes: ends.codes,
                         signals: ends.signals,
+                        hardened: hardened_of(steps),
                         finished,
                         started: self.started,
                         exited: None,
@@ -1407,6 +1423,7 @@ impl<'a> Running<'a> {
         self.codes.extend(ends.codes);
         self.signals.extend(ends.signals);
         self.closed.extend(closed);
+        self.hardened.extend(hardened_of(steps));
 
         Ok(self.stopped.is_none() && well)
     }
@@ -2066,6 +2083,8 @@ pub struct Background {
     codes: Vec<Option<i32>>,
     /// The signal that ended each step, filled in with `codes`.
     signals: Vec<Option<i32>>,
+    /// Whether each step is one the compiler hardened ([`Step::hardened`]), in step order.
+    hardened: Vec<bool>,
     finished: Vec<bool>,
     started: Instant,
     /// When every step was first seen to have exited, which bounds the wait for the pipes.
@@ -2230,6 +2249,11 @@ impl Background {
     /// [`Ran::closed`]).
     pub fn closed(&self) -> Vec<bool> {
         closed_by_the_next(&self.codes, &self.signals)
+    }
+
+    /// Which steps the compiler hardened, in step order (see [`Ran::hardened`]).
+    pub fn hardened(&self) -> &[bool] {
+        &self.hardened
     }
 
     /// Kill every step, and keep what it printed.
@@ -2535,7 +2559,7 @@ pub fn start_steps_within(
         draining.push(Drain::reading(err_reader));
     }
 
-    let steps = children.len();
+    let count = children.len();
     Ok(Background {
         children,
         // An invariant of the loop above, not a runtime condition: an error return here
@@ -2543,9 +2567,10 @@ pub fn start_steps_within(
         // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
         stdout: tail.expect("the last step's output is always collected"),
         stderr: draining,
-        codes: vec![None; steps],
-        signals: vec![None; steps],
-        finished: vec![false; steps],
+        codes: vec![None; count],
+        signals: vec![None; count],
+        hardened: hardened_of(steps),
+        finished: vec![false; count],
         started: Instant::now(),
         exited: None,
     })

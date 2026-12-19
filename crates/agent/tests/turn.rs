@@ -42730,6 +42730,87 @@ fn a_step_killed_beside_head_is_still_told_as_a_failure() {
     );
 }
 
+/// CMDLINE-18, RUN-13: a Python the compiler started with `-P` that exits non-zero is told to the
+/// planner with the sentence about the option, in the result of a real run, so the wording is the
+/// text a planner receives and not only what `describe` returns. A line the compiler did not
+/// harden (`false`) that fails the same way is told without it. The regressions it rejects are a
+/// result that omits the option the driver added, and a sentence said for every failed line.
+#[test]
+#[cfg(unix)]
+fn a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not() {
+    if cannot_confine_here() {
+        return;
+    }
+    let scratch = Scratch::new("run-status-hardened-python");
+    let Some(real) = bravebot_agent::programs::resolve("python3", std::path::Path::new("/")) else {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    };
+    let versioned = real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("python3."));
+    let new_enough = std::process::Command::new(&real)
+        .args([
+            "-c",
+            "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)",
+        ])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !versioned || !new_enough {
+        eprintln!("skipped: python3 here is not a versioned interpreter of 3.11 or later");
+        return;
+    }
+    std::os::unix::fs::symlink(&real, scratch.path.join("python3")).expect("link the interpreter");
+    let mode = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+
+    let hardened =
+        result_of_running_line(&scratch.path, "./python3 -c 'import nosuchmodule'", mode);
+    assert!(
+        hardened.contains("It failed: step 1 exited 1."),
+        "{hardened}"
+    );
+    assert!(hardened.contains("started python with -P"), "{hardened}");
+    assert!(hardened.contains("PYTHONPATH"), "{hardened}");
+
+    let left_as_written =
+        result_of_running_line(&scratch.path, "./python3 -I -c 'import nosuchmodule'", mode);
+    assert!(
+        left_as_written.contains("It failed: step 1 exited 1."),
+        "{left_as_written}"
+    );
+    assert!(
+        !left_as_written.contains("started python with -P"),
+        "{left_as_written}"
+    );
+
+    // The brief's shape: a sibling module that only the script directory supplies.
+    std::fs::write(scratch.path.join("a.py"), "x = 1\n").expect("write a.py");
+    std::fs::write(scratch.path.join("b.py"), "from a import *\n").expect("write b.py");
+    let sibling = result_of_running_line(&scratch.path, "./python3 b.py", mode);
+    assert!(sibling.contains("It failed: step 1 exited 1."), "{sibling}");
+    assert!(sibling.contains("started python with -P"), "{sibling}");
+    let control = result_of_running_line(&scratch.path, "env PYTHONPATH=. ./python3 b.py", mode);
+    assert!(control.contains("It exited 0."), "{control}");
+    assert!(!control.contains("started python with -P"), "{control}");
+
+    // Marks follow the steps across the pipelines of a line joined with `;`.
+    let later = result_of_running_line(
+        &scratch.path,
+        "./python3 -c 'pass' ; ./python3 -c 'import nosuchmodule'",
+        mode,
+    );
+    assert!(later.contains("It failed: step 2 exited 1."), "{later}");
+    assert!(later.contains("started python with -P"), "{later}");
+    let earlier = result_of_running_line(
+        &scratch.path,
+        "./python3 -c 'pass' ; ./python3 -I -c 'import nosuchmodule'",
+        mode,
+    );
+    assert!(earlier.contains("It failed: step 2 exited 1."), "{earlier}");
+    assert!(!earlier.contains("started python with -P"), "{earlier}");
+}
+
 /// The exit status is structure rather than content, so it is told even where none of the bytes
 /// can be: a planner holding a reference to output it may not read still has to know whether the
 /// program worked.

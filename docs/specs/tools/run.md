@@ -1091,6 +1091,12 @@ steps' places, never from what a step printed.
 On a turn that confines the programs `run` starts, a result with a step that did not exit zero
 adds the sentence [SANDBOX-19](../sandboxing.md#SANDBOX-19) describes, after this one.
 
+A failed stage the compiler started Python with `-P` for ([CMDLINE-18](command-line.md#CMDLINE-18))
+adds a sentence saying so, between the account of the failure and the confinement sentence. It is
+chosen from the plan's marks and the stage's exit code, so it is said for any non-zero exit of that
+stage and never from what the stage printed. A job reported at the end of a turn, at a later look, or
+by `job_output` is told the same way as a run in the foreground.
+
 **Why.** A program's own bytes do not say whether it did what it was asked. A test run prints much
 the same lines whether it passed or failed, a command that fails silently prints nothing at all,
 and a caller left to infer the verdict from the output either re-runs everything or believes
@@ -1117,6 +1123,8 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::a_signal_with_no_name_is_told_by_its_number_alone`
 `verified-by: bravebot_agent::turn::a_job_output_call_names_the_signal_that_ended_a_finished_job`
 `verified-by: bravebot_agent::exec::a_substitution_ended_by_a_signal_is_refused_naming_the_signal`
+`verified-by: bravebot_agent::turn::a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_failed_background_python_is_told_the_driver_started_it_with_p`
 
 <a id="RUN-14"></a>
 ### RUN-14: a quarantined result says what would lift the quarantine

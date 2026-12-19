@@ -901,3 +901,73 @@ fn the_turns_end_does_not_wait_for_a_jobs_pipes_to_drain() {
         "{told:?}"
     );
 }
+
+/// CMDLINE-18, RUN-26, RUN-13: a background job whose hardened Python step exited non-zero is told
+/// with the sentence about the option, and a job whose failed step the compiler did not harden is
+/// not. The regression it rejects is a background path that builds its ending without the plan's
+/// marks, so that only a run in the foreground is told.
+#[cfg(unix)]
+#[test]
+fn a_failed_background_python_is_told_the_driver_started_it_with_p() {
+    use crate::report::{JobEvent, Outcome};
+
+    let Some(real) = crate::programs::resolve("python3", std::path::Path::new("/")) else {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    };
+    let versioned = real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("python3."));
+    let new_enough = std::process::Command::new(&real)
+        .args([
+            "-c",
+            "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)",
+        ])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !versioned || !new_enough {
+        eprintln!("skipped: python3 here is not a versioned interpreter of 3.11 or later");
+        return;
+    }
+
+    let mut jobs = Jobs::new();
+    let python = real.display();
+    start_a_job_and_wait_for_its_steps(&mut jobs, &format!("{python} -c 'import nosuchmodule'"));
+    start_a_job_and_wait_for_its_steps(&mut jobs, &format!("{python} -I -c 'import nosuchmodule'"));
+
+    let told = end_the_turn_over(&mut jobs);
+
+    let [
+        JobEvent::Ended {
+            outcome: hardened, ..
+        },
+        JobEvent::Ended {
+            outcome: as_written,
+            ..
+        },
+    ] = told.as_slice()
+    else {
+        panic!("{told:?}");
+    };
+    assert!(
+        matches!(
+            hardened,
+            Outcome::Failed {
+                hardened_python: true,
+                ..
+            }
+        ),
+        "{hardened:?}"
+    );
+    assert!(
+        matches!(
+            as_written,
+            Outcome::Failed {
+                hardened_python: false,
+                ..
+            }
+        ),
+        "{as_written:?}"
+    );
+}

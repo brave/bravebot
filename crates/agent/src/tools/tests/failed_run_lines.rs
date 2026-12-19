@@ -466,11 +466,112 @@ fn a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is() {
         "step 2 was ended by signal 9 (SIGKILL)"
     );
     assert!(matches!(
-        how_it_ended(&[None, Some(0)], &[Some(13), None], &[true, false], None),
+        how_it_ended(
+            &StepsEnded {
+                codes: &[None, Some(0)],
+                signals: &[Some(13), None],
+                closed: &[true, false],
+                hardened: &[false, false],
+            },
+            None
+        ),
         crate::report::Outcome::Closed { steps } if steps == [1]
     ));
     assert!(matches!(
-        how_it_ended(&[None, None], &[Some(9), Some(9)], &[false, false], None),
+        how_it_ended(
+            &StepsEnded {
+                codes: &[None, None],
+                signals: &[Some(9), Some(9)],
+                closed: &[false, false],
+                hardened: &[false, false],
+            },
+            None
+        ),
         crate::report::Outcome::Failed { .. }
     ));
+}
+
+/// The outcome a line ends with, from the layout `codes` alone, for the CMDLINE-18 tests.
+fn ended_told(codes: &[Option<i32>], hardened: &[bool], confinement: Option<&str>) -> String {
+    let signals = vec![None; codes.len()];
+    let closed = vec![false; codes.len()];
+    how_it_ended(
+        &StepsEnded {
+            codes,
+            signals: &signals,
+            closed: &closed,
+            hardened,
+        },
+        confinement,
+    )
+    .describe()
+}
+
+/// CMDLINE-18: a failed step the compiler started with `-P` is told with the sentence that says
+/// so, in the same answer as the exit code, whether or not the planner may read the output. The
+/// regression it rejects is a result that names the failed step and says nothing of the option the
+/// driver added, which leaves a planner looking for an import error in a script that is fine.
+#[test]
+fn a_failed_hardened_step_is_told_the_driver_started_python_with_p() {
+    let told = ended_told(&[Some(1)], &[true], None);
+    assert!(told.starts_with("It failed: step 1 exited 1. "), "{told}");
+    assert!(told.contains("started python with -P"), "{told}");
+    assert!(told.contains("PYTHONPATH"), "{told}");
+    assert!(!told.contains('\u{2014}'), "{told}");
+}
+
+/// CMDLINE-18: the sentence is said once, before the confinement sentence, so the planner reads
+/// the cause of the exit code before the sandbox. The regression it rejects is a sentence placed
+/// after the confinement text, or one that replaces it.
+#[test]
+fn the_hardened_python_sentence_comes_before_the_confinement_sentence() {
+    let told = ended_told(&[Some(1)], &[true], Some("Confined to the session."));
+    assert_eq!(told.matches("started python with -P").count(), 1, "{told}");
+    let option = told.find("started python with -P").unwrap();
+    let confinement = told.find("Confined to the session.").expect("kept");
+    assert!(option < confinement, "{told}");
+}
+
+/// CMDLINE-18: no sentence where no step the compiler hardened failed. Each case is one the
+/// planner would be misled by: a hardened step that exited 0 beside another step that failed, a
+/// failed step the compiler did not harden, a hardened step a signal ended (it has no exit code to
+/// read), and a line that exited 0. The regression it rejects is a sentence chosen from whether
+/// the line failed and whether any step is hardened, rather than from the failed step being the
+/// hardened one.
+#[test]
+fn the_hardened_python_sentence_needs_the_failed_step_to_be_the_hardened_one() {
+    let beside = ended_told(&[Some(0), Some(1)], &[true, false], None);
+    assert!(
+        beside.starts_with("It failed: step 2 exited 1."),
+        "{beside}"
+    );
+    assert!(!beside.contains("-P"), "{beside}");
+
+    let other = ended_told(&[Some(1), Some(0)], &[false, true], None);
+    assert!(!other.contains("-P"), "{other}");
+
+    let killed = ended_told(&[None], &[true], None);
+    assert!(killed.starts_with("It failed: step 1 ended"), "{killed}");
+    assert!(!killed.contains("-P"), "{killed}");
+
+    assert_eq!(ended_told(&[Some(0)], &[true], None), "It exited 0.");
+}
+
+/// CMDLINE-18, RUN-13: a hardened step `SIGPIPE` ended behind a later step that exited 0 has no
+/// exit code, so another step's failure beside it is not told as the option's. The regression it
+/// rejects is a count that takes a step with no code for a non-zero exit.
+#[test]
+fn a_hardened_step_closed_by_the_next_does_not_earn_the_sentence() {
+    let told = how_it_ended(
+        &StepsEnded {
+            codes: &[None, Some(0), Some(1)],
+            signals: &[Some(13), None, None],
+            closed: &[true, false, false],
+            hardened: &[true, false, false],
+        },
+        None,
+    )
+    .describe();
+    assert!(told.starts_with("It failed: step 3 exited 1."), "{told}");
+    assert!(!told.contains("-P"), "{told}");
 }

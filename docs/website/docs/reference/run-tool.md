@@ -549,6 +549,10 @@ which does not take the option. A script that imports a module from its own dire
 `env PYTHONPATH=. python3 script.py`, or the module packaged. A Python started by another program,
 such as `sh -c 'python3 ...'` or `uv run`, is not changed.
 
+When a step started this way exits non-zero, the agent is told that bravebot started python with
+`-P` and that the script directory is not on the module path. It is told for any non-zero exit of
+that step, because bravebot does not read what the step printed to decide.
+
 ## Something that wants a terminal is refused before it starts
 
 `git rebase -i`, `git add -i`, an editor, a pager without `--no-pager`: refused when the line is
