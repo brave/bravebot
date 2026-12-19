@@ -7,13 +7,16 @@
 
 use crate::config::VoiceConfig;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
+use crate::queue::{Lane, PushError, Queue};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::NullSink;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::websocket::{WebSocket, WsMessage};
+use bravebot_net::websocket::{WebSocket, WsMessage, WsReader, WsWriter};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 /// Name of the single handoff tool exposed to the voice model.
@@ -22,12 +25,58 @@ pub const RUN_TASK_TOOL_NAME: &str = "run_task";
 /// Connection timeout for the initial WebSocket handshake.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Poll timeout so the session thread can service outgoing audio and shutdown signals promptly.
+/// Poll timeout so the reader thread notices a closed session promptly.
 const POLL_TIMEOUT: Duration = Duration::from_millis(20);
 
+/// How long the writer thread waits for a command before it checks whether the session closed.
+const WRITER_WAIT: Duration = Duration::from_millis(100);
+
+/// Commands waiting for the writer thread: about five seconds of microphone audio in 100 ms
+/// chunks, plus control commands. Microphone audio is dropped oldest first beyond this; control
+/// commands are never dropped (see [`crate::queue`]).
+const OUTGOING_BOUND: usize = 64;
+
+/// Events waiting for the session loop. Assistant audio and text deltas are dropped oldest first
+/// beyond this; every other event is kept, and a consumer that lets 512 of them wait ends the
+/// session with an error.
+const INCOMING_BOUND: usize = 512;
+
+impl Lane for ClientCommand {
+    fn droppable(&self) -> bool {
+        matches!(self, Self::SendAudio(_))
+    }
+
+    /// A barge-in cancel is sent before microphone audio that a slow network has not taken yet.
+    fn urgent(&self) -> bool {
+        matches!(self, Self::CancelResponse)
+    }
+}
+
+/// What the reader thread hands to [`OpenAiRealtime::poll`].
+enum Incoming {
+    Event(ProviderEvent),
+    Failed(VoiceError),
+}
+
+impl Lane for Incoming {
+    fn droppable(&self) -> bool {
+        matches!(
+            self,
+            Self::Event(
+                ProviderEvent::AssistantAudioDelta(_) | ProviderEvent::AssistantTextDelta { .. }
+            )
+        )
+    }
+}
+
 /// OpenAI Realtime WebSocket provider.
+///
+/// The socket is read on one thread and written on another, so a stalled write or read never
+/// blocks the session loop that handles microphone audio, playback and barge-in. A write that
+/// fails or times out closes the connection and surfaces as the error `poll` returns next.
 pub struct OpenAiRealtime {
-    ws: WebSocket,
+    outgoing: Arc<Queue<ClientCommand>>,
+    incoming: Arc<Queue<Incoming>>,
 }
 
 impl OpenAiRealtime {
@@ -55,41 +104,121 @@ impl OpenAiRealtime {
         ws.send_text(&update.to_string())
             .map_err(|err| VoiceError::Protocol(err.to_string()))?;
 
-        Ok(Self { ws })
+        Ok(Self::over(ws))
+    }
+
+    /// Run the reader and writer threads for an open connection.
+    fn over(ws: WebSocket) -> Self {
+        let (reader, writer) = ws.split();
+        let outgoing = Arc::new(Queue::new(OUTGOING_BOUND));
+        let incoming = Arc::new(Queue::new(INCOMING_BOUND));
+        {
+            let (incoming, writer) = (Arc::clone(&incoming), writer.clone());
+            thread::spawn(move || read_loop(reader, &incoming, &writer));
+        }
+        {
+            let (outgoing, incoming) = (Arc::clone(&outgoing), Arc::clone(&incoming));
+            thread::spawn(move || write_loop(&outgoing, &incoming, &writer));
+        }
+        Self { outgoing, incoming }
+    }
+}
+
+/// End the session from a network thread: report why, then close the socket so the other network
+/// thread returns.
+fn fail(incoming: &Queue<Incoming>, writer: &WsWriter, error: VoiceError) {
+    incoming.push_final(Incoming::Failed(error));
+    writer.abort();
+}
+
+fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter) {
+    while !incoming.is_closed() {
+        match reader.read() {
+            Ok(None) => {}
+            Ok(Some(WsMessage::Close)) => {
+                fail(incoming, writer, VoiceError::Closed);
+                return;
+            }
+            // OpenAI Realtime uses JSON text frames.
+            Ok(Some(WsMessage::Binary(_))) => {}
+            Ok(Some(WsMessage::Text(text))) => match parse_server_event(&text) {
+                Ok(Some(event)) => match incoming.push(Incoming::Event(event)) {
+                    Ok(()) => {}
+                    Err(PushError::Full) => {
+                        fail(
+                            incoming,
+                            writer,
+                            VoiceError::Protocol(
+                                "voice events were not consumed fast enough".to_string(),
+                            ),
+                        );
+                        return;
+                    }
+                    Err(PushError::Closed) => return,
+                },
+                Ok(None) => {}
+                Err(error) => {
+                    fail(incoming, writer, error);
+                    return;
+                }
+            },
+            Err(_) if incoming.is_closed() => return,
+            Err(err) => {
+                fail(incoming, writer, VoiceError::Protocol(err.to_string()));
+                return;
+            }
+        }
+    }
+}
+
+fn write_loop(outgoing: &Queue<ClientCommand>, incoming: &Queue<Incoming>, writer: &WsWriter) {
+    loop {
+        let Some(command) = outgoing.pop_wait(WRITER_WAIT) else {
+            if outgoing.is_closed() {
+                drop(writer.send_close());
+                return;
+            }
+            if writer.is_closed() {
+                return;
+            }
+            continue;
+        };
+        for payload in encode_client_command(command) {
+            if let Err(err) = writer.send_text(&payload.to_string()) {
+                if !incoming.is_closed() {
+                    fail(incoming, writer, VoiceError::Protocol(err.to_string()));
+                }
+                return;
+            }
+        }
     }
 }
 
 impl VoiceProvider for OpenAiRealtime {
+    /// Queue a command for the writer thread. Never waits on the network.
     fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
-        let payloads = encode_client_command(cmd);
-        for payload in payloads {
-            self.ws
-                .send_text(&payload.to_string())
-                .map_err(|err| VoiceError::Protocol(err.to_string()))?;
+        match self.outgoing.push(cmd) {
+            Ok(()) => Ok(()),
+            Err(PushError::Closed) => Err(VoiceError::Closed),
+            Err(PushError::Full) => Err(VoiceError::Protocol(
+                "voice commands were not sent fast enough".to_string(),
+            )),
         }
-        Ok(())
     }
 
     fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
-        loop {
-            match self.ws.read() {
-                Ok(None) => return Ok(None),
-                Ok(Some(WsMessage::Close)) => return Err(VoiceError::Closed),
-                Ok(Some(WsMessage::Binary(_))) => {
-                    // OpenAI Realtime uses JSON text frames.
-                }
-                Ok(Some(WsMessage::Text(text))) => {
-                    if let Some(event) = parse_server_event(&text)? {
-                        return Ok(Some(event));
-                    }
-                }
-                Err(err) => return Err(VoiceError::Protocol(err.to_string())),
-            }
+        match self.incoming.pop() {
+            Some(Incoming::Event(event)) => Ok(Some(event)),
+            Some(Incoming::Failed(error)) => Err(error),
+            None => Ok(None),
         }
     }
 
+    /// Stop the network threads and send a close frame once queued commands are written. Never
+    /// waits on the network.
     fn close(&mut self) {
-        drop(self.ws.send_close());
+        self.outgoing.close();
+        self.incoming.close();
     }
 }
 
@@ -391,6 +520,23 @@ mod tests {
                 task: "run git status".to_string(),
             })
         );
+    }
+
+    /// A barge-in cancel is written before microphone audio still waiting for the network, and
+    /// is never dropped when the outgoing queue is full of audio.
+    #[test]
+    fn cancel_response_is_queued_ahead_of_microphone_audio_and_survives_a_full_queue() {
+        let queue = Queue::new(OUTGOING_BOUND);
+        for _ in 0..OUTGOING_BOUND {
+            queue.push(ClientCommand::SendAudio(vec![1; 4])).unwrap();
+        }
+        queue.push(ClientCommand::CancelResponse).unwrap();
+        assert_eq!(queue.pop(), Some(ClientCommand::CancelResponse));
+        let mut audio = 0;
+        while let Some(ClientCommand::SendAudio(_)) = queue.pop() {
+            audio += 1;
+        }
+        assert_eq!(audio, OUTGOING_BOUND - 1, "the oldest audio made room");
     }
 
     #[test]

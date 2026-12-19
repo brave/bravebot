@@ -19,7 +19,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::ServerName;
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Maximum time to wait for the remainder of a frame once its first byte has arrived.
@@ -122,6 +123,56 @@ impl Write for WsStream {
             Self::Plain(tcp) => tcp.flush(),
             Self::Tls(tls) => tls.flush(),
         }
+    }
+}
+
+/// The socket shared by the read side and the write side of one connection.
+///
+/// A read and a write each hold `io` for one call, so a reader waiting out its poll timeout delays
+/// a writer by at most that timeout. `closer` is a second handle to the same socket that is used
+/// without taking `io`, so a thread can end the connection while another is blocked in a call on
+/// it. `broken` is set by the first failure that leaves the byte stream in an unknown position (a
+/// write that failed part way through a frame, or a frame cut off mid-read) and by [`Shared::close`].
+/// Every later read and write is refused, so the stream is never used again after it may be corrupt.
+struct Shared {
+    io: Mutex<WsStream>,
+    closer: TcpStream,
+    broken: std::sync::atomic::AtomicBool,
+    /// Held for the whole of one frame, so two frames never interleave on the wire.
+    gate: Mutex<()>,
+    /// A ping's answer that arrived while a frame was being written.
+    pending_pong: Mutex<Option<Vec<u8>>>,
+}
+
+impl Shared {
+    fn new(stream: WsStream) -> Result<Arc<Self>, WsError> {
+        let closer = match &stream {
+            WsStream::Plain(tcp) => tcp.try_clone(),
+            WsStream::Tls(tls) => tls.sock.try_clone(),
+        }
+        .map_err(|err| WsError::Io(err.to_string()))?;
+        Ok(Arc::new(Self {
+            io: Mutex::new(stream),
+            closer,
+            broken: std::sync::atomic::AtomicBool::new(false),
+            gate: Mutex::new(()),
+            pending_pong: Mutex::new(None),
+        }))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, WsStream> {
+        self.io.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_broken(&self) -> bool {
+        self.broken.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Mark the connection unusable and close the socket in both directions.
+    fn close(&self) {
+        self.broken
+            .store(true, std::sync::atomic::Ordering::Release);
+        drop(self.closer.shutdown(Shutdown::Both));
     }
 }
 
@@ -342,16 +393,385 @@ fn open_proxy_tunnel(
     Ok(tcp)
 }
 
-/// An active blocking RFC 6455 WebSocket connection.
-pub struct WebSocket {
-    stream: WsStream,
+/// How long one blocked write call holds the socket before it lets a read in. A write that
+/// cannot make progress is retried in slices of this length, so a reader polling the same TLS
+/// connection is delayed by at most one slice and not by the whole write deadline.
+const WRITE_SLICE: Duration = Duration::from_millis(20);
+
+/// Maximum time one frame may take to leave. Past it the connection is closed.
+const WRITE_DEADLINE: Duration = Duration::from_secs(15);
+
+fn would_block(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+impl Shared {
+    /// Write all of `bytes` and flush, giving up and closing the connection after `deadline`.
+    ///
+    /// A write that fails after part of a frame is out leaves the peer's parser in the middle of a
+    /// frame, so every failure here closes the connection and no later frame is written on it.
+    fn write_fully(&self, bytes: &[u8], deadline: Duration) -> Result<(), WsError> {
+        let started = Instant::now();
+        let mut sent = 0;
+        while sent < bytes.len() {
+            if self.is_broken() {
+                return Err(WsError::Closed);
+            }
+            let step = self.lock().write(&bytes[sent..]);
+            match step {
+                Ok(0) => return Err(self.fail("connection accepted no bytes".to_string())),
+                Ok(n) => sent += n,
+                Err(err) if would_block(&err) => {
+                    if started.elapsed() >= deadline {
+                        return Err(
+                            self.fail("WebSocket write timed out; connection closed".to_string())
+                        );
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(self.fail(err.to_string())),
+            }
+        }
+        loop {
+            if self.is_broken() {
+                return Err(WsError::Closed);
+            }
+            let step = self.lock().flush();
+            match step {
+                Ok(()) => return Ok(()),
+                Err(err) if would_block(&err) => {
+                    if started.elapsed() >= deadline {
+                        return Err(
+                            self.fail("WebSocket write timed out; connection closed".to_string())
+                        );
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(self.fail(err.to_string())),
+            }
+        }
+    }
+
+    /// Close the connection and report why.
+    fn fail(&self, reason: String) -> WsError {
+        self.close();
+        WsError::Io(reason)
+    }
+}
+
+/// The sending half of a connection. Frames are written whole and one at a time.
+#[derive(Clone)]
+pub struct WsWriter {
+    shared: Arc<Shared>,
     is_client: bool,
     rng: SystemRandom,
-    read_timeout: Option<Duration>,
+    write_deadline: Duration,
+}
+
+impl WsWriter {
+    /// Send a UTF-8 text frame.
+    pub fn send_text(&self, text: &str) -> Result<(), WsError> {
+        self.write_frame(OP_TEXT, text.as_bytes())
+    }
+
+    /// Send a close frame, then close the socket. Never fails.
+    pub fn send_close(&self) -> Result<(), WsError> {
+        drop(self.write_frame(OP_CLOSE, &[]));
+        self.shared.close();
+        Ok(())
+    }
+
+    /// Close the socket in both directions without a close frame, so a thread blocked reading or
+    /// writing it returns at once. Every later send fails.
+    pub fn abort(&self) {
+        self.shared.close();
+    }
+
+    /// Whether a failure or [`WsWriter::abort`] has closed the connection.
+    pub fn is_closed(&self) -> bool {
+        self.shared.is_broken()
+    }
+
+    /// Answer a ping without waiting behind a frame that is being written: a pong is queued as the
+    /// next thing the writer sends when another frame holds the connection.
+    fn send_pong(&self, payload: &[u8]) {
+        let Ok(gate) = self.shared.gate.try_lock() else {
+            *self
+                .shared
+                .pending_pong
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(payload.to_vec());
+            return;
+        };
+        drop(self.write_encoded(OP_PONG, payload));
+        drop(gate);
+    }
+
+    fn write_frame(&self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
+        let _gate = self
+            .shared
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let result = self.write_encoded(opcode, payload);
+        let pending = self
+            .shared
+            .pending_pong
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let (Ok(()), Some(pong)) = (&result, pending) {
+            drop(self.write_encoded(OP_PONG, &pong));
+        }
+        result
+    }
+
+    /// Encode one frame into a single buffer and write it. The caller holds the gate.
+    fn write_encoded(&self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
+        let mut frame = Vec::with_capacity(payload.len() + 14);
+        frame.push(0x80 | (opcode & 0x0F));
+
+        let mask_bit: u8 = if self.is_client { 0x80 } else { 0x00 };
+        let len = payload.len();
+        if let Ok(len7) = u8::try_from(len)
+            && len7 < 126
+        {
+            frame.push(mask_bit | len7);
+        } else if let Ok(len16) = u16::try_from(len) {
+            frame.push(mask_bit | 126);
+            frame.extend_from_slice(&len16.to_be_bytes());
+        } else {
+            frame.push(mask_bit | 127);
+            frame.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+
+        if self.is_client {
+            let mask: [u8; 4] = random_bytes(&self.rng)?;
+            frame.extend_from_slice(&mask);
+            frame.extend(
+                payload
+                    .iter()
+                    .enumerate()
+                    .map(|(i, byte)| byte ^ mask[i & 3]),
+            );
+        } else {
+            frame.extend_from_slice(payload);
+        }
+        self.shared.write_fully(&frame, self.write_deadline)
+    }
+}
+
+/// The receiving half of a connection.
+pub struct WsReader {
+    shared: Arc<Shared>,
     mid_frame_deadline: Duration,
+    /// Answers pings on the connection this reads.
+    pong: WsWriter,
+}
+
+/// An active RFC 6455 WebSocket connection. [`WebSocket::split`] separates its two directions so
+/// each can run on a thread of its own.
+pub struct WebSocket {
+    reader: WsReader,
+    writer: WsWriter,
+    read_timeout: Option<Duration>,
+}
+
+impl WsReader {
+    /// Read the next message, returning `Ok(None)` if the read timed out (`WouldBlock`/`TimedOut`).
+    ///
+    /// A failure other than that timeout closes the connection: the position in the byte stream is
+    /// then unknown, so it is never read or written again.
+    pub fn read(&mut self) -> Result<Option<WsMessage>, WsError> {
+        let result = self.read_message();
+        if matches!(&result, Err(err) if !matches!(err, WsError::Closed)) {
+            self.shared.close();
+        }
+        result
+    }
+
+    /// Close the socket so a thread blocked in [`WsReader::read`] or a write returns.
+    pub fn abort(&self) {
+        self.shared.close();
+    }
+
+    fn read_message(&mut self) -> Result<Option<WsMessage>, WsError> {
+        let mut fragmented_op: Option<u8> = None;
+        let mut assembled: Vec<u8> = Vec::new();
+
+        loop {
+            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none())? else {
+                return Ok(None);
+            };
+            match opcode {
+                OP_PING => self.pong.send_pong(&payload),
+                OP_PONG => {}
+                OP_CLOSE => return Ok(Some(WsMessage::Close)),
+                OP_TEXT | OP_BINARY => {
+                    if fin && fragmented_op.is_none() {
+                        return decode_data_message(opcode, payload);
+                    }
+                    fragmented_op = Some(opcode);
+                    assembled.extend_from_slice(&payload);
+                    if assembled.len() > MAX_FRAME_BYTES {
+                        return Err(WsError::Io(
+                            "WebSocket message exceeds size cap".to_string(),
+                        ));
+                    }
+                }
+                OP_CONT => {
+                    assembled.extend_from_slice(&payload);
+                    if assembled.len() > MAX_FRAME_BYTES {
+                        return Err(WsError::Io(
+                            "WebSocket message exceeds size cap".to_string(),
+                        ));
+                    }
+                    if fin && let Some(op) = fragmented_op.take() {
+                        return decode_data_message(op, assembled);
+                    }
+                }
+                other => {
+                    return Err(WsError::Io(format!("unsupported WebSocket opcode {other}")));
+                }
+            }
+        }
+    }
+
+    fn read_exact_bytes(
+        &mut self,
+        buf: &mut [u8],
+        allow_initial_timeout: bool,
+    ) -> Result<bool, WsError> {
+        let mut offset = 0;
+        let started = Instant::now();
+        while offset < buf.len() {
+            if self.shared.is_broken() {
+                return Err(WsError::Closed);
+            }
+            let step = self.shared.lock().read(&mut buf[offset..]);
+            match step {
+                Ok(0) => return Err(WsError::Closed),
+                Ok(n) => offset += n,
+                Err(err) if would_block(&err) => {
+                    if offset == 0 && allow_initial_timeout {
+                        return Ok(false);
+                    }
+                    if started.elapsed() >= self.mid_frame_deadline {
+                        return Err(WsError::Io(
+                            "WebSocket timed out mid-frame waiting for peer".to_string(),
+                        ));
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(WsError::Io(err.to_string())),
+            }
+        }
+        Ok(true)
+    }
+
+    fn read_frame(
+        &mut self,
+        allow_initial_timeout: bool,
+    ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
+        let mut head = [0u8; 2];
+        match self.read_exact_bytes(&mut head[..1], allow_initial_timeout) {
+            Ok(false) => return Ok(None),
+            Ok(true) => {}
+            Err(WsError::Closed) => return Ok(Some((true, OP_CLOSE, Vec::new()))),
+            Err(err) => return Err(err),
+        }
+        self.read_exact_bytes(&mut head[1..2], false)?;
+
+        let fin = (head[0] & 0x80) != 0;
+        let opcode = head[0] & 0x0F;
+        let masked = (head[1] & 0x80) != 0;
+        let len_code = head[1] & 0x7F;
+
+        let payload_len: usize = match len_code {
+            0..=125 => usize::from(len_code),
+            126 => {
+                let mut ext = [0u8; 2];
+                self.read_exact_bytes(&mut ext, false)?;
+                usize::from(u16::from_be_bytes(ext))
+            }
+            127 => {
+                let mut ext = [0u8; 8];
+                self.read_exact_bytes(&mut ext, false)?;
+                let len64 = u64::from_be_bytes(ext);
+                usize::try_from(len64)
+                    .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
+            }
+            _ => return Err(WsError::Io("invalid WebSocket length code".to_string())),
+        };
+
+        if payload_len > MAX_FRAME_BYTES {
+            return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
+        }
+
+        let mask = if masked {
+            let mut m = [0u8; 4];
+            self.read_exact_bytes(&mut m, false)?;
+            Some(m)
+        } else {
+            None
+        };
+
+        let mut payload = vec![0u8; payload_len];
+        if payload_len > 0 {
+            self.read_exact_bytes(&mut payload, false)?;
+        }
+        if let Some(m) = mask {
+            for (i, byte) in payload.iter_mut().enumerate() {
+                *byte ^= m[i & 3];
+            }
+        }
+
+        Ok(Some((fin, opcode, payload)))
+    }
 }
 
 impl WebSocket {
+    fn from_stream(
+        stream: WsStream,
+        is_client: bool,
+        rng: SystemRandom,
+        read_timeout: Option<Duration>,
+    ) -> Result<Self, WsError> {
+        // A write call returns after one slice, so a blocked write never holds the socket against
+        // the reader for longer than that. The frame's own deadline is `WRITE_DEADLINE`.
+        stream
+            .set_write_timeout(Some(WRITE_SLICE))
+            .map_err(|err| WsError::Io(err.to_string()))?;
+        let shared = Shared::new(stream)?;
+        let writer = WsWriter {
+            shared: Arc::clone(&shared),
+            is_client,
+            rng,
+            write_deadline: WRITE_DEADLINE,
+        };
+        let reader = WsReader {
+            shared,
+            mid_frame_deadline: MID_FRAME_DEADLINE,
+            pong: writer.clone(),
+        };
+        Ok(Self {
+            reader,
+            writer,
+            read_timeout,
+        })
+    }
+
+    /// Separate the two directions. The reader and the writer may then be moved to different
+    /// threads: a write blocked on a stalled peer never stops a read, and the other way round.
+    /// Either half can close the connection ([`WsWriter::abort`]), which ends a call the other half
+    /// is blocked in.
+    pub fn split(self) -> (WsReader, WsWriter) {
+        (self.reader, self.writer)
+    }
+
     /// Open a policy-gated WebSocket connection to `url` using the shared [`Transport`]
     /// (honouring NET-1, NET-7, and NET-8).
     pub fn connect<S: Sink>(
@@ -450,13 +870,7 @@ impl WebSocket {
             ));
         }
 
-        Ok(Self {
-            stream,
-            is_client: true,
-            rng,
-            read_timeout: Some(timeout),
-            mid_frame_deadline: MID_FRAME_DEADLINE,
-        })
+        Self::from_stream(stream, true, rng, Some(timeout))
     }
 
     /// Accept a plain WebSocket server handshake on a loopback TCP stream.
@@ -504,228 +918,52 @@ impl WebSocket {
             .map_err(|err| WsError::Handshake(err.to_string()))?;
 
         Ok((
-            Self {
-                stream: ws_stream,
-                is_client: false,
-                rng: SystemRandom::new(),
-                read_timeout: None,
-                mid_frame_deadline: MID_FRAME_DEADLINE,
-            },
+            Self::from_stream(ws_stream, false, SystemRandom::new(), None)?,
             captured_headers,
         ))
     }
 
     #[cfg(test)]
     fn set_mid_frame_deadline(&mut self, deadline: Duration) {
-        self.mid_frame_deadline = deadline;
+        self.reader.mid_frame_deadline = deadline;
+    }
+
+    /// Set how long one frame may take to leave before the connection is closed.
+    pub fn set_write_deadline(&mut self, deadline: Duration) {
+        self.writer.write_deadline = deadline;
+    }
+
+    /// Write raw bytes to the socket, bypassing framing, to stage a malformed or partial frame.
+    #[cfg(test)]
+    fn write_raw(&self, bytes: &[u8]) {
+        let mut stream = self.writer.shared.lock();
+        drop(stream.write_all(bytes));
+        drop(stream.flush());
     }
 
     /// Set the read timeout on the underlying socket so polling can yield cleanly.
     pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> Result<(), WsError> {
         self.read_timeout = timeout;
-        self.stream
+        self.reader
+            .shared
+            .lock()
             .set_read_timeout(timeout)
-            .map_err(|err| WsError::Io(err.to_string()))
-    }
-
-    /// Set the write timeout on the underlying socket.
-    pub fn set_write_timeout(&mut self, timeout: Option<Duration>) -> Result<(), WsError> {
-        self.stream
-            .set_write_timeout(timeout)
             .map_err(|err| WsError::Io(err.to_string()))
     }
 
     /// Send a UTF-8 text frame.
     pub fn send_text(&mut self, text: &str) -> Result<(), WsError> {
-        self.write_frame(OP_TEXT, text.as_bytes())
+        self.writer.send_text(text)
     }
 
-    /// Send a close frame cleanly.
+    /// Send a close frame, then close the socket.
     pub fn send_close(&mut self) -> Result<(), WsError> {
-        drop(self.write_frame(OP_CLOSE, &[]));
-        Ok(())
+        self.writer.send_close()
     }
 
     /// Read the next message, returning `Ok(None)` if the read timed out (`WouldBlock`/`TimedOut`).
     pub fn read(&mut self) -> Result<Option<WsMessage>, WsError> {
-        let mut fragmented_op: Option<u8> = None;
-        let mut assembled: Vec<u8> = Vec::new();
-
-        loop {
-            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none())? else {
-                return Ok(None);
-            };
-            match opcode {
-                OP_PING => {
-                    drop(self.write_frame(OP_PONG, &payload));
-                }
-                OP_PONG => {}
-                OP_CLOSE => return Ok(Some(WsMessage::Close)),
-                OP_TEXT | OP_BINARY => {
-                    if fin && fragmented_op.is_none() {
-                        return decode_data_message(opcode, payload);
-                    }
-                    fragmented_op = Some(opcode);
-                    assembled.extend_from_slice(&payload);
-                    if assembled.len() > MAX_FRAME_BYTES {
-                        return Err(WsError::Io(
-                            "WebSocket message exceeds size cap".to_string(),
-                        ));
-                    }
-                }
-                OP_CONT => {
-                    assembled.extend_from_slice(&payload);
-                    if assembled.len() > MAX_FRAME_BYTES {
-                        return Err(WsError::Io(
-                            "WebSocket message exceeds size cap".to_string(),
-                        ));
-                    }
-                    if fin && let Some(op) = fragmented_op.take() {
-                        return decode_data_message(op, assembled);
-                    }
-                }
-                other => {
-                    return Err(WsError::Io(format!("unsupported WebSocket opcode {other}")));
-                }
-            }
-        }
-    }
-
-    fn write_frame(&mut self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
-        let mut header = Vec::with_capacity(14);
-        header.push(0x80 | (opcode & 0x0F));
-
-        let mask_bit: u8 = if self.is_client { 0x80 } else { 0x00 };
-        let len = payload.len();
-        if let Ok(len7) = u8::try_from(len)
-            && len7 < 126
-        {
-            header.push(mask_bit | len7);
-        } else if let Ok(len16) = u16::try_from(len) {
-            header.push(mask_bit | 126);
-            header.extend_from_slice(&len16.to_be_bytes());
-        } else {
-            header.push(mask_bit | 127);
-            header.extend_from_slice(&(len as u64).to_be_bytes());
-        }
-
-        if self.is_client {
-            let mask: [u8; 4] = random_bytes(&self.rng)?;
-            header.extend_from_slice(&mask);
-            self.stream
-                .write_all(&header)
-                .map_err(|err| WsError::Io(err.to_string()))?;
-            let mut masked = payload.to_vec();
-            for (i, byte) in masked.iter_mut().enumerate() {
-                *byte ^= mask[i & 3];
-            }
-            self.stream
-                .write_all(&masked)
-                .map_err(|err| WsError::Io(err.to_string()))?;
-        } else {
-            self.stream
-                .write_all(&header)
-                .map_err(|err| WsError::Io(err.to_string()))?;
-            self.stream
-                .write_all(payload)
-                .map_err(|err| WsError::Io(err.to_string()))?;
-        }
-        self.stream
-            .flush()
-            .map_err(|err| WsError::Io(err.to_string()))
-    }
-
-    fn read_exact_bytes(
-        &mut self,
-        buf: &mut [u8],
-        allow_initial_timeout: bool,
-    ) -> Result<bool, WsError> {
-        let mut offset = 0;
-        let started = Instant::now();
-        while offset < buf.len() {
-            match self.stream.read(&mut buf[offset..]) {
-                Ok(0) => return Err(WsError::Closed),
-                Ok(n) => offset += n,
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    if offset == 0 && allow_initial_timeout {
-                        return Ok(false);
-                    }
-                    if started.elapsed() >= self.mid_frame_deadline {
-                        return Err(WsError::Io(
-                            "WebSocket timed out mid-frame waiting for peer".to_string(),
-                        ));
-                    }
-                }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) => return Err(WsError::Io(err.to_string())),
-            }
-        }
-        Ok(true)
-    }
-
-    fn read_frame(
-        &mut self,
-        allow_initial_timeout: bool,
-    ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
-        let mut head = [0u8; 2];
-        match self.read_exact_bytes(&mut head[..1], allow_initial_timeout) {
-            Ok(false) => return Ok(None),
-            Ok(true) => {}
-            Err(WsError::Closed) => return Ok(Some((true, OP_CLOSE, Vec::new()))),
-            Err(err) => return Err(err),
-        }
-        self.read_exact_bytes(&mut head[1..2], false)?;
-
-        let fin = (head[0] & 0x80) != 0;
-        let opcode = head[0] & 0x0F;
-        let masked = (head[1] & 0x80) != 0;
-        let len_code = head[1] & 0x7F;
-
-        let payload_len: usize = match len_code {
-            0..=125 => usize::from(len_code),
-            126 => {
-                let mut ext = [0u8; 2];
-                self.read_exact_bytes(&mut ext, false)?;
-                usize::from(u16::from_be_bytes(ext))
-            }
-            127 => {
-                let mut ext = [0u8; 8];
-                self.read_exact_bytes(&mut ext, false)?;
-                let len64 = u64::from_be_bytes(ext);
-                usize::try_from(len64)
-                    .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
-            }
-            _ => unreachable!(),
-        };
-
-        if payload_len > MAX_FRAME_BYTES {
-            return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
-        }
-
-        let mask = if masked {
-            let mut m = [0u8; 4];
-            self.read_exact_bytes(&mut m, false)?;
-            Some(m)
-        } else {
-            None
-        };
-
-        let mut payload = vec![0u8; payload_len];
-        if payload_len > 0 {
-            self.read_exact_bytes(&mut payload, false)?;
-        }
-        if let Some(m) = mask {
-            for (i, byte) in payload.iter_mut().enumerate() {
-                *byte ^= m[i & 3];
-            }
-        }
-
-        Ok(Some((fin, opcode, payload)))
+        self.reader.read()
     }
 }
 
@@ -988,14 +1226,13 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (tcp, _) = listener.accept().unwrap();
-            let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
             // Write a raw frame header claiming 32 MiB payload (> 16 MiB cap).
             let mut bad_header = [0u8; 10];
             bad_header[0] = 0x81; // FIN | TEXT
             bad_header[1] = 127; // 64-bit length
             bad_header[2..10].copy_from_slice(&(32_u64 * 1024 * 1024).to_be_bytes());
-            drop(ws.stream.write_all(&bad_header));
-            drop(ws.stream.flush());
+            ws.write_raw(&bad_header);
         });
         let mut client = WebSocket::connect_with_transport(
             &mut policy,
@@ -1065,6 +1302,158 @@ mod tests {
         assert!(broken_client.rustls_client_config().is_err());
     }
 
+    /// A peer that accepts the connection and never reads it, so the socket buffers fill once
+    /// enough is written. The server thread sends whatever text it is handed and reports how many
+    /// bytes it received after the channel closes.
+    fn connect_to_a_peer_that_never_reads(
+        write_deadline: Duration,
+    ) -> (
+        WebSocket,
+        std::sync::mpsc::Sender<String>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (to_server, from_client) = std::sync::mpsc::channel::<String>();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            while let Ok(text) = from_client.recv_timeout(Duration::from_secs(10)) {
+                ws.writer.send_text(&text).unwrap();
+            }
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        client.set_write_deadline(write_deadline);
+        (client, to_server, server)
+    }
+
+    /// Frames of this size fill the loopback socket buffers within a few sends.
+    const BIG_FRAME: usize = 8 * 1024 * 1024;
+
+    /// A write that stops making progress after part of a frame is out closes the connection and
+    /// reports an error, and a later frame is refused instead of being written after the partial
+    /// one, so the peer never parses a second frame out of the middle of the first.
+    #[test]
+    fn write_timeout_mid_frame_closes_the_connection_and_refuses_later_frames() {
+        let (client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_millis(300));
+        let big = "a".repeat(BIG_FRAME);
+        let mut failure = None;
+        for _ in 0..16 {
+            if let Err(err) = client.writer.send_text(&big) {
+                failure = Some(err);
+                break;
+            }
+        }
+        assert!(
+            failure.is_some(),
+            "a peer that reads nothing stalls a write"
+        );
+        let failure = failure.unwrap();
+        assert!(
+            matches!(&failure, WsError::Io(msg) if msg.contains("timed out")),
+            "expected a write timeout, got {failure:?}"
+        );
+        assert!(client.writer.is_closed(), "the connection is closed");
+
+        let later = client.writer.send_text("later");
+        assert!(matches!(later, Err(WsError::Closed)), "got {later:?}");
+        drop(to_server);
+        server.join().unwrap();
+    }
+
+    /// A write blocked on a peer that reads nothing does not stop the same connection from
+    /// delivering a message the peer sent, so microphone audio waiting on the network cannot hold
+    /// back playback or barge-in events. Aborting then frees the blocked writer at once.
+    #[test]
+    fn stalled_write_does_not_delay_a_read_of_what_the_peer_sent() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_secs(60));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let (progress_tx, progress_rx) = std::sync::mpsc::channel();
+        let sender = {
+            let writer = writer.clone();
+            std::thread::spawn(move || {
+                let big = "b".repeat(BIG_FRAME);
+                loop {
+                    progress_tx.send(()).ok();
+                    if let Err(err) = writer.send_text(&big) {
+                        return err;
+                    }
+                }
+            })
+        };
+        // The writer reports before each send, so no report for a second means the last send is
+        // blocked on the peer.
+        let mut started = 0;
+        while progress_rx.recv_timeout(Duration::from_secs(1)).is_ok() {
+            started += 1;
+        }
+        assert!(started >= 1, "the writer started sending");
+
+        to_server.send("barge-in".to_string()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut received = None;
+        while Instant::now() < deadline && received.is_none() {
+            received = reader.read().unwrap();
+        }
+        assert_eq!(
+            received,
+            Some(WsMessage::Text("barge-in".to_string())),
+            "the read completes while the write is blocked"
+        );
+        assert!(
+            !writer.is_closed(),
+            "the write is still waiting, not failed"
+        );
+
+        let aborted_at = Instant::now();
+        writer.abort();
+        let outcome = sender.join().unwrap();
+        assert!(
+            aborted_at.elapsed() < Duration::from_secs(5),
+            "abort ends the blocked write promptly"
+        );
+        assert!(matches!(outcome, WsError::Closed | WsError::Io(_)));
+        drop(to_server);
+        server.join().unwrap();
+    }
+
+    /// After a write failure closes the connection, the reader reports the connection closed too.
+    #[test]
+    fn read_after_a_failed_write_reports_the_connection_closed() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_millis(200));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let big = "c".repeat(BIG_FRAME);
+        while writer.send_text(&big).is_ok() {}
+        let after = reader.read();
+        assert!(
+            matches!(after, Ok(Some(WsMessage::Close)) | Err(WsError::Closed)),
+            "got {after:?}"
+        );
+        drop(to_server);
+        server.join().unwrap();
+    }
+
     #[test]
     fn refuses_stalled_mid_frame_peer_after_deadline() {
         use std::net::TcpListener;
@@ -1074,10 +1463,9 @@ mod tests {
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         let server = std::thread::spawn(move || {
             let (tcp, _) = listener.accept().unwrap();
-            let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
             // Send only the first byte of a text frame header and then stall without closing.
-            drop(ws.stream.write_all(&[0x81]));
-            drop(ws.stream.flush());
+            ws.write_raw(&[0x81]);
             done_rx.recv_timeout(Duration::from_secs(5)).ok();
         });
 
