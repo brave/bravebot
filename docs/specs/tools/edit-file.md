@@ -266,9 +266,12 @@ the text read once, each to the text the pair before it left, so a later pair ma
 earlier one wrote. `replace_all` applies to every pair. [EDIT-1](#EDIT-1) holds for each pair, and a
 call whose pairs together leave the file as it was is refused as unchanged. A refusal names the
 pair, as `edit 2 of 3`, and no pair is applied: the file is edited in full or not at all. Where the
-named pair's refusal is a missing passage, [EDIT-1](#EDIT-1)'s excerpt or already-present statement
-is drawn from the text the pairs before it left, which is what the named pair was actually compared
-against, and not the file as `path` first read it.
+named pair's refusal is a missing passage, [EDIT-1](#EDIT-1)'s excerpt is drawn from the text the
+pairs before it left, which is what the named pair was actually compared against, and not the file
+as `path` first read it. The already-present statement is drawn from the file as `path` first read
+it, not the text the pairs before it left: nothing from this call reaches the file until every pair
+matches, so text an earlier pair left only in that running text has not landed, and the statement
+would say otherwise.
 
 The person is asked once, about one diff of the combined result, and [EDIT-4](#EDIT-4) shows each
 changed region of it. [EDIT-2](#EDIT-2) and the planner-argument gate apply to every pair.
@@ -283,6 +286,8 @@ routing value a person approves alone ([TOOL-2](tool-surface.md)).
 `verified-by: bravebot_agent::turn::a_later_edit_matches_the_text_an_earlier_one_wrote`
 `verified-by: bravebot_agent::turn::edits_beside_a_single_pair_or_cancelling_out_are_refused`
 `verified-by: bravebot_agent::turn::a_malformed_edits_argument_is_refused_without_asking_or_writing`
+`verified-by: bravebot_agent::turn::a_missing_passage_among_several_is_not_told_an_earlier_pairs_text_already_landed`
+`verified-by: bravebot_agent::replace::not_found_hint_does_not_call_a_still_failing_pair_already_present`
 
 <a id="EDIT-7"></a>
 ### EDIT-7: the result says what a running language server found wrong
