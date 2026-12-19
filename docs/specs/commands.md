@@ -2501,7 +2501,10 @@ never starts a turn on them without asking. Every task is put to the person befo
 whatever it says, since the program cannot know in advance whether a task writes files or runs
 commands. The question shows the whole task behind the margin that marks words somebody else wrote,
 and a key answers it: `y` runs the task, and `n`, Esc, Ctrl-C and a terminal that cannot be read
-decline it. No key is chosen from what the task says. A declined task starts no turn, writes nothing
+decline it. No key is chosen from what the task says. The question is put only while the box holds
+no draft and the Sessions screen is not showing, as a plugin's question is, so a key typed into a
+draft is never taken as the answer. The task waits until then, and a second task that arrives while
+one waits is declined the same way. A declined task starts no turn, writes nothing
 to the transcript, and is answered to the voice model with a fixed sentence the program wrote, so the
 voice session leaves its waiting state.
 
@@ -2518,11 +2521,11 @@ session's own policy, whose release plan names one slot, `task_result`, so the g
 release in the trail and refuses any other slot. Where the gate refuses, the voice model is sent a
 fixed sentence the program wrote and not the reply.
 
-**Why.** Before this, a sentence the voice model wrote began a planner turn that could write files
-and run commands with nobody asked, and the planner's whole reply, which may hold a file's text or a
-web page, went to a hosted model unbounded and unrecorded. A key from the person is the only thing
-that can say the audio was theirs, and a count and a plan fixed before the reply exists bound what
-leaves without the program reading the reply.
+**Why.** A sentence a voice model wrote from audio that need not be the person's would start a turn
+that can write files and run commands with nobody asked, and the planner's whole reply, which may
+hold a file's text or a web page, would go to a hosted model unbounded and unrecorded. A key from
+the person is the only thing that can say the audio was theirs, and a count and a plan fixed before
+the reply exists bound what leaves without the program reading the reply.
 
 `verified-by: bravebot_tui::confirm::voice::the_question_shows_the_task_behind_the_margin`
 `verified-by: bravebot_tui::confirm::voice::only_a_y_runs_the_task_and_every_other_answer_declines`
@@ -2531,9 +2534,12 @@ leaves without the program reading the reply.
 `verified-by: bravebot_tui::app::voice::a_declined_voice_task_starts_no_turn_and_is_answered_with_the_fixed_sentence`
 `verified-by: bravebot_tui::app::voice::an_interrupted_question_declines_the_voice_task`
 `verified-by: bravebot_tui::app::voice::a_confirmed_voice_task_starts_the_turn_and_sends_nothing_yet`
+`verified-by: bravebot_tui::app::voice::a_voice_task_is_asked_about_only_while_the_box_holds_no_draft`
+`verified-by: bravebot_tui::app::voice::a_second_voice_task_while_one_is_held_is_declined_and_the_first_is_kept`
 `verified-by: bravebot_tui::app::tests::naming::a_name_in_a_voice_task_gives_the_turn_no_file`
 `verified-by: bravebot_core::policy::a_voice_task_is_recorded_as_spoken_and_confirmed_and_does_not_lower_the_context`
 `verified-by: bravebot_agent::turn::a_voice_task_is_labelled_and_recorded_as_a_voice_models_words`
 `verified-by: bravebot_tui::state::voice::a_long_summary_is_cut_and_carries_the_notice_and_a_short_one_is_unchanged`
+`verified-by: bravebot_tui::state::voice::a_long_failure_and_a_long_stop_are_cut_after_their_prefix`
 `verified-by: bravebot_voice::session::a_task_result_is_released_through_the_plan_and_the_trail_records_it`
 `verified-by: bravebot_voice::session::a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent`

@@ -240,6 +240,30 @@ mod tests {
         assert!(!summary.contains("tail"));
     }
 
+    /// Rejects a failure or a stop whose text is handed to the voice model uncut, which the cap on
+    /// an assistant reply alone does not catch.
+    #[test]
+    fn a_long_failure_and_a_long_stop_are_cut_after_their_prefix() {
+        let long = format!("{}tail", "é".repeat(VOICE_SUMMARY_MAX_CHARS));
+        let capped = format!(
+            "{} {}",
+            "é".repeat(VOICE_SUMMARY_MAX_CHARS),
+            t!(voice_summary_shortened)
+        );
+
+        let mut failed = Session::new("none");
+        failed.transcript.push(Entry::failure(long.clone()));
+        let summary = failed.voice_task_summary_since(0);
+        assert_eq!(summary, format!("The task failed: {capped}"));
+        assert!(!summary.contains("tail"));
+
+        let mut stopped = Session::new("none");
+        stopped.transcript.push(Entry::stopped(long));
+        let summary = stopped.voice_task_summary_since(0);
+        assert_eq!(summary, format!("The task was stopped: {capped}"));
+        assert!(!summary.contains("tail"));
+    }
+
     #[test]
     fn indicator_is_none_when_off_and_shows_phase_when_active() {
         let mut ui = VoiceUi::default();

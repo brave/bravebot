@@ -47,6 +47,54 @@ pub(super) fn settle_voice_task(
     }
 }
 
+/// The task, if any, whose question may be put now. Called on every pass of the event loop.
+///
+/// A task drained from the voice events is held in `pending` until the box holds no draft and the
+/// Sessions screen is not showing (see `may_put_a_question`), so a key typed into a draft is never
+/// taken as the answer to a question the person has not read. Nothing here reads the task's words.
+pub(super) fn voice_task_to_ask(
+    session: &mut Session,
+    pending: &mut Option<DelegatedVoiceTask>,
+    needs_draw: &mut bool,
+) -> Option<DelegatedVoiceTask> {
+    if let Some(drained) = drain_voice_events(session, needs_draw) {
+        hold_voice_task(session, pending, drained);
+    }
+    ready_voice_task(session, pending)
+}
+
+/// Keep `drained` to be asked about later. While one task is already held, the later one is
+/// declined with the driver's own sentence, so it never runs unasked and its call is answered.
+fn hold_voice_task(
+    session: &mut Session,
+    pending: &mut Option<DelegatedVoiceTask>,
+    drained: DelegatedVoiceTask,
+) {
+    if pending.is_none() {
+        *pending = Some(drained);
+    } else {
+        settle_voice_task(session, drained, crate::confirm::Answer::Reject);
+    }
+}
+
+/// The held task, when its question may be put now. A task whose voice session has ended is
+/// dropped: there is no call left to answer. Decided from the voice session, the box and the
+/// screen, and never from the task.
+fn ready_voice_task(
+    session: &Session,
+    pending: &mut Option<DelegatedVoiceTask>,
+) -> Option<DelegatedVoiceTask> {
+    if session.voice_handle().is_none() {
+        *pending = None;
+        return None;
+    }
+    if super::may_put_a_question(session) {
+        pending.take()
+    } else {
+        None
+    }
+}
+
 /// Handle `/voice [on | off | mute | status]`.
 pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argument: &str) {
     let word = argument.trim().to_ascii_lowercase();
@@ -455,12 +503,16 @@ mod tests {
         ));
         let mut needs_draw = false;
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut delegated = None;
-        while Instant::now() < deadline && delegated.is_none() {
-            delegated = drain_voice_events(&mut session, &mut needs_draw);
+        loop {
+            if let Some(delegated) = drain_voice_events(&mut session, &mut needs_draw) {
+                return (session, delegated, sent);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the voice model's task was drained within two seconds"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
-        (session, delegated.unwrap(), sent)
     }
 
     fn tool_results_now(sent: &Sent) -> Vec<(String, String)> {
@@ -531,7 +583,7 @@ mod tests {
         stop_voice(&mut session);
     }
 
-    /// A confirmed task starts the turn as before and returns the call to answer when it ends. No
+    /// A confirmed task starts the turn and returns the call to answer when it ends. No
     /// result is sent to the voice model yet: the summary goes back after the turn.
     ///
     /// Rejects: a confirm that does not start the turn, or one that answers the voice model with a
@@ -555,6 +607,66 @@ mod tests {
         // so a fixed delay is the only way to give a stray result time to arrive.
         std::thread::sleep(Duration::from_millis(50));
         assert!(tool_results_now(&sent).is_empty());
+        stop_voice(&mut session);
+    }
+
+    /// A task the voice model hands over is not asked about while the box holds a draft, so a key
+    /// typed into the draft is never taken as the answer to a question the person has not read. No
+    /// turn starts and the voice model is sent nothing. Once the box is empty the same task is
+    /// handed out to be asked about, once. The decision reads the box and the screen, not the task.
+    ///
+    /// Rejects: a question put over a draft, a task lost while the box held one, and a task asked
+    /// about twice.
+    #[test]
+    fn a_voice_task_is_asked_about_only_while_the_box_holds_no_draft() {
+        let (mut session, drained, sent) = a_session_asked_for("run the tests");
+        let mut pending = Some(drained);
+        session.paste("today");
+        let turns_before = session.turns;
+
+        assert!(ready_voice_task(&session, &mut pending).is_none());
+        assert!(
+            pending.is_some(),
+            "the task was lost while the box held a draft"
+        );
+        assert_eq!(session.turns, turns_before);
+        assert_ne!(session.status, Status::Working);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(tool_results_now(&sent).is_empty());
+
+        session.clear_input();
+        let asked = ready_voice_task(&session, &mut pending);
+        assert_eq!(asked.map(|task| task.call_id), Some("call_1".to_string()));
+        assert!(pending.is_none());
+        assert!(ready_voice_task(&session, &mut pending).is_none());
+        stop_voice(&mut session);
+    }
+
+    /// A task that arrives while another is held is declined with the fixed sentence and does not
+    /// replace the held one, so none runs unasked and every call is answered.
+    ///
+    /// Rejects: a second task that overwrites the first, runs, or leaves its call unanswered.
+    #[test]
+    fn a_second_voice_task_while_one_is_held_is_declined_and_the_first_is_kept() {
+        let (mut session, first, sent) = a_session_asked_for("first");
+        let mut pending = Some(first);
+        let second = DelegatedVoiceTask {
+            call_id: "call_2".to_string(),
+            task: "second".to_string(),
+        };
+        let turns_before = session.turns;
+
+        hold_voice_task(&mut session, &mut pending, second);
+
+        assert_eq!(session.turns, turns_before);
+        assert_eq!(
+            pending.as_ref().map(|task| task.call_id.as_str()),
+            Some("call_1")
+        );
+        assert_eq!(
+            tool_results(&sent),
+            vec![("call_2".to_string(), t!(voice_task_declined).to_string())]
+        );
         stop_voice(&mut session);
     }
 
