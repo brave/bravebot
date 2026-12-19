@@ -594,6 +594,8 @@ last list and it writes no more of the cache for them.
 `verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_named_directly_in_a_later_result`
 `verified-by: bravebot_agent::deferred_tools::the_description_and_the_answer_of_a_load_say_it_lasts_for_the_session`
 `verified-by: bravebot_agent::deferred_tools::a_delegate_is_not_told_its_load_lasts_for_the_session`
+
+`verified-by: bravebot_cli::running::a_tool_loaded_in_one_round_of_a_goal_run_is_offered_from_the_first_request_of_each_later_round`
 `verified-by: bravebot_cli::running::a_tool_loaded_on_one_line_is_offered_from_the_first_request_of_each_later_line`
 `verified-by: bravebot_cli::running::a_tool_loaded_on_one_plain_line_is_offered_from_the_first_request_of_the_next`
 `verified-by: bravebot_cli::running::a_continued_run_offers_the_tool_the_session_loaded_from_its_first_request`

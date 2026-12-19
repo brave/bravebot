@@ -31912,6 +31912,88 @@ fn a_goal_run_whose_stderr_was_closed_still_finishes() {
     );
 }
 
+/// TOOL-8, CLI-35: a tool the planner loads in one round of a `--goal` run is offered from the first
+/// request of each round the judge sends the work back for, and the round after that still has it.
+/// The control is the first request of the run, which does not offer `repo_map`, and the request
+/// after the load, which does. The planner loads it in the first round only, and the judge sends the
+/// work back twice, so the third round's list can hold the tool only if the second round handed on
+/// the tool it was given as well as the ones it loaded.
+///
+/// Rejects a round made from the first round's task alone, which starts from the tools every turn
+/// starts with, and a round that hands on only the tools it loaded itself.
+#[test]
+fn a_tool_loaded_in_one_round_of_a_goal_run_is_offered_from_the_first_request_of_each_later_round()
+{
+    let planned = Arc::new(AtomicUsize::new(0));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let gateway = a_gateway(r#"["tools"]"#, move |body| {
+        if body.contains(THE_JUDGES_WORDS) {
+            let at = checks.fetch_add(1, Ordering::SeqCst);
+            let verdict = if at < 2 {
+                "NOT MET\nnot yet"
+            } else {
+                "MET\ndone"
+            };
+            return framed(
+                serde_json::json!({"role": "assistant", "content": verdict}),
+                "stop",
+                (7, 3),
+            );
+        }
+        if planned.fetch_add(1, Ordering::SeqCst) == 0 {
+            return framed(
+                serde_json::json!({"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call-1", "type": "function", "function": {
+                        "name": "load_tool",
+                        "arguments": r#"{"name":"repo_map","why":"to map the code"}"#}}]}),
+                "tool_calls",
+                (8, 1),
+            );
+        }
+        framed(
+            serde_json::json!({"role": "assistant", "content": "a round done"}),
+            "stop",
+            (10, 2),
+        )
+    });
+
+    let (output, requests) = a_goal_run("cli-running-goal-loaded-tools", &gateway, &[]);
+
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let planner: Vec<&String> = requests
+        .iter()
+        .filter(|body| !body.contains(THE_JUDGES_WORDS))
+        .collect();
+    assert_eq!(
+        planner.len(),
+        4,
+        "the load, then an answer, then a request for each of the two rounds sent back: {stderr}"
+    );
+    let offers = |at: usize| tools_offered_by(planner[at]).contains(&"repo_map".to_string());
+    assert!(
+        !offers(0),
+        "the control: the first request offered repo_map before it was loaded"
+    );
+    assert!(
+        offers(1),
+        "the control: the request after the load did not offer repo_map"
+    );
+    assert!(
+        planner[2].contains("The stopping condition for this session has not been met"),
+        "the third request is not the second round's first: {}",
+        planner[2]
+    );
+    assert!(
+        offers(2),
+        "the second round's first request did not offer the tool the first round loaded"
+    );
+    assert!(
+        offers(3),
+        "the third round's first request did not offer the tool the first round loaded"
+    );
+}
+
 /// CLI-35: the words after `--bg` are one prompt, so a `--goal` among them is refused, by name,
 /// rather than sent to the session as text with no condition in force.
 ///

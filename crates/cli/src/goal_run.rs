@@ -309,6 +309,9 @@ pub(crate) fn work_towards<C: Confirmer + Send>(
         next.prompt = goal::carry_on(towards.condition, &reason);
         next.asked_about = completed.decisions.asked_about.clone();
         next.exposed = completed.decisions.exposed.clone();
+        // The tools this round loaded, which include the ones it was given, so the next round
+        // offers them from its first request (TOOL-8).
+        next.loaded_tools = completed.decisions.loaded_tools.clone();
         let (trust, programs): (_, TrustedPrograms) = (
             completed.decisions.trust.clone(),
             completed.decisions.programs.clone(),
