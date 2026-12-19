@@ -87,7 +87,20 @@ const GCLOUD: &str = "gcloud";
 ///   the program it named for `info` and for `print-access-token`. `APPDATA` is judged as a
 ///   directory and `COMSPEC` as a file, as the opener judges them. `HOME` and `USERPROFILE` alone
 ///   did not move the directory and are not listed.
-const CODE_SELECTORS: [(&str, Names); 20] = [
+/// - `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE` is the CLI's `core/custom_ca_certs_file` property and
+///   `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` are read by the `requests` transport of the CLI's
+///   authentication library, each a file of certificate authorities. `SSL_CERT_FILE` and
+///   `SSL_CERT_DIR` are the default verify paths of the OpenSSL that Python loads, a file and a
+///   directory. The CLI trusts the authority any of them names for the HTTPS requests that carry the
+///   person's access token and refresh token. They run nothing, and an authority a stage wrote is
+///   not one the person chose, so each is kept only when it names an existing file, or a directory,
+///   outside every directory a stage may write
+///   ([PATH-008](../../../docs/best-practices/paths.md#PATH-008)). No run showed a planted authority
+///   changing the address of a request.
+///
+/// `CLOUDSDK_API_ENDPOINT_OVERRIDES_<API>` and the proxy properties hold a URL or a host in the
+/// person's environment and name no path a stage writes, so they are not listed.
+const CODE_SELECTORS: [(&str, Names); 25] = [
     ("CLOUDSDK_PYTHON", Names::Program),
     ("CLOUDSDK_CONFIG", Names::Directory),
     ("CLOUDSDK_PYTHON_ARGS", Names::Options),
@@ -114,6 +127,11 @@ const CODE_SELECTORS: [(&str, Names); 20] = [
     selectors::DBUS_SESSION_BUS_ADDRESS,
     ("APPDATA", Names::Home),
     ("COMSPEC", Names::File),
+    ("CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE", Names::File),
+    ("REQUESTS_CA_BUNDLE", Names::File),
+    ("CURL_CA_BUNDLE", Names::File),
+    ("SSL_CERT_FILE", Names::File),
+    ("SSL_CERT_DIR", Names::Directory),
 ];
 
 /// Why no token could be had.
@@ -1320,6 +1338,63 @@ mod tests {
         assert!(!withheld("CLOUDSDK_CORE_PROJECT", &planted, &session));
         assert!(!withheld("GOOGLE_CLOUD_PROJECT", &planted, &session));
         assert!(!withheld("PYTHONUNBUFFERED", &planted, &session));
+        assert!(!withheld(
+            "CLOUDSDK_API_ENDPOINT_OVERRIDES_COMPUTE",
+            &planted,
+            &session
+        ));
+    }
+
+    /// SANDBOX-30, PATH-008. The CLI trusts the certificate authority these variables name for the
+    /// HTTPS requests that carry the person's token, so a file or directory a stage may write is
+    /// taken off and one outside every such directory is kept. The regressions it rejects: a name
+    /// left out of the list, so an authority a stage wrote is trusted; a file variable listed as
+    /// options, which removes the person's own bundle; a directory variable listed as a file, which
+    /// removes the person's own directory; and a file variable listed as a directory, which keeps a
+    /// stage-written file.
+    #[test]
+    fn a_certificate_path_a_stage_may_write_is_not_the_one_gcloud_trusts() {
+        let (session, safe, planted, genuine) = planted_and_genuine("gcloud-certificates");
+        let planted_directory = session.join("certs");
+        let genuine_directory = safe.join("certs");
+        for directory in [&planted_directory, &genuine_directory] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let absent = safe.join("absent.pem");
+        let relative = Path::new("ca.pem");
+        let file_variables = [
+            "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "SSL_CERT_FILE",
+        ];
+
+        assert!(withheld(
+            "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE",
+            &planted,
+            &session
+        ));
+        assert!(!withheld(
+            "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE",
+            &genuine,
+            &session
+        ));
+        assert!(withheld("REQUESTS_CA_BUNDLE", &planted, &session));
+        assert!(!withheld("REQUESTS_CA_BUNDLE", &genuine, &session));
+        assert!(withheld("CURL_CA_BUNDLE", &planted, &session));
+        assert!(!withheld("CURL_CA_BUNDLE", &genuine, &session));
+        assert!(withheld("SSL_CERT_FILE", &planted, &session));
+        assert!(!withheld("SSL_CERT_FILE", &genuine, &session));
+        for name in file_variables {
+            assert!(
+                withheld(name, relative, &session),
+                "{name}: a relative path"
+            );
+            assert!(withheld(name, &absent, &session), "{name}: a missing file");
+        }
+        assert!(withheld("SSL_CERT_DIR", &planted_directory, &session));
+        assert!(!withheld("SSL_CERT_DIR", &genuine_directory, &session));
+        assert!(withheld("SSL_CERT_DIR", Path::new("certs"), &session));
     }
 
     /// The regression it rejects: a gcloud start that passes `Kept`, or `Checked` with its own list

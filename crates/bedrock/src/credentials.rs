@@ -107,9 +107,18 @@ fn installed_in(path: &OsStr) -> Option<Resolved> {
 /// `PYTHONPATH`, `PYTHONHOME`, `PYTHONUSERBASE` and `PYTHONPYCACHEPREFIX`, and `BASH_ENV`,
 /// `SHELLOPTS`, `PS4`, the `BASH_FUNC_` prefix and the pyenv and asdf names cover a shim. The
 /// frozen executable runs `AWS_PAGER` and `PAGER` only for output on a terminal, which every start
-/// here has piped. `AWS_CA_BUNDLE`, `SSL_CERT_FILE` and
-/// `SSL_CERT_DIR` name certificates, and `AWS_WEB_IDENTITY_TOKEN_FILE` names a token; none is run.
-const CODE_SELECTORS: [(&str, Names); 19] = [
+/// here has piped.
+///
+/// - `AWS_CA_BUNDLE` and `SSL_CERT_FILE` name a file and `SSL_CERT_DIR` a directory of certificate
+///   authorities that the CLI trusts for the HTTPS requests that carry the person's SSO bearer
+///   token and signed credentials. They run nothing, and a file a stage wrote there is not an
+///   authority the person chose, so each is kept only when it names an existing file, or a
+///   directory, outside every directory a stage may write
+///   ([PATH-008](../../../docs/best-practices/paths.md#PATH-008)).
+///
+/// `AWS_WEB_IDENTITY_TOKEN_FILE` names a token the CLI reads and sends, which is not the person's
+/// credential, and is not listed.
+const CODE_SELECTORS: [(&str, Names); 22] = [
     ("AWS_CONFIG_FILE", Names::File),
     ("AWS_SHARED_CREDENTIALS_FILE", Names::File),
     selectors::BROWSER,
@@ -129,6 +138,9 @@ const CODE_SELECTORS: [(&str, Names); 19] = [
     ("PYTHONWARNINGS", Names::Options),
     ("BOTOCORE_EXPERIMENTAL__PLUGINS", Names::Options),
     ("AWS_DATA_PATH", Names::Directories),
+    ("AWS_CA_BUNDLE", Names::File),
+    ("SSL_CERT_FILE", Names::File),
+    ("SSL_CERT_DIR", Names::Directory),
 ];
 
 /// A command for that program, with this agent's own credentials taken off it.
@@ -1734,22 +1746,47 @@ mod tests {
         ));
     }
 
-    /// A variable of the CLI's that selects no code is left as the person set it, whatever it
-    /// names: the CLI is run to resolve these. `AWS_DATA_PATH` is not here: it selects the host a
-    /// credential request goes to.
+    /// A variable of the CLI's that selects no code and no destination is left as the person set
+    /// it, whatever it names: the CLI is run to resolve these. `AWS_DATA_PATH` and the certificate
+    /// variables are not here: they select the host or the authority for a credential request.
     #[test]
     fn an_aws_value_that_selects_no_code_is_left_as_set() {
         let (session, planted, _genuine, _safe) = planted_and_genuine("credentials-other-values");
 
-        for other in [
-            "AWS_PROFILE",
-            "AWS_WEB_IDENTITY_TOKEN_FILE",
-            "AWS_CA_BUNDLE",
-            "AWS_PAGER",
-            "SSL_CERT_FILE",
-        ] {
+        for other in ["AWS_PROFILE", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_PAGER"] {
             assert!(!withheld(other, &planted, &session), "{other}");
         }
+    }
+
+    /// SANDBOX-30, PATH-008. The CLI trusts the certificate authority `AWS_CA_BUNDLE`,
+    /// `SSL_CERT_FILE` or `SSL_CERT_DIR` names for the HTTPS requests that carry the person's
+    /// credential, so a file or directory a stage may write is taken off and one outside every such
+    /// directory is kept. The regressions it rejects: a name left out of the list, so an authority a
+    /// stage wrote is trusted; a file variable listed as options, which removes the person's own
+    /// bundle; a directory variable listed as a file, which removes the person's own directory; and
+    /// a file variable listed as a directory, which keeps a stage-written file.
+    #[test]
+    fn a_certificate_path_a_stage_may_write_is_not_the_one_the_cli_trusts() {
+        let (session, planted, genuine, safe) = planted_and_genuine("credentials-certificates");
+        let planted_directory = session.join("certs");
+        let genuine_directory = safe.join("certs");
+        for directory in [&planted_directory, &genuine_directory] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let absent = safe.join("absent.pem");
+        let relative = Path::new("ca.pem");
+
+        assert!(withheld("AWS_CA_BUNDLE", &planted, &session));
+        assert!(!withheld("AWS_CA_BUNDLE", &genuine, &session));
+        assert!(withheld("AWS_CA_BUNDLE", relative, &session));
+        assert!(withheld("AWS_CA_BUNDLE", &absent, &session));
+        assert!(withheld("SSL_CERT_FILE", &planted, &session));
+        assert!(!withheld("SSL_CERT_FILE", &genuine, &session));
+        assert!(withheld("SSL_CERT_FILE", relative, &session));
+        assert!(withheld("SSL_CERT_FILE", &absent, &session));
+        assert!(withheld("SSL_CERT_DIR", &planted_directory, &session));
+        assert!(!withheld("SSL_CERT_DIR", &genuine_directory, &session));
+        assert!(withheld("SSL_CERT_DIR", Path::new("certs"), &session));
     }
 
     /// SANDBOX-30. `AWS_DATA_PATH` lists directories the CLI reads service models from before its

@@ -5537,6 +5537,8 @@ file. A new spawn that looks a name up through
   | `OPENSSL_CONF` | a file | configuration of the OpenSSL Python loads, which can load a provider module |
   | `APPDATA` | a directory | on Windows, where the CLI reads its configuration directory (`%APPDATA%\gcloud`) when `CLOUDSDK_CONFIG` is not set, and an `external_account` credential file there names an executable the CLI runs |
   | `COMSPEC` | a file | on Windows, the shell the CLI starts, which a planted executable replaces |
+  | `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` | a file | the certificate authority file the CLI trusts for the HTTPS requests that carry the person's credential. It runs nothing |
+  | `SSL_CERT_DIR` | a directory | a directory of certificate authorities the CLI trusts for those requests |
 
   The Windows names were run with the real Google Cloud CLI 594.0.1 (`bin\gcloud.cmd`, bundled
   Python) on Windows 10.0.26300. `gcloud info` reported the configuration directory as
@@ -5660,9 +5662,13 @@ file. A new spawn that looks a name up through
   the host that receives the SSO bearer token, account and role. A person's own files below `HOME`
   are the person's to arrange, as `~/.aws/config` is, and the start does not narrow them.
 
-  The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_CA_BUNDLE`,
-  `AWS_WEB_IDENTITY_TOKEN_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
-  parses and does not run. Whether a stage-writable `AWS_CA_BUNDLE` or `SSL_CERT_*` file matters needs a second route that sends a request elsewhere, and is not checked here. This list was read from the CLI's own topic pages, the strings of the
+  The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`) name
+  data the CLI parses and does not run, and none names where a request goes. `AWS_CA_BUNDLE`,
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` name the certificate authorities the CLI trusts for the HTTPS
+  requests that carry the SSO bearer token and the signed credentials. They run nothing and are
+  listed for the destination rule: `AWS_CA_BUNDLE` and `SSL_CERT_FILE` as files and `SSL_CERT_DIR` as
+  a directory, each kept only when it names an existing file or a directory outside every directory
+  a stage may write. This list was read from the CLI's own topic pages, the strings of the
   executable and its bundled `libcrypto`, and the runs above, and cannot show that no other variable
   selects code ([PATH-008](../best-practices/paths.md#PATH-008)). `gcloud` is a Python program
   started without `-E` or `-I`, which is why its list holds the `PYTHON*` variables. The AWS list
@@ -5892,9 +5898,10 @@ file. A new spawn that looks a name up through
   | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | removed | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
   | `crates/bedrock/src/credentials.rs` | the customer-model root `~/.aws/models`, a path the CLI reads with no variable | kept | [#5319](https://github.com/brave/bravebot/issues/5319): a known cost, since only a link the person made into a directory a stage may write lets a stage choose the host |
   | `crates/bedrock/src/credentials.rs` | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>` | kept | a URL in the person's environment, which names no path a stage writes |
-  | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
+  | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): the CLI trusts the certificate authority they name for the HTTPS requests that carry the SSO bearer token and the signed credentials, so each is listed as a file (`AWS_CA_BUNDLE`, `SSL_CERT_FILE`) or a directory (`SSL_CERT_DIR`) and removed when its value is inside a directory a stage may write. No run showed a planted authority changing the address of a request, and the row records the removal as what the rule asks for and not as a demonstrated redirect |
   | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `APPDATA` | removed | listed for the code they name ([BACKEND-65](backends.md#BACKEND-65)). Whether the files in them also move a request was not reviewed |
-  | `crates/agent/src/gcloud.rs` | the variables that move the API definition or the endpoint of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): the CLI trusts the certificate authority they name for the HTTPS requests that carry the access token, so each is listed as a file or, for `SSL_CERT_DIR`, a directory and removed when its value is inside a directory a stage may write. No run showed a planted authority changing the address of a request |
+  | `crates/agent/src/gcloud.rs` | `CLOUDSDK_API_ENDPOINT_OVERRIDES_<API>`, `CLOUDSDK_CORE_*` proxy properties | kept | a URL or a host in the person's environment, which names no path a stage writes. A property in the person's own `~/.config/gcloud` is the person's, and `CLOUDSDK_CONFIG` naming a directory a stage may write is removed above |
   | `crates/cli/src/push_identity.rs` | `HOME` | kept | the `git` of the start reads `~/.gitconfig` for `remote.origin.url`, which names the host of the `ssh` greeting. The working directory's own `.git/config` sets the same value, a stage may write that file, and the start does not judge it, so removing a stage-writable `HOME` would not stop a stage choosing the host. The value is the host the person is shown, and the greeting sends a public key and a signature, not a token |
   | `crates/cli/src/push_identity.rs` | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | kept | `ssh` reads none of them: run with OpenSSH 10.2 and all five set, with `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` naming a listening loopback port, the connection went to the host and port given and the proxy port received none. `ssh` takes its configuration from the account's passwd entry and not from `HOME`: a `Host` block in `$HOME/.ssh/config` under a planted `HOME` changed nothing in `ssh -G`. The `git` of the start runs `config --get` and opens no connection |
   | `crates/cli/src/push_identity.rs` | `SSH_AUTH_SOCK` | kept | it is kept so the person's keys are found. `ssh` takes the address it connects to from its arguments, and the socket is asked only for the keys it lists and for a signature. Run with OpenSSH 10.2 and a local `sshd` that accepts one key, with `SSH_AUTH_SOCK` naming a socket that answers as an agent: with the variable set, `ssh -T -i <key> -o IdentitiesOnly=yes` asked the socket for its identities and then for one signature over the session data, which holds the user name and no token, and a second `sshd` that the address did not name received no connection. A socket that refuses the signature made the authentication fail, so a stage that creates the socket can make the greeting read as not recognised, and the connection did not go elsewhere |
@@ -8152,6 +8159,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::an_openssl_directory_a_stage_may_write_is_not_the_one_the_cli_is_told_to_load_from`
 `verified-by: bravebot_bedrock::credentials::an_aws_model_directory_a_stage_may_write_is_not_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::a_browser_a_stage_may_write_is_not_the_one_the_sign_in_opens`
+`verified-by: bravebot_bedrock::credentials::a_certificate_path_a_stage_may_write_is_not_the_one_the_cli_trusts`
 `verified-by: bravebot_bedrock::credentials::an_aws_value_that_selects_no_code_is_left_as_set`
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
 `verified-by: bravebot_bedrock::credentials::the_installed_cli_runs_a_credential_process_outside_a_stage_and_not_one_inside`
@@ -8170,6 +8178,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::a_credential_or_certificate_file_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_a_stage_may_write_is_not_the_one_gcloud_is_told_to_read`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
+`verified-by: bravebot_agent::gcloud::a_certificate_path_a_stage_may_write_is_not_the_one_gcloud_trusts`
 `verified-by: bravebot_cli::terminal_size::a_failed_size_query_starts_no_tput`
 `verified-by: bravebot_cli::tmux_start::a_term_naming_tmux_starts_no_tmux`
 `verified-by: bravebot_cli::tmux_start::a_term_program_naming_tmux_starts_no_tmux`
