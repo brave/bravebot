@@ -86,6 +86,11 @@ const MAX_LINE_CHARS: usize = 2000;
 /// already about this size.
 pub const MAX_LOG_PAGE_BYTES: usize = 20_000;
 
+/// Bytes one diff, one show of a commit or a tag, and one page of a file carries, about 5,000
+/// tokens. A diff under [`MAX_LINES`] and [`MAX_LINE_CHARS`] can hold several megabytes, and every
+/// later request in the turn sends the answer again.
+pub const MAX_ANSWER_BYTES: usize = 20_000;
+
 /// How many symbolic refs a name is followed through, as git does.
 const SYMBOLIC_DEPTH: usize = 5;
 
@@ -2925,7 +2930,6 @@ mod tests {
     fn a_listing_or_a_diff_that_fills_the_answer_says_it_was_cut_only_when_more_was_left() {
         let repo = Repo::new("fills");
         let empty = repo.blob("");
-        let one = repo.blob("one\n");
         let names: Vec<String> = (0..=MAX_LINES).map(|n| format!("f{n:04}")).collect();
         let files = |count: usize| -> Vec<(&str, &str, ObjectId)> {
             names[..count]
@@ -2947,21 +2951,31 @@ mod tests {
             );
         }
 
-        // An empty file added is three lines and a one-line file seven, so this fills it exactly.
-        let whole = files((MAX_LINES - 2 * 7) / 3);
+        // An empty file added is one patch of a fixed size, so as many of them as the answer's
+        // bytes hold fill it to within one patch, and one more is what makes it cut.
+        let patch = format!(
+            "diff --git a/f0000 b/f0000\nnew file mode 100644\nindex 0000000..{}\n",
+            short(empty, 7)
+        )
+        .len();
+        let whole = MAX_ANSWER_BYTES / patch;
+        assert!(
+            whole * 3 < MAX_LINES,
+            "the bytes must run out before the lines"
+        );
         let nothing = repo.commit(repo.tree(&[]), &[], T1, "nothing");
         for cut in [false, true] {
-            let mut entries = whole.clone();
-            entries.extend([("100644", "one-a", one), ("100644", "one-b", one)]);
-            if cut {
-                entries.push(("100644", "z", empty));
-            }
+            let entries = files(whole + usize::from(cut));
             let commit = repo.commit(repo.tree(&entries), &[nothing], T1 + DAY, "files");
             repo.point("refs/heads/main", commit);
             let answer = repo
                 .ask(Query::Diff, Some("HEAD~1..HEAD"), None)
                 .expect("answered");
-            assert_eq!((answer.text.lines().count(), answer.cut), (MAX_LINES, cut));
+            assert_eq!(
+                (answer.text.len(), answer.cut),
+                (whole * patch, cut),
+                "{cut}"
+            );
             assert!(
                 answer.text.starts_with(&format!(
                     "diff --git a/f0000 b/f0000\nnew file mode 100644\nindex 0000000..{}\ndiff \
@@ -2970,11 +2984,189 @@ mod tests {
                 )),
                 "an empty file added is more than its index line"
             );
-            assert!(
-                !answer.shown.iter().any(|path| path == "z"),
-                "a file left out was shown"
-            );
+            assert_eq!(answer.shown.len(), whole, "a file left out was shown");
         }
+    }
+
+    /// A commit of `count` files of `lines` lines of 100 characters each, every file changed from
+    /// a one-line version, named `file-0`, `file-1` and so on, and the commit's own `HEAD`.
+    fn wide_changes(repo: &Repo, count: usize, lines: usize) {
+        let before = repo.blob("old\n");
+        let body = |n: usize| -> String {
+            (0..lines)
+                .map(|j| format!("{:x<100}\n", format!("file {n} line {j} ")))
+                .collect()
+        };
+        let names: Vec<String> = (0..count).map(|n| format!("file-{n}")).collect();
+        let tree = |after: bool| {
+            let entries: Vec<(&str, &str, ObjectId)> = names
+                .iter()
+                .enumerate()
+                .map(|(n, name)| {
+                    let id = if after { repo.blob(&body(n)) } else { before };
+                    ("100644", name.as_str(), id)
+                })
+                .collect();
+            repo.tree(&entries)
+        };
+        let first = repo.commit(tree(false), &[], T1, "before");
+        let second = repo.commit(tree(true), &[first], T1 + DAY, "after");
+        repo.point("refs/heads/main", second);
+    }
+
+    /// A diff under 2,000 lines and 2,000 characters a line can hold megabytes, and every later
+    /// request in the turn sends the answer again, so a diff holds at most [`MAX_ANSWER_BYTES`].
+    /// It ends at a file it holds whole and says it was cut, and a file that did not fit is
+    /// neither printed in part nor named as shown, so the label and the credential scan are for
+    /// what the planner was sent. A diff and a show of the same commit are held alike. The
+    /// regressions it rejects are no byte bound, a bound that cuts the second file mid-hunk, and
+    /// one that records the path of a file it left out.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_diff_stops_at_its_bytes_on_a_whole_file_and_names_only_the_files_it_printed() {
+        let repo = Repo::new("diff-bytes");
+        // Each patch is about 10,500 bytes: one fits and two do not.
+        wide_changes(&repo, 3, 100);
+        for (query, revision) in [(Query::Diff, "HEAD~1..HEAD"), (Query::Show, "HEAD")] {
+            let answer = repo.ask(query, Some(revision), None).expect("answered");
+            let case = format!("{query:?}");
+            assert!(
+                answer.text.len() <= MAX_ANSWER_BYTES,
+                "{case}: {}",
+                answer.text.len()
+            );
+            assert!(
+                answer.cut,
+                "{case}: an answer that left files out was not cut"
+            );
+            assert!(
+                answer.text.contains("diff --git a/file-0 b/file-0"),
+                "{case}"
+            );
+            assert!(
+                !answer.text.contains("file-1"),
+                "{case}: a file that did not fit was started on the answer anyway"
+            );
+            assert!(
+                answer
+                    .text
+                    .ends_with(&format!("+{:x<100}\n", "file 0 line 99 ")),
+                "{case}: the answer did not end at the last line of a whole file"
+            );
+            assert_eq!(answer.shown, ["file-0"], "{case}");
+            assert_eq!(
+                answer
+                    .printed
+                    .iter()
+                    .map(|p| p.path.as_str())
+                    .collect::<Vec<_>>(),
+                ["file-0", "file-0"],
+                "{case}: lines of a file left out were kept for the credential scan"
+            );
+            assert_eq!(
+                answer.around.lines().count(),
+                answer.text.lines().count(),
+                "{case}"
+            );
+            assert!(!answer.timed_out, "{case}");
+        }
+
+        // A diff narrowed to the second file is the page the first one left out.
+        let second = repo
+            .ask(Query::Diff, Some("HEAD~1..HEAD"), Some("file-1"))
+            .expect("answered");
+        assert!(second.text.contains("diff --git a/file-1 b/file-1"));
+        assert!(!second.cut, "a diff under its bytes was cut");
+    }
+
+    /// A diff that is exactly its bytes is whole. The answer is cut only where another file was
+    /// left out, so a planner is not told to narrow a question that needed no narrowing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_diff_that_holds_all_its_files_within_its_bytes_is_not_cut() {
+        let repo = Repo::new("diff-bytes-whole");
+        wide_changes(&repo, 1, 100);
+        let answer = repo
+            .ask(Query::Diff, Some("HEAD~1..HEAD"), None)
+            .expect("answered");
+        assert!(answer.text.len() > MAX_ANSWER_BYTES / 2);
+        assert!(!answer.cut);
+        assert_eq!(answer.shown, ["file-0"]);
+    }
+
+    /// A file whose patch alone is over the bytes cannot wait for a page it fits on, so it is
+    /// shown as far as its whole lines fit, as a message over a page of a log is.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_first_file_over_the_bytes_is_shown_as_far_as_it_fits() {
+        let repo = Repo::new("diff-bytes-first");
+        wide_changes(&repo, 2, 400);
+        let answer = repo
+            .ask(Query::Diff, Some("HEAD~1..HEAD"), None)
+            .expect("answered");
+        assert!(answer.cut);
+        assert!(
+            answer.text.len() <= MAX_ANSWER_BYTES,
+            "{}",
+            answer.text.len()
+        );
+        assert!(
+            answer.text.len() + 101 > MAX_ANSWER_BYTES,
+            "the answer stopped with room for another line: {}",
+            answer.text.len()
+        );
+        assert!(answer.text.contains("diff --git a/file-0 b/file-0"));
+        assert!(!answer.text.contains("file-1"));
+        assert_eq!(answer.shown, ["file-0"]);
+        assert!(answer.text.ends_with('\n') && !answer.text.contains(" [line cut]"));
+    }
+
+    /// A show of a file prints whole lines up to the bytes the answer holds, and names the line
+    /// that follows, so paging by it prints every line once. The lines are short enough that the
+    /// bytes run out long before 2,000 lines.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_show_of_a_file_stops_at_its_bytes_and_names_the_line_that_follows() {
+        let repo = Repo::new("show-file-bytes");
+        let lines: Vec<String> = (1..=300)
+            .map(|n| format!("{:x<100}", format!("{n} ")))
+            .collect();
+        let big = repo.blob(&format!("{}\n", lines.join("\n")));
+        let commit = repo.commit(repo.tree(&[("100644", "wide.txt", big)]), &[], T1, "wide");
+        repo.point("refs/heads/main", commit);
+        let opened = repo.opened().expect("opened");
+        let mut seen = Vec::new();
+        let mut offset = 1;
+        loop {
+            let mut asked = request(Query::Show, Some("HEAD:wide.txt"), None);
+            asked.offset = Some(offset);
+            let answer = opened.answer(&asked, &|_| false).expect("answered");
+            assert!(
+                answer.text.len() <= MAX_ANSWER_BYTES,
+                "{}",
+                answer.text.len()
+            );
+            seen.extend(answer.text.lines().map(str::to_owned));
+            match answer.next_line {
+                Some(next) => {
+                    assert!(answer.cut);
+                    assert_eq!(next, offset + answer.text.lines().count());
+                    assert!(
+                        answer.text.len() + 101 > MAX_ANSWER_BYTES,
+                        "the page stopped with room for another line"
+                    );
+                    offset = next;
+                }
+                None => {
+                    assert!(!answer.cut, "the last page said it was cut");
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            seen, lines,
+            "paging by the offsets named did not print every line once"
+        );
     }
 
     /// Each file's lines an answer holds are kept apart with the line of the file they start at,

@@ -107653,6 +107653,79 @@ fn read_git_bounds_a_log_of_long_messages_by_bytes_and_names_the_skip() {
     );
 }
 
+/// GIT-9. A diff of a commit that changes many wide files is over 100,000 bytes under 2,000
+/// lines, which every later request in the turn would send again. The planner is sent whole files
+/// up to `MAX_ANSWER_BYTES` and a note that the answer is incomplete and a path narrows it, and a
+/// diff narrowed to the next file prints that file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn read_git_bounds_a_diff_of_wide_files_by_bytes_and_names_what_narrows_it() {
+    use bravebot_agent::git::MAX_ANSWER_BYTES;
+    fn as_files(files: &[(String, String)]) -> Vec<(&str, &str)> {
+        files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect()
+    }
+    let scratch = Scratch::new("read-git-diff-bytes");
+    let before: Vec<(String, String)> = (0..6)
+        .map(|n| (format!("file-{n}"), "old\n".to_owned()))
+        .collect();
+    let after: Vec<(String, String)> = (0..6)
+        .map(|n| {
+            let text = (0..100)
+                .map(|j| format!("{:x<100}\n", format!("file {n} line {j} ")))
+                .collect();
+            (format!("file-{n}"), text)
+        })
+        .collect();
+    let (first, second) = (as_files(&before), as_files(&after));
+    repository::commit_files(&scratch.path, &first, "before");
+    repository::commit_files(&scratch.path, &second, "after");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("read_git", r#"{"query":"diff","revision":"HEAD~1..HEAD"}"#),
+        tool_request_2(
+            "read_git",
+            r#"{"query":"diff","revision":"HEAD~1..HEAD","path":"file-5"}"#,
+        ),
+        reply_with("understood"),
+    ]);
+    let mut sink = RecordingSink::new();
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("what did the newest commit change"),
+        &mut bravebot_agent::Unattended,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    let _first = received.recv().expect("first request");
+    let told = newest_tool_result(received.recv().expect("second request"));
+    let told: String = serde_json::from_str(&told).expect("the tool result is a string");
+    let note = told.find("\n\n(this answer stopped at read_git's cap");
+    assert!(note.is_some(), "a diff of {} bytes had no note", told.len());
+    let note = note.unwrap_or_default();
+    assert!(
+        note <= MAX_ANSWER_BYTES,
+        "the planner was sent {note} bytes of diff"
+    );
+    assert!(told.contains("narrow it with a path or a range"), "{told}");
+    assert!(told.contains("diff --git a/file-0 b/file-0"));
+    assert!(
+        !told.contains("diff --git a/file-5 b/file-5"),
+        "the last file was sent although the bytes ran out"
+    );
+    let narrowed = newest_tool_result(received.recv().expect("third request"));
+    assert!(
+        narrowed.contains("diff --git a/file-5 b/file-5") && !narrowed.contains("stopped at"),
+        "a diff narrowed to the file left out did not print it: {narrowed}"
+    );
+}
+
 /// The newest tool result in one request the planner was sent.
 fn newest_tool_result(request: String) -> String {
     let parsed: serde_json::Value = serde_json::from_str(&request).expect("a request");

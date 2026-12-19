@@ -9,7 +9,8 @@ use super::diff::mode;
 use super::out::{Out, entry_word, escaped, is_binary, join, kind_word, message, one_line};
 use super::revision::single;
 use super::{
-    ABBREV, Declined, MAX_BLOB, MAX_LINES, Printed, Query, Repository, Request, SHORT, Showed,
+    ABBREV, Declined, MAX_ANSWER_BYTES, MAX_BLOB, MAX_LINES, Printed, Query, Repository, Request,
+    SHORT, Showed,
 };
 
 impl Repository {
@@ -53,6 +54,11 @@ impl Repository {
             Kind::Tree => Showed::Tree,
             Kind::Blob => Showed::File,
         });
+        // A directory is one short line an entry, as a log without messages is one a commit, and
+        // has nothing to narrow it but a name, so only what carries a file's lines is held.
+        if resolved.kind != Kind::Tree {
+            out.text.hold_to(MAX_ANSWER_BYTES);
+        }
         match resolved.kind {
             Kind::Commit => self.show_commit(out, resolved.id, filter),
             Kind::Tag => self.show_tag(out, resolved.id, filter),

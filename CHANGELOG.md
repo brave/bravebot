@@ -26,6 +26,7 @@
  - Added a client certificate, key and passphrase read from your own settings, which are re-read when settings are applied.
  - Added reading a project's own `prompts/` directory for prompt files, where the trust map allows it.
  - Added the share of a cache write kept for one hour to each request's usage event, the time since the previous request, and the share of cache misses with no cause the program can name.
+ - Changed a `read_git` diff, a show of a commit or a tag, and a show of a file to stop at 20,000 bytes, a diff at the last file it holds whole, each saying how to narrow it. ([#5400](https://github.com/brave/bravebot/issues/5400))
  - Changed the model list to be exactly what the models endpoint returns, with `claude-3-haiku` as the default. The retired names `automatic` and `automatic-bravebot` resolve to the default.
  - Changed the write question to show every row of the change, where it stopped after a limit, and a re-granted path to lose a write given to a directory that was replaced.
  - Changed the "still active" row under a finished turn to say what is running, such as "1 background job running", and to open `/status` when clicked.
