@@ -45,7 +45,7 @@ use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_i18n::t;
-use bravebot_net::{Egress, Request};
+use bravebot_net::{Egress, Purpose, Request};
 use std::fmt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -543,6 +543,7 @@ fn ask(registry: Registry) -> Option<Version> {
     .ok()?;
 
     let request = Request::get(registry.url())
+        .for_purpose(Purpose::UpdateCheck)
         .header("accept", "application/json")
         // GitHub answers a request without one with 403, and a name is politer than a library's
         // default to a registry serving this for free.

@@ -882,8 +882,9 @@ word for an effect to follow.
 ## `--log-level <error|info|debug>`
 
 Brave Bot keeps a diagnostic log you can attach to a bug report. It records the shape of a failure:
-the host a request went to, the status it came back with, how many attempts were made, and whether
-a language server or an MCP server started. A reply that is reset, cut off or runs out of time while
+the host a request went to, what the request was for (a reply, a model listing, an embedding, an
+update check and so on, from a fixed list), the status it came back with, how many attempts were
+made, and whether a language server or an MCP server started. A reply that is reset, cut off or runs out of time while
 it is still being read counts as a failed request. A request you stopped, and a read that fails after
 you stopped it, are not recorded as failures. It never records a prompt, a reply, a file's contents,
 a header, a credential or the text of an error.

@@ -494,6 +494,10 @@ pub struct Decisions {
     /// (RECALL-9). Written however the turn ended, so a fact the planner was shown on a turn that
     /// failed is not shown again.
     pub injected_facts: std::collections::BTreeSet<String>,
+    /// The tools loaded with `load_tool` on this session so far, in the order they were loaded,
+    /// this turn's among them (TOOL-8). Written however the turn ended, so a tool loaded on a turn
+    /// that failed is still offered on the next.
+    pub loaded_tools: Vec<String>,
     /// The links `set_link` recorded this turn, in the order asked, however the turn ended
     /// (SETLINK-2). A link is written to the record at once (PANEL-12), so a turn that failed
     /// after recording one still leaves it. A turn that answered has the same list on its outcome.
@@ -512,6 +516,7 @@ impl Decisions {
             asked_about: task.asked_about.clone(),
             exposed: task.exposed.clone(),
             injected_facts: task.injected_facts.clone(),
+            loaded_tools: task.loaded_tools.clone(),
             links: Vec::new(),
         }
     }

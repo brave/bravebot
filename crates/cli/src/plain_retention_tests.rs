@@ -53,6 +53,7 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         auto_vetting: false,
         kept: None,
         injected_facts: Default::default(),
+        loaded_tools: Vec::new(),
         event_read: None,
     }
 }

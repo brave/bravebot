@@ -44,7 +44,7 @@ use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use call::{CallState, Concession, Driven, Pace, Plan, drive};
 use protocol::{ChatChunk, ChatRequest, ChatResponse, STREAM_DONE, SseDecoder, StreamAccumulator};
 use request_rate::RateKey;
@@ -871,6 +871,7 @@ impl<'a> AichatClient<'a> {
                 merge_options(&mut body, &merged, &protocol::TOOL_KEYS);
             }
             let mut http = Request::post(gateway.provider.chat_completions_url(), encode(&body)?)
+                .for_purpose(Purpose::Reply)
                 .with_client_certificate()
                 .header("content-type", "application/json");
             if let Some(gap) = gateway.provider.patience.idle_timeout {
@@ -904,6 +905,7 @@ impl<'a> AichatClient<'a> {
         let (url, credential) = self.route()?;
 
         let http = Request::post(url, body.clone())
+            .for_purpose(Purpose::Reply)
             .with_client_certificate()
             .header("content-type", "application/json");
         let http = match credential {
@@ -1452,6 +1454,7 @@ pub(crate) fn addressed(
     within: ReplyWithin,
 ) -> Request {
     let mut http = Request::post(url, body)
+        .for_purpose(Purpose::Reply)
         .with_client_certificate()
         .header("content-type", "application/json");
     for (name, value) in

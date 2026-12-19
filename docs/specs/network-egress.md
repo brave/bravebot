@@ -93,6 +93,12 @@ program or by the person's own configuration, such as the serving host of a Chat
 ([CHATGPT-2](chatgpt-sign-in.md#CHATGPT-2)) and of an xAI account ([XAI-16](xai-sign-in.md#XAI-16)), and Brave's
 premium host, which the premium key is presented to ([PREM-10](premium-credentials.md#PREM-10)).
 
+A request carries a purpose (`Request::for_purpose`), one of a list fixed in `bravebot-net` and chosen by
+its caller. It is written on the diagnostic log line of a failure of the request
+([DIAG-7](diagnostic-log.md#DIAG-7)) and decides nothing else. A request whose caller states none has the
+purpose `unlabelled`. The purpose belongs to the request and not to a hop, so a failure after a redirect is
+written with the caller's purpose and against the host the caller asked, never one a redirect named.
+
 `verified-by: bravebot_net::egress::every_redirect_hop_is_revalidated`
 `verified-by: bravebot_core::policy::a_fetch_cannot_be_redirected_to_a_host_nobody_approved`
 `verified-by: bravebot_core::policy::a_search_cannot_be_redirected_to_another_host_and_the_host_is_not_asked_about`
@@ -106,6 +112,8 @@ premium host, which the premium key is presented to ([PREM-10](premium-credentia
 `verified-by: bravebot_net::lib::relative_redirects_resolve_against_the_parent_path`
 `verified-by: bravebot_net::lib::scheme_relative_redirects_keep_the_scheme`
 `verified-by: bravebot_net::lib::a_request_refusing_redirects_is_answered_with_the_redirects_status_and_goes_no_further`
+`verified-by: bravebot_net::lib::a_failure_after_a_redirect_keeps_the_callers_purpose_and_host`
+`verified-by: bravebot_net::lib::a_request_with_no_purpose_is_written_with_the_unlabelled_word`
 
 <a id="NET-3"></a>
 ### NET-3: only http and https ever reach the network

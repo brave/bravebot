@@ -3858,7 +3858,13 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                  name {shown} first."
             ))
         }
-        "load_tool" if loads_a_tool => load_tool(policy, tools.deferred, tools.mcp, &arguments),
+        "load_tool" if loads_a_tool => load_tool(
+            policy,
+            tools.deferred,
+            tools.mcp,
+            tools.delegated,
+            &arguments,
+        ),
         "read_file" => read_file(policy, tools, confirmer, reporter, &arguments),
         // `read` asks for vet_content's release in the result, so it is checked to be a boolean
         // and carried, as fetch_url's is, and a delegate's is ignored as fetch_url's would be
@@ -14824,7 +14830,9 @@ fn fetch_url<S: Sink, C: Confirmer>(
     // The header is this program's own, fixed at compile time: a preference for the cheapest form
     // of the page a processor will read. Nothing of the planner's or of a server's reaches it, and
     // every hop of the chain re-sends it, because the egress crate re-sends the whole request.
-    let request = bravebot_net::Request::get(&url).header("accept", FETCH_ACCEPT);
+    let request = bravebot_net::Request::get(&url)
+        .for_purpose(bravebot_net::Purpose::PageFetch)
+        .header("accept", FETCH_ACCEPT);
     let mut fetched =
         tools
             .chat
@@ -15164,7 +15172,9 @@ fn download_url<S: Sink, C: Confirmer>(
 
     // No `Accept` of this program's own: a download wants the file as the server holds it, and
     // the Markdown preference `fetch_url` states is for a page a processor reads.
-    let request = bravebot_net::Request::get(&url).stream_within(DOWNLOAD_WITHIN);
+    let request = bravebot_net::Request::get(&url)
+        .for_purpose(bravebot_net::Purpose::Download)
+        .stream_within(DOWNLOAD_WITHIN);
     let mut opened =
         tools
             .chat
@@ -16898,6 +16908,7 @@ fn load_tool<S: Sink>(
     policy: &mut Policy<'_, S>,
     deferred: Option<&Deferred>,
     offer: Option<&crate::mcp::Offer>,
+    delegated: bool,
     arguments: &Value,
 ) -> Produced {
     let Some(proposed) = argument(arguments, "name") else {
@@ -16910,10 +16921,20 @@ fn load_tool<S: Sink>(
     let Ok(name) = name.into_trusted() else {
         return Produced::problem("error: the tool name was not usable");
     };
+    // A delegate's loads end with its task: its decisions are not handed back, so the session's
+    // record never holds them (TOOL-8, DELEGATE-35).
+    let lasts = if delegated {
+        "until you finish this task"
+    } else {
+        "for the rest of this session"
+    };
     if let Some(loaded) = deferred.and_then(|deferred| deferred.named(&name)) {
         let note = if loaded { "already loaded" } else { "loaded" };
         let mut produced = confirmed(
-            format!("{name} is loaded and is offered to you from your next request on."),
+            format!(
+                "{name} is loaded and is offered to you from your next request on, and it stays \
+                 loaded {lasts}, so you do not need to load it again."
+            ),
             note,
         );
         if !loaded {
@@ -16936,8 +16957,9 @@ fn load_tool<S: Sink>(
     let note = if loaded { "already loaded" } else { "loaded" };
     let mut produced = confirmed(
         format!(
-            "{name} is loaded and is offered to you from your next request on. Calling it still \
-             asks the user first."
+            "{name} is loaded and is offered to you from your next request on, and it stays \
+             loaded {lasts}, so you do not need to load it again. Calling it \
+             still asks the user first."
         ),
         note,
     );

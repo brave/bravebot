@@ -471,6 +471,7 @@ fn every_tool_offered_asks_why_it_is_being_called() {
         &mut offered,
         &["watch_file".to_string()],
         &["server:tool".to_string()],
+        false,
     );
     offer_message_session(&mut offered);
     offer_propose_plan(&mut offered);
@@ -838,6 +839,7 @@ fn every_list_a_turn_can_offer() -> Vec<Tool> {
         &mut offered,
         &["watch_file".to_string()],
         &["server:tool".to_string()],
+        false,
     );
     offer_propose_plan(&mut offered);
     offer_message_session(&mut offered);

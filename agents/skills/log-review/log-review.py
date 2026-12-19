@@ -99,7 +99,7 @@ EVENTS = (
 START_EVENTS = ("lsp.launch", "mcp.launch", "mcp.initialize", "mcp.list_tools", "mcp.list_prompts")
 RETRY_EVENTS = ("aichat.retry", "bedrock.retry")
 NUMBER_KEYS = ("transient", "elapsed_ms", "status", "attempt", "backoff_ms", "exit")
-WORD_KEYS = ("kind", "event", "code", "outcome", "how", "language", "reason", "file", "changed", "name", "process")
+WORD_KEYS = ("kind", "event", "code", "outcome", "how", "language", "reason", "file", "changed", "name", "process", "purpose")
 KEYS = ("host",) + NUMBER_KEYS + WORD_KEYS
 KIND_KEYS = ("kind", "outcome", "how", "reason", "changed", "event")
 
@@ -292,6 +292,11 @@ def status_class(fields):
     return f"{status // 100}xx" if isinstance(status, int) else "none"
 
 
+def purpose_of(fields):
+    """What a net.fetch request was for (DIAG-7), or "none" for a line that holds no purpose."""
+    return str(fields.get("purpose", "none"))
+
+
 def build_digest(files, pseudonym=None):
     """Counts over every log in `files`, a list of (name, path). Holds numbers, fixed words and host pseudonyms."""
     pseudonym = pseudonym or Pseudonyms()
@@ -313,10 +318,10 @@ def build_digest(files, pseudonym=None):
                 row["unparsed"] += 1
                 continue
             level, event, fields = parsed
-            kind, status = kind_of(fields), status_class(fields)
+            kind, status, purpose = kind_of(fields), status_class(fields), purpose_of(fields)
             row["levels"][level] = row["levels"].get(level, 0) + 1
             row["events"][event] = row["events"].get(event, 0) + 1
-            entry = events.setdefault((event, kind, status), {"files": set(), "count": 0})
+            entry = events.setdefault((event, kind, status, purpose), {"files": set(), "count": 0})
             entry["files"].add(name)
             entry["count"] += 1
             if "host" in fields:
@@ -349,8 +354,8 @@ def build_digest(files, pseudonym=None):
         "lines": total,
         "unparsed": unparsed_total,
         "events": [
-            {"event": e, "kind": k, "status": s, "files": len(v["files"]), "count": v["count"]}
-            for (e, k, s), v in sorted(events.items(), key=lambda item: (-len(item[1]["files"]), -item[1]["count"], item[0]))
+            {"event": e, "kind": k, "status": s, "purpose": p, "files": len(v["files"]), "count": v["count"]}
+            for (e, k, s, p), v in sorted(events.items(), key=lambda item: (-len(item[1]["files"]), -item[1]["count"], item[0]))
         ],
         "retries": {
             event: {

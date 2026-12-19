@@ -1961,7 +1961,11 @@ fn a_request_whose_body_fails_while_it_is_read_is_written_to_the_diagnostic_log(
         });
 
         let log = logged(|| {
-            let error = read_to_failure(&egress, Request::get(&base), streamed);
+            let error = read_to_failure(
+                &egress,
+                Request::get(&base).for_purpose(bravebot_net::Purpose::Download),
+                streamed,
+            );
             assert!(matches!(error, EgressError::Transport { .. }), "{error:?}");
         });
 
@@ -1975,6 +1979,10 @@ fn a_request_whose_body_fails_while_it_is_read_is_written_to_the_diagnostic_log(
         assert!(
             line.contains("kind=transport"),
             "streamed: {streamed}: {line}"
+        );
+        assert!(
+            line.contains("purpose=download"),
+            "the failure is written with what the caller said the request was for, streamed: {streamed}: {line}"
         );
         assert!(
             line.contains("status=200"),

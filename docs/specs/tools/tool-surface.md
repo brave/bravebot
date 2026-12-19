@@ -63,7 +63,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`image_generate`](image-generate.md) | `path`, `output_format`, `frame_count`, `frame_duration_ms` | `prompt` | the path, byte count, and model |
 | [`load_skill`](load-skill.md) | `name` | none | the skill's text |
 | [`search_skills`](search-skills.md) | `query` | none | matching skills' names and descriptions, or a count of further matches |
-| [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request |
+| [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request for the rest of the session |
 | [`todo_write`](todo-write.md) | none | `todos` | confirmation |
 | [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `peer_count`, `open_work`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal` | the task count and the ids that start at once |
 | [`work_items`](team-board.md#TEAMBOARD-9) (offered only to the delegates of a shared-goal board with `open_work`) | `action`, `item` | `title`, `description` | the list, or whether the change was made |
@@ -553,9 +553,20 @@ server's tools are offered by name, against their `alias:tool` ([SERVERS-16](../
 A name one character out, in another case, or a prefix of one loads nothing
 ([LOAD-2](load-skill.md#LOAD-2)), and the planner is told that the listed names are the only ones. A
 load asks nobody. It offers the tool's definition as it was written when the turn started
-([TOOL-6](#TOOL-6)), from the next request to the end of the turn, appended after every tool
-already offered, so the list in front of it is sent unchanged. From the next request a result whose
-situation is the loaded tool's names the tool itself and does not send the planner to `load_tool`.
+([TOOL-6](#TOOL-6)), from the next request for the rest of the session, appended after every tool
+already offered, so the list in front of it is sent unchanged. The planner is told so in the load's
+answer and in `load_tool`'s description, and does not load the tool again. The turn hands back the
+names it loaded, in the order it loaded them, and a client passes them to each later turn of the
+session. Such a turn offers a name it was passed from its first request, after `load_tool` and in that
+order, only where it holds the tool back and would offer it by name; any other name is ignored, so it
+is neither offered nor an error, and a call to it is refused as an unknown name is. A delegate's turn
+is not passed them: a delegate with its own list loads for itself, and one that inherited its
+parent's list is sent it as it was. A delegate with its own list is told in the load's answer and in
+`load_tool`'s description that a load lasts until it finishes its task, since its loads are not handed
+back to the session's record. A session's loads end with the session: `/clear` and a new
+session start with none, and a resumed session keeps the names its record holds. From the first
+request a result whose situation is a loaded tool's names the tool itself and does not send the
+planner to `load_tool`.
 A loaded tool takes `why` and lists it as required, as
 every tool does ([TOOL-5](#TOOL-5)). A call to a held-back tool that is not loaded is refused
 ([TOOL-3](#TOOL-3)).
@@ -571,10 +582,33 @@ is read to decide it.
 
 **Known cost.** The tool list is the front of the cached prefix, so the request after a load writes
 the cache from the first byte past the tools it held before. Appending the loaded definition keeps
-the earlier list identical, so only that one request pays the write.
+the earlier list identical, so only that one request pays the write. A later turn of the session
+sends the loaded tools after `load_tool` from its first request, so its list is the previous turn's
+last list and it writes no more of the cache for them.
 
 `verified-by: bravebot_agent::deferred_tools::a_turns_first_request_offers_the_core_list_in_full_and_the_rest_by_name`
 `verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_offered_from_the_next_request_to_the_end_of_the_turn_and_asks_why`
+`verified-by: bravebot_agent::deferred_tools::a_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next`
+`verified-by: bravebot_agent::deferred_tools::a_retained_name_the_turn_does_not_hold_back_offers_nothing`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_is_not_loaded_where_the_server_is_offered_in_full`
+`verified-by: bravebot_agent::mcp::a_retained_name_the_server_does_not_list_offers_nothing`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_named_twice_is_offered_and_handed_back_once`
+`verified-by: bravebot_agent::deferred_tools::a_delegate_sends_the_list_of_a_turn_that_offered_the_tools_the_session_loaded`
+`verified-by: bravebot_agent::deferred_tools::a_delegate_with_its_own_list_is_not_given_the_tools_the_session_loaded`
+`verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_named_directly_in_a_later_result`
+`verified-by: bravebot_agent::deferred_tools::the_description_and_the_answer_of_a_load_say_it_lasts_for_the_session`
+`verified-by: bravebot_agent::deferred_tools::a_delegate_is_not_told_its_load_lasts_for_the_session`
+
+`verified-by: bravebot_cli::running::a_tool_loaded_in_one_round_of_a_goal_run_is_offered_from_the_first_request_of_each_later_round`
+`verified-by: bravebot_cli::running::a_tool_loaded_on_one_line_is_offered_from_the_first_request_of_each_later_line`
+`verified-by: bravebot_cli::running::a_tool_loaded_on_one_plain_line_is_offered_from_the_first_request_of_the_next`
+`verified-by: bravebot_cli::running::a_continued_run_offers_the_tool_the_session_loaded_from_its_first_request`
+`verified-by: bravebot_session::sessions::the_loaded_tools_survive_resume_in_order`
+`verified-by: bravebot_session::sessions::an_old_record_reads_with_no_loaded_tools`
+`verified-by: bravebot_tui::app::tests::instructions::clearing_empties_the_loaded_tools`
+`verified-by: bravebot_tui::app::tests::instructions::a_turn_is_begun_with_the_tools_the_record_holds_as_loaded`
+`verified-by: bravebot_tui::app::tests::instructions::a_tool_the_planner_loads_in_a_turn_is_held_by_the_record_afterwards`
+`verified-by: bravebot_ui_bridge::goal_tests::a_tool_loaded_in_one_desktop_turn_is_offered_in_full_from_the_first_request_of_the_next`
 `verified-by: bravebot_agent::deferred_tools::a_load_leaves_the_tools_offered_before_it_unchanged`
 `verified-by: bravebot_agent::deferred_tools::a_name_close_to_a_held_back_tool_loads_nothing`
 `verified-by: bravebot_agent::deferred_tools::a_call_to_a_held_back_tool_is_refused_runs_nothing_and_asks_nobody`
