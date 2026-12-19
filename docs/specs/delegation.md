@@ -2726,7 +2726,7 @@ setting can ask for short enough to read.
 `verified-by: bravebot_core::policy::a_delegate_cannot_raise_the_turns_depth_figure`
 `verified-by: bravebot_core::delegate::an_id_holds_a_path_as_deep_as_the_most_depth_and_no_deeper`
 `verified-by: bravebot_core::delegate::a_trees_depth_figure_defaults_to_three_and_is_held_to_the_most_depth`
-`verified-by: bravebot_agent::turn::a_lowered_max_delegate_depth_is_where_a_delegate_stops_being_offered_spawn_agent`
+`verified-by: bravebot_agent::turn::a_lowered_max_delegate_depth_is_where_a_delegate_is_told_it_cannot_delegate`
 `verified-by: bravebot_cli::doctor::a_checkout_naming_a_delegation_bound_is_reported_with_the_key_and_the_file`
 
 <a id="DELEGATE-59"></a>
