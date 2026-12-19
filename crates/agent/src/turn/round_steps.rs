@@ -331,7 +331,8 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     let chosen = task.permission_mode.get();
     // In the order they were made, once each, before the notice that follows from them (TRACE-12).
     if task.delegate.is_none() {
-        task.permission_mode.record_into(policy);
+        task.permission_mode
+            .record_into(policy, task.quarantine_off);
     }
     if let Some(notice) = state.told_mode.change_notice(chosen) {
         // A notice is only ever into plan mode or out of it, so the conversation now says plan

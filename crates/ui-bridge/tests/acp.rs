@@ -3164,3 +3164,44 @@ fn a_turn_whose_model_states_no_window_sends_no_usage_update() {
         editor.seen
     );
 }
+
+/// QUARANTINE-6: a session an editor opens with quarantine off says so once, with the other
+/// opening notes at its first prompt, in the words the terminal and the window use. The setting is
+/// the person's home file, which is the only layer that may turn quarantine off, so the test writes
+/// it there (the settings file `Editor::on_settings` writes is a selected layer, which cannot).
+/// An ordinary session says nothing of the kind.
+///
+/// Rejects: an adapter that never says it, one that says it on every session, and one that says it
+/// on every prompt rather than once.
+#[test]
+fn an_acp_session_with_quarantine_off_says_so_in_its_opening_notes_and_an_ordinary_one_does_not() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let notice = bravebot_agent::report::quarantine_off_notice();
+    for (name, setting, says) in [
+        ("off", r#"{"quarantine": {"enabled": false}}"#, true),
+        ("on", r#"{"quarantine": {"enabled": true}}"#, false),
+        ("unset", "{}", false),
+    ] {
+        let project = project(&format!("quarantine-notice-{name}"));
+        let state = bravebot_agent::home::directory().expect("a state directory");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("settings.json"), setting).unwrap();
+        let (config, _requests, _server) =
+            endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()], None);
+        let mut editor = Editor::on(&config.endpoint, &project);
+        let session = editor.session(&project);
+        let first = editor.prompt(&session, text("hello"));
+        editor.answer_next(selected("reject-once"));
+        editor.response(first);
+        let second = editor.prompt(&session, text("hello again"));
+        editor.response(second);
+        let said = editor
+            .texts()
+            .iter()
+            .filter(|text| text.contains(&notice))
+            .count();
+        assert_eq!(said, usize::from(says), "{name}: {:?}", editor.texts());
+    }
+}

@@ -36,7 +36,8 @@ reclassifies one. Which argument is which is fixed per tool by the tool surface.
 
 **Why.** This asymmetry is half the mechanism. Untrusted text can be carried into an action as
 content but can never become routing, so it cannot redirect anything. The other half is that it
-never reaches a component that decides, neither the planner nor the driver.
+never reaches a component that decides, neither the planner nor the driver, in a session that has
+quarantine on ([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)).
 
 `verified-by: bravebot_core::policy::fetched_content_can_be_written_but_cannot_choose_the_path`
 

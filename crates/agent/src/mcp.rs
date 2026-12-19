@@ -989,8 +989,9 @@ impl Session {
         }
 
         // Not made where every check is being bypassed, for the reason a vouch makes none there:
-        // the mode answers this question yes, so nobody would read the word.
-        let checking = mode != crate::PermissionMode::Bypass;
+        // the mode answers this question yes, so nobody would read the word. Nor where the session
+        // has quarantine off, which has no vetting at all.
+        let checking = mode != crate::PermissionMode::Bypass && !policy.quarantine_is_off();
         let specs: Vec<Option<VettingSpec>> = pending
             .iter()
             .map(|(server, listing)| {
@@ -1185,37 +1186,46 @@ impl Session {
         (verdict, reason, usage): (Verdict, Option<String>, Usage),
     ) -> (State, Usage) {
         let alias = server.alias.as_str();
-        let refused = listing.refused();
-        let withheld = listing.withheld();
+        // A session started with quarantine off has no vetting and no trust boundary, so a server's
+        // list is offered without a check and without a question (SERVERS-8 applies to a session
+        // with quarantine on). The grant below is still issued and consumed, so the list reaches
+        // the planner by the same road and the trail records it as promoted without asking or
+        // checking. Decided by the policy's flag, which the session's record set, and by nothing
+        // the list says. Both branches reach the one call of `promote_a_tool_list` below.
+        let quarantine_off = policy.quarantine_is_off();
         let list = listing.list().clone();
+        if !quarantine_off {
+            let refused = listing.refused();
+            let withheld = listing.withheld();
 
-        let shaped = policy.render_in_place("mcp_tools", &list, |text| listed(alias, &text));
-        let tools = {
-            let proof = policy.authorise_display_release("the tools an MCP server offers");
-            shaped.declassify(&proof)
-        };
-        let request = ToolListRequest {
-            alias: alias.to_string(),
-            tools,
-            refused,
-            withheld,
-            verdict,
-            reason,
-        };
-        let answer = confirmer.confirm_tool_list(&request);
-        // Stopping the turn at the question is not answering it, so the next turn asks again.
-        if stopped(chat) {
-            return (State::Unasked(listing), usage);
-        }
-        if answer == Decision::Reject {
-            policy.refuse_unapproved_tool_list(alias);
-            said.notice(t!(mcp_tools_declined, alias = alias));
-            return (State::Declined, usage);
+            let shaped = policy.render_in_place("mcp_tools", &list, |text| listed(alias, &text));
+            let tools = {
+                let proof = policy.authorise_display_release("the tools an MCP server offers");
+                shaped.declassify(&proof)
+            };
+            let request = ToolListRequest {
+                alias: alias.to_string(),
+                tools,
+                refused,
+                withheld,
+                verdict,
+                reason,
+            };
+            let answer = confirmer.confirm_tool_list(&request);
+            // Stopping the turn at the question is not answering it, so the next turn asks again.
+            if stopped(chat) {
+                return (State::Unasked(listing), usage);
+            }
+            if answer == Decision::Reject {
+                policy.refuse_unapproved_tool_list(alias);
+                said.notice(t!(mcp_tools_declined, alias = alias));
+                return (State::Declined, usage);
+            }
         }
 
         policy.endorse_tool_list(alias);
-        let by = match mode {
-            crate::PermissionMode::Bypass => Endorsed::ByBypassing,
+        let by = match (quarantine_off, mode) {
+            (true, _) | (false, crate::PermissionMode::Bypass) => Endorsed::ByBypassing,
             _ => Endorsed::ByAPerson,
         };
         let promoted = match policy.promote_a_tool_list(alias, &list, by) {

@@ -255,6 +255,18 @@ pub(crate) const IMAGE_GIF_KEY: &str = "imageGif";
 /// The key that turns Tip of the Day on or off (default on).
 pub(crate) const TIP_OF_THE_DAY_KEY: &str = "tipOfTheDay";
 
+/// The block holding `quarantine.enabled`, which only the person's own settings file may state.
+///
+/// Named as a constant because the read of the value and the list of keys this build reads both
+/// spell it here.
+const QUARANTINE_BLOCK: &str = "quarantine";
+
+/// `quarantine.enabled`, the key that turns quarantine off for a session when it is `false`.
+///
+/// Named as a constant because the table of keys a checkout may not name, the names a settings
+/// report lists and the managed layer all spell it here.
+pub(crate) const QUARANTINE_KEY: &str = "quarantine.enabled";
+
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
 /// Named as a constant for the reason [`CRASH_REPORTS_KEY`] is.
@@ -351,6 +363,11 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // so only the person's own home settings file decides it and a checkout's file cannot override
     // it.
     (TIP_OF_THE_DAY_KEY, Entitled::Own),
+    // `false` shows content nobody vouched for to the planner without a person being asked, so
+    // the person's own home file is the one place that may turn quarantine off. A checkout's file
+    // arrives with a clone and would be choosing it for whoever opened the checkout, and a file the
+    // command line named is not the home layer either (QUARANTINE-1).
+    (QUARANTINE_KEY, Entitled::Own),
     // An entry makes a directory reachable and puts its description in front of the planner, so a
     // checkout's file cannot write one (REFER-2).
     (REFERENCES_BLOCK, Entitled::OwnOrNamed),
@@ -784,6 +801,7 @@ const READ_KEYS: &[&str] = &[
     "processorModel",
     "promptCacheTtl",
     PROVIDER_BLOCK,
+    QUARANTINE_BLOCK,
     REFERENCES_BLOCK,
     RESOURCE_POOLS_KEY,
     RETENTION_KEY,
@@ -1118,6 +1136,13 @@ pub struct Settings {
     /// the one worth saying out loud. Somebody who wrote it into a checkout has to be told it was
     /// ignored, not left to wonder why the prompt still appears.
     vetting_ignored: Vec<PathBuf>,
+    /// What `quarantine.enabled` said, where the layer that said it was entitled to.
+    ///
+    /// The key is a row of [`HOME_ONLY`], so every layer but the home one has it removed before the
+    /// merge and the value here is the home layer's. [`Settings::under`] sets `Some(true)` where the
+    /// managed file pinned quarantine on, whatever the home layer said. A value that is not a
+    /// boolean is `None`. Read through [`Settings::quarantine_off`].
+    quarantine: Option<bool>,
     /// The strictest thing any layer said about the two `permissions` keys that only refuse.
     ///
     /// Settled by [`Settings::layered`] rather than read off the merged root, because the merge
@@ -1646,6 +1671,10 @@ struct LayerFacts {
     /// file a name came from and this is the one name where that decides whether it is obeyed.
     vetting: Option<bool>,
     vetting_ignored: Vec<PathBuf>,
+    /// `quarantine.enabled`, settled per layer for the same reason: removing the key from a
+    /// checkout's layer leaves an empty `quarantine` block there, and the merge lets that block
+    /// replace the home layer's whole block, so the merged root cannot be trusted to hold it.
+    quarantine: Option<bool>,
     /// Settled per layer as well, and for the opposite reason: every layer may ask for one of
     /// these, and what is wanted is the strictest thing any of them said rather than what the
     /// last one to speak said. The merged root can only give the second (PERM-18).
@@ -1798,6 +1827,10 @@ impl LayerFacts {
     }
 
     fn vetting_and_narrowing(&mut self, root: &Document, path: &Path, own: bool) {
+        // Only the home layer is read: `home_only` has already taken the key out of any other.
+        if own {
+            self.quarantine = quarantine_stated(root);
+        }
         if root.contains_key(VETTING_BLOCK) {
             match own {
                 true => self.vetting = auto_vetting(root),
@@ -2041,6 +2074,7 @@ impl LayerFacts {
         // cannot reach this even where the home layer said nothing.
         settings.vetting = self.vetting;
         settings.vetting_ignored = self.vetting_ignored;
+        settings.quarantine = self.quarantine;
         // Overwritten for the reason above it: the merged root holds whichever layer spoke last
         // about either key, and what is in force is the strictest thing any of them said.
         settings.narrowing = self.narrowing;
@@ -2134,6 +2168,11 @@ impl Settings {
         if managed.retrieval_off() {
             self.retrieval = Some(false);
             self.retrieval_from = managed.path().map(Path::to_path_buf);
+        }
+        // Only `true` is a pin: the managed file can force quarantine on and cannot turn it off,
+        // so what the home layer said is replaced by `true` and never by `false`.
+        if managed.quarantine_on() {
+            self.quarantine = Some(true);
         }
         let (Some(path), rules) = (managed.path(), managed.rules()) else {
             return self;
@@ -2556,6 +2595,9 @@ impl Settings {
         // [`Settings::layered`], which is the only caller that knows which layer this came
         // from and so the only one entitled to answer.
         settings.vetting = auto_vetting(root);
+        // A key of [`HOME_ONLY`], so the merged root holds the home layer's value alone. Read here
+        // for the same reason as the keys above, and for the managed root, which is parsed alone.
+        settings.quarantine = quarantine_stated(root);
         // Read here so one root's worth can be parsed on its own, which is what the managed
         // layer is, and overwritten by [`Settings::layered`] for the four layers it reads: the
         // strictest answer is a fact about the set of them rather than about one root.
@@ -2999,6 +3041,16 @@ impl Settings {
         self.vetting_ignored.iter().map(PathBuf::as_path)
     }
 
+    /// Whether quarantine is off for a session that starts under these settings (QUARANTINE-1).
+    ///
+    /// True only where the home layer stated `quarantine.enabled` as `false` and the managed file,
+    /// once [`Settings::under`] has been applied, did not pin it on. A project, local or named file
+    /// naming the key is not obeyed and is listed by [`Settings::not_obeyed_all`] for `doctor`. A
+    /// missing key and a value that is not a boolean leave quarantine on.
+    pub fn quarantine_off(&self) -> bool {
+        self.quarantine == Some(false)
+    }
+
     /// The strictest thing any layer in force said about the two keys that only refuse.
     ///
     /// Every layer may say it, unlike `vetting.auto`, and no layer can lift what another asked for
@@ -3436,6 +3488,7 @@ impl Settings {
             && self.retention_days.is_none()
             && self.retention_unreadable.is_empty()
             && self.vetting.is_none()
+            && self.quarantine.is_none()
             && self.narrowing.is_empty()
             // A key named as something other than a boolean said something too, and `doctor` names
             // the file that holds it, so reading it as no settings at all would contradict the line
@@ -3938,6 +3991,7 @@ impl Settings {
             )
             .chain(self.retention_days.is_some().then_some(RETENTION_KEY))
             .chain(self.vetting.is_some().then_some("vetting.auto"))
+            .chain(self.quarantine.is_some().then_some(QUARANTINE_KEY))
             .chain(self.narrowing.named())
             .chain(
                 (self.sandbox_chosen.is_some() || !self.sandbox_asked_strict.is_empty())
@@ -4667,6 +4721,14 @@ pub(crate) fn positive_at_most(value: Option<&serde_json::Value>, most: u32) -> 
 /// leaves the prompt appearing, which is the direction to be wrong in.
 fn auto_vetting(root: &serde_json::Map<String, serde_json::Value>) -> Option<bool> {
     object(root, VETTING_BLOCK).and_then(|block| flag(block, "auto"))
+}
+
+/// What `quarantine.enabled` says in `root`, where it says a boolean.
+///
+/// A missing block, a missing `enabled` and a value that is not a boolean say nothing, so a session
+/// keeps quarantine on.
+pub(crate) fn quarantine_stated(root: &serde_json::Map<String, serde_json::Value>) -> Option<bool> {
+    object(root, QUARANTINE_BLOCK).and_then(|block| flag(block, "enabled"))
 }
 
 /// The `permissions` keys that only ever refuse, as one layer stated them.
@@ -12422,6 +12484,7 @@ mod tests {
         ("sharedSkillDirectories", false, false),
         ("retrieval", false, false),
         ("language", true, true),
+        ("quarantine.enabled", true, true),
         ("retentionDays", true, true),
         (TIP_OF_THE_DAY_KEY, true, true),
         ("references", false, false),
@@ -13973,6 +14036,117 @@ mod tests {
         );
         assert!(managed.names_start_in_auto());
         assert!(managed.is_empty(), "the key must pin nothing");
+    }
+
+    /// QUARANTINE-1: the home layer may turn quarantine off. Rejects: never reading the key.
+    #[test]
+    fn the_home_layer_may_turn_quarantine_off() {
+        let settings = Layers::new("quarantine-home")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(settings.quarantine_off());
+        assert_eq!(settings.not_obeyed(QUARANTINE_KEY).count(), 0);
+        assert!(!Layers::new("quarantine-default").read().quarantine_off());
+        assert!(
+            !Layers::new("quarantine-home-true")
+                .global(r#"{"quarantine": {"enabled": true}}"#)
+                .read()
+                .quarantine_off()
+        );
+    }
+
+    /// QUARANTINE-1: a checkout's layer is not obeyed and is reported, and it cannot override the home
+    /// layer in either direction. Rejects: reading the merged root, where the later layer wins.
+    #[test]
+    fn a_project_layer_cannot_turn_quarantine_off() {
+        let alone = Layers::new("quarantine-project")
+            .project(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!alone.quarantine_off(), "a checkout turned quarantine off");
+        assert_eq!(alone.not_obeyed(QUARANTINE_KEY).count(), 1);
+        let over = Layers::new("quarantine-project-over-home")
+            .global(r#"{"quarantine": {"enabled": true}}"#)
+            .project(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!over.quarantine_off());
+        let kept = Layers::new("quarantine-project-under-home")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .project(r#"{"quarantine": {"enabled": true}}"#)
+            .read();
+        assert!(kept.quarantine_off(), "a checkout overrode the home layer");
+    }
+
+    /// QUARANTINE-1: the local layer is a checkout's file under another name.
+    #[test]
+    fn the_local_layer_cannot_turn_quarantine_off_either() {
+        let settings = Layers::new("quarantine-local")
+            .local(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!settings.quarantine_off());
+        assert_eq!(settings.not_obeyed(QUARANTINE_KEY).count(), 1);
+    }
+
+    /// QUARANTINE-1: a file the command line named is not the home layer.
+    #[test]
+    fn a_named_layer_cannot_turn_quarantine_off() {
+        let settings = Layers::new("quarantine-named")
+            .named(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!settings.quarantine_off());
+        assert_eq!(settings.not_obeyed(QUARANTINE_KEY).count(), 1);
+    }
+
+    /// QUARANTINE-1: managed `enabled: true` keeps quarantine on over the home layer's `false`, and a
+    /// managed `false` turns nothing off and is named. Rejects: letting the managed file replace the
+    /// answer with its own value.
+    #[test]
+    fn a_managed_pin_keeps_quarantine_on_and_a_managed_off_is_ignored() {
+        let on = pinned("quarantine-on", r#"{"quarantine": {"enabled": true}}"#);
+        let home =
+            Layers::new("quarantine-managed-on").global(r#"{"quarantine": {"enabled": false}}"#);
+        assert!(!home.read().under(&on).quarantine_off());
+        assert!(!on.names_quarantine_off());
+        let off = pinned("quarantine-off", r#"{"quarantine": {"enabled": false}}"#);
+        assert!(
+            !Layers::new("quarantine-managed-off")
+                .read()
+                .under(&off)
+                .quarantine_off()
+        );
+        assert!(off.names_quarantine_off());
+        let home_false = Layers::new("quarantine-managed-off-home")
+            .global(r#"{"quarantine": {"enabled": false}}"#);
+        assert!(home_false.read().under(&off).quarantine_off());
+    }
+
+    /// QUARANTINE-1: a value that is not a boolean, and a block with no `enabled`, say nothing.
+    #[test]
+    fn a_quarantine_key_that_is_not_a_boolean_says_nothing() {
+        for text in [
+            r#"{"quarantine": {"enabled": "false"}}"#,
+            r#"{"quarantine": {"enabled": 0}}"#,
+            r#"{"quarantine": {"enabled": null}}"#,
+            r#"{"quarantine": {}}"#,
+            r#"{"quarantine": false}"#,
+        ] {
+            assert!(
+                !Layers::new("quarantine-not-boolean")
+                    .global(text)
+                    .read()
+                    .quarantine_off(),
+                "{text} was read as an answer"
+            );
+        }
+    }
+
+    /// A layer naming only the key is not a layer that said nothing, so `doctor` does not print
+    /// "no settings.json" above its path.
+    #[test]
+    fn a_layer_that_named_only_quarantine_is_not_a_layer_that_said_nothing() {
+        let settings = Layers::new("quarantine-only")
+            .project(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!settings.is_empty());
     }
 
     /// DELEGATE-54: `swarmMessageAllowance` is a whole positive count and only the person's own

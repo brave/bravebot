@@ -1482,6 +1482,20 @@ impl Bridge {
         ))
     }
 
+    /// Whether a NEW session in `project` opens with quarantine off: the home layer's setting of
+    /// the day, which no project file can turn on. A resumed or forked session never calls this:
+    /// it takes the value stored with its record.
+    fn quarantine_off_for_a_new_session(&self, project: &std::path::Path) -> bool {
+        bravebot_session::store::quarantine_off_for(
+            false,
+            false,
+            crate::settings::quarantine_off(&crate::settings::layers(
+                Some(project),
+                self.settings.as_deref(),
+            )),
+        )
+    }
+
     /// Everything a front-end needs to draw a session it did not watch happen.
     fn recount(
         &self,
@@ -1548,6 +1562,10 @@ impl Bridge {
                 crate::FRONT,
             ),
             "autoVetting": auto_vetting,
+            // Whether this session runs with quarantine off, as stored with its record: a front end
+            // shows the notice when it is true (the desktop window does not yet). Never read from
+            // today's setting for a resume.
+            "quarantineOff": record.quarantine_off,
             "permissionMode": self.permission_mode_of(handle),
             "bypassReachable": self.bypass_reachable(handle),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(directory, None)),
@@ -1636,6 +1654,10 @@ impl Bridge {
         state.spend_limit = self.spend_limit(&directory);
         state.directories = additional;
         state.handed_off_from = handed_off_from;
+        // A new session: the home setting of the day, stored with the record the first turn
+        // writes, and given to every turn's task.
+        let quarantine_off = self.quarantine_off_for_a_new_session(&directory);
+        state.quarantine_off = quarantine_off;
         let handle =
             self.mint(self.opened_new(&directory, state, opening.answered, opening.keeping));
 
@@ -1653,6 +1675,7 @@ impl Bridge {
             "directory": directory.display().to_string(),
             "branch": branch,
             "autoVetting": auto_vetting,
+            "quarantineOff": quarantine_off,
             "scratch": self.scratch_report(&handle),
             "permissionMode": self.permission_mode_of(&handle),
             "bypassReachable": self.bypass_reachable(&handle),
@@ -1852,6 +1875,11 @@ impl Bridge {
         let rules = rules_json(&opening.trust);
 
         let mut begun = self.begin_unique(&project)?;
+        // A fork carries on the session it was cut from: the parent's stored value, never today's
+        // setting.
+        let quarantine_off =
+            bravebot_session::store::quarantine_off_for(true, parent.quarantine_off(), false);
+        begun = begun.with_quarantine_off(quarantine_off);
         begun.inherit_rewind_warnings(&parent);
         // The fork's record names the service that answered the parent until a turn of its own
         // replaces it, as the record a terminal fork copies does (SESSION-11).
@@ -1879,6 +1907,7 @@ impl Bridge {
                     );
                     // The map is the parent's, so what the mode answered in it is still the mode's.
                     forked.answered_by_mode = by_mode;
+                    forked.quarantine_off = quarantine_off;
                     forked.work = work;
                     forked.written = written;
                     forked.agent = agent;
@@ -1950,6 +1979,7 @@ impl Bridge {
             "todos": todos_json(&todos),
             "trust": { "known": known, "rules": if known { Value::from(rules) } else { Value::Null } },
             "autoVetting": auto_vetting,
+            "quarantineOff": quarantine_off,
             "permissionMode": self.permission_mode_of(&child),
             "bypassReachable": self.bypass_reachable(&child),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&project, None)),
@@ -6633,6 +6663,9 @@ fn work(work: Work) {
         .with_sandbox_mode(sandbox)
         .asking_about_unconfined(asks_about_unconfined)
         .with_auto_vetting(auto_vetting)
+        // The session's own value, settled when it opened (a new session's home setting, or the
+        // stored value of a resumed or forked one), never read from the settings here.
+        .with_quarantine_off(state.quarantine_off)
         .with_permission_mode(permission_mode.clone())
         // The rules the session opened under, and not the files as they are now (PERM-12).
         .with_permissions(state.answers.rules.permissions.clone())
@@ -7691,9 +7724,10 @@ pub(crate) fn save(
 ) -> usize {
     let named = state.named.take();
     let handed_off_from = state.handed_off_from.take();
-    let handle = state
-        .handle
-        .get_or_insert_with(|| crate::running::begin_named(named, handed_off_from, project));
+    let quarantine_off = state.quarantine_off;
+    let handle = state.handle.get_or_insert_with(|| {
+        crate::running::begin_named(named, handed_off_from, project, quarantine_off)
+    });
     // A name given while a turn held the state, or before there was a record. Applied before the
     // rewind points are read below, so the record keeps none of them, the running turn's included
     // (SESSION-19).

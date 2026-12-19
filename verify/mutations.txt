@@ -581,6 +581,14 @@ mutation: shown_to_the_planner shows a picture
 file: crates/core/src/policy.rs
 replace: trusted && !picture => trusted
 
+mutation: shown_in_session shows untrusted content in a session that did not turn quarantine off
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => (off && !picture) || by_label || true
+
+mutation: shown_in_session shows a picture in a session that turned quarantine off
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => off || by_label
+
 mutation: Context::absorb lets a trusted observation restore integrity already lost
 file: crates/core/src/policy.rs
 replace: let met = self.integrity.meet(observed); => let met = observed;

@@ -159,6 +159,9 @@ pub struct Finished<'a> {
     pub touched: bravebot_agent::workspace::TouchedRecord,
     /// Whether the run was in bypass, so the record can say the map may be the mode's (MODE-4).
     pub answered_by_mode: bool,
+    /// Whether the run had quarantine off. Stored with a new session; a continued one keeps the
+    /// value its record already holds.
+    pub quarantine_off: bool,
 }
 
 /// Write the turn down, as a new session or as one more turn of the one it continued.
@@ -209,8 +212,9 @@ pub fn keep(
             written.then(|| handle.id().to_string())
         }
         None => {
-            let mut handle =
-                Handle::begin(root, Front::Terminal, bravebot_stamp::BUILD).began_at(turn.started);
+            let mut handle = Handle::begin(root, Front::Terminal, bravebot_stamp::BUILD)
+                .began_at(turn.started)
+                .with_quarantine_off(turn.quarantine_off);
             handle.set_agent(turn.agent.map(str::to_string));
             handle.set_injected_facts(turn.injected_facts.clone());
             handle.set_loaded_tools(turn.loaded_tools.to_vec());

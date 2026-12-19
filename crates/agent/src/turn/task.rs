@@ -662,6 +662,14 @@ pub struct Task {
     /// and a settings key, and which of them won is the caller's business.
     /// `bravebot_core::vetting::auto` is the rule they resolve it with.
     pub auto_vetting: bool,
+    /// Whether the session was started with quarantine off, so that nothing is held from the
+    /// planner: no vetting, no processor tools, no trust boundary on what it reads.
+    ///
+    /// `false` by default, which is every caller that says nothing. The caller reads it once from
+    /// the session's own record (`Handle::quarantine_off`), which was set at the start from the home
+    /// settings and is never read again. A delegate takes its parent's value from the parent's
+    /// policy and reads no setting.
+    pub quarantine_off: bool,
     /// What the context of each delegate this turn starts has met before its first round.
     ///
     /// `Trusted`, since a delegate begins from an empty conversation and a run whose own context
@@ -893,6 +901,7 @@ impl Task {
             began_in: None,
             // Asking too: nobody has said a check's word may stand in for an answer.
             auto_vetting: false,
+            quarantine_off: false,
             delegates_have_met: bravebot_core::label::Integrity::Trusted,
             // Nothing said about either destination, which is a caller that read no settings
             // file. Empty is a value the block can carry and this is not it.
@@ -1490,6 +1499,16 @@ impl Task {
     /// reason nothing here reads `$HOME`.
     pub fn with_auto_vetting(mut self, auto: bool) -> Self {
         self.auto_vetting = auto;
+        self
+    }
+
+    /// Say whether the session was started with quarantine off.
+    ///
+    /// The caller passes the session's stored value (`Handle::quarantine_off`, or
+    /// `Record::quarantine_off` on a resume). Nothing here reads a file or a setting. A delegate's
+    /// task gets the parent's value from the parent's policy and is not given this by a caller.
+    pub fn with_quarantine_off(mut self, off: bool) -> Self {
+        self.quarantine_off = off;
         self
     }
 

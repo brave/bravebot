@@ -115,7 +115,7 @@ hold gate names and paths, which is a record of a session having happened and wh
 
 An incognito session reads the settings, the recorded model and theme, the standing instructions,
 the skills, the stored premium key and the stored ChatGPT and xAI sign-ins, exactly as an ordinary one
-does. What is refused is writing, apart from the three files [INCOG-8](#INCOG-8) names, and one read, named below. The record of
+does. What is refused is writing, apart from the three files [INCOG-8](#INCOG-8) names, and one read, named below. A new incognito session reads `quarantine.enabled` from the home settings file as any new session does ([QUARANTINE-2](quarantine-off.md#QUARANTINE-2)), and stores nothing, since it writes no record. The record of
 command lines somebody asked to be remembered past a session, which [tools/run.md](tools/run.md)
 governs, is read here on the same terms: a line already in it stops the asking as it does anywhere,
 and the key that would add one is not offered. The files in that record a write may create a

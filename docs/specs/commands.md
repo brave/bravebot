@@ -1220,7 +1220,7 @@ write is `write_file`, so it is shown and asked about like any other write, and 
 this name is read from the next turn on ([INSTR-7](instructions.md#INSTR-7)).
 
 **Why.** A guide drafted from bytes nobody vouched for would be a standing instruction file built from
-untrusted content, and the planner never has those bytes ([AGENTS.md](../../agents/AGENTS.md)), so
+untrusted content, and with quarantine on the planner never has those bytes ([AGENTS.md](../../agents/AGENTS.md)), so
 the only footing it has there is what the person says. Refusing on the name keeps `/init` from
 offering a write over a file somebody wrote, and keeps the check from depending on content.
 

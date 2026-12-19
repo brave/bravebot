@@ -1,7 +1,8 @@
 # Reviewing for the rule
 
-Everything here is predicated on one statement: **untrusted content never enters the driver's
-context or the planner's**. The *planner* is the model deciding what to do next. The *driver* is
+Everything here is predicated on one statement: **in every session, untrusted content never enters the driver's
+context or the planner's, unless the person turned quarantine off in their own
+`~/.bravebot/settings.json` before the session started** ([QUARANTINE](../specs/quarantine-off.md)). The *planner* is the model deciding what to do next. The *driver* is
 this Rust code, meaning `bravebot-core` and `bravebot-agent` both. Both halves are stated as
 clauses in [specs/labels.md](../specs/labels.md).
 

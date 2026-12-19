@@ -14,7 +14,7 @@ documented-by: docs/website/docs/reference/tools.md
 ## Scope
 
 Reading one file. `path`, `offset` and `limit` are routing; the only content argument is the
-`why` every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is the lines, or a reference when the planner may not see them.
+`why` every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is the lines, or a reference when the planner may not see them. A session started with quarantine off gives the planner the lines of every file but a picture ([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)).
 
 ## Clauses
 

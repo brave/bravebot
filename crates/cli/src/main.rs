@@ -1435,6 +1435,15 @@ fn prepare_the_run(
             },
         ));
     task = task_from_the_settings(task, &settings, Some(workspace.root()), effort);
+    // Quarantine is off for this run only if the session it continues was opened that way, or, for
+    // a new session, if the home layer said so. A continued session never reads today's setting.
+    task = task.with_quarantine_off(bravebot_session::store::quarantine_off_for(
+        continued.is_some(),
+        continued
+            .as_ref()
+            .is_some_and(|continuing| continuing.quarantine_off),
+        settings.quarantine_off(),
+    ));
     // A one-shot run puts no question to anybody (ASK-7), so the planner is told to say in its
     // reply what it could not read. A run reading lines sends its questions to the program feeding
     // it, which answers them.
@@ -1464,6 +1473,12 @@ fn prepare_the_run(
     // run ends, since dropping one stops its server.
     let reached = reach_the_servers(&settings, workspace.root(), skip_permissions);
     task = task.with_mcp(reached.session());
+    // After the flags line, on stderr beside the progress lines, so a pipe of the reply is
+    // unaffected. Said for a continued run too: the value is the one its record holds. A run with
+    // quarantine on says nothing.
+    if let Some(line) = crate::plain::quarantine_off_line(task.quarantine_off) {
+        eprintln!("{line}");
+    }
 
     // Before the turn, so the sign-in's own output is not interleaved with progress lines and a
     // browser opening is accounted for. Nothing happens where no sign-in is wanted, which includes
@@ -2384,6 +2399,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
                 events: sink.stamped(),
                 touched: workspace.touched_record(),
                 answered_by_mode: permission_mode.has_bypassed(),
+                quarantine_off: task.quarantine_off,
             },
         );
     }

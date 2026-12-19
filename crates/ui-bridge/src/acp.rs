@@ -601,6 +601,13 @@ impl Acp {
             )
             .map(str::to_string)
             .collect();
+        // Said once, with the other opening notes, at the first prompt: a session that opened with
+        // quarantine off tells the editor's person so. The value is the bridge's boolean, read from
+        // the home setting when this new session opened.
+        let mut opening_notes = opening_notes;
+        if made["quarantineOff"].as_bool() == Some(true) {
+            opening_notes.push(bravebot_agent::report::quarantine_off_notice());
+        }
         // The models the person's roster offers for this directory, which are the values the
         // `model` option takes (ACP-14). Asked of the services the model picker asks, so a person
         // sees the same list in an editor as in a window. A roster that could not be read leaves

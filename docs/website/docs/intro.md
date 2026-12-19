@@ -26,7 +26,8 @@ bravebot
 ```
 
 Its defining property is **structural resistance to indirect prompt injection**. Content that
-nobody vouched for never reaches the part of the system that decides what to do next. That is a
+nobody vouched for never reaches the part of the system that decides what to do next, unless you
+turn quarantine off in your own settings. That is a
 property of the plumbing rather than of the prompt, so it holds whatever the content says. Most
 agents instead ask a model to be careful with the web pages, dependency READMEs and command output
 it reads.
@@ -63,7 +64,7 @@ it reads.
 | | |
 |---|---|
 | **Labels, not vibes** | Every value carries a label on two axes: trusted or untrusted, public or private. Labels only ever degrade, and no code path can hand a value a better one than its inputs had. |
-| **Quarantine, not warnings** | Untrusted content is never placed in a message to the model. The planner gets a reference (origin, line count, byte count, label) and acts on content it cannot read. Before you are asked to let any of it out, a [second model reads the bytes](security/vetting.md) and says whether they look like an attempt to give instructions. |
+| **Quarantine, not warnings** | With quarantine on, untrusted content is never placed in a message to the model. The planner gets a reference (origin, line count, byte count, label) and acts on content it cannot read. Before you are asked to let any of it out, a [second model reads the bytes](security/vetting.md) and says whether they look like an attempt to give instructions. |
 | **Approval bound to what you saw** | An approval is single-use and bound to the exact value it was given for. Approving a write is not approving a run, and no approval survives into a later session unless it was explicitly a standing one. |
 | **No shell for the planner** | The model never gets a shell tool. Not behind a capability, not behind a prompt. It writes a command line, and bravebot compiles it rather than interpreting it. |
 | **Specified clause by clause** | Behaviour is written down as numbered clauses, each naming the tests that pin it, and the code is reviewed against them. |

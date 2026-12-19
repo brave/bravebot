@@ -761,6 +761,10 @@ changed before the first turn is written by that turn as the opening mode follow
 The mode is not saved in the session record ([MODE-10](permission-modes.md#MODE-10)); the trail is
 where a person reads it back.
 
+A session that has quarantine off writes one more entry in the same place, before its first
+decision and once, in a fixed phrase that holds no content. A delegate writes none, and a session
+with quarantine on writes none ([QUARANTINE-6](quarantine-off.md#QUARANTINE-6)).
+
 **Why.** The mode decides what a prompt asks and who answers it, and nothing else in the trail says
 which mode a session was in at a given decision: the entries of [TRACE-7](#TRACE-7) name it only
 for the turn and only where a prompt was drawn. A person asking why a session asked about a program

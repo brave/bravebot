@@ -2232,6 +2232,7 @@ mod permissions;
 mod pickers;
 mod pinned;
 mod popups;
+mod quarantine_off;
 mod remainder;
 mod scrollbar;
 mod scroller;

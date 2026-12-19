@@ -231,6 +231,7 @@ fn status_report(
             bravebot_agent::home::profile().as_deref(),
         ),
         auto_vetting: session.auto_vetting(),
+        quarantine_off: session.quarantine_off(),
         turns: session.turns,
         tokens: session.tokens,
         tokens_in_flight: session.running_tokens(),
@@ -2179,6 +2180,9 @@ impl RunSettings {
             .with_confined_runs(true)
             .asking_about_unconfined(true)
             .with_sandbox_mode(session.live_sandbox_mode())
+            // The value the session's record holds, so a turn of a resumed session never reads
+            // today's setting.
+            .with_quarantine_off(session.quarantine_off())
     }
 }
 
@@ -2780,7 +2784,14 @@ fn begin_session(
                 workspace.root(),
                 bravebot_session::sessions::Front::Terminal,
                 bravebot_stamp::BUILD,
-            ),
+            )
+            // A new session reads the home setting once, here, and stores it in its record; a
+            // resumed one reads its record below and never the setting.
+            .with_quarantine_off(bravebot_session::store::quarantine_off_for(
+                false,
+                false,
+                settings.quarantine_off(),
+            )),
             // A session that was never asked vouches for nothing, exactly as with the map.
             TrustedPrograms::new(),
         ),
@@ -2791,6 +2802,9 @@ fn begin_session(
             }
         }
     };
+    // The record's own value, whichever way the session began: for a new one what the setting said a
+    // moment ago, for a resumed one what it said when the session was created.
+    session.adopt_quarantine_off(stored.quarantine_off());
 
     // Settled once, before any turn. Nothing means the user left at the question, and a session
     // they never agreed to have must not begin behind it.
@@ -2860,6 +2874,8 @@ fn begin_session(
     // the first slot reaches it, since the one thing a person cannot read off the transcript is a
     // question that was never put. `/status` says it too, for the rest of the session.
     session.say_vetting_in_force();
+    // Beside it, once, and only where quarantine is off for this session.
+    session.say_quarantine_off();
     open_requested_directories(
         terminal,
         &mut session,

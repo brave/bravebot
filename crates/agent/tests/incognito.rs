@@ -1123,3 +1123,61 @@ fn a_creation_in_a_private_session_is_not_told_how_the_number_is_learned() {
         "a private session was told how the session learns a link it does not keep: {last}"
     );
 }
+
+/// QUARANTINE-6, INCOG-4: an incognito session that has quarantine off still shows the notice and
+/// writes no trail, so the entry the first turn of an ordinary session writes is not written. The
+/// fault it rejects is the entry written without asking whether the session is incognito; the
+/// fixture would then hold it in the sink the turn was given.
+#[test]
+fn no_trail_entry_for_incognito() {
+    let scratch = Scratch::new("quarantine-off-trail");
+    assert!(
+        bravebot_core::incognito::engaged(),
+        "the fixture is meant to run as an incognito session"
+    );
+    let work = scratch.home.join("work");
+    std::fs::create_dir_all(&work).expect("create the working directory");
+    let workspace = bravebot_agent::Workspace::new(&work).expect("workspace");
+    let (endpoint, _received) = mock_model::serve_sequence(vec![mock_model::reply_with("done")]);
+    let config = mock_model::config_for(&endpoint);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = bravebot_core::event::RecordingSink::new();
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &bravebot_agent::turn::Task::new("what is 2 + 2?")
+            .with_home(Some(scratch.home.clone()))
+            .with_quarantine_off(true),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let events = sink.events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            bravebot_core::event::Event::GatePassed {
+                gate: "permission_mode_opened",
+                ..
+            }
+        )),
+        "the turn wrote no opening mode, so it did not reach the place the entry is written: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            bravebot_core::event::Event::GatePassed {
+                gate: "quarantine_off",
+                ..
+            }
+        )),
+        "an incognito session wrote the quarantine entry: {events:?}"
+    );
+}
