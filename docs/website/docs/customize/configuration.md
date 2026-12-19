@@ -1124,8 +1124,9 @@ These five keys state how deep and how far a turn's delegates go and how much a 
 ```
 
 How many levels of delegates a turn may have: a delegate started by the planner is level one, and
-one it starts is level two. Without this key it is 3. A delegate at the last level is not offered
-`spawn_agent`, and a request it makes anyway is refused and says how many levels the turn has. A
+one it starts is level two. Without this key it is 3. A delegate at the last level still has
+`spawn_agent` in its tool list, is told in its brief that it cannot delegate, and its call is
+refused and says how many levels the turn has. A
 whole number from 1 to 8. Zero, a negative or fractional number, a number in quotes, `null` or a
 number above 8 leaves it at 3. The nearest of your own file and the `--settings` file that names it
 wins. A project or local settings file that names it is not obeyed, and `bravebot doctor` names the

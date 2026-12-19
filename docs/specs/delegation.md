@@ -588,13 +588,14 @@ tool result or a command's deadline enters it.
 `verified-by: bravebot_agent::turn::a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_parent`
 
 <a id="DELEGATE-7"></a>
-### DELEGATE-7: a delegate may delegate, to a fixed depth and under one ceiling on the delegates running at once
+### DELEGATE-7: a delegate may delegate, to the turn's depth figure and under one ceiling on the delegates running at once
 
 A delegate is told it may delegate when it sits above the bottom of the tree, and `spawn_agent` is listed to it
 as to its parent ([DELEGATE-35](#DELEGATE-35)). It may start delegates of its own, and those theirs, down to
 three levels below the turn, or as many as `maxDelegateDepth` names ([DELEGATE-58](#DELEGATE-58)). Two bounds hold the tree, and both are the kernel's:
 
-- **Depth.** A delegate three levels below the turn has `spawn_agent` in its list, as its parent's list
+- **Depth.** A delegate at the turn's depth figure (three unless `maxDelegateDepth` sets it,
+  [DELEGATE-58](#DELEGATE-58)) levels below the turn has `spawn_agent` in its list, as its parent's list
   holds it, and is told it cannot delegate. A call to it there is refused at dispatch, before any tool
   arm and before anyone is asked, reading only the depth limit and the tool name
   ([DELEGATE-35](#DELEGATE-35)). Two refusals rather than one, because a bound resting on the tool
@@ -677,6 +678,7 @@ reader holding every tool a reader has, and the narrowing a person wrote would l
 `verified-by: bravebot_core::policy::a_delegate_refused_at_the_ceiling_is_recorded_only_as_refused`
 `verified-by: bravebot_agent::delegate::a_delegate_is_told_whether_it_may_delegate_by_where_it_sits`
 `verified-by: bravebot_core::policy::a_delegate_at_the_bottom_of_the_tree_cannot_delegate`
+`verified-by: bravebot_core::policy::the_turns_depth_figure_is_how_far_down_a_delegate_may_sit`
 `verified-by: bravebot_core::policy::a_turns_tree_holds_at_most_its_bound_however_it_is_arranged`
 `verified-by: bravebot_core::policy::a_refused_delegate_takes_no_place_in_the_tree`
 `verified-by: bravebot_core::policy::a_refused_request_still_takes_no_place_once_places_return`
