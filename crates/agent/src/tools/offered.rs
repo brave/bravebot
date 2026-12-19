@@ -372,6 +372,15 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
     )
 }
 
+/// What the planner is told about stopping a delegate, in the description of `spawn_agent` and in
+/// the result of a call that started one (DELEGATE-25). Fixed text of the driver's: it names a key
+/// a person presses and says nothing of any delegate's content. Without it a planner asked to drop
+/// a delegate's work said that ending the session was the only way, which would have ended the
+/// other delegates too (#5409).
+pub(super) const STOPPING_A_DELEGATE: &str = "You cannot stop a delegate. A person can stop just \
+     one with x in its view, and the turn and the other delegates go on, so when they ask you to \
+     drop a delegate's work, tell them that and do not suggest ending the session.";
+
 /// What `spawn_agent` says about the tools a delegate cannot call, naming each of `vet_content`,
 /// `ask_user`, `fetch_url` and `download_url` only where `beside` says it is on the list. It starts
 /// with a space, to sit after the sentence before it, and is empty where the list holds none of
@@ -1865,9 +1874,11 @@ fn table(
                 "Hand a separable sub-task to an agent with its own context and get one report; \
                  not for one read. A delegate whose run output you may read reports what \
                  failed.{quarantined} It cannot ask the user, so the task must hold everything. \
-                 Its writes, runs and MCP calls still need the user's approval.{lacks}",
+                 Its writes, runs and MCP calls still need the user's approval.{lacks} \
+                 {stopping}",
                 lacks = spawn_agent_lacks(&|_| true),
-                quarantined = spawn_agent_quarantined(&|_| true)
+                quarantined = spawn_agent_quarantined(&|_| true),
+                stopping = STOPPING_A_DELEGATE
             ),
             json!({
                 "type": "object",
