@@ -12,6 +12,7 @@ fn task(id: &str, after: &[&str]) -> Declared {
         dependencies: after.iter().map(|id| (*id).into()).collect(),
         kind: "reader".into(),
         isolation: None,
+        pool: None,
     }
 }
 
@@ -484,6 +485,7 @@ fn a_resumed_board_waits_for_a_new_delegate_only_with_swarm_enabled() {
         dependencies: vec![],
         kind: "reader".into(),
         isolation: None,
+        pool: None,
         status: "running".into(),
         attempt: 0,
         previous: vec![],
@@ -612,6 +614,7 @@ fn a_hold_set_between_turns_survives_a_resume() {
         dependencies: vec![],
         kind: "reader".into(),
         isolation: None,
+        pool: None,
         status: "waiting".into(),
         attempt: 0,
         previous: vec![],

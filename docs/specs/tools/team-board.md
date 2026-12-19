@@ -50,6 +50,11 @@ The call takes one argument, `tasks`, a list, or the shared-goal form ([TEAMBOAR
   outside the two, and an isolation on a `reader`, which writes nothing and which `spawn_agent` also
   refuses a checkout, are each refused with the whole board. A task that gives none works in the
   directory the planner works in.
+- `pool` is optional and names one of the pools the person's settings declare
+  ([DELEGATE-56](../delegation.md#DELEGATE-56)). It decides when a task may start and nothing else:
+  it grants no capability, changes no dependency and lifts no bound. The gate compares it with the
+  declared names, and a name outside them is refused with the whole board. It is offered in the
+  tool's schema only where the settings declare a pool. A task that gives none takes no slot.
 - `id` and `dependencies` decide which task starts after which and which tasks may be named as the
   target of a message ([DELEGATE-42](../delegation.md#DELEGATE-42)). They name no path, host or
   capability, and the driver decides nothing about a destination from them. They are content.
@@ -65,13 +70,15 @@ Only the person can change the target. The turn's limit on running delegates sti
 `verified-by: bravebot_core::policy::a_task_may_name_a_checkout_and_a_bad_one_or_a_readers_is_refused_whole`
 `verified-by: bravebot_core::board::an_isolation_is_one_of_two_words_and_survives_a_save`
 `verified-by: bravebot_agent::tools::tests::team_board::a_tasks_isolation_reaches_the_board_and_a_bad_one_is_refused_before_it_starts`
+`verified-by: bravebot_core::policy::a_task_may_name_a_declared_pool_and_any_other_is_refused_whole`
+`verified-by: bravebot_core::board::a_pool_is_a_name_and_survives_a_save`
 
 <a id="TEAMBOARD-2"></a>
 ### TEAMBOARD-2: a board with a cycle, an unknown or repeated id or a bad `kind` is refused whole
 
 The call is refused, and no task starts, when two tasks share an `id`, a task depends on an id the
 board does not declare or on itself, the dependencies form a cycle, `kind` names nothing, an `id` is
-not of the form above, or the board holds more than 64 tasks ([DELEGATE-39](../delegation.md#DELEGATE-39)).
+not of the form above, a `pool` is not one the settings declare, or the board holds more than 64 tasks ([DELEGATE-39](../delegation.md#DELEGATE-39)).
 The refusal names the fault and the ids, which the planner wrote in a context that has met nothing
 untrusted. A refused call asks nobody and reaches no capability.
 

@@ -1006,6 +1006,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         },
         kind: "reader".to_string(),
         isolation: None,
+        pool: None,
         status: status.to_string(),
         attempt: 0,
         previous: vec![],
@@ -3167,4 +3168,490 @@ fn a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused() {
         saved[0].groups,
         "the group was lost over a resume"
     );
+}
+
+// ---- DELEGATE-56: named pools shared by every board in the process ----
+
+use bravebot_agent::pools::Pools;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+/// How long a test waits for something the driver does, before it fails with a message.
+const DEADLINE: Duration = Duration::from_secs(60);
+
+/// What a test sees of a turn that runs on another thread while it holds slots of its own.
+struct Observer<'a> {
+    received: &'a Receiver<String>,
+    cancel: &'a Cancel,
+    seen: std::cell::RefCell<Vec<String>>,
+}
+
+impl Observer<'_> {
+    fn drain(&self) {
+        let mut seen = self.seen.borrow_mut();
+        while let Ok(body) = self.received.recv_timeout(Duration::from_millis(5)) {
+            seen.push(body);
+        }
+    }
+
+    /// Whether a delegate has sent a request holding `marker`, as of the last drain.
+    fn delegate_started(&self, marker: &str) -> bool {
+        self.seen
+            .borrow()
+            .iter()
+            .any(|body| !body.contains(PLANNER) && body.contains(marker))
+    }
+
+    /// Poll until `condition` holds, failing with `what` at the deadline.
+    fn wait_until(&self, what: &str, condition: impl Fn(&Self) -> bool) {
+        let by = Instant::now() + DEADLINE;
+        loop {
+            self.drain();
+            if condition(self) {
+                return;
+            }
+            assert!(Instant::now() < by, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wait_for_delegate(&self, marker: &str) {
+        self.wait_until(&format!("the delegate of {marker} to start"), |me| {
+            me.delegate_started(marker)
+        });
+    }
+}
+
+/// Stops the turn if the observing test panics, so a turn that waits for a slot cannot outlive a
+/// failed assertion.
+struct StopOnPanic(Cancel);
+
+impl Drop for StopOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.cancel();
+        }
+    }
+}
+
+/// What a pooled turn left behind.
+struct Pooled {
+    bodies: Vec<String>,
+    trail: Vec<bravebot_core::event::Event>,
+    ended_ok: bool,
+}
+
+/// Run one turn on its own thread with the pools `pools` declared, and let `observe` act on the
+/// registry and watch the model's requests while it runs.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_pooled(
+    name: &str,
+    pools: &[(&str, u32)],
+    ceiling: Option<u32>,
+    prompt: &str,
+    conversation: &mut Conversation,
+    rules: Vec<(&'static str, Vec<String>)>,
+    observe: impl FnOnce(&Observer<'_>),
+) -> Pooled {
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+        max_retries: Some(2),
+        ..bravebot_config::provider::Patience::default()
+    });
+    config.swarm = true;
+    config.max_running_delegates = ceiling;
+    for (pool, count) in pools {
+        config.resource_pools.insert((*pool).to_string(), *count);
+    }
+    let egress = bravebot_net::Egress::new();
+    let cancel = Cancel::new();
+    let observer = Observer {
+        received: &received,
+        cancel: &cancel,
+        seen: std::cell::RefCell::new(Vec::new()),
+    };
+    let (ended_ok, trail) = std::thread::scope(|scope| {
+        let turn = scope.spawn(|| {
+            let mut asked = answers::Answers::new(RunDecision::reject());
+            let mut sink = RecordingSink::new();
+            let completed = turn::resume(
+                &config,
+                &egress,
+                &workspace,
+                &Task::new(prompt)
+                    .with_delegates_that_have_met(Integrity::Trusted)
+                    .offering_every_tool_in_full(),
+                conversation,
+                &mut asked,
+                &mut bravebot_agent::report::RecordingReporter::default(),
+                &mut sink,
+                bravebot_agent::workspace::trust_store(workspace.root()),
+                TrustedPrograms::new(),
+                None,
+                &cancel,
+            );
+            (completed.outcome.is_ok(), sink.events().to_vec())
+        });
+        let _stop = StopOnPanic(cancel.clone());
+        observe(&observer);
+        turn.join().expect("the turn thread")
+    });
+    let mut bodies = observer.seen.into_inner();
+    bodies.extend(received.try_iter());
+    Pooled {
+        bodies,
+        trail,
+        ended_ok,
+    }
+}
+
+/// A board whose tasks are `(id, marker, pool, dependencies)`.
+fn pooled_board(tasks: &[(&str, &str, Option<&str>, &[&str])]) -> String {
+    let tasks: Vec<_> = tasks
+        .iter()
+        .map(|(id, marker, pool, after)| {
+            let mut task = serde_json::json!({
+                "id": id, "title": id, "instruction": marker, "kind": "reader",
+                "dependencies": after,
+            });
+            if let Some(pool) = pool {
+                task["pool"] = serde_json::json!(pool);
+            }
+            task
+        })
+        .collect();
+    serde_json::json!({ "tasks": tasks }).to_string()
+}
+
+/// The planner answering `waiting` at each of the many wakes a pooled turn has.
+fn a_waiting_planner(first: String) -> (&'static str, Vec<String>) {
+    (
+        PLANNER,
+        std::iter::once(first)
+            .chain((0..12).map(|_| reply_with("waiting")))
+            .collect(),
+    )
+}
+
+fn waiting_in(pool: &str) -> impl Fn(&Observer<'_>) -> bool + '_ {
+    move |_| Pools::shared().usage(pool).1 >= 1
+}
+
+/// DELEGATE-56. A task of a pool starts only when a slot is free. A slot held by another board is
+/// held against it, a waiter that queued before it is served first, a task with no pool starts
+/// meanwhile, the planner is told which pool is full, and the waiter starts once the slots ahead of
+/// it are given back.
+///
+/// Rejects: a start that ignores the pool, a queue served out of order across boards, a waiting task
+/// that holds back tasks with no pool, and a task that never starts after the slot is free.
+#[test]
+fn a_task_waits_for_a_slot_held_by_another_board_and_the_unpooled_task_starts_meanwhile() {
+    let pool = "pool-across-boards";
+    let pools = Pools::shared();
+    let held = pools.ticket(pool, 1);
+    let ahead = pools.ticket(pool, 1);
+    assert!(held.holds_a_slot() && !ahead.holds_a_slot());
+    let board = pooled_board(&[
+        ("first", FIRST, Some(pool), &[]),
+        ("second", SECOND, None, &[]),
+    ]);
+    let ran = run_pooled(
+        "pool-across-boards",
+        &[(pool, 1)],
+        None,
+        PLANNER,
+        &mut Conversation::new(),
+        vec![
+            a_waiting_planner(tool_request("team_board", &board)),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+        |watch| {
+            watch.wait_for_delegate(SECOND);
+            watch.wait_until("the task to queue behind the other board's", |_| {
+                Pools::shared().usage(pool).1 == 2
+            });
+            assert!(
+                !watch.delegate_started(FIRST),
+                "a task started while its pool was full"
+            );
+            drop(held);
+            watch.wait_until("the older waiter to be given the slot", |_| {
+                ahead.holds_a_slot()
+            });
+            watch.drain();
+            assert!(
+                !watch.delegate_started(FIRST),
+                "a task started on a slot the older waiter of another board was given"
+            );
+            drop(ahead);
+            watch.wait_for_delegate(FIRST);
+        },
+    );
+    assert!(ran.ended_ok);
+    assert!(
+        ran.bodies.iter().any(|body| body.contains(PLANNER)
+            && body.contains("the pool 'pool-across-boards' has all 1 of its slots in use")),
+        "the planner was not told which pool is full"
+    );
+    assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+}
+
+/// DELEGATE-56. A person who stops the turn while a task waits leaves the queue: the task never
+/// starts, and the slot the other board held is free for the next holder afterwards.
+///
+/// Rejects: a waiter that stays queued after its turn ended, which would later be given a slot and
+/// leak it, and a stop that starts the waiting task.
+#[test]
+fn a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue() {
+    let pool = "pool-stopped-waiter";
+    let held = Pools::shared().ticket(pool, 1);
+    let board = pooled_board(&[("first", FIRST, Some(pool), &[])]);
+    let mut conversation = Conversation::new();
+    let ran = run_pooled(
+        "pool-stopped-waiter",
+        &[(pool, 1)],
+        None,
+        PLANNER,
+        &mut conversation,
+        vec![
+            a_waiting_planner(tool_request("team_board", &board)),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+        |watch| {
+            watch.wait_until("the task to queue", waiting_in(pool));
+            watch.cancel.cancel();
+        },
+    );
+    assert!(
+        ran.bodies
+            .iter()
+            .all(|body| body.contains(PLANNER) || !body.contains(FIRST)),
+        "a task that waited for a slot started after its turn was stopped"
+    );
+    assert_eq!(
+        Pools::shared().usage(pool),
+        (1, 0),
+        "the stopped turn is still in the queue"
+    );
+    let next = Pools::shared().ticket(pool, 1);
+    assert!(!next.holds_a_slot());
+    drop(held);
+    assert!(
+        next.holds_a_slot(),
+        "the slot was not given to the next waiter"
+    );
+    drop(next);
+    assert_eq!(Pools::shared().usage(pool), (0, 0));
+    let statuses: Vec<_> = conversation
+        .snapshot()
+        .board
+        .into_iter()
+        .map(|task| task.status)
+        .collect();
+    assert_eq!(
+        statuses,
+        ["waiting"],
+        "the waiting task was recorded started"
+    );
+}
+
+/// DELEGATE-56. With one slot, three tasks run one after another in the order the board lists them,
+/// and a slot comes back whichever way its delegate ended: the first finishes, the second fails
+/// because the model refuses its request, and the third still starts. Nothing is held at the end.
+///
+/// Rejects: a slot given back only when a delegate finishes (the third never starts), one never
+/// given back (the second never starts), and a start that ignores the count (all three start in the
+/// first pass, which the order check cannot tell apart, so the registry is read at the end).
+#[test]
+fn a_slot_comes_back_when_its_delegate_finishes_and_when_it_fails() {
+    let pool = "pool-release-paths";
+    let board = pooled_board(&[
+        ("first", FIRST, Some(pool), &[]),
+        ("second", SECOND, Some(pool), &[]),
+        ("third", THIRD, Some(pool), &[]),
+    ]);
+    let mut conversation = Conversation::new();
+    let ran = run_pooled(
+        "pool-release-paths",
+        &[(pool, 1)],
+        None,
+        PLANNER,
+        &mut conversation,
+        vec![
+            a_waiting_planner(tool_request("team_board", &board)),
+            (THIRD, vec![reply_with("the third task is done")]),
+            // No reply for the second task: its request is refused and its run ends in an error.
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+        |watch| watch.wait_for_delegate(THIRD),
+    );
+    assert!(ran.ended_ok);
+    assert_eq!(
+        started_tasks(&ran.trail),
+        ["first", "second", "third"],
+        "a task did not start after the slot before it was given back"
+    );
+    let statuses: Vec<_> = conversation
+        .snapshot()
+        .board
+        .into_iter()
+        .map(|task| task.status)
+        .collect();
+    assert_eq!(statuses, ["finished", "failed", "finished"]);
+    assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+}
+
+/// DELEGATE-56, DELEGATE-41. A board restored while its pool is full waits for a slot, and a task
+/// that was running when the session ended takes a new one: the slot it held before is not carried.
+///
+/// Rejects: a restore that starts a task without asking the pool, and one that treats the earlier
+/// run's slot as still held.
+#[test]
+fn a_restored_board_waits_for_a_free_slot_before_it_starts_a_task() {
+    let pool = "pool-restored";
+    let held = Pools::shared().ticket(pool, 1);
+    let mut saved = Conversation::new().snapshot();
+    saved.board = vec![StoredTask {
+        id: "first".to_string(),
+        title: "first".to_string(),
+        instruction: FIRST.to_string(),
+        dependencies: Vec::new(),
+        kind: "reader".to_string(),
+        isolation: None,
+        pool: Some(pool.to_string()),
+        status: "running".to_string(),
+        attempt: 0,
+        previous: vec![],
+        board_target: None,
+        board_revision: None,
+        remaining_rounds: None,
+        remaining_tokens: None,
+        report: None,
+    }];
+    let mut conversation = Conversation::restored(saved);
+    let ran = run_pooled(
+        "pool-restored",
+        &[(pool, 1)],
+        None,
+        "RESUME-POOL",
+        &mut conversation,
+        vec![
+            (
+                "RESUME-POOL",
+                (0..12).map(|_| reply_with("waiting")).collect(),
+            ),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+        |watch| {
+            watch.wait_until("the restored task to queue", waiting_in(pool));
+            watch.drain();
+            assert!(
+                !watch.delegate_started(FIRST),
+                "a restored task started while its pool was full"
+            );
+            drop(held);
+            watch.wait_for_delegate(FIRST);
+        },
+    );
+    assert!(ran.ended_ok);
+    assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+}
+
+/// DELEGATE-56, TEAMBOARD-2. A board naming a pool the settings do not declare is refused whole
+/// before any task starts, and the planner is told so. The same board naming a declared pool starts.
+///
+/// Rejects: a gate that accepts any name, which would let a planner invent a pool of its own.
+#[test]
+fn a_board_naming_an_undeclared_pool_is_refused_before_any_task_starts() {
+    let board = |pool: &str| {
+        pooled_board(&[
+            ("first", FIRST, Some(pool), &[]),
+            ("second", SECOND, None, &[]),
+        ])
+    };
+    let run = |name: &str, pool: &str| {
+        let mut conversation = Conversation::new();
+        let ran = run_pooled(
+            name,
+            &[("pool-declared", 1)],
+            None,
+            PLANNER,
+            &mut conversation,
+            vec![
+                a_waiting_planner(tool_request("team_board", &board(pool))),
+                (SECOND, vec![reply_with("the second task is done")]),
+                (FIRST, vec![reply_with(FIRST_WORDS)]),
+            ],
+            |_| {},
+        );
+        (ran, conversation.snapshot().board.len())
+    };
+    let (declared, tasks) = run("pool-declared-control", "pool-declared");
+    assert_eq!(
+        started_tasks(&declared.trail),
+        ["first", "second"],
+        "the control did not start, so the refusal below says nothing"
+    );
+    assert_eq!(tasks, 2);
+    let (undeclared, tasks) = run("pool-undeclared", "pool-invented");
+    assert!(
+        undeclared.bodies.iter().any(|body| body.contains(PLANNER)
+            && body.contains("names the pool 'pool-invented', which the settings do not declare")),
+        "the planner was not told the pool is not declared"
+    );
+    assert!(
+        started_tasks(&undeclared.trail).is_empty(),
+        "a task started"
+    );
+    assert_eq!(tasks, 0, "a refused board was kept");
+}
+
+/// DELEGATE-56, DELEGATE-7, DELEGATE-38. A pool is scheduling only. With a pool large enough for
+/// every task, the ceiling on running delegates still holds the tasks back, and a task after a
+/// dependency still starts only once the dependency has finished.
+///
+/// Rejects: a pool that lifts the ceiling on running delegates, and one that starts a task before its
+/// dependency finished.
+#[test]
+fn a_pool_does_not_lift_the_ceiling_on_delegates_or_a_dependency() {
+    let pool = "pool-large";
+    let board = pooled_board(&[
+        ("first", FIRST, Some(pool), &[]),
+        ("second", SECOND, Some(pool), &["first"]),
+        ("third", THIRD, Some(pool), &[]),
+    ]);
+    let ran = run_pooled(
+        "pool-large",
+        &[(pool, 8)],
+        Some(1),
+        PLANNER,
+        &mut Conversation::new(),
+        vec![
+            a_waiting_planner(tool_request("team_board", &board)),
+            (THIRD, vec![reply_with("the third task is done")]),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+        |watch| watch.wait_for_delegate(SECOND),
+    );
+    assert!(ran.ended_ok);
+    assert!(
+        ran.trail.iter().any(|event| matches!(
+            event,
+            bravebot_core::event::Event::GateBlocked { gate: "delegate", reason, .. }
+                if reason.contains("already has 1 delegates running")
+        )),
+        "the ceiling of one did not hold a task back with room in the pool: {:?}",
+        ran.trail
+    );
+    let started = started_tasks(&ran.trail);
+    let at = |id: &str| started.iter().position(|started| started == id);
+    assert!(
+        at("first") < at("second") && at("second").is_some(),
+        "the dependent started before its dependency: {started:?}"
+    );
+    assert_eq!(started.len(), 3, "a task did not start: {started:?}");
 }
