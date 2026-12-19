@@ -186,8 +186,10 @@ pub struct Transport {
     /// Every named path that could not be used, in the order the paths are read.
     client_problems: Vec<TrustError>,
     /// The passphrase of the key, kept to open it again when the files are read again (NET-11).
-    /// Never printed: [`Transport`]'s `Debug` says only whether one was given. Zeroized on drop, so
-    /// no copy of it outlives this transport.
+    /// Never printed: [`Transport`]'s `Debug` says only whether one was given. Zeroized on drop,
+    /// so a clone of this transport, and the one a test or `doctor` builds, leave no copy behind.
+    /// [`SHARED`] itself is never dropped, so its own copy lives as long as the process does, and
+    /// so does one [`CLIENT_FROM_FILE`] holds as a bare `String`, where a settings file stated it.
     client_passphrase: Option<Zeroizing<String>>,
     /// Whether the client certificate in force is what a settings file named, the environment
     /// naming neither path.

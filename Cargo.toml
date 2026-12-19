@@ -93,13 +93,16 @@ ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"]
 # at this version through ureq, so nothing new is compiled.
 webpki-roots = "1.0"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
-# Wipes the client-key passphrase from memory once the key is decrypted (NET-11). Already in
-# Cargo.lock at this version through pkcs8/der, which use it to zeroize the decrypted key document;
-# this makes it a direct dependency so bravebot-net can zeroize the passphrase string itself, the
-# one secret on that path der's own zeroizing types do not cover. No build script and no native
-# code, MIT or Apache-2.0, maintained by RustCrypto. The alternative is a hand-written `Drop` that
-# overwrites the string's bytes, which needs a volatile write the compiler cannot optimize away,
-# exactly what this crate exists to get right once.
+# Zeroizes a Transport's copy of the client-key passphrase when that Transport is dropped (NET-11):
+# a clone made from the process-wide shared one, and the one a test or `doctor` builds. The shared
+# Transport itself is a static this process never drops, so its own copy, and a copy a settings
+# file stated and left behind in CLIENT_FROM_FILE, last for the life of the process either way.
+# Already in Cargo.lock at this version through pkcs8/der, which use it to zeroize the decrypted key
+# document; this makes it a direct dependency so bravebot-net can zeroize the passphrase string
+# itself, the one secret on that path der's own zeroizing types do not cover. No build script and
+# no native code, MIT or Apache-2.0, maintained by RustCrypto. The alternative is a hand-written
+# `Drop` that overwrites the string's bytes, which needs a volatile write the compiler cannot
+# optimize away, exactly what this crate exists to get right once.
 zeroize = "1"
 # `unstable-rendered-line-info` is `Paragraph::line_count`, which is how the transcript knows
 # how tall it will be once wrapped. Counting logical lines instead loses the bottom of any reply
