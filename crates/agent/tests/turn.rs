@@ -88930,6 +88930,7 @@ fn a_read_of_a_file_under(
 }
 
 /// [`a_read_of_a_file_under`] with the trail the turn left and whether it ended as clean.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_traced_read_of_a_file_under(
     test: &str,
     name: &str,
@@ -88985,6 +88986,7 @@ fn a_traced_read_of_a_file_under(
 /// result says so rather than that the file could not be shown, and the person is told it was
 /// attached rather than that it was kept from the model.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking() {
     for (name, bytes, marker, part, kind) in [
         (
@@ -89040,6 +89042,7 @@ fn a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking() {
 /// READ-5. A PDF read from a directory nobody vouched for stays held and out of the planner's
 /// context: only a trusted label attaches one.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_pdf_in_a_directory_nobody_vouched_for_stays_held() {
     let (bodies, _reporter) = a_read_of_a_file_under(
         "unvouched",
@@ -89063,6 +89066,7 @@ fn a_pdf_in_a_directory_nobody_vouched_for_stays_held() {
 /// picture, `file` for a PDF) is not sent that file even from a vouched directory. The read is not
 /// a refusal: the planner holds the reference, no gate records a block and the turn is clean.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_model_listed_as_not_taking_a_file_is_not_sent_it_from_a_trusted_directory() {
     for (name, bytes, marker, listed) in [
         ("shot.png", a_png(), "iVBORw0KGgo", vec!["text", "file"]),

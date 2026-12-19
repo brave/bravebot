@@ -22612,6 +22612,7 @@ five
     /// planner's next request with nobody asked and no endorsement spent, at the label the trust
     /// map gave it, and what comes back opens only as the data URI.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_picture_the_trust_map_vouches_for_is_attached_without_a_grant() {
         for media in ["application/pdf", "image/png"] {
             let mut sink = RecordingSink::new();
