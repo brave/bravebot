@@ -3571,6 +3571,7 @@ fn a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue() {
 /// Rejects: a turn that builds the planner's tools without the settings' pools, which no test that
 /// calls `offer_team_board` directly or sends hand-built `team_board` calls would notice.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_planners_request_offers_a_pool_only_where_pools_are_declared() {
     let planner_request = |name: &str, pools: &[(&str, u32)]| -> String {
         let ran = run_pooled(
@@ -3586,7 +3587,7 @@ fn the_planners_request_offers_a_pool_only_where_pools_are_declared() {
         ran.bodies
             .into_iter()
             .find(|body| body.contains(PLANNER) && body.contains(r#""name":"team_board""#))
-            .unwrap_or_else(|| panic!("the planner was not offered team_board in {name}"))
+            .expect("the planner was offered team_board")
     };
     let declared = planner_request(
         "pool-offered-declared",
