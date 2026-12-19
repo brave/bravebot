@@ -1151,17 +1151,17 @@ arrives at all.
 
   - **Set the result's line and byte counts.** Within the caps the search keeps, which are 200
     matches, 1,000 context lines and 200 files in a tally, with a line cut at 500 bytes and the
-    lines of one result held to 20,000 characters. The
+    lines of one result held to 16,000 characters. The
     planner is shown both numbers for any quarantined content ([LABEL-3](#LABEL-3)), and an attacker
     who owns a file already sets them for a read of it.
   - **Make the search report itself incomplete.** By filling the cap on matches, the cap on context
-    lines, the cap on files in a tally or the 20,000 characters of a result, or by making files slow
+    lines, the cap on files in a tally or the 16,000 characters of a result, or by making files slow
     enough to read that the time cap
     stops the walk before it reaches the rest. The planner is told the result is incomplete and,
     where the cap on matches or the size of the result was the reason, is given the offset for the
     next page, which is the offset it asked for plus the number of matches that were returned.
     Where the cap on matches was the reason that number is the cap, and where the size was it is how
-    many matched lines of the lengths the attacker chose fit in 20,000 characters, so the offset
+    many matched lines of the lengths the attacker chose fit in 16,000 characters, so the offset
     also tells the planner roughly how long those lines were. Being given that offset also tells it
     which cap was reached.
     That is the fact of being cut short, which cap did it, the rough length of the lines that

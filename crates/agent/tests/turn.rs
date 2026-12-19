@@ -125103,7 +125103,7 @@ fn long_matches(root: &std::path::Path) {
 
 /// SEARCH-14 beside VET-6. A released search over the character budget says it reached the limit,
 /// where it continues from, and what to do instead, and holds the lines it shows to the budget.
-/// The lines are `many.rs:N:` and 427 characters, so 45 of them fit in 20,000.
+/// The lines are `many.rs:N:` and 427 characters, so 36 of them fit in 16,000.
 ///
 /// A wrong implementation returns all 100 lines, or cuts them without the sentence, so a sample
 /// reads as the whole answer.
@@ -125121,15 +125121,43 @@ fn a_released_search_over_the_character_budget_says_so_and_keeps_to_it() {
     let after = walked.after_the_fetch();
     assert!(
         after.contains(
-            "(this search reached the limit of 20000 characters on a result and is incomplete; \
-             ask again with offset 46 for the matches after these, or use output files or count \
+            "(this search reached the limit of 16000 characters on a result and is incomplete; \
+             ask again with offset 37 for the matches after these, or use output files or count \
              to survey the matches, ask for less context, or search a narrower directory)"
         ),
         "the budget sentence did not reach the planner: {after}"
     );
     assert!(
-        after.contains("many.rs:45:") && !after.contains("many.rs:46:"),
-        "the result was not cut after the 45th line: {after}"
+        after.contains("many.rs:36:") && !after.contains("many.rs:37:"),
+        "the result was not cut after the 36th line: {after}"
+    );
+}
+
+/// SEARCH-14 beside VET-6 (#5410). A search that reached the character budget is still one that
+/// `read: true` releases where nobody stated a release size, so the planner is handed its lines in
+/// the call that asked and does not pay for a second one.
+///
+/// A wrong implementation holds a result to a figure over the default release size, so the result
+/// stays behind a reference that says it is too long.
+#[test]
+fn a_search_that_reached_the_character_budget_is_released_at_the_default_release_size() {
+    let walked = walk_asking_to_read_over(
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        "search",
+        A_SEARCH_ASKING_TO_READ,
+        None,
+        long_matches,
+    );
+    let after = walked.after_the_fetch();
+    assert!(
+        after.contains("many.rs:36:") && after.contains("reached the limit of 16000 characters"),
+        "the capped search was not released with its lines: {after}"
+    );
+    assert!(
+        !after.contains("Your read: true did not return it"),
+        "the capped search stayed behind a reference: {after}"
     );
 }
 
@@ -125157,7 +125185,7 @@ fn a_search_over_the_character_budget_kept_back_after_asking_to_read_says_it_is_
     );
     for note in [
         "The search stopped at a cap, so this result is incomplete",
-        "Ask again with offset 46 for the rest.",
+        "Ask again with offset 37 for the rest.",
     ] {
         assert!(
             after.contains(note),
