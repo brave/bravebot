@@ -177,11 +177,11 @@ fn a_tasks_pool_is_offered_only_with_declared_pools_and_only_by_their_names() {
     let properties = |pools: &[String]| {
         let mut tools = Vec::new();
         offer_team_board(&mut tools, &["reader".to_string()], pools);
-        let board = tools
-            .iter()
-            .find(|tool| tool.function.name == "team_board")
-            .expect("team_board is offered");
-        board.function.parameters["properties"]["tasks"]["items"]["properties"].clone()
+        let board = tools.iter().find(|tool| tool.function.name == "team_board");
+        assert!(board.is_some(), "team_board was not offered");
+        board.map_or(serde_json::Value::Null, |board| {
+            board.function.parameters["properties"]["tasks"]["items"]["properties"].clone()
+        })
     };
     assert!(
         properties(&[]).get("pool").is_none(),
