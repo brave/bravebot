@@ -1780,6 +1780,7 @@ every other delegate too.
 `verified-by: bravebot_agent::turn::stopping_one_delegate_leaves_the_other_and_the_turn_going`
 `verified-by: bravebot_agent::turn::a_stop_the_delegate_never_acted_on_is_not_reported_as_one`
 `verified-by: bravebot_agent::turn::the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it`
+`verified-by: bravebot_agent::turn::the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_one`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_told_a_person_can_stop_one_delegate`
 `verified-by: bravebot_agent::shared::a_stopped_delegates_question_is_declined_and_a_siblings_is_asked`
 `verified-by: bravebot_agent::shared::a_question_waiting_for_the_person_is_declined_when_its_delegate_is_stopped_meanwhile`

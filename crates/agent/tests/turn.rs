@@ -66969,6 +66969,65 @@ fn the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it() {
     }
 }
 
+/// DELEGATE-25 and AGENT-3 (#5409). The result of a call that started several delegates carries
+/// the same sentence as the result of one that started a single delegate, so a planner that fans
+/// out is told a person can stop just one of them.
+///
+/// Rejects: a start result for several delegates that says only that their reports will arrive.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_one() {
+    let scratch = Scratch::new("delegates-stop-sentence");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-BOTH",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED-WORK","each":["WORK-FIRST","WORK-SECOND"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("WORK-FIRST", vec![reply_with("FIRST-REPORT")]),
+        ("WORK-SECOND", vec![reply_with("SECOND-REPORT")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("ASK-BOTH"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let requests = every_request(&received);
+    let after_start = requests
+        .iter()
+        .filter(|body| body.contains("ASK-BOTH") && body.contains("delegates have started"))
+        .collect::<Vec<_>>();
+    assert!(
+        !after_start.is_empty(),
+        "no request carried the result of starting the delegates"
+    );
+    for body in after_start {
+        assert!(
+            body.contains(
+                "You cannot stop a delegate. A person can stop just one with x in its view"
+            ),
+            "the planner was not told a person can stop one delegate"
+        );
+    }
+}
+
 /// DELEGATE-17 and INPUT-10: a line typed while the turn waits on its delegates is in front of the
 /// planner while they are still working, and the person does not wait for the slowest to end.
 ///
