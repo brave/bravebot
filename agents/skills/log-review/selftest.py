@@ -387,6 +387,30 @@ class Digest(unittest.TestCase):
         for private in ("SECRET", "this is", "\x1b", "a" * 50, HOST):
             self.assertNotIn(private, dumped)
 
+    def test_the_digest_groups_a_failed_request_by_what_it_was_for(self):
+        text = log(
+            line("ERROR", "net.fetch", host=HOST, kind="status", purpose="account_model_listing", transient=0, elapsed_ms=5, status=404),
+            line("ERROR", "net.fetch", host=HOST, kind="status", purpose="account_model_listing", transient=0, elapsed_ms=5, status=404),
+            line("ERROR", "net.fetch", host=HOST, kind="status", purpose="reply", transient=0, elapsed_ms=5, status=404),
+            line("ERROR", "net.fetch", host=HOST, kind="status", transient=0, elapsed_ms=5, status=404),
+        )
+        digest = lr.build_digest(self.files(text))
+        rows = {(e["purpose"], e["status"]): e["count"] for e in digest["events"]}
+        self.assertEqual(rows, {("account_model_listing", "4xx"): 2, ("reply", "4xx"): 1, ("none", "4xx"): 1})
+
+    def test_a_purpose_that_is_not_a_word_makes_the_line_unparsed_and_is_not_copied(self):
+        text = log(
+            line("ERROR", "net.fetch", host=HOST, kind="status", purpose="1SECRET-LEAD"),
+            line("ERROR", "net.fetch", host=HOST, kind="status", purpose="reply words after SECRET-TAIL"),
+            line("ERROR", "net.fetch", host=HOST, kind="status", purpose="re\x1b[31mply"),
+            line("ERROR", "net.fetch", host=HOST, kind="status", purpose="reply"),
+        )
+        digest = lr.build_digest(self.files(text))
+        self.assertEqual((digest["lines"], digest["unparsed"]), (4, 3))
+        dumped = json.dumps(digest)
+        for private in ("SECRET", "\x1b", HOST):
+            self.assertNotIn(private, dumped)
+
     def test_an_event_name_the_program_does_not_write_is_counted_as_other_and_not_copied(self):
         digest = lr.build_digest(self.files(log(line("ERROR", "evil.event_name", kind="status"))))
         self.assertEqual([e["event"] for e in digest["events"]], ["other"])

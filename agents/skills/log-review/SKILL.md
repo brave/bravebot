@@ -103,7 +103,7 @@ digest counted and could not parse. It refuses a tree that differs from `upstrea
 verdict about a branch is no verdict about main; the refusal names the worktree to run from instead.
 
 It copies each chosen log into the work directory, so the agents read nothing under `~/.bravebot`.
-It also writes `digest.json` there: the counts of each event by kind and status class, with the
+It also writes `digest.json` there: the counts of each event by kind, status class and request purpose, with the
 number of files each occurs in, the retry attempt maxima, the servers that failed to start by kind,
 and the counts per file. The digest holds numbers and fixed words, and a host is a pseudonym
 (`host-1`, `host-2`) that holds for the run and is written nowhere else.

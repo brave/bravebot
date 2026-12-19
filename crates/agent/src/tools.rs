@@ -14805,7 +14805,9 @@ fn fetch_url<S: Sink, C: Confirmer>(
     // The header is this program's own, fixed at compile time: a preference for the cheapest form
     // of the page a processor will read. Nothing of the planner's or of a server's reaches it, and
     // every hop of the chain re-sends it, because the egress crate re-sends the whole request.
-    let request = bravebot_net::Request::get(&url).header("accept", FETCH_ACCEPT);
+    let request = bravebot_net::Request::get(&url)
+        .for_purpose(bravebot_net::Purpose::PageFetch)
+        .header("accept", FETCH_ACCEPT);
     let mut fetched =
         tools
             .chat
@@ -15145,7 +15147,9 @@ fn download_url<S: Sink, C: Confirmer>(
 
     // No `Accept` of this program's own: a download wants the file as the server holds it, and
     // the Markdown preference `fetch_url` states is for a page a processor reads.
-    let request = bravebot_net::Request::get(&url).stream_within(DOWNLOAD_WITHIN);
+    let request = bravebot_net::Request::get(&url)
+        .for_purpose(bravebot_net::Purpose::Download)
+        .stream_within(DOWNLOAD_WITHIN);
     let mut opened =
         tools
             .chat

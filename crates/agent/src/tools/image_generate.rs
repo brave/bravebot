@@ -410,6 +410,7 @@ fn build_edit_request(
         }
     };
     let mut http = bravebot_net::Request::post(&endpoint.edits_url, body.bytes)
+        .for_purpose(bravebot_net::Purpose::ImageGeneration)
         .header("content-type", body.content_type)
         .header("accept", "application/json")
         .refusing_redirects()
@@ -456,6 +457,7 @@ fn build_image_request(
     };
 
     let mut http = bravebot_net::Request::post(&endpoint.url, payload)
+        .for_purpose(bravebot_net::Purpose::ImageGeneration)
         .header("content-type", "application/json")
         .header("accept", "application/json")
         .refusing_redirects()

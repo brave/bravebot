@@ -27263,8 +27263,8 @@ fn logs_of(scratch: &Scratch) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// DIAG-1, DIAG-2: a failed request leaves its host and status in a private file under the state
-/// directory, and nothing the server said or the run sent.
+/// DIAG-1, DIAG-2, DIAG-7: a failed request leaves its host, status and what it was for in a
+/// private file under the state directory, and nothing the server said or the run sent.
 #[test]
 fn a_failed_request_leaves_its_host_and_status_and_no_content_in_the_log() {
     let (scratch, port) = a_run_the_gateway_refuses("cli-running-log-written", &[]);
@@ -27274,6 +27274,11 @@ fn a_failed_request_leaves_its_host_and_status_and_no_content_in_the_log() {
     let text = std::fs::read_to_string(&logs[0]).expect("read the log");
     assert!(text.contains(&format!("host=127.0.0.1:{port}")), "{text}");
     assert!(text.contains("status=401"), "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("status=401") && line.contains("purpose=reply")),
+        "the refused reply is not written with what it was for: {text}"
+    );
     for kept in [
         "SERVER-SECRET-BODY",
         "placeholder-variable-key",

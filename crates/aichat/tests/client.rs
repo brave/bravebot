@@ -3112,6 +3112,93 @@ fn a_gateway_that_cannot_answer_the_account_question_is_asked_for_its_whole_rost
     }
 }
 
+/// A request that fails is written to the diagnostic log with what the caller said it was for, so
+/// the 404 the account-scoped listing gets from a gateway without that route is told from the
+/// whole-roster listing asked after it and from a model reply. Held with [`DIAG_LOG`] locked.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_listing_and_a_failed_reply_are_written_with_what_each_was_for() {
+    // Points the log nowhere again when an assertion below panics.
+    struct Unconfigure;
+    impl Drop for Unconfigure {
+        fn drop(&mut self) {
+            bravebot_diag::configure(bravebot_diag::Level::Error, None);
+        }
+    }
+    let _held = DIAG_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    bravebot_diag::configure(bravebot_diag::Level::Error, Some(dir.path().to_path_buf()));
+    let _unconfigure = Unconfigure;
+
+    // The account route answers 404 and the whole roster fails as well, so each listing request
+    // writes a line and the two lines are told apart by the word alone.
+    let (listing_endpoint, _received) =
+        serve_attempts(vec![Attempt::Status(404), Attempt::Status(503)]);
+    let provider = gateway_at(&listing_endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+    let listed = bravebot_aichat::models::list_from_gateway(
+        &mut policy,
+        &provider,
+        Some("a-token"),
+        &[],
+        &egress,
+    );
+    assert!(listed.is_err(), "{listed:?}");
+
+    let (reply_endpoint, _received) = serve_attempts(vec![Attempt::Status(404)]);
+    let config = config_for(&reply_endpoint);
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut client = AichatClient::new(&config, &egress);
+    let request = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hi")]);
+    let failed = client.complete(&mut policy, &request);
+    assert!(failed.is_err(), "{failed:?}");
+
+    let log: String = std::fs::read_dir(dir.path().join("logs"))
+        .expect("a failure makes the log")
+        .flatten()
+        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+        .collect();
+    let lines_for = |endpoint: &str| -> Vec<String> {
+        let host = format!("host={}", endpoint.trim_start_matches("http://"));
+        log.lines()
+            .filter(|line| line.contains("net.fetch") && line.contains(&host))
+            .map(str::to_string)
+            .collect()
+    };
+
+    let listing = lines_for(&listing_endpoint);
+    assert_eq!(listing.len(), 2, "{log}");
+    assert!(
+        listing[0].contains("purpose=account_model_listing") && listing[0].contains("status=404"),
+        "{listing:?}"
+    );
+    assert!(
+        listing[1].contains("purpose=model_listing") && listing[1].contains("status=503"),
+        "{listing:?}"
+    );
+    let reply = lines_for(&reply_endpoint);
+    assert_eq!(reply.len(), 1, "{log}");
+    assert!(
+        reply[0].contains("purpose=reply") && reply[0].contains("status=404"),
+        "{reply:?}"
+    );
+}
+
 /// An OpenAI entry is pointed at the local server by a stated endpoint, which is the one way to
 /// reach anything but OpenAI from it.
 fn openai_at(endpoint: &str) -> bravebot_config::provider::Provider {
