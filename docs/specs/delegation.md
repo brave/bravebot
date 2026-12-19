@@ -2052,7 +2052,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-55](#DELEGATE-55). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-57](#DELEGATE-57). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2594,6 +2594,104 @@ The window is kept in the process and is not saved: a resumed session starts wit
 `verified-by: bravebot_agent::messages::the_same_events_give_the_same_decisions_whatever_the_words`
 `verified-by: bravebot_agent::tools::tests::team_board::a_traffic_warning_reaches_the_person_and_the_trail_and_never_the_sender`
 `verified-by: bravebot_agent::turn::collecting_a_finished_delegate_clears_the_traffic_window_and_a_stopped_one_does_not`
+
+<a id="DELEGATE-56"></a>
+### DELEGATE-56: a delegate may send one text to several tasks or to every task it may reach, each recipient is judged on its own, and acceptance is not delivery
+
+On a board, `message_session` takes an optional `to`, a list of task ids or one id, beside the single
+`target` of [DELEGATE-42](#DELEGATE-42). The word `*` in `to` stands for every other task among the
+tasks the board held when the sender started ([DELEGATE-49](#DELEGATE-49)) whose delegate has not
+ended: never the sender's own task, never a task past its routes, never an ended one. A list names at
+most `MOST_TEAM_RECIPIENTS` (16) tasks; a longer one is refused whole and nothing is delivered. A task
+named twice, or by `*` and by id, is sent to once.
+
+The sender's context and the text go through the gate of [DELEGATE-43](#DELEGATE-43) once before the
+board is read, so a delegate that has met untrusted content, or a text over the bound, is refused
+with nothing of the board in the answer. Then each recipient goes through the same gate as a single
+send, against the sender's own routes, and through the bounds of [DELEGATE-46](#DELEGATE-46) on its
+own. A refusal of one stops none of the others. The answer says how many were accepted and how many
+refused, and names each task with `accepted` or `refused` and the reason. Every accepted message is
+the same one as a single send: it keeps the label of the sender's context, lands in the receiver's
+inbox in the order the mailbox lock took it ([DELEGATE-44](#DELEGATE-44)), and has an entry in the trail
+([DELEGATE-47](#DELEGATE-47)). A call that gives only `target` is the single-task send of DELEGATE-42.
+
+The sender shown to the receiver is the task and delegate number the driver started the sender as,
+never anything the text says. Accepted means the driver holds the message for the task, not that
+the receiver read it. The driver counts, for each sender and receiver pair on its own, the messages
+accepted, the messages delivered when the receiver's request took them, and the messages dropped
+unread because the receiver's delegate ended first. A message of the third kind has its own trail
+entry with the outcome `accepted-undelivered`, naming the two delegate numbers and the length and
+none of the words.
+
+`verified-by: bravebot_agent::tools::tests::team_board::a_send_to_a_list_with_one_refused_task_delivers_to_the_others_and_names_the_refusal`
+`verified-by: bravebot_agent::tools::tests::team_board::a_list_of_refused_tasks_delivers_nothing_and_a_repeated_task_is_sent_once`
+`verified-by: bravebot_agent::tools::tests::team_board::a_broadcast_reaches_only_the_peers_within_the_senders_routes_that_have_not_ended`
+`verified-by: bravebot_agent::tools::tests::team_board::a_delegate_that_has_met_untrusted_content_cannot_broadcast_or_send_to_a_list`
+`verified-by: bravebot_agent::tools::tests::team_board::a_list_over_the_cap_is_refused_whole_and_nothing_is_delivered`
+`verified-by: bravebot_agent::tools::tests::team_board::a_send_with_only_a_target_is_answered_as_a_single_send`
+`verified-by: bravebot_agent::tools::tests::team_board::a_text_that_claims_another_sender_does_not_change_the_sender_shown`
+`verified-by: bravebot_agent::tools::tests::team_board::accepted_delivered_and_undelivered_are_counted_for_each_recipient_on_its_own`
+`verified-by: bravebot_agent::tools::tests::team_board::simultaneous_sends_to_one_task_are_all_delivered_once_in_arrival_order`
+`verified-by: bravebot_agent::team_board::a_broadcast_and_a_list_with_a_refused_name_reach_each_peer_once_in_the_drivers_frame`
+`verified-by: bravebot_agent::delegate::a_message_held_for_a_task_that_ends_is_recorded_as_accepted_undelivered_without_its_words`
+
+<a id="DELEGATE-57"></a>
+### DELEGATE-57: a peer may send to a named group it belongs to, and may wait a bounded time for a message
+
+A shared-goal board may declare named groups of its peers ([TEAMBOARD-10](tools/team-board.md#TEAMBOARD-10)).
+The driver keeps them in the team's mail, and `message_session` takes an optional `group`, a name,
+beside `target` and `to`. A call that gives `group` with either of them is refused. Only a member
+sends to a group: the sender is the task the driver started the call for, never a name in an
+argument or in the text. The text goes to every other member whose delegate has not ended, never to
+the sender and never to a task that is not a member. It goes through the gate of
+[DELEGATE-43](#DELEGATE-43) once and each recipient through the bounds of [DELEGATE-46](#DELEGATE-46)
+on its own, is counted for each sender and receiver pair as [DELEGATE-56](#DELEGATE-56) says, and
+keeps the label of the sender's context. A sender that is not a member and a name that is no group
+of the board get the same refusal, `you are not a member of a group of that name on this board`, and
+nothing is delivered, so the refusal does not tell a sender which names are groups. A context that
+has met untrusted content is refused before the groups are read, without naming one. A message
+creates no group and changes no membership.
+
+A delegate of such a team is also offered `wait_for_message`, and no other is. It takes one
+argument, `timeout_seconds`, a whole number from 1 to `MOST_WAIT_SECONDS` (120), 30 when left out.
+A number outside that or of another type is refused with the bound, never clamped. The wait sleeps
+on the team's mailbox and is woken by a delivery, and it ends as `message`, `timeout` or
+`cancelled`. It takes nothing out of the inbox: a message that ends the wait is given to the
+delegate once, with its next request, as any message is, and is not given again. `timeout` says
+nothing was delivered. A stop or a cancellation ends the wait at once, is checked before a message
+that is held, and leaves every queued message queued. The wait reads no argument but the number,
+runs no tool and starts no task. Outside a shared-goal board, a delegate of an explicit-tasks board
+included, or with `swarm` off, it is not offered and a call is answered as an unknown tool. The
+driver marks a board as a shared-goal board from the form of the `team_board` call that wrote it,
+keeps the mark when tasks are appended, and saves it with the board, so a restored board offers it
+and a record written without the mark does not.
+
+Decision D6: a group is an audience for messages and nothing else. It is not isolation. Peers of one
+board work in the same checkout unless a task names an `isolation`, so a peer outside a group can
+still read and write the files a member writes, and a group grants no path, host or capability.
+
+**Why.** A peer with a part of the goal needs to tell some of its peers without making every other
+peer read it, and needs to wait for an answer without polling. A bounded wait that takes nothing
+from the inbox cannot lose or repeat a message.
+
+`verified-by: bravebot_agent::tools::tests::groups::a_task_outside_a_group_cannot_send_to_it_and_nothing_is_delivered`
+`verified-by: bravebot_agent::tools::tests::groups::a_member_reaches_only_the_other_members_that_have_not_ended`
+`verified-by: bravebot_agent::tools::tests::groups::a_group_is_the_only_audience_of_a_send_and_a_fallen_context_cannot_use_one`
+`verified-by: bravebot_agent::tools::tests::groups::a_message_cannot_create_a_group_or_change_its_members`
+`verified-by: bravebot_agent::tools::tests::groups::groups_and_the_wait_are_refused_outside_a_team_board`
+`verified-by: bravebot_agent::tools::tests::groups::the_wait_is_offered_and_allowed_to_a_team_task_that_its_definition_names`
+`verified-by: bravebot_agent::tools::tests::groups::the_wait_belongs_to_the_delegates_of_a_shared_goal_board_and_no_other`
+`verified-by: bravebot_agent::team_board::only_a_board_written_as_a_shared_goal_offers_its_delegates_the_wait`
+`verified-by: bravebot_agent::team_board::a_stop_of_a_peer_ends_its_wait_for_a_message_at_once`
+`verified-by: bravebot_agent::conversation::the_shared_goal_mark_survives_a_save_and_an_older_record_has_none`
+`verified-by: bravebot_core::board::a_board_is_a_shared_goal_board_only_where_the_driver_marked_it`
+`verified-by: bravebot_agent::tools::tests::groups::a_wait_with_a_message_held_ends_at_once_and_the_message_is_delivered_once`
+`verified-by: bravebot_agent::tools::tests::groups::a_message_that_arrives_from_another_thread_ends_the_wait`
+`verified-by: bravebot_agent::tools::tests::groups::a_wait_that_runs_out_says_timeout_and_delivers_nothing`
+`verified-by: bravebot_agent::tools::tests::groups::a_stop_ends_the_wait_at_once_and_leaves_the_queued_message_deliverable`
+`verified-by: bravebot_agent::tools::tests::groups::the_mailbox_wait_reports_cancellation_before_a_held_message_and_a_timeout_before_nothing`
+`verified-by: bravebot_agent::tools::tests::groups::a_wait_changes_no_group`
+`verified-by: bravebot_agent::team_board::a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused`
 
 ## Guidance from a person
 

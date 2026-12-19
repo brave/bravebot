@@ -18,6 +18,22 @@ pub const MOST_TEAM_PER_TARGET: usize = 10;
 /// How many messages may be held unread for one delegate of a team (DELEGATE-46).
 pub const MOST_TEAM_HELD_UNREAD: usize = 8;
 
+/// How many tasks one `message_session` call of a team's delegate may name in its `to` list
+/// (DELEGATE-56). A longer list is refused whole and nothing is delivered. The word that means every
+/// reachable peer ([`EVERYONE`]) is not counted: the board bounds what it expands to.
+pub const MOST_TEAM_RECIPIENTS: usize = 16;
+
+/// The recipient that means every task of the board the sender may reach (DELEGATE-56). Not a valid
+/// task id ([`crate::board::valid_id`] takes only ASCII letters, digits, `.`, `_` and `-`), so it
+/// can never name a task.
+pub const EVERYONE: &str = "*";
+
+/// The most seconds one `wait_for_message` call waits (DELEGATE-57).
+pub const MOST_WAIT_SECONDS: u64 = 120;
+
+/// The seconds a `wait_for_message` call waits where it names none (DELEGATE-57).
+pub const DEFAULT_WAIT_SECONDS: u64 = 30;
+
 /// How long, in minutes, the board's traffic is watched for a run of sends with no task finished
 /// (DELEGATE-55).
 pub const TRAFFIC_WINDOW_MINUTES: u64 = 10;
@@ -96,7 +112,8 @@ pub struct TeamSent {
 }
 
 impl TeamSent {
-    pub(crate) fn detail(&self) -> String {
+    /// The sentence the trail keeps for it.
+    pub fn detail(&self) -> String {
         let to = match self.to {
             Some(to) => format!("delegate {to}"),
             None => "a task whose delegate has not started".to_string(),

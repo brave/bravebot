@@ -542,6 +542,8 @@ pub(crate) fn nameable_tools() -> Vec<String> {
         .collect();
     names.push("advisor".to_string());
     names.push("message_session".to_string());
+    names.push("work_items".to_string());
+    names.push("wait_for_message".to_string());
     names.push("propose_plan".to_string());
     names.push("remember".to_string());
     names.push("propose_rule".to_string());

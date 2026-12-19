@@ -1723,6 +1723,28 @@ or that belongs to a session no process is running is refused, and so is a text 
 refusal does not ask you. A turn may put at most ten messages to one session, counting the ones you
 declined. A session that has met content nobody vouched for sends nothing at all.
 
+A delegate of a team board with `swarm` on has its own `message_session`, for the other tasks of the
+board. Besides `target`, it takes `to`: a list of up to 16 task ids, or `*` for every other task of
+its routes whose delegate has not ended. Each task is checked on its own, one refusal stops none of
+the others, and the answer says which were accepted and which refused. Accepted means the message is
+held for that task, not that it was read: a delegate that ends first never reads it. The sender the
+receiver sees is always the one bravebot started, whatever the text says.
+
+On a shared-goal board (`goal`, `peer_count` and `kind` given to `team_board`) the planner may also
+give `groups`: a list of up to 8 groups, each with a `name` of at most 32 characters, written as a
+task id is, and `members`, 2 to 32 distinct ids among `peer-1` to `peer-N`. A delegate that is a
+member sends to a group with `group` in place of `target` and `to`; the text goes to the other
+members whose delegate has not ended. A delegate that is not a member, and a name that is no group,
+get the same refusal and nothing is sent. `groups` is refused on the `tasks` form. A group decides
+who may send to whom and nothing else: it does not isolate files, so peers working in one checkout
+can still read and write each other's files.
+
+The delegates of a shared-goal board are also offered `wait_for_message`, with one parameter,
+`timeout_seconds`, a whole number from 1 to 120 (30 when left out); a number outside that is refused.
+It waits for a message to the delegate's task and answers `message`, `timeout` or `cancelled`. It
+takes nothing out of the inbox: a message that ends the wait reaches the delegate once, with its
+next request, and a stop ends the wait at once and leaves held messages held.
+
 ---
 
 ## `image_generate`

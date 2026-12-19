@@ -79,6 +79,7 @@ pub mod trust;
 pub mod url;
 pub mod value;
 pub mod vetting;
+pub mod work;
 
 pub use ask::{Answer, Choice, Prompt, Question};
 pub use cancel::Cancel;
