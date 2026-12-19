@@ -5536,6 +5536,8 @@ file. A new spawn that looks a name up through
   | `OPENSSL_CONF` | a file | configuration of the OpenSSL Python loads, which can load a provider module |
   | `APPDATA` | a directory | on Windows, where the CLI reads its configuration directory (`%APPDATA%\gcloud`) when `CLOUDSDK_CONFIG` is not set, and an `external_account` credential file there names an executable the CLI runs |
   | `COMSPEC` | a file | on Windows, the shell the CLI starts, which a planted executable replaces |
+  | `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` | a file | the certificate authority file the CLI trusts for the HTTPS requests that carry the person's credential. It runs nothing |
+  | `SSL_CERT_DIR` | a directory | a directory of certificate authorities the CLI trusts for those requests |
 
   The Windows names were run with the real Google Cloud CLI 594.0.1 (`bin\gcloud.cmd`, bundled
   Python) on Windows 10.0.26300. `gcloud info` reported the configuration directory as
@@ -8156,6 +8158,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::an_openssl_directory_a_stage_may_write_is_not_the_one_the_cli_is_told_to_load_from`
 `verified-by: bravebot_bedrock::credentials::an_aws_model_directory_a_stage_may_write_is_not_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::a_browser_a_stage_may_write_is_not_the_one_the_sign_in_opens`
+`verified-by: bravebot_bedrock::credentials::a_certificate_path_a_stage_may_write_is_not_the_one_the_cli_trusts`
 `verified-by: bravebot_bedrock::credentials::an_aws_value_that_selects_no_code_is_left_as_set`
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
 `verified-by: bravebot_bedrock::credentials::the_installed_cli_runs_a_credential_process_outside_a_stage_and_not_one_inside`
@@ -8174,6 +8177,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::a_credential_or_certificate_file_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_a_stage_may_write_is_not_the_one_gcloud_is_told_to_read`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
+`verified-by: bravebot_agent::gcloud::a_certificate_path_a_stage_may_write_is_not_the_one_gcloud_trusts`
 `verified-by: bravebot_cli::terminal_size::a_failed_size_query_starts_no_tput`
 `verified-by: bravebot_cli::tmux_start::a_term_naming_tmux_starts_no_tmux`
 `verified-by: bravebot_cli::tmux_start::a_term_program_naming_tmux_starts_no_tmux`

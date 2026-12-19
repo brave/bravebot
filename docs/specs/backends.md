@@ -6106,6 +6106,10 @@ is a regular file for a variable that names a file:
   `CLOUDSDK_CONTEXT_AWARE_AUTO_DISCOVERY_FILE_PATH` and `OPENSSL_CONF` name a file. A credential
   file of type `external_account` names a command to run and a file to read and send to a host it
   names, so one a stage can write is taken off.
+- `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `SSL_CERT_FILE` name a
+  file, and `SSL_CERT_DIR` names a directory. They run nothing, but the certificate authority they name is
+  the one the CLI trusts for the requests that carry the person's credential, so one a stage can write is
+  taken off.
 - `CLOUDSDK_PYTHON_ARGS` holds options for the interpreter, such as `-c <code>`, and is always taken off.
 
 A relative path, and a path to something that does not exist, are taken off. The selector pass changes no
@@ -6163,6 +6167,7 @@ check before a turn is one more run of the program.
 `verified-by: bravebot_agent::gcloud::a_credential_or_certificate_file_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_a_stage_may_write_is_not_the_one_gcloud_is_told_to_read`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
+`verified-by: bravebot_agent::gcloud::a_certificate_path_a_stage_may_write_is_not_the_one_gcloud_trusts`
 `verified-by: bravebot_agent::gcloud::a_browser_a_stage_may_write_is_not_the_one_the_sign_in_opens`
 `verified-by: bravebot_agent::gcloud::a_browser_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
 `verified-by: bravebot_agent::gcloud::python_options_are_not_passed_to_gcloud_whatever_they_hold`
