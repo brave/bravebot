@@ -5412,6 +5412,98 @@ fn credentials_an_edit_would_show<S: Sink>(
     found
 }
 
+/// What the lines a `NotFound` refusal's hint would show hold that would authenticate somewhere
+/// (CRED-15), at the numbers in the file they came from.
+///
+/// Unlike [`credentials_an_edit_would_show`], nothing is filtered out: no write has happened, so
+/// nothing in this excerpt has already been put to the person on a write's approval screen, and
+/// every value found here is a fresh disclosure.
+fn credentials_a_hint_would_show<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    shown_path: &str,
+    region: &Labelled<Option<crate::replace::Excerpt>>,
+) -> Vec<bravebot_core::credentials::Finding> {
+    let Ok(Some(excerpt)) = policy.read_trusted_content("edit_file", region) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (at, (first_line, _)) in excerpt.runs().enumerate() {
+        let run = policy.render_in_place("edit_file", region, |region| {
+            region
+                .and_then(|excerpt| excerpt.runs().nth(at))
+                .map(|(_, text)| text)
+                .unwrap_or_default()
+        });
+        found.extend(policy.scan_a_read("edit_file", shown_path, first_line, &run));
+    }
+    found
+}
+
+/// What a `ReplaceError::NotFound` refusal adds about the text the failing pair was compared
+/// against (the issue's scope, EDIT-1): either that `new_text` is already there, or the lines of
+/// it closest to `old_text`, scanned and asked about exactly as a landed edit's own lines are
+/// (EDIT-4, CRED-15). `base` is the fixed refusal a single-passage or a several-passage call
+/// already says, and this appends to it or returns it unchanged. Shown only where the file is
+/// already known trusted, since the caller reaches this only after `read_trusted_content` above
+/// has established that (EDIT-2, LABEL-5).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is borrowed from edit_file's own locals and owned by a different holder, so no struct exists to bundle them"
+)]
+fn edit_not_found_result<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    confirmer: &mut C,
+    workspace: &Workspace,
+    recording: &crate::findings::Recording<'_>,
+    shown_path: &str,
+    proposed_path: &str,
+    running: &str,
+    old_text: &str,
+    new_text: &str,
+    base: String,
+) -> Produced {
+    match crate::replace::not_found_hint(running, old_text, new_text) {
+        crate::replace::NotFoundHint::AlreadyPresent => Produced::problem(format!(
+            "{base}. new_text is already in the file, so this edit may already have been made. \
+             Read the file before trying again, rather than repeating this edit"
+        )),
+        crate::replace::NotFoundHint::Nothing => Produced::problem(base),
+        crate::replace::NotFoundHint::Closest(excerpt) => {
+            let labelled = policy.label_model_output("edit_file", Some(excerpt));
+            let exposed = credentials_a_hint_would_show(policy, shown_path, &labelled);
+            let keyed = workspace.trust_key(proposed_path);
+            if !exposed.is_empty() {
+                recording.record(workspace.root(), &exposed.iter().collect::<Vec<_>>());
+                if !policy.read_exposure_is_allowed(&keyed) {
+                    let request = crate::confirm::ExposureRequest {
+                        path: shown_path.to_string(),
+                        credentials: described(&exposed),
+                    };
+                    let (decision, answered_by) =
+                        confirmer.confirm_exposing_read_noting_the_mode(&request);
+                    if decision != Decision::Approve {
+                        policy.refuse_unapproved_exposure("edit_file");
+                        return Produced::problem(format!(
+                            "{base}. The lines closest to it are not shown: {shown_path} holds \
+                             what looks like a credential, and the user did not agree to you \
+                             being shown it. Do not try to read it another way: work without \
+                             them, or say in your reply what you needed from them."
+                        ));
+                    }
+                    policy.allow_exposing_read(&keyed, answered_by);
+                }
+            }
+            let text = policy.render_in_place("edit_file", &labelled, |region| match region {
+                Some(excerpt) => format!("{base}\n\n{}", excerpt.render()),
+                None => base.clone(),
+            });
+            let mut produced = Produced::new(text, String::new(), base).marked_untrusted(false);
+            produced.failed = true;
+            produced
+        }
+    }
+}
+
 /// The text a slot holds for a file, read at the moment something needs it.
 ///
 /// The same shaping an eager read would have applied, from the same two functions, so a
@@ -8728,6 +8820,43 @@ fn edit_file<S: Sink, C: Confirmer>(
             Ok(r) => {
                 running = r.contents;
                 occurrences += r.occurrences;
+            }
+            // The excerpt and the already-present statement are added only for `NotFound`: an
+            // ambiguous match, an identical replacement and an empty pattern already say
+            // everything the file could add, and showing lines beside those would not help.
+            Err(e @ crate::replace::ReplaceError::NotFound) if total == 1 => {
+                let base = format!("error: {}", e.said(policy.writing_is_offered()));
+                return priced(edit_not_found_result(
+                    policy,
+                    confirmer,
+                    workspace,
+                    &recording,
+                    &shown_path,
+                    &proposed_path,
+                    &running,
+                    old_text,
+                    new_text,
+                    base,
+                ));
+            }
+            Err(e @ crate::replace::ReplaceError::NotFound) => {
+                let base = format!(
+                    "error: edit {} of {total}: {}. No edit in this call was applied",
+                    at + 1,
+                    e.said(policy.writing_is_offered())
+                );
+                return priced(edit_not_found_result(
+                    policy,
+                    confirmer,
+                    workspace,
+                    &recording,
+                    &shown_path,
+                    &proposed_path,
+                    &running,
+                    old_text,
+                    new_text,
+                    base,
+                ));
             }
             Err(e) if total == 1 => {
                 return priced(Produced::problem(format!(

@@ -14650,6 +14650,134 @@ fn an_edit_of_a_missing_passage_is_refused() {
     );
 }
 
+/// EDIT-1: a missing passage's refusal adds the lines of the file closest to it, numbered, so a
+/// stale edit can be corrected without spending a round on a read.
+#[test]
+fn a_missing_passage_shows_the_closest_lines_with_their_numbers() {
+    let scratch = Scratch::new("edit-missing-passage-closest");
+    std::fs::write(
+        scratch.path.join("a.txt"),
+        "alpha\nbeta\ngamma delta\nepsilon\nzeta\n",
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2(
+            "edit_file",
+            r#"{"path":"a.txt","old_text":"gamma delto","new_text":"gamma delta changed"}"#,
+        ),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = RecordingConfirmer::approving();
+
+    let task = Task::new("edit a.txt").with_permissions(rules(&[], &["Edit(a.txt)"], &[]));
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    let _first = received.recv().unwrap();
+    let second = received.recv().unwrap();
+    let result = second
+        .split_once("Result of edit_file:")
+        .expect("the second request carries the edit result")
+        .1;
+    assert!(
+        result.contains("the text to replace is not in the file"),
+        "{result}"
+    );
+    assert!(
+        result.contains("3  gamma delta"),
+        "the closest line is not shown with its number: {result}"
+    );
+
+    assert!(
+        confirmer.seen.is_empty(),
+        "a missing passage edit reached the approval prompt"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("a.txt")).unwrap(),
+        "alpha\nbeta\ngamma delta\nepsilon\nzeta\n",
+        "the file was written despite the refusal"
+    );
+}
+
+/// EDIT-1: a missing passage whose `new_text` already matches the file, substantially enough not
+/// to be coincidence, is told the edit may already be done instead of being shown lines that would
+/// only repeat the same fact.
+#[test]
+fn an_already_applied_edit_says_the_replacement_is_already_there() {
+    let scratch = Scratch::new("edit-missing-passage-already-applied");
+    std::fs::write(
+        scratch.path.join("a.txt"),
+        "ZQSTARTZQ\nNEW LINE A\nNEW LINE B\nZQENDZQ\n",
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2(
+            "edit_file",
+            r#"{"path":"a.txt","old_text":"OLD LINE A\nOLD LINE B","new_text":"NEW LINE A\nNEW LINE B"}"#,
+        ),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = RecordingConfirmer::approving();
+
+    let task = Task::new("edit a.txt").with_permissions(rules(&[], &["Edit(a.txt)"], &[]));
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    let _first = received.recv().unwrap();
+    let second = received.recv().unwrap();
+    let result = second
+        .split_once("Result of edit_file:")
+        .expect("the second request carries the edit result")
+        .1;
+    assert!(
+        result.contains("new_text is already in the file"),
+        "{result}"
+    );
+    // ZQSTARTZQ and ZQENDZQ are in the file but neither `old_text` nor `new_text`, and are
+    // not words any tool schema or system text uses, so either appearing in the result would
+    // mean an excerpt was shown despite the statement already saying the edit landed.
+    assert!(
+        !result.contains("ZQSTARTZQ") && !result.contains("ZQENDZQ"),
+        "lines were shown even though the statement already says the edit landed: {result}"
+    );
+
+    assert!(
+        confirmer.seen.is_empty(),
+        "an already-applied edit reached the approval prompt"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("a.txt")).unwrap(),
+        "ZQSTARTZQ\nNEW LINE A\nNEW LINE B\nZQENDZQ\n",
+        "the file was written despite the refusal"
+    );
+}
+
 /// An ambiguous edit must be refused before anyone is asked to approve it: there is no
 /// single change to review.
 #[test]
@@ -102178,6 +102306,61 @@ fn an_edit_does_not_show_the_planner_a_credential_beside_the_change_unless_the_p
     );
 }
 
+/// CRED-15 and EDIT-1 together: the lines a `NotFound` refusal's hint would show are a read of
+/// the file, so a credential among them is not shown without the person's agreement, exactly as a
+/// landed edit's own lines are not ([EDIT-4]). Nothing was written, so this is also a read the
+/// person has never been asked about before.
+#[test]
+fn a_missing_passage_excerpt_does_not_show_the_planner_a_credential_unless_the_person_agrees() {
+    let scratch = Scratch::new("credential-missing-passage-excerpt");
+    std::fs::write(scratch.path.join(".env"), ENV_BESIDE_A_CREDENTIAL).unwrap();
+
+    let mut confirmer = RemembersExposures::default();
+    let asked = confirmer.asked.clone();
+    let (answered, _told) = edits_to_env(
+        &scratch,
+        &[r#"{"path":".env","old_text":"DEBUG=TRUE","new_text":"DEBUG=false"}"#],
+        &mut confirmer,
+        Task::new("turn debugging off"),
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(".env")).unwrap(),
+        ENV_BESIDE_A_CREDENTIAL,
+        "a refused edit changed the file"
+    );
+    assert!(
+        answered.contains("the text to replace is not in the file"),
+        "{answered}"
+    );
+    assert!(
+        !answered.contains(DECLARED_KEY),
+        "a credential the person was never asked about reached the planner: {answered}"
+    );
+    assert!(
+        answered.contains("holds what looks like a credential")
+            && answered.contains("did not agree"),
+        "the planner was not told why the lines were left out: {answered}"
+    );
+    assert!(
+        !answered.contains("an AWS access key id"),
+        "a finding reached the planner's context: {answered}"
+    );
+
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 1, "the person was asked exactly once");
+    assert_eq!(asked[0].path, ".env");
+    let said = asked[0].credentials.join("; ");
+    assert!(
+        said.contains("an AWS access key id"),
+        "the question did not say what was found: {said}"
+    );
+    assert!(
+        !said.contains(DECLARED_KEY),
+        "the question repeated the value it was asking about: {said}"
+    );
+}
+
 /// FILES-1: an edit whose surrounding lines were held back from the planner was still made, so its
 /// call carries the counts and the file it landed on.
 #[test]
@@ -115929,6 +116112,30 @@ fn a_missing_passage_among_several_changes_nothing_and_names_the_pair() {
     assert!(
         second.contains("No edit in this call was applied"),
         "{second}"
+    );
+}
+
+/// EDIT-6 for a missing passage: a several-passage call's excerpt for a failing pair is the lines
+/// of the text the earlier pairs left, which is what the failing pair was actually compared
+/// against, not the file as it was first read.
+#[test]
+fn a_missing_passage_among_several_shows_the_lines_the_failing_pair_was_compared_against() {
+    let (after, seen, second) = run_one_edit(
+        "edit-many-missing-closest",
+        "aaa\nbbb\nccc\n",
+        r#"{"path":"a.txt","edits":[
+            {"old_text":"aaa","new_text":"AAA"},
+            {"old_text":"ccx","new_text":"CCC"}]}"#,
+    );
+    assert_eq!(
+        after, "aaa\nbbb\nccc\n",
+        "the file was written despite the refusal"
+    );
+    assert!(seen.is_empty(), "a refused call reached the prompt");
+    assert!(second.contains("edit 2 of 2"), "{second}");
+    assert!(
+        second.contains("AAA"),
+        "the excerpt did not reflect the earlier pair's change to the running text: {second}"
     );
 }
 
