@@ -604,6 +604,7 @@ last list and it writes no more of the cache for them.
 `verified-by: bravebot_tui::app::tests::instructions::clearing_empties_the_loaded_tools`
 `verified-by: bravebot_tui::app::tests::instructions::a_turn_is_begun_with_the_tools_the_record_holds_as_loaded`
 `verified-by: bravebot_tui::app::tests::instructions::a_tool_the_planner_loads_in_a_turn_is_held_by_the_record_afterwards`
+`verified-by: bravebot_ui_bridge::goal_tests::a_tool_loaded_in_one_desktop_turn_is_offered_in_full_from_the_first_request_of_the_next`
 `verified-by: bravebot_agent::deferred_tools::a_load_leaves_the_tools_offered_before_it_unchanged`
 `verified-by: bravebot_agent::deferred_tools::a_name_close_to_a_held_back_tool_loads_nothing`
 `verified-by: bravebot_agent::deferred_tools::a_call_to_a_held_back_tool_is_refused_runs_nothing_and_asks_nobody`
