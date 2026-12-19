@@ -4198,6 +4198,64 @@ mod tests {
         assert_eq!(edited.board().tasks().len(), 3);
     }
 
+    /// DELEGATE-63. A task's pool is part of the record: it comes back on the restored board and on
+    /// the rows that board saves again, and a record written before pools existed reads as a task
+    /// with none.
+    ///
+    /// Rejects: a pool dropped by `from_row` or `into_row`, which starts a resumed board's tasks
+    /// outside the pool limit, and an older record that fails to read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_tasks_pool_survives_a_save_and_an_older_record_has_none() {
+        let declared = |id: &str, pool: Option<&str>| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+            pool: pool.map(str::to_string),
+        };
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![
+                declared("pooled", Some("build")),
+                declared("free", None),
+            ])
+            .expect("a board"),
+        );
+        let saved = conversation.stored_board();
+        assert_eq!(saved[0].pool.as_deref(), Some("build"));
+        assert_eq!(saved[1].pool, None);
+
+        let written = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+        assert!(
+            written.contains("\"pool\":\"build\""),
+            "the pool was not written"
+        );
+        let restored = Conversation::restored(serde_json::from_str(&written).expect("reads"));
+        let pools: Vec<Option<&str>> = restored.board().tasks().iter().map(|t| t.pool()).collect();
+        assert_eq!(pools, [Some("build"), None]);
+        assert_eq!(restored.stored_board()[0].pool.as_deref(), Some("build"));
+
+        let mut older = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        older["board"][0]
+            .as_object_mut()
+            .expect("a row")
+            .remove("pool")
+            .expect("the pool is written on the first row");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        let resumed = Conversation::restored(older);
+        assert_eq!(resumed.board().tasks().len(), 2);
+        assert!(
+            resumed
+                .board()
+                .tasks()
+                .iter()
+                .all(|task| task.pool().is_none())
+        );
+    }
+
     /// A session that outlives the process has to come back as what it was, integrity included.
     #[test]
     fn a_conversation_survives_being_written_down() {

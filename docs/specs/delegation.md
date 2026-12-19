@@ -2830,7 +2830,10 @@ A task set aside for good gives up its place. A board restored from a session re
 ([DELEGATE-41](#DELEGATE-41)) takes new places: a task that was `running` is `waiting`, and every
 ready task with a pool queues behind what the pool already holds. A pool name read from a record is
 checked as the gate checks it, and a name the settings no longer declare sets the task `failed`.
-The turn that has a task waiting for a slot does not end while the task waits.
+The turn that has a task waiting for a slot does not end while the task waits, except that a board
+held at a target of 0 ([DELEGATE-38](#DELEGATE-38)) starts nothing: its tasks give up their places,
+and its waiting tasks alone neither keep the turn open nor cause polling, as without pools. They
+queue again when the hold is lifted.
 
 **What the queue reads.** The task ids and pool names of boards the gate accepted, the counts the
 person's settings gave, and a counter the driver increments. No report, message, title or
@@ -2865,6 +2868,7 @@ A limit that lived in a board would be a limit per board, which the person did n
 `verified-by: bravebot_agent::team_board::a_restored_board_waits_for_a_free_slot_before_it_starts_a_task`
 `verified-by: bravebot_agent::team_board::a_board_naming_an_undeclared_pool_is_refused_before_any_task_starts`
 `verified-by: bravebot_agent::team_board::a_pool_does_not_lift_the_ceiling_on_delegates_or_a_dependency`
+`verified-by: bravebot_agent::conversation::a_tasks_pool_survives_a_save_and_an_older_record_has_none`
 
 ## Guidance from a person
 

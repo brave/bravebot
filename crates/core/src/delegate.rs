@@ -1317,7 +1317,7 @@ impl Tree {
     }
 
     /// The same bound and swarm mode with no place held and `pools` as the pool names a board may
-    /// use (DELEGATE-58). Made when a turn starts, before any delegate holds a place.
+    /// use (DELEGATE-63). Made when a turn starts, before any delegate holds a place.
     pub(crate) fn with_pools(&self, pools: std::collections::BTreeSet<String>) -> Self {
         Self(std::sync::Arc::new(Places {
             held: std::sync::atomic::AtomicU32::new(0),

@@ -3770,7 +3770,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self
     }
 
-    /// Record the names of the pools of slots the person's settings declare (DELEGATE-58).
+    /// Record the names of the pools of slots the person's settings declare (DELEGATE-63).
     ///
     /// Called once as the turn starts, straight after [`Policy::with_swarm`], for the reason that
     /// one is: a run that is a delegate draws on the tree its spec carries and cannot change the
@@ -6807,13 +6807,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// The names of the pools of slots the person's settings declare, for the planner's tool to
-    /// list (DELEGATE-56).
+    /// list (DELEGATE-63).
     pub fn pool_names(&self) -> Vec<String> {
         self.tree.pool_names()
     }
 
     /// Record that the task `task` of the board is ready and waits for a slot of the pool `pool`
-    /// (DELEGATE-47, DELEGATE-56). Both names are ones the board gate accepted, so they hold only
+    /// (DELEGATE-47, DELEGATE-63). Both names are ones the board gate accepted, so they hold only
     /// ASCII letters, digits, `.`, `_` and `-`.
     pub fn record_team_wait(&mut self, task: &str, pool: &str) {
         self.allow(
@@ -6872,7 +6872,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ///
     /// `pool` names one of the pools the person's settings declare ([`Policy::with_pools`]) and is
     /// scheduling only: it grants no capability and changes no dependency or bound
-    /// (DELEGATE-56). It is read the way `kind` is and compared with that set, and a name outside
+    /// (DELEGATE-63). It is read the way `kind` is and compared with that set, and a name outside
     /// it refuses the board whole before any task starts.
     ///
     /// The faults of the board itself (a repeated, malformed or unknown id, a cycle, too many
@@ -28320,7 +28320,7 @@ five
             );
         }
 
-        /// TEAMBOARD-1, DELEGATE-58. A task may name a pool the settings declare, which is read as
+        /// TEAMBOARD-1, DELEGATE-63. A task may name a pool the settings declare, which is read as
         /// `kind` is and carried to the board. A pool no setting declares, a malformed name, and any
         /// pool in a turn whose settings declare none are each refused whole before any task starts.
         /// A pool changes nothing else: the kind a task holds, the order of its dependencies and the
@@ -28393,7 +28393,7 @@ five
             assert_eq!(refused.principle, Principle::IntegrityGate);
         }
 
-        /// DELEGATE-58. The pools a turn declares are the turn's own: a delegate of a swarm draws on
+        /// DELEGATE-63. The pools a turn declares are the turn's own: a delegate of a swarm draws on
         /// its tree's set and cannot declare others by calling `with_pools`.
         ///
         /// Rejects: a `with_pools` that a delegate's own policy can change.
