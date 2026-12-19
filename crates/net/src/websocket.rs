@@ -145,9 +145,13 @@ struct Shared {
     /// Why a write closed the connection. Set before the socket is shut down, so a thread that
     /// sees the connection closed can already read the reason.
     failure: Mutex<Option<String>>,
-    /// Writers waiting for `io`. A reader that polls re-locks `io` at once after each timeout and
-    /// `Mutex` does not hand the lock over, so the reader waits while this is above zero.
+    /// Writers waiting for `io`. `Mutex` does not hand the lock to a thread that is waiting for it,
+    /// so a thread that releases `io` and takes it again at once, as a polling reader or a writer
+    /// retrying a blocked write does, can keep the other side out indefinitely. Each side counts
+    /// itself while it waits and the other side waits for the count to drop before it takes `io`.
     writers_waiting: std::sync::atomic::AtomicUsize,
+    /// Readers waiting for `io`; see `writers_waiting`.
+    readers_waiting: std::sync::atomic::AtomicUsize,
 }
 
 impl Shared {
@@ -165,6 +169,7 @@ impl Shared {
             pending_pong: Mutex::new(None),
             failure: Mutex::new(None),
             writers_waiting: std::sync::atomic::AtomicUsize::new(0),
+            readers_waiting: std::sync::atomic::AtomicUsize::new(0),
         }))
     }
 
@@ -172,8 +177,10 @@ impl Shared {
         self.io.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Take `io` for a write, and tell a polling reader that a writer is waiting for it.
+    /// Take `io` for a write. If a reader is waiting for `io`, wait a millisecond at a time, up to
+    /// [`YIELD_LIMIT`] times, so the reader takes it first, then count as a waiting writer.
     fn lock_for_write(&self) -> std::sync::MutexGuard<'_, WsStream> {
+        self.yield_to(&self.readers_waiting);
         self.writers_waiting
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let guard = self.lock();
@@ -182,20 +189,28 @@ impl Shared {
         guard
     }
 
-    /// Take `io` for a read. While a writer is waiting for `io`, wait a millisecond at a time, up
-    /// to [`READER_YIELD_LIMIT`] times, so the writer takes `io` first.
+    /// Take `io` for a read. If a writer is waiting for `io`, wait a millisecond at a time, up to
+    /// [`YIELD_LIMIT`] times, so the writer takes it first, then count as a waiting reader.
     fn lock_for_read(&self) -> std::sync::MutexGuard<'_, WsStream> {
-        for _ in 0..READER_YIELD_LIMIT {
-            if self
-                .writers_waiting
-                .load(std::sync::atomic::Ordering::Acquire)
-                == 0
-            {
+        self.yield_to(&self.writers_waiting);
+        self.readers_waiting
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let guard = self.lock();
+        self.readers_waiting
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        guard
+    }
+
+    /// Wait while `other` is above zero, a millisecond at a time and at most [`YIELD_LIMIT`] times.
+    /// Each side counts itself only while it is blocked on `io`, so two sides that retry in turn
+    /// hand `io` back and forth and neither starves the other.
+    fn yield_to(&self, other: &std::sync::atomic::AtomicUsize) {
+        for _ in 0..YIELD_LIMIT {
+            if other.load(std::sync::atomic::Ordering::Acquire) == 0 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        self.lock()
     }
 
     fn is_broken(&self) -> bool {
@@ -432,8 +447,8 @@ fn open_proxy_tunnel(
 /// connection is delayed by at most one slice and not by the whole write deadline.
 const WRITE_SLICE: Duration = Duration::from_millis(20);
 
-/// Most 1 ms waits a reader makes for a writer that is waiting for the socket.
-const READER_YIELD_LIMIT: u32 = 50;
+/// Most 1 ms waits one side makes for the other side that is waiting for the socket.
+const YIELD_LIMIT: u32 = 50;
 
 /// Maximum time one frame may take to leave. Past it the connection is closed.
 const WRITE_DEADLINE: Duration = Duration::from_secs(15);
@@ -1572,6 +1587,44 @@ mod tests {
         assert!(
             slowest < Duration::from_millis(200),
             "a send waited {slowest:?} behind the polling reader"
+        );
+    }
+
+    /// A writer that is blocked on a peer that reads nothing retries in slices, and it is not kept
+    /// from taking the socket back by a reader that is waiting for it. This is the case the reader
+    /// above has to win: the writer is the one that would otherwise hold the socket.
+    #[test]
+    fn a_blocked_writer_does_not_hold_back_a_reader() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_secs(60));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let sender = {
+            let writer = writer.clone();
+            std::thread::spawn(move || {
+                let big = "d".repeat(BIG_FRAME);
+                while writer.send_text(&big).is_ok() {}
+            })
+        };
+        // Let the writer fill the socket buffers and block.
+        std::thread::sleep(Duration::from_secs(1));
+        to_server.send("first".to_string()).unwrap();
+        let started = Instant::now();
+        let mut received = None;
+        while started.elapsed() < Duration::from_secs(8) && received.is_none() {
+            received = reader.read().unwrap();
+        }
+        let waited = started.elapsed();
+        writer.abort();
+        sender.join().unwrap();
+        drop(to_server);
+        server.join().unwrap();
+        assert_eq!(received, Some(WsMessage::Text("first".to_string())));
+        assert!(
+            waited < Duration::from_secs(3),
+            "the reader waited {waited:?} behind the blocked writer"
         );
     }
 
