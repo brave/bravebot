@@ -66913,6 +66913,61 @@ fn the_planner_is_asked_again_when_the_first_delegate_ends_and_the_turn_then_wai
     );
 }
 
+/// DELEGATE-25 and AGENT-3 (#5409). The result of the call that started a delegate tells the
+/// planner it cannot stop the delegate and that a person can stop just that one, so a person who
+/// asks it to drop that delegate's work is told the route and not that ending the session is the
+/// only way. The next request carries the driver's sentence, once for the one delegate.
+///
+/// Rejects: a start result that says only that the report will arrive.
+#[test]
+fn the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it() {
+    let scratch = Scratch::new("delegate-stop-sentence");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-ONE",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"reader","task":"WORK-ONE"}"#),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("WORK-ONE", vec![reply_with("THE-REPORT")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("ASK-ONE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let requests = every_request(&received);
+    let after_start = requests
+        .iter()
+        .filter(|body| body.contains("ASK-ONE") && body.contains("has started"))
+        .collect::<Vec<_>>();
+    assert!(
+        !after_start.is_empty(),
+        "no request carried the result of starting the delegate"
+    );
+    for body in after_start {
+        assert!(
+            body.contains(
+                "You cannot stop a delegate. A person can stop just one with x in its view"
+            ),
+            "the planner was not told a person can stop one delegate"
+        );
+    }
+}
+
 /// DELEGATE-17 and INPUT-10: a line typed while the turn waits on its delegates is in front of the
 /// planner while they are still working, and the person does not wait for the slowest to end.
 ///
