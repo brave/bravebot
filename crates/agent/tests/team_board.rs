@@ -3565,6 +3565,44 @@ fn a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue() {
     );
 }
 
+/// DELEGATE-63. The request the driver sends the planner offers a task's `pool` with the declared
+/// names as its enum where pools are declared, and offers no `pool` field where none is.
+///
+/// Rejects: a turn that builds the planner's tools without the settings' pools, which no test that
+/// calls `offer_team_board` directly or sends hand-built `team_board` calls would notice.
+#[test]
+fn the_planners_request_offers_a_pool_only_where_pools_are_declared() {
+    let planner_request = |name: &str, pools: &[(&str, u32)]| -> String {
+        let ran = run_pooled(
+            name,
+            pools,
+            None,
+            PLANNER,
+            &mut Conversation::new(),
+            vec![(PLANNER, vec![reply_with("nothing to coordinate")])],
+            |_| {},
+        );
+        assert!(ran.ended_ok);
+        ran.bodies
+            .into_iter()
+            .find(|body| body.contains(PLANNER) && body.contains(r#""name":"team_board""#))
+            .unwrap_or_else(|| panic!("the planner was not offered team_board in {name}"))
+    };
+    let declared = planner_request(
+        "pool-offered-declared",
+        &[("pool-offered-a", 1), ("pool-offered-b", 2)],
+    );
+    assert!(
+        declared.contains(r#""enum":["pool-offered-a","pool-offered-b"]"#),
+        "the planner was not offered the declared pools by name: {declared}"
+    );
+    let none = planner_request("pool-offered-none", &[]);
+    assert!(
+        !none.contains(r#""pool":{"#),
+        "the planner was offered a pool field where none is declared"
+    );
+}
+
 /// DELEGATE-63. With one slot, three tasks run one after another in the order the board lists them,
 /// and a slot comes back whichever way its delegate ended: the first finishes, the second fails
 /// because the model refuses its request, and the third still starts. Nothing is held at the end.
