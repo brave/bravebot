@@ -197,7 +197,14 @@ fn a_resumed_session_opens_the_panel_as_the_files_say_and_not_as_the_record_does
         |standing| stored.save("a session", standing),
     );
     let record = sessions::load(&root, stored.id()).expect("the record");
-    let written = serde_json::to_string(&record).expect("a record serialises");
+    // The directory and the branch say where the checkout is, which a checkout named after a
+    // panel change would spell with these words, so they are not part of what is checked.
+    let mut fields = serde_json::to_value(&record).expect("a record serialises");
+    for place in ["directory", "branch"] {
+        assert!(fields.get(place).is_some(), "the record has no `{place}`");
+        fields[place] = serde_json::Value::Null;
+    }
+    let written = fields.to_string();
     for word in ["panel", "sidebar", "width"] {
         assert!(
             !written.contains(word),
