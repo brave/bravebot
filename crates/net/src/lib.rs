@@ -35,6 +35,9 @@ pub mod transport;
 pub mod websocket;
 
 pub use transport::{Transport, TrustError, TrustRoots};
+/// Re-exported so a caller that builds a credential header can clear it on drop without its own
+/// `zeroize` dependency.
+pub use zeroize::Zeroizing;
 
 use bravebot_core::cancel::Cancel;
 use bravebot_core::event::Sink;
@@ -1879,8 +1882,9 @@ fn is_redirect(status: u16) -> bool {
 
 /// Whether a URL's host is this machine: `localhost` or a loopback address.
 ///
-/// No other name, since what one resolves to is up to whoever answers the lookup.
-fn names_this_machine(host: &str) -> bool {
+/// No other name, since what one resolves to is up to whoever answers the lookup. A bracketed IPv6
+/// literal is read without its brackets, and an IPv4-mapped loopback address counts.
+pub fn names_this_machine(host: &str) -> bool {
     let host = host
         .strip_prefix('[')
         .and_then(|inner| inner.strip_suffix(']'))

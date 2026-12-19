@@ -476,6 +476,14 @@ stop, route or label reads it, so it is recorded under Known costs in
 limit, a gate or a label depend on the stated cost, or that keeps a word from the reply, is a
 violation of shape 1.
 
+The voice mint reply (`mint_client_secret` in `crates/voice/src/openai.rs`) is refused on its shape:
+the body is cut or over 16 KiB, is not a JSON object, or holds no non-empty string `value` (or
+`client_secret.value`). That is a branch on bytes a service wrote, in a crate that is not the driver.
+It decides only whether the voice session starts, the refusal names no text of the reply, and the
+secret is carried unchanged into the upgrade request's `Authorization` header. It is recorded under
+Known costs in [specs/labels.md](../specs/labels.md) and is not counted among the twelve. A change
+that reads another field of the reply, or lets the value choose the host, is a violation of shape 1.
+
 ## The inverse mistake: inventing a violation
 
 This rule is about content that could reach the planner or steer a turn in progress. It is not a
