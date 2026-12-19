@@ -121511,8 +121511,9 @@ fn a_worker_started_by_a_checker_is_offered_no_worker_and_each_depth_is_told_wha
 }
 
 /// DELEGATE-7: the person's `maxDelegateDepth` is how far below the turn a delegate may sit, and
-/// where a delegate sits decides whether it is offered `spawn_agent`. At 2, the delegate the turn
-/// started (level one) is offered it and the one that delegate started (level two) is not.
+/// where a delegate sits decides whether it is told it can delegate. At 2, the delegate the turn
+/// started (level one) is told it can, and the one that delegate started (level two) is told it
+/// cannot. `spawn_agent` is in both lists (DELEGATE-35), and the kernel refuses the level-two call.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_lowered_max_delegate_depth_is_where_a_delegate_stops_being_offered_spawn_agent() {
