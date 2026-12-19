@@ -145,6 +145,9 @@ struct Shared {
     /// Why a write closed the connection. Set before the socket is shut down, so a thread that
     /// sees the connection closed can already read the reason.
     failure: Mutex<Option<String>>,
+    /// Writers waiting for `io`. A reader that polls re-locks `io` at once after each timeout and
+    /// `Mutex` does not hand the lock over, so the reader waits while this is above zero.
+    writers_waiting: std::sync::atomic::AtomicUsize,
 }
 
 impl Shared {
@@ -161,11 +164,38 @@ impl Shared {
             gate: Mutex::new(()),
             pending_pong: Mutex::new(None),
             failure: Mutex::new(None),
+            writers_waiting: std::sync::atomic::AtomicUsize::new(0),
         }))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, WsStream> {
         self.io.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take `io` for a write, and tell a polling reader that a writer is waiting for it.
+    fn lock_for_write(&self) -> std::sync::MutexGuard<'_, WsStream> {
+        self.writers_waiting
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let guard = self.lock();
+        self.writers_waiting
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        guard
+    }
+
+    /// Take `io` for a read. While a writer is waiting for `io`, wait a millisecond at a time, up
+    /// to [`READER_YIELD_LIMIT`] times, so the writer takes `io` first.
+    fn lock_for_read(&self) -> std::sync::MutexGuard<'_, WsStream> {
+        for _ in 0..READER_YIELD_LIMIT {
+            if self
+                .writers_waiting
+                .load(std::sync::atomic::Ordering::Acquire)
+                == 0
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.lock()
     }
 
     fn is_broken(&self) -> bool {
@@ -402,6 +432,9 @@ fn open_proxy_tunnel(
 /// connection is delayed by at most one slice and not by the whole write deadline.
 const WRITE_SLICE: Duration = Duration::from_millis(20);
 
+/// Most 1 ms waits a reader makes for a writer that is waiting for the socket.
+const READER_YIELD_LIMIT: u32 = 50;
+
 /// Maximum time one frame may take to leave. Past it the connection is closed.
 const WRITE_DEADLINE: Duration = Duration::from_secs(15);
 
@@ -424,7 +457,7 @@ impl Shared {
             if self.is_broken() {
                 return Err(WsError::Closed);
             }
-            let step = self.lock().write(&bytes[sent..]);
+            let step = self.lock_for_write().write(&bytes[sent..]);
             match step {
                 Ok(0) => return Err(self.fail("connection accepted no bytes".to_string())),
                 Ok(n) => sent += n,
@@ -443,7 +476,7 @@ impl Shared {
             if self.is_broken() {
                 return Err(WsError::Closed);
             }
-            let step = self.lock().flush();
+            let step = self.lock_for_write().flush();
             match step {
                 Ok(()) => return Ok(()),
                 Err(err) if would_block(&err) => {
@@ -686,7 +719,7 @@ impl WsReader {
             if self.shared.is_broken() {
                 return Err(WsError::Closed);
             }
-            let step = self.shared.lock().read(&mut buf[offset..]);
+            let step = self.shared.lock_for_read().read(&mut buf[offset..]);
             match step {
                 Ok(0) => return Err(WsError::Closed),
                 Ok(n) => offset += n,
@@ -1341,8 +1374,8 @@ mod tests {
     }
 
     /// A peer that accepts the connection and never reads it, so the socket buffers fill once
-    /// enough is written. The server thread sends whatever text it is handed and reports how many
-    /// bytes it received after the channel closes.
+    /// enough is written. The server thread sends whatever text it is handed until the channel
+    /// closes.
     fn connect_to_a_peer_that_never_reads(
         write_deadline: Duration,
     ) -> (
@@ -1505,21 +1538,63 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// A writer that sends small frames while the reader polls a peer that sends nothing is not
+    /// kept waiting by the reader re-taking the socket after each poll timeout. Each send takes a
+    /// few poll intervals at most.
+    #[test]
+    fn a_polling_reader_does_not_hold_back_a_writer() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_secs(60));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let polling = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                    assert_eq!(reader.read().unwrap(), None);
+                }
+            })
+        };
+        let mut slowest = Duration::ZERO;
+        for _ in 0..50 {
+            let started = Instant::now();
+            writer.send_text("x").unwrap();
+            slowest = slowest.max(started.elapsed());
+            std::thread::sleep(Duration::from_millis(7));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        polling.join().unwrap();
+        drop(to_server);
+        server.join().unwrap();
+        assert!(
+            slowest < Duration::from_millis(200),
+            "a send waited {slowest:?} behind the polling reader"
+        );
+    }
+
     /// A ping read while the socket cannot take a write is answered by the writer, never by the
-    /// reader, so the reader never waits on a peer that is not reading.
+    /// reader, so the reader never waits on a peer that is not reading. The peer receives the pong
+    /// after the writer flushes it.
     #[test]
     fn reader_queues_the_pong_and_the_writer_sends_it() {
         use std::net::TcpListener;
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let server = std::thread::spawn(move || {
             let (tcp, _) = listener.accept().unwrap();
-            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
             // An unmasked ping with a one byte payload.
             ws.write_raw(&[0x89, 0x01, b'p']);
-            release_rx.recv_timeout(Duration::from_secs(10)).ok();
+            // `read` drops pongs, so the frame is read directly. It arrives only if the client wrote
+            // it, and the read fails at the 5 s deadline otherwise.
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false).unwrap()
         });
         let mut sink = bravebot_core::event::NullSink;
         let mut policy = fetch_policy(&mut sink);
@@ -1556,9 +1631,12 @@ mod tests {
             "the reader queued the pong for the writer"
         );
         writer.flush_pong();
-        assert_eq!(pending(&reader), None, "the writer sent the pong");
-        drop(release_tx);
-        server.join().unwrap();
+        assert_eq!(pending(&reader), None, "the writer took the pong");
+        assert_eq!(
+            server.join().unwrap(),
+            Some((true, OP_PONG, b"p".to_vec())),
+            "the peer received the pong frame"
+        );
     }
 
     #[test]
