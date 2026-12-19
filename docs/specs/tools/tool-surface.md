@@ -586,6 +586,9 @@ last list and it writes no more of the cache for them.
 `verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_offered_from_the_next_request_to_the_end_of_the_turn_and_asks_why`
 `verified-by: bravebot_agent::deferred_tools::a_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next`
 `verified-by: bravebot_agent::deferred_tools::a_retained_name_the_turn_does_not_hold_back_offers_nothing`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_is_not_loaded_where_the_server_is_offered_in_full`
+`verified-by: bravebot_agent::mcp::a_retained_name_the_server_does_not_list_offers_nothing`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_named_twice_is_offered_and_handed_back_once`
 `verified-by: bravebot_agent::deferred_tools::a_delegate_sends_the_list_of_a_turn_that_offered_the_tools_the_session_loaded`
 `verified-by: bravebot_agent::deferred_tools::a_delegate_with_its_own_list_is_not_given_the_tools_the_session_loaded`
 `verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_named_directly_in_a_later_result`

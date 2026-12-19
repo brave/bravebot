@@ -2046,6 +2046,9 @@ text is shown and decides nothing from it.
 `verified-by: bravebot_agent::mcp::a_call_to_a_deferred_tool_that_is_not_loaded_is_refused_and_reaches_no_one`
 `verified-by: bravebot_agent::mcp::a_loaded_tool_is_still_put_to_the_person_before_each_call`
 `verified-by: bravebot_agent::mcp::a_server_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_is_not_loaded_where_the_server_is_offered_in_full`
+`verified-by: bravebot_agent::mcp::a_retained_name_the_server_does_not_list_offers_nothing`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_named_twice_is_offered_and_handed_back_once`
 `verified-by: bravebot_agent::mcp::tools_under_the_threshold_are_offered_in_full_with_no_loader`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it`

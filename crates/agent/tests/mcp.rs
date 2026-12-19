@@ -9688,6 +9688,123 @@ fn a_server_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_nex
     );
 }
 
+/// The names the first request of a turn offered, and the names the turn handed back as loaded,
+/// where the session passed `retained` to a turn whose server tools are deferred above `threshold`
+/// tokens (SERVERS-16, TOOL-8).
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn first_request_given_retained(
+    name: &str,
+    threshold: u64,
+    retained: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let scratch = Scratch::new(name);
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let (endpoint, chat) = serve_chat(vec![reply_with("done")]);
+    let mut config = config_for(&endpoint);
+    config.defer_mcp_tools_above = Some(threshold);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    let task = Task::new("what is the forecast")
+        .with_loaded_tools(retained.iter().map(ToString::to_string).collect())
+        .with_mcp(Some(session));
+    let completed = turn::resume(
+        &config,
+        &Egress::new(),
+        &workspace,
+        &task,
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        TrustStore::new(bravebot_agent::workspace::key_of(workspace.root())),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    let sent = rounds(&chat);
+    let first = sent.first().expect("the turn sent a request");
+    (offered_names(first), completed.decisions.loaded_tools)
+}
+
+/// SERVERS-16, TOOL-8: a name a session retained for a server whose tools this turn offers in full
+/// is not offered a second time and is not handed back as loaded, in either spelling a person or a
+/// planner might have used. The regression it rejects is a retained name loaded from an offer that
+/// is not deferred, which lists the tool twice in front of the planner.
+#[test]
+fn a_retained_server_tool_is_not_loaded_where_the_server_is_offered_in_full() {
+    let (control, _) = first_request_given_retained("retained-in-full-control", 1_000_000, &[]);
+    assert!(
+        control.contains(&FORECAST.to_string()),
+        "the control turn did not offer the tool in full: {control:?}"
+    );
+    let (offered, loaded) = first_request_given_retained(
+        "retained-in-full",
+        1_000_000,
+        &[FORECAST, "weather:get_forecast"],
+    );
+    assert_eq!(
+        offered, control,
+        "a retained name changed the list of a server offered in full"
+    );
+    assert!(
+        loaded.is_empty(),
+        "the turn handed back a name it did not load: {loaded:?}"
+    );
+}
+
+/// SERVERS-16, TOOL-8: a retained name the deferred server does not list, and the `alias:tool`
+/// spelling `load_tool` takes, which a retained name is not, are dropped: the first request lists
+/// what it would without them and the turn hands back nothing. The regression it rejects is a
+/// retained name that loads a tool the server does not list under that name.
+#[test]
+fn a_retained_name_the_server_does_not_list_offers_nothing() {
+    let (control, _) = first_request_given_retained("retained-unlisted-control", 1, &[]);
+    assert!(
+        !control.contains(&FORECAST.to_string()),
+        "the control turn offered the deferred tool in full: {control:?}"
+    );
+    let (offered, loaded) = first_request_given_retained(
+        "retained-unlisted",
+        1,
+        &["mcp__weather__get_history", "weather:get_forecast"],
+    );
+    assert_eq!(
+        offered, control,
+        "a name the server does not list changed the list"
+    );
+    assert!(
+        loaded.is_empty(),
+        "the turn handed back a name it did not load: {loaded:?}"
+    );
+}
+
+/// SERVERS-16, TOOL-8: a retained name that appears twice loads the tool once, so the first request
+/// lists it once and the turn hands it back once. The regression it rejects is a name loaded again
+/// after it was loaded, which lists the tool twice and records it twice.
+#[test]
+fn a_retained_server_tool_named_twice_is_offered_and_handed_back_once() {
+    let (control, _) = first_request_given_retained("retained-twice-control", 1, &[]);
+    let (offered, loaded) =
+        first_request_given_retained("retained-twice", 1, &[FORECAST, FORECAST]);
+    assert_eq!(
+        offered.iter().filter(|name| *name == FORECAST).count(),
+        1,
+        "the tool was not offered exactly once: {offered:?}"
+    );
+    assert_eq!(
+        offered.len(),
+        control.len() + 1,
+        "the list holds more than the control's and the one retained tool: {offered:?}"
+    );
+    assert_eq!(
+        loaded,
+        [FORECAST],
+        "the turn did not hand back the tool once"
+    );
+}
+
 /// The description of the `load_tool` a request offered, or nothing where it offered none.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn loader_description(request: &str) -> String {
