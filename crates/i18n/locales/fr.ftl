@@ -787,6 +787,31 @@ doctor-settings-swarm-ignored =
 # personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-swarm-message-allowance-ignored =
     swarmMessageAllowance dans { $path } n'est pas appliqué : le nombre de messages qu'accepte le tableau d'une équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir la profondeur de l'arbre de délégués, ce que seuls les réglages de la personne et le
+# fichier nommé par --settings peuvent faire.
+doctor-settings-max-delegate-depth-ignored =
+    maxDelegateDepth dans { $path } n'est pas appliqué : le nombre de niveaux de délégués d'un tour n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de tours un délégué peut faire, ce que seuls les réglages de la personne et le
+# fichier nommé par --settings peuvent faire.
+doctor-settings-max-delegate-rounds-ignored =
+    maxDelegateRounds dans { $path } n'est pas appliqué : le nombre de tours qu'un délégué peut faire n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages une tâche peut envoyer à une autre tâche, ce que seuls les réglages
+# de la personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-messages-per-task-ignored =
+    swarmMessagesPerTask dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut envoyer à une autre tâche n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages une tâche peut garder non lus, ce que seuls les réglages de la
+# personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-messages-held-unread-ignored =
+    swarmMessagesHeldUnread dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut garder non lus n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir la longueur d'un message d'équipe, ce que seuls les réglages de la personne et le fichier
+# nommé par --settings peuvent faire.
+doctor-settings-swarm-message-characters-ignored =
+    swarmMessageCharacters dans { $path } n'est pas appliqué : le nombre de caractères d'un message d'équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
 # quota de la personne est épuisé.
 swarm-allowance-spent =

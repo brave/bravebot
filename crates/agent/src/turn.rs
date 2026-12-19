@@ -3079,14 +3079,31 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     // Swarm mode is read here, as the bound is, from the person's own settings and nowhere a
     // delegate can write (DELEGATE-36).
     policy = policy.with_swarm(inputs.config.swarm);
+    // The most characters a team message holds is read the same way, and sits in the tree the
+    // policy carries, so a delegate keeps the figure of the turn that started it and not one of its
+    // own.
+    policy = policy.with_team_message_characters(inputs.config.swarm_message_characters);
+    // The most rounds any delegate may make is read the same way, so a delegate keeps the figure of
+    // the turn that started it. Before the kinds are resolved below, which are told it (DELEGATE-6).
+    policy = policy.with_delegate_rounds(inputs.config.max_delegate_rounds);
+    // How far below the turn a delegate may sit is read the same way, so a delegate keeps the
+    // figure of the turn that started it and cannot ask for a deeper tree (DELEGATE-7).
+    policy = policy.with_delegate_depth(inputs.config.max_delegate_depth);
     // The board's allowance is read the same way, from the person's own settings, and set on the
     // mail every turn so a change to the file applies to the board already declared (DELEGATE-54).
+    // So are the most messages one task puts to another and the most held unread for one: the mail
+    // is shared by every delegate of the turn's team, and a delegate keeps its parent's tree, so none
+    // reads a figure but the turn's (DELEGATE-46).
     if task.delegate.is_none() {
         conversation.mail().allow_at_most(
             inputs
                 .config
                 .swarm_message_allowance
                 .map(|most| usize::try_from(most).unwrap_or(usize::MAX)),
+        );
+        conversation.mail().bound(
+            usize::try_from(inputs.config.swarm_messages_per_task).unwrap_or(usize::MAX),
+            usize::try_from(inputs.config.swarm_messages_held_unread).unwrap_or(usize::MAX),
         );
     }
 

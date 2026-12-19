@@ -12,7 +12,7 @@ use crate::messages::{Delivery, Found, GroupReach, TeamDelivery};
 use crate::report::{Reporter, SentMessage};
 use bravebot_core::event::Sink;
 use bravebot_core::message::{
-    Answered, EVERYONE, MOST_PER_TARGET_PER_TURN, MOST_TEAM_PER_TARGET, MOST_TEAM_RECIPIENTS, Sent,
+    Answered, EVERYONE, MOST_PER_TARGET_PER_TURN, MOST_TEAM_RECIPIENTS, Sent,
 };
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
@@ -68,7 +68,7 @@ pub(super) fn team_message<S: Sink, R: Reporter>(
             String::new(),
             format!("message sent to task {asked_for}"),
         ),
-        refused => Produced::problem(refusal_for(refused, asked_for)),
+        refused => Produced::problem(refusal_for(refused, asked_for, team.mail.bounds())),
     }
 }
 
@@ -103,16 +103,20 @@ fn deliver_to_task<S: Sink, R: Reporter>(
     delivery
 }
 
-/// The sentence a delivery that kept nothing is answered with. `Queued` is not one.
-fn refusal_for(delivery: TeamDelivery, asked_for: &str) -> String {
+/// The sentence a delivery that kept nothing is answered with. `Queued` is not one. `bounds` is the
+/// figures in force for this turn, the most messages one task may put to one other and the most a
+/// task holds unread, which a person may have raised or lowered (DELEGATE-46).
+fn refusal_for(delivery: TeamDelivery, asked_for: &str, bounds: (usize, usize)) -> String {
+    let (most, held) = bounds;
     match delivery {
         TeamDelivery::Queued(_) => format!("the message is held for the task '{asked_for}'."),
         TeamDelivery::Full => format!(
             "refused: the task '{asked_for}' already holds as many unread messages as it will \
-             wait for, and kept none of this one. Say what is left in your report instead."
+             wait for ({held}), and kept none of this one. Say what is left in your report \
+             instead."
         ),
         TeamDelivery::TooMany => format!(
-            "refused: you have already sent {MOST_TEAM_PER_TARGET} messages to the task \
+            "refused: you have already sent {most} messages to the task \
              '{asked_for}', which is as many as a run may. Say what is left in your report \
              instead."
         ),
@@ -327,7 +331,7 @@ fn send_to_each<S: Sink, R: Reporter>(
             }
             refused => lines.push(format!(
                 "refused: task '{name}': {}",
-                refusal_for(refused, name).trim_start_matches("refused: ")
+                refusal_for(refused, name, team.mail.bounds()).trim_start_matches("refused: ")
             )),
         }
     }

@@ -78904,6 +78904,58 @@ fn a_fan_out_that_meets_the_turns_ceiling_starts_what_fits_and_says_what_did_not
     );
 }
 
+/// DELEGATE-6: the person's `maxDelegateRounds` is the figure a delegate of the running turn is
+/// held to. A reader's own 60 rounds are held to 50, and the trail says the bound the delegate
+/// actually carries.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_lowered_max_delegate_rounds_is_the_bound_a_delegate_carries() {
+    let scratch = Scratch::new("delegate-rounds-lowered");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "LOWER-THE-ROUNDS",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"ANSWER-AT-ONCE"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        ("ANSWER-AT-ONCE", vec![reply_with("answered")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.max_delegate_rounds = 50;
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("LOWER-THE-ROUNDS"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let ends = delegate_ends(&sink);
+    let [(_, trail)] = ends.as_slice() else {
+        panic!("the trail did not record the delegate ending once: {ends:?}");
+    };
+    assert!(
+        trail.ends_with("s and 0 of 50 rounds: it answered"),
+        "the delegate was not held to the turn's figure: {trail}"
+    );
+}
+
 /// DELEGATE-7: a delegate that has ended gives its place back, so the next delegate the turn
 /// starts takes it and the ceiling counts the delegates running rather than the ones started. The
 /// second delegate is the second the turn started, not the first again.
@@ -121455,6 +121507,92 @@ fn a_worker_started_by_a_checker_is_offered_no_worker_and_each_depth_is_told_wha
     assert!(
         middle.last().expect("asked").contains(sentence),
         "the narrowed worker was not told that the worker it started was without writing"
+    );
+}
+
+/// DELEGATE-7: the person's `maxDelegateDepth` is how far below the turn a delegate may sit, and
+/// where a delegate sits decides whether it is told it can delegate. At 2, the delegate the turn
+/// started (level one) is told it can, and the one that delegate started (level two) is told it
+/// cannot. `spawn_agent` is in both lists (DELEGATE-35), and the kernel refuses the level-two call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_lowered_max_delegate_depth_is_where_a_delegate_is_told_it_cannot_delegate() {
+    let scratch = Scratch::new("delegate-depth-lowered");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DEPTH-TASK",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"worker","task":"DEPTH-MID"}"#),
+                reply_with("waiting"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        (
+            "DEPTH-MID",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"worker","task":"DEPTH-INNER"}"#),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        ("DEPTH-INNER", vec![reply_with("inner done")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.max_delegate_depth = 2;
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DEPTH-TASK"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(reporter.delegated.len(), 2, "both levels should have run");
+    let requests: Vec<String> = received.try_iter().collect();
+    let middle = requests
+        .iter()
+        .find(|body| body.contains("DEPTH-MID") && !body.contains("DEPTH-TASK"))
+        .expect("the level one delegate asked");
+    assert!(
+        middle.contains(r#""name":"spawn_agent""#),
+        "a delegate above the figure was offered no way to delegate"
+    );
+    // A delegate's request carries its parent's tool list so that requests share a prefix
+    // (DELEGATE-35), so `spawn_agent` is listed at every depth. Where a delegate sits is said in its
+    // brief, the second message, which names the tools it cannot call, and the kernel refuses the
+    // call.
+    let brief_of = |body: &str| {
+        let sent: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+        message_words(&sent["messages"][1])
+    };
+    let middle_brief = brief_of(middle);
+    assert!(
+        !middle_brief.contains("You cannot delegate"),
+        "a delegate above the figure was told it cannot delegate: {middle_brief}"
+    );
+    let inner = requests
+        .iter()
+        .find(|body| body.contains("DEPTH-INNER") && !body.contains("DEPTH-MID"))
+        .expect("the level two delegate asked");
+    let inner_brief = brief_of(inner);
+    assert!(
+        inner_brief.contains("You cannot delegate"),
+        "a delegate at the figure was not told it cannot delegate: {inner_brief}"
+    );
+    let (_, cannot) = inner_brief
+        .split_once("you cannot call them")
+        .expect("the brief did not list the tools the delegate cannot call");
+    assert!(
+        cannot.contains("spawn_agent"),
+        "the brief did not name spawn_agent as a tool the delegate cannot call: {cannot}"
     );
 }
 

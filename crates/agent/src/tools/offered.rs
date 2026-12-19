@@ -2194,7 +2194,8 @@ pub fn delegate_may_call(
 /// ([`spawn_agent_lacks`]).
 ///
 /// `spawn_agent` is offered by where the delegate sits rather than by what it is: `delegating` is
-/// the kinds it may start, and `None` is a delegate already [`MAX_DEPTH`] below the turn. The
+/// the kinds it may start, and `None` is a delegate already as deep below the turn as the turn's
+/// `maxDelegateDepth` allows ([`MOST_DEPTH`] at most). The
 /// kernel refuses one that asks there anyway, so this only spares the model a tool that cannot
 /// work.
 ///
@@ -2203,7 +2204,7 @@ pub fn delegate_may_call(
 /// definition that named no tools, which is the kind's own set and is what every delegate had
 /// before definitions existed.
 ///
-/// [`MAX_DEPTH`]: bravebot_core::delegate::MAX_DEPTH
+/// [`MOST_DEPTH`]: bravebot_core::delegate::MOST_DEPTH
 pub fn for_delegate(
     capabilities: &bravebot_core::capability::CapabilitySet,
     confined_to: Option<&[String]>,
@@ -2702,7 +2703,11 @@ pub fn offer_message_session(tools: &mut Vec<Tool>) {
 ///
 /// The target is the id of a task on the board and the text is the only other field. Built here
 /// for the reason [`offer_message_session`] is.
-pub fn offer_team_message(tools: &mut Vec<Tool>) {
+///
+/// `characters` is the turn's bound on a team message
+/// ([`bravebot_core::policy::Policy::team_message_characters`]), which
+/// the description names so a delegate is not told a figure the gate does not hold it to.
+pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
     tools.retain(|tool| tool.function.name != "message_session");
     let mut message = Tool::function(
         "message_session",
@@ -2741,9 +2746,9 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
                 },
                 "text": {
                     "type": "string",
-                    "description": "What you want that task's delegate to be told, written so \
-                                    that it can be read without your conversation. At most 4,000 \
-                                    characters."
+                    "description": format!("What you want that task's delegate to be told, written so \
+                                    that it can be read without your conversation. At most {} \
+                                    characters.", group_digits(characters))
                 }
             },
             "required": ["text"]
@@ -2757,9 +2762,15 @@ pub fn offer_team_message(tools: &mut Vec<Tool>) {
 /// message tool for every board, `wait_for_message` on a board written in the shared-goal form and no
 /// other (DELEGATE-57), and `work_items` on a board whose person opted into an open-work list
 /// (TEAMBOARD-9). `shared_goal` and `open_work` are what the driver marked the board with, never
-/// anything a task or a message said.
-pub fn offer_team_tools(tools: &mut Vec<Tool>, shared_goal: bool, open_work: bool) {
-    offer_team_message(tools);
+/// anything a task or a message said. `characters` is the figure the person set for the length of a
+/// team message, which the description of `message_session` names.
+pub fn offer_team_tools(
+    tools: &mut Vec<Tool>,
+    shared_goal: bool,
+    open_work: bool,
+    characters: usize,
+) {
+    offer_team_message(tools, characters);
     if shared_goal {
         offer_wait_for_message(tools);
     }
@@ -2841,6 +2852,20 @@ pub fn offer_work_items(tools: &mut Vec<Tool>) {
     );
     ask_why(&mut items);
     tools.push(items);
+}
+
+/// A count written with a comma between each group of three digits, as the descriptions of the
+/// tools write one (`4,000`).
+fn group_digits(count: usize) -> String {
+    let digits = count.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 /// Whether a delegate that is a task of a team may call `name`: [`delegate_may_call`], and also
@@ -3359,7 +3384,7 @@ fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definiti
                 "\n- {}: {} (limit: {} rounds; a round is one reply with its tool calls){apart}",
                 definition.name(),
                 definition.description(),
-                definition.kind().rounds()
+                definition.kind().rounds_within(delegates.rounds_ceiling())
             )
         })
         .collect::<String>();

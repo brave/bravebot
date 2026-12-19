@@ -352,7 +352,7 @@ fn groups_and_the_wait_are_refused_outside_a_team_board() {
 fn the_wait_belongs_to_the_delegates_of_a_shared_goal_board_and_no_other() {
     let names = |shared_goal: bool| {
         let mut offered = Vec::new();
-        super::super::offer_team_tools(&mut offered, shared_goal, false);
+        super::super::offer_team_tools(&mut offered, shared_goal, false, 4_000);
         offered
             .into_iter()
             .map(|tool| tool.function.name)

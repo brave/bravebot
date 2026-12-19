@@ -2665,6 +2665,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         &mut team_tools,
         conversation.board().shared_goal(),
         conversation.board().open_work(),
+        policy.team_message_characters(),
     );
     let inherited = super::Inherited {
         tools: team_tools,
