@@ -4033,6 +4033,7 @@ mod tests {
             dependencies: Vec::new(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         };
         let mut conversation = Conversation::new();
         conversation.declare_board(
@@ -4094,6 +4095,7 @@ mod tests {
             dependencies: Vec::new(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         };
         let board = |marked: bool| {
             bravebot_core::board::Board::declare(vec![declared("peer-1"), declared("peer-2")])
@@ -4151,6 +4153,7 @@ mod tests {
             dependencies: Vec::new(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         };
         let members = |ids: &[&str]| ids.iter().map(|id| (*id).to_string()).collect::<Vec<_>>();
         let mut conversation = Conversation::new();
