@@ -908,6 +908,7 @@ fn the_turns_end_does_not_wait_for_a_jobs_pipes_to_drain() {
 /// marks, so that only a run in the foreground is told.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_failed_background_python_is_told_the_driver_started_it_with_p() {
     use crate::report::{JobEvent, Outcome};
 

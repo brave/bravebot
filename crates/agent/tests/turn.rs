@@ -42769,6 +42769,7 @@ fn a_step_killed_beside_head_is_still_told_as_a_failure() {
 /// result that omits the option the driver added, and a sentence said for every failed line.
 #[test]
 #[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not() {
     if cannot_confine_here() {
         return;

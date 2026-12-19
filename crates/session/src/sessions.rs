@@ -1148,19 +1148,7 @@ pub fn failure_words(
     {
         said = t!(failure_with_model, what = said, model = model_words(model));
     }
-    // The request fields the call left out after the service refused the request, in the order it
-    // gave them up, so the last is the one the service was refusing when the call ended. Each is a
-    // word of this program's, named by the closed set of fields it can leave out, and none of it
-    // came from a reply (BACKEND-37).
-    if diagnosis.category == Category::Refused && !diagnosis.conceded.is_empty() {
-        let fields = diagnosis
-            .conceded
-            .in_order()
-            .map(concession_words)
-            .collect::<Vec<_>>()
-            .join(", ");
-        said = t!(failure_with_conceded, what = said, fields = fields);
-    }
+    said = with_conceded_fields(said, diagnosis);
     // Said only where there was more than one, since "after 1 attempts" is a worse sentence than
     // the silence it replaces, and one attempt is what an unremarkable failure took.
     if let Some(attempts) = diagnosis.attempts.filter(|count| *count > 1) {
@@ -1236,6 +1224,23 @@ pub fn failure_words(
         said = joined.next(said, &next);
     }
     said
+}
+
+/// The request fields the call left out after the service refused the request, in the order it
+/// gave them up, so the last is the one the service was refusing when the call ended. Each is a
+/// word of this program's, named by the closed set of fields it can leave out, and none of it
+/// came from a reply (BACKEND-37).
+fn with_conceded_fields(said: String, diagnosis: bravebot_agent::Diagnosis) -> String {
+    if diagnosis.category != bravebot_agent::Category::Refused || diagnosis.conceded.is_empty() {
+        return said;
+    }
+    let fields = diagnosis
+        .conceded
+        .in_order()
+        .map(concession_words)
+        .collect::<Vec<_>>()
+        .join(", ");
+    t!(failure_with_conceded, what = said, fields = fields)
 }
 
 /// Whether a failure is a configured gateway's 404 for a chat request, which says that the gateway

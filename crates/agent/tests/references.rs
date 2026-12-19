@@ -389,6 +389,7 @@ fn request_after_running(name: &str, script: &str, command: &str, task: &Task) -
 }
 
 /// As [`request_after_running`], with the stub program named `program` in the working directory.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn request_after_running_stub(
     name: &str,
     program: &str,
@@ -443,6 +444,7 @@ const CREATION_SENTENCE: &str = "link is not read from the address this command 
 /// where it holds only a link of the other kind; a sentence for a front end that keeps no links;
 /// a sentence of the wrong kind; and a sentence that depends on what the program printed.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned() {
     let task = || {
         Task::new("open the pull request")
@@ -531,9 +533,11 @@ fn a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned()
     // Whatever the program printed, the sentence is the same bytes.
     let sentence_in = |name: &str, script: &str| {
         let body = request_after_running(name, script, "./gh pr create --title x", &task());
-        let at = body.find("The session's pull request link").expect("said");
-        let end = body[at..].find("sets it.").expect("whole sentence") + "sets it.".len();
-        body[at..at + end].to_string()
+        let (_, after) = body
+            .split_once("The session's pull request link")
+            .expect("said");
+        let (middle, _) = after.split_once("sets it.").expect("whole sentence");
+        format!("The session's pull request link{middle}sets it.")
     };
     assert_eq!(
         sentence_in("creation-quiet", "#!/bin/sh\nexit 0\n"),
@@ -596,6 +600,7 @@ fn a_pull_request_opened_by_pr_fix_is_told_how_the_number_is_learned() {
 /// tools does. The run is checked to have exited 0 in the same request, so a delegate that never
 /// ran does not pass for one that was told nothing.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
     let mut routing = bravebot_core::policy::Routing::new();
     routing.insert_trusted("task", "open the pull request");

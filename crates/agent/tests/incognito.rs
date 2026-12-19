@@ -1070,6 +1070,7 @@ fn a_yes_to_a_plugin_hook_in_a_private_session_is_not_written_down() {
 /// nothing writes a record. The run is checked to have exited 0 in the same request, so a command
 /// that never ran does not pass for one that was told nothing.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_creation_in_a_private_session_is_not_told_how_the_number_is_learned() {
     let scratch = Scratch::new("creation-sentence");
     assert!(

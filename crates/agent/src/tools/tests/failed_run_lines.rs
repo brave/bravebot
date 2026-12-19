@@ -527,6 +527,7 @@ fn a_failed_hardened_step_is_told_the_driver_started_python_with_p() {
 /// the cause of the exit code before the sandbox. The regression it rejects is a sentence placed
 /// after the confinement text, or one that replaces it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_hardened_python_sentence_comes_before_the_confinement_sentence() {
     let told = ended_told(&[Some(1)], &[true], Some("Confined to the session."));
     assert_eq!(told.matches("started python with -P").count(), 1, "{told}");

@@ -3904,6 +3904,7 @@ fn a_delegates_background_line_with_a_redirection_in_a_substitution_is_refused()
 /// that the job's account names as a failure the line went on after.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_background_line_joined_with_or_is_refused_so_no_job_has_a_handled_step() {
     let (_scratch, state, project) = background_fixture("run-background-or");
     let workspace = Workspace::new(&project)
