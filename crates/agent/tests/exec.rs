@@ -2230,6 +2230,56 @@ fn a_line_that_branched_past_a_failure_still_ended_well() {
     assert!(!ran.succeeded(), "a step in it still failed");
 }
 
+/// RUN-13: the left side of a `||` that failed and whose right side ended well is marked handled,
+/// whichever step numbers it holds, and nothing else is. The faults rejected are marks put on a
+/// `;` or `&&` left side, on a `||` whose right side also failed, and on the steps after the
+/// `||` that decided it (`false || true ; false` keeps its last failure unmarked).
+#[test]
+fn only_the_failed_left_side_of_an_or_that_went_on_well_is_marked_handled() {
+    let scratch = Scratch::new("line-handled");
+    let marks = |text: &str| line(text, &scratch.path).handled;
+    assert_eq!(marks("false || true"), [true, false]);
+    assert_eq!(marks("false ; true"), [false, false]);
+    assert_eq!(marks("false && true"), [false]);
+    assert_eq!(marks("false || false"), [false, false]);
+    assert_eq!(marks("true || false"), [false]);
+    assert_eq!(marks("true ; false || true"), [false, true, false]);
+    assert_eq!(marks("false || true ; false"), [true, false, false]);
+    assert_eq!(marks("false | true || true"), [true, true, false]);
+    let ran = line("false || true", &scratch.path);
+    assert!(ran.unhandled_stages_ended_well(), "{ran:?}");
+    assert!(!ran.succeeded(), "the step still failed");
+}
+
+/// RUN-13: in a chain `a || b || c` the left side of the last `||` is everything before it, so a
+/// failed `a` and a failed `b` are both handled by a `c` that ended well, and `&&` inside the left
+/// side does not stop that. The fault it rejects is only the nearest left pipeline marked, which
+/// leaves `a` named as a failure beside a line that went on to a fallback that worked.
+#[test]
+fn a_chain_of_ors_marks_every_failed_part_before_the_one_that_ended_well() {
+    let scratch = Scratch::new("line-handled-chain");
+    let marks = |text: &str| line(text, &scratch.path).handled;
+    assert_eq!(marks("false || false || true"), [true, true, false]);
+    assert_eq!(marks("false && true || true"), [true, false]);
+    assert_eq!(marks("false || false || false"), [false, false, false]);
+}
+
+/// RUN-13: a pipeline a `||` handled that also holds a stage `SIGPIPE` ended behind a later stage
+/// that exited 0 marks every stage of it handled and keeps the stage closed as well, so the account
+/// can name the failed stage once and the closed one not at all. The fault it rejects is the
+/// closed mark dropped for a handled pipeline, which names the stage `SIGPIPE` ended as a failure.
+#[test]
+#[cfg(unix)]
+fn a_closed_stage_inside_a_handled_pipeline_keeps_its_closed_mark() {
+    let scratch = Scratch::new("line-handled-closed");
+    let ran = line("yes | head -n 1 | grep -q nomatch || true", &scratch.path);
+    assert_eq!(ran.signals[0], Some(13), "{ran:?}");
+    assert_eq!(ran.codes[1..], [Some(0), Some(1), Some(0)], "{ran:?}");
+    assert_eq!(ran.closed, [true, false, false, false], "{ran:?}");
+    assert_eq!(ran.handled, [true, true, true, false], "{ran:?}");
+    assert!(ran.unhandled_stages_ended_well(), "{ran:?}");
+}
+
 /// An environment written in front of one step reaches that step and no other, because there is
 /// no shell between them to hold it.
 #[test]

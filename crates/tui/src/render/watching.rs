@@ -848,7 +848,7 @@ fn picked(line: Line<'static>, highlighted: bool) -> Line<'static> {
 fn mark_for(outcome: &bravebot_agent::report::Outcome) -> (&'static str, ratatui::style::Color) {
     use bravebot_agent::report::Outcome;
     match outcome {
-        Outcome::Succeeded | Outcome::Closed { .. } => ("✓", theme::ok()),
+        Outcome::Succeeded | Outcome::Closed { .. } | Outcome::Handled { .. } => ("✓", theme::ok()),
         Outcome::Failed { .. } | Outcome::StoppedBySignal { .. } => ("✗", theme::fail()),
         Outcome::Stopped(_)
         | Outcome::StoppedAtTheCeiling(_)

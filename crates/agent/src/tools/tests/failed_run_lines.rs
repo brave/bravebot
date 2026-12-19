@@ -471,6 +471,7 @@ fn a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is() {
                 codes: &[None, Some(0)],
                 signals: &[Some(13), None],
                 closed: &[true, false],
+                handled: &[false, false],
                 hardened: &[false, false],
             },
             None
@@ -483,6 +484,7 @@ fn a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is() {
                 codes: &[None, None],
                 signals: &[Some(9), Some(9)],
                 closed: &[false, false],
+                handled: &[false, false],
                 hardened: &[false, false],
             },
             None
@@ -500,6 +502,7 @@ fn ended_told(codes: &[Option<i32>], hardened: &[bool], confinement: Option<&str
             codes,
             signals: &signals,
             closed: &closed,
+            handled: &closed,
             hardened,
         },
         confinement,
@@ -567,6 +570,7 @@ fn a_hardened_step_closed_by_the_next_does_not_earn_the_sentence() {
             codes: &[None, Some(0), Some(1)],
             signals: &[Some(13), None, None],
             closed: &[true, false, false],
+            handled: &[false, false, false],
             hardened: &[true, false, false],
         },
         None,
@@ -574,4 +578,119 @@ fn a_hardened_step_closed_by_the_next_does_not_earn_the_sentence() {
     .describe();
     assert!(told.starts_with("It failed: step 3 exited 1."), "{told}");
     assert!(!told.contains("-P"), "{told}");
+}
+
+/// The outcome of a line from its codes and the steps a `||` handled, for the RUN-13 tests.
+fn told_with_handled(codes: &[Option<i32>], handled: &[bool], confinement: Option<&str>) -> String {
+    let signals = vec![None; codes.len()];
+    let closed = vec![false; codes.len()];
+    let hardened = vec![false; codes.len()];
+    how_it_ended(
+        &StepsEnded {
+            codes,
+            signals: &signals,
+            closed: &closed,
+            handled,
+            hardened: &hardened,
+        },
+        confinement,
+    )
+    .describe()
+}
+
+/// RUN-13: a step a `||` handled is told as an exit 0 that names the step, with no confinement
+/// sentence. The regression it rejects is a result that begins `It failed:` for a failure the line
+/// meant to ignore, or one that adds the sandbox sentence to it.
+#[test]
+fn a_step_the_line_went_on_after_with_or_is_told_as_handled_without_confinement() {
+    let told = told_with_handled(&[Some(1), Some(0)], &[true, false], Some("Confined."));
+    assert_eq!(
+        told,
+        "It exited 0. step 1 exited 1 and the line went on after ||."
+    );
+}
+
+/// RUN-13: a pipeline a `||` handled that holds a step `SIGPIPE` ended behind a later step is told
+/// by the step that failed, once, and not by the closed one. The fault it rejects is the closed step
+/// named as handled too, which tells the planner a producer failed when it only stopped early.
+#[test]
+fn a_closed_step_in_a_handled_pipeline_is_not_named_beside_the_failed_one() {
+    let told = how_it_ended(
+        &StepsEnded {
+            codes: &[None, Some(0), Some(1), Some(0)],
+            signals: &[Some(13), None, None, None],
+            closed: &[true, false, false, false],
+            handled: &[true, true, true, false],
+            hardened: &[false, false, false, false],
+        },
+        Some("Confined."),
+    )
+    .describe();
+    assert_eq!(
+        told,
+        "It exited 0. step 3 exited 1 and the line went on after ||."
+    );
+}
+
+/// CMDLINE-18, RUN-13: a hardened step a `||` handled is not the reason another step failed, so a
+/// line whose only failure is a later unhandled step gets no sentence about `-P`, and a line whose
+/// hardened failure was handled is told as handled and says nothing of the option. The regression it
+/// rejects is a sentence chosen from a hardened step's non-zero exit without asking whether the line
+/// went on after it.
+#[test]
+fn a_hardened_step_the_line_handled_does_not_earn_the_python_sentence() {
+    let handled_only = how_it_ended(
+        &StepsEnded {
+            codes: &[Some(1), Some(0)],
+            signals: &[None, None],
+            closed: &[false, false],
+            handled: &[true, false],
+            hardened: &[true, false],
+        },
+        None,
+    )
+    .describe();
+    assert_eq!(
+        handled_only,
+        "It exited 0. step 1 exited 1 and the line went on after ||."
+    );
+
+    let beside_another = how_it_ended(
+        &StepsEnded {
+            codes: &[Some(1), Some(0), Some(2)],
+            signals: &[None, None, None],
+            closed: &[false, false, false],
+            handled: &[true, false, false],
+            hardened: &[true, false, false],
+        },
+        None,
+    )
+    .describe();
+    assert!(
+        beside_another.starts_with("It failed: step 3 exited 2"),
+        "{beside_another}"
+    );
+    assert!(!beside_another.contains("-P"), "{beside_another}");
+}
+
+/// RUN-13: a failure the line did not handle is still told as one, with the confinement sentence,
+/// and the handled step is named beside it. The regressions it rejects are `handled` applied to
+/// every non-zero step, and a handled step hiding another failure of the same line (`false || true
+/// ; false`).
+#[test]
+fn a_failure_beside_a_handled_step_is_still_told_as_a_failure() {
+    let told = told_with_handled(
+        &[Some(1), Some(0), Some(2)],
+        &[true, false, false],
+        Some("Confined."),
+    );
+    assert!(
+        told.starts_with(
+            "It failed: step 3 exited 2 (step 1 exited 1 and the line went on after ||)."
+        ),
+        "{told}"
+    );
+    assert!(told.ends_with("Confined."), "{told}");
+    let none = told_with_handled(&[Some(1), Some(1)], &[false, false], None);
+    assert_eq!(none, "It failed: step 1 exited 1, step 2 exited 1.");
 }

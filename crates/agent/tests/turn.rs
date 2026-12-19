@@ -42675,6 +42675,38 @@ fn result_of_running_line(
     message_from(&second, "Result of run").to_string()
 }
 
+/// RUN-13: a failure the line handled with `||` is told as an exit 0 that names the step, and a
+/// confined turn adds no confinement paragraph. A failure the line did not handle (`false ; echo
+/// done`, `false || false`) is still told as one. The faults rejected are the line told as failed
+/// beside a fallback that worked, and the handled rule applied to every non-zero step.
+#[test]
+#[cfg(unix)]
+fn a_failure_the_line_went_on_after_with_or_is_told_as_handled_and_another_is_not() {
+    if cannot_confine_here() {
+        return;
+    }
+    let scratch = Scratch::new("run-status-handled");
+    let mode = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+    let handled = result_of_running_line(&scratch.path, "false || true", mode);
+    assert!(
+        handled.contains("It exited 0. step 1 exited 1 and the line went on after ||."),
+        "{handled}"
+    );
+    assert!(!handled.contains("It failed"), "{handled}");
+    assert!(!handled.contains("Confinement"), "{handled}");
+
+    let unhandled = result_of_running_line(&scratch.path, "false ; true", mode);
+    assert!(
+        unhandled.contains("It failed: step 1 exited 1."),
+        "{unhandled}"
+    );
+    let both = result_of_running_line(&scratch.path, "false || false", mode);
+    assert!(
+        both.contains("It failed: step 1 exited 1, step 2 exited 1."),
+        "{both}"
+    );
+}
+
 /// RUN-13: the issue's own shape. The producer is ended by SIGPIPE when `head` has read what it
 /// wanted, and the planner is told the run exited 0 with the step that stopped, and is given no
 /// confinement paragraph for a result that is complete. The fault it rejects is the step named as
@@ -45724,6 +45756,49 @@ fn a_request_for_no_sandbox_before_a_confined_line_failed_is_refused_unasked() {
         said.contains("run the same line with the sandbox first, in the foreground"),
         "the refusal does not say what to do: {said}"
     );
+}
+
+/// SANDBOX-29, RUN-13: a line whose only failed step a `||` handled earns no request for no
+/// sandbox, so a request after it is refused before anybody is asked and does not run, and the same
+/// request after `false ; true`, which did fail, is put to the person and runs. The regression it
+/// rejects is a handled failure counted as a confined failure, which points the planner at the
+/// sandbox for a failure the line meant to ignore.
+#[test]
+fn a_failure_the_line_handled_with_or_earns_no_request_for_no_sandbox() {
+    if cannot_confine_here() {
+        return;
+    }
+    let after = |name: &str, line: &str| {
+        let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+        let seen = confirmer.seen.clone();
+        let result = runs(
+            name,
+            vec![
+                serde_json::json!({ "command": line }),
+                serde_json::json!({ "command": writing_the_marker(name, "first"), "unconfined": true }),
+            ],
+            bravebot_sandbox::SandboxMode::WorkspaceWrite,
+            bravebot_agent::PermissionMode::default(),
+            trusting_the_workspace(),
+            no_programs,
+            &mut confirmer,
+        );
+        let asked = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.unconfined);
+        clear_the_markers(name);
+        (result.first_wrote, asked)
+    };
+    let (wrote, asked) = after("unconfined-after-handled", "false || true");
+    assert!(
+        !wrote,
+        "a handled failure earned the request and the line ran"
+    );
+    assert!(!asked, "the person was asked after a handled failure");
+    let (wrote, asked) = after("unconfined-after-unhandled", "false ; true");
+    assert!(asked && wrote, "an unhandled failure earned no request");
 }
 
 /// SANDBOX-29: a line stopped at its deadline earns no request for no sandbox, since it was cut

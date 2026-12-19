@@ -333,6 +333,11 @@ pub struct Ran {
     ///
     /// [RUN-13]: ../../../docs/specs/tools/run.md
     pub closed: Vec<bool>,
+    /// Whether each stage belongs to the left side of a `||` that failed and whose right side then
+    /// ran and ended well, as `printenv NAME || true` does (RUN-13). The line did what its own
+    /// branch said to do, so such a stage is not a failure of the run. Decided from the layout of
+    /// the line and the exit codes, in the same order as [`Ran::codes`].
+    pub handled: Vec<bool>,
     /// Whether each stage is one whose argument vector the compiler hardened ([`Step::hardened`]),
     /// in the same order as [`Ran::codes`]. Copied from the plan's steps, so it is a fact about the
     /// line the planner wrote and says nothing of what a stage printed.
@@ -380,9 +385,29 @@ impl Ran {
     /// Whether every stage exited 0 or was closed by the stage after it (see [`Ran::closed`]).
     ///
     /// Read off the codes, the signals and the layout of the pipelines, so no byte a stage printed
-    /// reaches it. Says nothing about the deadline: [`Ran::succeeded`] adds that.
+    /// reaches it. Says nothing about the deadline: [`Ran::succeeded`] adds that. A stage a `||`
+    /// handled still counts as failed here; [`Ran::unhandled_stages_ended_well`] excuses it.
     pub fn stages_ended_well(&self) -> bool {
         all_ended_well(&self.codes, &self.closed)
+    }
+
+    /// Whether every stage exited 0, was closed by the stage after it (see [`Ran::closed`]) or was
+    /// handled by a `||` (see [`Ran::handled`]).
+    ///
+    /// What the result sentence and the confinement sentence read (RUN-13, SANDBOX-19). Not what
+    /// [`Ran::succeeded`] reads: a link is kept, a file written is completed and a failed command is
+    /// recorded from every stage, because a stage the line went on after did fail.
+    ///
+    /// Read off the codes, the layout of the pipelines and the joiners, so no byte a stage printed
+    /// reaches it. Says nothing about the deadline.
+    pub fn unhandled_stages_ended_well(&self) -> bool {
+        let excused: Vec<bool> = self
+            .closed
+            .iter()
+            .zip(&self.handled)
+            .map(|(closed, handled)| *closed || *handled)
+            .collect();
+        all_ended_well(&self.codes, &excused)
     }
 }
 
@@ -953,6 +978,7 @@ struct Running<'a> {
     codes: Vec<Option<i32>>,
     signals: Vec<Option<i32>>,
     closed: Vec<bool>,
+    handled: Vec<bool>,
     hardened: Vec<bool>,
     stopped: Option<Duration>,
     /// The signal that stopped a stage, where the run was ended for that (see [`Ran::stopped_by_signal`]).
@@ -1020,6 +1046,7 @@ impl<'a> Running<'a> {
             codes: Vec::new(),
             signals: Vec::new(),
             closed: Vec::new(),
+            handled: Vec::new(),
             hardened: Vec::new(),
             stopped: None,
             stopped_by_signal: None,
@@ -1045,6 +1072,7 @@ impl<'a> Running<'a> {
             codes: self.codes,
             signals: self.signals,
             closed: self.closed,
+            handled: self.handled,
             hardened: self.hardened,
             stopped: self.stopped,
             stopped_by_signal: self.stopped_by_signal,
@@ -1170,7 +1198,9 @@ impl<'a> Running<'a> {
                 joiner,
                 right,
             } => {
+                let first = self.codes.len();
                 let ok = self.run(left)?;
+                let last = self.codes.len();
                 let onwards = match joiner {
                     Joiner::And => ok,
                     Joiner::Or => !ok,
@@ -1181,7 +1211,14 @@ impl<'a> Running<'a> {
                 if !onwards || self.stopped.is_some() {
                     return Ok(ok);
                 }
-                self.run(right)
+                let right_ok = self.run(right)?;
+                // The left side of a `||` failed and the right side that took its place ended
+                // well, so the line went on after the failure on purpose. Decided from which
+                // parts ran and how they ended, and from no byte any of them printed.
+                if matches!(joiner, Joiner::Or) && right_ok && self.stopped.is_none() {
+                    self.handled[first..last].fill(true);
+                }
+                Ok(right_ok)
             }
         }
     }
@@ -1423,6 +1460,7 @@ impl<'a> Running<'a> {
         self.codes.extend(ends.codes);
         self.signals.extend(ends.signals);
         self.closed.extend(closed);
+        self.handled.extend(steps.iter().map(|_| false));
         self.hardened.extend(hardened_of(steps));
 
         Ok(self.stopped.is_none() && well)

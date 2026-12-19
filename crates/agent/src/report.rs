@@ -737,6 +737,11 @@ pub enum Outcome {
     /// of the same pipeline had closed its input and exited zero, as `producer | head` does
     /// (RUN-13). Reported as a success with the places of those stages, numbered from 1.
     Closed { steps: Vec<usize> },
+    /// Every stage exited zero or was closed, except the listed ones, which belong to the left side
+    /// of a `||` that failed and whose right side then ended well, as `printenv NAME || true` does
+    /// (RUN-13). Reported as a success that names those stages. `detail` is the account of them as
+    /// the driver names failed stages.
+    Handled { detail: String },
     /// A stage exited non-zero or was killed, named as the driver names them.
     Failed {
         detail: String,
@@ -846,6 +851,9 @@ impl Outcome {
                 "It exited 0. {} because the next step closed its input.",
                 stopped_steps(steps)
             ),
+            Self::Handled { detail } => {
+                format!("It exited 0. {detail} and the line went on after ||.")
+            }
             Self::Failed {
                 detail,
                 confinement,
@@ -949,7 +957,7 @@ impl Outcome {
                 seconds(*ran_for),
                 seconds(*waited)
             ),
-            Self::Succeeded | Self::Closed { .. } => "succeeded".to_string(),
+            Self::Succeeded | Self::Closed { .. } | Self::Handled { .. } => "succeeded".to_string(),
             Self::Failed { detail, .. } => detail.clone(),
         }
     }
