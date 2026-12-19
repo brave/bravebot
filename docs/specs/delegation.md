@@ -497,7 +497,10 @@ both ended it.
 
 **A delegate under delegate.** A child is given the least of its own figures and the tokens its
 parent has left under its own budget when the child starts. The delegates of one fan-out divide
-what is left between them, so together they carry no more than the parent had. A parent with
+what is left between them, so together they carry no more than the parent had. Delegates started
+by separate calls of one round divide it the same way: what the parent has left is its budget less
+what it has spent and less the budgets of the delegates it started and has not collected, since
+what those spend reaches the total only when they are collected (#5411). A parent with
 nothing left starts no delegate, and the refusal takes no number. What a child spends, its
 checks and processors excluded, is added to its parent's budgeted total when the parent collects
 its report, and all of it to the parent's spend, so a parent cannot spend more than its budget by
@@ -569,6 +572,7 @@ tool result or a command's deadline enters it.
 `verified-by: bravebot_agent::turn::a_delegates_own_rounds_still_spend_its_budget_beside_a_check`
 `verified-by: bravebot_agent::turn::a_delegates_check_does_not_shrink_the_budget_it_hands_its_child`
 `verified-by: bravebot_agent::turn::a_fan_out_divides_what_its_parent_has_left_between_its_delegates`
+`verified-by: bravebot_agent::turn::delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had`
 `verified-by: bravebot_core::policy::a_delegates_end_names_the_budget_it_spent`
 `verified-by: bravebot_agent::agents::a_definition_reads_the_token_budget_it_names`
 `verified-by: bravebot_agent::agents::a_budget_line_that_is_not_a_count_of_tokens_is_not_a_definition`
@@ -1762,10 +1766,22 @@ bytes. The press is a person's input and is neither read from nor written into a
 going the wrong way costs the work of the ones going the right way. The stop is a bound on the same
 futility as the round limit and takes the same way out, which keeps what the delegate found.
 
+**What the planner is told.** The planner has no way to set the token. Its description of
+`spawn_agent` and the result of a call that started a delegate carry one fixed sentence of the
+driver's: it cannot stop a delegate, a person can stop just that one with `x` in its view while the
+turn and the other delegates go on, and when a person asks it to drop a delegate's work it says so
+and does not suggest ending the session (#5409). The sentence names no delegate and holds no
+content, so nothing about it is decided from bytes. A planner not told the route has no way to know
+a person can stop one delegate, and the only stop it can name is ending the session, which ends
+every other delegate too.
+
 `verified-by: bravebot_core::cancel::asking_one_delegate_to_stop_reaches_no_other`
 `verified-by: bravebot_core::cancel::a_clone_of_a_delegates_stop_reaches_the_same_delegate`
 `verified-by: bravebot_agent::turn::stopping_one_delegate_leaves_the_other_and_the_turn_going`
 `verified-by: bravebot_agent::turn::a_stop_the_delegate_never_acted_on_is_not_reported_as_one`
+`verified-by: bravebot_agent::turn::the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it`
+`verified-by: bravebot_agent::turn::the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_one`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_told_a_person_can_stop_one_delegate`
 `verified-by: bravebot_agent::shared::a_stopped_delegates_question_is_declined_and_a_siblings_is_asked`
 `verified-by: bravebot_agent::shared::a_question_waiting_for_the_person_is_declined_when_its_delegate_is_stopped_meanwhile`
 `verified-by: bravebot_agent::shared::a_stopped_delegate_is_refused_what_the_mode_would_have_approved`

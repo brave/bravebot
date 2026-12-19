@@ -78,8 +78,18 @@ pub(super) const MAX_CONTEXT_LINES: usize = 1_000;
 /// cap applies, and 1,000 context lines of 500 characters alone is 500,000. A turn re-sends every
 /// result with each later request, so the size of a result is paid for on every round until the
 /// conversation is compacted. This bounds the size the way [`MAX_PAGE_CHARS`] bounds a page of a
-/// file, about 5,000 tokens at four characters a token.
-pub(crate) const MAX_SEARCH_CHARS: usize = 20_000;
+/// file, about 4,000 tokens at four characters a token.
+///
+/// The figure leaves room under [`crate::tools::OUTPUT_CAP`] for the sentences the turn writes
+/// beside the lines, so that a result that reached it is still one `read: true` releases
+/// (SEARCH-14).
+pub(crate) const MAX_SEARCH_CHARS: usize = 16_000;
+
+// The sentences beside the lines of a capped result came to 101 to 235 bytes in the recorded
+// session. A figure 300 under the release cap leaves room for them, so a result that reached the size
+// is still one `read: true` releases. Non-ASCII text counts one character for several bytes and can
+// still go over; that result stays behind a reference, as any result over the cap does.
+const _: () = assert!(MAX_SEARCH_CHARS + 300 <= crate::tools::OUTPUT_CAP);
 
 /// What the `--` line a result writes between two groups of context that are not adjacent costs,
 /// counting its newline.

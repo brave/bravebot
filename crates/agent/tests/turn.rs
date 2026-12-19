@@ -269,6 +269,23 @@ fn two_tool_requests(first: (&str, &str), second: (&str, &str)) -> String {
     )
 }
 
+/// A response asking for two tool calls in one round, reporting the usage of the request.
+fn two_tool_requests_with_usage(
+    first: (&str, &str),
+    second: (&str, &str),
+    prompt: u64,
+    completion: u64,
+) -> String {
+    let escape = |a: &str| a.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        r#"{{"model":"test-model","usage":{{"prompt_tokens":{prompt},"completion_tokens":{completion}}},"choices":[{{"message":{{"role":"assistant","tool_calls":[{{"id":"c1","type":"function","function":{{"name":"{}","arguments":"{}"}}}},{{"id":"c2","type":"function","function":{{"name":"{}","arguments":"{}"}}}}]}}}}]}}"#,
+        first.0,
+        escape(first.1),
+        second.0,
+        escape(second.1)
+    )
+}
+
 fn reply_with(content: &str) -> String {
     // Escaped, so a reply may contain the newlines a real one does. A model handing back a file
     // is the ordinary case here, and a file has lines.
@@ -66900,6 +66917,124 @@ fn the_planner_is_asked_again_when_the_first_delegate_ends_and_the_turn_then_wai
     );
 }
 
+/// DELEGATE-25 and AGENT-3 (#5409). The result of the call that started a delegate tells the
+/// planner it cannot stop the delegate and that a person can stop just that one, so a person who
+/// asks it to drop that delegate's work is told the route and not that ending the session is the
+/// only way. The next request carries the driver's sentence, once for the one delegate.
+///
+/// Rejects: a start result that says only that the report will arrive.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it() {
+    let scratch = Scratch::new("delegate-stop-sentence");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-ONE",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"reader","task":"WORK-ONE"}"#),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("WORK-ONE", vec![reply_with("THE-REPORT")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("ASK-ONE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let requests = every_request(&received);
+    let after_start = requests
+        .iter()
+        .filter(|body| body.contains("ASK-ONE") && body.contains("has started"))
+        .collect::<Vec<_>>();
+    assert!(
+        !after_start.is_empty(),
+        "no request carried the result of starting the delegate"
+    );
+    for body in after_start {
+        assert!(
+            body.contains(
+                "You cannot stop a delegate. A person can stop just one with x in its view"
+            ),
+            "the planner was not told a person can stop one delegate"
+        );
+    }
+}
+
+/// DELEGATE-25 and AGENT-3 (#5409). The result of a call that started several delegates carries
+/// the same sentence as the result of one that started a single delegate, so a planner that fans
+/// out is told a person can stop just one of them.
+///
+/// Rejects: a start result for several delegates that says only that their reports will arrive.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_one() {
+    let scratch = Scratch::new("delegates-stop-sentence");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-BOTH",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED-WORK","each":["WORK-FIRST","WORK-SECOND"]}"#,
+                ),
+                reply_with("waiting"),
+                // The planner is asked again at each wake, and the two delegates end in one wake
+                // or in two, so a reply is scripted for each.
+                reply_with("done"),
+                reply_with("done"),
+            ],
+        ),
+        ("WORK-FIRST", vec![reply_with("FIRST-REPORT")]),
+        ("WORK-SECOND", vec![reply_with("SECOND-REPORT")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("ASK-BOTH"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let requests = every_request(&received);
+    let after_start = requests
+        .iter()
+        .filter(|body| body.contains("ASK-BOTH") && body.contains("delegates have started"))
+        .collect::<Vec<_>>();
+    assert!(
+        !after_start.is_empty(),
+        "no request carried the result of starting the delegates"
+    );
+    for body in after_start {
+        assert!(
+            body.contains(
+                "You cannot stop a delegate. A person can stop just one with x in its view"
+            ),
+            "the planner was not told a person can stop one delegate"
+        );
+    }
+}
+
 /// DELEGATE-17 and INPUT-10: a line typed while the turn waits on its delegates is in front of the
 /// planner while they are still working, and the person does not wait for the slowest to end.
 ///
@@ -71175,6 +71310,88 @@ fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
                 .iter()
                 .any(|d| d.starts_with(id) && d.contains("rounds and 500 tokens")),
             "{id}was not given half of what its parent had left: {approved:?}"
+        );
+    }
+}
+
+/// DELEGATE-29: a fan-out that starts the delegates one call at a time divides what its parent has
+/// left as a fan-out of one call does. A call that reads only what the parent has left, and not the
+/// budgets of the delegates it has started and not collected, hands the same tokens out again, so
+/// two delegates carry twice what the parent had (#5411).
+///
+/// The parent carries 5000 and has reported 4000 when it asks for two delegates in two calls of one
+/// reply, each naming 600. The first carries 600 and the second what is left, 400.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had() {
+    let scratch = Scratch::new("delegate-budget-separate-calls");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "DELEGATE-THE-WORK",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO-THE-WORK","budget":5000}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DO-THE-WORK",
+            vec![
+                two_tool_requests_with_usage(
+                    (
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-DEEPER ONE","budget":600}"#,
+                    ),
+                    (
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-DEEPER TWO","budget":600}"#,
+                    ),
+                    3000,
+                    1000,
+                ),
+                reply_with("waiting"),
+                reply_with("still waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        (
+            "READ-DEEPER",
+            vec![reply_with("FIRST-REPORT"), reply_with("SECOND-REPORT")],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("DELEGATE-THE-WORK"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let approved: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::GatePassed { gate, detail } if *gate == "delegate" => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    for (id, tokens) in [("d1.1 ", "600 tokens"), ("d1.2 ", "400 tokens")] {
+        assert!(
+            approved
+                .iter()
+                .any(|d| d.starts_with(id) && d.contains(tokens)),
+            "{id}was not started on {tokens}, what its parent had left after its sibling: {approved:?}"
         );
     }
 }
@@ -125299,7 +125516,7 @@ fn long_matches(root: &std::path::Path) {
 
 /// SEARCH-14 beside VET-6. A released search over the character budget says it reached the limit,
 /// where it continues from, and what to do instead, and holds the lines it shows to the budget.
-/// The lines are `many.rs:N:` and 427 characters, so 45 of them fit in 20,000.
+/// The lines are `many.rs:N:` and 427 characters, so 36 of them fit in 16,000.
 ///
 /// A wrong implementation returns all 100 lines, or cuts them without the sentence, so a sample
 /// reads as the whole answer.
@@ -125317,15 +125534,43 @@ fn a_released_search_over_the_character_budget_says_so_and_keeps_to_it() {
     let after = walked.after_the_fetch();
     assert!(
         after.contains(
-            "(this search reached the limit of 20000 characters on a result and is incomplete; \
-             ask again with offset 46 for the matches after these, or use output files or count \
+            "(this search reached the limit of 16000 characters on a result and is incomplete; \
+             ask again with offset 37 for the matches after these, or use output files or count \
              to survey the matches, ask for less context, or search a narrower directory)"
         ),
         "the budget sentence did not reach the planner: {after}"
     );
     assert!(
-        after.contains("many.rs:45:") && !after.contains("many.rs:46:"),
-        "the result was not cut after the 45th line: {after}"
+        after.contains("many.rs:36:") && !after.contains("many.rs:37:"),
+        "the result was not cut after the 36th line: {after}"
+    );
+}
+
+/// SEARCH-14 beside VET-6 (#5410). A search that reached the character budget is still one that
+/// `read: true` releases where nobody stated a release size, so the planner is handed its lines in
+/// the call that asked and does not pay for a second one.
+///
+/// A wrong implementation holds a result to a figure over the default release size, so the result
+/// stays behind a reference that says it is too long.
+#[test]
+fn a_search_that_reached_the_character_budget_is_released_at_the_default_release_size() {
+    let walked = walk_asking_to_read_over(
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        "search",
+        A_SEARCH_ASKING_TO_READ,
+        None,
+        long_matches,
+    );
+    let after = walked.after_the_fetch();
+    assert!(
+        after.contains("many.rs:36:") && after.contains("reached the limit of 16000 characters"),
+        "the capped search was not released with its lines: {after}"
+    );
+    assert!(
+        !after.contains("Your read: true did not return it"),
+        "the capped search stayed behind a reference: {after}"
     );
 }
 
@@ -125353,7 +125598,7 @@ fn a_search_over_the_character_budget_kept_back_after_asking_to_read_says_it_is_
     );
     for note in [
         "The search stopped at a cap, so this result is incomplete",
-        "Ask again with offset 46 for the rest.",
+        "Ask again with offset 37 for the rest.",
     ] {
         assert!(
             after.contains(note),

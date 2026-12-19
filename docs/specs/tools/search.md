@@ -500,7 +500,7 @@ walk from above would skip its directory ([SEARCH-7](#SEARCH-7)), as a directory
 <a id="SEARCH-14"></a>
 ### SEARCH-14: a search result is held to a size in characters beside the caps in lines
 
-The lines of one result, matches and context together, come to at most 20,000 characters. Each line
+The lines of one result, matches and context together, come to at most 16,000 characters. Each line
 counts its path, the line number, its separators, its text and the newline after it, and a `--`
 line between groups of context counts as well. In a result of a search that named one file
 ([SEARCH-10](#SEARCH-10)) the path is counted once, for the line that names it, and not in front of
@@ -529,13 +529,18 @@ compacted, so a search over a common identifier with context cost the planner th
 round: in one recorded session eight searches of over 20,000 characters, the largest 120,463, were
 sent again about 21 million times in token terms. The match cap and the paging of
 [SEARCH-8](#SEARCH-8) already give a way to read the rest, so the size makes a large result cost
-the planner a page and a sentence. 20,000 characters is about 5,000 tokens at four characters a
-token.
+the planner a page and a sentence. 16,000 characters is about 4,000 tokens at four characters a
+token. It is below the 16,384 bytes a result may be for `read: true` to release it
+([VET-6](vet-content.md#VET-6)), with room for the sentences the turn writes beside the lines, so a
+search that reached the size is still returned by the call that asked to read it (#5410). Those
+sentences add up to about 235 bytes, so a figure within 300 bytes of 16,384 would leave a capped
+result over it.
 
 `verified-by: bravebot_agent::workspace::a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues_it`
 `verified-by: bravebot_agent::workspace::context_past_the_character_budget_is_cut_without_dropping_a_match`
 `verified-by: bravebot_agent::workspace::a_one_file_result_is_counted_without_the_path_in_front_of_each_row`
 `verified-by: bravebot_agent::turn::a_released_search_over_the_character_budget_says_so_and_keeps_to_it`
+`verified-by: bravebot_agent::turn::a_search_that_reached_the_character_budget_is_released_at_the_default_release_size`
 `verified-by: bravebot_agent::turn::a_search_over_the_character_budget_kept_back_after_asking_to_read_says_it_is_incomplete`
 
 <a id="SEARCH-12"></a>

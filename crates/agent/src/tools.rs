@@ -16258,15 +16258,18 @@ fn spawn_agent<S: Sink, R: Reporter>(
         format!(
             "the {kind_name} delegate {named} has started. Its report will reach you when it is \
              ready, and you do not have to wait for it: carry on, or spawn another. When it is all \
-             that is left, end the round with one line naming what is outstanding: {asked_again}"
+             that is left, end the round with one line naming what is outstanding: {asked_again} \
+             {stopping}",
+            stopping = offered::STOPPING_A_DELEGATE
         )
     } else {
         format!(
             "{} {kind_name} delegates have started: {named}. Each reports on its own and you do \
              not have to wait for any of them: carry on, or spawn another. When they are \
              all that is left, end the round with one line naming what is outstanding: \
-             {asked_again}",
-            started.len()
+             {asked_again} {stopping}",
+            started.len(),
+            stopping = offered::STOPPING_A_DELEGATE
         )
     };
     let body = match started_without_sentence(&without, started.len()) {
