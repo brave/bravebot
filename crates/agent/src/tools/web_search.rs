@@ -115,6 +115,7 @@ pub(super) fn web_search<S: Sink, C: Confirmer>(
     // The key is sent in one header, to the socket the request names and to no other: a hop that
     // leaves it is sent without. The `Accept` header is this program's own.
     let request = bravebot_net::Request::get(&url)
+        .for_purpose(bravebot_net::Purpose::WebSearch)
         .header("accept", "application/json")
         .socket_header("x-subscription-token", key.expose());
     let fetched = tools

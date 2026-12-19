@@ -12,7 +12,7 @@ use bravebot_core::delegate::DelegateId;
 use bravebot_core::event::{Event, Sink};
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::{Egress, EgressError, Request, Timeouts};
+use bravebot_net::{Egress, EgressError, Purpose, Request, Timeouts};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -363,6 +363,7 @@ pub fn list_models(
     policy.before_server_request(&url);
     let mut request = crate::as_brave_bot(
         Request::get(&url)
+            .for_purpose(Purpose::ModelListing)
             .header("accept", "application/json")
             .refusing_redirects(),
     );
@@ -649,6 +650,7 @@ impl EmbeddingsClient {
         policy.before_server_request(url);
         let mut request = crate::as_brave_bot(
             Request::post(url, body)
+                .for_purpose(Purpose::Embedding)
                 .header("content-type", "application/json")
                 .refusing_redirects(),
         );

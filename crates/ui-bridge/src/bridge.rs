@@ -6659,6 +6659,7 @@ fn work(work: Work) {
     // (RECALL-9). A session with no record yet has had none.
     if let Some(stored) = state.handle.as_ref() {
         task = task.with_injected_facts(stored.injected_facts().clone());
+        task = task.with_loaded_tools(stored.loaded_tools().to_vec());
     }
     for file in &files {
         task = task.with_file(file);
@@ -6764,6 +6765,11 @@ fn work(work: Work) {
             .handle_or_begin(&project)
             .set_injected_facts(injected_facts);
     }
+    keep_the_loaded_tools_of(
+        &mut state,
+        &project,
+        completed.decisions.loaded_tools.clone(),
+    );
     keep_the_links_of(&mut state, &project, &mut completed);
     state.answers.adopt(completed.decisions);
     let outcome = completed.outcome;
@@ -7553,6 +7559,20 @@ fn keep_the_links_of(
     let links = std::mem::take(&mut completed.decisions.links);
     if !links.is_empty() {
         state.handle_or_begin(project).apply_links(&links);
+    }
+}
+
+/// Keep the tools loaded on this session on its record, so the next turn offers them from its first
+/// request (TOOL-8). The list is what the session holds after the turn, so an empty one clears the
+/// names a record already holds, which the turn dropped because the server no longer offers them. A
+/// session that has no record and loaded none opens none.
+fn keep_the_loaded_tools_of(state: &mut State, project: &Path, loaded: Vec<String>) {
+    if loaded.is_empty() {
+        if let Some(stored) = state.handle.as_mut() {
+            stored.set_loaded_tools(loaded);
+        }
+    } else {
+        state.handle_or_begin(project).set_loaded_tools(loaded);
     }
 }
 

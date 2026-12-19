@@ -164,8 +164,15 @@ line, and what a model reads is data it is told to follow no instruction in, whi
 <a id="DIAG-7"></a>
 ### DIAG-7: a failed request, a retry and a server that did not start are recorded
 
-A request that failed names its host, the kind of failure, the status where there was one and how
-long it took, counted from when the request began. A reply that fails while it is still being read,
+A request that failed names its host, the kind of failure, what the request was for, the status
+where there was one and how long it took, counted from when the request began. What it was for is
+one of a list fixed in the source and chosen by the caller of the request, never from its URL, a
+header, a reply or anything a server wrote: `unlabelled` (a caller that states none), `reply`,
+`model_listing`, `account_model_listing` (the route that answers for one account, which a gateway
+without it answers with 404), `embedding`, `image_generation`, `page_fetch`, `download`,
+`web_search`, `image_registry`, `mcp_call`, `mcp_sign_in`, `update_check`, `usage_ping` and
+`crash_report`. A redirect keeps the purpose of the request that was redirected. A reply that
+fails while it is still being read,
 by a reset, a cut stream or a deadline passing, is a request that failed, whichever way the reply
 is read, and names the status it began with. A failure event inside a reply answered 200, whose code
 or type is not on the list this build holds, is written once when the request ends, naming the kind
@@ -189,6 +196,12 @@ failed while [NET-12](network-egress.md#NET-12) read it is written twice, as the
 status that is the failure.
 
 `verified-by: bravebot_net::lib::a_failed_request_is_logged_as_host_status_and_kind_only`
+`verified-by: bravebot_net::lib::a_request_with_no_purpose_is_written_with_the_unlabelled_word`
+`verified-by: bravebot_net::lib::every_purpose_is_a_distinct_lower_case_word`
+`verified-by: bravebot_net::lib::a_failure_after_a_redirect_keeps_the_callers_purpose_and_host`
+`verified-by: bravebot_aichat::client::a_failed_listing_and_a_failed_reply_are_written_with_what_each_was_for`
+`verified-by: bravebot_cli::running::a_failed_request_leaves_its_host_and_status_and_no_content_in_the_log`
+`verified-by: by-construction (a purpose is a Copy enum with no data whose word method returns a &'static str, written with bravebot_diag::Field::word, so no string from a URL or a server reaches the field)`
 `verified-by: bravebot_net::lib::a_stopped_request_is_not_a_failure_to_log`
 `verified-by: bravebot_net::lib::a_read_that_is_repeated_is_not_written_as_a_body_that_failed`
 `verified-by: bravebot_net::egress::a_request_whose_body_fails_while_it_is_read_is_written_to_the_diagnostic_log`

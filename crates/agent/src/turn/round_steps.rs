@@ -3138,18 +3138,23 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     // turn runs and a turn that then fails has handed it over (PANEL-16).
     keep_references(state, reporter, &output.references);
     // A tool the planner loaded is offered from the next request on, appended after the list, so
-    // what is in front of it is sent as it was (TOOL-8, SERVERS-16).
+    // what is in front of it is sent as it was, and again from the first request of each later turn
+    // of the session (TOOL-8, SERVERS-16).
     if let Some(name) = output.tool_loaded.take() {
         match state.deferred.load(&name) {
             // From the next request the tool is on the list, so a result whose situation is its
             // own names it directly and no longer sends the planner to `load_tool` (TOOL-6).
             Some(tool) => {
                 state.beside = state.beside.with_loaded(&tool.function.name);
+                state.loaded_tools.push(name);
                 state.offered.push(tool);
             }
             None => {
-                if let Some((offer, _)) = &mut state.mcp {
-                    state.offered.extend(offer.load(&name));
+                if let Some((offer, _)) = &mut state.mcp
+                    && let Some(tool) = offer.load(&name)
+                {
+                    state.loaded_tools.push(name);
+                    state.offered.push(tool);
                 }
             }
         }

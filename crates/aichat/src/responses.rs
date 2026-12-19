@@ -33,7 +33,7 @@ use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use protocol::{Decoded, Ending, Event, WireUsage};
 use serde_json::Value;
 use std::num::NonZeroU64;
@@ -380,6 +380,7 @@ impl<'a> ResponsesClient<'a> {
         // gives the entry's protocol: this client is built only where `self.model`'s own is the
         // Responses one, which a model's `npm` may state though the entry's does not.
         let mut http = Request::post(self.provider.responses_url(), body)
+            .for_purpose(Purpose::Reply)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");

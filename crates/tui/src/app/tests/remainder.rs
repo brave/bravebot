@@ -1407,6 +1407,7 @@ fn a_failed_turn_that_set(links: Vec<bravebot_agent::links::LinkSet>) -> Finishe
             asked_about: Default::default(),
             exposed: Default::default(),
             injected_facts: Default::default(),
+            loaded_tools: Vec::new(),
             links,
         }),
         work: Default::default(),

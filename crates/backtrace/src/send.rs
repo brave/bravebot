@@ -10,7 +10,7 @@ use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::NullSink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -120,6 +120,7 @@ fn submit(egress: &Egress, endpoint: &str, body: Vec<u8>) -> Fate {
         return Fate::Later;
     };
     let request = Request::post(endpoint, body)
+        .for_purpose(Purpose::CrashReport)
         .header("content-type", "application/json")
         .header("user-agent", "bravebot")
         .refusing_redirects();

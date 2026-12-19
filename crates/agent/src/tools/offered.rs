@@ -3154,8 +3154,20 @@ impl Deferred {
 /// Built here rather than in the table because it exists only where tools are deferred, and a
 /// description naming a tool that is not on the list sends the planner to a name that is not
 /// there. `built_in` are names out of the table and `servers` the `alias:tool` of tools a person
-/// vouched for, so nothing a server wrote decides what is listed.
-pub fn offer_tool_loader(tools: &mut Vec<Tool>, built_in: &[String], servers: &[String]) {
+/// vouched for, so nothing a server wrote decides what is listed. A delegate is told a load lasts
+/// until it finishes its task, since its loads are not handed back to the session's record, and
+/// every other turn is told it lasts for the rest of the session, as the answer to the load says.
+pub fn offer_tool_loader(
+    tools: &mut Vec<Tool>,
+    built_in: &[String],
+    servers: &[String],
+    delegated: bool,
+) {
+    let lasts = if delegated {
+        "until you finish this task"
+    } else {
+        "for the rest of this session"
+    };
     let mut listed = String::new();
     if !built_in.is_empty() {
         listed.push_str(&format!(" Tools of this program: {}.", built_in.join(", ")));
@@ -3171,7 +3183,7 @@ pub fn offer_tool_loader(tools: &mut Vec<Tool>, built_in: &[String], servers: &[
         "load_tool",
         format!(
             "Load a tool by its name, so that it is offered to you from your next request on and \
-             for the rest of this turn. These tools exist but are not shown to you until you name \
+             {lasts}. These tools exist but are not shown to you until you name \
              one, to keep this conversation short. A call to one of them before it is loaded is \
              refused. Only the names listed here exist; there is nothing to search.{listed}"
         ),

@@ -664,6 +664,12 @@ pub struct Record {
     /// Empty for a record written before facts were kept.
     #[serde(default)]
     pub injected_facts: std::collections::BTreeSet<String>,
+    /// The tools the planner loaded with `load_tool` on this session, in the order it loaded them,
+    /// so a later turn and a resume offer them from the first request ([TOOL-8](tools/tool-surface.md#TOOL-8)).
+    ///
+    /// Empty for a record written before the loads were kept.
+    #[serde(default)]
+    pub loaded_tools: Vec<String>,
     /// What every turn of the session did, added in order, from which a resume works out what was
     /// left open ([OPEN-6](open-loops.md#OPEN-6)). Nothing done in a record that does not say.
     #[serde(default)]
@@ -2753,6 +2759,8 @@ pub struct Handle {
     notes: Vec<Note>,
     /// The keys of the kept facts already injected into a prompt on this session (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
+    /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
+    loaded_tools: Vec<String>,
     /// What every turn of the session did (OPEN-6).
     work: bravebot_agent::Work,
     /// The files the session wrote (OPEN-6).
@@ -2947,6 +2955,7 @@ impl Handle {
             handed_off_from: None,
             notes: Vec::new(),
             injected_facts: std::collections::BTreeSet::new(),
+            loaded_tools: Vec::new(),
             work: bravebot_agent::Work::default(),
             written: Vec::new(),
             agent: None,
@@ -3026,6 +3035,7 @@ impl Handle {
             handed_off_from: record.handed_off_from.clone(),
             notes: record.notes.clone(),
             injected_facts: record.injected_facts.clone(),
+            loaded_tools: record.loaded_tools.clone(),
             work: record.work,
             written: record.written.clone(),
             agent: record.agent.clone(),
@@ -3308,6 +3318,16 @@ impl Handle {
         self.injected_facts = injected;
     }
 
+    /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
+    pub fn loaded_tools(&self) -> &[String] {
+        &self.loaded_tools
+    }
+
+    /// Take the list a turn returned. Written with the record at the turn's save.
+    pub fn set_loaded_tools(&mut self, loaded: Vec<String>) {
+        self.loaded_tools = loaded;
+    }
+
     /// What every turn of the session did (OPEN-6).
     pub fn work(&self) -> bravebot_agent::Work {
         self.work
@@ -3455,6 +3475,7 @@ impl Handle {
             handed_off_from: self.handed_off_from.clone(),
             notes: self.notes.clone(),
             injected_facts: self.injected_facts.clone(),
+            loaded_tools: self.loaded_tools.clone(),
             work: self.work,
             written: self.written.clone(),
             references: self.references.iter().map(StoredReference::of).collect(),
@@ -3665,6 +3686,7 @@ impl Handle {
         // this continuation was read from.
         record.notes = self.notes.clone();
         record.injected_facts = self.injected_facts.clone();
+        record.loaded_tools = self.loaded_tools.clone();
         record.work = self.work;
         record.written = self.written.clone();
         record.references = self.references.iter().map(StoredReference::of).collect();
@@ -9711,6 +9733,7 @@ mod tests {
             asides: Vec::new(),
             notes: Vec::new(),
             injected_facts: Default::default(),
+            loaded_tools: Vec::new(),
             served: Vec::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -12516,6 +12539,45 @@ mod tests {
         let resumed =
             Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
         assert_eq!(resumed.injected_facts(), &record.injected_facts);
+    }
+
+    /// TOOL-8: the names of the tools the planner loaded are kept in the record in the order they
+    /// were loaded, so a resumed session offers them again from its first request. Rejects a record
+    /// that drops them and one that keeps them as a sorted set.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_loaded_tools_survive_resume_in_order() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-loaded-resume");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_loaded_tools(vec!["repo_map".to_string(), "lsp".to_string()]);
+        save_a_turn_session(&mut handle);
+
+        let record = load(&root, handle.id()).expect("the record");
+        assert_eq!(record.loaded_tools, ["repo_map", "lsp"]);
+        // The session that wrote the record has ended, so nothing holds it.
+        drop(handle);
+        let resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert_eq!(resumed.loaded_tools(), ["repo_map", "lsp"]);
+    }
+
+    /// TOOL-8: a record written before the loads were kept reads as having loaded none.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_old_record_reads_with_no_loaded_tools() {
+        let mut written = serde_json::to_value(a_record()).expect("serialises");
+        written
+            .as_object_mut()
+            .expect("an object")
+            .remove("loaded_tools")
+            .expect("the list is written");
+
+        let record: Record = serde_json::from_value(written).expect("an older record reads");
+
+        assert!(record.loaded_tools.is_empty());
     }
 
     /// OPEN-6: the record keeps what the session's turns did, a failed last command included, and

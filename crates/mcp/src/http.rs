@@ -25,7 +25,7 @@ use bravebot_core::capability::{Capability, ServerAlias};
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -151,6 +151,7 @@ impl HttpServer {
         let mut renewed = false;
         let sent = loop {
             let mut request = Request::post(&self.url, body.clone())
+                .for_purpose(Purpose::McpCall)
                 .header("content-type", "application/json")
                 // Servers may reply with either, and the streaming form is accepted so a
                 // server that prefers it is not rejected outright.
