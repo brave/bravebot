@@ -3119,26 +3119,33 @@ mod tests {
     }
 
     /// A high surrogate immediately followed by its low surrogate is a valid pair and decodes to
-    /// the one character it spells, untouched by the tolerant pass.
+    /// the one character it spells, untouched by the tolerant pass. Written as the `\u` escape
+    /// pair, not the literal character, so the scan actually sees the pair and takes the
+    /// `paired_low_surrogate` branch, rather than UTF-8 bytes it never inspects.
     #[test]
     fn a_valid_surrogate_pair_decodes_to_its_character_unchanged() {
-        let value: Value = tolerant_decode(r#"{"text":"before😀after"}"#).expect("decodes");
+        let value: Value =
+            tolerant_decode(r#"{"text":"before\uD83D\uDE00after"}"#).expect("decodes");
         assert_eq!(value["text"], "before\u{1F600}after");
     }
 
     /// A valid pair followed by a second, unrelated low surrogate leaves the pair intact and
-    /// replaces only the extra low surrogate, which has no high surrogate of its own.
+    /// replaces only the extra low surrogate, which has no high surrogate of its own. The pair is
+    /// written as the escape, not the literal character, for the same reason as above.
     #[test]
     fn a_pair_followed_by_an_unrelated_low_surrogate_leaves_the_pair_intact() {
-        let value: Value = tolerant_decode(r#"{"text":"😀\uDC00"}"#).expect("decodes");
+        let value: Value = tolerant_decode(r#"{"text":"\uD83D\uDE00\uDC00"}"#).expect("decodes");
         assert_eq!(value["text"], "\u{1F600}\u{FFFD}");
     }
 
     /// A high surrogate followed by an ordinary escape, rather than its low surrogate, is unpaired
     /// on its own; the escape after it is read as what it is and not folded into the replacement.
+    /// The follower is written as the escape `A`, not the literal `A`, so `paired_low_surrogate`
+    /// actually reaches its `matches!` range check on the follower's code point rather than failing
+    /// earlier at the `bytes.get(at) == Some(&b'\\')` check.
     #[test]
     fn a_high_surrogate_followed_by_an_unrelated_escape_is_unpaired() {
-        let value: Value = tolerant_decode(r#"{"text":"\uD800A"}"#).expect("decodes");
+        let value: Value = tolerant_decode(r#"{"text":"\uD800\u0041"}"#).expect("decodes");
         assert_eq!(value["text"], "\u{FFFD}A");
     }
 
@@ -3192,6 +3199,17 @@ mod tests {
         let truncated =
             tolerant_decode::<Value>(r#"{"text":"abc\u12"}"#).expect_err("a truncated escape");
         assert_eq!(truncated.classify(), serde_json::error::Category::Syntax);
+    }
+
+    /// `event_params` goes through the same tolerant pass as every other caller named by
+    /// MCP-18: a lone surrogate in the event text decodes as the replacement rather than
+    /// dropping the event.
+    #[test]
+    fn event_params_reads_a_lone_surrogate_in_the_text_as_the_replacement() {
+        let line = r#"{"jsonrpc":"2.0","method":"notifications/event","params":{"sender":"s","text":"before\uD800after"}}"#;
+        let (sender, text) = event_params(line).expect("params");
+        assert_eq!(sender, "s");
+        assert_eq!(text, "before\u{FFFD}after");
     }
 
     /// A tool its server says is read-only is drawn as one, and a tool that says nothing, says

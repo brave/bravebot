@@ -748,6 +748,8 @@ whether a replacement was made ([LABEL-5](labels.md#LABEL-5)).
 `verified-by: bravebot_mcp::protocol::a_line_with_a_lone_surrogate_elsewhere_is_still_classified_by_its_method_and_id`
 `verified-by: bravebot_mcp::protocol::a_reply_whose_result_holds_a_lone_surrogate_decodes_instead_of_failing`
 `verified-by: bravebot_mcp::protocol::malformed_json_other_than_a_lone_surrogate_still_fails_to_decode`
+`verified-by: bravebot_mcp::protocol::event_params_reads_a_lone_surrogate_in_the_text_as_the_replacement`
+`verified-by: bravebot_mcp::elicitation::a_lone_surrogate_in_the_message_decodes_instead_of_losing_the_request`
 `verified-by: bravebot_mcp::stdio::a_reply_whose_text_holds_a_lone_surrogate_completes_instead_of_stalling`
 `verified-by: bravebot_mcp::http::a_tool_result_with_a_lone_surrogate_decodes_instead_of_failing`
 `verified-by: bravebot_mcp::http::an_sse_framed_reply_with_a_lone_surrogate_decodes_instead_of_failing`

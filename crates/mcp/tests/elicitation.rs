@@ -223,6 +223,16 @@ fn a_request_that_is_not_a_flat_form_of_the_known_kinds_is_not_a_form() {
     );
 }
 
+/// `ElicitationRequest::from_line` goes through the same tolerant pass as every other
+/// server-originated parse named by MCP-18: a lone surrogate in the message decodes as the
+/// replacement character rather than losing the request outright.
+#[test]
+fn a_lone_surrogate_in_the_message_decodes_instead_of_losing_the_request() {
+    let line = r#"{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{"message":"before\uD800after","requestedSchema":{"type":"object","properties":{}}}}"#;
+    let request = ElicitationRequest::from_line(line).expect("a form");
+    assert_eq!(shown(request.message()), "before\u{FFFD}after");
+}
+
 /// The driver reads a field's JSON type, whether `required` lists its name, whether `enum` or
 /// `oneOf` is there and how many there are, and nothing else. A server that writes the words of
 /// those decisions into its message, title, description, default and labels changes none of them.
