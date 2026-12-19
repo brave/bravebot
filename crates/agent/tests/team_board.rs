@@ -3243,7 +3243,6 @@ struct Pooled {
 
 /// Run one turn on its own thread with the pools `pools` declared, and let `observe` act on the
 /// registry and watch the model's requests while it runs.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn run_pooled(
     name: &str,
     pools: &[(&str, u32)],
@@ -3253,9 +3252,41 @@ fn run_pooled(
     rules: Vec<(&'static str, Vec<String>)>,
     observe: impl FnOnce(&Observer<'_>),
 ) -> Pooled {
+    run_pooled_with(
+        name,
+        pools,
+        ceiling,
+        prompt,
+        conversation,
+        rules,
+        None,
+        |_| {},
+        observe,
+    )
+}
+
+/// [`run_pooled`] as an operator's retry of one task where `retry` is given, and with `before_reply`
+/// called on each request the model receives before it is answered, which a test uses to keep a
+/// delegate running until it has looked.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_arguments,
+    reason = "a test fails by panicking, and the turn takes each of these"
+)]
+fn run_pooled_with(
+    name: &str,
+    pools: &[(&str, u32)],
+    ceiling: Option<u32>,
+    prompt: &str,
+    conversation: &mut Conversation,
+    rules: Vec<(&'static str, Vec<String>)>,
+    retry: Option<bravebot_core::board::Retry>,
+    before_reply: impl Fn(&str) + Send + Sync + 'static,
+    observe: impl FnOnce(&Observer<'_>),
+) -> Pooled {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_by_marker(rules);
+    let (endpoint, received) = mock_model::serve_by_marker_before_reply(rules, before_reply);
     let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
         max_retries: Some(2),
         ..bravebot_config::provider::Patience::default()
@@ -3276,13 +3307,18 @@ fn run_pooled(
         let turn = scope.spawn(|| {
             let mut asked = answers::Answers::new(RunDecision::reject());
             let mut sink = RecordingSink::new();
+            let task = Task::new(prompt)
+                .with_delegates_that_have_met(Integrity::Trusted)
+                .offering_every_tool_in_full();
+            let task = match retry {
+                Some(retry) => task.retry_board_task(retry),
+                None => task,
+            };
             let completed = turn::resume(
                 &config,
                 &egress,
                 &workspace,
-                &Task::new(prompt)
-                    .with_delegates_that_have_met(Integrity::Trusted)
-                    .offering_every_tool_in_full(),
+                &task,
                 conversation,
                 &mut asked,
                 &mut bravebot_agent::report::RecordingReporter::default(),
@@ -3798,4 +3834,160 @@ fn a_pool_does_not_lift_the_ceiling_on_delegates_or_a_dependency() {
         "the dependent started before its dependency: {started:?}"
     );
     assert_eq!(started.len(), 3, "a task did not start: {started:?}");
+}
+
+/// DELEGATE-56. A board that replaces another and reuses the id of a task that waits for a slot for a
+/// task with no pool gives the old place up: the pool's queue shows no waiter once the new task runs.
+///
+/// Rejects: a driver that keeps a place for every ready task and not only for the ones that name a
+/// pool. The old place would then be handed to the task with no pool, and the delegate would hold a
+/// place in the queue of a pool it never named for as long as it runs.
+#[test]
+fn a_replacement_board_reusing_a_waiting_tasks_id_for_a_task_with_no_pool_gives_the_place_up() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let pool = "pool-id-reused-unpooled";
+    let held = Pools::shared().ticket(pool, 1);
+    let before = pooled_board(&[("only", FIRST, Some(pool), &[])]);
+    let after = pooled_board(&[("only", SECOND, None, &[])]);
+    // The planner is not asked again until the first board's task has queued, so the replacement
+    // cannot be written before the place exists. The delegate of the replacement stays running until
+    // the test has looked at the pool.
+    let release = Arc::new(AtomicBool::new(false));
+    let hold = Arc::clone(&release);
+    let queued = Arc::new(AtomicBool::new(false));
+    let saw_queued = Arc::clone(&queued);
+    let checked = Arc::new(AtomicBool::new(false));
+    let ran = run_pooled_with(
+        "pool-id-reused-unpooled",
+        &[(pool, 1)],
+        None,
+        PLANNER,
+        &mut Conversation::new(),
+        vec![
+            (
+                PLANNER,
+                [
+                    tool_request("team_board", &before),
+                    tool_request("team_board", &after),
+                ]
+                .into_iter()
+                .chain((0..12).map(|_| reply_with("waiting")))
+                .collect(),
+            ),
+            (SECOND, vec![reply_with("the replacement is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+        None,
+        move |body| {
+            let by = Instant::now() + DEADLINE;
+            if body.contains(PLANNER)
+                && body.contains(FIRST)
+                && !checked.swap(true, Ordering::SeqCst)
+            {
+                while Pools::shared().usage(pool).1 < 1 && Instant::now() < by {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                saw_queued.store(Pools::shared().usage(pool).1 >= 1, Ordering::SeqCst);
+            }
+            while !body.contains(PLANNER)
+                && body.contains(SECOND)
+                && !hold.load(Ordering::SeqCst)
+                && Instant::now() < by
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        },
+        |watch| {
+            watch.wait_for_delegate(SECOND);
+            let usage = Pools::shared().usage(pool);
+            release.store(true, Ordering::SeqCst);
+            assert_eq!(
+                usage,
+                (1, 0),
+                "the task with no pool runs while a place in a pool it never named is still queued"
+            );
+        },
+    );
+    drop(held);
+    assert!(
+        queued.load(Ordering::SeqCst),
+        "the first board's task never queued, so the replacement says nothing"
+    );
+    assert!(ran.ended_ok);
+    assert_eq!(started_tasks(&ran.trail), ["only"]);
+    assert!(
+        ran.bodies
+            .iter()
+            .all(|body| body.contains(PLANNER) || !body.contains(FIRST)),
+        "the task of the replaced board started"
+    );
+    assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+}
+
+/// DELEGATE-56, DELEGATE-53. An operator's retry of a task of a pool that is full, with no delegate
+/// of the turn running, waits for the slot and starts the task once the other holder gives it up.
+///
+/// Rejects: a retry turn that ends, with the planner not asked, as soon as no delegate of it runs.
+/// The task would be reopened, would queue for the slot, and would never start.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_retried_task_of_a_full_pool_starts_when_the_other_holder_gives_the_slot_up() {
+    let pool = "pool-retry-waits";
+    let held = Pools::shared().ticket(pool, 1);
+    let mut saved = Conversation::new().snapshot();
+    saved.board = vec![StoredTask {
+        id: "first".to_string(),
+        title: "first".to_string(),
+        instruction: FIRST.to_string(),
+        dependencies: Vec::new(),
+        kind: "reader".to_string(),
+        isolation: None,
+        pool: Some(pool.to_string()),
+        status: "failed".to_string(),
+        attempt: 0,
+        previous: vec![],
+        board_target: None,
+        board_revision: None,
+        remaining_rounds: None,
+        remaining_tokens: None,
+        report: None,
+    }];
+    let mut conversation = Conversation::restored(saved);
+    let choice = conversation
+        .board()
+        .snapshot()
+        .retries()
+        .next()
+        .expect("the failed task can be retried");
+    let ran = run_pooled_with(
+        "pool-retry-waits",
+        &[(pool, 1)],
+        None,
+        "RESUME-RETRY",
+        &mut conversation,
+        vec![
+            (
+                "RESUME-RETRY",
+                (0..12).map(|_| reply_with("waiting")).collect(),
+            ),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+        Some(choice),
+        |_| {},
+        |watch| {
+            watch.wait_until("the retried task to queue", waiting_in(pool));
+            watch.drain();
+            assert!(
+                !watch.delegate_started(FIRST),
+                "a retried task started while its pool was full"
+            );
+            drop(held);
+            watch.wait_for_delegate(FIRST);
+        },
+    );
+    assert!(ran.ended_ok);
+    assert_eq!(started_tasks(&ran.trail), ["first"]);
+    assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
 }
