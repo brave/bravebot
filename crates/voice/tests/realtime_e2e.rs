@@ -347,12 +347,28 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
 fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() {
     let mint = TcpListener::bind("127.0.0.1:0").unwrap();
     let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+    mint.set_nonblocking(true).unwrap();
     elsewhere.set_nonblocking(true).unwrap();
     let mint_port = mint.local_addr().unwrap().port();
     let elsewhere_port = elsewhere.local_addr().unwrap().port();
 
     let server = thread::spawn(move || {
-        let (mut tcp, _) = mint.accept().unwrap();
+        // Poll for the connection so a `connect` that never reaches the mint fails at the
+        // deadline with a message.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut tcp = loop {
+            match mint.accept() {
+                Ok((tcp, _)) => break tcp,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => panic!("the mint endpoint received no connection in 10 s: {err}"),
+            }
+        };
+        tcp.set_nonblocking(false).unwrap();
         tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut raw = Vec::new();
         let mut byte = [0_u8; 1];
@@ -379,9 +395,10 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
     let Err(err) = OpenAiRealtime::connect(&config) else {
         panic!("a redirected mint reply was accepted");
     };
-    server.join().unwrap();
     assert!(!err.to_string().contains("sk-redirect-key"), "{err}");
     assert!(err.to_string().contains("HTTP 307"), "{err}");
+    // The mint connection was accepted, since the refusal names the 307 it sent.
+    server.join().unwrap();
     // Nothing connected to the redirect target, so the key was not sent there.
     assert!(
         elsewhere.accept().is_err(),
