@@ -593,11 +593,12 @@ fn the_start_message_says_when_the_planner_is_asked_again_from_the_calls_count()
 
 /// DELEGATE-25 and AGENT-3. The planner is told, in the description of `spawn_agent` and in the
 /// result of a call that started delegates, that it cannot stop one and that a person can stop just
-/// that one with `x` in its view. A planner told nothing answered a person who asked it to drop a
-/// delegate's work that ending the session was the only way, which ends every delegate (#5409).
+/// that one with `x` in its view. A planner not told the route has no way to know it exists, and
+/// the only stop it can name is ending the session, which ends every delegate (#5409).
 ///
 /// The sentence is the driver's own and the same for every delegate, so it carries no content.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_planner_is_told_a_person_can_stop_one_delegate() {
     let tools = for_planner(
         Scheduling::ArrangingALook,

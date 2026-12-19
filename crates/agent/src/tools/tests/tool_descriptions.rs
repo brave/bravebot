@@ -420,15 +420,20 @@ fn the_processor_description_gives_the_summary_example_and_why_a_script_is_not_t
 /// that names all four in every list, and one that is written for the planner's list and left
 /// as it was on a delegate's.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_planner_is_told_a_delegate_cannot_call_vet_content_ask_the_user_or_fetch() {
     use bravebot_core::delegate::{Definition, Definitions, Kind};
 
-    // What follows the sentence on approvals, which ends the description.
+    // What follows the sentence on approvals, less the sentence on stopping a delegate that ends
+    // the description (DELEGATE-25).
     fn lacks(description: &str) -> String {
         let (_, after) = description
             .split_once("Its writes, runs and MCP calls still need the user's approval.")
             .expect("the approvals sentence is in the description");
-        after.to_string()
+        after
+            .strip_suffix(&format!(" {}", crate::tools::offered::STOPPING_A_DELEGATE))
+            .expect("the description ends with the sentence on stopping a delegate")
+            .to_string()
     }
 
     let everything = lacks(&description_of(&the_table_without(&[]), "spawn_agent"));

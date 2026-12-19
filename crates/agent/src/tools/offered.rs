@@ -374,9 +374,9 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
 
 /// What the planner is told about stopping a delegate, in the description of `spawn_agent` and in
 /// the result of a call that started one (DELEGATE-25). Fixed text of the driver's: it names a key
-/// a person presses and says nothing of any delegate's content. Without it a planner asked to drop
-/// a delegate's work said that ending the session was the only way, which would have ended the
-/// other delegates too (#5409).
+/// a person presses and says nothing of any delegate's content. A planner not told the route has no
+/// way to know a person can stop one delegate, and the only stop it can name is ending the session
+/// (#5409).
 pub(super) const STOPPING_A_DELEGATE: &str = "You cannot stop a delegate. A person can stop just \
      one with x in its view, and the turn and the other delegates go on, so when they ask you to \
      drop a delegate's work, tell them that and do not suggest ending the session.";

@@ -1771,9 +1771,9 @@ futility as the round limit and takes the same way out, which keeps what the del
 driver's: it cannot stop a delegate, a person can stop just that one with `x` in its view while the
 turn and the other delegates go on, and when a person asks it to drop a delegate's work it says so
 and does not suggest ending the session (#5409). The sentence names no delegate and holds no
-content, so nothing about it is decided from bytes. Without it a planner asked to drop a
-delegate's work said that ending the session was the only way, which would have ended every other
-delegate too.
+content, so nothing about it is decided from bytes. A planner not told the route has no way to know
+a person can stop one delegate, and the only stop it can name is ending the session, which ends
+every other delegate too.
 
 `verified-by: bravebot_core::cancel::asking_one_delegate_to_stop_reaches_no_other`
 `verified-by: bravebot_core::cancel::a_clone_of_a_delegates_stop_reaches_the_same_delegate`
