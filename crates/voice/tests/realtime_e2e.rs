@@ -545,6 +545,84 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
     );
 }
 
+/// A mint reply is a short JSON object, so a larger one is not trusted to hold a secret. The
+/// refusal must not repeat the key, the secret or any text of the reply, because the error reaches
+/// the screen and the log.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
+    const PADDING: &str = "oversize_padding_text";
+    let mint = TcpListener::bind("127.0.0.1:0").unwrap();
+    mint.set_nonblocking(true).unwrap();
+    let mint_port = mint.local_addr().unwrap().port();
+
+    // A valid reply that holds a secret, followed by a field that puts it past 16 KiB.
+    let reply = format!(
+        r#"{{"value":"ek_oversize_secret","padding":"{}"}}"#,
+        PADDING.repeat(1000)
+    );
+    assert!(reply.len() > 16 * 1024);
+
+    let server = thread::spawn(move || {
+        // Poll for the connection so a `connect` that never reaches the mint fails at the
+        // deadline with a message.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut tcp = loop {
+            match mint.accept() {
+                Ok((tcp, _)) => break tcp,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => panic!("the mint endpoint received no connection in 10 s: {err}"),
+            }
+        };
+        tcp.set_nonblocking(false).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut raw = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !raw.ends_with(b"\r\n\r\n") {
+            tcp.read_exact(&mut byte).unwrap();
+            raw.push(byte[0]);
+        }
+        let head = String::from_utf8(raw).unwrap();
+        let length: usize = head
+            .split("\r\n")
+            .filter_map(|line| line.split_once(':'))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+            .map_or(0, |(_, v)| v.trim().parse().unwrap());
+        let mut body = vec![0_u8; length];
+        tcp.read_exact(&mut body).unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        );
+        tcp.write_all(response.as_bytes()).unwrap();
+        tcp.flush().unwrap();
+    });
+
+    let config = VoiceConfig {
+        provider: VoiceProviderKind::OpenAiRealtime,
+        endpoint: format!("ws://127.0.0.1:{mint_port}/realtime"),
+        model: "gpt-realtime".to_string(),
+        voice: "alloy".to_string(),
+        transcription_model: "gpt-4o-mini-transcribe".to_string(),
+        api_key: Secret::new("sk-oversize-key"),
+        instructions: "x".to_string(),
+    };
+    let Err(err) = OpenAiRealtime::connect(&config) else {
+        panic!("an oversized mint reply was accepted");
+    };
+    let message = err.to_string();
+    assert!(message.contains("larger than expected"), "{message}");
+    assert!(!message.contains("sk-oversize-key"), "{message}");
+    assert!(!message.contains("ek_oversize_secret"), "{message}");
+    assert!(!message.contains(PADDING), "{message}");
+    server.join().unwrap();
+}
+
 #[test]
 fn cpal_audio_smoke_or_graceful_no_device() {
     match CpalAudio::open() {
