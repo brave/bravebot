@@ -9668,8 +9668,8 @@ fn a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues
         .iter()
         .map(|m| format!("{}:{}:{}\n", m.path, m.line, m.text).len())
         .sum();
-    // 20,000 is the figure SEARCH-14 states.
-    assert!(drawn <= 20_000, "{kept} matches drew {drawn} characters");
+    // 16,000 is the figure SEARCH-14 states.
+    assert!(drawn <= 16_000, "{kept} matches drew {drawn} characters");
     assert_eq!(
         found.matched, kept,
         "a match left behind by the budget stayed in the count of those passed over"
@@ -9691,15 +9691,15 @@ fn a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues
 /// both. Here every match is kept and the lines around the last one are not, so the result is
 /// incomplete while the matches are complete, and no offset is offered because none is needed.
 ///
-/// A wrong implementation budgets matches alone (all 50 context lines of 480 characters come
-/// back, 24,000 characters), or drops a match whose context did not fit.
+/// A wrong implementation budgets matches alone (all 50 context lines of 330 characters come
+/// back, about 17,000 characters), or drops a match whose context did not fit.
 #[test]
 fn context_past_the_character_budget_is_cut_without_dropping_a_match() {
     let scratch = Scratch::new("grep-budget-context");
     for name in ["a", "b", "c", "d", "e"] {
         let mut body = String::from("needle\n");
         for n in 0..10 {
-            body.push_str(&format!("{n:02}{}\n", "y".repeat(478)));
+            body.push_str(&format!("{n:02}{}\n", "y".repeat(328)));
         }
         std::fs::write(scratch.path.join(format!("{name}.txt")), body).unwrap();
     }
@@ -9734,7 +9734,7 @@ fn context_past_the_character_budget_is_cut_without_dropping_a_match() {
                 .map(|c| format!("{}-{}-{}\n", c.path, c.line, c.text).len()),
         )
         .sum();
-    assert!(drawn <= 20_000, "the result drew {drawn} characters");
+    assert!(drawn <= 16_000, "the result drew {drawn} characters");
 }
 
 /// A planner asking for the moon gets the largest context there is, on each side.

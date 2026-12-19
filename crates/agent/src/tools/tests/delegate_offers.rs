@@ -591,6 +591,48 @@ fn the_start_message_says_when_the_planner_is_asked_again_from_the_calls_count()
     }
 }
 
+/// DELEGATE-25 and AGENT-3. The planner is told, in the description of `spawn_agent` and in the
+/// result of a call that started delegates, that it cannot stop one and that a person can stop just
+/// that one with `x` in its view. A planner told nothing answered a person who asked it to drop a
+/// delegate's work that ending the session was the only way, which ends every delegate (#5409).
+///
+/// The sentence is the driver's own and the same for every delegate, so it carries no content.
+#[test]
+fn the_planner_is_told_a_person_can_stop_one_delegate() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let described = &tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate")
+        .function
+        .description;
+    for said in [
+        "You cannot stop a delegate.",
+        "A person can stop just one with x in its view",
+        "do not suggest ending the session",
+    ] {
+        assert!(
+            described.contains(said),
+            "the description did not say {said:?}: {described}"
+        );
+    }
+    assert!(
+        !described.contains("Ctrl-C"),
+        "the description named a key that ends the whole turn: {described}"
+    );
+    assert_eq!(
+        described.matches("You cannot stop a delegate.").count(),
+        1,
+        "the sentence was said more than once: {described}"
+    );
+}
+
 /// DELEGATE-17 and AGENT-3. The planner is offered `wake_after` as a whole number of at least
 /// one, with a description saying what it does and when to use it. A field the turn reads and
 /// the schema leaves out is one no planner writes.
