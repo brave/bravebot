@@ -5442,10 +5442,13 @@ fn credentials_a_hint_would_show<S: Sink>(
 /// What a `ReplaceError::NotFound` refusal adds about the text the failing pair was compared
 /// against (the issue's scope, EDIT-1): either that `new_text` is already there, or the lines of
 /// it closest to `old_text`, scanned and asked about exactly as a landed edit's own lines are
-/// (EDIT-4, CRED-15). `base` is the fixed refusal a single-passage or a several-passage call
-/// already says, and this appends to it or returns it unchanged. Shown only where the file is
-/// already known trusted, since the caller reaches this only after `read_trusted_content` above
-/// has established that (EDIT-2, LABEL-5).
+/// (EDIT-4, CRED-15). `original` is the file as `edit_file` first read it and `running` is what
+/// the earlier pairs of this call left: the already-there check reads `original`, since nothing
+/// from this call has reached the file yet (EDIT-6), while the closest lines read `running`, what
+/// `old_text` was actually compared against. `base` is the fixed refusal a single-passage or a
+/// several-passage call already says, and this appends to it or returns it unchanged. Shown only
+/// where the file is already known trusted, since the caller reaches this only after
+/// `read_trusted_content` above has established that (EDIT-2, LABEL-5).
 #[expect(
     clippy::too_many_arguments,
     reason = "each is borrowed from edit_file's own locals and owned by a different holder, so no struct exists to bundle them"
@@ -5457,12 +5460,13 @@ fn edit_not_found_result<S: Sink, C: Confirmer>(
     recording: &crate::findings::Recording<'_>,
     shown_path: &str,
     proposed_path: &str,
+    original: &str,
     running: &str,
     old_text: &str,
     new_text: &str,
     base: String,
 ) -> Produced {
-    match crate::replace::not_found_hint(running, old_text, new_text) {
+    match crate::replace::not_found_hint(original, running, old_text, new_text) {
         crate::replace::NotFoundHint::AlreadyPresent => Produced::problem(format!(
             "{base}. new_text is already in the file, so this edit may already have been made. \
              Read the file before trying again, rather than repeating this edit"
@@ -8833,6 +8837,7 @@ fn edit_file<S: Sink, C: Confirmer>(
                     &recording,
                     &shown_path,
                     &proposed_path,
+                    &current,
                     &running,
                     old_text,
                     new_text,
@@ -8852,6 +8857,7 @@ fn edit_file<S: Sink, C: Confirmer>(
                     &recording,
                     &shown_path,
                     &proposed_path,
+                    &current,
                     &running,
                     old_text,
                     new_text,

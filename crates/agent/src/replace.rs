@@ -340,12 +340,22 @@ pub enum NotFoundHint {
 /// What to add to a `NotFound` refusal about the text `old_text` was compared against.
 ///
 /// Checks whether `new_text` already landed before it looks for the closest lines, since where it
-/// did, the closest lines would only repeat what the statement already says.
-pub fn not_found_hint(current: &str, old_text: &str, new_text: &str) -> NotFoundHint {
-    if already_present(current, new_text) {
+/// did, the closest lines would only repeat what the statement already says. The already-landed
+/// check reads `original`, the file as it was first read, not `running`: in a several-passage
+/// call an earlier pair may have written `new_text` into `running` while nothing from this call
+/// has reached the file, and reading `running` there would call a still-failing edit already
+/// made. The closest lines still read `running`, since that is what `old_text` was actually
+/// compared against (EDIT-6).
+pub fn not_found_hint(
+    original: &str,
+    running: &str,
+    old_text: &str,
+    new_text: &str,
+) -> NotFoundHint {
+    if already_present(original, new_text) {
         return NotFoundHint::AlreadyPresent;
     }
-    match closest_lines(current, old_text) {
+    match closest_lines(running, old_text) {
         Some(excerpt) => NotFoundHint::Closest(excerpt),
         None => NotFoundHint::Nothing,
     }
@@ -1170,19 +1180,27 @@ mod tests {
         assert_eq!(result.contents, "a\r\nx\ny\r\n");
     }
 
-    /// The lines closest to a missing passage are found by how many words each line shares with
-    /// the pattern at the same position, numbered as the file is.
+    /// A line one character off the missing passage is the closest line, shown with its file
+    /// line number. The file is far longer than the widened window around any one line, so a
+    /// ranking that always returned the first or the last window, rather than the actual closest
+    /// one, would show lines far from the passage instead of failing to find it at all.
     #[test]
     fn closest_lines_finds_the_nearest_lines_to_a_missing_passage() {
-        let current = "alpha\nbeta\ngamma delta\nepsilon\nzeta\n";
-        let shown = closest_lines(current, "gamma delto")
+        let mut lines: Vec<String> = (0..15).map(|n| format!("line {n}")).collect();
+        lines[7] = "gamma delta".to_string();
+        let current = format!("{}\n", lines.join("\n"));
+        let shown = closest_lines(&current, "gamma delto")
             .expect("something to show")
             .render();
         let line = shown
             .lines()
             .find(|l| l.contains("gamma delta"))
             .expect("the closest line is shown");
-        assert!(line.trim_start().starts_with("3 "), "wrong number: {line}");
+        assert!(line.trim_start().starts_with("8 "), "wrong number: {line}");
+        assert!(
+            !shown.contains("line 0") && !shown.contains("line 14"),
+            "the excerpt reached lines far from the missing passage: {shown}"
+        );
     }
 
     /// An excerpt of the lines closest to a long missing passage is held to the same limit a
@@ -1190,8 +1208,8 @@ mod tests {
     #[test]
     fn closest_lines_excerpt_is_held_to_its_limit() {
         let current: String = (0..200).map(|n| format!("line {n}\n")).collect();
-        // Close enough in words to line every line up with its own, but not an exact match
-        // anywhere, which is what would make this call find the passage rather than refuse it.
+        // Close enough in character bigrams to line every line up with its own, but not an exact
+        // match anywhere, which is what would make this call find the passage rather than refuse it.
         let pattern: String = (0..200).map(|n| format!("line {n} x\n")).collect();
         let shown = closest_lines(&current, &pattern)
             .expect("something to show")
@@ -1240,7 +1258,7 @@ mod tests {
     /// the lines closest to the stale text, which would only repeat the same fact less plainly.
     #[test]
     fn not_found_hint_of_an_already_applied_edit_says_so() {
-        let hint = not_found_hint("a\nB\nC\nd\n", "b\nc", "B\nC");
+        let hint = not_found_hint("a\nB\nC\nd\n", "a\nB\nC\nd\n", "b\nc", "B\nC");
         assert!(matches!(hint, NotFoundHint::AlreadyPresent));
     }
 
@@ -1248,7 +1266,7 @@ mod tests {
     /// the closest lines are shown instead.
     #[test]
     fn not_found_hint_of_a_short_new_text_shows_the_closest_lines_instead() {
-        let hint = not_found_hint("a\nb\nc\n", "zzz", "b");
+        let hint = not_found_hint("a\nb\nc\n", "a\nb\nc\n", "zzz", "b");
         assert!(matches!(hint, NotFoundHint::Closest(_)));
     }
 
@@ -1257,8 +1275,20 @@ mod tests {
     #[test]
     fn not_found_hint_of_an_empty_file_has_nothing_to_add() {
         assert!(matches!(
-            not_found_hint("", "x", "y\nz"),
+            not_found_hint("", "", "x", "y\nz"),
             NotFoundHint::Nothing
         ));
+    }
+
+    /// EDIT-6: an earlier pair in the same several-passage call may write `new_text` into
+    /// `running` before a later pair fails, but nothing from this call has reached the file.
+    /// Reading `original`, not `running`, for the already-landed check keeps a still-failing
+    /// pair from being told its edit was made.
+    #[test]
+    fn not_found_hint_does_not_call_a_still_failing_pair_already_present() {
+        let original = "a\nb\nc\n";
+        let running = "a\nXXX\nYYY\nc\n";
+        let hint = not_found_hint(original, running, "zzz", "XXX\nYYY");
+        assert!(!matches!(hint, NotFoundHint::AlreadyPresent), "{hint:?}");
     }
 }

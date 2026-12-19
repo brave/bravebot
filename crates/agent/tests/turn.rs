@@ -14651,15 +14651,17 @@ fn an_edit_of_a_missing_passage_is_refused() {
 }
 
 /// EDIT-1: a missing passage's refusal adds the lines of the file closest to it, numbered, so a
-/// stale edit can be corrected without spending a round on a read.
+/// stale edit can be corrected without spending a round on a read. The file is far longer than
+/// the widened window around any one line, so a ranking that always returned the first or the
+/// last window, rather than the actual closest one, would show lines far from the passage
+/// instead of failing to find it at all.
 #[test]
 fn a_missing_passage_shows_the_closest_lines_with_their_numbers() {
     let scratch = Scratch::new("edit-missing-passage-closest");
-    std::fs::write(
-        scratch.path.join("a.txt"),
-        "alpha\nbeta\ngamma delta\nepsilon\nzeta\n",
-    )
-    .unwrap();
+    let mut lines: Vec<String> = (0..15).map(|n| format!("line {n}")).collect();
+    lines[7] = "gamma delta".to_string();
+    let contents = format!("{}\n", lines.join("\n"));
+    std::fs::write(scratch.path.join("a.txt"), &contents).unwrap();
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
     let (endpoint, received) = serve_sequence(vec![
@@ -14697,8 +14699,12 @@ fn a_missing_passage_shows_the_closest_lines_with_their_numbers() {
         "{result}"
     );
     assert!(
-        result.contains("3  gamma delta"),
+        result.contains("8  gamma delta"),
         "the closest line is not shown with its number: {result}"
+    );
+    assert!(
+        !result.contains("line 0") && !result.contains("line 14"),
+        "the excerpt reached lines far from the missing passage: {result}"
     );
 
     assert!(
@@ -14707,7 +14713,7 @@ fn a_missing_passage_shows_the_closest_lines_with_their_numbers() {
     );
     assert_eq!(
         std::fs::read_to_string(scratch.path.join("a.txt")).unwrap(),
-        "alpha\nbeta\ngamma delta\nepsilon\nzeta\n",
+        contents,
         "the file was written despite the refusal"
     );
 }
@@ -116135,6 +116141,32 @@ fn a_missing_passage_among_several_shows_the_lines_the_failing_pair_was_compared
     assert!(
         second.contains("AAA"),
         "the excerpt did not reflect the earlier pair's change to the running text: {second}"
+    );
+}
+
+/// EDIT-6: an earlier pair's `new_text` can equal a later, still-failing pair's `new_text`
+/// without that later pair's edit having landed anywhere, since nothing from a refused call is
+/// written. The already-there statement must read the file as it was first read, not the
+/// running text the earlier pair left, or it would call the failing pair's edit already made.
+#[test]
+fn a_missing_passage_among_several_is_not_told_an_earlier_pairs_text_already_landed() {
+    let (after, seen, second) = run_one_edit(
+        "edit-many-missing-not-already-present",
+        "aaa\nbbb\nccc\n",
+        r#"{"path":"a.txt","edits":[
+            {"old_text":"aaa","new_text":"XXX\nYYY"},
+            {"old_text":"zzz","new_text":"XXX\nYYY"}]}"#,
+    );
+    assert_eq!(
+        after, "aaa\nbbb\nccc\n",
+        "the file was written despite the refusal"
+    );
+    assert!(seen.is_empty(), "a refused call reached the prompt");
+    assert!(second.contains("edit 2 of 2"), "{second}");
+    assert!(
+        !second.contains("already have been made") && !second.contains("already in the file"),
+        "the failing pair was told its edit already landed, though nothing from this call was \
+         written and the first pair's new_text never appeared in the file as read: {second}"
     );
 }
 
