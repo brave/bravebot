@@ -82,9 +82,9 @@ guards:
       - crates/core/src/policy.rs: 86
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
-      - crates/mcp/tests/http.rs: 6
+      - crates/mcp/tests/http.rs: 8
       - crates/mcp/tests/openshell.rs: 1
-      - crates/mcp/tests/stdio.rs: 11
+      - crates/mcp/tests/stdio.rs: 12
       - crates/ui-bridge/tests/workspace.rs: 1
   - symbol: Labelled::trusted
     sites:
