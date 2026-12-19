@@ -176,6 +176,9 @@ fr:doctor-openshell-gateway
 fr:doctor-openshell-gateway-down
 fr:doctor-openshell-gateway-up
 fr:doctor-openshell-missing
+fr:doctor-openshell-provider
+fr:doctor-openshell-provider-endpointless
+fr:doctor-openshell-providers
 fr:doctor-openshell-servers
 fr:doctor-openshell-too-old
 fr:doctor-openshell-unsupported
@@ -309,7 +312,11 @@ fr:mcp-plugin-withheld
 fr:mcp-problem-backend
 fr:mcp-problem-backend-image
 fr:mcp-problem-event-senders
+fr:mcp-problem-providers
+fr:mcp-problem-providers-without-openshell
 fr:mcp-problem-scope
+fr:mcp-provider
+fr:mcp-provider-needs-a-pair
 fr:mcp-remove-sign-in-failed
 fr:mcp-removed-sign-in
 fr:mcp-scopes
@@ -546,6 +553,7 @@ fr:servers-carried-by
 fr:servers-openshell-no-events
 fr:servers-openshell-no-files
 fr:servers-openshell-no-variables
+fr:servers-openshell-provider-unbound
 fr:servers-openshell-removed
 fr:servers-openshell-started
 fr:servers-openshell-unpinned
@@ -745,7 +753,11 @@ fr:status-server-openshell-hosts
 fr:status-server-openshell-image-only
 fr:status-server-openshell-manifest-runs
 fr:status-server-openshell-offered
+fr:status-server-openshell-reach-only
+fr:status-server-openshell-reach-only-none
 fr:status-server-openshell-sandbox
+fr:status-server-openshell-token
+fr:status-server-openshell-token-hosts
 fr:status-time-file-wait-read-file
 fr:status-time-file-wait-run
 fr:status-time-file-wait-search

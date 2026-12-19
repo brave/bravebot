@@ -234,13 +234,16 @@ all three. That accumulation is what makes a drop a cost rather than a shrug.
 | --- | --- |
 | 1. not read at all | the workspace boundary in this repository: every tool that names a file resolves the path and refuses one outside the tree. Past that, [sandboxing.md](sandboxing.md) specifies credential scopes but holds only for the stdio servers it covers, and says itself that nothing in that section binds a `run` until a profile exists |
 | 2. something else performs | [brokering](../design/credential-brokering.md): the authority holds the credential and carries out the action whole. |
-| 3. a placeholder | [brokering](../design/credential-brokering.md): a stand-in the agent holds, swapped at the egress boundary for one named destination|
+| 3. a placeholder | [brokering](../design/credential-brokering.md): a stand-in the agent holds, swapped at the egress boundary for one named destination; and, for a local MCP server run in an NVIDIA OpenShell sandbox, an [OpenShell provider](../design/openshell-credentials.md), whose placeholder the sandbox's proxy replaces only at the hosts bound to it ([mcp-servers.md](mcp-servers.md)) |
 | 4. a temporary credential | [brokering](../design/credential-brokering.md): something bounded and expiring, with the issuer enforcing both ends.|
 | 5. a permanent credential | [discovery](../design/credential-discovery.md): find it before the tree is read, show it, and carry a disposition that outlives the run. |
 
-**Only one route runs upward.** A credential found at answer 5 reaches answer 2 through discovery's
+**Two routes run upward.** A credential found at answer 5 reaches answer 2 through discovery's
 enrol disposition, and only where a performer exists for the operation. Deny, remove and accept all
-stay at 5. Nothing else in this document moves a credential from a weaker answer to a stronger one.
+stay at 5. A token a local MCP server would otherwise be handed in its environment, answer 5, is at
+answer 3 when the server runs in an OpenShell sandbox and the token is held by an OpenShell provider
+the person created ([mcp-servers.md](mcp-servers.md)). Nothing else in this document moves a
+credential from a weaker answer to a stronger one.
 
 
 ## Clauses

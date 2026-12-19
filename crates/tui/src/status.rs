@@ -4274,6 +4274,7 @@ mod tests {
             name: "bb-42-0".into(),
             image: "python:3.13-slim".into(),
             hosts: hosts.iter().map(|host| host.to_string()).collect(),
+            bound: Vec::new(),
         };
         let lines = sandboxed_lines(&[
             (

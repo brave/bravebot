@@ -796,6 +796,11 @@ doctor-openshell-unsupported = not available: OpenShell runs on macOS and Linux
 doctor-openshell-gateway = gateway
 doctor-openshell-gateway-up = connected
 doctor-openshell-gateway-down = not connected: { $reason }
+# A provider a server declared for OpenShell names, under the server (SERVERS-32).
+doctor-openshell-provider = { $alias } provider { $provider }
+doctor-openshell-provider-endpointless = exists, and its profile { $profile } declares no endpoint
+# Where the providers could not be asked about at all.
+doctor-openshell-providers = providers
 doctor-aws-session = session
 doctor-aws-signed-in = signed in
 doctor-aws-bedrock-api-key = a Bedrock API key is set, and requests are sent with it in place of a signature
@@ -1974,6 +1979,7 @@ mcp-tools-needs-a-list = --tools needs a tool name or a comma-separated list of 
 mcp-exclude-tools-needs-a-list = --exclude-tools needs a tool name or a comma-separated list of tool names
 mcp-allowed-hosts-needs-a-list = --allowed-hosts needs a host name or a comma-separated list of host names
 mcp-openshell-needs-an-image = --openshell needs the image the server runs in, such as python:3.13-slim or node:22-slim
+mcp-provider-needs-a-pair = --provider needs an OpenShell provider and the hosts its token may be sent to, as my-github=api.github.com
 # Said before mcp add asks an image's registry for the digest a tag names now.
 mcp-image-pinning = pinning { $image } to the image its registry gives that name now
 mcp-image-pinned = pinned to { $image }
@@ -2038,6 +2044,9 @@ mcp-problem-apply-while-asking = apply_arguments needs ask_every_call to be fals
 mcp-problem-plan-covers = covered_tools must list tools that have apply_arguments
 mcp-problem-event-senders = event_senders must list at most 32 sender names, each non-empty, at most 128 bytes and with no control character and no character that draws as nothing or reorders text
 mcp-problem-scope = oauth_scopes must list scopes, each one word with no space
+mcp-problem-providers =
+    providers must list at most { $most } entries, each with a name of 1 to { $longest } lower-case letters, digits and -, starting with a letter and given once, and hosts, one or more, each also in allowed_hosts, none beginning *. and none under two entries
+mcp-problem-providers-without-openshell = providers is given only with backend openshell
 mcp-sign-in-needed = { $alias } needs you to sign in: run bravebot mcp auth { $alias } in a terminal. Nothing was sent to it.
 mcp-oauth-scope-needs-a-scope = --oauth-scope needs the scopes to ask the server for, each one word
 mcp-scopes = signs in with OAuth for: { $scopes }
@@ -2102,6 +2111,7 @@ mcp-allowed-hosts = may reach only: { $hosts }
 mcp-allowed-hosts-none = may reach no host
 # A server declared to run in an NVIDIA OpenShell sandbox, with the image it is made from.
 mcp-openshell = runs in an OpenShell sandbox made from { $image }, in manifest runs only
+mcp-provider = gets the token of the OpenShell provider { $provider }, which may be sent only to: { $hosts }
 # A server declared to run in OpenShell names a variable, which is not passed into a sandbox yet.
 servers-openshell-no-variables = a server that runs in OpenShell is passed no variables yet; remove variables and env from its declaration
 # A server declared to run in OpenShell names a file to read or a directory, which mean nothing inside its image.
@@ -2116,6 +2126,9 @@ servers-openshell-started = { $alias } runs in the OpenShell sandbox { $name }, 
 servers-openshell-removed = removed the OpenShell sandboxes sessions that ended left behind: { $names }
 # A server declared to run in OpenShell, on a platform OpenShell does not run on.
 servers-openshell-unsupported = { $alias } is not started: OpenShell runs on macOS and Linux
+# A server in OpenShell whose provider has none of its token hosts left once the session's allowed
+# hosts narrow the server's (SERVERS-32). OpenShell would withhold the provider's placeholder.
+servers-openshell-provider-unbound = { $alias } is not started: the hosts this session allows leave the OpenShell provider { $provider } no host its token may be sent to, so the server would run without it; allow one of its token hosts, or open the network
 mcp-directory = directory, which it may write: { $path }
 # The seconds a server has for its handshake and for each call, where a declaration gives either.
 mcp-timeouts = time allowed: { $startup } seconds to start, { $tool } seconds for each call
@@ -3722,6 +3735,12 @@ status-server-policy-left-out-reason = not on disk, and this platform grants no 
 status-server-openshell = sandbox
 status-server-openshell-sandbox = OpenShell { $name }, made from { $image }
 status-server-openshell-hosts = only { $hosts }
+# A row per OpenShell provider of a sandboxed server: the hosts its token may be sent to (SERVERS-32).
+status-server-openshell-token = token of { $provider }
+status-server-openshell-token-hosts = sent only to { $hosts }
+# The hosts a sandboxed server with providers may reach that receive no token.
+status-server-openshell-reach-only = reach only
+status-server-openshell-reach-only-none = none
 status-server-openshell-image-only = its image only, nothing of this machine
 status-server-openshell-offered = tools offered to
 status-server-openshell-manifest-runs = manifest runs only

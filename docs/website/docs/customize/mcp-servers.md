@@ -225,6 +225,95 @@ trusts, which is how its rules see each request's host. A program that pins cert
 connect. On macOS with Docker Desktop, the gateway's `supervisor_network_mode` has to be `"bridge"`,
 or creating a sandbox fails with "failed to connect to OpenShell server".
 
+### Images that run in OpenShell
+
+OpenShell 0.1.7 starts a sandbox from an image only where the image:
+
+- has an executable login shell at `/bin/sh`. A distroless image, such as
+  `ghcr.io/github/github-mcp-server`, does not start;
+- does not name root as its `USER`. One that leaves `USER` unset runs as a non-root account;
+- has no `WORKDIR`, or `/`, or one that account can write. An image whose `WORKDIR` is `/app`
+  does not start.
+
+bravebot's rules then let the server read the system directories (`/bin`, `/usr`, `/lib`, `/etc`)
+and its working directory, and nothing else, so its files have to be under one of them: a server
+kept in `/app` cannot load. A server that downloads itself as it starts reaches its registry only
+through the allowed hosts, and OpenShell refuses npm's request for a scoped package, so
+`npx @scope/name` never starts.
+
+Most prebuilt MCP server images miss one of these, and a few lines of Dockerfile fix that. For the
+GitHub server in Docker's `mcp/github`:
+
+```dockerfile
+FROM mcp/github
+RUN mkdir -p /usr/local/lib && cp -r /app /usr/local/lib/github-mcp
+WORKDIR /
+ENTRYPOINT ["node", "/usr/local/lib/github-mcp/dist/index.js"]
+```
+
+Build it with the container engine OpenShell's gateway uses, then add it with its image ID, since
+an image built here has no registry to give a digest. The provider is the one the next section
+creates:
+
+```sh
+docker build -t local/github-mcp:openshell .
+bravebot mcp add github \
+  --openshell "local/github-mcp:openshell@$(docker image inspect -f '{{.Id}}' local/github-mcp:openshell)" \
+  --allowed-hosts api.github.com --provider my-github=api.github.com \
+  -- node /usr/local/lib/github-mcp/dist/index.js
+```
+
+### A token for a server in OpenShell
+
+A server in a sandbox is never given your environment, so it gets a token through an OpenShell
+*provider* instead: a credential you create in OpenShell once, which bravebot never reads, creates or
+deletes. The server sees only a placeholder where the token would be, and OpenShell puts the real
+value into a request only when that request goes to one of the hosts you name for it.
+
+First import a profile that declares the credential and no endpoints of its own. A profile with
+endpoints adds network rules the moment its provider is attached, which you never approved, so
+bravebot refuses to start a server with one:
+
+```yaml
+id: github-token
+display_name: GitHub token (endpointless)
+description: A GitHub token whose hosts the sandbox policy decides
+category: source_control
+credentials:
+  - name: api_token
+    description: GitHub personal access token
+    env_vars: [GITHUB_PERSONAL_ACCESS_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+```
+
+```sh
+openshell profile import --file github-token.yaml
+openshell provider create --name my-github --type github-token --credential GITHUB_PERSONAL_ACCESS_TOKEN
+```
+
+Then name the provider and the hosts its token may go to. Each host must also be in
+`--allowed-hosts`; up to four providers can be given:
+
+```sh
+bravebot mcp add github --openshell python:3.13-slim --allowed-hosts api.github.com,httpbin.org \
+  --provider my-github=api.github.com -- python3 -u server.py
+```
+
+The question, `get` and `list` name each provider and its token hosts, and `/status` shows which
+hosts receive a token and which are reach only. A request that carries the placeholder to any other
+allowed host, here `httpbin.org`, is refused by OpenShell with HTTP 403
+`credential_endpoint_mismatch`.
+
+Before the sandbox is made, the session checks that each provider exists in OpenShell's active
+workspace and that its profile declares no endpoint, and after the rules load it waits until
+OpenShell reports each provider ready; the server starts only then. A token host the session's own
+list leaves out is not bound, and a provider left with no token host, as under a closed network,
+stops the start. `bravebot doctor` names each provider under its server and fails where one is
+missing or its profile declares endpoints. Deleting or changing the provider while the server runs
+does not reach it: its calls to a token host fail until `/mcp` starts it again.
+
 ### Headers for a service
 
 A hosted service often wants a token. `--bearer-env GITHUB_PERSONAL_ACCESS_TOKEN` sends

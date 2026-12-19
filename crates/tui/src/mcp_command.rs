@@ -277,12 +277,22 @@ pub(crate) fn list(session: &mut Session, settings: &Settings, state: Option<&Pa
             .as_ref()
             .map(crate::status::manifest_only)
             .unwrap_or_default();
+        let sandboxed = session
+            .servers
+            .session
+            .as_ref()
+            .map(bravebot_agent::mcp::Session::sandboxed)
+            .unwrap_or_default();
         session.note(t!(mcp_command_running));
         for server in running {
+            let alias = server.0.clone();
             session.note(format!(
                 "  {}",
                 crate::status::offering(std::slice::from_ref(&server), &manifest_only)
             ));
+            for row in token_lines(&sandboxed, &alias) {
+                session.note(row);
+            }
         }
     }
     if !others.is_empty() {
@@ -300,6 +310,17 @@ pub(crate) fn list(session: &mut Session, settings: &Settings, state: Option<&Pa
         session.note(t!(mcp_command_plugin_off, plugin = shown(plugin).as_str()));
     }
     session.note(t!(mcp_command_remove_hint));
+}
+
+/// The rows under a running server that say which of its hosts receive an OpenShell provider's
+/// token and which it may only reach; none for a server with no provider (SERVERS-31).
+fn token_lines(sandboxed: &[(String, bravebot_agent::mcp::Sandboxed)], alias: &str) -> Vec<String> {
+    sandboxed
+        .iter()
+        .filter(|(held, _)| held == alias)
+        .flat_map(|(_, sandbox)| sandbox.token_rows())
+        .map(|(label, value)| format!("    {label}: {value}"))
+        .collect()
 }
 
 fn reconnect<A: Asker + ?Sized>(
@@ -576,6 +597,36 @@ fn through_the_program(root: &Path, args: &[&str]) -> Ran {
 pub(crate) mod tests {
     use super::*;
     use crate::state::Speaker;
+
+    /// SERVERS-31: a person who approved a token needs `/mcp` to say which hosts receive it, under
+    /// that server's row and no other's, and to say apart the hosts the server only reaches. The
+    /// regressions it rejects are token rows shown under the wrong server, and a token row for a
+    /// server that has no provider, or for one not in an OpenShell sandbox at all.
+    #[test]
+    fn mcp_names_the_token_hosts_of_each_provider_under_its_server_and_nothing_without_one() {
+        let sandboxed = |bound: Vec<(String, Vec<String>)>| bravebot_agent::mcp::Sandboxed {
+            name: "bb-42-0".into(),
+            image: "python:3.13-slim".into(),
+            hosts: vec!["api.github.com".into(), "httpbin.org".into()],
+            bound,
+        };
+        let servers = vec![
+            (
+                "github".to_string(),
+                sandboxed(vec![("my-github".into(), vec!["api.github.com".into()])]),
+            ),
+            ("plain".to_string(), sandboxed(Vec::new())),
+        ];
+        assert_eq!(
+            token_lines(&servers, "github"),
+            vec![
+                "    token of my-github: sent only to api.github.com".to_string(),
+                "    reach only: httpbin.org".to_string(),
+            ]
+        );
+        assert!(token_lines(&servers, "plain").is_empty());
+        assert!(token_lines(&servers, "native").is_empty());
+    }
 
     /// Nobody to ask: a command that puts a question here is a command that reached the road a start
     /// takes, which none of these may.

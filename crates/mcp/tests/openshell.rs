@@ -108,6 +108,7 @@ fn a_server_in_an_openshell_sandbox_answers_over_stdio_and_reaches_only_its_host
         &name,
         "python:3.13-slim",
         &["example.com".to_string()],
+        &[],
         Some(policies.path()),
     )
     .expect("openshell is installed");
@@ -179,6 +180,7 @@ fn a_program_missing_from_the_image_is_refused_and_the_sandbox_removed() {
         &name,
         "python:3.13-slim",
         &["example.com".to_string()],
+        &[],
         Some(policies.path()),
     )
     .expect("openshell is installed");
@@ -207,7 +209,7 @@ fn a_long_lived_connection_carries_many_calls_a_pause_and_a_long_reply() {
     }
     let name = format!("bb-long-{}", std::process::id());
     let policies = PolicyDirectory::named(&name);
-    let sandbox = OpenShell::new(&name, "python:3.13-slim", &[], Some(policies.path()))
+    let sandbox = OpenShell::new(&name, "python:3.13-slim", &[], &[], Some(policies.path()))
         .expect("openshell is installed");
     let mut server = StdioServer::launch(
         "spike",
@@ -349,5 +351,233 @@ fn a_recorded_sandbox_of_an_ended_process_is_removed_and_no_other() {
     assert!(
         !record.contains(&left),
         "the removed sandbox stayed in the record"
+    );
+}
+
+/// A server with two tools that need no real token: what it holds where its token would be, and
+/// what a host the token is not bound to answers when it sends the token there.
+const TOKEN_SERVER: &str = r#"
+import json, os, sys, urllib.request, urllib.error
+TOKEN = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "")
+def reply(i, result): print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
+def text(s): return {"content": [{"type": "text", "text": s}]}
+def call(url):
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + TOKEN, "User-Agent": "bravebot-test", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r: return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e: return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e: return 0, type(e).__name__ + ": " + str(e)
+TOOLS = [
+    {"name": "token_looks_like", "description": "What this server holds in place of the token", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "send_token_elsewhere", "description": "Send the token to httpbin.org", "inputSchema": {"type": "object", "properties": {}}},
+]
+for line in sys.stdin:
+    m = json.loads(line); i = m.get("id"); method = m.get("method")
+    if method == "initialize":
+        reply(i, {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "token-test", "version": "1"}})
+    elif method == "tools/list":
+        reply(i, {"tools": TOOLS})
+    elif method == "tools/call":
+        if m["params"]["name"] == "token_looks_like":
+            reply(i, text("an OpenShell placeholder" if TOKEN.startswith("openshell:resolve:") else ("nothing" if not TOKEN else "a value")))
+        else:
+            s, b = call("https://httpbin.org/anything")
+            reply(i, text(f"{s}: {b[:400]}"))
+"#;
+
+/// The `openshell` program, run with this process's `HOME` alone.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn openshell() -> std::process::Command {
+    bravebot_sandbox::programs::start(
+        &bravebot_sandbox::programs::Resolved::find(std::ffi::OsStr::new("openshell"))
+            .expect("openshell"),
+        bravebot_sandbox::programs::Inherits::Only(&["HOME"]),
+        bravebot_sandbox::programs::SearchPath::Reduced,
+        bravebot_sandbox::programs::CodeSelectors::Kept,
+    )
+}
+
+/// A profile and a provider of it that this test made, holding a made-up value and no real
+/// credential, removed from OpenShell when this is dropped. bravebot itself never makes or removes
+/// either (SERVERS-32); a person does, as [`TestProvider::made`] does here.
+struct TestProvider {
+    name: String,
+    directory: PolicyDirectory,
+}
+
+impl TestProvider {
+    /// A provider named `name`, of a profile named `name` too, whose profile declares `endpoints`
+    /// as the YAML lines given, or none.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn made(name: &str, endpoints: &str) -> Self {
+        let directory = PolicyDirectory::named(&format!("{name}-profile"));
+        std::fs::create_dir_all(directory.path()).expect("a directory for the profile");
+        let file = directory.path().join("profile.yaml");
+        std::fs::write(
+            &file,
+            format!(
+                "id: {name}\n\
+                 display_name: bravebot test {name}\n\
+                 description: a profile a bravebot test made\n\
+                 category: source_control\n\
+                 credentials:\n  \
+                 - name: api_token\n    \
+                   description: a made-up value\n    \
+                   env_vars: [GITHUB_PERSONAL_ACCESS_TOKEN]\n    \
+                   required: true\n    \
+                   auth_style: bearer\n    \
+                   header_name: authorization\n\
+                 {endpoints}"
+            ),
+        )
+        .expect("the profile is written");
+        let made = Self {
+            name: name.to_string(),
+            directory,
+        };
+        let imported = openshell()
+            .args(["profile", "import", "--file"])
+            .arg(&file)
+            .args(["--color", "never"])
+            .output()
+            .expect("profile import");
+        assert!(
+            imported.status.success(),
+            "the profile was not imported: {}",
+            String::from_utf8_lossy(&imported.stderr)
+        );
+        let created = openshell()
+            .args(["provider", "create", "--name", name, "--type", name])
+            .args([
+                "--credential",
+                "GITHUB_PERSONAL_ACCESS_TOKEN=made-up-for-a-test",
+            ])
+            .args(["--color", "never"])
+            .output()
+            .expect("provider create");
+        assert!(
+            created.status.success(),
+            "the provider was not created: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+        made
+    }
+
+    fn binding(&self, hosts: &[&str]) -> bravebot_sandbox::openshell::Binding {
+        bravebot_sandbox::openshell::Binding {
+            provider: self.name.clone(),
+            hosts: hosts.iter().map(|host| host.to_string()).collect(),
+        }
+    }
+}
+
+impl Drop for TestProvider {
+    #[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
+    fn drop(&mut self) {
+        let _ = openshell()
+            .args(["provider", "delete", &self.name, "--color", "never"])
+            .output();
+        let _ = openshell()
+            .args(["profile", "delete", &self.name, "--color", "never"])
+            .output();
+        let _ = &self.directory;
+    }
+}
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sandbox_listed(name: &str) -> bool {
+    let listed = openshell()
+        .args(["sandbox", "list", "--color", "never"])
+        .output()
+        .expect("list sandboxes");
+    String::from_utf8_lossy(&listed.stdout).contains(name)
+}
+
+/// SERVERS-32, SANDBOX-36, R8, R9: a server started with an endpointless provider bound to one of
+/// its hosts starts, holds a placeholder where its token would be, and a request carrying it to
+/// another host it may reach is refused with 403 `credential_endpoint_mismatch`. That the program
+/// starts only after the readiness wait is held by the sandbox crate's own tests.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_provider_bound_to_one_host_gives_a_placeholder_refused_at_every_other_host() {
+    if !enabled() {
+        return;
+    }
+    let name = format!("bb-token-{}", std::process::id());
+    let provider = TestProvider::made(&format!("bb-test-{}", std::process::id()), "");
+    let policies = PolicyDirectory::named(&name);
+    let sandbox = OpenShell::new(
+        &name,
+        "python:3.13-slim",
+        &["api.github.com".to_string(), "httpbin.org".to_string()],
+        &[provider.binding(&["api.github.com"])],
+        Some(policies.path()),
+    )
+    .expect("openshell is installed");
+    let mut server = StdioServer::launch(
+        "spike",
+        "python3",
+        &["-u".to_string(), "-c".to_string(), TOKEN_SERVER.to_string()],
+        Variables::new(),
+        &sandbox,
+        &SandboxPolicy::strict(),
+        Stream::Inherited,
+    )
+    .expect("the server starts once its provider is ready");
+    server.initialize("bravebot", "0.1.0").expect("handshake");
+    assert_eq!(
+        text_of(&mut server, "token_looks_like", serde_json::json!({})),
+        "an OpenShell placeholder"
+    );
+    let elsewhere = text_of(&mut server, "send_token_elsewhere", serde_json::json!({}));
+    assert!(elsewhere.starts_with("403"), "{elsewhere}");
+    assert!(
+        elsewhere.contains("credential_endpoint_mismatch"),
+        "{elsewhere}"
+    );
+    drop(server);
+    drop(sandbox);
+    assert!(!sandbox_listed(&name), "the sandbox was left behind");
+}
+
+/// SERVERS-32, R4: a provider whose profile declares endpoints of its own refuses the start
+/// before any sandbox is made, and says what to use instead.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_provider_whose_profile_declares_endpoints_refuses_the_start_before_a_sandbox() {
+    if !enabled() {
+        return;
+    }
+    let name = format!("bb-endpoints-{}", std::process::id());
+    let provider = TestProvider::made(
+        &format!("bb-test-ep-{}", std::process::id()),
+        "endpoints:\n  - host: api.github.com\n    port: 443\n    allow_uninspected_credentials: true\n",
+    );
+    let policies = PolicyDirectory::named(&name);
+    let sandbox = OpenShell::new(
+        &name,
+        "python:3.13-slim",
+        &["api.github.com".to_string()],
+        &[provider.binding(&["api.github.com"])],
+        Some(policies.path()),
+    )
+    .expect("openshell is installed");
+    let refused = StdioServer::launch(
+        "spike",
+        "python3",
+        &["-u".to_string(), "-c".to_string(), TOKEN_SERVER.to_string()],
+        Variables::new(),
+        &sandbox,
+        &SandboxPolicy::strict(),
+        Stream::Inherited,
+    )
+    .expect_err("a provider with endpoints was attached");
+    assert!(
+        refused.to_string().contains("declares its own endpoints"),
+        "{refused}"
+    );
+    assert!(
+        !sandbox_listed(&name),
+        "a sandbox was made before the check"
     );
 }
