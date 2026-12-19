@@ -1590,9 +1590,8 @@ mod tests {
         );
     }
 
-    /// A writer that is blocked on a peer that reads nothing retries in slices, and it is not kept
-    /// from taking the socket back by a reader that is waiting for it. This is the case the reader
-    /// above has to win: the writer is the one that would otherwise hold the socket.
+    /// A reader waiting for a message the peer sent is not kept off the socket by a writer that is
+    /// blocked on a peer that reads nothing and retakes `io` after each write slice.
     #[test]
     fn a_blocked_writer_does_not_hold_back_a_reader() {
         let (mut client, to_server, server) =
