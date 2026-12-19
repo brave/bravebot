@@ -128,6 +128,10 @@ user cannot tell was ever in the file.
 taken out and counted. The same removal is made on the text of a program's output that the planner
 may read ([RUN-21](tools/run.md#RUN-21)), which no screen draws.
 
+A picture or a PDF read from a directory the trust map vouches for is not held in a slot kept from the
+model ([READ-5](tools/read-file.md#READ-5)): the person is shown one row saying what it is, its size
+and that it is attached to the next message, and no base64.
+
 A picture or a PDF held in a slot is shown as the driver's rows about it and never as the first
 lines of the `data:` URI it is held as, which are base64 that tells a person nothing. The rows say
 what it is (a picture with its media type, or a PDF), its size in bytes, the name it is held under,

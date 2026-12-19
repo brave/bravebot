@@ -49509,7 +49509,9 @@ fn vet_a_picture(
         name,
         file,
         read,
-        trusting_the_workspace(),
+        // Not vouched for: a picture from a vouched directory is attached without a vet (READ-5),
+        // and these tests are about the route a picture takes when nobody vouched for it.
+        bravebot_core::trust::TrustStore::new("/work"),
         check,
         task,
         cache,
@@ -88774,7 +88776,8 @@ fn a_picture_is_never_shown_to_the_planner() {
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
 
-    // The workspace is vouched for, so the file's *text* would have been readable. A picture is not.
+    // Nobody vouched for the workspace, so the file's text would have been quarantined too. A picture
+    // from a vouched directory is attached (READ-5); this is the property for one that is not.
     let outcome = turns::run_with_trust(
         &config,
         &egress,
@@ -88782,7 +88785,7 @@ fn a_picture_is_never_shown_to_the_planner() {
         &Task::new("look at the screenshot"),
         &mut bravebot_agent::confirm::Unattended,
         &mut sink,
-        trusting_the_workspace(),
+        bravebot_core::trust::TrustStore::new("/work"),
     )
     .expect("turn runs");
     assert!(outcome.clean, "no gate should have refused");
@@ -88833,7 +88836,7 @@ fn a_processor_is_given_a_picture_as_a_picture() {
         &Task::new("what is in the screenshot"),
         &mut bravebot_agent::confirm::Unattended,
         &mut sink,
-        trusting_the_workspace(),
+        bravebot_core::trust::TrustStore::new("/work"),
     )
     .expect("turn runs");
 
@@ -88870,7 +88873,8 @@ fn blocks_shown_for_a_read_of(
 }
 
 /// What the person was shown, and the second request the planner got, for a turn whose planner
-/// reads `name` (holding `bytes`) in a workspace that is vouched for. `test` names the calling test.
+/// reads `name` (holding `bytes`) in a workspace nobody vouched for, which is the case a picture or a
+/// PDF stays held and kept from the model (READ-5). `test` names the calling test.
 fn a_vouched_read_of(
     test: &str,
     name: &str,
@@ -88897,7 +88901,7 @@ fn a_vouched_read_of(
         &mut bravebot_agent::confirm::Unattended,
         &mut reporter,
         &mut sink,
-        trusting_the_workspace(),
+        bravebot_core::trust::TrustStore::new("/work"),
         bravebot_core::programs::TrustedPrograms::new(),
         None,
         &bravebot_core::cancel::Cancel::new(),
@@ -88907,6 +88911,132 @@ fn a_vouched_read_of(
 
     let _first = received.recv().expect("first request");
     (reporter, received.recv().expect("second request"))
+}
+
+/// Every request a turn made, the rows the person was shown, for a planner that reads `name` from
+/// a directory `trust` speaks for. `configure` adjusts the config, as a roster listing would.
+fn a_read_of_a_file_under(
+    test: &str,
+    name: &str,
+    bytes: Vec<u8>,
+    trust: bravebot_core::trust::TrustStore,
+    configure: impl FnOnce(&mut Config),
+) -> (Vec<String>, bravebot_agent::report::RecordingReporter) {
+    let scratch = Scratch::new(&format!("trusted-read-{test}-{}", name.replace('.', "-")));
+    std::fs::write(scratch.path.join(name), bytes).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("read_file", &format!(r#"{{"path":"{name}"}}"#)),
+        reply_with("done"),
+    ]);
+    let mut config = config_for(&endpoint);
+    configure(&mut config);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("look at the file"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::Unattended,
+        &mut reporter,
+        &mut sink,
+        trust,
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    (
+        std::iter::from_fn(|| received.try_recv().ok()).collect(),
+        reporter,
+    )
+}
+
+/// READ-5. A picture or a PDF read from a directory the trust map vouches for is sent to the
+/// planner as a file in the next request, with nobody asked, as its text would have been. The
+/// result says so rather than that the file could not be shown, and the person is told it was
+/// attached rather than that it was kept from the model.
+#[test]
+fn a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking() {
+    for (name, bytes, marker, part) in [
+        ("shot.png", a_png(), "iVBORw0KGgo", "data:image/png;base64,"),
+        (
+            "notes.pdf",
+            a_pdf(),
+            "JVBERi",
+            "data:application/pdf;base64,",
+        ),
+    ] {
+        let (bodies, reporter) =
+            a_read_of_a_file_under("trusted", name, bytes, trusting_the_workspace(), |_| {});
+        let second = bodies.get(1).expect("the round after the read");
+        assert!(
+            second.contains(marker) && second.contains(part),
+            "{name}: the file did not reach the planner as a file: {second}"
+        );
+        assert!(
+            second.contains("read ") && second.contains("from a directory you trust"),
+            "{name}: the result does not say it was attached: {second}"
+        );
+        assert!(
+            !second.contains("could not be shown to you"),
+            "{name}: the planner was told the file could not be shown: {second}"
+        );
+        let rows = format!("{:?}", reporter.shown);
+        assert!(
+            !rows.contains("kept from the model") && !rows.contains(marker),
+            "{name}: the person was shown a kept-back block or the bytes: {rows}"
+        );
+    }
+}
+
+/// READ-5. A directory nobody vouched for keeps a PDF held and out of the planner's context, so
+/// the rule widened for a vouched directory and no further.
+#[test]
+fn a_pdf_in_a_directory_nobody_vouched_for_stays_held() {
+    let (bodies, _reporter) = a_read_of_a_file_under(
+        "unvouched",
+        "notes.pdf",
+        a_pdf(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        |_| {},
+    );
+    let second = bodies.get(1).expect("the round after the read");
+    assert!(
+        !second.contains("JVBERi"),
+        "a PDF nobody vouched for reached the planner: {second}"
+    );
+    assert!(
+        second.contains("ref:1"),
+        "the planner was not given a reference: {second}"
+    );
+}
+
+/// READ-5 and the roster. A model listed as taking no pictures is not sent one even from a vouched
+/// directory, since the request would be refused or the file read as words.
+#[test]
+fn a_model_listed_as_taking_no_pictures_is_not_sent_one_from_a_trusted_directory() {
+    let (bodies, _reporter) = a_read_of_a_file_under(
+        "roster",
+        "shot.png",
+        a_png(),
+        trusting_the_workspace(),
+        |config| {
+            let model = config.default_model.clone();
+            config.adopt_inputs(&model, &["text".to_string()]);
+        },
+    );
+    let second = bodies.get(1).expect("the round after the read");
+    assert!(
+        !second.contains("iVBORw0KGgo"),
+        "a picture reached a model listed as not taking one: {second}"
+    );
 }
 
 /// VIEW-3 for a picture. The person watching is shown a sentence about a picture read from a file:
@@ -89113,7 +89243,7 @@ fn a_picture_a_delegate_reads_is_described_by_what_the_delegate_can_do_with_it()
             &mut bravebot_agent::confirm::ApproveWrites,
             &mut reporter,
             &mut sink,
-            trusting_the_workspace(),
+            bravebot_core::trust::TrustStore::new("/work"),
             bravebot_core::programs::TrustedPrograms::new(),
             None,
             &bravebot_core::cancel::Cancel::new(),
@@ -126582,7 +126712,7 @@ fn a_name_that_is_there_or_matches_nothing_is_not_respelled() {
     );
 }
 
-/// READ-11. A picture read through another spelling is quarantined as any picture is, and an
+/// READ-11. A picture read through another spelling is described as any picture is, and an
 /// absolute path into an opened directory is respelled in its last component too.
 #[test]
 fn a_picture_and_an_absolute_path_are_respelled() {
@@ -126608,7 +126738,12 @@ fn a_picture_and_an_absolute_path_are_respelled() {
             Some(trust.clone()),
             &mut bravebot_agent::confirm::ApproveWrites,
         );
-        assert!(told.contains("ref:"), "{path}: no reference: {told}");
+        // A vouched directory attaches the picture (READ-5), which says "attached" where a held one
+        // says "ref:". The respelling note beside it is what this test is about.
+        assert!(
+            told.contains("ref:") || told.contains("is attached to the next message"),
+            "{path}: neither a reference nor an attachment: {told}"
+        );
         assert!(
             told.contains("differs only in the kind of space"),
             "{path}: {told}"

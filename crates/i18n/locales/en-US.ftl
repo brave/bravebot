@@ -6380,6 +6380,17 @@ tool-pdf = { $bytes ->
     [one] a PDF, { $bytes } byte, held as { $slot } and kept from the model
    *[other] a PDF, { $bytes } bytes, held as { $slot } and kept from the model
     }
+# The same two rows for a file read from a directory the person vouched for (READ-5). The model is
+# shown it, so the row says it was attached and not that it was kept back. The media type is one the
+# driver chose from a closed list and nothing the file holds is in either row.
+tool-picture-attached = { $bytes ->
+    [one] a picture, { $media }, { $bytes } byte, read from a trusted directory and attached for the model as { $slot }
+   *[other] a picture, { $media }, { $bytes } bytes, read from a trusted directory and attached for the model as { $slot }
+    }
+tool-pdf-attached = { $bytes ->
+    [one] a PDF, { $bytes } byte, read from a trusted directory and attached for the model as { $slot }
+   *[other] a PDF, { $bytes } bytes, read from a trusted directory and attached for the model as { $slot }
+    }
 # The row after either of those: how a person looks at what the model has not seen. A copy to open
 # comes from a write the person approves or from a vetting question. A mode can answer either
 # without drawing anything, so the row says what the vetting question does and not that it is asked.

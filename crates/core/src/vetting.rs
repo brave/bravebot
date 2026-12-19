@@ -250,9 +250,18 @@ pub struct Attached {
     pub(crate) slot: crate::slot::SlotId,
     pub(crate) media: String,
     pub(crate) data: Labelled<String>,
+    /// Whether the trust map vouched for the file, so nobody was asked. Decides only which
+    /// sentence the driver writes beside it, never whether it is attached.
+    pub(crate) by_the_trust_map: bool,
 }
 
 impl Attached {
+    /// Whether it was attached because the trust map vouches for the file it was read from,
+    /// rather than because `vet_content` let it through.
+    pub fn by_the_trust_map(&self) -> bool {
+        self.by_the_trust_map
+    }
+
     /// The reference the picture was promoted out of. A counter's name, never anything read.
     pub fn slot(&self) -> &crate::slot::SlotId {
         &self.slot
