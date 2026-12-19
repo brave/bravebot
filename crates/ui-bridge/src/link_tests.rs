@@ -22,6 +22,7 @@ fn a_turn_that_failed_after_setting(links: Vec<LinkSet>) -> CompletedTurn {
             asked_about: Default::default(),
             exposed: Default::default(),
             injected_facts: Default::default(),
+            loaded_tools: Vec::new(),
             links,
         },
         work: Default::default(),
@@ -109,4 +110,44 @@ fn a_turn_that_set_no_link_opens_no_record() {
     keep_the_links_of(&mut state, &project, &mut completed);
 
     assert!(state.handle.is_none());
+}
+
+/// TOOL-8: the tools a session has loaded are written to its record after each turn. A turn that
+/// ends with none loaded clears the names a record already holds, and one on a session with no
+/// record opens none. The faults this rejects: leaving the old names when the list is empty, so a
+/// tool the server stopped offering is offered again next turn, and opening a record for a session
+/// that never loaded a tool.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_empty_list_of_loaded_tools_clears_a_record_that_holds_names_and_opens_none() {
+    if !crate::bridge::test_profile::in_isolated_profile() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("a project directory");
+    let project = directory.path().to_path_buf();
+    let mut state = State::fresh(TrustStore::new(&project));
+
+    keep_the_loaded_tools_of(&mut state, &project, Vec::new());
+    assert!(
+        state.handle.is_none(),
+        "a session with none opened a record"
+    );
+
+    keep_the_loaded_tools_of(&mut state, &project, vec!["repo_map".to_string()]);
+    assert!(
+        state
+            .handle
+            .as_ref()
+            .is_some_and(|held| held.loaded_tools() == ["repo_map"]),
+        "a load was not written to the record"
+    );
+
+    keep_the_loaded_tools_of(&mut state, &project, Vec::new());
+    assert!(
+        state
+            .handle
+            .as_ref()
+            .is_some_and(|held| held.loaded_tools().is_empty()),
+        "the names stayed in the record after a turn that ended with none"
+    );
 }

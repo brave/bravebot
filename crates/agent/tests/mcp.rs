@@ -9587,6 +9587,107 @@ fn tools_under_the_threshold_are_offered_in_full_with_no_loader() {
     );
 }
 
+/// SERVERS-16, TOOL-8: a server's tool loaded on one turn is offered in full from the first request
+/// of the next turn of the session, after `load_tool`, and a call to it there is put to the person
+/// like any call to a server's tool and is not refused as unloaded. The turn hands back the name it
+/// loaded. The regressions it rejects are a deferred offer rebuilt with nothing loaded on every turn,
+/// which refuses the first call of the next turn, and a retained tool offered in front of
+/// `load_tool`, which moves the tools after it and rewrites the cache from there.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_server_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next() {
+    const LOADED_AS: &str = FORECAST;
+    let scratch = Scratch::new("deferred-retained");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let turn_of = |task: Task, replies: Vec<String>, confirmer: &mut Answering| {
+        let (endpoint, chat) = serve_chat(replies);
+        let mut config = config_for(&endpoint);
+        config.defer_mcp_tools_above = Some(1);
+        let completed = turn::resume(
+            &config,
+            &Egress::new(),
+            &workspace,
+            &task.with_mcp(Some(session.clone())),
+            &mut bravebot_agent::Conversation::new(),
+            confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            TrustStore::new(bravebot_agent::workspace::key_of(workspace.root())),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        );
+        completed.outcome.expect("the turn runs");
+        (rounds(&chat), completed.decisions)
+    };
+
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    let (first_turn, decisions) = turn_of(
+        Task::new("what is the forecast"),
+        vec![
+            tool_request("load_tool", r#"{"name":"weather:get_forecast"}"#),
+            reply_with("done"),
+        ],
+        &mut confirmer,
+    );
+    assert_eq!(
+        decisions.loaded_tools,
+        [LOADED_AS],
+        "the turn did not hand back the server tool it loaded"
+    );
+    assert!(
+        !offered_names(&first_turn[0]).contains(&FORECAST.to_string()),
+        "the control turn offered the tool before loading it"
+    );
+    assert!(
+        answer_to_the_call(&first_turn[1]).contains("stays loaded for the rest of this session"),
+        "the answer to the load does not say how long it lasts: {}",
+        answer_to_the_call(&first_turn[1])
+    );
+
+    let (second_turn, again) = turn_of(
+        Task::new("and tomorrow").with_loaded_tools(decisions.loaded_tools.clone()),
+        vec![
+            tool_request(FORECAST, r#"{"city":"Paris"}"#),
+            reply_with("done"),
+        ],
+        &mut confirmer,
+    );
+    let [begin, after_call, ..] = second_turn.as_slice() else {
+        panic!("the second turn made {} rounds", second_turn.len());
+    };
+    let offered = offered_names(begin);
+    let position = |name: &str| offered.iter().position(|offered| offered == name);
+    assert!(
+        position(FORECAST) > position("load_tool") && position(FORECAST).is_some(),
+        "the retained tool was not offered after load_tool on the first request: {offered:?}"
+    );
+    assert_eq!(
+        offered.len(),
+        offered_names(&first_turn[0]).len() + 1,
+        "the retained tool changed the rest of the list: {offered:?}"
+    );
+    assert!(
+        !answer_to_the_call(after_call).contains("not loaded"),
+        "the call was refused as unloaded: {}",
+        answer_to_the_call(after_call)
+    );
+    assert_eq!(
+        confirmer.calls.len(),
+        1,
+        "the call was not put to the person once: {:?}",
+        confirmer.calls
+    );
+    assert_eq!(
+        again.loaded_tools,
+        [LOADED_AS],
+        "a turn that loaded nothing new dropped what the session had loaded"
+    );
+}
+
 /// The description of the `load_tool` a request offered, or nothing where it offered none.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn loader_description(request: &str) -> String {

@@ -1003,7 +1003,7 @@ Loading changes what is sent and not who is asked: a loaded tool still asks you 
 A `reader` or `checker` delegate, a delegate left with no server, and a run limited with `--tools` are
 offered no `load_tool`.
 A number or a size like `"20k"`; anything else, and zero, leaves every tool in full, which is the
-default. It lasts a turn, so a later turn loads again.
+default. A load lasts the session.
 
 A project's `.bravebot/settings.json` or `settings.local.json` may lower the size, or state one where
 your own `~/.bravebot/settings.json` and a file named with `--settings` state none. It cannot raise

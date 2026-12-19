@@ -2851,6 +2851,9 @@ struct Reported<'a> {
     rounds_taken: &'a mut usize,
     worked_out: &'a mut Worked,
     injected_facts: &'a mut std::collections::BTreeSet<String>,
+    // The names `load_tool` loaded on this session, written when the rounds end whatever way they
+    // ended, so a turn that fails after a load still hands it back (TOOL-8).
+    loaded_tools: &'a mut Vec<String>,
     // The links `set_link` recorded, written when the rounds end whatever way they ended, so a
     // turn that fails after recording one still hands it back (SETLINK-2).
     links: &'a mut Vec<crate::links::LinkSet>,
@@ -2965,6 +2968,9 @@ struct State<'s> {
     /// Which of the tools that results name the turn's list holds, and which it holds back for
     /// `load_tool`, built where the list settles and moved by each load (TOOL-6, TOOL-8).
     beside: tools::Beside,
+    /// The names of the tools loaded with `load_tool` on this session, in the order they were
+    /// loaded: the ones the turn started with, then each load the rounds make (TOOL-8).
+    loaded_tools: Vec<String>,
     mcp: Option<(crate::mcp::Offer, crate::mcp::CheckCost)>,
     servers: Option<&'s mut crate::lsp::LanguageServers>,
     hook_notices: &'s mut Vec<String>,
@@ -3150,6 +3156,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     // creates, child scopes and jobs included, is cleaned up before this returns and before the
     // decisions are copied.
     let mut injected_facts = task.injected_facts.clone();
+    let mut loaded_tools = task.loaded_tools.clone();
     let mut links = Vec::new();
     let mut outcome = answer_the_turn(
         inputs,
@@ -3167,6 +3174,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
             rounds_taken,
             worked_out,
             injected_facts: &mut injected_facts,
+            loaded_tools: &mut loaded_tools,
             links: &mut links,
         },
     );
@@ -3176,6 +3184,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
         asked_about: policy.asked().clone(),
         exposed: policy.exposed().clone(),
         injected_facts,
+        loaded_tools,
         links,
     };
     if let Ok(outcome) = &mut outcome {
@@ -3237,6 +3246,7 @@ where
         rounds_taken,
         worked_out,
         injected_facts: injected_slot,
+        loaded_tools: loaded_slot,
         links: links_slot,
     } = reported;
     let sources = workspace.sources();
@@ -4109,7 +4119,7 @@ where
     // to the stalled figure the way a plan run charges the same wait (MANIFEST-15). A run holding
     // no server puts none and adds nothing. A delegate holding a server is offered a list already
     // settled, so it puts none either, and its figure is the usage alone.
-    let (mcp, settled_wait) = match delegate_servers {
+    let (mut mcp, settled_wait) = match delegate_servers {
         Some(settled) => (settled, std::time::Duration::ZERO),
         None => {
             let mut waiting = crate::confirm::Timed::new(confirmer);
@@ -4209,6 +4219,21 @@ where
     // only beside `load_tool`, in a result whose situation is the held tool's (TOOL-8). Kept on
     // the rounds' state, since a load moves a tool from the second set to the first.
     let beside = tools::Beside::on(held_tools(&reach, &offered)).with_loadable(&deferred.names());
+    // The tools loaded earlier in the session are offered again after `load_tool`, in the order
+    // they were loaded, so the list in front of them is the previous turn's and the provider's
+    // prompt cache still matches it. A delegate that inherited its parent's list is sent it as it
+    // was, and a delegate has its own list and loads for itself, so neither is given the session's
+    // names (TOOL-8, DELEGATE-35).
+    let (beside, loaded_tools) = match sections && task.delegate.is_none() {
+        true => setup::offer_retained_loads(
+            &task.loaded_tools,
+            &mut deferred,
+            &mut mcp,
+            beside,
+            &mut offered,
+        ),
+        false => (beside, Vec::new()),
+    };
     // The pipelines this turn leaves running. Held here so they end here: dropping this kills
     // whatever is still going, which is what keeps a background job from outliving the turn that
     // started it and becoming an effect nobody is watching.
@@ -4338,6 +4363,7 @@ where
         offered,
         deferred,
         beside,
+        loaded_tools,
         mcp,
         servers,
         hook_notices,
@@ -4401,6 +4427,7 @@ where
         worked_out,
     );
     *links_slot = state.links.clone();
+    *loaded_slot = state.loaded_tools.clone();
 
     let completion = completion?;
 

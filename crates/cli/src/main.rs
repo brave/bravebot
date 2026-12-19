@@ -1444,6 +1444,7 @@ fn prepare_the_run(
     // The kept facts a continued session has already had put in front of its planner (RECALL-9).
     if let Some(record) = &continued {
         task = task.with_injected_facts(record.injected_facts.clone());
+        task = task.with_loaded_tools(record.loaded_tools.clone());
     }
     for file in files {
         task = task.with_file(file);
@@ -2152,6 +2153,7 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
         }
         if let Some(held) = &carry {
             task = task.with_injected_facts(held.injected_facts.clone());
+            task = task.with_loaded_tools(held.loaded_tools.clone());
         }
         let record = match (turns, kept.as_deref()) {
             (0, _) => Ok(continued.take()),
@@ -2345,6 +2347,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         asked_about: _,
         exposed: _,
         injected_facts,
+        loaded_tools,
         // A run from the command line opens no panel and keeps no link.
         links: _,
     } = completed.decisions;
@@ -2356,6 +2359,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
                 conversation: conversation.snapshot(),
                 trust: trust.clone(),
                 injected_facts: injected_facts.clone(),
+                loaded_tools: loaded_tools.clone(),
             });
         }
         session = continued::keep(
@@ -2367,6 +2371,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
                 outcome: finished,
                 trust: &trust,
                 injected_facts: &injected_facts,
+                loaded_tools: &loaded_tools,
                 begins,
                 prompt_at,
                 agent,

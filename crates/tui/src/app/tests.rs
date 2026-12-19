@@ -1200,12 +1200,24 @@ fn a_task_built_with(
     prompt: &str,
     authority: &bravebot_core::file_authority::FileAuthority,
 ) -> Task {
-    let workspace = Workspace::new(root).expect("workspace");
     let stored = bravebot_session::sessions::Handle::begin(
         root,
         bravebot_session::sessions::Front::Terminal,
         bravebot_stamp::BUILD,
     );
+    a_task_built_from_the_record(session, root, prompt, authority, &stored)
+}
+
+/// [`a_task_built_with`] from a session record the test has already written to, for a test that
+/// reads what the record hands to the next turn.
+fn a_task_built_from_the_record(
+    session: &mut Session,
+    root: &std::path::Path,
+    prompt: &str,
+    authority: &bravebot_core::file_authority::FileAuthority,
+    stored: &bravebot_session::sessions::Handle,
+) -> Task {
+    let workspace = Workspace::new(root).expect("workspace");
     let run = RunSettings::from_settings(&bravebot_config::Settings::default());
     let wrote = whose_line(session);
     the_turn_task(
@@ -1213,7 +1225,7 @@ fn a_task_built_with(
         session,
         &Permissions::new(),
         &workspace,
-        &stored,
+        stored,
         &bravebot_core::credentials::Exposed::default(),
         authority,
         prompt,

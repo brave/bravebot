@@ -2012,7 +2012,10 @@ held back. `load_tool` takes
 [LOAD-1](tools/load-skill.md#LOAD-1) and [LOAD-2](tools/load-skill.md#LOAD-2) match a skill's: a name
 one character out, in another case or a prefix of one loads nothing, and nothing falls back to a
 nearest match. A load offers that tool's definition, exactly as it would have been offered, on the
-request after the one that loaded it, and for the rest of the turn.
+request after the one that loaded it, and for the rest of the session: the turn hands back the
+wire name of the tool, and a later turn of the session offers it from its first request, after
+`load_tool`, only where the person's list still holds it and the turn would offer it by name
+([TOOL-8](tools/tool-surface.md#TOOL-8)).
 
 A call to a tool that is on the list and not loaded is refused with the sentence to load it first,
 and is not put to the person or sent to the server. Loading changes what is offered and nothing
@@ -2042,6 +2045,7 @@ text is shown and decides nothing from it.
 `verified-by: bravebot_agent::mcp::a_name_close_to_a_deferred_tool_loads_nothing`
 `verified-by: bravebot_agent::mcp::a_call_to_a_deferred_tool_that_is_not_loaded_is_refused_and_reaches_no_one`
 `verified-by: bravebot_agent::mcp::a_loaded_tool_is_still_put_to_the_person_before_each_call`
+`verified-by: bravebot_agent::mcp::a_server_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next`
 `verified-by: bravebot_agent::mcp::tools_under_the_threshold_are_offered_in_full_with_no_loader`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it`

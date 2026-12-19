@@ -2996,7 +2996,7 @@ pub fn offer_tool_loader(tools: &mut Vec<Tool>, built_in: &[String], servers: &[
         "load_tool",
         format!(
             "Load a tool by its name, so that it is offered to you from your next request on and \
-             for the rest of this turn. These tools exist but are not shown to you until you name \
+             for the rest of this session. These tools exist but are not shown to you until you name \
              one, to keep this conversation short. A call to one of them before it is loaded is \
              refused. Only the names listed here exist; there is nothing to search.{listed}"
         ),

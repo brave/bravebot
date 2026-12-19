@@ -1263,6 +1263,51 @@ fn clearing_empties_the_injected_set() {
     assert!(fresh.injected_facts().is_empty());
 }
 
+/// TOOL-8: `/clear` begins a record of its own, so the tools the planner loaded in the old session
+/// are listed for loading again in the new one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn clearing_empties_the_loaded_tools() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-clear-loaded");
+    std::fs::create_dir_all(&root).expect("create");
+    let (mut workspace, mut session, mut stored, _conversation, _answers) =
+        a_session_to_branch(&root);
+    stored.set_loaded_tools(vec!["repo_map".to_string()]);
+
+    let (_, fresh) = clear_session(&mut session, &mut workspace, None);
+
+    assert_eq!(stored.loaded_tools(), ["repo_map"]);
+    assert!(fresh.loaded_tools().is_empty());
+}
+
+/// TOOL-8: the terminal builds a turn's task from the loaded tools the session record holds, in
+/// the order they were loaded, so a tool the planner loaded is offered from the next turn's first
+/// request.
+///
+/// Rejects: a task builder that does not pass the record's list on, and one that sorts it.
+#[test]
+fn a_turn_is_begun_with_the_tools_the_record_holds_as_loaded() {
+    let root = a_workspace_with_a_readme();
+    let mut session = Session::new("none").in_workspace(root.path());
+    let mut stored = bravebot_session::sessions::Handle::begin(
+        root.path(),
+        bravebot_session::sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    stored.set_loaded_tools(vec!["repo_map".to_string(), "lsp".to_string()]);
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_agent::workspace::trust_store(root.path()),
+    );
+
+    let task =
+        a_task_built_from_the_record(&mut session, root.path(), "map it", &authority, &stored);
+
+    assert_eq!(task.loaded_tools, ["repo_map", "lsp"]);
+}
+
 /// INSTR-12: a resumed session starts in the style the settings name, or in none, and a pick
 /// made with `/style` in the session before is not stored, so it does not come back.
 ///

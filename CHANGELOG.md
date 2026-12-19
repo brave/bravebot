@@ -34,6 +34,7 @@
  - Changed a desktop conversation with a ChatGPT account and no model being served to ask which model to use, and a start after an approved import to ask which configured model to use.
  - Changed the browser tools to say when a processor chose the element, and the dialog panel's Accept to wait until you have scrolled to the end.
  - Changed a program started through an asdf or pyenv shim to run in the filesystem root, and the shim to lose `HOME` or its place in the program lookup where a directory a stage may write lies inside the version manager's directory.
+ - Changed a tool loaded with `load_tool`, built-in or from a server, to stay offered for the rest of the session instead of the turn, so a later turn calls it without a refusal or an extra round and its first request reads the same cached tool list. A resumed session keeps the loaded tools. ([#5393](https://github.com/brave/bravebot/issues/5393))
  - Changed multi-turn tool conversations on OpenAI-compatible services to read the previous answer from the cache, which costs less per turn.
  - Fixed a program started on macOS being killed with signal 9 when another thread was in its first system call at the moment of the start. ([#5081](https://github.com/brave/bravebot/issues/5081))
  - Fixed Windows connecting to a remote host when a pasted, dropped, linked or named path was a network path such as `\\host\share\x`, in file tools, `request_path`, links, language server answers, ACP sessions, plugins, sandbox entries and imported transcripts. These paths are now refused from their text.
