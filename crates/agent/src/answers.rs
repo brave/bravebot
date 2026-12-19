@@ -73,6 +73,8 @@ impl<Rules> Answers<Rules> {
             exposed: decided_exposed,
             // The session's record holds it, not the answers.
             injected_facts: _,
+            // The session's record holds it, not the answers.
+            loaded_tools: _,
             // The session's record holds them, not the answers.
             links: _,
         } = decisions;
@@ -271,6 +273,7 @@ mod tests {
                         asked_about: AskedAbout::new(),
                         exposed: Exposed::new(),
                         injected_facts: Default::default(),
+                        loaded_tools: Vec::new(),
                         links: Vec::new(),
                     })
                 },

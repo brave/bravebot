@@ -949,6 +949,10 @@ fn begin(
             .as_ref()
             .map(|record| record.injected_facts.clone())
             .unwrap_or_default(),
+        loaded_tools: resumed
+            .as_ref()
+            .map(|record| record.loaded_tools.clone())
+            .unwrap_or_default(),
         event_read: None,
         kept,
         mcp: reached.session(),
@@ -1241,6 +1245,9 @@ struct Running<'a> {
     /// The keys of the kept facts already put in front of the planner on this session, so a fact
     /// is injected once (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
+    /// The tools the planner loaded with `load_tool` on this session, in the order it loaded them,
+    /// so each is offered from the first request of the next turn (TOOL-8).
+    loaded_tools: Vec<String>,
     /// The server and the fixed question the person asked, with `/event`, to have the oldest event
     /// of that server read in the next turn (SERVERS-29). Taken once by the turn that carries it.
     event_read: Option<(String, bravebot_core::processor::EventQuestion)>,
@@ -1409,6 +1416,7 @@ impl Running<'_> {
         Task::new(prompt.to_string())
             .with_mcp(self.mcp.clone())
             .with_injected_facts(self.injected_facts.clone())
+            .with_loaded_tools(self.loaded_tools.clone())
             .with_home(self.home.clone())
             .with_profile(self.profile.clone())
             .with_cache(bravebot_agent::home::cache())
@@ -1512,11 +1520,13 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
         // Taken whatever the turn's ending: what the planner was shown on a failed turn is not
         // shown again.
         self.injected_facts = completed.decisions.injected_facts.clone();
+        self.loaded_tools = completed.decisions.loaded_tools.clone();
         self.answers.adopt(completed.decisions);
         let spent = reporter.spent();
         let notices = reporter.notices().to_vec();
         if let Some(kept) = &mut self.kept {
             kept.handle.set_injected_facts(self.injected_facts.clone());
+            kept.handle.set_loaded_tools(self.loaded_tools.clone());
             kept.handle.set_touched(self.workspace.touched_record());
             match &completed.outcome {
                 Ok(outcome) => kept.after_a_turn(

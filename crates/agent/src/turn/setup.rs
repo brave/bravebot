@@ -668,3 +668,36 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
     }
     mcp
 }
+
+/// Offer again the tools the planner loaded with `load_tool` earlier in the session (TOOL-8,
+/// SERVERS-16), appended to `offered` in the order they were loaded, so the list in front of them
+/// is the one the previous turn ended with.
+///
+/// `retained` only selects: a name is looked for among what this turn holds back and in a deferred
+/// server offer, exactly as `load_tool` looks, and a name found in neither is dropped, so nothing
+/// is offered that the turn would not have offered by name. Returns the names that loaded, in
+/// order, and `beside` moved by each built-in tool loaded.
+pub(super) fn offer_retained_loads(
+    retained: &[String],
+    deferred: &mut tools::Deferred,
+    mcp: &mut Option<(crate::mcp::Offer, crate::mcp::CheckCost)>,
+    mut beside: tools::Beside,
+    offered: &mut Vec<Tool>,
+) -> (tools::Beside, Vec<String>) {
+    let mut loaded = Vec::new();
+    for name in retained {
+        if let Some(tool) = deferred.load(name) {
+            beside = beside.with_loaded(&tool.function.name);
+            offered.push(tool);
+            loaded.push(name.clone());
+        } else if let Some((offer, _)) = mcp
+            .as_mut()
+            .filter(|(offer, _)| offer.is_deferred() && offer.is_unloaded(name))
+            && let Some(tool) = offer.load(name)
+        {
+            offered.push(tool);
+            loaded.push(name.clone());
+        }
+    }
+    (beside, loaded)
+}

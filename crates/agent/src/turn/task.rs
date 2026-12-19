@@ -217,6 +217,14 @@ pub struct Task {
     /// Supplied by the session, which holds it across turns and resume. Empty by default, which is
     /// a caller that keeps nothing between turns: every turn then injects afresh.
     pub injected_facts: std::collections::BTreeSet<String>,
+    /// The tools the planner loaded with `load_tool` earlier in this session, in the order it
+    /// loaded them, which the turn offers from its first request (TOOL-8).
+    ///
+    /// Names only select among the tools the turn holds back: a name the turn does not hold back
+    /// is ignored. A delegate that inherited its parent's list is sent it as it was, so it ignores
+    /// them all. Supplied by the session, which holds them across turns. Empty by default, which
+    /// is a caller that keeps nothing between turns.
+    pub loaded_tools: Vec<String>,
     /// The user's instruction. The only trusted input.
     pub prompt: String,
     /// Why this prompt exists, where nobody typed it.
@@ -807,6 +815,7 @@ impl Task {
             open_loops: None,
             shows_open_loops: false,
             injected_facts: std::collections::BTreeSet::new(),
+            loaded_tools: Vec::new(),
             files: Vec::new(),
             attachments: Vec::new(),
             dropped_text: Vec::new(),
@@ -1031,6 +1040,13 @@ impl Task {
     /// Name the kept facts the session has already injected (RECALL-9).
     pub fn with_injected_facts(mut self, injected: std::collections::BTreeSet<String>) -> Self {
         self.injected_facts = injected;
+        self
+    }
+
+    /// Name the tools the session has loaded with `load_tool`, in the order they were loaded
+    /// (TOOL-8).
+    pub fn with_loaded_tools(mut self, loaded: Vec<String>) -> Self {
+        self.loaded_tools = loaded;
         self
     }
 

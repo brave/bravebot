@@ -837,6 +837,7 @@ pub(super) fn run_turn_animated(
     // Held by the record, which is written after the turn, so a resume does not inject again.
     if let Some(decisions) = &finished.decisions {
         stored.set_injected_facts(decisions.injected_facts.clone());
+        stored.set_loaded_tools(decisions.loaded_tools.clone());
     }
     // And what every turn did, so a resume can say what was left open (OPEN-6).
     let mut whole = session.work();
@@ -930,6 +931,7 @@ pub(super) fn finish_turn(
             asked_about,
             exposed,
             injected_facts: _,
+            loaded_tools: _,
             // Applied to the record above, before the turn was classified.
             links: _,
         }) => Carried {
@@ -1580,6 +1582,9 @@ pub(super) fn the_turn_task(
         // The kept facts already put in front of the planner on this session, so one is injected
         // once (RECALL-9).
         .with_injected_facts(stored.injected_facts().clone())
+        // The tools the planner loaded with `load_tool` on this session, so each is offered from
+        // the first request (TOOL-8).
+        .with_loaded_tools(stored.loaded_tools().to_vec())
         // The servers the session started, with a grant naming each. Their tools are offered once
         // a person has read the list, which the turn puts to them before it plans (SERVERS-8).
         .with_mcp(session.servers.session.clone())

@@ -103,6 +103,7 @@ fn tools_as_sent() -> Vec<Value> {
                     &mut table,
                     &["watch_file".to_string()],
                     &["alias:tool".to_string()],
+                    false,
                 );
                 tools::state_withheld_variables(&mut table);
                 sent.extend(

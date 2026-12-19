@@ -17,7 +17,7 @@ use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::{Egress, Request};
+use bravebot_net::{Egress, Purpose, Request};
 use sha2::{Digest as _, Sha256};
 
 /// The manifest types asked for, an index first, so a multi-platform image is pinned whole.
@@ -159,7 +159,11 @@ pub fn pinned(image: &str) -> Result<String, Unpinned> {
     let token = match reference.token_url() {
         Some(url) => {
             let answer = egress
-                .fetch(&mut policy, Request::get(url), label)
+                .fetch(
+                    &mut policy,
+                    Request::get(url).for_purpose(Purpose::ImageRegistry),
+                    label,
+                )
                 .map_err(|error| Unpinned::Unreachable(error.to_string()))?;
             if answer.status != 200 {
                 return Err(Unpinned::Refused(answer.status));
@@ -173,7 +177,9 @@ pub fn pinned(image: &str) -> Result<String, Unpinned> {
         None => None,
     };
 
-    let mut request = Request::get(reference.manifest_url()).header("Accept", ACCEPT);
+    let mut request = Request::get(reference.manifest_url())
+        .for_purpose(Purpose::ImageRegistry)
+        .header("Accept", ACCEPT);
     if let Some(token) = token {
         request = request.header("Authorization", format!("Bearer {token}"));
     }

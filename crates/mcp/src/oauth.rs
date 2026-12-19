@@ -25,7 +25,7 @@ use bravebot_config::Secret;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::RecordingSink;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use serde_json::Value;
 
 /// The most a metadata document may be before it is refused, so a body somebody sent cannot fill
@@ -223,6 +223,7 @@ fn get(address: &str) -> Result<Value, Failed> {
     )
     .map_err(|_| Failed::Denied)?;
     let request = Request::get(address)
+        .for_purpose(Purpose::McpSignIn)
         .header("accept", "application/json")
         .reply_within(std::time::Duration::from_secs(30))
         .refusing_redirects();

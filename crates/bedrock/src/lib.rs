@@ -39,7 +39,7 @@ use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use eventstream::FrameDecoder;
 use protocol::StreamEvent;
 use std::fmt;
@@ -1439,6 +1439,7 @@ impl Reply {
 /// the `x-amz-*` headers a signed request carries (BACKEND-77).
 fn bearer_request(url: String, host: String, body: Vec<u8>, token: &str) -> Request {
     Request::post(url, body)
+        .for_purpose(Purpose::Reply)
         .with_client_certificate()
         .header("content-type", "application/json")
         .header("host", host)
@@ -1479,6 +1480,7 @@ fn sign_request(
     );
 
     let mut http = Request::post(url, body)
+        .for_purpose(Purpose::Reply)
         .with_client_certificate()
         .header("content-type", "application/json")
         .header("host", host)

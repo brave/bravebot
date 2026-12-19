@@ -1317,7 +1317,7 @@ the query rather than widening it. See [Skills](../customize/skills.md).
 ## `load_tool`
 
 Loads a tool the turn holds back, so that its full definition is sent from the planner's next
-request to the end of the turn.
+request for the rest of the session.
 
 | Parameter | |
 |---|---|
@@ -1335,6 +1335,13 @@ the planner is told the listed names are the only ones. A load asks nobody. A ca
 tool before it is loaded is refused with the sentence to load it first, and runs nothing and asks
 nobody. A loaded tool is still asked about as it would have been.
 
+A tool stays loaded in the turns after the one that loaded it, so the planner does not load it
+again. Each later turn sends it from its first request, after `load_tool` and in the order the
+tools were loaded. A tool the later turn would not offer, such as a server tool whose server was
+removed, is not sent and is refused as before. `/clear` and a new session start with nothing
+loaded, a resumed session keeps what it had loaded, and a delegate that builds its own tool list is
+not given the tools you loaded.
+
 A name in a [definition's](../customize/agents.md) `tools:` line or in `--tools` is sent in full,
 so a turn whose list such a line settled holds nothing back. A tick of a self-paced loop is sent
 [`schedule_next`](#schedule_next) in full, and a turn in plan mode is sent
@@ -1350,7 +1357,8 @@ those results name it directly.
 
 The tool list is the front of what the model provider caches, so the request after a load writes
 the cache from the end of the list it had before. A loaded definition is added after every tool
-already sent, so the rest of that cached text is unchanged.
+already sent, so the rest of that cached text is unchanged. A later turn sends the tools loaded
+earlier in the same order, so its first request reads the same cached list.
 
 ## `ask_user`
 

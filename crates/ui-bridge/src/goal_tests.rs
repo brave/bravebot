@@ -287,6 +287,10 @@ enum Answers {
     /// As `Look`, with the first request answered after a couple of seconds, so a person can type
     /// while the turn is still running.
     LookSlowly,
+    /// The first request of a turn loads `repo_map` with `load_tool`, and the one after its result
+    /// ends the turn. A turn that starts with the tool already loaded loads it again, which
+    /// changes nothing.
+    Load,
 }
 
 /// The bodies of the planner's requests a [`service`] received, in order.
@@ -324,6 +328,10 @@ fn the_turns_answer(answers: Answers, answered: usize) -> (Value, &'static str) 
             json!({"name": "watch_file", "why": "to watch a.txt"}),
         ),
         (Answers::Watch, 1) => ("watch_file", json!({"path": "a.txt"})),
+        (Answers::Load, 0) => (
+            "load_tool",
+            json!({"name": "repo_map", "why": "to map the code"}),
+        ),
         _ => return (json!({"role": "assistant", "content": "done"}), "stop"),
     };
     let id = match answered {
@@ -1139,6 +1147,49 @@ fn a_prompt_the_person_sends_goes_before_the_check() {
     chat.settled();
     let bodies = chat.bodies.lock().unwrap().clone();
     assert!(bodies[2].contains("and then this"));
+}
+
+/// TOOL-8: a tool the planner loads in one desktop turn is offered in full from the first request of
+/// the next turn. The first turn loads `repo_map`, so its first request is the control that the tool
+/// is held back, and its second request is the control that a load offers it. The next turn's first
+/// request offers it only if the turn handed its loaded tools to the chat's record and the next turn
+/// was begun from the record.
+///
+/// Rejects: a turn that does not keep the tools it loaded (the `keep_the_loaded_tools_of` call after
+/// the turn), and a turn that does not begin with the tools the record holds (the
+/// `with_loaded_tools` call before it).
+#[test]
+fn a_tool_loaded_in_one_desktop_turn_is_offered_in_full_from_the_first_request_of_the_next() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut chat = served(Answers::Load);
+    chat.send("map the code");
+    chat.ended(1);
+    chat.send("and again");
+    chat.ended(2);
+    let bodies = chat.bodies.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 4, "two requests for each of two turns");
+    let offers = |at: usize| {
+        let request: Value = serde_json::from_str(&bodies[at]).unwrap();
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["function"]["name"] == "repo_map")
+    };
+    assert!(
+        !offers(0),
+        "the control: the first request offered repo_map before it was loaded"
+    );
+    assert!(
+        offers(1),
+        "the control: the request after the load did not offer repo_map"
+    );
+    assert!(
+        offers(2),
+        "the next turn's first request did not offer the tool the first turn loaded"
+    );
 }
 
 /// A `/loop` typed in the chat, as the window sends it.
