@@ -4199,7 +4199,12 @@ where
         .map(|(offer, _)| offer.unloaded())
         .unwrap_or_default();
     if sections && (deferred.holds_any() || !servers_unloaded.is_empty()) {
-        tools::offer_tool_loader(&mut offered, &deferred.names(), &servers_unloaded);
+        tools::offer_tool_loader(
+            &mut offered,
+            &deferred.names(),
+            &servers_unloaded,
+            task.delegate.is_some(),
+        );
     }
 
     // Whether a write tool is offered at all, which a run offered none cannot be nudged into.

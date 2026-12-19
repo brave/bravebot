@@ -32433,6 +32433,148 @@ fn the_command_lines_own_prompt_is_the_first_turn() {
     assert!(sent[1].contains("COMMAND-WORDS") && sent[1].contains("LINE-WORDS"));
 }
 
+/// The names of the tools a chat request offers, in the order it lists them.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tools_offered_by(body: &str) -> Vec<String> {
+    let request: serde_json::Value = serde_json::from_str(body).expect("a request body is JSON");
+    request["tools"]
+        .as_array()
+        .expect("a request carries tools")
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// A gateway whose model loads `repo_map` with `load_tool` on its first request, says it is done on
+/// its second, and answers every request after that with the same words. `repo_map` is held back
+/// from a turn's list, so a request offers it only after a load.
+fn a_gateway_that_loads_repo_map_once() -> Gateway {
+    a_gateway_following(
+        vec![
+            Model::Calls(
+                "load_tool",
+                r#"{"name":"repo_map","why":"to map the code"}"#.to_string(),
+            ),
+            Model::Words("done"),
+        ],
+        None,
+    )
+}
+
+/// TOOL-8, CLI-36: a tool a line loaded is offered from the first request of each later line, whether
+/// the run records its session or is incognito and carries it in memory, and the later lines hand it
+/// on again. The control is the first request of the run, which does not offer the tool, and the
+/// second, which does. The faults it rejects are a turn after the first that starts from the
+/// command line's own task and so offers only the tools every turn starts with, and a record
+/// rewritten with the list of the turn that did not load the tool, which the third line shows.
+#[test]
+fn a_tool_loaded_on_one_line_is_offered_from_the_first_request_of_each_later_line() {
+    for (name, flags) in [
+        ("recorded", &["--trust-input-lines"][..]),
+        ("incognito", &["--trust-input-lines", "--incognito"][..]),
+    ] {
+        let gateway = a_gateway_that_loads_repo_map_once();
+        let scratch = Scratch::new(&format!("cli-lines-loaded-tools-{name}"))
+            .with_settings(&settings_for(&gateway));
+
+        let mut run = LinesRun::start(&scratch, flags);
+        run.send(&prompt_line("LOAD-WORDS"));
+        run.until(|line| line.get("event").is_none());
+        run.send(&prompt_line("SECOND-WORDS"));
+        run.until(|line| line.get("event").is_none());
+        run.send(&prompt_line("THIRD-WORDS"));
+        let (_, status, stderr) = run.finish();
+        assert_eq!(status, Some(0), "{name}: {stderr}");
+
+        let sent = bodies(&gateway);
+        assert_eq!(sent.len(), 4, "{name}: {sent:?}");
+        let offers = |at: usize| tools_offered_by(&sent[at]).contains(&"repo_map".to_string());
+        assert!(
+            !offers(0),
+            "{name}: the control: the first request offered repo_map before it was loaded"
+        );
+        assert!(
+            offers(1),
+            "{name}: the control: the request after the load did not offer repo_map"
+        );
+        assert!(
+            offers(2),
+            "{name}: the second line's first request did not offer the tool the first loaded"
+        );
+        assert!(
+            offers(3),
+            "{name}: the third line's first request did not offer the tool the first loaded"
+        );
+    }
+}
+
+/// TOOL-8: a tool a line loaded in a plain terminal session is offered from the first request of the
+/// next line the person types. The control is the first request, which does not offer the tool, and
+/// the second, which does. The fault it rejects is a plain session that starts each line from the
+/// tools every line starts with.
+#[cfg(unix)]
+#[test]
+fn a_tool_loaded_on_one_plain_line_is_offered_from_the_first_request_of_the_next() {
+    let gateway = a_gateway_that_loads_repo_map_once();
+    let scratch = Scratch::new("cli-plain-loaded-tools").with_settings(&settings_for(&gateway));
+    in_a_terminal_conversing(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--plain", "--dangerously-skip-permissions"],
+        &[("> ", "load it\n"), ("> ", "and again\n")],
+    );
+    let sent = bodies(&gateway);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    let offers = |at: usize| tools_offered_by(&sent[at]).contains(&"repo_map".to_string());
+    assert!(
+        !offers(0),
+        "the control: the first request offered repo_map before it was loaded"
+    );
+    assert!(
+        offers(1),
+        "the control: the request after the load did not offer repo_map"
+    );
+    assert!(
+        offers(2),
+        "the next line's first request did not offer the tool the first line loaded"
+    );
+}
+
+/// TOOL-8: a process that carries on a recorded session with `--continue` offers a tool the session
+/// loaded from its first request. The control is the first process, which does not offer it until
+/// the load. The faults it rejects are a record written without the loaded names and a continued
+/// run that starts from the tools every run starts with.
+#[test]
+fn a_continued_run_offers_the_tool_the_session_loaded_from_its_first_request() {
+    let gateway = a_gateway_that_loads_repo_map_once();
+    let scratch = Scratch::new("cli-continue-loaded-tools").with_settings(&settings_for(&gateway));
+    let _ = requests(&gateway);
+    let (output, stdout, stderr) =
+        a_recorded_run(&scratch, &["--trust-workspace", "-p", "LOAD-WORDS"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let first = requests(&gateway);
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        !tools_offered_by(&first[0]).contains(&"repo_map".to_string()),
+        "the control: the first request offered repo_map before it was loaded"
+    );
+    assert!(
+        tools_offered_by(&first[1]).contains(&"repo_map".to_string()),
+        "the control: the request after the load did not offer repo_map"
+    );
+
+    let continued =
+        the_first_request_of_a_process(&gateway, &scratch, &["--continue", "-p", "NEXT-WORDS"]);
+    assert!(
+        continued.contains("LOAD-WORDS"),
+        "--continue did not carry the session: {continued}"
+    );
+    assert!(
+        tools_offered_by(&continued).contains(&"repo_map".to_string()),
+        "the continued run's first request did not offer the tool the session loaded"
+    );
+}
+
 /// TURN-16, ASK-7: a one-shot run puts no question to anybody, so the planner is told to say in its
 /// reply how the person can lift a quarantine, and a run reading lines sends its questions to the
 /// program feeding it, so it is not told that. The same prompt is sent both ways and only the input

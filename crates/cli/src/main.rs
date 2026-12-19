@@ -2176,6 +2176,11 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
                 continue;
             }
         };
+        // A turn carried on from a record offers the tools the record holds as loaded from its
+        // first request, as the first turn of a continued run does (TOOL-8).
+        if let Some(held) = &record {
+            task = task.with_loaded_tools(held.loaded_tools.clone());
+        }
         let (code, wrote, answered) = run_and_report(
             &prepared,
             &task,

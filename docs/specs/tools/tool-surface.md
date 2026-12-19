@@ -557,7 +557,9 @@ session. Such a turn offers a name it was passed from its first request, after `
 order, only where it holds the tool back and would offer it by name; any other name is ignored, so it
 is neither offered nor an error, and a call to it is refused as an unknown name is. A delegate's turn
 is not passed them: a delegate with its own list loads for itself, and one that inherited its
-parent's list is sent it as it was. A session's loads end with the session: `/clear` and a new
+parent's list is sent it as it was. A delegate with its own list is told in the load's answer and in
+`load_tool`'s description that a load lasts until it finishes its task, since its loads are not handed
+back to the session's record. A session's loads end with the session: `/clear` and a new
 session start with none, and a resumed session keeps the names its record holds. From the first
 request a result whose situation is a loaded tool's names the tool itself and does not send the
 planner to `load_tool`.
@@ -588,6 +590,10 @@ last list and it writes no more of the cache for them.
 `verified-by: bravebot_agent::deferred_tools::a_delegate_with_its_own_list_is_not_given_the_tools_the_session_loaded`
 `verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_named_directly_in_a_later_result`
 `verified-by: bravebot_agent::deferred_tools::the_description_and_the_answer_of_a_load_say_it_lasts_for_the_session`
+`verified-by: bravebot_agent::deferred_tools::a_delegate_is_not_told_its_load_lasts_for_the_session`
+`verified-by: bravebot_cli::running::a_tool_loaded_on_one_line_is_offered_from_the_first_request_of_each_later_line`
+`verified-by: bravebot_cli::running::a_tool_loaded_on_one_plain_line_is_offered_from_the_first_request_of_the_next`
+`verified-by: bravebot_cli::running::a_continued_run_offers_the_tool_the_session_loaded_from_its_first_request`
 `verified-by: bravebot_session::sessions::the_loaded_tools_survive_resume_in_order`
 `verified-by: bravebot_session::sessions::an_old_record_reads_with_no_loaded_tools`
 `verified-by: bravebot_tui::app::tests::instructions::clearing_empties_the_loaded_tools`

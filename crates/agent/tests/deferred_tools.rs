@@ -1544,10 +1544,12 @@ fn a_delegates_own_spec() -> bravebot_core::delegate::DelegateSpec {
 }
 
 /// TOOL-8, DELEGATE-35: a delegate that loads a tool is told the load lasts until it finishes its
-/// task, not for the rest of the session, because its loads are not handed back to the session's
-/// record. The regression it rejects is the session's wording given to a delegate, which tells it a
-/// tool stays loaded in a session that never holds it.
+/// task, not for the rest of the session, in the description of `load_tool` and in the answer to the
+/// load, because its loads are not handed back to the session's record. The regression it rejects is
+/// the session's wording given to a delegate in either place, which tells it a tool stays loaded in
+/// a session that never holds it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_delegate_is_not_told_its_load_lasts_for_the_session() {
     let sent = run(
@@ -1562,9 +1564,19 @@ fn a_delegate_is_not_told_its_load_lasts_for_the_session() {
         ],
         &mut Counting::default(),
     );
-    let [_, second, ..] = sent.as_slice() else {
+    let [first, second, ..] = sent.as_slice() else {
         panic!("the delegate made {} requests", sent.len());
     };
+    let all = functions(first);
+    let description = function(&all, "load_tool").expect("load_tool is offered")["description"]
+        .as_str()
+        .expect("a description")
+        .to_string();
+    assert!(
+        description.contains("until you finish this task")
+            && !description.contains("rest of this session"),
+        "the description of a delegate's load_tool does not say how long a load lasts: {description}"
+    );
     let told = answer(second);
     assert!(
         told.contains("stays loaded until you finish this task")
