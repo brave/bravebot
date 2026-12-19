@@ -21,6 +21,9 @@ documented-by: docs/website/docs/using/editors.md
 standard input and output, as newline-delimited JSON-RPC 2.0. `bravebot acp` is the same server
 started from the command line ([CLI-39](cli.md#CLI-39)), for a copy installed without the program.
 Both call `acp_loop::serve`, so the loop is one function, and every clause below holds for both.
+The desktop bundle carries `bravebot-acp` in its resources directory, beside `bravebot-rpc`.
+On Windows, where each version is installed into a directory of its own, the installer also copies the
+active version's to the install root, so the path in an editor's settings stays the same across updates.
 The editor draws the conversation and the agent runs it. The program is a projection of the
 session the desktop window uses, so the turn
 engine, the trust map and every question are the ones described in [prompting.md](prompting.md),
