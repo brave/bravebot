@@ -1850,10 +1850,15 @@ fn tolerant_surrogates(text: &str) -> std::borrow::Cow<'_, str> {
         i += consumed;
     }
     match repaired {
-        Some(bytes) => Cow::Owned(
-            String::from_utf8(bytes)
-                .expect("every byte copied is ascii or the fixed utf-8 of u+fffd"),
-        ),
+        Some(bytes) => {
+            #[expect(
+                clippy::expect_used,
+                reason = "every byte pushed above is ascii or u+fffd's utf-8 encoding, so this is always valid utf-8"
+            )]
+            let repaired = String::from_utf8(bytes)
+                .expect("every byte copied is ascii or the fixed utf-8 of u+fffd");
+            Cow::Owned(repaired)
+        }
         None => Cow::Borrowed(text),
     }
 }
@@ -1897,6 +1902,7 @@ fn paired_low_surrogate(bytes: &[u8], at: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
     use super::*;
 
     #[test]

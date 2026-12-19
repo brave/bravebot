@@ -367,6 +367,8 @@ fn a_tool_result_is_labelled_untrusted_and_private() {
 /// literal backslash, `u`, and four hex digits, exactly what a server cutting a string mid-escape
 /// would send.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
 fn a_reply_whose_text_holds_a_lone_surrogate_completes_instead_of_stalling() {
     let _spawning = one_at_a_time();
     let Some(sandbox) = sandbox_or_skip() else {

@@ -4,6 +4,8 @@
 //! untrusted, and that a server redirecting off the destination it was declared at does not
 //! have that hop followed for the asking.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+
 use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::label::Label;
