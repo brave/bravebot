@@ -791,6 +791,16 @@ mod tests {
         );
     }
 
+    /// Rejects a fallback that sends the reply when the session has no policy: with no gate to ask,
+    /// nothing leaves but the fixed sentence.
+    #[test]
+    fn a_task_result_is_withheld_when_the_session_has_no_policy() {
+        assert_eq!(
+            release_task_result::<NullSink>(None, "secret planner reply".to_string()),
+            TASK_RESULT_WITHHELD
+        );
+    }
+
     struct BlockingProvider {
         entered_tx: Option<Sender<()>>,
         release_rx: Option<Receiver<()>>,

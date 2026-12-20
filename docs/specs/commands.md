@@ -2544,3 +2544,4 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_tui::state::voice::a_long_failure_and_a_long_stop_are_cut_after_their_prefix`
 `verified-by: bravebot_voice::session::a_task_result_is_released_through_the_plan_and_the_trail_records_it`
 `verified-by: bravebot_voice::session::a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent`
+`verified-by: bravebot_voice::session::a_task_result_is_withheld_when_the_session_has_no_policy`
