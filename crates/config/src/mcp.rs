@@ -360,8 +360,8 @@ pub enum Problem {
     SendDelegateNumber,
     /// `trusted` is not `true` or `false`.
     Trusted,
-    /// `result_shapes` is not a map of tool words, each with a shape the grammar reads, or the
-    /// entry also says `trusted` (SERVERS-33). Names no part of the value.
+    /// `result_shapes` is not a map of tool words, each with a shape the grammar reads
+    /// (SERVERS-33). Names no part of the value.
     ResultShape,
     /// `result_shapes` and `trusted` are both set, so the server would be read two ways
     /// (SERVERS-33).

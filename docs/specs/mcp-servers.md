@@ -3864,8 +3864,8 @@ label the capability gives it and is a reference to the planner ([MCP-1](mcp.md#
   `[A-Za-z0-9_-]`, and is never empty. A list has 1 to 16 items. A server has at most 16 tools
   with a shape, and a tool name is checked as [SERVERS-8](#SERVERS-8) checks one. Any other key, any
   other type, a bound out of range, a duplicate field or value, or a part the grammar cannot read
-  is a problem of that entry, with one fixed sentence that names the tool and no word of the
-  server. Nothing falls back to `trusted`.
+  is a problem of that entry, with one fixed sentence that names no part of the value and no word
+  of the server. Nothing falls back to `trusted`.
 - **A result fits only where all of it fits.** The reader is `bravebot_mcp::shape::read`, a function
   of the shape, the text and the name of the tool that has no `declassify` and is handed to the gate
   as a function pointer. The text is at most 8 KiB and one JSON object (a duplicate key and a
