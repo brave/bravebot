@@ -158,7 +158,8 @@ pub struct Command {
     pub span: Span,
     /// The `|`, `||`, `;` or `&&` that started this command where it was written directly onto
     /// the end of the previous word, as in `--format=%h|%an`. Such a character is often meant as
-    /// part of that word, so a program name that cannot be found after one says to quote it.
+    /// part of that word, so a program word that cannot be found, or is a pattern, after one
+    /// says to quote it.
     pub glued_after: Option<&'static str>,
 }
 
@@ -304,8 +305,15 @@ pub enum Reason {
     HomeNotText,
     /// A `~` where this user has no home directory.
     NoHome,
-    /// A program word standing for more or less than one thing, or for whatever a pattern matches.
+    /// A program word standing for more or less than one thing, or for whatever a pattern matches,
+    /// where no separator was written directly onto the end of the previous word.
+    /// [`Reason::NotOneProgramAfter`] is the refusal where one was.
     NotOneProgram,
+    /// A program word standing for more or less than one thing, in a command that an unquoted
+    /// `|`, `||`, `;` or `&&` started where the character was written directly onto the end of
+    /// the previous word. It carries that separator, because an argument such as
+    /// `--format=%h|%G?` is read as two commands until it is quoted.
+    NotOneProgramAfter(&'static str),
     /// A program name nothing on `$PATH` matches.
     NotFound,
     /// A program name nothing on `$PATH` matches, in a command that an unquoted `|`, `||`, `;` or
@@ -466,6 +474,10 @@ impl fmt::Display for Reason {
             Self::NoHome => f.write_str("this user has no home directory to stand for"),
             Self::NotOneProgram => f.write_str(
                 "a step's program has to be one named thing, so that the plan can say what will run. A program worked out from what is on disk is a program that changes when the tree does",
+            ),
+            Self::NotOneProgramAfter(separator) => write!(
+                f,
+                "a step's program has to be one named thing, so that the plan can say what will run. A program worked out from what is on disk is a program that changes when the tree does. The unquoted `{separator}` written directly before it ends the previous command and starts this one. Where you mean the character as text, as in a `--format` argument, quote the whole argument"
             ),
             Self::NotFound => f.write_str(
                 "is not a program that could be found. `$PATH` decides what a bare name means, and nothing on it matches",
@@ -2645,7 +2657,12 @@ impl Compiler<'_, '_> {
         let one_program = || Refused {
             span: word.span,
             text: render(&word.pieces),
-            reason: Reason::NotOneProgram,
+            // A separator written directly onto the end of the previous word is the likelier
+            // cause, as in `--format=%h|%G?`, so the refusal names it and says to quote.
+            reason: match command.glued_after {
+                Some(separator) => Reason::NotOneProgramAfter(separator),
+                None => Reason::NotOneProgram,
+            },
         };
         // A pattern is refused even where it matches a single executable today, exactly as a
         // redirection target is: a program worked out from what is on disk is a program that
@@ -5759,10 +5776,13 @@ mod tests {
     /// ends the command, and the text after it is looked up as a program. The planner can only
     /// repair the line if that refusal names the separator and says to quote the argument. A
     /// separator after a space is a pipeline or a sequence the writer meant, so it keeps the plain
-    /// refusal, as does a program that is not preceded by one.
+    /// refusal, as does a program that is not preceded by one. A program word holding a `?`, a `*`
+    /// or braces is refused before any lookup, and gets the same advice when a separator is
+    /// written onto the previous word.
     ///
     /// Rejects an implementation that words every unfound program alike, one that adds the hint
-    /// whenever a separator precedes the program, and one that names a different separator.
+    /// whenever a separator precedes the program, one that adds it with no separator before the
+    /// program, one that names a different separator, and one that leaves the brace refusal plain.
     #[test]
     fn a_program_not_found_after_a_separator_written_onto_an_argument_says_to_quote_it() {
         let tree = Tree::new("missing-after-separator");
@@ -5795,6 +5815,47 @@ mod tests {
             assert_eq!(
                 compile_refused(line, &tree.root).reason,
                 Reason::NotFound,
+                "{line}"
+            );
+        }
+        // A program word holding a `?` or `*`, or a brace expression, is refused as more than one
+        // program before it is looked up, so the hint has to be chosen there too.
+        for (line, text, separator) in [
+            ("./bin/tool -3 --format=%h|%G?|%ae HEAD", "%G?", "|"),
+            ("./bin/tool a|%G?", "%G?", "|"),
+            ("./bin/tool a|*.txt", "*.txt", "|"),
+            ("./bin/tool a||%G?", "%G?", "||"),
+            ("./bin/tool a;%G?", "%G?", ";"),
+            ("./bin/tool a&&*.txt", "*.txt", "&&"),
+            ("./bin/tool a|{x,y}", "{x,y}", "|"),
+        ] {
+            let refusal = compile_refused(line, &tree.root);
+            assert_eq!(
+                refusal.reason,
+                Reason::NotOneProgramAfter(separator),
+                "{line}"
+            );
+            assert_eq!(refusal.text, text, "{line}");
+            let said = refusal.to_string();
+            assert!(
+                said.contains(&format!("unquoted `{separator}`"))
+                    && said.contains("quote the whole argument")
+                    && said.contains("one named thing"),
+                "`{line}` was refused without naming `{separator}` and saying to quote: {said}"
+            );
+        }
+        for line in [
+            "./bin/tool a | %G?",
+            "./bin/tool a || *.txt",
+            "./bin/tool a ; %G?",
+            "./bin/tool a && *.txt",
+            "./bin/tool a | {x,y}",
+            "%G?|./bin/tool",
+        ] {
+            let refusal = compile_refused(line, &tree.root);
+            assert_eq!(refusal.reason, Reason::NotOneProgram, "{line}");
+            assert!(
+                !refusal.to_string().contains("quote the whole argument"),
                 "{line}"
             );
         }
