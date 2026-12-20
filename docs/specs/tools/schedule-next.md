@@ -163,8 +163,9 @@ The prompt cache lifetime in force is the one [BACKEND-27](../backends.md#BACKEN
 `promptCacheTtl`: five minutes where the setting is `5m` or absent, an hour where it is `1h`. The
 bound is that lifetime less 30 seconds, so 270 seconds under `5m` or absent and 3570 under `1h`.
 Both descriptions of the tool and the text of `delay_seconds` say the bound and say that a wait over
-it makes the next run write the whole conversation to the cache again. Every confirmation says the
-bound too. One for a wait over it adds that the next run writes the conversation again, and one for
+it makes the next run write the whole conversation to the cache again. Every confirmation of a wait
+says the bound too, and the confirmation of a `stop` names none because no wait is made. One for a
+wait over it adds that the next run writes the conversation again, and one for
 a wait at or under it makes no such claim. The wait is held only as [SCHED-3](#SCHED-3) says: a wait
 over the bound is kept as asked and reported as it will happen.
 
