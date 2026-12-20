@@ -358,9 +358,9 @@ fn a_tool_result_is_labelled_untrusted_and_private() {
     let _ = std::fs::remove_file(&script);
 }
 
-/// A reply whose text holds a lone surrogate used to be read as nothing: `classify` could not
-/// parse the line, so the loop waiting for this id kept reading past it, and the call stalled
-/// until its bound. It now completes with the escape read as U+FFFD. MCP-18.
+/// A reply whose text holds a lone surrogate must not be read as nothing, which would leave the
+/// loop waiting for this id reading past it until the call's bound; it completes with the escape
+/// read as U+FFFD. MCP-18.
 ///
 /// The surrogate escape is passed to `printf` as a `%s` argument, not written into its format
 /// string, so no shell's own `\u` handling touches it: the six bytes the server writes are the

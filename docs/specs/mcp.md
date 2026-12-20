@@ -725,12 +725,11 @@ line is ([MCP-7](#MCP-7)). A document malformed for any other reason still fails
 ([MCP-5](#MCP-5), [MCP-8](#MCP-8)).
 
 **Why.** A server's reply is third-party text, and a string cut mid-character, such as a tool
-description truncated inside an emoji, writes an escape `serde_json` refuses outright. Before this,
-that refusal failed a call outright, or, worse, left a line `classify` could not read at all: the
-line was neither matched to the call waiting for it nor read as anything else, so the call waited
-for a reply it had already been sent, until its own bound. Reading the one malformed escape as the
-character it decodes to elsewhere keeps the rest of the document, and everything this process
-already does with it, exactly as it was.
+description truncated inside an emoji, writes an escape `serde_json` refuses outright. A strict
+parse fails the whole reply on that one cut character, and a line `classify` cannot read is matched
+to no call, so the call waits for a reply it was already sent until its own bound. Reading the one
+malformed escape as the character it decodes to elsewhere keeps the rest of the document, and
+everything this process already does with it, exactly as it was.
 
 **Known cost.** The decision of which `\uXXXX` escape is a surrogate, and whether the one after it
 completes a pair, is taken from the server's own bytes, in `bravebot-mcp`, which is not the driver
