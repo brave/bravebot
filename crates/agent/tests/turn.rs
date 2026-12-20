@@ -85429,7 +85429,8 @@ cat "$d/body.md" > "$s/read-$1.txt"
                 .collect();
             assert!(
                 conversation.contains(
-                    "It belongs to this delegate alone and is removed when this delegate ends"
+                    "It belongs to this delegate alone and is removed when this delegate ends, so put \
+                     what the next step needs in your final answer or in a file in the project"
                 ),
                 "{name}'s conversation does not say the directory is the delegate's alone: {conversation}"
             );
@@ -85649,6 +85650,144 @@ fn a_delegate_held_to_its_bound_leaves_no_scratch_directory_behind() {
     assert!(ran.left.is_empty(), "left at the bound: {:?}", ran.left);
 }
 
+/// The planner's own request that carries the end notice for a delegate, where `ending` is the
+/// words that open it (`d1 has finished` or `d1 did not finish`). The delegate's requests carry
+/// the delegate's task marker and not the turn's, so only the planner's are looked at.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_planners_end_notice(ran: &RanOnce, ending: &str) -> String {
+    let notice = ran
+        .requests
+        .iter()
+        .find(|body| body.contains("ENDING-TURN") && body.contains(ending))
+        .unwrap_or_else(|| panic!("the planner was never told `{ending}`: {:?}", ran.requests));
+    let sent: serde_json::Value = serde_json::from_str(notice).expect("a JSON request");
+    sent["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .map(message_words)
+        .filter(|words| words.contains(ending))
+        .collect()
+}
+
+/// The fixed sentence the planner reads where a delegate's own scratch directory is gone.
+const SCRATCH_GONE_FOR_THE_PLANNER: &str = "Its scratch directory has been removed, so anything the next step needs must be in the report text or in a file in the project.";
+
+/// DELEGATE-34, GROUND-2. A delegate that wrote a file in its own scratch directory and answered
+/// with that file's name has its directory removed as it ends, and the planner is told so in the
+/// message that carries the report, and the person in the note. The file is gone from disk, which
+/// is what the planner's `read_file` of it would find.
+///
+/// Rejects an end notice that names the report and says nothing of the directory, so that a
+/// planner reads a file that is no longer there.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_and_the_person_are_told_that_an_answering_delegates_scratch_directory_is_gone() {
+    let mut reporter = Noted::default();
+    let ran = worker_that_runs_once_then(
+        "gone-answered",
+        false,
+        true,
+        vec![reply_with("the handoff is in body.md")],
+        &mut reporter,
+    );
+
+    let own = std::path::PathBuf::from(ran.recorded.clone().expect("the delegate's line ran"));
+    assert!(
+        !own.join("body.md").exists(),
+        "the file the delegate wrote is still there, so the notice would be false"
+    );
+    let told = the_planners_end_notice(&ran, "d1 has finished");
+    assert!(
+        told.contains(SCRATCH_GONE_FOR_THE_PLANNER),
+        "the planner was not told the delegate's directory is gone: {told}"
+    );
+    assert!(
+        reporter
+            .0
+            .iter()
+            .any(|note| note.contains("its scratch directory was removed")),
+        "the person was not told: {:?}",
+        reporter.0
+    );
+    let path = own.display().to_string();
+    assert!(
+        !told.contains(&path) && !reporter.0.iter().any(|note| note.contains(&path)),
+        "the notice named the path"
+    );
+}
+
+/// DELEGATE-34, GROUND-2. A delegate that failed has its directory removed too, and the planner is
+/// told in the message about the failure.
+///
+/// Rejects a sentence added only to the answered branch of `collect_delegates`.
+#[test]
+fn the_planner_and_the_person_are_told_that_a_failed_delegates_scratch_directory_is_gone() {
+    let mut reporter = Noted::default();
+    let ran = worker_that_runs_once_then("gone-failed", false, false, Vec::new(), &mut reporter);
+
+    let told = the_planners_end_notice(&ran, "d1 did not finish");
+    assert!(
+        told.contains(SCRATCH_GONE_FOR_THE_PLANNER),
+        "the planner was not told a failed delegate's directory is gone: {told}"
+    );
+    assert!(
+        reporter
+            .0
+            .iter()
+            .any(|note| note.contains("its scratch directory was removed")),
+        "the person was not told: {:?}",
+        reporter.0
+    );
+}
+
+/// DELEGATE-34, GROUND-2. A delegate a person stopped has its directory removed too.
+///
+/// Rejects a sentence that is left out where the person stopped the delegate.
+#[test]
+fn the_planner_is_told_that_a_stopped_delegates_scratch_directory_is_gone() {
+    let mut reporter = StopsAfterItsRun::default();
+    let ran = worker_that_runs_once_then(
+        "gone-stopped",
+        false,
+        true,
+        vec![
+            tool_request("run", r#"{"command":"sh ./mark.sh"}"#),
+            reply_with("what the stopped one had"),
+        ],
+        &mut reporter,
+    );
+
+    let told = the_planners_end_notice(&ran, "d1 has finished");
+    assert!(
+        told.contains("The person stopped") && told.contains(SCRATCH_GONE_FOR_THE_PLANNER),
+        "the planner was not told a stopped delegate's directory is gone: {told}"
+    );
+}
+
+/// DELEGATE-34, GROUND-2. A delegate held to its round bound has its directory removed too.
+///
+/// Rejects a sentence that is left out where the delegate reached its bound.
+#[test]
+fn the_planner_is_told_that_a_delegate_held_to_its_bounds_scratch_directory_is_gone() {
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let ran = worker_that_runs_once_then(
+        "gone-bound",
+        true,
+        true,
+        vec![reply_with("what one round had")],
+        &mut reporter,
+    );
+
+    let told = the_planners_end_notice(&ran, "d1 has finished");
+    assert!(
+        told.contains("It stopped at its limit of 1 round")
+            && told.contains(SCRATCH_GONE_FOR_THE_PLANNER),
+        "the planner was not told a bounded delegate's directory is gone: {told}"
+    );
+}
+
 /// Where the session's directory has the delegate's name taken already (here by a directory the
 /// session holds), the delegate is not given another delegate's or the session's own as if it were
 /// its own: it keeps the session's directory, is told so and told to put a unique id in every file
@@ -85770,6 +85909,19 @@ fn a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_i
         "kept",
         "what was at the delegate's name was taken over and removed"
     );
+    // It kept the session's directory, which stays, so the planner is not told one was removed.
+    let notices: Vec<&String> = asked
+        .iter()
+        .filter(|body| body.contains("FALLBACK-TURN") && body.contains("has finished"))
+        .collect();
+    assert!(!notices.is_empty(), "the planner was never told it ended");
+    for body in notices {
+        assert!(
+            !body.contains("scratch directory has been removed")
+                && !body.contains("scratch directory was removed"),
+            "the planner or person was told a directory went that the delegate did not own: {body}"
+        );
+    }
 }
 
 /// INSTR-9, DELEGATE-34: a session with no scratch directory gives its delegates none and tells
@@ -85848,6 +86000,19 @@ fn a_delegate_of_a_session_with_no_scratch_directory_is_told_nothing_of_one_and_
                 "a delegate of a session with no scratch directory was told of one ({said}): {body}"
             );
         }
+    }
+    // The planner is told the delegate ended, and is not told a directory was removed (DELEGATE-34).
+    let notices: Vec<&String> = asked
+        .iter()
+        .filter(|body| body.contains("NO-SCRATCH-TURN") && body.contains("has finished"))
+        .collect();
+    assert!(!notices.is_empty(), "the planner was never told it ended");
+    for body in notices {
+        assert!(
+            !body.contains("scratch directory has been removed")
+                && !body.contains("scratch directory was removed"),
+            "the planner or person was told a directory went where none was made: {body}"
+        );
     }
 }
 

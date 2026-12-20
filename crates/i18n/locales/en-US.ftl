@@ -2499,6 +2499,7 @@ delegate-work-writes = { $count ->
 delegate-work-in-checkout = in its own checkout
 delegate-work-in-project = in the project
 delegate-work-and-session = { $work } and { $session } in the session directory
+delegate-scratch-removed = its scratch directory was removed
 
 # What the note says of the checkout a delegate worked in once it ended. The size is a number of
 # kilobytes, megabytes or gigabytes, and is a lower bound in the partial one.

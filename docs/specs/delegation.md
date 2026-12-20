@@ -766,7 +766,8 @@ incomplete ending the driver's own sentence for that category and no other word 
 ([backends.md](backends.md)); for a delegate that ran in a checkout, the checkout's id and either
 that it was removed because nothing was done in it, or its commit and path, with the advice to
 apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
-made ([grounding.md](grounding.md)); and how long the delegate ran and how long the turn has run
+made ([grounding.md](grounding.md)); that its scratch directory was removed, where the driver made
+one for it alone ([DELEGATE-34](#DELEGATE-34)); and how long the delegate ran and how long the turn has run
 since the prompt, each in whole minutes.
 
 The two durations are said at the end of the notice for every ending that has them: an answer, a
@@ -2026,6 +2027,19 @@ given theirs the same way, in the session's directory and beside the others. Whe
 directory cannot be made, the delegate keeps the session's and is told that other delegates write
 there as well. A session with no scratch directory gives its delegates none.
 
+Where the delegate had a directory of its own, its end notice says the directory has been removed
+and that anything the next step needs must be in the report text or in a file in the project. The
+planner's sentence is `Its scratch directory has been removed, so anything the next step needs must
+be in the report text or in a file in the project.` in fixed words in the source, and the person's
+note says `its scratch directory was removed` from the catalog. It is said after what the delegate
+did and before the durations, for every ending that has a record: answered, failed, stopped by the
+person or reached its bound ([GROUND-2](grounding.md#GROUND-2)). It is decided by whether the
+kernel made a directory for this delegate, a fact the thread that made it records, and it holds no
+path and no byte of a report. A delegate that kept the session's directory, a session with no
+scratch directory, and a delegate whose thread died are told nothing of a removal. The delegate's own
+conversation says the same of its directory, so what it leaves for a successor goes in its final
+answer or in a file in the project.
+
 The name is the number and the path is placed in the delegate's own conversation, so no word the
 planner, a definition or a delegate wrote is part of it, and the path is not given to the planner.
 What a delegate wrote in its directory reaches the planner only as
@@ -2036,7 +2050,8 @@ was shown.
 which two write one name, and a delegate that reads its file back reports the other's text as its
 own, which the planner then acts on. A planner cannot see that from a report. A directory for each
 removes the shared name, and ending with the delegate keeps one delegate's files from being found by
-the next. It does not hide a sibling's directory: reach is the session's whole directory
+the next. A planner that tells a delegate to leave a file there for a later one would otherwise read
+a path that is gone, so the notice says so. It does not hide a sibling's directory: reach is the session's whole directory
 ([trust-map.md](trust-map.md)), and the path of a sibling is a path a delegate can write, so what
 the directory prevents is a collision of names and not a delegate that goes looking.
 
@@ -2049,6 +2064,13 @@ the directory prevents is a collision of names and not a delegate that goes look
 `verified-by: bravebot_agent::turn::a_delegate_held_to_its_bound_leaves_no_scratch_directory_behind`
 `verified-by: bravebot_agent::turn::a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_is_shared`
 `verified-by: bravebot_agent::turn::a_delegate_of_a_session_with_no_scratch_directory_is_told_nothing_of_one_and_still_starts`
+`verified-by: bravebot_agent::turn::the_planner_and_the_person_are_told_that_an_answering_delegates_scratch_directory_is_gone`
+`verified-by: bravebot_agent::turn::the_planner_and_the_person_are_told_that_a_failed_delegates_scratch_directory_is_gone`
+`verified-by: bravebot_agent::turn::the_planner_is_told_that_a_stopped_delegates_scratch_directory_is_gone`
+`verified-by: bravebot_agent::turn::the_planner_is_told_that_a_delegate_held_to_its_bounds_scratch_directory_is_gone`
+`verified-by: bravebot_agent::turn::a_delegate_with_its_own_scratch_directory_is_said_to_have_lost_it_however_it_ended`
+`verified-by: bravebot_agent::turn::delegate_end::a_delegate_s_own_scratch_directory_is_said_to_be_gone_and_only_then`
+`verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::scratch::a_delegate_is_given_a_directory_named_for_its_number_that_goes_when_it_ends`
 `verified-by: bravebot_agent::scratch::delegates_and_a_nested_delegate_are_each_given_a_directory_of_their_own`
 

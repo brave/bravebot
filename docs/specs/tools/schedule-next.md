@@ -155,3 +155,29 @@ until it is resumed, so a line typed under one is a turn nothing will ask again.
 `verified-by: bravebot_cli::running::the_first_round_of_a_goal_run_is_told_the_goal_takes_the_next_look`
 `verified-by: bravebot_cli::goal_run::the_work_sent_back_keeps_the_run_and_drops_what_came_with_the_prompt`
 `verified-by: bravebot_agent::turn::stop_from_a_turn_arranging_a_look_is_not_read_in_a_whole_turn`
+
+<a id="SCHED-7"></a>
+### SCHED-7: the description and the confirmation say the prompt cache bound, and the wait is not held to it
+
+The prompt cache lifetime in force is the one [BACKEND-27](../backends.md#BACKEND-27) reads from
+`promptCacheTtl`: five minutes where the setting is `5m` or absent, an hour where it is `1h`. The
+bound is that lifetime less 30 seconds, so 270 seconds under `5m` or absent and 3570 under `1h`.
+Both descriptions of the tool and the text of `delay_seconds` say the bound and say that a wait over
+it makes the next run write the whole conversation to the cache again. Every confirmation of a wait
+says the bound too, and the confirmation of a `stop` names none because no wait is made. One for a
+wait over it adds that the next run writes the conversation again, and one for
+a wait at or under it makes no such claim. The wait is held only as [SCHED-3](#SCHED-3) says: a wait
+over the bound is kept as asked and reported as it will happen.
+
+The bound comes from the person's setting through the deadlines the caller read and never from
+message content, the planner's `reason` or anything a tool printed.
+
+**Why.** A planner that is not told the lifetime picks a wait from what it is watching, and 420
+seconds looks as cheap as 240. Past the lifetime the next request writes the whole conversation and
+reads none of it, which is the dearest request a session makes, and a loop pays it every tick.
+`job_output` already says its bound ([RUN-17](run.md#RUN-17)). The wait here is not held to the
+bound because a long wait can be the right one, so the text lets the planner choose with the cost in
+view.
+
+`verified-by: bravebot_agent::tools::tests::scheduling::the_descriptions_quote_the_cache_bound_in_force_and_what_a_longer_wait_costs`
+`verified-by: bravebot_agent::tools::tests::scheduling::the_confirmation_names_the_cache_bound_and_a_wait_over_it_is_kept_as_asked`

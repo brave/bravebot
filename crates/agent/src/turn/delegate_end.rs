@@ -395,6 +395,23 @@ pub(super) fn work_sentences(
     (seen, format!(" It {did}."))
 }
 
+/// What a delegate's end says of its scratch directory, where the driver made one for it alone:
+/// that it has been removed, so what the next step needs must be in the report text or in a file in
+/// the project (DELEGATE-34). `None` where it had none, or kept the session's.
+///
+/// The first value is the person's, from the catalog (LOCALE-1), and the second the planner's, in
+/// the source. Decided from a flag the driver set when it made the directory, and fixed words with
+/// no path, so nothing a delegate or its report said is in it (GROUND-6).
+pub(super) fn scratch_sentences(removed: bool) -> Option<(String, String)> {
+    removed.then(|| {
+        (
+            t!(delegate_scratch_removed).to_string(),
+            " Its scratch directory has been removed, so anything the next step needs must be in the report text or in a file in the project."
+                .to_string(),
+        )
+    })
+}
+
 /// A length of time in whole minutes, rounded down: `under a minute`, `1 minute`, `7 minutes`.
 ///
 /// Coarse on purpose. A delegate chooses how long it runs, so the figure the planner reads is the
@@ -482,6 +499,9 @@ pub(super) struct Joined {
     /// What it did, how many of its writes landed in the session's own directory, and whether it
     /// did it in a checkout of its own, where it came back at all.
     pub work: Option<(crate::outcome::Work, usize, bool)>,
+    /// Whether the driver made a scratch directory for this delegate alone, which went when it
+    /// ended (DELEGATE-34). False where none came back.
+    pub scratch_removed: bool,
     /// The checkout it worked in, and what retiring it did.
     pub retired: Option<(
         crate::workspace::Retired,
@@ -522,6 +542,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         // A closed receiver means the test observer has already exited.
         let _ = started.send(());
     }
+    let mut scratch_removed = false;
     let (delegated, ran, partial, requests, blocked, work) = match working.handle.join() {
         Ok((ended, partial, requests, blocked)) => {
             // Before anything else, and on both of the ways a run can end. A person who
@@ -554,6 +575,8 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
                 Some(_) => {}
             }
             let ran = Some((ended.took, ended.rounds));
+            // Set by the driver where it made the directory (DELEGATE-34).
+            scratch_removed = ended.worked.own_scratch;
             let work = Some((
                 ended.worked.work,
                 ended.worked.session_writes,
@@ -632,6 +655,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         finish,
         tokens,
         work,
+        scratch_removed,
         retired,
     }
 }
@@ -639,8 +663,8 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_checkout_clause, stuck_checkout, time_sentences, unfinished_account, whole_minutes,
-        work_sentences,
+        apply_checkout_clause, scratch_sentences, stuck_checkout, time_sentences,
+        unfinished_account, whole_minutes, work_sentences,
     };
     use crate::tools::{Beside, Named};
     use bravebot_core::delegate::{DelegateId, Finish};
@@ -1221,6 +1245,7 @@ mod tests {
     /// punctuation (French spaces a semicolon), and a planner sentence taken from the catalog.
     #[test]
     #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog() {
         use super::{
             answered_sentences, budget_sentences, joined_by_comma, joined_by_semicolon, kept_mark,
@@ -1240,6 +1265,7 @@ mod tests {
             budget_sentences(Some(1000), 1000, false),
             work_sentences(work(2, 3), 1, false),
             stuck_checkout("c4", "0123", Path::new("/state/c4")),
+            scratch_sentences(true),
         );
         if !in_french("the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog") {
             return;
@@ -1354,12 +1380,46 @@ mod tests {
         assert_eq!(mark, "sa copie de travail n'a pas pu etre supprimee");
         assert_eq!(told, english.5.0);
 
+        // The scratch directory: the person's clause is the catalog's, the planner's is not.
+        let (said_scratch, told_scratch) = scratch_sentences(true).expect("said where made");
+        assert_eq!(said_scratch, "son repertoire temporaire a ete supprime");
+        assert_eq!(
+            Some(told_scratch),
+            english.6.map(|(_, told)| told),
+            "the planner's sentence is the reference's"
+        );
+        assert_eq!(scratch_sentences(false), None);
+
         // The parts are joined in the catalog's own punctuation.
         assert_eq!(joined_by_comma("a".to_string(), "b"), "a, b");
         assert_eq!(
             joined_by_semicolon("a".to_string(), "b"),
             "a ; b",
             "French spaces a semicolon"
+        );
+    }
+
+    /// DELEGATE-34, GROUND-2. A delegate that had a scratch directory of its own is said to have
+    /// lost it, in the person's clause and the planner's sentence, and one that had none is said
+    /// nothing of. The planner's sentence holds no path.
+    ///
+    /// Rejects a sentence said whatever the flag (the false case would carry it), one that is
+    /// never said, one with a path or a `/` in it, and one that does not tell the planner where
+    /// the next step's material has to be.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_s_own_scratch_directory_is_said_to_be_gone_and_only_then() {
+        assert_eq!(scratch_sentences(false), None);
+        let (said, told) = scratch_sentences(true).expect("said where the driver made one");
+        assert_eq!(said, "its scratch directory was removed");
+        assert_eq!(
+            told,
+            " Its scratch directory has been removed, so anything the next step needs must be in \
+             the report text or in a file in the project."
+        );
+        assert!(
+            !told.contains('/'),
+            "a path in the planner's sentence: {told}"
         );
     }
 

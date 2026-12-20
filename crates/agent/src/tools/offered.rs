@@ -2035,28 +2035,29 @@ fn table(
         return tools;
     }
     let arranging = scheduling == Scheduling::ArrangingALook;
+    let bound = deadlines.cache_bound.as_secs();
     tools.push(Tool::function(
         "schedule_next",
         if !arranging {
-            "Say when this loop should run again. The user started a loop with no interval, so \
+            format!("Say when this loop should run again. The user started a loop with no interval, so \
                  each turn sets the pace for the next one. Call this once, at the end of the turn, \
                  after the work is done. You are choosing only the moment: the prompt is the \
                  user's own line and it is sent again unchanged, so there is nothing here to say \
                  what the next turn asks. Pick the wait from what you are actually waiting on, not \
                  from a round number: something that takes ten minutes to change is not worth \
-                 looking at in one. Once there is nothing left to watch, call it with stop true \
+                 looking at in one. {} Once there is nothing left to watch, call it with stop true \
                  instead of a wait, which ends the loop now. A turn that calls neither is woken \
-                 once more after twenty minutes before the loop ends."
+                 once more after twenty minutes before the loop ends.", cache_cost(bound, "tick"))
         } else {
-            "Arrange the next look at something, when one turn cannot answer what was asked. \
+            format!("Arrange the next look at something, when one turn cannot answer what was asked. \
                  A request to be told when something changes is the case this exists for: take the \
                  first look now, answer from it, and call this at the end of the turn to be asked \
                  again after the wait. You are choosing only the moment. The user's own line is \
                  what gets sent again, unchanged, so there is nothing here to say what the next \
                  turn asks, and that turn is asked in the same way when to look after it. Pick the \
-                 wait from what you are waiting on rather than from a round number. Do not call it \
+                 wait from what you are waiting on rather than from a round number. {} Do not call it \
                  where this turn has already answered the question: looking again at something \
-                 settled is a loop somebody has to notice and stop."
+                 settled is a loop somebody has to notice and stop.", cache_cost(bound, "turn"))
         },
         {
             let mut parameters = json!({
@@ -2064,11 +2065,12 @@ fn table(
             "properties": {
                 "delay_seconds": {
                     "type": "integer",
-                    "description": "How long to wait before the next run. Held to between \
+                    "description": format!("How long to wait before the next run. Held to between \
                                     1 and 3600 seconds, so anything outside that becomes \
                                     the nearest of the two. The wait starts when this turn \
                                     ends, so a whole turn separates two looks however short \
-                                    it is."
+                                    it is. A wait over {bound} seconds makes the next run \
+                                    write the whole conversation to the cache again.")
                 },
                 "reason": {
                     "type": "string",
@@ -2103,6 +2105,18 @@ fn table(
         },
     ));
     tools
+}
+
+/// What a wait over the prompt cache bound costs, for the description of `schedule_next`.
+///
+/// `bound` is [`crate::exec::Deadlines::cache_bound`], the figure the person's `promptCacheTtl`
+/// sets. `next` names what runs after the wait.
+fn cache_cost(bound: u64, next: &str) -> String {
+    format!(
+        "A wait over {bound} seconds, the prompt cache lifetime in force less a margin, makes the \
+         next {next} write the whole conversation to the cache again, so where what you watch \
+         changes within minutes, pick a wait of {bound} seconds or less."
+    )
 }
 
 /// Ask for the reason a call is made, on every tool alike.

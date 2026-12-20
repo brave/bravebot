@@ -6613,6 +6613,40 @@ mod tests {
             assert!(at.join("c2/README").exists());
         }
 
+        /// CHECKOUT-5: a number is read from a plain `c` and up to six digits and nothing else,
+        /// whatever the entry is, over every directory given, and a directory that is a link or is
+        /// not there holds none.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn the_highest_checkout_number_is_read_from_plain_names_only() {
+            use crate::git::checkout::highest_number;
+            let repo = Repo::new("checkout-highest");
+            let first = repo.root.join("first");
+            let second = repo.root.join("second");
+            for name in [
+                "c3", "c12", "c", "c9x", "c-5", "x99", "C77", "c1234567", "c+8", "c 8",
+            ] {
+                std::fs::create_dir_all(first.join(name)).expect("directory");
+            }
+            std::fs::create_dir_all(&second).expect("second");
+            std::fs::write(second.join("c40"), "a file").expect("a file");
+            let none = repo.root.join("none");
+
+            assert_eq!(highest_number(&[&first]), Some(12));
+            assert_eq!(highest_number(&[&first, &second, &none]), Some(40));
+            assert_eq!(highest_number(&[&none]), None);
+            assert_eq!(highest_number(&[]), None);
+            #[cfg(unix)]
+            {
+                let big = repo.root.join("big");
+                std::fs::create_dir_all(big.join("c99")).expect("directory");
+                let link = repo.root.join("link");
+                std::os::unix::fs::symlink(&big, &link).expect("link");
+                assert_eq!(highest_number(&[&link]), None);
+                assert_eq!(highest_number(&[&big]), Some(99));
+            }
+        }
+
         /// CHECKOUT-16: where nothing is removed, the checkouts to name are the plain numbered
         /// directories no record lists, by number and not by spelling, and nothing is removed.
         #[test]

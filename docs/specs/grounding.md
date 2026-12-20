@@ -102,9 +102,11 @@ A delegate in the turn's workspace adds its whole record. One in a checkout give
 
 When a delegate is collected, the planner's message about it gains one sentence: "It ran 2 commands and made 1 write in the project." It says "in its own checkout" in place of "in the project" where the delegate worked in one. Zero is said as zero. Where the delegate made write calls that landed in the session's own directory ([GROUND-1](#GROUND-1)), the sentence continues "and 1 in the session directory", with that count, and says nothing more where there were none. A `run` line's writes there are not counted.
 
+Where the kernel made a scratch directory for the delegate alone, which goes when the delegate ends ([DELEGATE-34](delegation.md#DELEGATE-34)), the planner's message continues "Its scratch directory has been removed, so anything the next step needs must be in the report text or in a file in the project." It follows the count and comes before the time sentences. It holds no path, and it is decided by the kernel's record of having made the directory, never by the report.
+
 The sentence sits beside the report, not inside it: after any sentence about a limit or a budget, and before the report. So the planner reads it when the report is a quarantined reference too.
 
-It is said however the delegate ended: answered, stopped or failed. If the delegate's thread died, nothing came back and nothing is said.
+It is said however the delegate ended: answered, stopped or failed. If the delegate's thread died, nothing came back and nothing is said, including of the directory.
 
 Two sentences about time follow it, as [DELEGATE-9](delegation.md#DELEGATE-9) says: how long the delegate ran and how long the turn has run, each in whole minutes. They come before the report and are not part of the count.
 
@@ -123,12 +125,20 @@ Two sentences about time follow it, as [DELEGATE-9](delegation.md#DELEGATE-9) sa
 <a id="GROUND-3"></a>
 ### GROUND-3: show the person the same counts, without paths
 
-The note you see when a delegate finishes gains the same counts: "it ran 2 commands and made 1 write in the project", and "and 1 in the session directory" where it wrote there. It does not list the files written.
+The note you see when a delegate finishes gains the same counts: "it ran 2 commands and made 1 write in the project", and "and 1 in the session directory" where it wrote there. It does not list the files written. Where the delegate had a scratch directory of its own, the note says "its scratch directory was removed".
 
 **Why no paths.** You already saw each write when it was approved or shown in the transcript. A kept checkout's paths are already listed next to the report ([CHECKOUT-18](checkouts.md#CHECKOUT-18)). The note stays one line.
 
 `verified-by: bravebot_agent::turn::the_note_for_a_finished_delegate_counts_its_commands_and_writes`
 `verified-by: bravebot_agent::turn::a_delegate_that_wrote_in_the_session_directory_is_said_to_have_done_so`
+`verified-by: bravebot_agent::turn::the_planner_and_the_person_are_told_that_an_answering_delegates_scratch_directory_is_gone`
+`verified-by: bravebot_agent::turn::a_delegate_with_its_own_scratch_directory_is_said_to_have_lost_it_however_it_ended`
+`verified-by: bravebot_agent::turn::delegate_end::a_delegate_s_own_scratch_directory_is_said_to_be_gone_and_only_then`
+`verified-by: bravebot_agent::turn::a_delegate_of_a_session_with_no_scratch_directory_is_told_nothing_of_one_and_still_starts`
+`verified-by: bravebot_agent::turn::a_delegate_whose_directory_cannot_be_made_is_given_the_sessions_and_told_it_is_shared`
+`verified-by: bravebot_agent::turn::the_planner_and_the_person_are_told_that_a_failed_delegates_scratch_directory_is_gone`
+`verified-by: bravebot_agent::turn::the_planner_is_told_that_a_stopped_delegates_scratch_directory_is_gone`
+`verified-by: bravebot_agent::turn::the_planner_is_told_that_a_delegate_held_to_its_bounds_scratch_directory_is_gone`
 `verified-by: bravebot_ui_bridge::reporting::a_finished_delegates_note_lands_on_its_own_agent`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/agents.test.mjs pins it: it folds an agents event through the window's own reducer and asserts each entry's note is held as sent, and it renders the real Agents view and asserts a finished row shows the note under its task, unchanged, and a working row shows none; make check-ui runs it)`
 
