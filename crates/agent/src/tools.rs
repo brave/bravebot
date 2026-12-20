@@ -67,8 +67,8 @@ pub use offered::{
     offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
     offer_team_message, offer_team_tools, offer_tool_loader, offer_wait_for_message,
     offer_web_search, offer_work_items, state_confinement, state_read_output_answer,
-    state_vet_content_answer, state_watching_route, state_what_is_beside, state_what_is_held,
-    state_withheld_variables, team_may_call,
+    state_run_expansions, state_vet_content_answer, state_watching_route, state_what_is_beside,
+    state_what_is_held, state_withheld_variables, team_may_call,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -3534,7 +3534,7 @@ fn undeclared_argument(
              the command, as `NAME=value cargo build`.",
         );
         // Only bypass mode compiles an expansion in that position (CMDLINE-17).
-        if mode == crate::PermissionMode::Bypass {
+        if crate::cmdline::Expansions::of(mode) == crate::cmdline::Expansions::Assignments {
             said.push_str(
                 " In this mode `NAME=$VAR cmd` and `NAME=\"$(cmd)\" cmd` are accepted there too.",
             );
@@ -13748,11 +13748,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     let mut rules = |program: &str, args: &[String]| policy.before_command_rules(program, args);
     // Only bypass mode may write `NAME=$VAR` or `NAME="$(cmd)"` in front of a program; every other
     // mode refuses `$` as it always has (CMDLINE-2).
-    let expansions = if tools.permission_mode.get() == crate::PermissionMode::Bypass {
-        crate::cmdline::Expansions::Assignments
-    } else {
-        crate::cmdline::Expansions::Refused
-    };
+    let expansions = crate::cmdline::Expansions::of(tools.permission_mode.get());
     let mut plan = match crate::cmdline::compile_with(
         &line,
         &directory,
@@ -13774,7 +13770,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             );
             return Produced::problem(format!(
                 "error: {}{looked_in}",
-                refused.said(tools.beside.holds(Named::EditFile))
+                refused.said(tools.beside.holds(Named::EditFile), expansions)
             ));
         }
         Err(crate::cmdline::Stopped::Rule(denial)) => return refused_by_a_rule(&denial),

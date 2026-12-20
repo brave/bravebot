@@ -136,7 +136,7 @@ runs nothing**. There is no falling back to a shell and no running the prefix th
 | `if`, `while`, `for`, `case`, `function` | control flow is a program |
 | `!` | history expansion is text you typed reaching a line the planner wrote |
 | `(` or `)` written onto the end of an argument | grouping is syntax, so an argument that holds a parenthesis has to be quoted |
-| a program that cannot be found after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument | the character ends the command, so an argument such as `--format=%h\|%an` has to be quoted |
+| a program that cannot be found, or is a pattern, after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument | the character ends the command, so an argument such as `--format=%h\|%an` or `--format=%h\|%G?` has to be quoted |
 | a pattern in program position | a program worked out from what is on disk changes when the tree does |
 | anything that would open `/dev/tty` | the terminal is not this program's to hand over |
 
@@ -154,6 +154,11 @@ substitution, `NAME="$(cmd)" prog` or `NAME=$(cmd) prog`. Several assignments ma
 later step of a pipeline may have its own. Everything else stays refused, in bypass mode too: a
 variable or substitution as an argument or as the program, backticks (an assignment value included),
 `$1`, `$?`, `${X:-y}` and the like, and `FOO=*.rs prog`. Outside bypass mode all of it is refused.
+
+The assignment has to be written directly in front of the program. `env NAME="$(cmd)" prog` and
+`prog NAME=$VAR` are refused, because after `env` or the program the same word is an argument and not
+an assignment. In bypass mode the refusal says so, and the `run` description tells the model which
+mode accepts these forms.
 
 - **The plan shows the line's own words.** The plan, the trail and every message show `$X` or
   `$(cmd)` as written, never what they stood for. The value is looked up when that step starts and

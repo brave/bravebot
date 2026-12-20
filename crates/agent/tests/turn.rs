@@ -4857,6 +4857,174 @@ fn an_undeclared_run_argument_in_bypass_mode_names_the_variable_form() {
     );
 }
 
+/// CMDLINE-17: a `$VAR` or `$(...)` refused outside the assignment prefix says, in the mode that
+/// accepts the form in the prefix, what the accepted position is, and that `env` is not it. A
+/// planner that is refused `env NAME="$(cmd)" prog` and told only about the `$(` span rewrites
+/// the same shape.
+///
+/// The regressions it rejects: the sentence given in every mode, in none, only for a line with
+/// `env` before the assignment, or only for `$(...)` and not `$VAR`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refused_expansion_names_the_accepted_form_in_bypass_and_in_no_other_mode() {
+    for mode in EVERY_MODE {
+        for line in [
+            r#"env NAME="$(printenv HOME)" printenv NAME"#,
+            "env NAME=$HOME printenv NAME",
+            "printenv NAME=$HOME",
+        ] {
+            let scratch = Scratch::new(&format!(
+                "expansion-refusal-{mode:?}-{}-{}",
+                line.len(),
+                std::process::id()
+            ));
+            let workspace = Workspace::new(&scratch.path).expect("workspace");
+            let (endpoint, received) = serve_sequence(vec![
+                tool_request_2("run", &serde_json::json!({ "command": line }).to_string()),
+                reply_with("understood"),
+            ]);
+            let config = config_for(&endpoint);
+            let egress = bravebot_net::Egress::new();
+            let mut sink = RecordingSink::new();
+            let mut unattended = bravebot_agent::Unattended;
+            let mut confirmer = bravebot_agent::Confining::new(&mut unattended, mode, false);
+
+            turns::run(
+                &config,
+                &egress,
+                &workspace,
+                &Task::new("show it").with_permission_mode(mode),
+                &mut confirmer,
+                &mut sink,
+            )
+            .expect("turn runs");
+
+            let _first = received.recv().expect("first request");
+            let told = tool_results(&received.recv().expect("second request"));
+            assert!(
+                told.contains("error: ") && told.contains("$"),
+                "{mode:?}, `{line}`: the line was not refused: {told}"
+            );
+            let named =
+                told.contains("directly in front of the program") && told.contains("without `env`");
+            assert_eq!(
+                named,
+                mode == bravebot_agent::PermissionMode::Bypass,
+                "{mode:?}, `{line}`: the accepted form is named where it is not accepted, or not \
+                 named where it is: {told}"
+            );
+        }
+    }
+}
+
+/// CMDLINE-17: the `run` description says which mode accepts `NAME=$VAR cmd` and `NAME="$(cmd)"
+/// cmd`, from the session's mode, once. It names no wording such as "pass only where everything
+/// runs unasked", which a planner cannot map to a mode.
+///
+/// The regressions it rejects: a parenthetical that names no mode, the same sentence for every
+/// mode, and a sentence that is appended twice.
+#[test]
+fn the_run_description_says_which_modes_accept_an_assignment_expansion() {
+    for mode in EVERY_MODE {
+        let described =
+            a_tool_description("run", &format!("run-desc-expansions-{mode:?}"), mode, false);
+        assert!(
+            !described.contains("pass only where") && !described.contains("runs unasked"),
+            "{mode:?}: the description kept the wording that names no mode: {described}"
+        );
+        assert_eq!(
+            described.matches("In this mode `NAME=$VAR cmd`").count(),
+            1,
+            "{mode:?}: the statement is not given exactly once: {described}"
+        );
+        let accepted = described.contains("are accepted when the `NAME=value` is written directly");
+        let refused = described.contains("`NAME=\"$(cmd)\" cmd` are refused too");
+        assert_eq!(
+            (accepted, refused),
+            if mode == bravebot_agent::PermissionMode::Bypass {
+                (true, false)
+            } else {
+                (false, true)
+            },
+            "{mode:?}: the description does not say what this mode does: {described}"
+        );
+        assert!(
+            described.contains("including after `env`") == accepted,
+            "{mode:?}: `env` is mentioned where nothing is accepted, or not where it is: \
+             {described}"
+        );
+    }
+}
+
+/// CMDLINE-17: the statement in the `run` description is rebuilt for each request, as the
+/// `read_output` one is (RUN-14), so a mode left for bypass while the turn runs shows in the next
+/// request, and neither request carries both statements or one twice. The first request is built
+/// under Ask and the second after the confirmer switched to Bypass over the write's prompt.
+///
+/// The regression it rejects: the statement made once for the turn, which leaves the second
+/// request saying the form is refused in a mode that now accepts it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_run_description_follows_a_mode_changed_between_requests() {
+    use bravebot_agent::PermissionMode::{Ask, Bypass};
+    let scratch = Scratch::new("run-desc-mode-change");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("write_file", r#"{"path":"notes.md","contents":"first"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let live = bravebot_agent::LiveMode::new(Ask);
+    let task = Task::new("write it").with_permission_mode(live.clone());
+    let mut recording = RecordingConfirmer::approving_while_the_mode_changes(&live, Bypass);
+    let mut confirmer = bravebot_agent::Confining::new(&mut recording, live.clone(), false);
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut confirmer,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let descriptions: Vec<String> = (0..2)
+        .map(|_| {
+            let request: serde_json::Value =
+                serde_json::from_str(&received.recv().expect("request body")).expect("json");
+            request["tools"]
+                .as_array()
+                .expect("tools offered")
+                .iter()
+                .find(|tool| tool["function"]["name"] == "run")
+                .expect("run offered")["function"]["description"]
+                .as_str()
+                .expect("a description")
+                .to_string()
+        })
+        .collect();
+    assert!(
+        descriptions[0].contains("cmd` are refused too"),
+        "the first request, built under Ask, did not say the form is refused: {}",
+        descriptions[0]
+    );
+    assert!(
+        descriptions[1].contains("are accepted when the `NAME=value` is written directly")
+            && !descriptions[1].contains("are refused too"),
+        "the second request, built after the switch to Bypass, kept the Ask wording: {}",
+        descriptions[1]
+    );
+    for description in &descriptions {
+        assert_eq!(
+            description.matches("In this mode `NAME=$VAR cmd`").count(),
+            1,
+            "the statement was made more than once: {description}"
+        );
+    }
+}
+
 /// Every built-in tool refuses an argument its schema does not declare, a write included, and the
 /// write does not happen.
 ///
@@ -41143,11 +41311,13 @@ fn a_quarantined_run_says_what_would_make_it_visible() {
 
 /// Every mode a turn can run in, for the tests of what the planner is told where the same words
 /// have to hold in each of them.
-const EVERY_MODE: [bravebot_agent::PermissionMode; 4] = [
+const EVERY_MODE: [bravebot_agent::PermissionMode; 6] = [
     bravebot_agent::PermissionMode::Bypass,
     bravebot_agent::PermissionMode::Ask,
     bravebot_agent::PermissionMode::AcceptEdits,
     bravebot_agent::PermissionMode::Plan,
+    bravebot_agent::PermissionMode::Auto,
+    bravebot_agent::PermissionMode::AcceptRuns,
 ];
 
 /// What the result of a quarantined `run` tells the planner about seeing it, from the sentence that

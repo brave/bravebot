@@ -526,6 +526,9 @@ fn reported_usage(envelope: &Value) -> Option<WireUsage> {
 #[derive(Debug, Default)]
 struct Reply {
     text: String,
+    /// Where the words have reached, so that a call or reasoning between two pieces of text puts
+    /// them on separate paragraphs even where the stream divides between them.
+    placed: crate::reply_text::TextBlocks,
     /// Calls in the order they arrived, each whole.
     calls: Vec<ToolCall>,
     /// What the service has reported so far, each report replacing what it restates.
@@ -580,11 +583,12 @@ impl Reply {
             self.counted |= usage.counts_the_reply();
             self.reported = self.reported.then(usage);
         }
-        let (text, calls, thought) = protocol::parts_of(response);
-        if !text.is_empty() {
+        let written_before = self.text.len();
+        let mut calls = Vec::new();
+        let thought = protocol::read_parts(response, &mut self.placed, &mut self.text, &mut calls);
+        if self.text.len() > written_before {
             self.tally += 1;
         }
-        self.text.push_str(&text);
         self.calls.extend(calls);
         self.thought |= thought;
         if let Some(failure) = protocol::unfinished(response) {
@@ -638,6 +642,26 @@ mod tests {
         let review = sent("review-default");
         assert_eq!(coding["top_k"], 3);
         assert_eq!(review["top_k"], 9);
+    }
+
+    /// A stream that writes text, makes a call and writes text again is one reply whose two pieces
+    /// of text are on separate paragraphs, wherever the service divides the stream, and two pieces
+    /// with no call between them are one sentence.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn streamed_text_either_side_of_a_call_is_two_paragraphs() {
+        let mut reply = Reply::default();
+        for piece in [
+            r#"{"candidates": [{"content": {"parts": [{"text": "I will "}]}}]}"#,
+            r#"{"candidates": [{"content": {"parts": [{"text": "check the tests."}]}}]}"#,
+            r#"{"candidates": [{"content": {"parts": [{"functionCall": {"name": "run"}}]}}]}"#,
+            r#"{"candidates": [{"content": {"parts": [{"text": "The fix is signed."}]}}]}"#,
+        ] {
+            reply.absorb(&serde_json::from_str::<Response>(piece).expect("a response"));
+        }
+        assert_eq!(reply.text, "I will check the tests.\n\nThe fix is signed.");
+        assert_eq!(reply.calls.len(), 1);
+        assert_eq!(reply.tally, 3);
     }
 
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]

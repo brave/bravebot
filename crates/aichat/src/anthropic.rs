@@ -713,6 +713,9 @@ struct OpenedCall {
 struct Reply {
     model: Option<String>,
     text: String,
+    /// Where the words have reached, so that a call or reasoning between two blocks of text puts
+    /// them on separate paragraphs.
+    placed: crate::reply_text::TextBlocks,
     /// Tool calls by block index, since their arguments arrive in pieces across events.
     calls: Vec<OpenedCall>,
     /// What the service has reported so far, each report replacing what it restates.
@@ -788,21 +791,28 @@ impl Reply {
                 match start {
                     // The opening event names the call and nothing else; every byte of its
                     // arguments arrives in the deltas that follow.
-                    BlockStart::ToolUse { id, name } => self.calls.push(OpenedCall {
-                        index,
-                        id,
-                        name,
-                        arguments: String::new(),
-                    }),
-                    BlockStart::Reasoning => self.thought = true,
-                    BlockStart::Text | BlockStart::Other => {}
+                    BlockStart::ToolUse { id, name } => {
+                        self.placed.other_block();
+                        self.calls.push(OpenedCall {
+                            index,
+                            id,
+                            name,
+                            arguments: String::new(),
+                        });
+                    }
+                    BlockStart::Reasoning => {
+                        self.placed.other_block();
+                        self.thought = true;
+                    }
+                    BlockStart::Other => self.placed.other_block(),
+                    BlockStart::Text => {}
                 }
             }
             StreamEvent::BlockDelta { index, delta } => {
                 self.last_block = Some(index);
                 match delta {
                     Delta::Text(text) => {
-                        self.text.push_str(&text);
+                        self.placed.push(&mut self.text, &text);
                         self.tally += 1;
                     }
                     Delta::Arguments(fragment) => {
@@ -967,6 +977,42 @@ mod tests {
         assert_eq!(review["model"], "claude-sonnet");
         assert_eq!(coding["top_k"], 3);
         assert_eq!(review["top_k"], 9);
+    }
+
+    /// A stream that writes text, makes a call and writes text again is one reply whose two pieces
+    /// of text are on separate paragraphs, and two text blocks with no block between them are one
+    /// sentence. The call's own block, and a block of reasoning, are what lie between.
+    #[test]
+    fn streamed_text_either_side_of_a_call_is_two_paragraphs() {
+        let mut reply = Reply::default();
+        let events = [
+            (0, BlockStart::Text, Some("I will ")),
+            (0, BlockStart::Text, Some("check the tests.")),
+            (
+                1,
+                BlockStart::ToolUse {
+                    id: "toolu_1".into(),
+                    name: "run".into(),
+                },
+                None,
+            ),
+            (2, BlockStart::Text, Some("The fix is signed.")),
+            (3, BlockStart::Reasoning, None),
+            (4, BlockStart::Text, Some("Done.")),
+        ];
+        for (index, start, text) in events {
+            reply.absorb(StreamEvent::BlockStart { index, start });
+            if let Some(text) = text {
+                reply.absorb(StreamEvent::BlockDelta {
+                    index,
+                    delta: Delta::Text(text.into()),
+                });
+            }
+        }
+        assert_eq!(
+            reply.text,
+            "I will check the tests.\n\nThe fix is signed.\n\nDone."
+        );
     }
 
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]

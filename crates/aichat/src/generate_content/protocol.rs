@@ -26,6 +26,7 @@ use crate::conversation::{self, Spelling};
 use crate::protocol::{
     Cached, Costs, Effort, Message, Role, Tool, ToolCall, ToolCallFunction, Usage,
 };
+use crate::reply_text::TextBlocks;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -516,6 +517,22 @@ pub fn call_from(name: &str, arguments: &Value, signature: Option<&str>) -> Tool
 pub fn parts_of(response: &Response) -> (String, Vec<ToolCall>, bool) {
     let mut text = String::new();
     let mut calls = Vec::new();
+    let thought = read_parts(response, &mut TextBlocks::default(), &mut text, &mut calls);
+    (text, calls, thought)
+}
+
+/// Add what one response carries to a reply being put together, and say whether any of it was
+/// reasoning.
+///
+/// A streamed reply arrives as several responses, so the place the text has reached is kept by the
+/// caller across them: text in the next response goes on from the last, and a call or reasoning
+/// between two pieces of text puts them on separate paragraphs, wherever the responses divide.
+pub fn read_parts(
+    response: &Response,
+    placed: &mut TextBlocks,
+    text: &mut String,
+    calls: &mut Vec<ToolCall>,
+) -> bool {
     let mut thought = false;
 
     let parts = response
@@ -527,10 +544,12 @@ pub fn parts_of(response: &Response) -> (String, Vec<ToolCall>, bool) {
     for part in parts {
         if part.thought {
             thought = true;
+            placed.other_block();
         } else if let Some(piece) = &part.text {
-            text.push_str(piece);
+            placed.push(text, piece);
         }
         if let Some(call) = &part.function_call {
+            placed.other_block();
             let empty = json!({});
             calls.push(call_from(
                 &call.name,
@@ -539,7 +558,7 @@ pub fn parts_of(response: &Response) -> (String, Vec<ToolCall>, bool) {
             ));
         }
     }
-    (text, calls, thought)
+    thought
 }
 
 /// The finish reason of a response's first candidate.
@@ -922,6 +941,39 @@ mod tests {
         assert_eq!(usage.prompt_tokens, 100);
         assert_eq!(usage.completion_tokens, 37);
         assert_eq!(usage.cached.read_tokens, 60);
+    }
+
+    /// A call or a block of reasoning between two pieces of text puts them on separate paragraphs,
+    /// where one response carries both and where the stream divides them, and two pieces with a
+    /// call neither side of them stay one sentence.
+    #[test]
+    fn text_either_side_of_a_call_is_two_paragraphs_in_one_response_and_across_two() {
+        let whole = response(
+            r#"{"candidates": [{"content": {"parts": [
+                {"text": "I will "}, {"text": "check the tests."},
+                {"functionCall": {"name": "run", "args": {}}},
+                {"text": "The fix is signed."},
+                {"text": "considering", "thought": true},
+                {"text": "Done."}
+            ]}}]}"#,
+        );
+        assert_eq!(
+            parts_of(&whole).0,
+            "I will check the tests.\n\nThe fix is signed.\n\nDone."
+        );
+
+        let mut placed = TextBlocks::default();
+        let (mut text, mut calls) = (String::new(), Vec::new());
+        for piece in [
+            r#"{"candidates": [{"content": {"parts": [{"text": "I will "}]}}]}"#,
+            r#"{"candidates": [{"content": {"parts": [{"text": "check the tests."}]}}]}"#,
+            r#"{"candidates": [{"content": {"parts": [{"functionCall": {"name": "run"}}]}}]}"#,
+            r#"{"candidates": [{"content": {"parts": [{"text": "The fix is signed."}]}}]}"#,
+        ] {
+            read_parts(&response(piece), &mut placed, &mut text, &mut calls);
+        }
+        assert_eq!(text, "I will check the tests.\n\nThe fix is signed.");
+        assert_eq!(calls.len(), 1);
     }
 
     /// BACKEND-31: a cache figure stated as zero is a round that missed, and a usage block that

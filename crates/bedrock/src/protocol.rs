@@ -779,22 +779,28 @@ pub fn parts_of(blocks: &[ReplyBlock]) -> (String, Vec<bravebot_aichat::protocol
     use bravebot_aichat::protocol::{ToolCall, ToolCallFunction};
 
     let mut text = String::new();
+    let mut placed = bravebot_aichat::reply_text::TextBlocks::default();
     let mut calls = Vec::new();
 
     for block in blocks {
         match block {
-            ReplyBlock::Text { text: piece } => text.push_str(piece),
-            ReplyBlock::ToolUse { tool_use } => calls.push(ToolCall {
-                id: Some(tool_use.tool_use_id.clone()),
-                function: ToolCallFunction {
-                    name: tool_use.name.clone(),
-                    // Back to a string, which is how the rest of the agent carries arguments.
-                    arguments: Some(tool_use.input.to_string()),
-                },
-                extra_content: None,
-            }),
-            // Neither reaches here: an unreadable call fails the reply before it is taken apart.
-            ReplyBlock::UnreadableToolUse { .. } | ReplyBlock::Other(_) => {}
+            ReplyBlock::Text { text: piece } => placed.push(&mut text, piece),
+            ReplyBlock::ToolUse { tool_use } => {
+                placed.other_block();
+                calls.push(ToolCall {
+                    id: Some(tool_use.tool_use_id.clone()),
+                    function: ToolCallFunction {
+                        name: tool_use.name.clone(),
+                        // Back to a string, which is how the rest of the agent carries arguments.
+                        arguments: Some(tool_use.input.to_string()),
+                    },
+                    extra_content: None,
+                });
+            }
+            // Neither reaches here as a call: an unreadable call fails the reply before it is
+            // taken apart. Reasoning and kinds this does not model still lie between two pieces of
+            // text.
+            ReplyBlock::UnreadableToolUse { .. } | ReplyBlock::Other(_) => placed.other_block(),
         }
     }
 
@@ -1944,6 +1950,26 @@ mod tests {
             serde_json::from_value(json!([{"text": "first "}, {"text": "second"}]))
                 .expect("parses");
         assert_eq!(parts_of(&blocks).0, "first second");
+    }
+
+    /// A call or a block of reasoning between two blocks of text puts them on separate paragraphs,
+    /// and two blocks with nothing between them are one sentence a service cut.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn text_either_side_of_a_call_is_two_paragraphs_and_text_beside_text_is_one() {
+        let blocks: Vec<ReplyBlock> = serde_json::from_value(json!([
+            {"text": "I will "},
+            {"text": "check the tests."},
+            {"toolUse": {"toolUseId": "t1", "name": "run", "input": {}}},
+            {"text": "The fix is signed."},
+            {"reasoningContent": {"reasoningText": {"text": "hmm"}}},
+            {"text": "Done."}
+        ]))
+        .expect("parses");
+        assert_eq!(
+            parts_of(&blocks).0,
+            "I will check the tests.\n\nThe fix is signed.\n\nDone."
+        );
     }
 
     /// The two backends count the same thing under different names, and the turn's cost is worked

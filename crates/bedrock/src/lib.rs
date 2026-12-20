@@ -1279,6 +1279,9 @@ impl<'a> BedrockClient<'a> {
 #[derive(Debug, Default)]
 struct Reply {
     text: String,
+    /// Where the words have reached, so that a call or reasoning between two blocks of text puts
+    /// them on separate paragraphs.
+    placed: bravebot_aichat::reply_text::TextBlocks,
     /// Tool calls by block index, since their arguments arrive in pieces across events.
     calls: Vec<(usize, String, String, String)>,
     usage: Usage,
@@ -1340,6 +1343,7 @@ impl Reply {
                     // The opening event names the call and nothing else; every byte of its
                     // arguments arrives in the deltas that follow.
                     protocol::BlockStart::ToolUse { tool_use } => {
+                        self.placed.other_block();
                         self.calls.push((
                             index,
                             tool_use.tool_use_id,
@@ -1348,16 +1352,17 @@ impl Reply {
                         ));
                     }
                     protocol::BlockStart::UnreadableToolUse { .. } => {
+                        self.placed.other_block();
                         self.unreadable_content = true
                     }
-                    protocol::BlockStart::Other(_) => {}
+                    protocol::BlockStart::Other(_) => self.placed.other_block(),
                 }
             }
             StreamEvent::ContentBlockDelta { index, delta } => {
                 self.last_block = Some(index);
                 match delta {
                     protocol::Delta::Text { text } => {
-                        self.text.push_str(&text);
+                        self.placed.push(&mut self.text, &text);
                         // A tally until the service reports its own, so a reply in flight can show
                         // something rather than zero.
                         if !self.counted {
@@ -1384,6 +1389,7 @@ impl Reply {
                             self.unreadable_content = true;
                         }
                         if let Some(reasoning) = value.get(protocol::REASONING) {
+                            self.placed.other_block();
                             self.thought = true;
                             if let Some(words) =
                                 reasoning.get("text").and_then(serde_json::Value::as_str)
@@ -2401,6 +2407,46 @@ mod tests {
             });
         }
         assert_eq!(reply.text, "Hello world");
+    }
+
+    /// A stream that writes text, makes a call or thinks, and writes text again is one reply whose
+    /// pieces of text are on separate paragraphs, and two pieces of one block are one sentence.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn streamed_text_either_side_of_a_call_or_thinking_is_two_paragraphs() {
+        let mut reply = Reply::default();
+        for (name, payload) in [
+            (
+                "contentBlockDelta",
+                br#"{"contentBlockIndex":0,"delta":{"text":"I will "}}"#.as_slice(),
+            ),
+            (
+                "contentBlockDelta",
+                br#"{"contentBlockIndex":0,"delta":{"text":"check the tests."}}"#,
+            ),
+            (
+                "contentBlockStart",
+                br#"{"contentBlockIndex":1,"start":{"toolUse":{"toolUseId":"t1","name":"run"}}}"#,
+            ),
+            (
+                "contentBlockDelta",
+                br#"{"contentBlockIndex":2,"delta":{"text":"The fix is signed."}}"#,
+            ),
+            (
+                "contentBlockDelta",
+                br#"{"contentBlockIndex":3,"delta":{"reasoningContent":{"text":"hmm"}}}"#,
+            ),
+            (
+                "contentBlockDelta",
+                br#"{"contentBlockIndex":4,"delta":{"text":"Done."}}"#,
+            ),
+        ] {
+            reply.absorb(protocol::stream_event(name, payload).expect("decodes"));
+        }
+        assert_eq!(
+            reply.text,
+            "I will check the tests.\n\nThe fix is signed.\n\nDone."
+        );
     }
 
     /// A stream asks for the model's thinking as it happens, and what arrives keeps the connection
