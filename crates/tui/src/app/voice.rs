@@ -182,6 +182,17 @@ fn start_voice(session: &mut Session, config: &Config) {
     start_voice_with(session, config, |name| std::env::var(name).ok());
 }
 
+/// Give the voice connection the rules the session is under now. The event loop calls this on
+/// every pass, so a rule a person adds, or one a settings file changes, is what the next
+/// `/voice on` connects under (NET-14). Split out so a test can check the rules cross without a
+/// terminal.
+pub(super) fn hand_the_rules_to_voice(
+    session: &mut Session,
+    rules: &bravebot_core::permissions::Permissions,
+) {
+    session.set_voice_permissions(rules);
+}
+
 fn start_voice_with<F>(session: &mut Session, config: &Config, lookup: F)
 where
     F: Fn(&str) -> Option<String>,
@@ -195,11 +206,24 @@ where
             return;
         }
     };
+    begin_voice(session, voice_config, VoiceHandle::start_live);
+}
 
+/// Connect `voice_config` under the session's own rules and write the connection's decisions to
+/// the session's voice trail. `start` makes the connection, so a test can open it without a sound
+/// device.
+fn begin_voice<S>(session: &mut Session, voice_config: bravebot_voice::VoiceConfig, start: S)
+where
+    S: FnOnce(
+        bravebot_voice::VoiceConfig,
+        bravebot_core::permissions::Permissions,
+        crate::state::VoiceTrail,
+    ) -> VoiceHandle,
+{
     let model = voice_config.model.clone();
     let persona = voice_config.voice.clone();
     let (permissions, trail) = session.voice_connection();
-    let handle = VoiceHandle::start_live(voice_config, permissions, trail);
+    let handle = start(voice_config, permissions, trail);
     session.set_voice_active(model.clone(), persona.clone());
     *session.voice_handle_mut() = Some(handle);
     session.transcript.push(Entry::system(t!(
@@ -305,6 +329,7 @@ mod tests {
     use super::*;
     use crate::app::{Action, handle_key, handle_key_while_working};
     use crate::state::{Speaker, Status};
+    use bravebot_core::permissions::{Anchors, Decision, Permissions, Ruling};
     use bravebot_voice::{
         ClientCommand, NullAudio, ProviderEvent, VoiceError, VoiceProvider, VoiceState,
     };
@@ -693,6 +718,129 @@ mod tests {
             vec![("call_2".to_string(), t!(voice_task_declined).to_string())]
         );
         stop_voice(&mut session);
+    }
+
+    /// The rules the event loop hands over are the rules a voice connection is made under. A
+    /// session denying `WebFetch` hands a connection that refuses the loopback host.
+    ///
+    /// Rejects: a hand-off that copies nothing, so the connection is made under default rules and
+    /// reaches a host the session's rules deny.
+    #[test]
+    fn the_rules_handed_to_voice_are_the_rules_a_voice_connection_is_made_under() {
+        let mut session = test_session();
+        let (denying, rejected) =
+            Permissions::parse(&["WebFetch".to_string()], &[], &[], &Anchors::none());
+        assert!(rejected.is_empty(), "{rejected:?}");
+        assert_eq!(
+            session.voice_connection().0.for_host("127.0.0.1"),
+            Decision::Unmatched,
+            "a session that was handed no rules already refused the host"
+        );
+
+        hand_the_rules_to_voice(&mut session, &denying);
+
+        assert_eq!(
+            session.voice_connection().0.for_host("127.0.0.1"),
+            Decision::Ruled(Ruling::Deny),
+            "the connection was not given the session's deny rule"
+        );
+    }
+
+    /// A voice config for a plain WebSocket endpoint on `port` of this machine.
+    fn voice_config_for(port: u16) -> bravebot_voice::VoiceConfig {
+        bravebot_voice::VoiceConfig {
+            provider: bravebot_voice::VoiceProviderKind::OpenAiRealtime,
+            endpoint: format!("ws://127.0.0.1:{port}/realtime"),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: bravebot_config::Secret::new("sk-tui-test-key"),
+            instructions: "delegate tools".to_string(),
+        }
+    }
+
+    /// Begin a voice connection from `session` to a stand-in listener on this machine, the way
+    /// `start_voice_with` does but with no sound device, then wait for the connection to end.
+    /// Returns the connections the listener accepted. `accepted` is how many the stand-in takes
+    /// before dropping them, so a connection that is made ends at once instead of waiting on a
+    /// reply that never comes.
+    fn begin_voice_against_a_stand_in(session: &mut Session) -> usize {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        begin_voice(session, voice_config_for(port), |config, rules, trail| {
+            VoiceHandle::start_live_with(config, rules, trail, || {
+                Ok(Box::new(NullAudio::default()) as Box<dyn bravebot_voice::AudioIO>)
+            })
+        });
+
+        // The voice worker thread connects, so nothing here says when. Poll until the session
+        // has drained the closing events, which `finish` queues after a refusal or a failed
+        // request, accepting what the stand-in is dialed with and dropping it so a connection
+        // that was made fails at once. The deadline fails the test with a message.
+        let mut accepted = 0;
+        let mut needs_draw = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.voice_handle().is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "the voice connection did not end within ten seconds"
+            );
+            if listener.accept().is_ok() {
+                accepted += 1;
+            }
+            drain_voice_events(session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // A connection dialed just before the worker ended is still queued.
+        while listener.accept().is_ok() {
+            accepted += 1;
+        }
+        accepted
+    }
+
+    /// A session whose rules deny `WebFetch` starts a voice connection that is refused: the person
+    /// is shown the refusal as a failure in the transcript, the voice session ends, and nothing
+    /// is dialed. The control below shows the same start dials the endpoint where no rule denies
+    /// it, so an unreached listener is the rule's doing.
+    ///
+    /// Rejects: a start that gives the connection default rules instead of the session's, which
+    /// dials a host the session denies and shows the person no refusal.
+    #[test]
+    fn a_voice_start_under_a_deny_rule_shows_the_refusal_and_dials_nothing() {
+        let mut session = test_session();
+        let (denying, rejected) =
+            Permissions::parse(&["WebFetch".to_string()], &[], &[], &Anchors::none());
+        assert!(rejected.is_empty(), "{rejected:?}");
+        hand_the_rules_to_voice(&mut session, &denying);
+
+        let accepted = begin_voice_against_a_stand_in(&mut session);
+
+        assert_eq!(accepted, 0, "the denied endpoint was dialed");
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::Failure && e.text.contains("127.0.0.1")),
+            "the refusal was not shown: {:?}",
+            session
+                .transcript
+                .iter()
+                .map(|e| &e.text)
+                .collect::<Vec<_>>()
+        );
+        assert!(!session.voice_active());
+    }
+
+    /// The control for the test above: under no rules the same start dials the stand-in, which
+    /// accepts the connection and drops it, so the start ends in a failure that is not a refusal.
+    #[test]
+    fn a_voice_start_under_no_rules_dials_the_endpoint() {
+        let mut session = test_session();
+
+        let accepted = begin_voice_against_a_stand_in(&mut session);
+
+        assert!(accepted >= 1, "the endpoint was not dialed");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Voice session controller: coordinates audio I/O, the realtime provider, barge-in, transcript
 //! events, and delegated task handoffs to bravebot's planner.
 
-use crate::audio::{AudioIO, CpalAudio, SAMPLE_RATE};
+use crate::audio::{AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
 use crate::config::VoiceConfig;
 use crate::openai::OpenAiRealtime;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
@@ -207,8 +207,25 @@ impl VoiceHandle {
     pub fn start_live<S: Sink + Send + 'static>(
         config: VoiceConfig,
         permissions: Permissions,
-        mut sink: S,
+        sink: S,
     ) -> Self {
+        Self::start_live_with(config, permissions, sink, || {
+            CpalAudio::open().map(|audio| Box::new(audio) as Box<dyn AudioIO>)
+        })
+    }
+
+    /// [`VoiceHandle::start_live`] with the audio device opened by `open_audio` on the worker
+    /// thread, so a caller without a sound device can still start the live connection.
+    pub fn start_live_with<S, A>(
+        config: VoiceConfig,
+        permissions: Permissions,
+        mut sink: S,
+        open_audio: A,
+    ) -> Self
+    where
+        S: Sink + Send + 'static,
+        A: FnOnce() -> Result<Box<dyn AudioIO>, AudioError> + Send + 'static,
+    {
         let model = config.model.clone();
         let voice = config.voice.clone();
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
@@ -219,7 +236,7 @@ impl VoiceHandle {
             .name("bravebot-voice".to_string())
             .spawn(move || {
                 event_tx.send(VoiceEvent::StateChanged(VoiceState::Connecting));
-                let audio = match CpalAudio::open() {
+                let audio = match open_audio() {
                     Ok(audio) => audio,
                     Err(err) => {
                         event_tx.finish(Some(err.to_string()));
@@ -239,7 +256,7 @@ impl VoiceHandle {
                 };
                 run_voice_loop(
                     Box::new(provider),
-                    Box::new(audio),
+                    audio,
                     &cmd_rx,
                     &event_tx,
                     task_result_plan(),
