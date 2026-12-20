@@ -761,9 +761,9 @@ mod tests {
 
     /// Begin a voice connection from `session` to a stand-in listener on this machine, the way
     /// `start_voice_with` does but with no sound device, then wait for the connection to end.
-    /// Returns the connections the listener accepted. `accepted` is how many the stand-in takes
-    /// before dropping them, so a connection that is made ends at once instead of waiting on a
-    /// reply that never comes.
+    /// Returns how many connections the listener accepted. The stand-in accepts and drops every
+    /// connection it is dialed with, so a connection that is made ends at once instead of waiting
+    /// on a reply that never comes.
     fn begin_voice_against_a_stand_in(session: &mut Session) -> usize {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
