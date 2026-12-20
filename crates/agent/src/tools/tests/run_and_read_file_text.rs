@@ -547,6 +547,21 @@ fn run_description() -> String {
     tool_description(Scheduling::ArrangingALook, "run")
 }
 
+/// A line over the cap is refused, and the planner can only avoid the refusal if it knows the cap
+/// before writing the line. The sentence names no tool, so it holds for every list of tools. A
+/// description that drops the cap, states another number, or leaves out that the text goes in a
+/// file fails this test.
+#[test]
+fn the_run_description_states_the_line_cap_and_says_to_run_a_file() {
+    let described = run_description();
+    let said = sentence_with(&described, "8192 bytes");
+    assert!(
+        said.contains(&format!("at most {} bytes", crate::cmdline::MAX_LINE))
+            && said.contains("use a file for more"),
+        "the description does not state the cap and the file route: {described}"
+    );
+}
+
 /// Blind output is the default, not the rule, and describing it as the rule is what made
 /// compiling look pointless: a planner told it will never see what a program printed has no
 /// reason to run a build. Vouching is the way out and the description has to say so.

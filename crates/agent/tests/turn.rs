@@ -92602,6 +92602,31 @@ fn a_program_named_by_a_relative_path_that_is_not_found_says_where_it_was_looked
     );
 }
 
+/// CMDLINE-2: a line over the cap is refused with its length, the cap and the way to run the text
+/// from a file, naming the tools the turn offers, and with no offset or empty quoted token.
+///
+/// The regressions it rejects: the refusal printing the cap as an offset beside an empty quoted
+/// token, and one that leaves out how long the line was.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_over_the_cap_is_refused_with_its_length_and_the_way_to_a_file() {
+    let scratch = Scratch::new("cmdline-2-too-long");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let line = format!("echo {}", "a".repeat(9000));
+    let told = told_after_runs(&workspace, vec![format!(r#"{{"command":"{line}"}}"#)]);
+    assert!(
+        told.contains(&format!("the line is {} bytes", line.len()))
+            && told.contains("8192 bytes a line may hold")
+            && told.contains("`write_file`")
+            && told.contains("`edit_file`"),
+        "the refusal did not say the length, the cap and the file route: {told}"
+    );
+    assert!(
+        !told.contains("at offset") && !told.contains("``"),
+        "the refusal printed an offset or an empty token: {told}"
+    );
+}
+
 /// CMDLINE-12: a bare name and an absolute path are not looked for in the working directory, so
 /// their refusal names none. The regression it rejects is the sentence added to every refusal of a
 /// program that could not be found, which would tell the planner the directory mattered.

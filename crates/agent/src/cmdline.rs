@@ -354,8 +354,11 @@ pub enum Reason {
     TooManySteps { cap: usize },
     /// Groups nested deeper than the grammar goes.
     TooNested { cap: usize },
-    /// A line carrying more text than any prompt a person could be shown.
-    TooLong { cap: usize },
+    /// A line carrying more text than any prompt a person could be shown. It carries the length
+    /// of the line and the cap. The refusal has no offset: the text it points at does not exist,
+    /// and a place in the line is not what the planner has to change. [`Refused::said`] names
+    /// `write_file` and `edit_file` only where the turn's list holds them.
+    TooLong { cap: usize, length: usize },
     /// Anything the shape of the line gets wrong.
     Syntax(&'static str),
 }
@@ -520,10 +523,7 @@ impl fmt::Display for Reason {
             Self::TooNested { cap } => {
                 write!(f, "groups may be nested at most {cap} deep")
             }
-            Self::TooLong { cap } => write!(
-                f,
-                "a line may hold at most {cap} bytes, and there is no reading the rest of this one"
-            ),
+            Self::TooLong { cap, length } => f.write_str(&too_long(*length, *cap, true, true)),
             Self::Syntax(detail) => f.write_str(detail),
         }
     }
@@ -531,21 +531,26 @@ impl fmt::Display for Reason {
 
 impl Refused {
     /// The refusal as the planner is told it, naming `edit_file` only where `editing_offered`
-    /// says the turn's list holds it, and the assignment form only where `expansions` says the
-    /// mode accepts it (CMDLINE-17). What a list that holds `edit_file` reads in a mode that
-    /// refuses every expansion is what `Display` writes.
+    /// says the turn's list holds it, `write_file` only where `writing_offered` does, and the
+    /// assignment form only where `expansions` says the mode accepts it (CMDLINE-17). What a list
+    /// that holds both, in a mode that refuses every expansion, reads is what `Display` writes.
     ///
     /// The assignment form is added to every refused variable or substitution under
     /// [`Expansions::Assignments`], wherever it stood in the line, so nothing about the line
     /// beyond the reason and the mode decides the text. The sentence names the forms accepted in
     /// that position, so a word refused where it already stands (`FOO=$1 prog`) is not sent back
     /// to the same shape.
-    pub fn said(&self, editing_offered: bool, expansions: Expansions) -> String {
+    pub fn said(
+        &self,
+        editing_offered: bool,
+        writing_offered: bool,
+        expansions: Expansions,
+    ) -> String {
         match self.reason {
-            Reason::Editor if !editing_offered => format!(
-                "`{}` at offset {}: {EDITOR_WITHOUT_EDIT_FILE}",
-                self.text, self.span.start
-            ),
+            Reason::Editor if !editing_offered => self.told(EDITOR_WITHOUT_EDIT_FILE),
+            Reason::TooLong { cap, length } => {
+                self.told(&too_long(length, cap, editing_offered, writing_offered))
+            }
             Reason::Variable | Reason::CommandSubstitution
                 if expansions == Expansions::Assignments =>
             {
@@ -554,16 +559,44 @@ impl Refused {
             _ => self.to_string(),
         }
     }
+
+    /// `reason` after where the line was refused: the text and its offset, only the offset where
+    /// the span holds no text, and neither for a line that is too long.
+    fn told(&self, reason: &str) -> String {
+        if matches!(self.reason, Reason::TooLong { .. }) {
+            reason.to_string()
+        } else if self.text.is_empty() {
+            format!("at offset {}: {reason}", self.span.start)
+        } else {
+            format!("`{}` at offset {}: {reason}", self.text, self.span.start)
+        }
+    }
 }
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "`{}` at offset {}: {}",
-            self.text, self.span.start, self.reason
-        )
+        f.write_str(&self.told(&self.reason.to_string()))
     }
+}
+
+/// The sentence for a line of `length` bytes, more than the `cap`, with the way to a file named
+/// by the tools the turn's list holds.
+fn too_long(length: usize, cap: usize, editing: bool, writing: bool) -> String {
+    let route = match (writing, editing) {
+        (true, true) => {
+            "Write the script or text to a file with `write_file` or `edit_file` and run that file instead"
+        }
+        (true, false) => {
+            "Write the script or text to a file with `write_file` and run that file instead"
+        }
+        (false, true) => {
+            "Put the script or text in a file, for example by editing one with `edit_file`, and run that file instead"
+        }
+        (false, false) => {
+            "Shorten the line, or put the script or text in a file that a program in the line reads or runs"
+        }
+    };
+    format!("the line is {length} bytes, longer than the {cap} bytes a line may hold. {route}")
 }
 
 impl std::error::Error for Refused {}
@@ -659,7 +692,10 @@ pub fn parse_with(line: &str, expansions: Expansions) -> Result<Node, Refused> {
         return Err(refuse(
             line,
             Span::new(MAX_LINE, MAX_LINE),
-            Reason::TooLong { cap: MAX_LINE },
+            Reason::TooLong {
+                cap: MAX_LINE,
+                length: line.len(),
+            },
         ));
     }
     let tokens = Scan::new(line, expansions).tokens()?;
@@ -4044,12 +4080,59 @@ mod tests {
     #[test]
     fn a_line_longer_than_any_prompt_is_refused_unread() {
         let long = format!("echo {}", "a".repeat(MAX_LINE + 1));
-        assert_eq!(refused(&long).reason, Reason::TooLong { cap: MAX_LINE });
+        assert_eq!(
+            refused(&long).reason,
+            Reason::TooLong {
+                cap: MAX_LINE,
+                length: long.len()
+            }
+        );
         let allowed = format!("echo {}", "a".repeat(MAX_LINE - 6));
         assert!(parse(&allowed).is_ok());
         // The widest line a run writes today is an echo of a payload 4096 bytes long, and it has
         // to keep parsing: the cap bounds the cost of reading, not what output is worth showing.
         assert!(parse(&format!("echo {}", "x".repeat(4096))).is_ok());
+    }
+
+    /// The refusal of a long line says how long it is, what the cap is and how to run the text
+    /// from a file, and names `write_file` and `edit_file` only where the turn's list holds them.
+    /// It prints no empty quoted token and no offset, since the text it points at does not exist.
+    /// The regressions it rejects: a refusal that drops the length, one that names a tool the list
+    /// lacks, and one that goes on printing the cap as an offset.
+    #[test]
+    fn the_refusal_of_a_long_line_says_its_length_and_to_use_a_file() {
+        let long = format!("echo {}", "a".repeat(MAX_LINE + 100));
+        let refusal = refused(&long);
+        let length = long.len().to_string();
+        for (editing, writing) in [(true, true), (true, false), (false, true), (false, false)] {
+            let said = refusal.said(editing, writing, Expansions::Refused);
+            assert!(said.contains(&length), "no length: {said}");
+            assert!(said.contains(&MAX_LINE.to_string()), "no cap: {said}");
+            assert!(!said.contains("``"), "an empty quoted token: {said}");
+            assert!(!said.contains("at offset"), "an offset: {said}");
+            assert!(!said.contains("no reading the rest"), "{said}");
+            assert_eq!(said.contains("`write_file`"), writing, "{said}");
+            assert_eq!(said.contains("`edit_file`"), editing, "{said}");
+            assert!(said.contains("file"), "no way to a file: {said}");
+        }
+        assert_eq!(
+            refusal.said(true, true, Expansions::Refused),
+            refusal.to_string()
+        );
+    }
+
+    /// A refusal whose span holds no text prints its offset and no empty pair of backticks.
+    #[test]
+    fn a_refusal_of_a_span_with_no_text_prints_no_empty_quoted_token() {
+        let nothing = refused("   ");
+        assert_eq!(nothing.to_string(), "at offset 0: there is nothing to run");
+        let no_program = refused("&& echo hi");
+        assert!(no_program.text.is_empty(), "{no_program:?}");
+        assert!(!no_program.to_string().contains("``"), "{no_program}");
+        assert!(
+            no_program.to_string().starts_with("at offset "),
+            "{no_program}"
+        );
     }
 
     /// A `{` that opens nothing is literal text, and answering for it has to cost a bounded number
@@ -6119,7 +6202,7 @@ mod tests {
     fn the_refusal_of_an_interactive_rebase_names_the_routes_that_work() {
         let tree = Tree::new("rebase-routes");
         let refusal = compile_refused("git rebase -i HEAD~3", &tree.root);
-        let said = refusal.said(true, Expansions::Refused);
+        let said = refusal.said(true, true, Expansions::Refused);
         for route in [
             "GIT_SEQUENCE_EDITOR=<command> git rebase -i",
             "git rebase --autosquash",
@@ -6133,8 +6216,11 @@ mod tests {
         assert!(!said.contains("explicit sequence"), "{said}");
         // The line is refused the same way whichever form of the flag it uses.
         assert_eq!(
-            compile_refused("git rebase --interactive HEAD~3", &tree.root)
-                .said(true, Expansions::Refused),
+            compile_refused("git rebase --interactive HEAD~3", &tree.root).said(
+                true,
+                true,
+                Expansions::Refused
+            ),
             said
         );
     }
@@ -6148,7 +6234,7 @@ mod tests {
         let refused = compile_refused("vim notes.txt", &tree.root);
         assert!(matches!(refused.reason, Reason::Editor));
 
-        let with = refused.said(true, Expansions::Refused);
+        let with = refused.said(true, true, Expansions::Refused);
         assert_eq!(with, refused.to_string(), "a full list reads other words");
         assert_eq!(
             with,
@@ -6156,7 +6242,7 @@ mod tests {
              takes what it needs on the command line"
         );
 
-        let without = refused.said(false, Expansions::Refused);
+        let without = refused.said(false, true, Expansions::Refused);
         assert!(!without.contains("edit_file"), "{without}");
         assert_eq!(
             without,
@@ -6166,7 +6252,10 @@ mod tests {
 
         // A refusal that is not about an editor reads the same either way.
         let pager = compile_refused("less notes.txt", &tree.root);
-        assert_eq!(pager.said(false, Expansions::Refused), pager.to_string());
+        assert_eq!(
+            pager.said(false, false, Expansions::Refused),
+            pager.to_string()
+        );
     }
 
     /// CMDLINE-17: where the mode accepts an expansion in the assignment prefix, the refusal of one
@@ -6202,7 +6291,7 @@ mod tests {
                 ),
                 "{line}: {refused}"
             );
-            let bypass = refused.said(true, Expansions::Assignments);
+            let bypass = refused.said(true, true, Expansions::Assignments);
             assert!(
                 bypass.starts_with(&refused.to_string())
                     && bypass.contains("NAME=\"$(cmd)\" prog")
@@ -6211,7 +6300,7 @@ mod tests {
                 "{line}: bypass did not name the accepted form: {bypass}"
             );
             assert_eq!(
-                refused.said(true, Expansions::Refused),
+                refused.said(true, true, Expansions::Refused),
                 refused.to_string(),
                 "{line}: a mode that accepts nothing was told about the form"
             );
@@ -6221,13 +6310,16 @@ mod tests {
         let backtick = bypass_refused("./bin/cmd FOO=`x`", &tree.root);
         assert!(
             backtick
-                .said(true, Expansions::Assignments)
+                .said(true, true, Expansions::Assignments)
                 .contains("directly in front of the program"),
             "{backtick}"
         );
         for line in ["./bin/cmd $?", "./bin/cmd $$"] {
             let other = bypass_refused(line, &tree.root);
-            assert_eq!(other.said(true, Expansions::Assignments), other.to_string());
+            assert_eq!(
+                other.said(true, true, Expansions::Assignments),
+                other.to_string()
+            );
         }
     }
 

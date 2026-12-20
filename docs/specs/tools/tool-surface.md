@@ -320,6 +320,7 @@ names `search` and `run`, the note on a line a show of a file shortened names `r
 over the files it could not compare names `run`, each only where the list holds them. The refusal of an empty `old_text` names
 `write_file`, the refusal of an untrusted file by `edit_file` names `write_file`, `run` and
 `read_file` ([EDIT-2](edit-file.md#EDIT-2)), the refusal of an editor names `edit_file`, the
+refusal of a line of more than 8,192 bytes names `write_file` and `edit_file`, the
 refusal of `read_output` for a
 reference no program printed names `vet_content`, the refusals of `vet_content` and the empty-`reads`
 error of `spawn_processor` name `spawn_processor` and `write_file`, the refusal of `lsp` for a server
@@ -497,6 +498,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_stopped_answer_names_only_the_arguments_its_question_takes`
 `verified-by: bravebot_agent::replace::the_empty_pattern_refusal_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::cmdline::the_refusal_of_an_editor_names_edit_file_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_long_line_says_its_length_and_to_use_a_file`
 `verified-by: bravebot_agent::confine::tests::no_sentence_names_request_path_where_the_list_lacks_it`
 `verified-by: bravebot_agent::confine::tests::the_profile_line_names_request_path_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::a_quarantined_run_result_names_no_tool_the_definition_was_not_offered`

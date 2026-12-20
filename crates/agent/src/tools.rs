@@ -13803,7 +13803,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             );
             return Produced::problem(format!(
                 "error: {}{looked_in}",
-                refused.said(tools.beside.holds(Named::EditFile), expansions)
+                refused.said(
+                    tools.beside.holds(Named::EditFile),
+                    tools.beside.holds(Named::WriteFile),
+                    expansions
+                )
             ));
         }
         Err(crate::cmdline::Stopped::Rule(denial)) => return refused_by_a_rule(&denial),

@@ -1710,7 +1710,8 @@ fn table(
              `hash` or `wait` step is refused since it changes nothing for later steps; for a \
              limit or mask, write the whole line as `sh -c '... ulimit ...'`, approved as one \
              line. Narrowing inside the line is cheapest: `head -n`, `grep -l`, `grep -c`, `sed \
-             -n 40,80p`; use whichever tool returns less. \
+             -n 40,80p`; use whichever tool returns less. A line is at most 8192 bytes; use \
+             a file for more. \
              Output is text where the user vouched for every command in the line, else a \
              reference"
                 .to_string()

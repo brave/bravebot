@@ -171,6 +171,7 @@ Refused, as a compile error with the offending span named:
 | a redirection whose target is a pattern or brace expression, including a `<` or `>` written inside an argument such as `--format=%an <%ae>%G?` | a destination worked out from what is on disk is a destination that moves when the tree does; the refusal names the operator it read and says to quote the whole argument where the character is meant as text |
 | a redirection operator followed by the end of the line, a `\|`, `\|\|`, `;`, `&&` or `)`, including a `<` or `>` written inside an argument such as `--format=%h\|%an <%ae>\|%s` | the operator has no file to name; the refusal names the operator it read and says to quote the whole argument where the character is meant as text |
 | a glob in program position | a program worked out from what is on disk is a program that changes when the tree does |
+| a line of more than 8,192 bytes | no prompt shows a line that long; the refusal gives no offset and no quoted text, says how many bytes the line was and the cap, and says to put the script or text in a file and run the file, naming `write_file` and `edit_file` only where the turn's list of tools holds them |
 
 **A refusal returns an error and runs nothing.** There is no degraded mode, no "fall back to
 `sh -c`", no "run the prefix that did compile". A compiler that can be made to give up and hand the
@@ -207,6 +208,9 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::a_dollar_that_opens_an_expansion_is_still_refused`
 `verified-by: bravebot_agent::cmdline::a_refused_special_parameter_or_quoted_text_is_named_whole`
 `verified-by: bravebot_agent::cmdline::the_exit_status_refusal_says_the_run_result_reports_each_steps_status`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_long_line_says_its_length_and_to_use_a_file`
+`verified-by: bravebot_agent::cmdline::a_refusal_of_a_span_with_no_text_prints_no_empty_quoted_token`
+`verified-by: bravebot_agent::turn::a_line_over_the_cap_is_refused_with_its_length_and_the_way_to_a_file`
 `verified-by: bravebot_agent::cmdline::the_special_parameter_refusal_says_no_parameters_are_kept_and_single_quotes_pass_the_text`
 `verified-by: bravebot_agent::cmdline::the_dollar_quote_refusal_says_escapes_are_not_read_and_a_newline_comes_from_a_file`
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_names_the_special_parameters_and_the_dollar_quote_as_refused`
@@ -1457,11 +1461,15 @@ after it, and that the `directory` argument is how a line runs elsewhere. It mus
 nothing for the steps after it, and that a program is run under a limit or a mask by writing the
 whole line as `sh -c '... ulimit ...'`, which is approved as one line.
 
+It must state that a line holds at most 8,192 bytes and that a file is the way to hold more. The
+sentence names no tool, so it holds for every list of tools.
+
 **Why a clause about wording.** A tool's description is the only instruction the planner reliably
 reads, and an instruction to reach for the structured tools instead measurably steers a session
 into the expensive path. Wording that changes behaviour is behaviour.
 
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_tells_the_planner_to_filter_at_the_source`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_states_the_line_cap_and_says_to_run_a_file`
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_does_not_send_the_planner_to_the_other_tools_instead`
 `verified-by: bravebot_agent::tools::tests::the_tool_table::only_run_takes_a_command_line`
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_says_cd_moves_nothing_and_directory_is_how_a_line_runs_elsewhere`
