@@ -495,6 +495,11 @@ export interface OpenedSession extends SessionSettled {
   contextTokens?: number
   session: string
   model: string | null
+  /**
+   * Why the model `/model` recorded was set aside for the configured one, as the terminal says it,
+   * or `null` where nothing was (BACKEND-11). Absent from an older bridge.
+   */
+  modelSetAside?: string | null
   record: SessionRecord
   said: Said[]
   context: string
@@ -681,7 +686,17 @@ export interface ModelOption {
 }
 
 export interface ModelCatalogue {
+  /** The configured model, which a turn asks for where no pick is in force. */
   defaultModel: string
+  /** The model `/model` or `model.set` recorded in `~/.bravebot`, or `null` for none. Absent from an older bridge. */
+  recorded?: string | null
+  /**
+   * The model a new chat, or a turn that names none, asks for here: the recorded pick where nothing
+   * outranks it or sets it aside, otherwise `null` for the configured model (BACKEND-11).
+   */
+  inForce?: string | null
+  /** Whether a `--settings` file naming a model outranks a recorded pick (BACKEND-11). */
+  outranked?: boolean
   models: ModelOption[]
   warnings: string[]
   /**
@@ -707,6 +722,16 @@ export interface StartOnParams { session: string; model?: string }
 export type StartOnAnswer =
   | { asks: false; warnings?: string[]; warningCommands?: (string | null)[] }
   | { asks: true; heading: string; rows: ModelOption[]; warnings: string[]; warningCommands?: (string | null)[] }
+
+/**
+ * `model.set`: the model recorded in `~/.bravebot` as `/model` records it, the model a new chat
+ * here now opens on (`null` for the configured one), and whether settings outrank the record.
+ */
+export interface ModelRecorded {
+  recorded: string | null
+  inForce: string | null
+  outranked: boolean
+}
 
 /** An effort level `/effort` and the model picker record, cheapest first. */
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
