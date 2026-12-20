@@ -812,13 +812,21 @@ pub(crate) mod scripted_serving {
 
     thread_local! {
         static SERVING: RefCell<Option<Serving>> = const { RefCell::new(None) };
+        static ONLY_FOR: RefCell<Option<String>> = const { RefCell::new(None) };
         static ASKED_ABOUT: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     /// Answer the next ask on this thread with `serving`, and forget the model last asked about.
     pub(crate) fn script(serving: Serving) {
         SERVING.with(|held| *held.borrow_mut() = Some(serving));
+        ONLY_FOR.with(|only| *only.borrow_mut() = None);
         ASKED_ABOUT.with(|asked| *asked.borrow_mut() = None);
+    }
+
+    /// As [`script`], where the next ask is about `model`; any other model is `Configured`.
+    pub(crate) fn script_for(model: &str, serving: Serving) {
+        script(serving);
+        ONLY_FOR.with(|only| *only.borrow_mut() = Some(model.to_string()));
     }
 
     /// The model last asked about on this thread since [`script`], if any.
@@ -829,7 +837,11 @@ pub(crate) mod scripted_serving {
     /// The scripted answer, or `Configured` where none is left.
     pub(super) fn serve(model: &str) -> Serving {
         ASKED_ABOUT.with(|asked| *asked.borrow_mut() = Some(model.to_string()));
-        SERVING.with(|held| held.borrow_mut().take().unwrap_or(Serving::Configured))
+        let scripted = SERVING.with(|held| held.borrow_mut().take());
+        let only_for = ONLY_FOR.with(|only| only.borrow_mut().take());
+        scripted
+            .filter(|_| only_for.is_none_or(|only| only == model))
+            .unwrap_or(Serving::Configured)
     }
 }
 

@@ -3883,7 +3883,10 @@ listing found ended is said to have ended, with the routes, and is not said to b
 configured, nothing serves a conversation's model in force, and the conversation names no model (none picked
 in it, and none recorded by its session other than the configured default, which a session that ran on the
 default records without a model being named), the window lists the rows above, from the same test, in the same
-order and under the same heading, in a dialog with no row chosen. The dialog does not open by itself: the
+order and under the same heading, in a dialog with no row chosen. The model in force of a conversation that
+names none and whose session recorded none is the recorded `/model` pick where that is in force
+([BACKEND-11](#BACKEND-11)), so a conversation on a served pick is not asked about whatever serves the
+configured default. The dialog does not open by itself: the
 question is offered by a button beside the conversation's model picker, and the dialog opens when that is
 pressed, so an answer that comes while the person types takes no focus from the composer. An account that offered none is said in the
 window's own sentence for that listing, which names the window's way to sign in again, and a listing that fell
@@ -4065,6 +4068,7 @@ refusal exists because one does not.
 `verified-by: bravebot_ui_bridge::models_start_on_tests::a_served_model_is_not_asked_about_and_no_account_is_asked`
 `verified-by: bravebot_ui_bridge::models_start_on_tests::a_named_model_is_never_asked_about`
 `verified-by: bravebot_ui_bridge::models_start_on_tests::a_recorded_model_is_never_asked_about`
+`verified-by: bravebot_ui_bridge::models_start_on_tests::a_served_recorded_pick_is_not_asked_about_where_the_default_is_unserved`
 `verified-by: bravebot_ui_bridge::models_start_on_tests::a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows`
 `verified-by: by-construction (the renderer is not a crate this workspace compiles, so ui/scripts/pick-account-model.test.mjs holds the question to a conversation that is not a bot's, runs no turn and has no model picked, keeps a decline until the accounts change, holds a malformed bridge answer to being no question, and holds a pick to being stored for that conversation alone; make check-ui runs the test)`
 `verified-by: by-construction (ui/scripts/allow-list.test.mjs holds models.startOn to being allowed and to forwarding only the session and the model to the bridge; make check-ui runs the test)`

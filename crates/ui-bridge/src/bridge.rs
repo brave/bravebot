@@ -900,9 +900,11 @@ impl Bridge {
     /// decides it.
     ///
     /// The model in force is the `model` the window picked for the conversation, else the session's
-    /// recorded one, else the configured default. Either of the first two is a model named, which is
-    /// never asked about. Where the model in force is served, or no sign-in is stored, the answer is
-    /// `{asks: false}` and no account is asked for its listing.
+    /// recorded one, else the one a turn naming none is asked on ([`Self::model_in_force`]): the pick
+    /// recorded with `/model` where it is in force, and otherwise the configured default. Either of
+    /// the first two is a model named, which is never asked about, except that a session's is not
+    /// where it is the configured default. Where the model in force is served, or no sign-in is
+    /// stored, the answer is `{asks: false}` and no account is asked for its listing.
     fn models_to_start_on(&self, request: &Request) -> Result<Value, Failure> {
         let open = self
             .open
@@ -910,6 +912,11 @@ impl Bridge {
             .ok_or_else(Failure::no_such_session)?;
         let picked = crate::models::selection(request.params.get("model"))?;
         let config = crate::settings::config(Some(&open.project), self.settings.as_deref())?;
+        let in_force = picked
+            .clone()
+            .or_else(|| open.model.clone())
+            .or_else(|| self.model_in_force(&open.project).0)
+            .unwrap_or_else(|| config.default_model.clone());
         // A session records the model its turn ran on, which is the default where nothing was
         // picked; that is no model named, so a default the session ran on still asks.
         let named = picked.or_else(|| {
@@ -917,8 +924,7 @@ impl Bridge {
                 .clone()
                 .filter(|model| model != &config.default_model)
         });
-        let in_force = named.as_deref().unwrap_or(&config.default_model);
-        let serving = crate::models::serving(&config, in_force);
+        let serving = crate::models::serving(&config, &in_force);
         Ok(
             match bravebot_agent::backend::accounts_to_ask(&serving, named.as_deref()) {
                 Some(accounts) => crate::models::to_start_on(&config, accounts),
