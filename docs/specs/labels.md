@@ -305,6 +305,7 @@ guards:
       - crates/net/src/lib.rs: 1
       - crates/net/tests/egress.rs: 3
       - crates/update/src/lib.rs: 1
+      - crates/voice/src/openai.rs: 1
   - symbol: Policy::read_a_number
     sites:
       - crates/choice/src/lib.rs: 1
@@ -1937,3 +1938,15 @@ arrives at all.
   number reaches the display as digits the driver formatted. A change that lets a limit, a gate or
   a label depend on the stated cost, or that keeps a stated word from the reply, is a violation of
   shape 1 and is not covered here.
+
+- **The voice mint reply is parsed and refused on its shape, and is not one of the twelve.**
+  `bravebot-voice` posts the OpenAI key to the client-secrets endpoint, takes the reply through
+  `Policy::decode_transport`, and reads it as JSON for a non-empty string `value` (or
+  `client_secret.value`). It refuses the reply where the body is cut or larger than 16 KiB, is not
+  an object, or holds no such string or an empty one, and the refusal names no text of the reply.
+  That is a branch on bytes a service wrote, taken in the transport crate, which is not the driver.
+  It is not counted among the twelve because it decides only whether the voice session starts. The
+  secret is carried unchanged into the `Authorization` header of the WebSocket upgrade request,
+  and nothing else is read from the reply: no route, limit, stop or label depends on it. A change
+  that reads another field of the reply, or that lets the value pick the host the upgrade goes to,
+  is a violation of shape 1 and is not covered here.
