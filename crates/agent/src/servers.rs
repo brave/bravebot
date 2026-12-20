@@ -1033,6 +1033,9 @@ enum Plan {
         exclude_tools: Vec<String>,
         /// The hosts the declaration lists for it. None is no egress.
         allowed_hosts: Option<Vec<String>>,
+        /// The OpenShell providers its declaration names, each with its token hosts, before the
+        /// session's narrowing (SERVERS-31, SERVERS-32).
+        providers: Vec<mcp::Provider>,
         ask_every_call: bool,
         choice_arguments: ChoiceArguments,
         /// The arguments its declaration says a row of an `apply` step may fill.
@@ -2027,6 +2030,7 @@ fn planned_in_openshell(declaration: &Declaration, image: &str) -> Result<Plan, 
         tools: tools.clone(),
         exclude_tools: exclude_tools.clone(),
         allowed_hosts: declaration.allowed_hosts().map(<[String]>::to_vec),
+        providers: declaration.providers().to_vec(),
         ask_every_call: declaration.asks_every_call(),
         choice_arguments: declaration.choice_arguments().clone(),
         apply_arguments: declaration.apply_arguments().clone(),
@@ -2070,6 +2074,41 @@ fn openshell_hosts(
         // name the session's list allows and OpenShell does not, with `_` in it, is left out alone.
         .map(|rule| rule.spelling())
         .filter(|spelling| bravebot_sandbox::openshell::accepts_host(spelling))
+        .collect()
+}
+
+/// Each provider of a server in an OpenShell sandbox bound to its token hosts that are among
+/// `hosts`, the hosts the session lets the server reach (SERVERS-32). A token host the narrowing
+/// removed is not bound, and a provider left with none refuses the start, since OpenShell would
+/// withhold its placeholder and the server would run without the credential the person approved.
+#[cfg(unix)]
+fn openshell_bindings(
+    alias: &str,
+    hosts: &[String],
+    providers: &[mcp::Provider],
+) -> Result<Vec<bravebot_sandbox::openshell::Binding>, String> {
+    providers
+        .iter()
+        .map(|provider| {
+            let bound: Vec<String> = provider
+                .hosts
+                .iter()
+                .filter(|host| hosts.contains(host))
+                .cloned()
+                .collect();
+            if bound.is_empty() {
+                return Err(t!(
+                    servers_openshell_provider_unbound,
+                    alias = alias,
+                    provider = &provider.name
+                )
+                .to_string());
+            }
+            Ok(bravebot_sandbox::openshell::Binding {
+                provider: provider.name.clone(),
+                hosts: bound,
+            })
+        })
         .collect()
 }
 
@@ -2856,6 +2895,9 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
     if let bravebot_config::mcp::Backend::OpenShell { image } = declaration.backend() {
         lines.push(format!("{indent}{}", t!(mcp_openshell, image = image)));
     }
+    for line in provider_lines(declaration) {
+        lines.push(format!("{indent}{line}"));
+    }
     if !declaration.tools().is_empty() {
         lines.push(format!(
             "{indent}{}",
@@ -2956,6 +2998,23 @@ pub fn indent(alias: &str) -> String {
     " ".repeat(2 + shown(alias).chars().count() + 3)
 }
 
+/// One line for each OpenShell provider `declaration` names: the provider and the hosts its token
+/// may be sent to, in the order they were written (SERVERS-31). The question, `get` and `list`
+/// say them in these words.
+pub fn provider_lines(declaration: &Declaration) -> Vec<String> {
+    declaration
+        .providers()
+        .iter()
+        .map(|provider| {
+            t!(
+                mcp_provider,
+                provider = &provider.name,
+                hosts = provider.hosts.join(", ")
+            )
+        })
+        .collect()
+}
+
 /// What is wrong with a declaration, as a person reads it.
 pub fn problem(found: &Problem) -> String {
     match found {
@@ -2992,6 +3051,14 @@ pub fn problem(found: &Problem) -> String {
         Problem::ApplyWhileAsking => t!(mcp_problem_apply_while_asking).to_string(),
         Problem::PlanCovers => t!(mcp_problem_plan_covers).to_string(),
         Problem::EventSenders => t!(mcp_problem_event_senders).to_string(),
+        Problem::Providers => t!(
+            mcp_problem_providers,
+            most = mcp::MAX_PROVIDERS,
+            longest = mcp::MAX_PROVIDER_NAME
+        ),
+        Problem::ProvidersWithoutOpenShell => {
+            t!(mcp_problem_providers_without_openshell).to_string()
+        }
         Problem::Scope => t!(mcp_problem_scope).to_string(),
     }
 }
@@ -3284,6 +3351,7 @@ fn start_under_offering(
                 tools,
                 exclude_tools,
                 allowed_hosts,
+                providers,
                 ask_every_call,
                 choice_arguments,
                 apply_arguments,
@@ -3293,7 +3361,7 @@ fn start_under_offering(
                 {
                     let _ = (program, arguments, image, declared, tools, exclude_tools);
                     let _ = (allowed_hosts, ask_every_call, choice_arguments, timeouts);
-                    let _ = (apply_arguments, covered_tools);
+                    let _ = (apply_arguments, covered_tools, providers);
                     notes.push(t!(servers_openshell_unsupported, alias = alias).to_string());
                     continue;
                 }
@@ -3302,6 +3370,13 @@ fn start_under_offering(
                     sweep_openshell(home, notes);
                     let places = OpenShellPlaces::of(home);
                     let hosts = openshell_hosts(session, allowed_hosts.as_deref());
+                    let bindings = match openshell_bindings(&alias, &hosts, &providers) {
+                        Ok(bindings) => bindings,
+                        Err(why) => {
+                            notes.push(why);
+                            continue;
+                        }
+                    };
                     let fields = OpenShellFields {
                         program,
                         arguments,
@@ -3319,6 +3394,7 @@ fn start_under_offering(
                             alias,
                             fields,
                             hosts,
+                            bindings,
                             &places,
                             timeouts,
                             diagnostics,
@@ -10635,6 +10711,61 @@ done
         .expect("an OpenShell declaration")
     }
 
+    /// SERVERS-31: the question names each provider a server in OpenShell is given and the hosts its
+    /// token may be sent to, in the order they were written, beside the image and the hosts it may
+    /// reach; a declaration that names none says nothing of providers. The regression it rejects is
+    /// an approval of a provider the person was never shown, or of token hosts they never saw.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn the_question_names_each_provider_and_the_hosts_its_token_may_be_sent_to() {
+        let reaching = in_openshell(&["python3"])
+            .hosting(Some(vec![
+                "api.github.com".into(),
+                "uploads.github.com".into(),
+                "httpbin.org".into(),
+            ]))
+            .expect("hosts");
+        let given = reaching
+            .clone()
+            .providing(vec![
+                bravebot_config::mcp::Provider {
+                    name: "my-github".into(),
+                    hosts: vec!["api.github.com".into(), "uploads.github.com".into()],
+                },
+                bravebot_config::mcp::Provider {
+                    name: "bin".into(),
+                    hosts: vec!["httpbin.org".into()],
+                },
+            ])
+            .expect("providers");
+        let lines = drawn("github", &given, "abcd1234");
+        let first = t!(
+            mcp_provider,
+            provider = "my-github",
+            hosts = "api.github.com, uploads.github.com"
+        );
+        let second = t!(mcp_provider, provider = "bin", hosts = "httpbin.org");
+        let at = |said: &str| {
+            lines
+                .iter()
+                .position(|line| line.trim() == said)
+                .unwrap_or_else(|| panic!("{said:?} not in {lines:#?}"))
+        };
+        let image = at(&t!(mcp_openshell, image = PINNED_IMAGE));
+        assert!(
+            at(&first) > image && at(&second) == at(&first) + 1,
+            "{lines:#?}"
+        );
+        let plain = drawn("github", &reaching, "abcd1234");
+        let marker = t!(mcp_provider, provider = "\u{1}", hosts = "\u{1}");
+        let words = marker.split('\u{1}').next().expect("words before the name");
+        assert!(!plain.iter().any(|line| line.contains(words)), "{plain:#?}");
+    }
+
     /// A server declared to run in OpenShell is planned with its program as the image names it:
     /// nothing on this machine is looked up for it, so a program this machine lacks is no reason
     /// not to start it.
@@ -10822,6 +10953,156 @@ done
             openshell_hosts((Network::Open, None), Some(&spelled)),
             vec!["example.com".to_string(), "*.cdn.example".to_string()],
             "a host is passed as OpenShell spells it, and one it refuses is left out alone"
+        );
+    }
+
+    /// SERVERS-32, R7: each provider is bound to those of its token hosts the session lets the
+    /// server reach, in the order written. A provider whose token hosts the session's list or
+    /// denial removes, or that a closed network leaves none, refuses the start and says which; a
+    /// server with no provider binds nothing. The plan carries the providers the declaration names.
+    #[cfg(unix)]
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn a_provider_is_bound_to_the_token_hosts_the_session_leaves_and_refuses_the_start_with_none() {
+        use bravebot_config::sandbox_network::HostEntry;
+        use bravebot_sandbox::network::Network;
+        let provider = |name: &str, hosts: &[&str]| bravebot_config::mcp::Provider {
+            name: name.into(),
+            hosts: hosts.iter().map(|host| host.to_string()).collect(),
+        };
+        let declared = vec![
+            "api.github.com".to_string(),
+            "uploads.github.com".to_string(),
+            "httpbin.org".to_string(),
+        ];
+        let providers = vec![
+            provider("my-github", &["uploads.github.com", "api.github.com"]),
+            provider("second", &["httpbin.org"]),
+        ];
+        let declaration = in_openshell(&["python3"])
+            .hosting(Some(declared.clone()))
+            .expect("hosts")
+            .providing(providers.clone())
+            .expect("providers");
+        let Plan::OpenShell {
+            providers: planned_providers,
+            ..
+        } = planned(&declaration, &|_| None).expect("a plan")
+        else {
+            panic!("an OpenShell declaration was not planned as one");
+        };
+        assert_eq!(planned_providers, providers);
+
+        let open = openshell_hosts((Network::Open, None), Some(&declared));
+        let bindings = openshell_bindings("boxed", &open, &providers).expect("bound");
+        let bound: Vec<(&str, Vec<&str>)> = bindings
+            .iter()
+            .map(|binding| {
+                (
+                    binding.provider.as_str(),
+                    binding.hosts.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            bound,
+            vec![
+                ("my-github", vec!["uploads.github.com", "api.github.com"]),
+                ("second", vec!["httpbin.org"]),
+            ]
+        );
+
+        let without_uploads = Hosts {
+            allowed: None,
+            denied: vec![HostEntry {
+                entry: "uploads.github.com".into(),
+                by: None,
+            }],
+            on_unlisted: None,
+        };
+        let narrowed = openshell_hosts((Network::Open, Some(&without_uploads)), Some(&declared));
+        let bindings = openshell_bindings("boxed", &narrowed, &providers).expect("bound");
+        assert_eq!(
+            bindings[0].hosts,
+            vec!["api.github.com".to_string()],
+            "a token host the session removed was bound"
+        );
+
+        let only_github = Hosts {
+            allowed: Some(vec![HostEntry {
+                entry: "api.github.com".into(),
+                by: None,
+            }]),
+            denied: Vec::new(),
+            on_unlisted: None,
+        };
+        let narrowed = openshell_hosts((Network::Open, Some(&only_github)), Some(&declared));
+        let why = openshell_bindings("boxed", &narrowed, &providers)
+            .expect_err("a provider with no token host left was started");
+        assert!(why.contains("boxed is not started"), "{why}");
+        assert!(why.contains("second"), "{why}");
+        assert!(!why.contains("my-github"), "{why}");
+
+        let closed = openshell_hosts((Network::Closed, None), Some(&declared));
+        let why = openshell_bindings("boxed", &closed, &providers)
+            .expect_err("a closed network started a server with providers");
+        assert!(why.contains("my-github"), "{why}");
+
+        assert_eq!(openshell_bindings("boxed", &closed, &[]), Ok(Vec::new()));
+    }
+
+    /// SERVERS-32, R7: a session skips a server in OpenShell whose provider has no token host left,
+    /// here under a closed network, and says which: no server is reached, and nothing is recorded or
+    /// written for a sandbox, so no `openshell` command ran for it. The regression it rejects is a
+    /// start scheduled anyway, which would make a sandbox whose provider OpenShell withholds.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_session_skips_a_server_whose_provider_has_no_token_host_left() {
+        use bravebot_sandbox::network::Network;
+        let root = scratch("openshell-provider-unbound");
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).expect("state");
+        let home = Home {
+            directory: Some(state.clone()),
+            writable: true,
+        };
+        let declaration = in_openshell(&["python3"])
+            .hosting(Some(vec!["api.github.com".into()]))
+            .expect("hosts")
+            .providing(vec![bravebot_config::mcp::Provider {
+                name: "my-github".into(),
+                hosts: vec!["api.github.com".into()],
+            }])
+            .expect("providers");
+        let plan = planned(&declaration, &|_| None).expect("a plan");
+        let mut notes = Vec::new();
+
+        let started = start_under(
+            None,
+            (Network::Closed, None),
+            vec![("boxed".to_string(), plan)],
+            &home,
+            Stream::Null,
+            &mut notes,
+            &mut Vec::new(),
+        );
+
+        assert!(started.is_empty(), "the server started: {notes:?}");
+        let note = notes.join("\n");
+        assert!(note.contains("boxed is not started"), "{note}");
+        assert!(note.contains("my-github"), "{note}");
+        assert!(
+            !state.join(OPENSHELL_LEDGER).exists(),
+            "a sandbox was recorded for a server that was not to start"
+        );
+        assert!(
+            !state.join("openshell-policies").exists(),
+            "a policy was written for a server that was not to start"
         );
     }
 

@@ -1656,18 +1656,20 @@ fn report_bedrock(bedrock: &bravebot_config::bedrock::Bedrock) {
 }
 
 /// What `doctor` says of OpenShell, where a server is declared to run in it (SERVERS-24): whether the
-/// program is found and new enough, and whether its gateway answers. Nothing where no declaration
-/// names it, since a machine without OpenShell is not missing anything then.
+/// program is found and new enough, whether its gateway answers, and, under each server, whether each
+/// provider it names exists with a profile that declares no endpoint (SERVERS-32). Nothing where no
+/// declaration names it, since a machine without OpenShell is not missing anything then.
 #[cfg(unix)]
-fn report_openshell(servers: &[String], ending: &mut Ending) {
+fn report_openshell(servers: &[(String, Vec<String>)], ending: &mut Ending) {
     use bravebot_sandbox::openshell;
     if servers.is_empty() {
         return;
     }
     let row = |name: &str, value: &str| println!("{}", aligned(name, value, DETAIL));
+    let aliases: Vec<&str> = servers.iter().map(|(alias, _)| alias.as_str()).collect();
     println!();
     println!("{}", t!(doctor_openshell));
-    row(t!(doctor_openshell_servers), &servers.join(", "));
+    row(t!(doctor_openshell_servers), &aliases.join(", "));
     let probe = match openshell::probe() {
         Ok(probe) => probe,
         Err(error) => {
@@ -1679,6 +1681,10 @@ fn report_openshell(servers: &[String], ending: &mut Ending) {
             return;
         }
     };
+    let supported = probe
+        .version
+        .as_deref()
+        .is_some_and(openshell::is_supported);
     match probe.version.as_deref() {
         Some(version) if openshell::is_supported(version) => {
             row(t!(doctor_openshell_version), version);
@@ -1706,14 +1712,81 @@ fn report_openshell(servers: &[String], ending: &mut Ending) {
                 &t!(doctor_openshell_gateway_down, reason = reason),
             );
             *ending = ends_on(*ending, Ending::Failed);
+            // A gateway that does not answer has no providers to ask about.
+            return;
+        }
+    }
+    // Each provider a declaration names, asked of the gateway once, as a start asks (SERVERS-32).
+    let mut names: Vec<String> = servers
+        .iter()
+        .flat_map(|(_, providers)| providers.iter().cloned())
+        .collect();
+    names.sort();
+    names.dedup();
+    // A version too old to start a server has already failed the check, and may not answer the
+    // provider commands as 0.1.7 does.
+    if names.is_empty() || !supported {
+        return;
+    }
+    match probe.check_providers(&names) {
+        Ok(checked) => {
+            let (rows, failed) = provider_rows(servers, &checked);
+            for (label, value) in &rows {
+                row(label, value);
+            }
+            if failed {
+                *ending = ends_on(*ending, Ending::Failed);
+            }
+        }
+        Err(error) => {
+            row(t!(doctor_openshell_providers), &error.to_string());
+            *ending = ends_on(*ending, Ending::Failed);
         }
     }
 }
 
+/// A row per provider of each server in `servers`, under the server, from what `checked` found of
+/// it, and whether any refuses a start: one missing, of a type with no profile, or whose profile
+/// declares endpoints (SERVERS-32).
+#[cfg(unix)]
+fn provider_rows(
+    servers: &[(String, Vec<String>)],
+    checked: &[(String, bravebot_sandbox::openshell::ProviderCheck)],
+) -> (Vec<(String, String)>, bool) {
+    use bravebot_sandbox::openshell::ProviderCheck;
+    let mut failed = false;
+    let mut rows = Vec::new();
+    for (alias, providers) in servers {
+        for provider in providers {
+            let check = checked
+                .iter()
+                .find(|(name, _)| name == provider)
+                .map_or(&ProviderCheck::Missing, |(_, check)| check);
+            let label = t!(
+                doctor_openshell_provider,
+                alias = alias,
+                provider = provider
+            );
+            let value = match check {
+                ProviderCheck::Endpointless { profile } => {
+                    t!(doctor_openshell_provider_endpointless, profile = profile).to_string()
+                }
+                refused => {
+                    failed = true;
+                    refused.refusal(provider).unwrap_or_default()
+                }
+            };
+            rows.push((label, value));
+        }
+    }
+    (rows, failed)
+}
+
 /// OpenShell runs on macOS and Linux alone, so a server declared for it is never started here.
 #[cfg(not(unix))]
-fn report_openshell(servers: &[String], ending: &mut Ending) {
+fn report_openshell(servers: &[(String, Vec<String>)], ending: &mut Ending) {
     if !servers.is_empty() {
+        let servers: Vec<&str> = servers.iter().map(|(alias, _)| alias.as_str()).collect();
         println!();
         println!("{}", t!(doctor_openshell));
         println!(
@@ -2782,6 +2855,77 @@ mod tests {
     use bravebot_sandbox::policy::Capabilities;
     use bravebot_sandbox::policy::ConfinementLevel;
     use std::path::PathBuf;
+
+    /// SERVERS-32: `doctor` names each provider of a server declared for OpenShell under the server,
+    /// passes one whose profile declares no endpoint, and fails on one that is missing, of a type
+    /// with no profile, or whose profile declares endpoints. A server with no provider adds no row.
+    #[cfg(unix)]
+    #[test]
+    fn doctor_names_each_provider_and_fails_on_a_missing_one_or_one_with_endpoints() {
+        use bravebot_sandbox::openshell::ProviderCheck;
+        let servers = |pairs: &[(&str, &[&str])]| -> Vec<(String, Vec<String>)> {
+            pairs
+                .iter()
+                .map(|(alias, providers)| {
+                    (
+                        alias.to_string(),
+                        providers.iter().map(|name| name.to_string()).collect(),
+                    )
+                })
+                .collect()
+        };
+        let endpointless = |name: &str| {
+            (
+                name.to_string(),
+                ProviderCheck::Endpointless {
+                    profile: "pat".into(),
+                },
+            )
+        };
+        let declared = servers(&[("gh", &["my-github"]), ("plain", &[])]);
+        let (rows, failed) = provider_rows(&declared, &[endpointless("my-github")]);
+        assert!(!failed, "{rows:?}");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(
+            rows[0].0.contains("gh") && rows[0].0.contains("my-github"),
+            "{rows:?}"
+        );
+        assert!(rows[0].1.contains("declares no endpoint"), "{rows:?}");
+
+        for (check, says) in [
+            (ProviderCheck::Missing, "does not exist"),
+            (
+                ProviderCheck::DeclaresEndpoints {
+                    profile: "github".into(),
+                },
+                "declares its own endpoints",
+            ),
+            (
+                ProviderCheck::NoProfile {
+                    profile: "pat".into(),
+                    reason: "not found".into(),
+                },
+                "has no profile",
+            ),
+        ] {
+            let declared = servers(&[("gh", &["my-github", "second"])]);
+            let (rows, failed) = provider_rows(
+                &declared,
+                &[("my-github".to_string(), check), endpointless("second")],
+            );
+            assert!(failed, "{says}: {rows:?}");
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            assert!(rows[0].1.contains(says), "{rows:?}");
+            assert!(rows[1].1.contains("declares no endpoint"), "{rows:?}");
+        }
+
+        let (rows, failed) = provider_rows(&servers(&[("gh", &["unlisted"])]), &[]);
+        assert!(
+            failed,
+            "a provider the check did not answer for passed: {rows:?}"
+        );
+        assert!(rows[0].1.contains("does not exist"), "{rows:?}");
+    }
 
     /// LAYER-3: the profile names the AWS CLI lists come from a configuration file, and `doctor`
     /// draws them as pictures in the line that names the alternatives.

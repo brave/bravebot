@@ -1538,6 +1538,7 @@ fn a_plan_puts_and_calls_the_list_of_a_server_only_a_manifest_run_calls() {
                 name: "bb-1-0".into(),
                 image: "python:3.13-slim".into(),
                 hosts: Vec::new(),
+                bound: Vec::new(),
             },
         ),
         &scratch,

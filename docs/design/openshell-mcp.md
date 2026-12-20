@@ -64,7 +64,7 @@ An image is pinned before use. Given a tag, `mcp add` asks the registry, through
 
 A private or unreachable image, or a reference whose registry or repository is malformed, stops the add with nothing written. A session refuses a declaration whose image carries no digest, as a hand-written one may give. The program is looked up **inside the image**, not on the host's `PATH`.
 
-In this first integration a declaration for OpenShell cannot name variables, stored values, files to read, `--dir` or `--http`. Nothing of the host is shared with the sandbox.
+A declaration for OpenShell cannot name variables, stored values, files to read, `--dir` or `--http`. Nothing of the host is shared with the sandbox. A server that needs a token gets it through an OpenShell provider instead, as [openshell-credentials.md](openshell-credentials.md) specifies.
 
 ### Managed settings
 
@@ -149,7 +149,6 @@ These servers serve manifest runs in a session (the terminal's `/manifest` or th
 
 | Extension | Consideration |
 | --- | --- |
-| Credential providers | Endpoint-bound placeholders instead of real secrets; must account for TLS inspection and session-scoped cleanup |
 | Interactive turns | How a sandboxed server takes part in a turn's read-and-decide loop |
 | macOS microVM driver | A Docker-free option with a kernel per sandbox; not yet validated |
 | Persisted tool-list approvals | Approvals bound to the declaration and tool-list digests, for one-shot runs; a spec change of its own |

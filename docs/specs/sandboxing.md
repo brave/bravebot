@@ -8754,6 +8754,37 @@ apart.
 `verified-by: bravebot_sandbox::macos::sweeping_a_profile_takes_its_marker_with_it_and_an_orphaned_marker_alone`
 `verified-by: bravebot_sandbox::process::try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited`
 
+<a id="SANDBOX-36"></a>
+### SANDBOX-36: an OpenShell sandbox may be created with providers, and a token host's rule is inspected and names its provider
+
+Where a caller names OpenShell providers, each with the hosts its token may be sent to, `openshell
+sandbox create` is given one `--provider <name>` per provider, in the order named, beside
+`--no-auto-providers`, so no provider the caller did not name is attached. In the rule set
+[SANDBOX-33](#SANDBOX-33) applies, a host that is one of a provider's token hosts gets a rule with
+`protocol: rest`, `access: full`, `enforcement: enforce` and `credential_binding` naming that
+provider; every other host keeps the rule [SANDBOX-33](#SANDBOX-33) gives it. The program's
+environment then holds, for each variable the provider's profile declares, a placeholder OpenShell
+replaces only in a request to a host bound to it, and refuses with HTTP 403
+`credential_endpoint_mismatch` in a header, query parameter or path of a request to any other
+allowed host. Nothing of this machine's environment goes into the sandbox
+([SANDBOX-33](#SANDBOX-33)).
+
+The sandbox is refused before any `openshell` command runs where a provider's name is not 1 to 63
+lower-case ASCII letters, digits and `-` starting with a letter, where a name is given twice, where
+a provider has no token host or one the sandbox may not reach, or where one host is a token host of
+two providers.
+
+**Why.** OpenShell withholds an endpointless provider's placeholder until a rule binds it, and
+refuses a binding on a rule it does not inspect, since the replacement and its check need the
+request read as HTTP. Binding in the rule this process writes keeps one authority over where the
+token goes. The cost is that OpenShell decrypts the traffic to a token host, so a program that pins
+certificates fails there.
+
+`verified-by: bravebot_sandbox::openshell::a_token_host_is_inspected_and_names_its_provider_and_every_other_host_keeps_its_rule`
+`verified-by: bravebot_sandbox::openshell::a_sandbox_with_providers_is_checked_attached_bound_and_waited_on_before_the_program`
+`verified-by: bravebot_sandbox::openshell::a_provider_that_is_not_a_name_or_is_bound_outside_the_hosts_is_refused`
+`verified-by: bravebot_mcp::openshell::a_provider_bound_to_one_host_gives_a_placeholder_refused_at_every_other_host`
+
 ## Programs a person asked for
 
 A program `run` ([tools/run.md](tools/run.md)) starts is confined on Linux, macOS and Windows

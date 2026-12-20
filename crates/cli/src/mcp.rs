@@ -140,7 +140,7 @@ fn refused_with_the_forms(message: String) -> Stopped {
     said.push('\n');
     said.push_str(t!(mcp_forms_heading));
     for form in [
-        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--stdio] -- <program> [args...]",
+        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--provider <name>=<host>[,<host>...]]... [--stdio] -- <program> [args...]",
         "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...]",
         "bravebot mcp enable <alias> [-s <scope>]",
         "bravebot mcp disable <alias> [-s <scope>]",
@@ -483,6 +483,15 @@ fn declared(
                 };
                 typed.openshell = Some(image.to_string());
             }
+            "--provider" => {
+                // A spaced word starting with `-` is the next flag, as for `--allowed-hosts`.
+                let pair = inline.or_else(|| {
+                    value
+                        .map(String::as_str)
+                        .filter(|word| !word.starts_with('-'))
+                });
+                typed.providers.push(provider_in(pair)?);
+            }
             "--choice" => {
                 let pair = inline
                     .or(value.map(String::as_str))
@@ -594,12 +603,13 @@ fn declared(
 }
 
 /// The flags that also take their value joined to them as `--flag=value`.
-const JOINED: [&str; 12] = [
+const JOINED: [&str; 13] = [
     "--env",
     "--tools",
     "--exclude-tools",
     "--allowed-hosts",
     "--openshell",
+    "--provider",
     "--choice",
     "--apply",
     "--plan-covers",
@@ -626,6 +636,7 @@ struct Typed {
     allowed_hosts: Option<Vec<String>>,
     ask_every_call: bool,
     openshell: Option<String>,
+    providers: Vec<mcp::Provider>,
     choices: ChoiceArguments,
     applies: ApplyArguments,
     covered: CoveredTools,
@@ -651,6 +662,7 @@ impl Typed {
             allowed_hosts,
             ask_every_call,
             openshell,
+            providers,
             choices,
             applies,
             covered,
@@ -689,6 +701,8 @@ impl Typed {
                     .and_then(|declaration| declaration.applying(applies))
                     .and_then(|declaration| declaration.marking_covered(covered))
                     .and_then(|declaration| declaration.handing_over_events_from(event_senders))
+                    // After the backend and the hosts, which the token hosts are checked against.
+                    .and_then(|declaration| declaration.providing(providers))
                     .map(|declaration| declaration.timing(timeouts))
                     .map_err(Refusal::Problem)?;
                 shares_nothing(&declaration).map_err(argument)?;
@@ -717,6 +731,9 @@ impl Typed {
             }
             Some(Transport::Http(_)) if !event_senders.is_empty() => {
                 Err(Refusal::Problem(Problem::Remote("event_senders")))
+            }
+            Some(Transport::Http(_)) if !providers.is_empty() => {
+                Err(Refusal::Problem(Problem::Remote("providers")))
             }
             Some(Transport::Http(url)) => Declaration::http(url)
                 .and_then(|declaration| declaration.heading(env_http_headers, bearer_env))
@@ -786,6 +803,29 @@ fn hosts_in(word: &str) -> Result<Vec<String>, Refusal> {
         true => Err(argument(t!(mcp_allowed_hosts_needs_a_list)).into()),
         false => Ok(entries),
     }
+}
+
+/// One `--provider` word, `<name>=<host>[,<host>...]`: a provider and its token hosts, where there is
+/// a name and at least one host. Whether they are a name and hosts a declaration may hold is the
+/// declaration's to check (SERVERS-31).
+fn provider_in(pair: Option<&str>) -> Result<mcp::Provider, Refusal> {
+    let needs = || Refusal::from(argument(t!(mcp_provider_needs_a_pair)));
+    let (name, hosts) = pair
+        .and_then(|pair| pair.split_once('='))
+        .ok_or_else(needs)?;
+    let hosts: Vec<String> = hosts
+        .split(',')
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .map(str::to_string)
+        .collect();
+    if name.is_empty() || hosts.is_empty() {
+        return Err(needs());
+    }
+    Ok(mcp::Provider {
+        name: name.to_string(),
+        hosts,
+    })
 }
 
 /// One `--choice` word, `<tool>:<argument>`, kept with the others. Whether the two are words a tool
@@ -1392,6 +1432,11 @@ fn declaration_lines(under: &str, declaration: &Declaration) -> Vec<String> {
     if let mcp::Backend::OpenShell { image } = declaration.backend() {
         lines.push(format!("{under}{}", t!(mcp_openshell, image = image)));
     }
+    lines.extend(
+        bravebot_agent::servers::provider_lines(declaration)
+            .into_iter()
+            .map(|line| format!("{under}{line}")),
+    );
     lines.extend(choices_line(declaration).map(|line| format!("{under}{line}")));
     lines.extend(applies_line(declaration).map(|line| format!("{under}{line}")));
     lines.extend(covered_line(declaration).map(|line| format!("{under}{line}")));
@@ -2207,22 +2252,28 @@ pub(crate) fn writable<'a>(home: &'a Home, command: &str) -> Result<&'a Path, St
 }
 
 /// The state directory and what it declares. A machine with none declares nothing.
-/// The aliases of the servers declared to run in OpenShell, in the order they are declared, for
+/// The aliases of the servers declared to run in OpenShell, in the order they are declared, each
+/// with the names of the providers its declaration names (SERVERS-31) in the order written, for
 /// `doctor` to say whether OpenShell can start them. None where the file cannot be read, which
 /// `list` reports.
-pub(crate) fn in_openshell(home: &Home) -> Vec<String> {
+pub(crate) fn in_openshell(home: &Home) -> Vec<(String, Vec<String>)> {
     let Ok((_, declarations)) = readable(home) else {
         return Vec::new();
     };
     declarations
         .entries()
         .into_iter()
-        .filter(|entry| {
-            entry.declaration.as_ref().is_ok_and(|declaration| {
-                matches!(declaration.backend(), mcp::Backend::OpenShell { .. })
+        .filter_map(|entry| {
+            let declaration = entry.declaration.as_ref().ok()?;
+            matches!(declaration.backend(), mcp::Backend::OpenShell { .. }).then(|| {
+                let providers = declaration
+                    .providers()
+                    .iter()
+                    .map(|provider| provider.name.clone())
+                    .collect();
+                (entry.alias.clone(), providers)
             })
         })
-        .map(|entry| entry.alias)
         .collect()
 }
 
@@ -2288,6 +2339,10 @@ mod no_repository;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An image pinned by digest, as `mcp add --openshell` requires.
+    const PINNED: &str =
+        "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
 
     /// A new directory under a temporary directory no repository holds, for a test to declare a
     /// server's directory in. The scratch directory under `target/` is inside this checkout. `None`
@@ -3759,6 +3814,197 @@ mod tests {
         ));
     }
 
+    /// SERVERS-31: `--provider <name>=<host>[,<host>...]` is repeatable, spaced or joined, and
+    /// names a provider and its token hosts beside `--openshell`. A flag with no pair is refused as
+    /// an argument; a provider without `--openshell`, on a remote server, naming a host
+    /// `--allowed-hosts` did not give, or breaking a rule of the declaration is refused by the
+    /// check a session refuses it with, in its words; after `--` the word is the server's own; and
+    /// what is taken is written to the file. The regressions it rejects are a flag that keeps only
+    /// its last provider, one that binds a host the server may not reach, and one the native or
+    /// remote transport takes silently.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    #[test]
+    fn the_provider_flag_names_a_provider_and_its_token_hosts_beside_openshell() {
+        let declared_by = |flags: &[&str]| declared(&words(flags), 1, &mut None);
+        let provider = |name: &str, hosts: &[&str]| mcp::Provider {
+            name: name.to_string(),
+            hosts: hosts.iter().map(|host| host.to_string()).collect(),
+        };
+        let in_openshell = |more: &[&'static str]| {
+            let mut flags = vec![
+                "--openshell",
+                "python:3.13-slim",
+                "--allowed-hosts",
+                "api.github.com,uploads.github.com,httpbin.org,a.example,b.example",
+            ];
+            flags.extend_from_slice(more);
+            flags.extend_from_slice(&["--", "python3"]);
+            flags
+        };
+        let taken = declared_by(&in_openshell(&[
+            "--provider",
+            "my-github=api.github.com, uploads.github.com",
+            "--provider=bin=httpbin.org",
+        ]))
+        .ok()
+        .expect("declared");
+        assert_eq!(
+            taken.providers(),
+            &[
+                provider("my-github", &["api.github.com", "uploads.github.com"]),
+                provider("bin", &["httpbin.org"])
+            ]
+        );
+        let past = declared_by(
+            &in_openshell(&[])
+                .into_iter()
+                .chain(["--provider", "gh=x"])
+                .collect::<Vec<_>>(),
+        )
+        .ok()
+        .expect("declared");
+        assert!(past.providers().is_empty());
+
+        for more in [
+            &["--provider"][..],
+            &["--provider="],
+            &["--provider", "--tools", "a"],
+            &["--provider", "gh"],
+            &["--provider", "=api.github.com"],
+            &["--provider", "gh="],
+            &["--provider", "gh=,"],
+        ] {
+            let refused = declared_by(&in_openshell(more));
+            assert!(
+                matches!(&refused, Err(Refusal::Said((Ending::Argument, said))) if *said == t!(mcp_provider_needs_a_pair)),
+                "{more:?} was taken"
+            );
+        }
+        for (more, found) in [
+            (&["--provider", "gh=github.com"][..], Problem::Providers),
+            (&["--provider", "Gh=api.github.com"], Problem::Providers),
+            (
+                &[
+                    "--provider",
+                    "gh=api.github.com",
+                    "--provider",
+                    "gh=httpbin.org",
+                ],
+                Problem::Providers,
+            ),
+            (
+                &[
+                    "--provider",
+                    "p1=api.github.com",
+                    "--provider",
+                    "p2=uploads.github.com",
+                    "--provider",
+                    "p3=httpbin.org",
+                    "--provider",
+                    "p4=a.example",
+                    "--provider",
+                    "p5=b.example",
+                ],
+                Problem::Providers,
+            ),
+        ] {
+            assert!(
+                matches!(declared_by(&in_openshell(more)), Err(Refusal::Problem(ref got)) if *got == found),
+                "{more:?}"
+            );
+        }
+        for (flags, found) in [
+            (
+                &[
+                    "--openshell",
+                    "img",
+                    "--provider",
+                    "gh=api.github.com",
+                    "--",
+                    "python3",
+                ][..],
+                Problem::Providers,
+            ),
+            (
+                &[
+                    "--allowed-hosts",
+                    "api.github.com",
+                    "--provider",
+                    "gh=api.github.com",
+                    "--",
+                    "python3",
+                ],
+                Problem::ProvidersWithoutOpenShell,
+            ),
+            (
+                &[
+                    "--provider",
+                    "gh=api.github.com",
+                    "--http",
+                    "https://mcp.example.com/mcp",
+                ],
+                Problem::Remote("providers"),
+            ),
+        ] {
+            assert!(
+                matches!(declared_by(flags), Err(Refusal::Problem(ref got)) if *got == found),
+                "{flags:?}"
+            );
+        }
+        // Each refusal is said in the words a session uses for it.
+        assert_eq!(
+            problem(&Problem::ProvidersWithoutOpenShell),
+            t!(mcp_problem_providers_without_openshell)
+        );
+        let said = problem(&Problem::Providers);
+        assert_eq!(
+            said,
+            t!(
+                mcp_problem_providers,
+                most = mcp::MAX_PROVIDERS,
+                longest = mcp::MAX_PROVIDER_NAME
+            )
+        );
+        assert!(
+            said.contains("at most 4") && said.contains("allowed_hosts"),
+            "{said}"
+        );
+
+        let directory = scratch("cli-mcp-add-provider");
+        let here = requesting(&directory, &[]);
+        let (outcome, _) = typing_in(
+            &directory,
+            &here,
+            &[
+                "add",
+                "github",
+                "--openshell",
+                PINNED,
+                "--allowed-hosts",
+                "api.github.com,httpbin.org",
+                "--provider",
+                "my-github=api.github.com",
+                "--",
+                "python3",
+            ],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let written = std::fs::read_to_string(mcp::declarations_file(&directory)).unwrap();
+        assert_eq!(
+            Declarations::parse(&written)
+                .unwrap()
+                .get("github")
+                .unwrap()
+                .declaration
+                .unwrap()
+                .providers(),
+            &[provider("my-github", &["api.github.com"])],
+            "{written}"
+        );
+    }
+
     /// SERVERS-29: `--event-sender` is repeatable, spaced or joined, one sender a flag, and lists
     /// the senders as written, each once. A flag with no word, an empty joined word, a spaced word
     /// that is the next flag, and a sender that is not a plain name are refused; a remote server
@@ -4083,13 +4329,74 @@ mod tests {
         );
     }
 
+    /// SERVERS-31: `list` and `get` name each provider a server in OpenShell is given and its token
+    /// hosts, in the words the question uses, under that server's row and no other.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn list_and_get_name_each_provider_and_its_token_hosts_under_the_server() {
+        let directory = scratch("cli-mcp-list-providers");
+        let here = requesting(&directory, &[]);
+        let said = t!(
+            mcp_provider,
+            provider = "my-github",
+            hosts = "api.github.com"
+        );
+        for args in [
+            &[
+                "add",
+                "boxed",
+                "--openshell",
+                PINNED,
+                "--allowed-hosts",
+                "api.github.com,httpbin.org",
+                "--provider",
+                "my-github=api.github.com",
+                "--",
+                "python3",
+            ][..],
+            &["add", "other", "--openshell", PINNED, "--", "python3"],
+            &["add", "plain", "--", "/opt/srv"],
+        ] {
+            let (outcome, _) = typing_in(&directory, &here, args, "n\n");
+            assert!(outcome.is_ok(), "{outcome:?}");
+        }
+        let (outcome, listed) = typing_in(&directory, &here, &["list"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let lines: Vec<&str> = listed.lines().collect();
+        let at = lines
+            .iter()
+            .position(|line| line.trim() == said)
+            .unwrap_or_else(|| panic!("not said: {listed}"));
+        let row = lines[..at]
+            .iter()
+            .rposition(|line| {
+                !line.starts_with(' ')
+                    || line.trim_start().starts_with("boxed")
+                    || line.trim_start().starts_with("other")
+                    || line.trim_start().starts_with("plain")
+            })
+            .expect("a row above it");
+        assert!(lines[row].trim_start().starts_with("boxed"), "{listed}");
+        assert_eq!(listed.matches(said.as_str()).count(), 1, "{listed}");
+
+        let (outcome, shown) = typing(&directory, &["get", "boxed"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(shown.lines().any(|line| line.trim() == said), "{shown}");
+        let (outcome, other) = typing(&directory, &["get", "other"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(!other.contains(said.as_str()), "{other}");
+    }
+
     /// A server added with `--openshell` is written with its image, and `list` and `get` say it runs
     /// in OpenShell in the words the question uses, under its row and no other.
     #[test]
     fn list_and_get_say_which_server_runs_in_openshell_and_from_what_image() {
         let directory = scratch("cli-mcp-list-openshell");
         let here = requesting(&directory, &[]);
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let said = t!(mcp_openshell, image = PINNED);
         for args in [
             &["add", "boxed", "--openshell", PINNED, "--", "python3"][..],
@@ -4163,7 +4470,6 @@ mod tests {
     #[test]
     fn an_openshell_server_whose_arguments_name_a_file_here_is_refused_before_anything_is_written()
     {
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         let directory = scratch("cli-mcp-openshell-names-a-file");
         let elsewhere = scratch("cli-mcp-openshell-names-a-file-elsewhere");
         let script = elsewhere.join("server.py");
@@ -4197,7 +4503,6 @@ mod tests {
     fn doctor_is_told_the_servers_declared_for_openshell_and_no_others() {
         let directory = scratch("cli-mcp-in-openshell");
         let here = requesting(&directory, &[]);
-        const PINNED: &str = "python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1";
         for args in [
             &["add", "plain", "--", "/opt/srv"][..],
             &["add", "boxed", "--openshell", PINNED, "--", "python3"],
@@ -4209,12 +4514,152 @@ mod tests {
             directory: Some(directory.clone()),
             writable: false,
         };
-        assert_eq!(in_openshell(&home), ["boxed"]);
+        assert_eq!(in_openshell(&home), [("boxed".to_string(), vec![])]);
         let nowhere = Home {
             directory: None,
             writable: false,
         };
         assert!(in_openshell(&nowhere).is_empty());
+    }
+
+    /// SERVERS-31: an `add` whose `--provider` is refused writes nothing, whichever rule it breaks:
+    /// no `--openshell`, a token host `--allowed-hosts` did not give, a malformed pair, or a fifth
+    /// provider. The regression it rejects is a declaration written before its providers are
+    /// checked, which a session would then refuse or, worse, start without them.
+    #[test]
+    fn an_add_whose_provider_is_refused_writes_nothing() {
+        let in_openshell = |more: &[&'static str]| {
+            let mut args = vec![
+                "add",
+                "gh",
+                "--openshell",
+                PINNED,
+                "--allowed-hosts",
+                "api.github.com,a.example,b.example,c.example,d.example",
+            ];
+            args.extend_from_slice(more);
+            args.extend_from_slice(&["--", "python3"]);
+            args
+        };
+        let cases: [(&str, Vec<&str>); 4] = [
+            (
+                "no --openshell",
+                vec![
+                    "add",
+                    "gh",
+                    "--allowed-hosts",
+                    "api.github.com",
+                    "--provider",
+                    "my-github=api.github.com",
+                    "--",
+                    "/opt/srv",
+                ],
+            ),
+            (
+                "a host not allowed",
+                in_openshell(&["--provider", "my-github=httpbin.org"]),
+            ),
+            ("malformed", in_openshell(&["--provider", "my-github"])),
+            (
+                "a fifth provider",
+                in_openshell(&[
+                    "--provider",
+                    "p1=api.github.com",
+                    "--provider",
+                    "p2=a.example",
+                    "--provider",
+                    "p3=b.example",
+                    "--provider",
+                    "p4=c.example",
+                    "--provider",
+                    "p5=d.example",
+                ]),
+            ),
+        ];
+        for (why, args) in cases {
+            let directory = scratch(&format!(
+                "cli-mcp-provider-refused-{}",
+                why.replace(' ', "-")
+            ));
+            let here = requesting(&directory, &[]);
+            let (outcome, _) = typing_in(&directory, &here, &args, "y\n");
+            assert!(outcome.is_err(), "{why}: {outcome:?}");
+            assert!(
+                !mcp::declarations_file(&directory).exists(),
+                "{why}: a declaration was written although its provider was refused"
+            );
+        }
+    }
+
+    /// SERVERS-31, D14: pinning an image keeps the providers `--provider` gave. `pinning` asks the
+    /// registry and then sets the pinned image with `running_in`, which is what this does with the
+    /// digest a registry would give.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_pinned_image_keeps_the_providers_the_flag_gave() {
+        let taken = declared(
+            &words(&[
+                "--openshell",
+                "python:3.13-slim",
+                "--allowed-hosts",
+                "api.github.com,httpbin.org",
+                "--provider",
+                "my-github=api.github.com",
+                "--",
+                "python3",
+            ]),
+            1,
+            &mut None,
+        )
+        .ok()
+        .expect("declared");
+        let given = taken.providers().to_vec();
+        assert_eq!(given.len(), 1);
+        let pinned = taken
+            .running_in(mcp::Backend::OpenShell {
+                image: PINNED.to_string(),
+            })
+            .expect("the pinned image is taken");
+        assert_eq!(pinned.providers(), given.as_slice());
+        assert!(
+            matches!(pinned.backend(), mcp::Backend::OpenShell { image } if image == PINNED),
+            "{pinned:?}"
+        );
+    }
+
+    /// SERVERS-32: `doctor` is told the providers each server declared for OpenShell names, in the
+    /// order written, so it can ask OpenShell about each.
+    #[test]
+    fn doctor_is_told_the_providers_each_openshell_server_names() {
+        let directory = scratch("cli-mcp-in-openshell-providers");
+        let here = requesting(&directory, &[]);
+        let args = [
+            "add",
+            "gh",
+            "--openshell",
+            PINNED,
+            "--allowed-hosts",
+            "api.github.com,httpbin.org",
+            "--provider",
+            "my-github=api.github.com",
+            "--provider",
+            "bin=httpbin.org",
+            "--",
+            "python3",
+        ];
+        let (outcome, _) = typing_in(&directory, &here, &args, "n\n");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let home = Home {
+            directory: Some(directory.clone()),
+            writable: false,
+        };
+        assert_eq!(
+            in_openshell(&home),
+            [(
+                "gh".to_string(),
+                vec!["my-github".to_string(), "bin".to_string()]
+            )]
+        );
     }
 
     /// SERVERS-21: `list` and `doctor` say, under the row of a server whose declaration asks about

@@ -69,14 +69,57 @@ pub struct Sandboxed {
     pub image: String,
     /// The hosts its program may reach, and no other; none where it reaches nothing.
     pub hosts: Vec<String>,
+    /// Each OpenShell provider attached to it, with the hosts among `hosts` its token may be sent
+    /// to, in the order the declaration names them (SERVERS-32).
+    pub bound: Vec<(String, Vec<String>)>,
 }
 
 impl Sandboxed {
+    /// Per provider, the hosts its token may be sent to, then the hosts it reaches that get no
+    /// token; none for a sandbox with no provider. `/status` and `/mcp` both draw these
+    /// (SERVERS-31).
+    pub fn token_rows(&self) -> Vec<(String, String)> {
+        if self.bound.is_empty() {
+            return Vec::new();
+        }
+        let mut rows: Vec<(String, String)> = self
+            .bound
+            .iter()
+            .map(|(provider, hosts)| {
+                (
+                    t!(status_server_openshell_token, provider = provider).to_string(),
+                    t!(
+                        status_server_openshell_token_hosts,
+                        hosts = hosts.join(", ")
+                    )
+                    .to_string(),
+                )
+            })
+            .collect();
+        let reach_only: Vec<&str> = self
+            .hosts
+            .iter()
+            .filter(|host| !self.bound.iter().any(|(_, bound)| bound.contains(host)))
+            .map(String::as_str)
+            .collect();
+        rows.push((
+            t!(status_server_openshell_reach_only).to_string(),
+            match reach_only.as_slice() {
+                [] => t!(status_server_openshell_reach_only_none).to_string(),
+                hosts => hosts.join(", "),
+            },
+        ));
+        rows
+    }
+
     /// The sandbox as lines of a label and what it says, as [`crate::servers::EffectivePolicy`]
     /// says a confined server's policy: the sandbox and its image, what it may reach, what it
     /// reads, and where its tools are offered.
+    ///
+    /// A sandbox with providers also says, per provider, the hosts its token may be sent to, and
+    /// which of the hosts it reaches get no token (SERVERS-32).
     pub fn described(&self) -> Vec<(String, String)> {
-        vec![
+        let mut rows = vec![
             (
                 t!(status_server_openshell).to_string(),
                 t!(
@@ -95,6 +138,9 @@ impl Sandboxed {
                     }
                 },
             ),
+        ];
+        rows.extend(self.token_rows());
+        rows.extend([
             (
                 t!(status_server_policy_read).to_string(),
                 t!(status_server_openshell_image_only).to_string(),
@@ -103,7 +149,8 @@ impl Sandboxed {
                 t!(status_server_openshell_offered).to_string(),
                 t!(status_server_openshell_manifest_runs).to_string(),
             ),
-        ]
+        ]);
+        rows
     }
 }
 
@@ -4926,6 +4973,69 @@ done
         assert!(!said.contains("error: calling"), "{said}");
     }
 
+    /// SERVERS-32: a sandbox with providers says, per provider, the hosts its token may be sent to,
+    /// and which of the hosts it reaches get no token, so a 403 `credential_endpoint_mismatch` from
+    /// one of those reads as what it is. A sandbox with no provider says neither.
+    #[test]
+    fn a_sandbox_with_providers_names_its_token_hosts_apart_from_its_reach_only_hosts() {
+        let row = |rows: &[(String, String)], label: &str| {
+            rows.iter()
+                .find(|(said, _)| said == label)
+                .map(|(_, value)| value.clone())
+        };
+        let hosts = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let token = |provider: &str| t!(status_server_openshell_token, provider = provider);
+        let reach_only = t!(status_server_openshell_reach_only).to_string();
+        let given = Sandboxed {
+            name: "bb-1-0".into(),
+            image: "python:3.13-slim".into(),
+            hosts: hosts(&["api.github.com", "uploads.github.com", "httpbin.org"]),
+            bound: vec![
+                ("my-github".into(), hosts(&["api.github.com"])),
+                ("uploads".into(), hosts(&["uploads.github.com"])),
+            ],
+        };
+        let rows = given.described();
+        assert_eq!(
+            row(&rows, &token("my-github")).as_deref(),
+            Some("sent only to api.github.com"),
+            "{rows:?}"
+        );
+        assert_eq!(
+            row(&rows, &token("uploads")).as_deref(),
+            Some("sent only to uploads.github.com"),
+            "{rows:?}"
+        );
+        assert_eq!(
+            row(&rows, &reach_only).as_deref(),
+            Some("httpbin.org"),
+            "{rows:?}"
+        );
+        assert_eq!(
+            row(&rows, t!(status_server_policy_egress)).as_deref(),
+            Some("only api.github.com, uploads.github.com, httpbin.org"),
+            "the hosts it may reach are still said whole"
+        );
+        let every_host_bound = Sandboxed {
+            bound: vec![(
+                "my-github".into(),
+                hosts(&["api.github.com", "uploads.github.com", "httpbin.org"]),
+            )],
+            ..given.clone()
+        };
+        assert_eq!(
+            row(&every_host_bound.described(), &reach_only).as_deref(),
+            Some("none")
+        );
+        let without = Sandboxed {
+            bound: Vec::new(),
+            ..given
+        };
+        let rows = without.described();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert!(row(&rows, &reach_only).is_none(), "{rows:?}");
+    }
+
     /// A server only a manifest run calls is never asked for a prompt by a turn: the request is
     /// refused before anything is sent. The server's address answers nothing, so a request that
     /// went out would fail on the connection, with other words.
@@ -4953,6 +5063,7 @@ done
                 name: "bb-aaaaaaaaaaaa".into(),
                 image: "python:3.13-slim".into(),
                 hosts: Vec::new(),
+                bound: Vec::new(),
             },
         );
         let session = Session::new(

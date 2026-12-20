@@ -13,6 +13,10 @@ workspace = true
 [dependencies]
 bravebot-filetype = { path = "../filetype" }
 bravebot-sandbox-rules = { path = "../sandbox-rules" }
+# What `openshell` answers about a provider, its profile and its readiness, read as JSON and only
+# for the fields SERVERS-32 names. A crate already in the tree, so the lockfile gains only this
+# crate's edge to it.
+serde_json = { workspace = true }
 
 # The core dump limit, which is a Unix call rather than a Linux one. Already a dependency of
 # this crate on Linux, and in the lockfile as one: this widens which targets compile it and adds

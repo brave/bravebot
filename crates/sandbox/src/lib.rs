@@ -59,6 +59,7 @@ pub mod policy;
 pub mod private;
 pub mod process;
 pub mod programs;
+pub mod providers;
 pub mod proxy;
 pub mod rules;
 pub mod scope;
