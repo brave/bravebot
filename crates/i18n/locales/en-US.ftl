@@ -1986,6 +1986,7 @@ xai-not-permitted = xAI refused the request for this account, and signing in aga
 
 # Printed under a refusal that named no command, or one this does not have.
 mcp-forms-heading = bravebot mcp takes one of:
+mcp-forms-result-shapes = bravebot mcp add cannot declare result_shapes. To read a tool's results by a shape (numbers within a range, words from a list, ids), write "result_shapes" for that server in mcp.json yourself, then approve the server again.
 mcp-needs-a-command = bravebot mcp needs a command
 mcp-unknown-command = bravebot mcp has no command { $command }
 mcp-needs-an-alias = { $command } needs the alias of a server
@@ -2078,6 +2079,10 @@ mcp-problem-hosts = { $entry } is not a host name or a *. domain
 mcp-problem-hosts-list = allowed_hosts is not a list of host names
 mcp-problem-ask-every-call = ask_every_call is not true or false
 mcp-problem-send-delegate-number = send_delegate_number is not true or false
+mcp-problem-trusted = trusted is not true or false
+mcp-problem-result-shape = result_shapes is not a map of tool names to fields that are each an integer with a range, a number with a range and places, a boolean, one of a list of words, an id with a length, or a short list of those, so the server is not used
+mcp-problem-release-both = result_shapes and trusted are both set, so the server is not used
+mcp-problem-person-only = { $key } may be set only in your own mcp.json, so a plugin's server that sets it is not used
 mcp-problem-choice =
     choice_arguments is not an object of tool names, each with a list of argument names
 mcp-problem-choice-without-asking = choice_arguments needs ask_every_call to be true
@@ -2174,6 +2179,13 @@ mcp-declaration-tools = tools: { $names }
 mcp-declaration-exclude-tools = exclude tools: { $names }
 mcp-declaration-asks-every-call = every call is asked about, and no answer to one is remembered
 mcp-declaration-sends-delegate-number = each call tells the server the number of the run that makes it
+# SERVERS-32. The person vouches for the server's code and for everything it relays from outside text.
+mcp-declaration-trusted = results: every result of every tool is read as your own words, trusted and public. You vouch for the server's code and for every input it reads, including everything it relays from outside text
+# SERVERS-33. One line for each tool that has a shape. The shape is the person's own words.
+mcp-declaration-result-shape = results: a result of { $tool } that fits { $shape } is read as your own words, trusted and public, and shown as the words and digits of this declaration. Any other result of it stays a reference
+# The words a result shape lists, drawn apart from the sentence above as the server's own
+# content behind the server-content marker (SERVERS-33). Followed by one row for each word.
+mcp-declaration-result-words = the words the declaration lists for results, drawn as the server's content:
 # The arguments a declaration says a choice may fill, each as tool:argument.
 mcp-declaration-choice-arguments = arguments that take a choice: { $pairs }
 mcp-declaration-apply-arguments = arguments a plan's apply step may fill: { $named }

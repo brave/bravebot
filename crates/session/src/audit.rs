@@ -569,6 +569,7 @@ mod tests {
     /// Rejects a number sent in a spelling the trail does not use (`d2.1` as `d2/1`, a bare count),
     /// which would leave the two unmatchable.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under() {
         let nested = DelegateId::nth(2).child(1).expect("a child of d2");
         for delegate in [DelegateId::nth(3), nested] {

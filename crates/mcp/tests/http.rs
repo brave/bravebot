@@ -146,6 +146,7 @@ fn a_handshake_and_tool_list_round_trip() {
 /// rejects: a number in the arguments, a `_meta` on a call that was not given one, and the
 /// transport that drops the number.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_remote_call_carries_the_run_number_in_meta_only_where_one_is_given() {
     for (number, expected) in [
         (

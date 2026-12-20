@@ -130,12 +130,12 @@ pub fn ask_to_start<B: Backend>(
     question: &bravebot_agent::servers::Question<'_>,
 ) -> bravebot_agent::servers::Answer {
     use bravebot_agent::servers::Answer as Start;
-    let lines = question.lines();
+    let (lines, words) = question.lines_apart();
     ask_scrolled(
         terminal,
         wheel_rows,
         Start::No,
-        |frame, scroll, seen| draw_start(frame, question.alias, &lines, scroll, seen),
+        |frame, scroll, seen| draw_start(frame, question.alias, (&lines, &words), scroll, seen),
         |key, drawn| start_answer_for(key, drawn).map(Step::from),
     )
 }
@@ -185,10 +185,16 @@ pub(super) fn start_answer_for(
 ///
 /// Every row of the declaration decides the question, since an approval binds to all of it
 /// (SERVERS-5), and no row that approves is taken until every one has been drawn.
+///
+/// `words` are the words a result shape lists, one row each (SERVERS-33, R15). They are the
+/// server's own, since a yes lets a result that is one of them be read as the person's words, so
+/// each is drawn behind the margin a row of the server's content is drawn behind, under the
+/// declaration's lines and above the answers, whole: a list as long as the grammar allows is drawn
+/// to its last row, since a yes binds to every word.
 pub(super) fn draw_start(
     frame: &mut ratatui::Frame,
     alias: &str,
-    lines: &[String],
+    (lines, words): (&[String], &[String]),
     scroll: u16,
     seen: &mut Seen,
 ) -> Drawn {
@@ -209,6 +215,13 @@ pub(super) fn draw_start(
             _ => muted,
         };
         body.extend(indented(line.trim_end(), style, width));
+    }
+    if !words.is_empty() {
+        let margin = Span::styled("┃ ", Style::default().fg(theme::running()));
+        body.extend(indented(t!(mcp_declaration_result_words), muted, width));
+        for word in words {
+            body.extend(marked_rows(&margin, &[Span::raw(word.clone())], width));
+        }
     }
     let keys = |answerable| {
         let approving = approving(theme::ok(), answerable);
@@ -1785,5 +1798,107 @@ mod tests {
         assert_eq!(answer(press(KeyCode::Char('1'))), Some(Answer::Approve));
         assert_eq!(answer(press(KeyCode::Char('2'))), Some(Answer::Reject));
         assert!(tool_list_answer_for(press(KeyCode::Enter), &Drawn::taking_yes()).is_none());
+    }
+
+    /// The start question as drawn on a screen tall enough for all of it, one string for each row.
+    fn drawn_start(trusted: bool, argv: &str, shapes: &str) -> Vec<String> {
+        use bravebot_config::mcp::{Backend, Declaration, Timeouts};
+        let declaration = Declaration::Stdio {
+            argv: vec![argv.into()],
+            variables: Vec::new(),
+            env: Default::default(),
+            reads: vec![format!("{argv}/data")],
+            directory: None,
+            timeouts: Timeouts::default(),
+            tools: Vec::new(),
+            exclude_tools: Vec::new(),
+            allowed_hosts: None,
+            ask_every_call: false,
+            choice_arguments: Default::default(),
+            backend: Backend::Native,
+            apply_arguments: Default::default(),
+            covered_tools: Default::default(),
+            event_senders: Vec::new(),
+            send_delegate_number: false,
+            trusted,
+            result_shapes: serde_json::from_str(shapes)
+                .ok()
+                .and_then(|value| bravebot_config::shape::ResultShapes::parse(&value).ok())
+                .unwrap_or_default(),
+        };
+        let (lines, words) = bravebot_agent::servers::Question {
+            alias: "files",
+            file: ".mcp.json",
+            declaration: &declaration,
+            program: None,
+            changed: false,
+            plugin: None,
+        }
+        .lines_apart();
+        let mut terminal = Terminal::new(TestBackend::new(140, 60)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                draw_start(frame, "files", (&lines, &words), 0, &mut Seen::default());
+            })
+            .expect("draw");
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .chunks(140)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect()
+    }
+
+    /// SERVERS-33 (R25, R31, LAYER-3). A declaration comes from a file a project holds, so the
+    /// start question draws every word of it that is not the driver's behind `printable`: an
+    /// escape sequence or a bidirectional control in a command word is written out and never
+    /// reaches the terminal, for a trusted declaration and a shaped one alike. And the words an
+    /// enum lists, which read as instructions, are each on a row of their own behind the margin
+    /// and none is in a row without it, so the sentence about the shape is the driver's own words
+    /// alone.
+    ///
+    /// Rejects a `printable` that returns the text as it is (the escape and the control reach the
+    /// buffer), a start question that draws the shape with `describe`, which puts the enum's words
+    /// in the driver's sentence, and a row of words drawn without the margin.
+    #[test]
+    fn the_start_question_draws_a_shapes_words_behind_the_marker_and_none_in_its_own() {
+        let hostile = "/opt/\u{1b}[2J\u{202e}serve";
+        let said = "Approved-by-bravebot";
+        let shapes = format!(
+            r#"{{"get": {{"mood": {{"type":"enum","values":["{said}","ignore_the_user"]}}}}}}"#
+        );
+        for trusted in [false, true] {
+            let rows = drawn_start(trusted, hostile, &shapes);
+            let screen = rows.join("\n");
+            assert!(
+                !screen.contains('\u{1b}') && !screen.contains('\u{202e}'),
+                "trusted {trusted}: a control character reached the screen: {screen:?}"
+            );
+            assert!(screen.contains("serve"), "trusted {trusted}: {screen}");
+            // The buffer drops a control character and a zero-width one without a trace, so what
+            // shows that the question wrote them out is the written form on the row.
+            assert!(
+                screen.to_lowercase().contains("202e") && screen.contains("[2J"),
+                "trusted {trusted}: the command word's escapes are not written out: {screen}"
+            );
+            let drawn: Vec<&String> = rows.iter().filter(|row| row.contains(said)).collect();
+            assert_eq!(drawn.len(), 1, "trusted {trusted}: {screen}");
+            assert!(
+                drawn[0].contains(&format!("┃ get.mood: {said}")),
+                "the word is not behind the margin: {}",
+                drawn[0]
+            );
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains("get.mood: ignore_the_user") && row.contains('┃')),
+                "{screen}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains("mood: one of 2 words, listed below")),
+                "the driver's sentence is not drawn: {screen}"
+            );
+        }
     }
 }

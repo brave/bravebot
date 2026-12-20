@@ -232,6 +232,14 @@ untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 `a_delegates_write_is_approved_on_its_own` in `crates/agent/tests/turn.rs` are the controls for a
 run that holds writing.
 
+A delegate holds a server's grant as its parent does and no more, and a result the person's
+declaration releases ([SERVERS-32](mcp-servers.md#SERVERS-32),
+[SERVERS-33](mcp-servers.md#SERVERS-33)) is released to it from that grant alone. A delegate
+holding no grant for the server has no result, and a delegate has no `vet_content` to read one
+that stayed a reference ([DELEGATE-24](#DELEGATE-24), [MCP-16](mcp.md#MCP-16)).
+
+`verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
+
 <a id="DELEGATE-5"></a>
 ### DELEGATE-5: the prompt belongs to the definition, and the planner writes no word of it
 
@@ -1722,6 +1730,11 @@ A turn addressed to a worker naming its servers holds those of the session's gra
 list the run could not use is not put to the person for it, and waits for a turn that holds that
 server's grant.
 
+A worker that holds a server whose declaration releases the text of its results
+([SERVERS-32](mcp-servers.md#SERVERS-32), [SERVERS-33](mcp-servers.md#SERVERS-33)) is shown a
+released result as the turn is, because the release is minted for the run that makes the call. A
+worker that holds no grant for the server cannot call it and has no result.
+
 **Why a replacement meets the line.** A server's grant is authority, where a skill is guidance, so
 the line goes with the kind and the tools rather than with the body: a later definition of the same
 name holds only the servers both it and the one it replaced select, and is told what it named and
@@ -1747,6 +1760,8 @@ repeats nothing of the line, since the entry may hold an argv and a variable's v
 `verified-by: bravebot_core::policy::an_addressed_reader_naming_servers_holds_none_and_the_trail_says_why`
 `verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_sent_its_parents_list`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_naming_one_server_is_put_its_list_alone`
+`verified-by: bravebot_agent::mcp::a_delegate_holding_a_trusted_server_sees_its_result_as_the_turn_does`
+`verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
 
 <a id="DELEGATE-25"></a>
 ### DELEGATE-25: a person may stop one delegate, and the turn and the others go on

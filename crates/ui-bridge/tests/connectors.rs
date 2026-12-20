@@ -512,6 +512,7 @@ fn editing_a_connector_declared_to_ask_every_call_keeps_that_and_approves_it() {
 /// declared to send it keeps the property, on either transport, and the fingerprint the page
 /// approves is the digest of the declaration with it. A listing shows the property.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn editing_a_connector_declared_to_send_the_delegate_number_keeps_that_and_approves_it() {
     let scratch = Scratch::new("bridge-connectors-number");
     std::fs::write(
@@ -586,6 +587,191 @@ fn editing_a_connector_declared_to_send_the_delegate_number_keeps_that_and_appro
         );
         assert_eq!(connector["approved"], true, "{alias}: {connector}");
     }
+}
+
+/// SERVERS-32: the settings page has no field for vouching for a server's results, so editing a
+/// connector declared trusted keeps the property, on either transport, and the fingerprint the page
+/// approves is the digest of the declaration with it. A listing shows the property, and a form that
+/// creates a connector declares it untrusted. Rejects an edit that rebuilds the declaration without
+/// the flag, which would silently turn a vouched-for server into an untrusted one (or, built the
+/// other way round, a vouching nobody gave into a page edit).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn editing_a_connector_declared_trusted_keeps_that_and_approves_it() {
+    let scratch = Scratch::new("bridge-connectors-trusted");
+    std::fs::write(
+        scratch.home().join(".bravebot/mcp.json"),
+        r#"{"servers": {
+            "probe": {"transport": "stdio", "argv": ["bravebot-browser", "mcp", "--group", "probe"],
+                "variables": ["PATH"], "trusted": true},
+            "calc": {"transport": "http", "url": "http://localhost/mcp", "trusted": true},
+            "plain": {"transport": "http", "url": "http://localhost/plain"}}}"#,
+    )
+    .expect("declarations");
+    let mut front = FrontEnd::start(&scratch.home());
+
+    let listed = front.call("connectors.list", json!({}));
+    for alias in ["probe", "calc"] {
+        let connector = named(&listed, alias).expect("listed");
+        assert_eq!(connector["trusted"], true, "{alias}: {connector}");
+    }
+    let plain = named(&listed, "plain").expect("listed");
+    assert_eq!(plain["trusted"], false, "{plain}");
+
+    let edited_stdio = json!({"alias": "probe", "transport": "stdio",
+        "command": ["bravebot-browser", "mcp", "--group", "probe"],
+        "variables": [{"name": "PATH"}, {"name": "LANG"}]});
+    let edited_http = remote("calc", "http://localhost/moved");
+    for (alias, form) in [("probe", edited_stdio), ("calc", edited_http)] {
+        let shown = front.call("connectors.preview", form.clone());
+        assert_eq!(shown["exists"], true, "{alias}: {shown}");
+        assert_eq!(shown["same"], false, "{alias}: {shown}");
+        let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+        front.call(
+            "connectors.connect",
+            with(
+                with(form, "fingerprint", json!(fingerprint)),
+                "replace",
+                json!(true),
+            ),
+        );
+
+        let declared = Declarations::parse(&scratch.file("mcp.json")).expect("declarations");
+        let written = declared
+            .get(alias)
+            .expect("still declared")
+            .declaration
+            .expect("a declaration");
+        assert!(
+            written.is_trusted(),
+            "{alias}: {}",
+            scratch.file("mcp.json")
+        );
+        assert_eq!(written.digest().to_string(), fingerprint, "{alias}");
+        assert_ne!(
+            written.clone().trusting(false).digest().to_string(),
+            fingerprint,
+            "{alias}"
+        );
+    }
+
+    let listed = front.call("connectors.list", json!({}));
+    for alias in ["probe", "calc"] {
+        let connector = named(&listed, alias).expect("listed");
+        assert_eq!(connector["trusted"], true, "{alias}: {connector}");
+        assert_eq!(connector["approved"], true, "{alias}: {connector}");
+    }
+
+    // A connector the page creates is not vouched for.
+    let created = remote("fresh", "http://localhost/fresh");
+    let shown = front.call("connectors.preview", created.clone());
+    let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+    front.call(
+        "connectors.connect",
+        with(created, "fingerprint", json!(fingerprint)),
+    );
+    let listed = front.call("connectors.list", json!({}));
+    let fresh = named(&listed, "fresh").expect("listed");
+    assert_eq!(fresh["trusted"], false, "{fresh}");
+}
+
+/// SERVERS-33: the settings page has no field for the shapes a person reads a tool's results by,
+/// so a listing names the tools that have one, and editing such a connector keeps the shapes, on
+/// either transport. The fingerprint the page approves is the digest of the declaration with
+/// them, and the declaration without them is a different fingerprint. A connector the page
+/// creates has none. Rejects an edit that rebuilds the declaration without the shapes, which would
+/// silently stop releasing the results the person's shape allowed, or leave an approval bound to
+/// a declaration that is not the one written.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn editing_a_connector_that_reads_results_by_a_shape_keeps_it_and_approves_it() {
+    let scratch = Scratch::new("bridge-connectors-result-shapes");
+    let shapes = r#"{"state": {"energy": {"type":"integer","min":0,"max":100},
+        "team": {"type":"enum","values":["red","blue"]}}}"#;
+    std::fs::write(
+        scratch.home().join(".bravebot/mcp.json"),
+        format!(
+            r#"{{"servers": {{
+            "probe": {{"transport": "stdio", "argv": ["bravebot-browser", "mcp", "--group", "probe"],
+                "variables": ["PATH"], "result_shapes": {shapes}}},
+            "calc": {{"transport": "http", "url": "http://localhost/mcp", "result_shapes": {shapes}}},
+            "plain": {{"transport": "http", "url": "http://localhost/plain"}}}}}}"#
+        ),
+    )
+    .expect("declarations");
+    let mut front = FrontEnd::start(&scratch.home());
+
+    let listed = front.call("connectors.list", json!({}));
+    for alias in ["probe", "calc"] {
+        let connector = named(&listed, alias).expect("listed");
+        assert_eq!(
+            connector["result_shapes"],
+            json!(["state"]),
+            "{alias}: {connector}"
+        );
+    }
+    let plain = named(&listed, "plain").expect("listed");
+    assert_eq!(plain["result_shapes"], json!([]), "{plain}");
+
+    let edited_stdio = json!({"alias": "probe", "transport": "stdio",
+        "command": ["bravebot-browser", "mcp", "--group", "probe"],
+        "variables": [{"name": "PATH"}, {"name": "LANG"}]});
+    let edited_http = remote("calc", "http://localhost/moved");
+    for (alias, form) in [("probe", edited_stdio), ("calc", edited_http)] {
+        let shown = front.call("connectors.preview", form.clone());
+        assert_eq!(shown["exists"], true, "{alias}: {shown}");
+        assert_eq!(shown["same"], false, "{alias}: {shown}");
+        let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+        front.call(
+            "connectors.connect",
+            with(
+                with(form, "fingerprint", json!(fingerprint)),
+                "replace",
+                json!(true),
+            ),
+        );
+
+        let declared = Declarations::parse(&scratch.file("mcp.json")).expect("declarations");
+        let written = declared
+            .get(alias)
+            .expect("still declared")
+            .declaration
+            .expect("a declaration");
+        assert!(
+            written.result_shapes().get("state").is_some(),
+            "{alias}: {}",
+            scratch.file("mcp.json")
+        );
+        assert_eq!(written.digest().to_string(), fingerprint, "{alias}");
+        let without = written
+            .clone()
+            .shaping(Default::default())
+            .expect("no shapes is allowed");
+        assert_ne!(without.digest().to_string(), fingerprint, "{alias}");
+    }
+
+    let listed = front.call("connectors.list", json!({}));
+    for alias in ["probe", "calc"] {
+        let connector = named(&listed, alias).expect("listed");
+        assert_eq!(
+            connector["result_shapes"],
+            json!(["state"]),
+            "{alias}: {connector}"
+        );
+        assert_eq!(connector["approved"], true, "{alias}: {connector}");
+    }
+
+    // A connector the page creates reads its results by no shape.
+    let created = remote("fresh", "http://localhost/fresh");
+    let shown = front.call("connectors.preview", created.clone());
+    let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+    front.call(
+        "connectors.connect",
+        with(created, "fingerprint", json!(fingerprint)),
+    );
+    let listed = front.call("connectors.list", json!({}));
+    let fresh = named(&listed, "fresh").expect("listed");
+    assert_eq!(fresh["result_shapes"], json!([]), "{fresh}");
 }
 
 /// SERVERS-22: the settings page has no field for the arguments that take a choice, so editing a

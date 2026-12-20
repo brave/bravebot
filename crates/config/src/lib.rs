@@ -56,6 +56,7 @@ mod sandbox_filesystem;
 pub mod sandbox_network;
 pub mod scrub;
 mod settings;
+pub mod shape;
 #[cfg(test)]
 mod testutil;
 pub mod time;

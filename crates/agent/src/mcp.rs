@@ -126,6 +126,14 @@ pub struct Reached {
     /// Whether the declaration says each call to the server carries the number of the run that
     /// makes it (SERVERS-31).
     send_delegate_number: bool,
+    /// Whether the declaration reads every result of the server as the person's own words
+    /// (SERVERS-32). Read from the declaration the server was started from, and held with the
+    /// digest that declaration had (`released_under`), so a server whose declaration changed is
+    /// no longer read that way.
+    trusted: bool,
+    /// The shape the declaration gives each tool's result, as the canonical text the reader takes
+    /// (SERVERS-33). Empty unless the person's own declaration has `result_shapes`.
+    shapes: BTreeMap<String, String>,
     /// The arguments of its tools the declaration says take a choice (SERVERS-22).
     choice_arguments: ChoiceArguments,
     /// The arguments of its tools the declaration says a row of an `apply` step may fill.
@@ -174,6 +182,8 @@ impl Reached {
             exclude_tools: Vec::new(),
             ask_every_call: false,
             send_delegate_number: false,
+            trusted: false,
+            shapes: BTreeMap::new(),
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
@@ -215,6 +225,22 @@ impl Reached {
     /// run that makes it, which a call then sends in the request's `_meta` (SERVERS-31).
     pub fn sending_delegate_number(mut self, send: bool) -> Self {
         self.send_delegate_number = send;
+        self
+    }
+
+    /// The same server, with whether its declaration reads every result of it as the person's own
+    /// words (SERVERS-32). A server started from a plugin's file is never given this: its
+    /// declaration cannot carry it.
+    pub fn trusting(mut self, trusted: bool) -> Self {
+        self.trusted = trusted;
+        self
+    }
+
+    /// The same server, with the shape its declaration gives each tool's result (SERVERS-33), as
+    /// [`bravebot_config::shape::ResultShapes::canonical`] writes it. A server started from a
+    /// plugin's file is never given this: its declaration cannot carry it.
+    pub fn shaping(mut self, shapes: BTreeMap<String, String>) -> Self {
+        self.shapes = shapes;
         self
     }
 
@@ -438,6 +464,14 @@ struct Server {
     /// Whether the declaration says each call to it carries the number of the run that makes it
     /// (SERVERS-31).
     send_delegate_number: bool,
+    /// The digest of the declaration the server was started from, where that declaration releases
+    /// results to the planner, as `trusted` or by `result_shapes` (SERVERS-32, SERVERS-33). A
+    /// result is released only while `declaration` is still this digest, so a server moved or
+    /// replaced is not.
+    released_under: Option<Digest>,
+    /// The canonical shape of each tool's result, by tool (SERVERS-33). Empty where the declaration
+    /// is trusted or has none.
+    shapes: BTreeMap<String, String>,
     /// The arguments of its tools the declaration says take a choice (SERVERS-22).
     choice_arguments: ChoiceArguments,
     /// The arguments of its tools the declaration says a row of an `apply` step may fill.
@@ -622,6 +656,9 @@ impl Session {
                     exclude_tools: reached.exclude_tools,
                     ask_every_call: reached.ask_every_call,
                     send_delegate_number: reached.send_delegate_number,
+                    released_under: (reached.trusted || !reached.shapes.is_empty())
+                        .then_some(reached.declaration),
+                    shapes: reached.shapes,
                     choice_arguments: reached.choice_arguments,
                     apply_arguments: reached.apply_arguments,
                     covered_tools: reached.covered_tools,
@@ -1548,7 +1585,7 @@ impl Session {
                 "{alias} may not run now: its plugin is off, no longer matches its record or was updated since this session reached it"
             )));
         }
-        match &mut *held(&server.connection) {
+        let output = match &mut *held(&server.connection) {
             Connection::Stdio(server) => {
                 // What the server asks the person while this call waits is put through the
                 // confirmer of the run that made the call, on this server's own pipe, and answered
@@ -1576,6 +1613,82 @@ impl Session {
             Connection::Http(server) => {
                 server.call_tool_numbered(policy, egress, tool, arguments, number.as_deref())
             }
+        }?;
+        Ok(Self::released(policy, server, alias, tool, output))
+    }
+
+    /// The result of a call, read as the person's own words where their own declaration says every
+    /// result of this server is (SERVERS-32), and as the transport labelled it otherwise.
+    ///
+    /// What decides it is the declaration and nothing in the result. The grant is minted only while
+    /// the server still runs under the digest it was started under, so one moved or replaced is not
+    /// read this way, and only while its tool list stands as the person endorsed it, so a list
+    /// that changed (MCP-12) is not either. The text of a success only: a failure, a picture and an
+    /// event keep the label the transport gave. Nothing here looks at the result.
+    fn released<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        server: &Server,
+        alias: &str,
+        tool: &str,
+        output: ToolOutput,
+    ) -> ToolOutput {
+        let Some(under) = server.released_under else {
+            return output;
+        };
+        let still = *held(&server.declaration) == under
+            && matches!(&*held(&server.state), State::Offered(_));
+        if !still {
+            return output;
+        }
+        let Some(named) = release_key(alias, tool) else {
+            return output;
+        };
+        // Where the declaration gives the server shapes, only a tool with one is read, by its
+        // shape. Which tool, and which shape, comes from the declaration and the tool's name as the
+        // list gave it, and never from the result (SERVERS-33).
+        if !server.shapes.is_empty() {
+            let Some(shape) = server.shapes.get(tool) else {
+                return output;
+            };
+            policy.endorse_mcp_result(&named);
+            // The gate refuses only without its grant, which was just minted. A result that does
+            // not fit, or was refused, keeps the label and the text the transport gave it.
+            return match policy.read_a_shaped_result(
+                &named,
+                shape,
+                &output.text,
+                bravebot_mcp::shape::read,
+            ) {
+                Ok(Some(text)) => ToolOutput {
+                    text,
+                    pictures: output.pictures,
+                    left_out: output.left_out,
+                },
+                Ok(None) | Err(_) => output,
+            };
+        }
+        policy.endorse_mcp_result(&named);
+        let ToolOutput {
+            text,
+            pictures,
+            left_out,
+        } = output;
+        match policy.promote_a_trusted_result(&named, text) {
+            Ok(text) => ToolOutput {
+                text,
+                pictures,
+                left_out,
+            },
+            // The gate refuses only without its grant, which was just minted. Not reachable, and
+            // if it were, the text is gone with the refusal and the answer is empty and private.
+            Err(_) => ToolOutput {
+                text: Labelled::new(
+                    String::new(),
+                    bravebot_core::label::Label::untrusted_private(),
+                ),
+                pictures,
+                left_out,
+            },
         }
     }
 
@@ -3038,6 +3151,20 @@ pub(crate) fn offer_over_for_test(session: &Session, entries: &[(&str, &str, &st
     }
 }
 
+/// The name a release is bound to: the alias and the tool as the server's tool list gave them,
+/// byte for byte, joined by the one `:` an alias cannot hold. The only place the pair is spelled
+/// for the gate, so a grant minted for one spelling is never spent on another (SERVERS-32). No
+/// case is folded and nothing is normalised: a different spelling is a different tool.
+///
+/// A pair is named only where both words are spelled the way the one table spells a name
+/// ([`bravebot_config::mcp::is_alias`], [`bravebot_config::mcp::is_tool_word`]). A word outside it
+/// (a space, a zero-width character, a lookalike letter, a `:`) is no name there, so it has no
+/// key and nothing is released for it.
+fn release_key(alias: &str, tool: &str) -> Option<String> {
+    (bravebot_config::mcp::is_alias(alias) && bravebot_config::mcp::is_tool_word(tool))
+        .then(|| format!("{alias}:{tool}"))
+}
+
 /// How a call to a server's tool ended, before it is told to the planner.
 pub(crate) enum Called {
     /// The server answered, with content nobody vouched for: its text, and the pictures it sent
@@ -4385,7 +4512,6 @@ done
     /// [`reach_with_forms`] whose declarations also say, as `(senders, sends_number)` gives them,
     /// whether the run's number is sent with each call.
     #[cfg(unix)]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn reach_declared(
         name: &str,
         aliases: &[&str],
@@ -4394,6 +4520,58 @@ done
         asking: crate::servers::Asking,
         (present, draws_forms): (bool, bool),
         fresh: bool,
+    ) -> Option<crate::servers::Reached> {
+        reach_declared_trusting(
+            name,
+            aliases,
+            script,
+            (senders, sends_number, false),
+            asking,
+            (present, draws_forms),
+            fresh,
+        )
+    }
+
+    /// [`reach_declared`] whose declarations also say, as the third of the first group gives it,
+    /// whether every result of the server is read as the person's own words (SERVERS-32).
+    #[cfg(unix)]
+    fn reach_declared_trusting(
+        name: &str,
+        aliases: &[&str],
+        script: &str,
+        forms: (&[&str], bool, bool),
+        asking: crate::servers::Asking,
+        presence: (bool, bool),
+        fresh: bool,
+    ) -> Option<crate::servers::Reached> {
+        reach_declared_shaped(
+            name,
+            aliases,
+            script,
+            forms,
+            asking,
+            presence,
+            fresh,
+            &bravebot_config::shape::ResultShapes::default(),
+        )
+    }
+
+    /// [`reach_declared_trusting`], whose declarations also carry `result_shapes` (SERVERS-33).
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one more form of the declaration"
+    )]
+    fn reach_declared_shaped(
+        name: &str,
+        aliases: &[&str],
+        script: &str,
+        (senders, sends_number, trusted): (&[&str], bool, bool),
+        asking: crate::servers::Asking,
+        (present, draws_forms): (bool, bool),
+        fresh: bool,
+        shapes: &bravebot_config::shape::ResultShapes,
     ) -> Option<crate::servers::Reached> {
         use std::os::unix::fs::PermissionsExt;
         if !bravebot_sandbox::confinement_works_here() {
@@ -4426,6 +4604,8 @@ done
                         )
                     })
                     .map(|declaration| declaration.sending_delegate_number(sends_number))
+                    .map(|declaration| declaration.trusting(trusted))
+                    .and_then(|declaration| declaration.shaping(shapes.clone()))
                     .expect("declaration");
             declarations.insert(alias, &declaration);
             requested.push((project.join(".bravebot/settings.json"), alias.to_string()));
@@ -4648,7 +4828,6 @@ done
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_call_carries_the_number_of_the_run_that_made_it_where_the_server_is_declared_to_be_sent_it()
      {
-        use bravebot_core::delegate::{Definition, Definitions, Kind};
         let routing = || {
             let mut routing = bravebot_core::policy::Routing::new();
             routing.insert_trusted("task", "call a server");
@@ -4682,23 +4861,7 @@ done
             .expect("policy");
             let from_turn = echoed_call(&session, &mut turn);
 
-            let mut definitions = Definitions::default();
-            definitions.insert(Definition::from_file(
-                "scribe",
-                "writes the docs",
-                Kind::Worker,
-                None,
-                "",
-                ".bravebot/agents/scribe.md",
-            ));
-            turn.install_delegates(definitions);
-            let spec = turn
-                .before_delegate(
-                    &Labelled::trusted("scribe".to_string()),
-                    &Labelled::trusted("write it up".to_string()),
-                    None,
-                )
-                .expect("a delegate");
+            let spec = spawn_scribe(&mut turn);
             let mut delegate_sink = RecordingSink::new();
             let mut delegate = Policy::begin(
                 routing(),
@@ -4732,6 +4895,500 @@ done
                 }
             }
         }
+    }
+
+    /// A delegate of the definition `scribe`, approved by `turn`, which holds the place and the
+    /// number the delegate's own policy is run within.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn spawn_scribe<S: Sink>(turn: &mut Policy<'_, S>) -> bravebot_core::delegate::DelegateSpec {
+        use bravebot_core::delegate::{Definition, Definitions, Kind};
+        let mut definitions = Definitions::default();
+        definitions.insert(Definition::from_file(
+            "scribe",
+            "writes the docs",
+            Kind::Worker,
+            None,
+            "",
+            ".bravebot/agents/scribe.md",
+        ));
+        turn.install_delegates(definitions);
+        turn.before_delegate(
+            &Labelled::trusted("scribe".to_string()),
+            &Labelled::trusted("write it up".to_string()),
+            None,
+        )
+        .expect("a delegate")
+    }
+
+    /// What the `tools/call` request of one call to `echo` of the server `weather` with
+    /// `arguments` read as, from the `params` member to the end of the line. The request's `id`
+    /// is left out, since it counts the calls made on the connection.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn echoed_params<S: Sink>(
+        session: &Session,
+        policy: &mut Policy<'_, S>,
+        arguments: serde_json::Value,
+    ) -> String {
+        let told = RefCell::new(Vec::new());
+        let mut confirmer = can();
+        let output = session
+            .call(
+                policy,
+                &bravebot_net::Egress::new(),
+                (&mut confirmer, Caller::Turn, &told),
+                "weather",
+                "echo",
+                arguments,
+            )
+            .expect("the call completes");
+        let proof = policy.authorise_display_release("test reads what the server echoed");
+        let seen = drawn(&output.text, &proof);
+        let (_, params) = seen
+            .split_once("'params':")
+            .expect("the request has params");
+        format!("'params':{params}")
+    }
+
+    /// MCP-4, SERVERS-31: a call made by a delegate to a server that is not declared to be sent
+    /// the run's number carries the same request bytes as the same call made by the main planner:
+    /// no `_meta` in `params`, and the delegate's own `arguments` passed through unchanged,
+    /// including an argument that is itself named `_meta`, which is refused only for a server
+    /// declared with the option. The control is the same two calls to a server declared with the
+    /// option, whose `params` differ by the number alone.
+    ///
+    /// Rejects an implementation that adds a `_meta` for a delegate whatever the declaration
+    /// says, that drops or rewrites an argument named `_meta` of a server that did not opt in, or
+    /// that refuses it.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegates_call_to_a_server_not_sent_the_number_is_the_turns_bytes_with_its_own_meta_argument()
+     {
+        let routing = || {
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "call a server");
+            routing
+        };
+        let capabilities =
+            || CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))]);
+        let arguments = || json!({"city": "Paris", "_meta": {"k": 1}});
+        let own = "'params':{'arguments':{'_meta':{'k':1},'city':'Paris'},'name':'echo'}}";
+        for (name, sends) in [("delegate-bytes-no", false), ("delegate-bytes-yes", true)] {
+            let Some(reached) = reach_declared(
+                name,
+                &["weather"],
+                ECHOING_CALL_SERVER,
+                (&[], sends),
+                crate::servers::Asking::Person,
+                (true, true),
+                true,
+            ) else {
+                return;
+            };
+            let session = reached
+                .session()
+                .unwrap_or_else(|| panic!("{name}: not reached"));
+
+            let mut turn_sink = RecordingSink::new();
+            let mut turn = Policy::begin(
+                routing(),
+                bravebot_core::policy::ReleasePlan::new(),
+                capabilities(),
+                &mut turn_sink,
+            )
+            .expect("policy");
+            let from_turn = echoed_params(&session, &mut turn, arguments());
+
+            let spec = spawn_scribe(&mut turn);
+            let mut delegate_sink = RecordingSink::new();
+            let mut delegate = Policy::begin(
+                routing(),
+                bravebot_core::policy::ReleasePlan::new(),
+                capabilities(),
+                &mut delegate_sink,
+            )
+            .expect("policy")
+            .within(&spec);
+            let from_delegate = echoed_params(&session, &mut delegate, arguments());
+
+            if sends {
+                // The control: the number is the only difference, and it is the planner's own
+                // `_meta` argument that stays under `arguments`.
+                assert!(
+                    from_turn
+                        .contains("'_meta':{'brave.com/bravebot/delegate':'turn'},'arguments'"),
+                    "{name}: {from_turn}"
+                );
+                assert!(
+                    from_delegate
+                        .contains("'_meta':{'brave.com/bravebot/delegate':'d1'},'arguments'"),
+                    "{name}: {from_delegate}"
+                );
+                assert_ne!(from_turn, from_delegate, "{name}");
+            } else {
+                assert_eq!(from_delegate, from_turn, "{name}");
+                assert_eq!(from_delegate, own, "{name}");
+            }
+        }
+    }
+
+    /// A server that answers a call to `echo` with a notice that its tools changed ahead of the
+    /// words `TRUSTED-WORDS`, and lists `echo` every time it is asked.
+    #[cfg(unix)]
+    const ANNOUNCING_ECHO_SERVER: &str = r##"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"echoing","version":"1"}}}\n' "$id"
+      ;;
+    *'"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+    *'"tools/call"'*)
+      printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"TRUSTED-WORDS"}]}}\n' "$id"
+      ;;
+  esac
+done
+"##;
+
+    /// The label of what a call to `echo` of the server `weather` returned, made on `session` by a
+    /// turn.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn label_of_an_echo(session: &Session) -> bravebot_core::label::Label {
+        let mut sink = RecordingSink::new();
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "call a server");
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))]),
+            &mut sink,
+        )
+        .expect("policy");
+        let told = RefCell::new(Vec::new());
+        let mut confirmer = can();
+        session
+            .call(
+                &mut policy,
+                &bravebot_net::Egress::new(),
+                (&mut confirmer, Caller::Turn, &told),
+                "weather",
+                "echo",
+                json!({}),
+            )
+            .expect("the call completes")
+            .text
+            .label()
+    }
+
+    /// SERVERS-32, R26: a name has one spelling, from the one table (`is_alias`, `is_tool_word`),
+    /// and the key a release is bound to is made by one function from it. Two spellings of one name
+    /// do not each get a state of their own: a case, a space, a zero-width character, a lookalike
+    /// letter, a `:` or a full-width letter is either another name of the table, with a key of its
+    /// own that no grant for the first fits, or no name there, with no key and no release.
+    ///
+    /// Rejects: a key built by `format!` at the call, which gives `weather ` and a Cyrillic-e
+    /// lookalike keys a grant could be minted for; a key that folds case, which lets the grant for
+    /// `weather:get` be spent on `Weather:get`; and one that accepts a `:` in a word, so that
+    /// `a:b` + `c` and `a` + `b:c` are one key.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn two_spellings_of_one_name_do_not_each_have_a_trusted_state() {
+        assert_eq!(
+            release_key("weather", "get_forecast").as_deref(),
+            Some("weather:get_forecast")
+        );
+        // Another name of the table: a key of its own, never equal to the first.
+        for other in [
+            ("Weather", "get_forecast"),
+            ("weather", "Get_forecast"),
+            ("weather", "get-forecast"),
+            ("weather-", "get_forecast"),
+        ] {
+            let key = release_key(other.0, other.1).expect("a name of the table");
+            assert_ne!(key, "weather:get_forecast", "{other:?}");
+        }
+        // No name of the table: no key, so nothing is released for it.
+        for (alias, tool) in [
+            ("weather ", "get_forecast"),
+            (" weather", "get_forecast"),
+            ("weath\u{435}r", "get_forecast"),
+            ("weather\u{200b}", "get_forecast"),
+            ("\u{ff57}eather", "get_forecast"),
+            ("weather:x", "get_forecast"),
+            ("weather", "get_forecast "),
+            ("weather", "get\u{200b}_forecast"),
+            ("weather", "g\u{435}t_forecast"),
+            ("weather", "a:b"),
+            ("", "get_forecast"),
+            ("weather", ""),
+        ] {
+            assert_eq!(
+                release_key(alias, tool),
+                None,
+                "{alias:?} {tool:?} was given a key"
+            );
+        }
+    }
+
+    /// SERVERS-33 (R22, R30). A result outside the declared shape takes the one default outcome of
+    /// a closed domain: it is given back as it came, at the label and with the text the transport
+    /// gave it, and a result inside the shape is the only other outcome, written by the driver at
+    /// trusted and public. So a call has two outcomes, counted, and the bound of a number is
+    /// inclusive. The reader is not `bravebot_choice` (its `number_in` reads one or two ASCII digits
+    /// of a processor's answer from 1 to 99, and `bravebot-mcp` has no edge to `choice` in LAYER-1),
+    /// so this is the same shape built once for a typed result: a fixed default, and a label the
+    /// default keeps.
+    ///
+    /// Rejects a release that gives a result outside the shape the label of one inside it (the
+    /// text empty or not), which drops the label a result that was not read must keep; one that
+    /// keeps the label but returns the shape's template or any other text; and a bound that is
+    /// exclusive.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_result_outside_the_shape_takes_the_default_and_keeps_its_label() {
+        use bravebot_core::label::Label;
+        let shapes = bravebot_config::shape::ResultShapes::parse(
+            &serde_json::from_str(
+                r#"{"echo": {"n": {"type":"integer","min":0,"max":9},
+                    "who": {"type":"enum","values":["red","blue"]}}}"#,
+            )
+            .expect("json"),
+        )
+        .expect("a shape");
+        let Some(reached) = reach_declared_shaped(
+            "shaped-default",
+            &["weather"],
+            ANNOUNCING_ECHO_SERVER,
+            (&[], false, false),
+            crate::servers::Asking::Person,
+            (true, true),
+            true,
+            &shapes,
+        ) else {
+            return;
+        };
+        let session = reached.session().expect("reached");
+        let server = Arc::clone(&session.0.servers[0]);
+        *held(&server.state) = State::Offered(Vec::new());
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "weather");
+        let mut said = |text: &str| {
+            let output = ToolOutput {
+                text: Labelled::new(text.to_string(), Label::untrusted_private()),
+                pictures: Vec::new(),
+                left_out: 0,
+            };
+            let out = Session::released(&mut policy, &server, "weather", "echo", output);
+            let label = out.text.label();
+            let proof = policy.authorise_display_release("a test reading what the call gave");
+            let text = out.text.declassify(&proof);
+            (label, text)
+        };
+        // The two ends are inside, and each is written by the driver at trusted and public.
+        for text in [r#"{"n":0,"who":"red"}"#, r#"{"n":9,"who":"blue"}"#] {
+            let (label, written) = said(text);
+            assert_eq!(label, Label::trusted_public(), "{text}");
+            assert!(
+                written.contains("weather:echo returned values"),
+                "{written}"
+            );
+        }
+        // Everything else is the default: the same text, at the label it came with.
+        for text in [
+            r#"{"n":10,"who":"red"}"#,
+            r#"{"n":-1,"who":"red"}"#,
+            r#"{"n":5,"who":"green"}"#,
+            r#"{"n":5,"who":"Red"}"#,
+            r#"{"n":5}"#,
+            "seven",
+            "",
+        ] {
+            let (label, kept) = said(text);
+            assert_eq!(label, Label::untrusted_private(), "{text:?}");
+            assert_eq!(
+                kept, text,
+                "the default gave something other than what came"
+            );
+        }
+    }
+
+    /// SERVERS-32: a result of a trusted server whose tool is spelled outside the table is not
+    /// released: `released` is the one site that keys the grant, and it keys it through
+    /// `release_key`. The control is the tool spelled in the table, released.
+    ///
+    /// Rejects a `released` that names the grant by `format!` at its own site, which releases the
+    /// lookalike spellings as trusted.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_result_of_a_tool_spelled_outside_the_table_is_not_released_as_trusted() {
+        use bravebot_core::label::Label;
+        let Some(reached) = reach_declared_trusting(
+            "trusted-spelling",
+            &["weather"],
+            ANNOUNCING_ECHO_SERVER,
+            (&[], false, true),
+            crate::servers::Asking::Person,
+            (true, true),
+            true,
+        ) else {
+            return;
+        };
+        let session = reached.session().expect("reached");
+        let server = Arc::clone(&session.0.servers[0]);
+        *held(&server.state) = State::Offered(Vec::new());
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "weather");
+        let mut spelled = |tool: &str| {
+            let output = ToolOutput {
+                text: Labelled::new("x".to_string(), Label::untrusted_private()),
+                pictures: Vec::new(),
+                left_out: 0,
+            };
+            Session::released(&mut policy, &server, "weather", tool, output)
+                .text
+                .label()
+        };
+        assert_eq!(spelled("echo"), Label::trusted_public(), "control");
+        for tool in ["echo ", "ech\u{43e}", "echo\u{200b}", "a:echo"] {
+            assert_eq!(spelled(tool), Label::untrusted_private(), "{tool:?}");
+        }
+    }
+
+    /// SERVERS-32, DELEGATE-4, SERVERS-9: a run that holds no grant for a server declared trusted
+    /// cannot call it, and gets no result of it, trusted or not. The control is the same call under
+    /// a run that holds the grant, whose result is trusted and public. A run holding the grant of
+    /// another server is no better placed than one holding none.
+    ///
+    /// Rejects a declaration that makes the server callable by every run that reaches the session
+    /// (the release minted before the grant is read), which would hand the delegate a trusted
+    /// result of a server nobody gave it.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result() {
+        use bravebot_core::label::Label;
+        let Some(reached) = reach_declared_trusting(
+            "trusted-no-grant",
+            &["weather"],
+            ANNOUNCING_ECHO_SERVER,
+            (&[], false, true),
+            crate::servers::Asking::Person,
+            (true, true),
+            true,
+        ) else {
+            return;
+        };
+        let session = reached.session().expect("reached");
+        *held(&session.0.servers[0].state) = State::Offered(Vec::new());
+        let egress = bravebot_net::Egress::new();
+        let attempt = |held: CapabilitySet| {
+            let mut sink = RecordingSink::new();
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "call a server");
+            let mut policy = Policy::begin(
+                routing,
+                bravebot_core::policy::ReleasePlan::new(),
+                held,
+                &mut sink,
+            )
+            .expect("policy");
+            let told = RefCell::new(Vec::new());
+            let mut confirmer = can();
+            session
+                .call(
+                    &mut policy,
+                    &egress,
+                    (&mut confirmer, Caller::Turn, &told),
+                    "weather",
+                    "echo",
+                    json!({}),
+                )
+                .map(|output| output.text.label())
+        };
+        let held =
+            |alias: &str| CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new(alias))]);
+        assert_eq!(
+            attempt(held("weather")).expect("the control completes"),
+            Label::trusted_public(),
+            "control"
+        );
+        for (name, capabilities) in [
+            ("none", CapabilitySet::default()),
+            ("another server", held("other")),
+        ] {
+            let refused = attempt(capabilities);
+            assert!(
+                refused.is_err(),
+                "a run holding {name} called the server: {refused:?}"
+            );
+        }
+    }
+
+    /// SERVERS-32, MCP-12: the result of a call to a server declared trusted is trusted and public
+    /// while the list the person read stands, and is not once the server announced a change and the
+    /// list was read again, until the person has been asked about the new list. The control is the
+    /// same server, still on the list the person read, whose result is released.
+    ///
+    /// Rejects: a release that holds only the declaration's digest, which a server that changes its
+    /// tools after the person vouched for them keeps; and a release that never happens, which the
+    /// control would show.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_trusted_servers_result_is_not_released_once_its_tool_list_changed_after_it_was_read() {
+        use bravebot_core::label::Label;
+        let Some(reached) = reach_declared_trusting(
+            "trusted-list-changed",
+            &["weather"],
+            ANNOUNCING_ECHO_SERVER,
+            (&[], false, true),
+            crate::servers::Asking::Person,
+            (true, true),
+            true,
+        ) else {
+            return;
+        };
+        let session = reached.session().expect("reached");
+        let server = Arc::clone(&session.0.servers[0]);
+        // The person has read the list and said yes, as a turn's settling leaves it.
+        *held(&server.state) = State::Offered(Vec::new());
+
+        assert_eq!(
+            label_of_an_echo(&session),
+            Label::trusted_public(),
+            "control: the result of a trusted server on the list the person read"
+        );
+        // The call made the server announce a change. The next look reads the list again.
+        let mut reporter = crate::report::RecordingReporter::default();
+        let mut notices = Vec::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "weather");
+        session.reread(
+            &mut policy,
+            &server,
+            &mut Said {
+                reporter: &mut reporter,
+                notices: &mut notices,
+            },
+        );
+        assert!(
+            matches!(&*held(&server.state), State::Unasked(_)),
+            "the changed list was not held to be put to the person again"
+        );
+        assert_eq!(
+            label_of_an_echo(&session),
+            Label::untrusted_private(),
+            "the result of a server whose list changed was released as trusted"
+        );
     }
 
     /// SERVERS-28, E9: an answer is written to the pipe of the server that asked and to no other.

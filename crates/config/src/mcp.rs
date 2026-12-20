@@ -37,6 +37,7 @@
 //!     "docs": { "transport": "http", "url": "https://docs.example.com/mcp" } } }
 //! ```
 
+use crate::shape::ResultShapes;
 use bravebot_sandbox::hosts::HostRule;
 use bravebot_sandbox::rules::is_network_path;
 use sha2::{Digest as _, Sha256};
@@ -357,6 +358,17 @@ pub enum Problem {
     EventSenders,
     /// `send_delegate_number` is not `true` or `false`.
     SendDelegateNumber,
+    /// `trusted` is not `true` or `false`.
+    Trusted,
+    /// `result_shapes` is not a map of tool words, each with a shape the grammar reads, or the
+    /// entry also says `trusted` (SERVERS-33). Names no part of the value.
+    ResultShape,
+    /// `result_shapes` and `trusted` are both set, so the server would be read two ways
+    /// (SERVERS-33).
+    ReleaseBoth,
+    /// The key is one only the person's own `mcp.json` may set, so a plugin's servers file may
+    /// not carry it (SERVERS-32).
+    PersonOnly(&'static str),
 }
 
 /// The arguments of a server's tools a declaration says take a choice, by tool (SERVERS-22). Each
@@ -512,6 +524,14 @@ pub enum Declaration {
         /// Whether each call to it carries the number of the run that makes it (SERVERS-31).
         /// Part of what an approval binds to where it is set.
         send_delegate_number: bool,
+        /// Whether the person reads every result of every tool of this server as their own
+        /// words, trusted and public (SERVERS-32). Part of what an approval binds to where it is
+        /// set.
+        trusted: bool,
+        /// The shape of the result of each tool named here: a result that fits is read as the
+        /// person's own words, trusted and public, and one that does not stays a reference
+        /// (SERVERS-33). Part of what an approval binds to where it is set.
+        result_shapes: ResultShapes,
     },
     /// A server somewhere else, reached over HTTP.
     Http {
@@ -536,6 +556,11 @@ pub enum Declaration {
         oauth_scopes: Vec<String>,
         /// Whether each call to it carries the number of the run that makes it (SERVERS-31).
         send_delegate_number: bool,
+        /// Whether the person reads every result of every tool of this server as their own
+        /// words, trusted and public (SERVERS-32).
+        trusted: bool,
+        /// The shape of the result of each tool named here (SERVERS-33).
+        result_shapes: ResultShapes,
     },
 }
 
@@ -559,6 +584,8 @@ impl std::fmt::Debug for Declaration {
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             } => f
                 .debug_struct("Stdio")
                 .field("argv", argv)
@@ -577,6 +604,11 @@ impl std::fmt::Debug for Declaration {
                 .field("covered_tools", covered_tools)
                 .field("event_senders", event_senders)
                 .field("send_delegate_number", send_delegate_number)
+                .field("trusted", trusted)
+                .field(
+                    "result_shapes",
+                    &result_shapes.canonical().keys().collect::<Vec<_>>(),
+                )
                 .finish(),
             Self::Http {
                 url,
@@ -588,6 +620,8 @@ impl std::fmt::Debug for Declaration {
                 ask_every_call,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             } => f
                 .debug_struct("Http")
                 .field("url", url)
@@ -599,6 +633,11 @@ impl std::fmt::Debug for Declaration {
                 .field("ask_every_call", ask_every_call)
                 .field("oauth_scopes", oauth_scopes)
                 .field("send_delegate_number", send_delegate_number)
+                .field("trusted", trusted)
+                .field(
+                    "result_shapes",
+                    &result_shapes.canonical().keys().collect::<Vec<_>>(),
+                )
                 .finish(),
         }
     }
@@ -634,6 +673,10 @@ pub enum Field {
     EventSenders,
     /// Whether each call carries the number of the run that makes it.
     SendDelegateNumber,
+    /// Whether the person reads every result of the server as their own words (SERVERS-32).
+    Trusted,
+    /// The shapes the person reads a tool's result by (SERVERS-33).
+    ResultShapes,
 }
 
 impl Field {
@@ -659,6 +702,8 @@ impl Field {
             Self::CoveredTools => "covered_tools",
             Self::EventSenders => "event_senders",
             Self::SendDelegateNumber => "send_delegate_number",
+            Self::Trusted => "trusted",
+            Self::ResultShapes => "result_shapes",
         }
     }
 }
@@ -694,6 +739,8 @@ impl Declaration {
             covered_tools: CoveredTools::new(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            result_shapes: ResultShapes::default(),
         })
     }
 
@@ -718,6 +765,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -754,6 +803,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -775,6 +826,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -809,6 +862,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -831,6 +886,8 @@ impl Declaration {
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Self::Stdio {
                 argv,
@@ -849,6 +906,8 @@ impl Declaration {
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             },
             Self::Http {
                 url,
@@ -859,6 +918,8 @@ impl Declaration {
                 ask_every_call,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Self::Http {
                 url,
@@ -870,6 +931,8 @@ impl Declaration {
                 ask_every_call,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             },
         }
     }
@@ -966,6 +1029,8 @@ impl Declaration {
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Self::Stdio {
                 argv,
@@ -984,6 +1049,8 @@ impl Declaration {
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             },
             Self::Http {
                 url,
@@ -993,6 +1060,8 @@ impl Declaration {
                 ask_every_call,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Self::Http {
                 url,
@@ -1004,6 +1073,8 @@ impl Declaration {
                 ask_every_call,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             },
         })
     }
@@ -1044,6 +1115,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -1084,6 +1157,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -1147,6 +1222,8 @@ impl Declaration {
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Self::Stdio {
                 argv,
@@ -1175,6 +1252,8 @@ impl Declaration {
                 },
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             },
             Self::Http {
                 url,
@@ -1185,6 +1264,8 @@ impl Declaration {
                 exclude_tools,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Self::Http {
                 url,
@@ -1196,6 +1277,8 @@ impl Declaration {
                 ask_every_call: ask,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             },
         }
     }
@@ -1236,6 +1319,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -1272,6 +1357,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -1315,6 +1402,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -1352,6 +1441,8 @@ impl Declaration {
             covered_tools,
             event_senders,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -1396,6 +1487,8 @@ impl Declaration {
                 backend,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Ok(Self::Stdio {
                 argv,
@@ -1414,6 +1507,8 @@ impl Declaration {
                 covered_tools: tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             }),
             Self::Http { .. } => Err(Problem::Remote("covered_tools")),
         }
@@ -1466,6 +1561,8 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => Ok(Self::Stdio {
                 argv,
@@ -1484,6 +1581,8 @@ impl Declaration {
                 covered_tools,
                 event_senders: kept,
                 send_delegate_number,
+                trusted,
+                result_shapes,
             }),
             Self::Http { .. } => Err(Problem::Remote("event_senders")),
         }
@@ -1501,6 +1600,55 @@ impl Declaration {
                 ..
             } => *send_delegate_number,
         }
+    }
+
+    /// Whether the person declared that every result of every tool of this server is read as
+    /// their own words, trusted and public (SERVERS-32). Part of what an approval binds to where
+    /// it is set. Read only from the person's own `mcp.json`: a plugin's file may not carry it.
+    pub fn is_trusted(&self) -> bool {
+        match self {
+            Self::Stdio { trusted, .. } | Self::Http { trusted, .. } => *trusted,
+        }
+    }
+
+    /// The shapes the person reads a tool's result by (SERVERS-33). Part of what an approval binds
+    /// to where any is set. Read only from the person's own `mcp.json`: a plugin's file may not
+    /// carry it.
+    pub fn result_shapes(&self) -> &ResultShapes {
+        match self {
+            Self::Stdio { result_shapes, .. } | Self::Http { result_shapes, .. } => result_shapes,
+        }
+    }
+
+    /// Whether the declaration releases a result to the planner in either form (SERVERS-32,
+    /// SERVERS-33).
+    pub fn releases_results(&self) -> bool {
+        self.is_trusted() || !self.result_shapes().is_empty()
+    }
+
+    /// This declaration with `shapes` as the shapes its tools' results are read by (SERVERS-33).
+    /// Either transport takes it. A declaration that is also trusted is refused, since a server
+    /// is read one way.
+    pub fn shaping(mut self, shapes: ResultShapes) -> Result<Self, Problem> {
+        if self.is_trusted() && !shapes.is_empty() {
+            return Err(Problem::ReleaseBoth);
+        }
+        match &mut self {
+            Self::Stdio { result_shapes, .. } | Self::Http { result_shapes, .. } => {
+                *result_shapes = shapes;
+            }
+        }
+        Ok(self)
+    }
+
+    /// This declaration with `trusted` as whether its results are read as the person's own words
+    /// (SERVERS-32). Either transport takes it.
+    #[must_use]
+    pub fn trusting(mut self, trust: bool) -> Self {
+        match &mut self {
+            Self::Stdio { trusted, .. } | Self::Http { trusted, .. } => *trusted = trust,
+        }
+        self
     }
 
     /// This declaration with `send` as whether each call to it carries the number of the run that
@@ -1534,6 +1682,8 @@ impl Declaration {
             ask_every_call: false,
             oauth_scopes: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            result_shapes: ResultShapes::default(),
         })
     }
 
@@ -1553,6 +1703,8 @@ impl Declaration {
             ask_every_call,
             oauth_scopes,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -1569,6 +1721,8 @@ impl Declaration {
             ask_every_call,
             oauth_scopes,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -1589,6 +1743,8 @@ impl Declaration {
             ask_every_call,
             oauth_scopes,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -1632,6 +1788,8 @@ impl Declaration {
             ask_every_call,
             oauth_scopes,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -1650,6 +1808,8 @@ impl Declaration {
             exclude_tools,
             ask_every_call,
             send_delegate_number,
+            trusted,
+            result_shapes,
             ..
         } = self
         else {
@@ -1685,6 +1845,8 @@ impl Declaration {
             ask_every_call,
             oauth_scopes: kept,
             send_delegate_number,
+            trusted,
+            result_shapes,
         })
     }
 
@@ -1785,6 +1947,8 @@ impl Declaration {
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => {
                 let variables: BTreeSet<&String> = variables.iter().collect();
@@ -1843,6 +2007,14 @@ impl Declaration {
                 if *send_delegate_number {
                     form.push(serde_json::json!({ "send_delegate_number": true }));
                 }
+                // Only where it is set, for the same reason. A server declared trusted is a
+                // different server to approve (SERVERS-32).
+                if *trusted {
+                    form.push(serde_json::json!({ "trusted": true }));
+                }
+                if !result_shapes.is_empty() {
+                    form.push(serde_json::json!({ "result_shapes": result_shapes.to_value() }));
+                }
                 serde_json::Value::Array(form)
             }
             Self::Http {
@@ -1854,6 +2026,8 @@ impl Declaration {
                 ask_every_call,
                 oauth_scopes,
                 send_delegate_number,
+                trusted,
+                result_shapes,
                 ..
             } => {
                 let mut form = vec![DIGEST_FORM.into(), "http".into(), serde_json::json!(url)];
@@ -1889,6 +2063,14 @@ impl Declaration {
                 }
                 if *send_delegate_number {
                     form.push(serde_json::json!({ "send_delegate_number": true }));
+                }
+                if *trusted {
+                    form.push(serde_json::json!({ "trusted": true }));
+                }
+                // Only where a tool has a shape, for the same reason. The canonical text sorts
+                // tools and fields, so the order the file wrote them in is not part of it.
+                if !result_shapes.is_empty() {
+                    form.push(serde_json::json!({ "result_shapes": result_shapes.to_value() }));
                 }
                 serde_json::Value::Array(form)
             }
@@ -1944,6 +2126,8 @@ impl Declaration {
                     covered_tools,
                     event_senders,
                     send_delegate_number,
+                    trusted,
+                    result_shapes,
                     ..
                 },
                 Self::Stdio {
@@ -1962,6 +2146,8 @@ impl Declaration {
                     covered_tools: other_covered_tools,
                     event_senders: other_event_senders,
                     send_delegate_number: other_send_delegate_number,
+                    trusted: other_trusted,
+                    result_shapes: other_result_shapes,
                     ..
                 },
             ) => {
@@ -2002,6 +2188,8 @@ impl Declaration {
                         send_delegate_number != other_send_delegate_number,
                         Field::SendDelegateNumber,
                     ),
+                    (trusted != other_trusted, Field::Trusted),
+                    (result_shapes != other_result_shapes, Field::ResultShapes),
                 ]
                 .into_iter()
                 .filter_map(|(changed, field)| changed.then_some(field))
@@ -2017,6 +2205,8 @@ impl Declaration {
                     ask_every_call,
                     oauth_scopes,
                     send_delegate_number,
+                    trusted,
+                    result_shapes,
                     ..
                 },
                 Self::Http {
@@ -2028,6 +2218,8 @@ impl Declaration {
                     ask_every_call: other_ask_every_call,
                     oauth_scopes: other_oauth_scopes,
                     send_delegate_number: other_send_delegate_number,
+                    trusted: other_trusted,
+                    result_shapes: other_result_shapes,
                     ..
                 },
             ) => {
@@ -2067,6 +2259,12 @@ impl Declaration {
                 }
                 if send_delegate_number != other_send_delegate_number {
                     changed.push(Field::SendDelegateNumber);
+                }
+                if trusted != other_trusted {
+                    changed.push(Field::Trusted);
+                }
+                if result_shapes != other_result_shapes {
+                    changed.push(Field::ResultShapes);
                 }
                 changed
             }
@@ -2159,6 +2357,14 @@ impl Declaration {
                 }
             }
         }
+        self.write_declared_flags(&mut entry);
+        self.timeouts().write_into(&mut entry);
+        serde_json::Value::Object(entry)
+    }
+
+    /// The keys of an entry that either transport may carry: the tools it offers or leaves out, and
+    /// the flags and shapes of its declaration.
+    fn write_declared_flags(&self, entry: &mut serde_json::Map<String, serde_json::Value>) {
         if !self.tools().is_empty() {
             entry.insert("tools".into(), self.tools().to_vec().into());
         }
@@ -2171,8 +2377,12 @@ impl Declaration {
         if self.sends_delegate_number() {
             entry.insert("send_delegate_number".into(), true.into());
         }
-        self.timeouts().write_into(&mut entry);
-        serde_json::Value::Object(entry)
+        if self.is_trusted() {
+            entry.insert("trusted".into(), true.into());
+        }
+        if !self.result_shapes().is_empty() {
+            entry.insert("result_shapes".into(), self.result_shapes().to_value());
+        }
     }
 
     /// The declaration an entry states, or what is wrong with it.
@@ -2210,6 +2420,8 @@ impl Declaration {
                 "covered_tools",
                 "event_senders",
                 "send_delegate_number",
+                "trusted",
+                "result_shapes",
                 Timeouts::STARTUP_KEY,
                 Timeouts::TOOL_KEY,
             ],
@@ -2223,6 +2435,8 @@ impl Declaration {
                 "exclude_tools",
                 "ask_every_call",
                 "send_delegate_number",
+                "trusted",
+                "result_shapes",
                 Timeouts::STARTUP_KEY,
                 Timeouts::TOOL_KEY,
             ],
@@ -2264,6 +2478,18 @@ impl Declaration {
             Some(serde_json::Value::Bool(send)) => *send,
             Some(_) => return Err(Problem::SendDelegateNumber),
         };
+        let trusted = match entry.get("trusted") {
+            None => false,
+            Some(serde_json::Value::Bool(trust)) => *trust,
+            Some(_) => return Err(Problem::Trusted),
+        };
+        let result_shapes = match entry.get("result_shapes") {
+            None => ResultShapes::default(),
+            Some(value) => ResultShapes::parse(value).map_err(|_| Problem::ResultShape)?,
+        };
+        if trusted && !result_shapes.is_empty() {
+            return Err(Problem::ReleaseBoth);
+        }
         if allowed.contains(&"url") {
             let url = entry.get("url").and_then(|url| url.as_str());
             let env_http_headers = match entry.get("env_http_headers") {
@@ -2298,6 +2524,8 @@ impl Declaration {
                 .filtering(tools, exclude_tools)?
                 .asking_every_call(ask_every_call)
                 .sending_delegate_number(send_delegate_number)
+                .trusting(trusted)
+                .shaping(result_shapes)?
                 .timing(timeouts));
         }
         let argv = match entry.get("argv") {
@@ -2411,6 +2639,8 @@ impl Declaration {
             .marking_covered(covered)?
             .handing_over_events_from(event_senders)?
             .sending_delegate_number(send_delegate_number)
+            .trusting(trusted)
+            .shaping(result_shapes)?
             .timing(timeouts))
     }
 }
@@ -5096,6 +5326,312 @@ mod tests {
         assert!(remote_built.sends_delegate_number());
         let signed = remote_sending.signing_in(vec!["read".into()]).unwrap();
         assert!(signed.sends_delegate_number());
+    }
+
+    /// SERVERS-32 (R1, R2). A declaration that says `trusted` keeps it through the file on either
+    /// transport, and one that does not say it writes no key. The regression it rejects is a key the
+    /// reader accepts and the writer drops, which turns the release off the next time the file is
+    /// written, or a writer that always writes the key, which declares every server trusted.
+    #[test]
+    fn trusted_is_read_written_and_roundtripped_on_either_transport() {
+        let text = r#"{"servers": {
+            "trusts": {"transport": "stdio", "argv": ["browser", "mcp"], "trusted": true},
+            "trusts-remote": {"transport": "http", "url": "https://example.com/mcp", "trusted": true},
+            "says-no": {"transport": "stdio", "argv": ["browser", "mcp"], "trusted": false},
+            "silent": {"transport": "http", "url": "https://example.com/mcp"}
+        }}"#;
+        let read = Declarations::parse(text).unwrap();
+        let trusted = |declarations: &Declarations, alias: &str| {
+            declarations
+                .get(alias)
+                .unwrap()
+                .declaration
+                .unwrap()
+                .is_trusted()
+        };
+        assert!(trusted(&read, "trusts"));
+        assert!(trusted(&read, "trusts-remote"));
+        assert!(!trusted(&read, "says-no"));
+        assert!(!trusted(&read, "silent"));
+
+        let mut rewritten = Declarations::default();
+        for alias in ["trusts", "trusts-remote", "says-no", "silent"] {
+            rewritten.insert(alias, &read.get(alias).unwrap().declaration.unwrap());
+        }
+        let written = rewritten.to_text();
+        assert_eq!(written.matches("\"trusted\"").count(), 2, "{written}");
+        let back = Declarations::parse(&written).unwrap();
+        for alias in ["trusts", "trusts-remote"] {
+            assert!(trusted(&back, alias), "{alias}");
+        }
+        for alias in ["says-no", "silent"] {
+            assert!(!trusted(&back, alias), "{alias}");
+        }
+    }
+
+    /// SERVERS-32. Only a boolean is read, so a word that is not one cannot be taken for a yes. The
+    /// regression it rejects is a reader that treats any present value as true, which would let a
+    /// person's typo release a server's results.
+    #[test]
+    fn trusted_that_is_not_a_boolean_is_a_problem_of_that_entry() {
+        for value in ["\"true\"", "1", "null", "[]"] {
+            for entry in [
+                r#""transport": "stdio", "argv": ["tool"]"#,
+                r#""transport": "http", "url": "https://example.com/mcp""#,
+            ] {
+                let text = format!(r#"{{"servers": {{"srv": {{{entry}, "trusted": {value}}}}}}}"#);
+                let declarations = Declarations::parse(&text).unwrap();
+                assert_eq!(
+                    declarations.get("srv").unwrap().declaration,
+                    Err(Problem::Trusted),
+                    "{value} in {entry}"
+                );
+            }
+        }
+    }
+
+    /// SERVERS-32 (R9, R10). The flag is part of what an approval binds to, on either transport and
+    /// in a plugin's digest, so turning it on for an approved declaration asks again, and a
+    /// declaration that does not set it digests exactly as it did before the option existed. The
+    /// regression it rejects is a digest that leaves the flag out, which lets a server be released
+    /// on an approval given before it was, or one that always writes it, which invalidates every
+    /// approval already given.
+    #[test]
+    fn trusted_is_in_the_digest_only_where_it_is_set() {
+        for base in [
+            weather(),
+            Declaration::http("https://example.com/mcp".into()).unwrap(),
+        ] {
+            assert_eq!(base.clone().trusting(false).digest(), base.digest());
+            assert_ne!(base.clone().trusting(true).digest(), base.digest());
+            assert_ne!(
+                base.clone().trusting(true).digest(),
+                base.clone().sending_delegate_number(true).digest()
+            );
+            assert_ne!(
+                base.clone().trusting(true).plugin_digest("p", "/i", "b"),
+                base.plugin_digest("p", "/i", "b")
+            );
+        }
+    }
+
+    /// SERVERS-32. The question that asks again after an edit names the flag when it is the field
+    /// that differs, on either transport, and the other builders keep it. The regression it rejects
+    /// is a builder that rebuilds the declaration and drops the flag, which would release nothing
+    /// after a filter or a timeout was set, or one that leaves the flag out of the comparison, so a
+    /// declaration that gained it is not asked about again.
+    #[test]
+    fn a_change_to_trusting_is_named_and_the_other_builders_keep_it() {
+        let base = weather();
+        let trusting = base.clone().trusting(true);
+        assert_eq!(base.changes(&trusting), vec![Field::Trusted]);
+        assert_eq!(trusting.changes(&base), vec![Field::Trusted]);
+        assert_eq!(trusting.changes(&trusting.clone()), Vec::<Field>::new());
+        assert_eq!(Field::Trusted.key(), "trusted");
+
+        let remote = Declaration::http("https://example.com/mcp".into()).unwrap();
+        let remote_trusting = remote.clone().trusting(true);
+        assert_eq!(remote.changes(&remote_trusting), vec![Field::Trusted]);
+
+        let built = trusting
+            .storing(stored(&[("TOKEN", "x")]))
+            .and_then(|declaration| declaration.reading(vec![somewhere()]))
+            .and_then(|declaration| declaration.filtering(words(&["a"]), Vec::new()))
+            .and_then(|declaration| declaration.hosting(Some(vec!["example.com".into()])))
+            .and_then(|declaration| declaration.handing_over_events_from(vec!["a".into()]))
+            .map(|declaration| declaration.asking_every_call(true))
+            .map(|declaration| declaration.sending_delegate_number(true))
+            .map(|declaration| declaration.timing(Timeouts::default()))
+            .unwrap();
+        assert!(built.is_trusted());
+        let remote_built = remote_trusting
+            .clone()
+            .heading(BTreeMap::new(), Some("TOKEN".into()))
+            .and_then(|declaration| declaration.filtering(words(&["a"]), Vec::new()))
+            .map(|declaration| declaration.asking_every_call(true))
+            .map(|declaration| declaration.sending_delegate_number(true))
+            .map(|declaration| declaration.timing(Timeouts::default()))
+            .and_then(|declaration| declaration.moved_to("https://example.org/mcp".into()))
+            .unwrap();
+        assert!(remote_built.is_trusted());
+        let signed = remote_trusting.signing_in(vec!["read".into()]).unwrap();
+        assert!(signed.is_trusted());
+    }
+
+    const SHAPED: &str = r#"{"state": {
+        "energy": {"type":"integer","min":0,"max":100},
+        "mood": {"type":"enum","values":["calm","alert"]}}}"#;
+
+    /// SERVERS-33 (R1, R2). `result_shapes` is read, written back and read again on either
+    /// transport, and a declaration without it writes no key. Rejects a writer that drops the key
+    /// (the shapes vanish the next time the file is written) or writes it always.
+    #[test]
+    fn result_shapes_are_read_written_and_roundtripped_on_either_transport() {
+        let text = format!(
+            r#"{{"servers": {{
+            "local": {{"transport": "stdio", "argv": ["browser", "mcp"], "result_shapes": {SHAPED}}},
+            "remote": {{"transport": "http", "url": "https://example.com/mcp", "result_shapes": {SHAPED}}},
+            "silent": {{"transport": "http", "url": "https://example.com/mcp"}}}}}}"#
+        );
+        let read = Declarations::parse(&text).unwrap();
+        let shaped = |declarations: &Declarations, alias: &str| {
+            declarations
+                .get(alias)
+                .unwrap()
+                .declaration
+                .unwrap()
+                .result_shapes()
+                .canonical()
+        };
+        assert_eq!(shaped(&read, "local").keys().collect::<Vec<_>>(), ["state"]);
+        assert_eq!(shaped(&read, "local"), shaped(&read, "remote"));
+        assert!(shaped(&read, "silent").is_empty());
+
+        let mut rewritten = Declarations::default();
+        for alias in ["local", "remote", "silent"] {
+            rewritten.insert(alias, &read.get(alias).unwrap().declaration.unwrap());
+        }
+        let written = rewritten.to_text();
+        assert_eq!(written.matches("\"result_shapes\"").count(), 2, "{written}");
+        let back = Declarations::parse(&written).unwrap();
+        for alias in ["local", "remote", "silent"] {
+            assert_eq!(shaped(&back, alias), shaped(&read, alias), "{alias}");
+        }
+    }
+
+    /// SERVERS-33 (R24, R3). A shape the grammar cannot read refuses the whole entry with
+    /// `Problem::ResultShape`, and an entry that is both `trusted` and shaped is refused with
+    /// `Problem::ReleaseBoth`. Rejects a reader that drops the unreadable part and keeps the rest,
+    /// which would release a result by a shape the person did not write.
+    #[test]
+    fn a_shape_that_cannot_be_read_or_that_comes_with_trusted_is_a_problem_of_that_entry() {
+        let entry = r#""transport": "stdio", "argv": ["tool"]"#;
+        for shapes in [
+            r#"{"t": {"n": {"type":"string"}}}"#,
+            r#"{"t": {"n": {"type":"integer","min":0}}}"#,
+            r#"{"t": {"n": {"type":"integer","min":0,"max":99999999999}}}"#,
+            r#"{"t": {"n": {"type":"id","max_len":33}}}"#,
+            r#"{"t": {"n": {"type":"enum","values":[]}}}"#,
+            r#"{"t": {"n": {"type":"boolean"}, "m": {"type":"unknown"}}}"#,
+            r#""free text""#,
+            r#"[]"#,
+        ] {
+            let text =
+                format!(r#"{{"servers": {{"srv": {{{entry}, "result_shapes": {shapes}}}}}}}"#);
+            assert_eq!(
+                Declarations::parse(&text)
+                    .unwrap()
+                    .get("srv")
+                    .unwrap()
+                    .declaration,
+                Err(Problem::ResultShape),
+                "{shapes}"
+            );
+        }
+        let both = format!(
+            r#"{{"servers": {{"srv": {{{entry}, "trusted": true, "result_shapes": {SHAPED}}}}}}}"#
+        );
+        assert_eq!(
+            Declarations::parse(&both)
+                .unwrap()
+                .get("srv")
+                .unwrap()
+                .declaration,
+            Err(Problem::ReleaseBoth)
+        );
+        let both = weather().trusting(true).shaping(
+            Declarations::parse(&format!(
+                r#"{{"servers": {{"s": {{{entry}, "result_shapes": {SHAPED}}}}}}}"#
+            ))
+            .unwrap()
+            .get("s")
+            .unwrap()
+            .declaration
+            .unwrap()
+            .result_shapes()
+            .clone(),
+        );
+        assert_eq!(both.err(), Some(Problem::ReleaseBoth));
+    }
+
+    /// SERVERS-33 (R9). The shapes are part of the digest only where set, so a declaration without
+    /// them digests as before, a declared shape changes it, a different shape changes it again, and
+    /// the question names the field. Rejects a digest that leaves the shapes out, which releases a
+    /// result by a shape nobody approved.
+    #[test]
+    fn result_shapes_are_in_the_digest_only_where_they_are_set() {
+        let shapes = |text: &str| {
+            Declarations::parse(&format!(r#"{{"servers": {{"s": {{"transport": "stdio", "argv": ["a"], "result_shapes": {text}}}}}}}"#))
+                .unwrap()
+                .get("s")
+                .unwrap()
+                .declaration
+                .unwrap()
+                .result_shapes()
+                .clone()
+        };
+        let base = weather();
+        let none = base.clone().shaping(ResultShapes::default()).unwrap();
+        assert_eq!(none.digest(), base.digest());
+        let one = base.clone().shaping(shapes(SHAPED)).unwrap();
+        let other = base
+            .clone()
+            .shaping(shapes(
+                r#"{"state": {"energy": {"type":"integer","min":0,"max":99}}}"#,
+            ))
+            .unwrap();
+        assert_ne!(one.digest(), base.digest());
+        assert_ne!(one.digest(), other.digest());
+        assert_eq!(base.changes(&one), vec![Field::ResultShapes]);
+        assert_eq!(Field::ResultShapes.key(), "result_shapes");
+        assert_eq!(one.changes(&one.clone()), Vec::<Field>::new());
+    }
+
+    /// SERVERS-33 (R9). Every other builder of a declaration keeps its `result_shapes`, on either
+    /// transport, and a rewrite of the file by an alias move keeps them. Rejects a builder that
+    /// rebuilds the declaration with `ResultShapes::default()`, which turns a server read by a
+    /// shape into one whose results are all references, without anything saying so.
+    #[test]
+    fn the_other_builders_keep_the_result_shapes() {
+        let shapes = |entry: &str| {
+            Declarations::parse(&format!(
+                r#"{{"servers": {{"s": {{{entry}, "result_shapes": {SHAPED}}}}}}}"#
+            ))
+            .unwrap()
+            .get("s")
+            .unwrap()
+            .declaration
+            .unwrap()
+        };
+        let local = shapes(r#""transport": "stdio", "argv": ["browser", "mcp"]"#);
+        let wanted = local.result_shapes().canonical();
+        assert!(!wanted.is_empty());
+        let built = local
+            .storing(stored(&[("TOKEN", "x")]))
+            .and_then(|declaration| declaration.reading(vec![somewhere()]))
+            .and_then(|declaration| declaration.filtering(words(&["a"]), Vec::new()))
+            .and_then(|declaration| declaration.hosting(Some(vec!["example.com".into()])))
+            .and_then(|declaration| declaration.handing_over_events_from(vec!["a".into()]))
+            .map(|declaration| declaration.asking_every_call(true))
+            .map(|declaration| declaration.sending_delegate_number(true))
+            .map(|declaration| declaration.timing(Timeouts::default()))
+            .map(|declaration| declaration.mapping_argv(|word| word.to_string()))
+            .unwrap();
+        assert_eq!(built.result_shapes().canonical(), wanted);
+
+        let remote = shapes(r#""transport": "http", "url": "https://example.com/mcp""#);
+        let remote_built = remote
+            .clone()
+            .heading(BTreeMap::new(), Some("TOKEN".into()))
+            .and_then(|declaration| declaration.filtering(words(&["a"]), Vec::new()))
+            .map(|declaration| declaration.asking_every_call(true))
+            .map(|declaration| declaration.sending_delegate_number(true))
+            .map(|declaration| declaration.timing(Timeouts::default()))
+            .and_then(|declaration| declaration.moved_to("https://example.org/mcp".into()))
+            .unwrap();
+        assert_eq!(remote_built.result_shapes().canonical(), wanted);
+        let signed = remote.signing_in(vec!["read".into()]).unwrap();
+        assert_eq!(signed.result_shapes().canonical(), wanted);
     }
 
     /// The pairs of the browser's `input` group, as a declaration spells them.

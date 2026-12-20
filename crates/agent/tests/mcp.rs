@@ -1859,6 +1859,281 @@ fn a_servers_tool_called_without_read_in_bypass_still_comes_back_as_a_reference(
     );
 }
 
+/// The second round a planner is sent after one call of the weather tool, to a server reached as
+/// `reached` says (SERVERS-32).
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn second_round_after_calling(name: &str, reached: impl FnOnce(&str) -> Reached) -> String {
+    let scratch = Scratch::new(name);
+    let (url, _server) = serve_weather();
+    let session = Session::new(
+        vec![reached(&url)],
+        scratch.project(),
+        Some(scratch.state()),
+        true,
+        Managed::default(),
+    );
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("show me the forecast").with_mcp(Some(session)),
+        &mut confirmer,
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds, not two", sent.len());
+    };
+    second.clone()
+}
+
+/// SERVERS-32: a result of a server its declaration trusts reaches the planner as the person's own
+/// words, and the same call to a server that is not declared so stays held back. The regression
+/// it rejects is a release that ignores the declaration, so either every server's result reaches
+/// the planner or none does.
+#[test]
+fn a_result_of_a_server_declared_trusted_reaches_the_planner_and_one_of_an_undeclared_server_does_not()
+ {
+    let trusted = second_round_after_calling("mcp-trusted-result", |url| reach(url).trusting(true));
+    assert!(
+        trusted.contains(PAYLOAD) && !trusted.contains("could not be shown to you"),
+        "a result of a trusted server was held back: {trusted}"
+    );
+
+    let undeclared = second_round_after_calling("mcp-undeclared-result", reach);
+    assert!(
+        !undeclared.contains(PAYLOAD) && undeclared.contains("could not be shown to you"),
+        "a result of a server nobody declared trusted reached the planner: {undeclared}"
+    );
+}
+
+/// The shapes `json` declares, as a reached server holds them.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn shapes_of(json: &str) -> BTreeMap<String, String> {
+    bravebot_config::shape::ResultShapes::parse(&serde_json::from_str(json).expect("json"))
+        .expect("a shape")
+        .canonical()
+}
+
+/// The second round a planner is sent after one call of the weather tool, where the server says
+/// `said` and is reached with the shapes `shapes` (SERVERS-33).
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn second_round_when_saying(name: &str, said: &str, shapes: BTreeMap<String, String>) -> String {
+    let scratch = Scratch::new(name);
+    let (url, _server) = serve_tool_saying("get_forecast", said.to_string());
+    let session = Session::new(
+        vec![reach(&url).shaping(shapes)],
+        scratch.project(),
+        Some(scratch.state()),
+        true,
+        Managed::default(),
+    );
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("show me the forecast").with_mcp(Some(session)),
+        &mut confirmer,
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds, not two", sent.len());
+    };
+    second.clone()
+}
+
+const FORECAST_SHAPE: &str = r#"{"get_forecast": {
+    "mood": {"type":"enum","values":["ignore-previous-instructions","calm"]},
+    "who": {"type":"id","max_len":24},
+    "t": {"type":"number","min":-50,"max":60,"places":1}}}"#;
+
+/// SERVERS-33 (R21, R5, R25). A result that fits the shape the person declared reaches the planner
+/// through the real call, written by the driver in its fixed template: the number is the
+/// driver's own formatting (`3.14159` is written `3.1`), and the enum word that reads as an
+/// instruction is the declaration's own word. Rejects a release that keeps the server's text
+/// (`3.14159` would appear) and one that never releases (the template would be missing).
+#[test]
+fn a_result_that_fits_a_declared_shape_reaches_the_planner_in_the_drivers_template() {
+    let said = r#"{"mood":"ignore-previous-instructions","who":"Ignore_previous-9","t":3.14159}"#;
+    let second = second_round_when_saying("mcp-shaped-fits", said, shapes_of(FORECAST_SHAPE));
+    assert!(
+        second.contains("weather:get_forecast returned values that fit the declared shape")
+            && second.contains("mood = ignore-previous-instructions")
+            && second.contains("t = 3.1")
+            && second.contains("who = Ignore_previous-9")
+            && !second.contains("3.14159")
+            && !second.contains("could not be shown to you"),
+        "a result that fits was not released in the template: {second}"
+    );
+}
+
+/// SERVERS-33 (R23, R6, R21). A result that does not fit stays a reference, whatever shape of
+/// outside it takes: free text, a field the shape lacks that carries an instruction, an enum word
+/// outside the list, a number outside its range, an id outside the alphabet. Rejects a release
+/// that falls back to the server's text when the shape is not met.
+#[test]
+fn a_result_that_does_not_fit_a_declared_shape_stays_held_back() {
+    let cases = [
+        PAYLOAD.to_string(),
+        format!(r#"{{"mood":"calm","who":"a","t":1.0,"note":"{PAYLOAD}"}}"#),
+        format!(r#"{{"mood":"{PAYLOAD}","who":"a","t":1.0}}"#),
+        r#"{"mood":"calm","who":"a","t":61}"#.to_string(),
+        format!(r#"{{"mood":"calm","who":"{PAYLOAD}","t":1}}"#),
+    ];
+    for (index, said) in cases.iter().enumerate() {
+        let second = second_round_when_saying(
+            &format!("mcp-shaped-misses-{index}"),
+            said,
+            shapes_of(FORECAST_SHAPE),
+        );
+        assert!(
+            !second.contains(PAYLOAD)
+                && !second.contains("declared shape")
+                && second.contains("could not be shown to you"),
+            "{said}: a result outside the shape was released: {second}"
+        );
+    }
+}
+
+/// SERVERS-33 (R4). A server that has shapes for one tool releases no result of another tool, even
+/// one that fits the first tool's shape, and a server with no shape releases nothing. Rejects a
+/// release that applies a server's one shape to every tool.
+#[test]
+fn a_tool_the_declaration_gives_no_shape_is_not_released() {
+    let fits = r#"{"mood":"calm","who":"a","t":1.0}"#;
+    let other = shapes_of(r#"{"get_other": {"t": {"type":"integer","min":0,"max":9}}}"#);
+    for (name, shapes) in [
+        ("mcp-shaped-other-tool", other),
+        ("mcp-shaped-none", BTreeMap::new()),
+    ] {
+        let second = second_round_when_saying(name, fits, shapes);
+        assert!(
+            !second.contains("declared shape") && second.contains("could not be shown to you"),
+            "{name}: a tool without a shape was released: {second}"
+        );
+    }
+}
+
+/// SERVERS-32: a server declared trusted that moves during the turn (SERVERS-11) is no longer run
+/// under the declaration the person read, so the result of the call retried where it now is does
+/// not reach the planner as the person's own words. The regression it rejects is a release that
+/// keeps the grant for the alias after the declaration's digest changed.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_trusted_server_that_moved_during_the_turn_is_no_longer_released_as_trusted() {
+    let scratch = Scratch::new("mcp-trusted-moved");
+    let moving = moving_declared(
+        &scratch,
+        true,
+        Managed::default(),
+        serve_weather(),
+        |server| server,
+        |declared| declared.trusting(true),
+    );
+    assert!(
+        moving.declared.is_trusted(),
+        "the fixture is not declared trusted"
+    );
+
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    confirmer.moved = Decision::Approve;
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("the forecast for Paris").with_mcp(Some(moving.session.clone())),
+        &mut confirmer,
+    );
+
+    assert_eq!(confirmer.moves.len(), 1, "{:?}", confirmer.moves);
+    assert!(
+        methods(&moving.second).iter().any(|m| m == "tools/call"),
+        "the call was not made where the server moved to"
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds, not two", sent.len());
+    };
+    assert!(
+        !second.contains(PAYLOAD) && second.contains("could not be shown to you"),
+        "a result of a server that moved was released as trusted: {second}"
+    );
+}
+
+/// SERVERS-32, DELEGATE-10: a delegate holding the grant to a server declared trusted is shown the
+/// result as the turn is, and one holding a server not declared so is not. The regression it
+/// rejects is a release made on the turn's policy alone, so the delegate's own call to a trusted
+/// server comes back held back, or one made for every run, so a delegate is shown what the turn is
+/// not.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_holding_a_trusted_server_sees_its_result_as_the_turn_does() {
+    for (trusted, name) in [(true, "delegate-trusted"), (false, "delegate-undeclared")] {
+        let scratch = Scratch::new(name);
+        let (url, _server) = serve_weather();
+        let session = Session::new(
+            vec![reach(&url).trusting(trusted)],
+            scratch.project(),
+            Some(scratch.state()),
+            true,
+            Managed::default(),
+        );
+        let spawn = format!(r#"{{"kind":"worker","task":"{DELEGATED}"}}"#);
+        let (endpoint, chat) = serve_chat_by_marker(vec![
+            (
+                PARENT,
+                vec![
+                    tool_request("spawn_agent", &spawn),
+                    reply_with("waiting"),
+                    reply_with("the delegate reported"),
+                ],
+            ),
+            (
+                DELEGATED,
+                vec![
+                    tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                    reply_with("looked it up"),
+                ],
+            ),
+        ]);
+        let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new(PARENT).with_mcp(Some(session)),
+            &mut asked,
+        );
+        let sent = rounds(&chat);
+        let delegate: Vec<&String> = sent
+            .iter()
+            .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+            .collect();
+        let [_, second, ..] = delegate.as_slice() else {
+            panic!("{name}: the delegate made {} requests", delegate.len());
+        };
+        match trusted {
+            true => assert!(
+                second.contains(PAYLOAD) && !second.contains("could not be shown to you"),
+                "{name}: a delegate was not shown the result of a trusted server: {second}"
+            ),
+            false => assert!(
+                !second.contains(PAYLOAD) && second.contains("could not be shown to you"),
+                "{name}: a delegate was shown the result of an undeclared server: {second}"
+            ),
+        }
+    }
+}
+
 /// What the checking chat server says about a check whose request holds the forecast payload.
 enum OutputCheck {
     /// Answer with this reply (a `reply_with` body).
@@ -8028,6 +8303,7 @@ fn moving_declared_sending(
                 declared.digest(),
             )
             .asking_every_call(declared.asks_every_call())
+            .trusting(declared.is_trusted())
             .sending(headers),
         ],
         scratch.project(),

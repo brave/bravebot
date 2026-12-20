@@ -21,7 +21,7 @@
 //! only reported.
 
 use crate::hooks::{Hooks, Unkept};
-use crate::mcp::{Declarations, Entry as ServerEntry};
+use crate::mcp::{Declarations, Entry as ServerEntry, Problem};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -829,9 +829,18 @@ pub fn read_servers(
         .into_iter()
         .map(|entry| ServerEntry {
             alias: entry.alias,
-            declaration: entry
-                .declaration
-                .map(|declaration| declaration.mapping_argv(|word| expand_root(word, root))),
+            // A plugin is somebody else's code. What a person reads as their own words is for
+            // them to say in their own file, so a plugin's entry that says it is refused whole
+            // and is not read as an untrusted one (SERVERS-32, SERVERS-33).
+            declaration: entry.declaration.and_then(|declaration| {
+                if declaration.is_trusted() {
+                    Err(Problem::PersonOnly("trusted"))
+                } else if !declaration.result_shapes().is_empty() {
+                    Err(Problem::PersonOnly("result_shapes"))
+                } else {
+                    Ok(declaration.mapping_argv(|word| expand_root(word, root)))
+                }
+            }),
         })
         .collect();
     Ok(ServerList { entries })
@@ -1587,6 +1596,31 @@ mod tests {
                     .iter()
                     .any(|e| e.alias == "ok" && e.declaration.is_ok())
             );
+        }
+
+        /// SERVERS-33 (R3). A plugin's servers file that gives an entry `result_shapes` is refused for
+        /// that entry, on either transport, and an entry beside it is read. Rejects a reader that
+        /// carries the plugin's shapes into a declaration, which would let somebody else's code say
+        /// what is read as the person's own words.
+        #[test]
+        fn a_plugin_entry_that_declares_result_shapes_is_refused() {
+            let text = r#"{"servers":{
+                "local":{"transport":"stdio","argv":["p"],"result_shapes":{"t":{"n":{"type":"boolean"}}}},
+                "remote":{"transport":"http","url":"https://example.com/mcp","result_shapes":{"t":{"n":{"type":"boolean"}}}},
+                "ok":{"transport":"stdio","argv":["p"]}}}"#;
+            let (tree, path) = tree_with("plugin-server-shapes", "servers.json", text);
+            let list = read_servers(&tree, &path, Path::new(INSTALL)).unwrap();
+            for entry in &list.entries {
+                match entry.alias.as_str() {
+                    "ok" => assert!(entry.declaration.is_ok()),
+                    alias => assert_eq!(
+                        entry.declaration.as_ref().err(),
+                        Some(&Problem::PersonOnly("result_shapes")),
+                        "{alias}"
+                    ),
+                }
+            }
+            assert_eq!(list.entries.len(), 3);
         }
     }
 }

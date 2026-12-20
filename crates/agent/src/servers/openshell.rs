@@ -84,6 +84,8 @@ pub(super) struct OpenShellFields {
     pub(super) apply_arguments: bravebot_config::mcp::ApplyArguments,
     pub(super) covered_tools: bravebot_config::mcp::CoveredTools,
     pub(super) send_delegate_number: bool,
+    pub(super) trusted: bool,
+    pub(super) shapes: std::collections::BTreeMap<String, String>,
 }
 
 /// Start the server `fields` describes in a new sandbox and handshake with it, within `timeouts`.
@@ -113,6 +115,8 @@ pub(super) fn start_and_handshake_in_openshell(
         apply_arguments,
         covered_tools,
         send_delegate_number,
+        trusted,
+        shapes,
     } = fields;
     // The sandbox is held by the server from here, so a start or a handshake that fails drops it,
     // and the sandbox goes with it.
@@ -149,6 +153,8 @@ pub(super) fn start_and_handshake_in_openshell(
                 .in_a_sandbox_for_manifest_runs(sandbox, shown)
                 .asking_every_call(ask_every_call)
                 .sending_delegate_number(send_delegate_number)
+                .trusting(trusted)
+                .shaping(shapes)
                 .choosing(choice_arguments)
                 .applying(apply_arguments)
                 .covered(covered_tools)

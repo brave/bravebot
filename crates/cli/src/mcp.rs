@@ -140,8 +140,8 @@ fn refused_with_the_forms(message: String) -> Stopped {
     said.push('\n');
     said.push_str(t!(mcp_forms_heading));
     for form in [
-        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--send-delegate-number] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--stdio] -- <program> [args...]",
-        "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--send-delegate-number] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...]",
+        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--send-delegate-number] [--trusted] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--stdio] -- <program> [args...]",
+        "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--send-delegate-number] [--trusted] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...]",
         "bravebot mcp enable <alias> [-s <scope>]",
         "bravebot mcp disable <alias> [-s <scope>]",
         "bravebot mcp get <alias>",
@@ -154,6 +154,8 @@ fn refused_with_the_forms(message: String) -> Stopped {
         said.push_str("\n  ");
         said.push_str(form);
     }
+    said.push_str("\n\n");
+    said.push_str(t!(mcp_forms_result_shapes));
     (Ending::Argument, said)
 }
 
@@ -473,6 +475,10 @@ fn declared(
                 typed.send_delegate_number = true;
                 taken = 1;
             }
+            "--trusted" => {
+                typed.trusted = true;
+                taken = 1;
+            }
             "--openshell" => {
                 // A spaced image starting with `-` is the next flag, and an empty one is refused
                 // by the declaration. A joined image is refused here where it is empty.
@@ -630,6 +636,7 @@ struct Typed {
     allowed_hosts: Option<Vec<String>>,
     ask_every_call: bool,
     send_delegate_number: bool,
+    trusted: bool,
     openshell: Option<String>,
     choices: ChoiceArguments,
     applies: ApplyArguments,
@@ -656,6 +663,7 @@ impl Typed {
             allowed_hosts,
             ask_every_call,
             send_delegate_number,
+            trusted,
             openshell,
             choices,
             applies,
@@ -692,6 +700,7 @@ impl Typed {
                     .and_then(|declaration| declaration.filtering(tools, exclude_tools))
                     .map(|declaration| declaration.asking_every_call(ask_every_call))
                     .map(|declaration| declaration.sending_delegate_number(send_delegate_number))
+                    .map(|declaration| declaration.trusting(trusted))
                     .and_then(|declaration| declaration.choosing(choices))
                     .and_then(|declaration| declaration.applying(applies))
                     .and_then(|declaration| declaration.marking_covered(covered))
@@ -732,6 +741,7 @@ impl Typed {
                 .and_then(|declaration| declaration.filtering(tools, exclude_tools))
                 .map(|declaration| declaration.asking_every_call(ask_every_call))
                 .map(|declaration| declaration.sending_delegate_number(send_delegate_number))
+                .map(|declaration| declaration.trusting(trusted))
                 .map(|declaration| declaration.timing(timeouts))
                 .map_err(Refusal::Problem),
         }
@@ -1403,6 +1413,14 @@ fn declaration_lines(under: &str, declaration: &Declaration) -> Vec<String> {
             t!(mcp_declaration_sends_delegate_number)
         ));
     }
+    if declaration.is_trusted() {
+        lines.push(format!("{under}{}", t!(mcp_declaration_trusted)));
+    }
+    lines.extend(
+        bravebot_agent::servers::result_shape_lines(declaration)
+            .into_iter()
+            .map(|line| format!("{under}{line}")),
+    );
     if let mcp::Backend::OpenShell { image } = declaration.backend() {
         lines.push(format!("{under}{}", t!(mcp_openshell, image = image)));
     }
@@ -2328,6 +2346,30 @@ mod tests {
 
     fn weather() -> Declaration {
         Declaration::stdio(words(&["npx", "-y", "weather-mcp"]), words(&["PATH"]), None).unwrap()
+    }
+
+    /// SERVERS-33 (R1). A command `bravebot mcp` does not have lists the forms and then says that
+    /// `mcp add` cannot declare `result_shapes` and that the person writes it in `mcp.json`.
+    /// Rejects a usage that lists no way to declare the shapes, and a form for `mcp add` with a
+    /// `--result-shapes` flag, which would let a typed command say what is read as the person's
+    /// own words.
+    #[test]
+    fn the_forms_say_result_shapes_are_written_in_the_file_and_add_has_no_flag_for_them() {
+        let (_, said) = refused_with_the_forms("x".into());
+        assert!(said.contains("mcp.json"), "{said}");
+        assert!(said.ends_with(t!(mcp_forms_result_shapes)), "{said}");
+        let forms: Vec<&str> = said
+            .lines()
+            .filter(|line| line.starts_with("  bravebot mcp add"))
+            .collect();
+        assert_eq!(forms.len(), 2, "{said}");
+        assert!(forms.iter().all(|form| !form.contains("result")), "{said}");
+        let refused = declared(
+            &words(&["--result-shapes", "{}", "--", "/opt/srv"]),
+            1,
+            &mut None,
+        );
+        assert!(refused.is_err());
     }
 
     const ADD: &[&str] = &[
@@ -3992,6 +4034,80 @@ mod tests {
         assert!(
             !plain.contains(&said),
             "a server that does not send it said it: {plain}"
+        );
+    }
+
+    /// SERVERS-32: `--trusted` sets the property on either transport and takes no value, so the word
+    /// after it is the next flag, and after `--` it is the server's own argument. The regressions it
+    /// rejects are a flag that swallows the next word, one honoured past `--`, one the remote
+    /// transport drops, and one that also sets the other flags' properties.
+    #[test]
+    fn the_trusted_flag_sets_the_property_on_either_transport_and_takes_no_value() {
+        let declared_by = |flags: &[&str]| declared(&words(flags), 1, &mut None).ok();
+
+        let local = declared_by(&["--trusted", "--", "/opt/srv"]).unwrap();
+        assert!(local.is_trusted());
+        assert!(!local.asks_every_call());
+        assert!(!local.sends_delegate_number());
+        let remote = declared_by(&["--http", "https://mcp.example.com/mcp", "--trusted"]).unwrap();
+        assert!(remote.is_trusted());
+
+        let followed = declared_by(&["--trusted", "--tools", "get", "--", "/opt/srv"]).unwrap();
+        assert!(followed.is_trusted());
+        assert_eq!(followed.tools(), &["get"]);
+
+        let silent = declared_by(&["--", "/opt/srv"]).unwrap();
+        assert!(!silent.is_trusted());
+        let servers = declared_by(&["--", "/opt/srv", "--trusted"]).unwrap();
+        assert!(!servers.is_trusted(), "a word after `--` was read");
+
+        let refused = declared_by(&["--trusted=true", "--", "/opt/srv"]);
+        assert!(refused.is_none(), "a value was taken");
+    }
+
+    /// SERVERS-32: `add` writes the property, and the question, `get` and `list` say it, each in
+    /// full. A server that is not trusted says nothing of it. The regressions it rejects are an
+    /// `add` that does not write the flag and a display that leaves the line out of one of the
+    /// three places a person reads a declaration.
+    #[test]
+    fn add_writes_the_trusted_property_and_the_question_get_and_list_say_it() {
+        let directory = scratch("cli-mcp-trusted");
+        let said = t!(mcp_declaration_trusted).to_string();
+        let (outcome, screen) = typing(
+            &directory,
+            &["add", "vouched", "--trusted", "--", "/opt/srv"],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(
+            screen.lines().any(|line| line.trim() == said),
+            "the question did not say it in full: {screen}"
+        );
+        let written = std::fs::read_to_string(mcp::declarations_file(&directory)).unwrap();
+        assert!(
+            Declarations::parse(&written)
+                .unwrap()
+                .get("vouched")
+                .unwrap()
+                .declaration
+                .unwrap()
+                .is_trusted(),
+            "{written}"
+        );
+
+        for command in [&["get", "vouched"][..], &["list"][..]] {
+            let (outcome, shown) = typing(&directory, command, "");
+            assert!(outcome.is_ok(), "{command:?}: {outcome:?}");
+            assert!(
+                shown.lines().any(|line| line.trim() == said),
+                "{command:?}: {shown}"
+            );
+        }
+
+        let (_, plain) = typing(&directory, &["add", "plain", "--", "/opt/srv"], "n\n");
+        assert!(
+            !plain.contains(&said),
+            "a server that is not trusted said it: {plain}"
         );
     }
 

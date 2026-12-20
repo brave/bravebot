@@ -40,6 +40,10 @@ export interface Connector {
   asks_every_call?: boolean
   /** The declaration says each call tells the server the number of the run that makes it. */
   sends_delegate_number?: boolean
+  /** The declaration says the person vouches for the server, so each result it returns is read as the person's own words. */
+  trusted?: boolean
+  /** The tools the declaration reads a result of by a shape the person wrote: a result that fits is read as the person's own words. */
+  result_shapes?: string[]
   /** The senders whose events the declaration lets the server leave waiting for a session. */
   event_senders?: string[]
   digest?: string

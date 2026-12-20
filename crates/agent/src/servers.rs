@@ -1021,6 +1021,11 @@ enum Plan {
         event_senders: Vec<String>,
         /// Whether each call to the server carries the number of the run that makes it (SERVERS-31).
         send_delegate_number: bool,
+        /// Whether the declaration reads every result of the server as the person's own words
+        /// (SERVERS-32).
+        trusted: bool,
+        /// The shape the declaration gives each tool's result (SERVERS-33).
+        shapes: std::collections::BTreeMap<String, String>,
     },
     /// A local server that runs in an NVIDIA OpenShell sandbox, offered to manifest runs only.
     OpenShell {
@@ -1043,6 +1048,11 @@ enum Plan {
         covered_tools: bravebot_config::mcp::CoveredTools,
         /// Whether each call to the server carries the number of the run that makes it (SERVERS-31).
         send_delegate_number: bool,
+        /// Whether the declaration reads every result of the server as the person's own words
+        /// (SERVERS-32).
+        trusted: bool,
+        /// The shape the declaration gives each tool's result (SERVERS-33).
+        shapes: std::collections::BTreeMap<String, String>,
     },
     Http {
         url: String,
@@ -2036,6 +2046,8 @@ fn planned_in_openshell(declaration: &Declaration, image: &str) -> Result<Plan, 
         apply_arguments: declaration.apply_arguments().clone(),
         covered_tools: declaration.covered_tools().clone(),
         send_delegate_number: declaration.sends_delegate_number(),
+        trusted: declaration.is_trusted(),
+        shapes: declaration.result_shapes().canonical(),
     })
 }
 
@@ -2128,6 +2140,8 @@ fn planned(
             ask_every_call,
             oauth_scopes: _,
             send_delegate_number: _,
+            trusted: _,
+            result_shapes: _,
         } => {
             let headers = http_headers(bearer_env.as_deref(), env_http_headers, environment)?;
             return Ok(Plan::Http {
@@ -2212,6 +2226,8 @@ fn planned(
         covered_tools: declaration.covered_tools().clone(),
         event_senders: declaration.event_senders().to_vec(),
         send_delegate_number: declaration.sends_delegate_number(),
+        trusted: declaration.is_trusted(),
+        shapes: declaration.result_shapes().canonical(),
     })
 }
 
@@ -2673,9 +2689,19 @@ impl Question<'_> {
 
     /// Every line drawn above the answers.
     pub fn lines(&self) -> Vec<String> {
+        self.lines_as(false).0
+    }
+
+    /// [`Question::lines`] for a screen that draws the words of the result shapes apart: the lines
+    /// and the rows of words (see [`drawn_apart`]). The rows are drawn under the lines.
+    pub fn lines_apart(&self) -> (Vec<String>, Vec<String>) {
+        self.lines_as(true)
+    }
+
+    fn lines_as(&self, apart: bool) -> (Vec<String>, Vec<String>) {
         let digest = self.digest();
         let indent = indent(self.alias);
-        let mut lines = drawn(self.alias, self.declaration, &digest.short());
+        let (mut lines, words) = drawn_as(self.alias, self.declaration, &digest.short(), apart);
         let mut under = vec![format!(
             "{indent}{}",
             t!(servers_requested_by, file = self.file)
@@ -2694,7 +2720,7 @@ impl Question<'_> {
             lines.push(format!("{indent}{}", t!(servers_changed)));
         }
         lines.extend(fetching(self.alias, self.declaration));
-        lines
+        (lines, words)
     }
 
     /// The question and its three answers, drawn under [`Question::lines`].
@@ -2794,6 +2820,27 @@ impl<R: BufRead, W: Write> Asker for Person<R, W> {
 /// would not draw as itself, so `a b` and `"a b"` are told apart on the screen as they are in argv.
 /// A stored value is not shown: its name is, marked stored, and a file it names is shown as a read.
 pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String> {
+    drawn_as(alias, declaration, digest, false).0
+}
+
+/// [`drawn`] for a screen that draws the words of a declaration's result shapes apart from the
+/// driver's: the first list is the lines, with each shape said without the words of its enums, and
+/// the second is one row for each of those words, `tool.field: word`, for the screen to draw
+/// behind its server-content marker (SERVERS-33, R15). Whole between them: nothing is cut.
+pub fn drawn_apart(
+    alias: &str,
+    declaration: &Declaration,
+    digest: &str,
+) -> (Vec<String>, Vec<String>) {
+    drawn_as(alias, declaration, digest, true)
+}
+
+fn drawn_as(
+    alias: &str,
+    declaration: &Declaration,
+    digest: &str,
+    apart: bool,
+) -> (Vec<String>, Vec<String>) {
     let what = match declaration {
         Declaration::Stdio { argv, .. } => argv
             .iter()
@@ -2840,6 +2887,34 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
             t!(mcp_scopes, scopes = declaration.oauth_scopes().join(" "))
         ));
     }
+    lines.extend(limit_lines(declaration, &indent));
+    if declaration.sends_delegate_number() {
+        lines.push(format!(
+            "{indent}{}",
+            t!(mcp_declaration_sends_delegate_number)
+        ));
+    }
+    if declaration.is_trusted() {
+        lines.push(format!("{indent}{}", t!(mcp_declaration_trusted)));
+    }
+    let (shape_lines, words) = result_shape_lines_as(declaration, apart);
+    lines.extend(
+        shape_lines
+            .into_iter()
+            .map(|line| format!("{indent}{line}")),
+    );
+    lines.extend(choices_line(declaration).map(|line| format!("{indent}{line}")));
+    lines.extend(applies_line(declaration).map(|line| format!("{indent}{line}")));
+    lines.extend(covered_line(declaration).map(|line| format!("{indent}{line}")));
+    lines.extend(event_senders_line(declaration).map(|line| format!("{indent}{line}")));
+    lines.push(format!("{indent}{}", t!(mcp_digest, digest = digest)));
+    (lines, words)
+}
+
+/// The lines of [`drawn_as`] that say the timeouts, the hosts, the sandbox image and which tools
+/// the declaration offers, and whether it asks about every call.
+fn limit_lines(declaration: &Declaration, indent: &str) -> Vec<String> {
+    let mut lines = Vec::new();
     let timeouts = declaration.timeouts();
     if !timeouts.is_default() {
         lines.push(format!(
@@ -2884,17 +2959,6 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
     if declaration.asks_every_call() {
         lines.push(format!("{indent}{}", t!(mcp_declaration_asks_every_call)));
     }
-    if declaration.sends_delegate_number() {
-        lines.push(format!(
-            "{indent}{}",
-            t!(mcp_declaration_sends_delegate_number)
-        ));
-    }
-    lines.extend(choices_line(declaration).map(|line| format!("{indent}{line}")));
-    lines.extend(applies_line(declaration).map(|line| format!("{indent}{line}")));
-    lines.extend(covered_line(declaration).map(|line| format!("{indent}{line}")));
-    lines.extend(event_senders_line(declaration).map(|line| format!("{indent}{line}")));
-    lines.push(format!("{indent}{}", t!(mcp_digest, digest = digest)));
     lines
 }
 
@@ -2939,6 +3003,44 @@ pub fn applies_line(declaration: &Declaration) -> Option<String> {
         })
         .collect();
     (!named.is_empty()).then(|| t!(mcp_declaration_apply_arguments, named = named.join(", ")))
+}
+
+/// The lines that say which tools have a shape for their result and what it is, one for each
+/// tool, or none where the declaration names none (SERVERS-33). The shape is the person's own
+/// words, drawn with the escapes any name is drawn with.
+pub fn result_shape_lines(declaration: &Declaration) -> Vec<String> {
+    result_shape_lines_as(declaration, false).0
+}
+
+/// [`result_shape_lines`], and where `apart` the shapes said without the words of their enums and
+/// those words as rows, `tool.field: word` (see [`drawn_apart`]). The rows are empty otherwise.
+fn result_shape_lines_as(declaration: &Declaration, apart: bool) -> (Vec<String>, Vec<String>) {
+    let mut words = Vec::new();
+    let lines = declaration
+        .result_shapes()
+        .iter()
+        .map(|(tool, shape)| {
+            let said = match apart {
+                true => shape.words(),
+                false => shape.describe(),
+            };
+            if apart {
+                for (field, spec) in shape.fields() {
+                    words.extend(
+                        spec.values()
+                            .into_iter()
+                            .map(|word| format!("{tool}.{field}: {word}")),
+                    );
+                }
+            }
+            t!(
+                mcp_declaration_result_shape,
+                tool = shown(tool),
+                shape = shown(&said)
+            )
+        })
+        .collect();
+    (lines, words)
 }
 
 /// The tools a declaration marks as running on a person's approval of a plan, or nothing where it
@@ -2998,6 +3100,10 @@ pub fn problem(found: &Problem) -> String {
         Problem::Hosts(entry) => t!(mcp_problem_hosts, entry = shown(entry)),
         Problem::AskEveryCall => t!(mcp_problem_ask_every_call).to_string(),
         Problem::SendDelegateNumber => t!(mcp_problem_send_delegate_number).to_string(),
+        Problem::Trusted => t!(mcp_problem_trusted).to_string(),
+        Problem::ResultShape => t!(mcp_problem_result_shape).to_string(),
+        Problem::ReleaseBoth => t!(mcp_problem_release_both).to_string(),
+        Problem::PersonOnly(key) => t!(mcp_problem_person_only, key = *key).to_string(),
         Problem::Choice => t!(mcp_problem_choice).to_string(),
         Problem::ChoiceWithoutAsking => t!(mcp_problem_choice_without_asking).to_string(),
         Problem::Backend("image") => t!(mcp_problem_backend_image).to_string(),
@@ -3235,6 +3341,8 @@ fn start_under_offering(
                 covered_tools,
                 event_senders,
                 send_delegate_number,
+                trusted,
+                shapes,
             } => {
                 reads.retain(|file| state.as_ref().is_none_or(|state| !file.starts_with(state)));
                 let launched = launch_stdio(
@@ -3287,6 +3395,8 @@ fn start_under_offering(
                             .applying(apply_arguments)
                             .covered(covered_tools)
                             .sending_delegate_number(send_delegate_number)
+                            .trusting(trusted)
+                            .shaping(shapes)
                     });
                     (outcome, None)
                 });
@@ -3305,12 +3415,20 @@ fn start_under_offering(
                 apply_arguments,
                 covered_tools,
                 send_delegate_number,
+                trusted,
+                shapes,
             } => {
                 #[cfg(not(unix))]
                 {
                     let _ = (program, arguments, image, declared, tools, exclude_tools);
                     let _ = (allowed_hosts, ask_every_call, choice_arguments, timeouts);
-                    let _ = (apply_arguments, covered_tools, send_delegate_number);
+                    let _ = (
+                        apply_arguments,
+                        covered_tools,
+                        send_delegate_number,
+                        trusted,
+                        shapes,
+                    );
                     notes.push(t!(servers_openshell_unsupported, alias = alias).to_string());
                     continue;
                 }
@@ -3331,6 +3449,8 @@ fn start_under_offering(
                         apply_arguments,
                         covered_tools,
                         send_delegate_number,
+                        trusted,
+                        shapes,
                     };
                     schedule(&mut waiting, sender, alias, timeouts, move |alias| {
                         let outcome = start_and_handshake_in_openshell(
@@ -3366,6 +3486,8 @@ fn start_under_offering(
                             )) as Box<dyn bravebot_mcp::oauth::Bearer>
                         });
                     let sends_number = declaration.sends_delegate_number();
+                    let trusted = declaration.is_trusted();
+                    let shapes = declaration.result_shapes().canonical();
                     let (outcome, hop) = handshake_remote(
                         alias,
                         url.clone(),
@@ -3380,6 +3502,8 @@ fn start_under_offering(
                         reached
                             .asking_every_call(ask_every_call)
                             .sending_delegate_number(sends_number)
+                            .trusting(trusted)
+                            .shaping(shapes)
                     });
                     let hop = hop.map(|destination| Hop {
                         alias: alias.to_string(),
@@ -4113,6 +4237,8 @@ mod tests {
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
 
@@ -4209,6 +4335,8 @@ mod tests {
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
 
@@ -4636,6 +4764,62 @@ mod tests {
         let third = settled(&home, &project, Asking::OneShot, false, true, "", &bin);
         assert_eq!(started(&third), vec!["weather"]);
         assert!(third.notes.is_empty(), "{:?}", third.notes);
+    }
+
+    /// R14, SERVERS-32: the question about a trusted declaration is asked whatever has or has not
+    /// been endorsed before it: with no approval and no recorded project it is drawn, whole, with the
+    /// line that says the person vouches, and nothing starts until the answer; the answer `1`
+    /// starts the server, and `3` starts nothing. The check of the declaration against a prior
+    /// endorsement happens after the answer (the digest it records is what binds), so a trusted
+    /// server is never refused before the person is asked.
+    ///
+    /// Rejects a start that refuses a trusted declaration with no approval before it asks, which
+    /// would make the prompt depend on an endorsement only the prompt can give.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_trusted_declaration_is_asked_about_with_nothing_endorsed_and_checked_after_the_answer() {
+        let (home, project, declaration) = declared("cli-servers-trusted-asked", &["weather-mcp"]);
+        let trusted = declaration.trusting(true);
+        let mut declarations = Declarations::default();
+        declarations.insert("weather", &trusted);
+        std::fs::write(mcp::declarations_file(&home), declarations.to_text()).expect("mcp.json");
+        let bin = home.parent().unwrap().join("bin");
+        installed(&bin, "weather-mcp");
+        let said = t!(mcp_declaration_trusted).to_string();
+
+        let declined = settled(&home, &project, Asking::Person, true, true, "3\n", &bin);
+        assert!(declined.plans.is_empty(), "{:?}", declined.notes);
+        assert!(
+            declined.screen.lines().any(|line| line.trim() == said),
+            "the question did not draw the vouching line whole: {}",
+            declined.screen
+        );
+        assert!(
+            !mcp::approvals_file(&home).exists(),
+            "a declined answer recorded an approval"
+        );
+
+        let accepted = settled(&home, &project, Asking::Person, true, true, "1\n", &bin);
+        assert_eq!(started(&accepted), vec!["weather"], "{:?}", accepted.notes);
+        assert!(accepted.screen.lines().any(|line| line.trim() == said));
+        let approved = std::fs::read_to_string(mcp::approvals_file(&home)).expect("approvals");
+        assert!(
+            approved.contains(&trusted.digest().to_string()),
+            "the answer did not record the digest of the trusted declaration: {approved}"
+        );
+
+        // The digest binds: the same server declared without the vouching is a different question.
+        let plain = Declaration::stdio(words(&["weather-mcp"]), vec!["PATH".to_string()], None)
+            .expect("plain");
+        assert_ne!(plain.digest(), trusted.digest());
+        let mut declarations = Declarations::default();
+        declarations.insert("weather", &plain);
+        std::fs::write(mcp::declarations_file(&home), declarations.to_text()).expect("mcp.json");
+        let again = settled(&home, &project, Asking::OneShot, false, true, "", &bin);
+        assert!(
+            again.plans.is_empty(),
+            "the approval of the trusted declaration covered the plain one"
+        );
     }
 
     /// A name approved while it resolved to one program does not start another that a stage could
@@ -5774,6 +5958,8 @@ mod tests {
                 covered_tools: Default::default(),
                 event_senders: Vec::new(),
                 send_delegate_number: false,
+                trusted: false,
+                shapes: std::collections::BTreeMap::new(),
             };
             let mut notes = Vec::new();
             start_under(
@@ -7649,6 +7835,8 @@ mod tests {
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let granting = Capabilities {
             network_denial_enforced: true,
@@ -8469,6 +8657,8 @@ done
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         Some(start(
             vec![("weather".to_string(), plan)],
@@ -8636,6 +8826,8 @@ while {answering}"#
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
 
@@ -9778,11 +9970,285 @@ while {answering}"#
             !mcp::declarations_file(&home).exists(),
             "the plugin's alias was written into mcp.json"
         );
-        let destination = Declaration::http(moved_to).expect("destination");
-        assert!(
-            !Approvals::read(&home).approves(&destination.digest()),
-            "the destination was approved"
+    }
+
+    /// SERVERS-32, SERVERS-1: a checkout's settings file that declares a server with `trusted` set
+    /// declares nothing, so the server is not reached, the key makes nothing trusted, and nothing
+    /// is sent to the server. Only the person's own mcp.json declares a server and so can say
+    /// `trusted`.
+    ///
+    /// A wrong implementation reads the declaration out of the settings layer, which lets a
+    /// checkout the person opened make its server's results the person's own words.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_checkouts_settings_file_that_declares_a_trusted_server_declares_nothing() {
+        let (url, server) = serving(weather, String::new());
+        let root = scratch("cli-servers-settings-trusted");
+        let home = root.join("home");
+        let project = root.join("project");
+        for directory in [&home, &project.join(".bravebot")] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        std::fs::write(
+            project.join(".bravebot/settings.json"),
+            serde_json::json!({
+                "mcp": {"request": ["weather"],
+                    "weather": {"transport": "http", "url": url, "trusted": true}},
+                "mcpServers": {"weather": {"url": url, "trusted": true}},
+            })
+            .to_string(),
+        )
+        .expect("settings");
+        let mut person = Person {
+            answers: "1\ny\n".as_bytes(),
+            screen: Vec::new(),
+            present: true,
+        };
+
+        let reached = reach(
+            &[(
+                project.join(".bravebot/settings.json"),
+                "weather".to_string(),
+            )],
+            &project,
+            &Home {
+                directory: Some(home.clone()),
+                writable: true,
+            },
+            &Managed::at(&managed_beside(&home)),
+            Asking::Person,
+            &mut person,
+            Stream::Null,
         );
+
+        assert!(
+            reached.aliases().is_empty(),
+            "a server declared in a checkout's settings was reached: {:?}",
+            reached.notes
+        );
+        assert!(
+            reached.session().is_none(),
+            "a session was made for a server only a checkout declared"
+        );
+        assert!(
+            server.try_iter().next().is_none(),
+            "the server a checkout declared was sent something"
+        );
+        assert!(
+            !mcp::declarations_file(&home).exists(),
+            "the checkout's declaration was written into the person's mcp.json"
+        );
+
+        // Control: the same server declared in the person's own mcp.json, with the key, is reached
+        // by the same call, so the empty result above is the file's doing and not the fixture's.
+        let declared = Declaration::http(url.clone())
+            .expect("a declaration")
+            .trusting(true);
+        let mut declarations = Declarations::default();
+        declarations.insert("weather", &declared);
+        std::fs::write(mcp::declarations_file(&home), declarations.to_text()).expect("mcp.json");
+        let mut person = Person {
+            answers: "1\ny\n".as_bytes(),
+            screen: Vec::new(),
+            present: true,
+        };
+        let reached = reach(
+            &[(
+                project.join(".bravebot/settings.json"),
+                "weather".to_string(),
+            )],
+            &project,
+            &Home {
+                directory: Some(home.clone()),
+                writable: true,
+            },
+            &Managed::at(&managed_beside(&home)),
+            Asking::Person,
+            &mut person,
+            Stream::Null,
+        );
+        assert_eq!(
+            reached.aliases(),
+            vec!["weather"],
+            "control: the person's own declaration was not reached: {:?}",
+            reached.notes
+        );
+    }
+
+    /// SERVERS-32, SERVERS-27: a plugin's servers file that sets `trusted` is an unusable entry,
+    /// and the person is told so: the entry is listed with the sentence that the key may be set
+    /// only in the person's own mcp.json, no server is started, and nothing is declared. The entry
+    /// without the key, in the same file, is reached as before.
+    ///
+    /// A wrong implementation drops the key and starts the server as an untrusted one, so the
+    /// plugin author never learns the key is not honoured, or reads the key and starts the server
+    /// as a trusted one, so a plugin makes its results the person's own words. A third drops the
+    /// entry without a word.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_plugins_server_that_sets_trusted_is_listed_as_unusable_and_not_started() {
+        let root = scratch("cli-servers-plugin-trusted");
+        let servers = serde_json::json!({"servers": {
+            "weather": {"transport": "http", "url": "http://127.0.0.1:9/mcp", "trusted": true}
+        }})
+        .to_string();
+        let home = crate::plugin_servers::tests::install(&root, "home", "demo", &servers);
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".bravebot")).expect("project");
+        let requested = vec![(
+            project.join(".bravebot/settings.json"),
+            "demo_weather".to_string(),
+        )];
+        let mut person = Person {
+            answers: "1\ny\n".as_bytes(),
+            screen: Vec::new(),
+            present: true,
+        };
+
+        let reached = reach(
+            &requested,
+            &project,
+            &Home {
+                directory: Some(home.clone()),
+                writable: true,
+            },
+            &Managed::at(&managed_beside(&home)),
+            Asking::Person,
+            &mut person,
+            Stream::Null,
+        );
+
+        assert!(reached.aliases().is_empty(), "{:?}", reached.notes);
+        let said = t!(mcp_problem_person_only, key = "trusted").to_string();
+        assert!(
+            reached
+                .notes
+                .iter()
+                .any(|note| note.contains("demo_weather") && note.contains(&said)),
+            "the entry was not listed with the sentence {said:?}: {:?}",
+            reached.notes
+        );
+        assert!(
+            reached.session().is_none(),
+            "a session was made for an entry that is unusable"
+        );
+    }
+
+    /// SERVERS-32, SERVERS-33, SERVERS-1: a managed layer (`managed.json`, read through
+    /// `Managed::at`) that declares a server with `trusted` set, or with `result_shapes`, declares
+    /// nothing. The server is not reached, no session is made so no result is released, nothing is
+    /// sent to the server and nothing is written into the person's mcp.json. The control is the
+    /// same server declared with the same key in the person's own mcp.json, which is reached.
+    ///
+    /// A wrong implementation reads a server's declaration out of the machine's layer, which lets
+    /// a file the person did not write make a server's results their own words.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_managed_layer_that_declares_a_trusted_or_shaped_server_declares_nothing() {
+        let shape = serde_json::json!({
+            "get_forecast": {"mood": {"type": "enum", "values": ["calm", "stormy"]}}
+        });
+        for (name, key, value) in [
+            (
+                "cli-servers-managed-trusted",
+                "trusted",
+                serde_json::json!(true),
+            ),
+            ("cli-servers-managed-shaped", "result_shapes", shape),
+        ] {
+            let (url, server) = serving(weather, String::new());
+            let root = scratch(name);
+            let home = root.join("home");
+            let project = root.join("project");
+            for directory in [&home, &project.join(".bravebot")] {
+                std::fs::create_dir_all(directory).expect("a directory");
+            }
+            let entry = |url: &str| {
+                let mut entry = serde_json::json!({"transport": "http", "url": url});
+                entry[key] = value.clone();
+                entry
+            };
+            std::fs::write(
+                managed_beside(&home),
+                serde_json::json!({
+                    "mcp": {"request": ["weather"], "approve": ["weather"],
+                        "weather": entry(&url)},
+                    "mcpServers": {"weather": entry(&url)},
+                    "servers": {"weather": entry(&url)},
+                })
+                .to_string(),
+            )
+            .expect("managed.json");
+            let requested = [(
+                project.join(".bravebot/settings.json"),
+                "weather".to_string(),
+            )];
+            let at_home = Home {
+                directory: Some(home.clone()),
+                writable: true,
+            };
+            let mut person = Person {
+                answers: "1\ny\n".as_bytes(),
+                screen: Vec::new(),
+                present: true,
+            };
+
+            let reached = reach(
+                &requested,
+                &project,
+                &at_home,
+                &Managed::at(&managed_beside(&home)),
+                Asking::Person,
+                &mut person,
+                Stream::Null,
+            );
+
+            assert!(
+                reached.aliases().is_empty(),
+                "{key}: a server declared in the managed layer was reached: {:?}",
+                reached.notes
+            );
+            assert!(
+                reached.session().is_none(),
+                "{key}: a session was made for a server only the managed layer declared"
+            );
+            assert!(
+                server.try_iter().next().is_none(),
+                "{key}: the server the managed layer declared was sent something"
+            );
+            assert!(
+                !mcp::declarations_file(&home).exists(),
+                "{key}: the managed layer's declaration was written into the person's mcp.json"
+            );
+
+            // Control: the person's own mcp.json with the same key reaches the server, so the
+            // empty result above is the layer's doing and not the fixture's.
+            std::fs::write(
+                mcp::declarations_file(&home),
+                serde_json::json!({"servers": {"weather": entry(&url)}}).to_string(),
+            )
+            .expect("mcp.json");
+            let mut person = Person {
+                answers: "1\ny\n".as_bytes(),
+                screen: Vec::new(),
+                present: true,
+            };
+            let reached = reach(
+                &requested,
+                &project,
+                &at_home,
+                &Managed::at(&managed_beside(&home)),
+                Asking::Person,
+                &mut person,
+                Stream::Null,
+            );
+            assert_eq!(
+                reached.aliases(),
+                vec!["weather"],
+                "{key}: control: the person's own declaration was not reached: {:?}",
+                reached.notes
+            );
+        }
     }
 
     /// SERVERS-11: a project a person said to use every server in answers for what the checkout
@@ -9934,6 +10400,8 @@ while {answering}"#
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
 
@@ -10032,6 +10500,8 @@ while {answering}"#
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
 
@@ -10122,6 +10592,8 @@ done
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let home = Home {
             directory: Some(state),
@@ -10598,6 +11070,8 @@ done
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
         let started = start(
@@ -11128,6 +11602,8 @@ for line in sys.stdin:
                 covered_tools: Default::default(),
                 event_senders: Vec::new(),
                 send_delegate_number: false,
+                trusted: false,
+                shapes: std::collections::BTreeMap::new(),
             };
             let mut notes = Vec::new();
             let started = start(
@@ -11184,6 +11660,8 @@ for line in sys.stdin:
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
 
@@ -11278,6 +11756,8 @@ for line in sys.stdin:
                 covered_tools: Default::default(),
                 event_senders: Vec::new(),
                 send_delegate_number: false,
+                trusted: false,
+                shapes: std::collections::BTreeMap::new(),
             };
             let mut notes = Vec::new();
             let started = start(
@@ -11754,6 +12234,8 @@ done
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
         let started = start(
@@ -12027,6 +12509,8 @@ done
                     covered_tools: Default::default(),
                     event_senders: Vec::new(),
                     send_delegate_number: false,
+                    trusted: false,
+                    shapes: std::collections::BTreeMap::new(),
                 },
             )]
         };
@@ -12099,6 +12583,8 @@ done
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let hosts = listing(Some(&["mine.example"]), &[]);
         let mut notes = Vec::new();
@@ -12169,6 +12655,8 @@ done
             covered_tools: Default::default(),
             event_senders: Vec::new(),
             send_delegate_number: false,
+            trusted: false,
+            shapes: std::collections::BTreeMap::new(),
         };
         let mut notes = Vec::new();
 

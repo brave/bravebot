@@ -117,6 +117,39 @@ test('a connector declared to send the number of the run says so, and one that i
   for (const connector of [base, { ...base, sends_delegate_number: false }]) assert.ok(!draw(connector).includes('Run number'), JSON.stringify(connector))
 })
 
+test('a connector that is trusted says the person vouches for everything it relays, and one that is not says nothing of it', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const source = buildSync({ entryPoints: ['src/renderer/components/Connectors.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const draw = (connector) => renderToStaticMarkup(React.createElement(module.exports.Declared, { connector }))
+  const base = { alias: 'notes', transport: 'http', url: 'https://notes.example/mcp', requested: true, connected: true, problem: null }
+  const trusting = draw({ ...base, trusted: true })
+  assert.match(trusting, /Every result of every tool is read as your own words, trusted and public\./)
+  assert.match(trusting, /everything it relays from outside text/)
+  for (const connector of [base, { ...base, trusted: false }]) assert.ok(!draw(connector).includes('your own words'), JSON.stringify(connector))
+})
+
+test('a connector that reads results by a shape names each tool and says what a fit result is, and one that has none says nothing of shapes', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const source = buildSync({ entryPoints: ['src/renderer/components/Connectors.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const draw = (connector) => renderToStaticMarkup(React.createElement(module.exports.Declared, { connector }))
+  const base = { alias: 'world', transport: 'http', url: 'https://world.example/mcp', requested: true, connected: true, problem: null }
+  const shaped = draw({ ...base, result_shapes: ['state', 'look'] })
+  assert.match(shaped, /Results by shape/)
+  assert.match(shaped, /<code>state<\/code><\/span><span>, <code>look<\/code>/)
+  assert.match(shaped, /that fits the shape you declared in mcp\.json is read as your own words/)
+  assert.match(shaped, /Any other result of it stays a reference\./)
+  assert.ok(!shaped.includes('Every result of every tool'), shaped)
+  const hostile = draw({ ...base, result_shapes: ['<b>x</b>'] })
+  assert.ok(!hostile.includes('<b>'), hostile)
+  for (const connector of [base, { ...base, result_shapes: [] }]) assert.ok(!draw(connector).includes('Results by shape'), JSON.stringify(connector))
+})
+
 test('a connector that lists event senders names each in a row of its own with its spaces kept, and one that lists none says nothing of events', () => {
   const React = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
