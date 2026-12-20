@@ -3770,6 +3770,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self
     }
 
+    /// Record the names of the pools of slots the person's settings declare (DELEGATE-63).
+    ///
+    /// Called once as the turn starts, straight after [`Policy::with_swarm`], for the reason that
+    /// one is: a run that is a delegate draws on the tree its spec carries and cannot change the
+    /// set by calling this. Only names are kept. The counts belong to the host process's registry,
+    /// which every board shares.
+    pub fn with_pools<I: IntoIterator<Item = String>>(mut self, names: I) -> Self {
+        if self.at.is_none() {
+            self.tree = self.tree.with_pools(names.into_iter().collect());
+        }
+        self
+    }
+
     /// The most characters a message between delegates of this turn's team may hold.
     pub fn team_message_characters(&self) -> usize {
         self.tree.message_characters()
@@ -6793,6 +6806,22 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.allow("message", warning.detail());
     }
 
+    /// The names of the pools of slots the person's settings declare, for the planner's tool to
+    /// list (DELEGATE-63).
+    pub fn pool_names(&self) -> Vec<String> {
+        self.tree.pool_names()
+    }
+
+    /// Record that the task `task` of the board is ready and waits for a slot of the pool `pool`
+    /// (DELEGATE-47, DELEGATE-63). Both names are ones the board gate accepted, so they hold only
+    /// ASCII letters, digits, `.`, `_` and `-`.
+    pub fn record_team_wait(&mut self, task: &str, pool: &str) {
+        self.allow(
+            "team_board",
+            format!("the task '{task}' waits for a slot of the pool '{pool}'"),
+        );
+    }
+
     /// Record that the driver started the delegate `delegate` for the task `task` of the board
     /// (DELEGATE-47). The id is one the board accepted, so it holds only ASCII letters, digits, `.`,
     /// `_` and `-` ([`crate::board::valid_id`]). Nothing of the task's title or instruction is in it.
@@ -6840,6 +6869,11 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// capability, so they are content; they are read the same way, because the driver acts on them.
     /// `title` and `instruction` are carried: each must be public, since private content must not
     /// become another planner's prompt.
+    ///
+    /// `pool` names one of the pools the person's settings declare ([`Policy::with_pools`]) and is
+    /// scheduling only: it grants no capability and changes no dependency or bound
+    /// (DELEGATE-63). It is read the way `kind` is and compared with that set, and a name outside
+    /// it refuses the board whole before any task starts.
     ///
     /// The faults of the board itself (a repeated, malformed or unknown id, a cycle, too many
     /// tasks) are [`crate::board::Board::declare`]'s, and a board with any of them is refused whole.
@@ -6987,6 +7021,21 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             }
             let id = self.read_planner_argument("team_board", "id", &task.id)?;
             let kind = self.read_planner_argument("team_board", "kind", &task.kind)?;
+            let pool = match &task.pool {
+                Some(asked) => Some(self.read_planner_argument("team_board", "pool", asked)?),
+                None => None,
+            };
+            if let Some(pool) = &pool
+                && !self.tree.has_pool(pool)
+            {
+                return Err(self.deny(
+                    "team_board",
+                    Principle::Capability,
+                    format!(
+                        "task '{id}' names the pool '{pool}', which the settings do not declare"
+                    ),
+                ));
+            }
             let isolation = match &task.isolation {
                 Some(asked) => {
                     Some(self.read_planner_argument("team_board", "isolation", asked)?)
@@ -7032,6 +7081,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 dependencies,
                 kind,
                 isolation,
+                pool,
             });
         }
         Ok(declared)
@@ -28073,6 +28123,7 @@ five
                 dependencies: dependencies.iter().map(|name| argument(name)).collect(),
                 kind: argument(kind),
                 isolation: None,
+                pool: None,
             }
         }
 
@@ -28267,6 +28318,98 @@ five
                     .team_message_characters(),
                 default
             );
+        }
+
+        /// TEAMBOARD-1, DELEGATE-63. A task may name a pool the settings declare, which is read as
+        /// `kind` is and carried to the board. A pool no setting declares, a malformed name, and any
+        /// pool in a turn whose settings declare none are each refused whole before any task starts.
+        /// A pool changes nothing else: the kind a task holds, the order of its dependencies and the
+        /// refusal of a context that has met untrusted content are the same with and without one.
+        ///
+        /// Rejects: a gate that takes any pool name, one that drops the pool, one that lets a pool
+        /// stand in for the integrity refusal, and a pool read as a capability.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_task_may_name_a_declared_pool_and_any_other_is_refused_whole() {
+            fn declared(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
+                open_policy(sink)
+                    .with_swarm(true)
+                    .with_pools(["build".to_string(), "simulator".to_string()])
+            }
+            let with = |id: &str, dependencies: &[&str], pool: &str| {
+                let mut task = proposed_task(id, dependencies, "reader");
+                task.pool = Some(argument(pool));
+                task
+            };
+            let mut sink = RecordingSink::new();
+            let mut policy = declared(&mut sink);
+            let board = policy
+                .before_team_board(&[
+                    with("one", &[], "build"),
+                    with("two", &["one"], "simulator"),
+                    proposed_task("three", &[], "reader"),
+                ])
+                .expect("a board that names declared pools");
+            let pools: Vec<_> = board.tasks().iter().map(|task| task.pool()).collect();
+            assert_eq!(pools, [Some("build"), Some("simulator"), None]);
+            assert_eq!(
+                board.tasks()[1].dependencies(),
+                ["one".to_string()],
+                "a pool changed a dependency"
+            );
+            assert_eq!(board.tasks()[0].kind(), "reader");
+            assert_eq!(
+                board.ready(),
+                [0, 2],
+                "a pool made a task ready that waits for a dependency, or held one back"
+            );
+
+            for (pool, fragment) in [
+                ("gpu", "which the settings do not declare"),
+                ("Build", "which the settings do not declare"),
+                ("build ", "which the settings do not declare"),
+                ("", "which the settings do not declare"),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = declared(&mut sink);
+                let refused = policy
+                    .before_team_board(&[with("one", &[], pool)])
+                    .expect_err("a pool the settings do not declare");
+                assert_eq!(refused.principle, Principle::Capability);
+                assert!(refused.to_string().contains(fragment), "{refused}");
+            }
+
+            let mut sink = RecordingSink::new();
+            let mut none_declared = open_policy(&mut sink).with_swarm(true);
+            none_declared
+                .before_team_board(&[with("one", &[], "build")])
+                .expect_err("a pool where the settings declare none");
+
+            let mut sink = RecordingSink::new();
+            let mut tainted = declared(&mut sink).resuming(Integrity::Untrusted);
+            let refused = tainted
+                .before_team_board(&[with("one", &[], "build")])
+                .expect_err("a pool does not lift the integrity refusal");
+            assert_eq!(refused.principle, Principle::IntegrityGate);
+        }
+
+        /// DELEGATE-63. The pools a turn declares are the turn's own: a delegate of a swarm draws on
+        /// its tree's set and cannot declare others by calling `with_pools`.
+        ///
+        /// Rejects: a `with_pools` that a delegate's own policy can change.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_delegate_cannot_change_the_pools_its_turn_declared() {
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink)
+                .with_swarm(true)
+                .with_pools(["build".to_string()]);
+            let spec = ask_for_a_reader(&mut turn).expect("a delegate");
+            let mut delegate_sink = RecordingSink::new();
+            let delegate = open_policy(&mut delegate_sink)
+                .within(&spec)
+                .with_pools(["gpu".to_string()]);
+            assert_eq!(delegate.pool_names(), ["build".to_string()]);
         }
 
         /// TEAMBOARD-1, DELEGATE-38. A task may name an `isolation` of `checkout` or

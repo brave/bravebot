@@ -223,6 +223,12 @@ pub const MOST_SWARM_MESSAGES_HELD_UNREAD: u32 = 64;
 pub const DEFAULT_SWARM_MESSAGE_CHARACTERS: u32 = 4000;
 /// The largest `swarmMessageCharacters` read. A larger number states nothing.
 pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
+/// The key naming the pools of slots that tasks of a swarm's boards share (DELEGATE-63): an object
+/// of pool name to a whole positive count.
+///
+/// Named as a constant because the table of keys a checkout may not name, the list of keys this
+/// build reads and the report of the file that carried it all spell it here.
+const RESOURCE_POOLS_KEY: &str = "resourcePools";
 
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
@@ -384,6 +390,9 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The count bounds the length of one message between delegates, so a checkout's file would be
     // choosing how much text one message may carry.
     (SWARM_MESSAGE_CHARACTERS_KEY, Entitled::OwnOrNamed),
+    // The pools decide how many tasks of a team run at once, and a checkout's file arrives with a
+    // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
+    (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -776,6 +785,7 @@ const READ_KEYS: &[&str] = &[
     "promptCacheTtl",
     PROVIDER_BLOCK,
     REFERENCES_BLOCK,
+    RESOURCE_POOLS_KEY,
     RETENTION_KEY,
     RETRIEVAL_BLOCK,
     "run",
@@ -1045,6 +1055,12 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a board with no
     /// allowance of its own, which keeps the bounds of DELEGATE-46 alone (DELEGATE-54).
     swarm_message_allowance: Option<u64>,
+    /// The pools the top-level `resourcePools` key named, each with a whole positive count. An entry
+    /// with any other value is left out.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is a session that
+    /// names no pool (DELEGATE-63).
+    resource_pools: BTreeMap<String, u32>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -2502,6 +2518,17 @@ impl Settings {
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         settings.swarm = flag(root, SWARM_KEY);
         settings.swarm_message_allowance = positive(root.get(SWARM_MESSAGE_ALLOWANCE_KEY));
+        settings.resource_pools = object(root, RESOURCE_POOLS_KEY)
+            .map(|pools| {
+                pools
+                    .iter()
+                    .filter_map(|(name, count)| {
+                        let count = positive(Some(count))?;
+                        Some((name.clone(), u32::try_from(count).unwrap_or(u32::MAX)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
@@ -3480,6 +3507,7 @@ impl Settings {
             && self.slash_commands.is_none()
             && self.swarm.is_none()
             && self.swarm_message_allowance.is_none()
+            && self.resource_pools.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3681,6 +3709,16 @@ impl Settings {
         self.swarm_message_allowance
     }
 
+    /// The pools of slots the settings in force name, each with its count, which only the person's
+    /// own file and the file `--settings` names can say (DELEGATE-63).
+    ///
+    /// An entry whose count is not a whole number above zero is left out. Whether a name is one a
+    /// board may use is the kernel's to decide. A checkout's file and the managed file are never
+    /// obeyed: see [`Settings::not_obeyed_all`].
+    pub fn resource_pools(&self) -> &BTreeMap<String, u32> {
+        &self.resource_pools
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -3849,6 +3887,7 @@ impl Settings {
                 .into_iter()
                 .filter_map(|(set, key)| set.then_some(key)),
             )
+            .chain((!self.resource_pools.is_empty()).then_some(RESOURCE_POOLS_KEY))
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -12397,6 +12436,7 @@ mod tests {
         ("swarmMessagesPerTask", false, false),
         ("swarmMessagesHeldUnread", false, false),
         ("swarmMessageCharacters", false, false),
+        ("resourcePools", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -14199,6 +14239,61 @@ mod tests {
                 .read()
                 .under(&managed)
                 .swarm()
+        );
+    }
+
+    /// DELEGATE-63: `resourcePools` is the person's to say, so a checkout's layers cannot name a
+    /// pool and each is reported, and the managed file is not read for it. Only an object of whole
+    /// positive counts names a pool. Rejects: a project or local layer read for the key, a checkout
+    /// raising the person's count, and a count of zero, a word or a fraction read as a pool.
+    #[test]
+    fn only_the_persons_files_name_resource_pools_and_only_by_positive_counts() {
+        let pools = r#"{"resourcePools": {"build": 2, "simulator": 1}}"#;
+        let settings = Settings::parse(pools);
+        assert_eq!(
+            settings.resource_pools().iter().collect::<Vec<_>>(),
+            [(&"build".to_string(), &2), (&"simulator".to_string(), &1)]
+        );
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["resourcePools"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+        for text in [
+            r#"{"resourcePools": {"build": 0}}"#,
+            r#"{"resourcePools": {"build": "2"}}"#,
+            r#"{"resourcePools": {"build": 1.5}}"#,
+            r#"{"resourcePools": {"build": -1}}"#,
+            r#"{"resourcePools": ["build"]}"#,
+            r#"{"resourcePools": null}"#,
+            r#"{"swarm": {"resourcePools": {"build": 1}}}"#,
+            "{}",
+        ] {
+            assert!(
+                Settings::parse(text).resource_pools().is_empty(),
+                "{text:?} named a pool"
+            );
+        }
+
+        let home = Layers::new("pools-home").global(pools).read();
+        assert_eq!(home.resource_pools().len(), 2);
+        assert_eq!(home.not_obeyed("resourcePools").count(), 0);
+        let raised = r#"{"resourcePools": {"build": 50, "gpu": 9}}"#;
+        let checkout = Layers::new("pools-checkout")
+            .global(pools)
+            .project(raised)
+            .local(raised)
+            .read();
+        assert_eq!(checkout.resource_pools().get("build"), Some(&2));
+        assert_eq!(checkout.resource_pools().get("gpu"), None);
+        assert_eq!(checkout.not_obeyed("resourcePools").count(), 2);
+        let named = Layers::new("pools-named").named(pools).read();
+        assert_eq!(named.resource_pools().len(), 2);
+        let managed = pinned("pools", pools);
+        assert!(
+            Layers::new("pools-managed-only")
+                .read()
+                .under(&managed)
+                .resource_pools()
+                .is_empty()
         );
     }
 

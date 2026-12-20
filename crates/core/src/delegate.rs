@@ -1240,6 +1240,9 @@ struct Places {
     /// setting when the turn starts (DELEGATE-7). Carried here so every delegate of the tree reads
     /// the turn's figure and none can set its own. Never above [`MOST_DEPTH`].
     depth_ceiling: usize,
+    /// The names of the pools of slots the person's settings declare, read once when the turn
+    /// starts (DELEGATE-63). A board names a pool only from this set.
+    pools: std::collections::BTreeSet<String>,
 }
 
 impl Tree {
@@ -1253,6 +1256,7 @@ impl Tree {
             message_characters: crate::message::MOST_CHARACTERS,
             rounds_ceiling: DEFAULT_ROUNDS_CEILING,
             depth_ceiling: DEFAULT_DEPTH_CEILING,
+            pools: std::collections::BTreeSet::new(),
         }))
     }
 
@@ -1266,6 +1270,7 @@ impl Tree {
             message_characters: self.0.message_characters,
             rounds_ceiling: self.0.rounds_ceiling,
             depth_ceiling: self.0.depth_ceiling,
+            pools: self.0.pools.clone(),
         }))
     }
 
@@ -1279,6 +1284,7 @@ impl Tree {
             message_characters: characters,
             rounds_ceiling: self.0.rounds_ceiling,
             depth_ceiling: self.0.depth_ceiling,
+            pools: self.0.pools.clone(),
         }))
     }
 
@@ -1292,6 +1298,7 @@ impl Tree {
             message_characters: self.0.message_characters,
             rounds_ceiling: ceiling,
             depth_ceiling: self.0.depth_ceiling,
+            pools: self.0.pools.clone(),
         }))
     }
 
@@ -1305,6 +1312,21 @@ impl Tree {
             message_characters: self.0.message_characters,
             rounds_ceiling: self.0.rounds_ceiling,
             depth_ceiling: ceiling.min(MOST_DEPTH),
+            pools: self.0.pools.clone(),
+        }))
+    }
+
+    /// The same bound and swarm mode with no place held and `pools` as the pool names a board may
+    /// use (DELEGATE-63). Made when a turn starts, before any delegate holds a place.
+    pub(crate) fn with_pools(&self, pools: std::collections::BTreeSet<String>) -> Self {
+        Self(std::sync::Arc::new(Places {
+            held: std::sync::atomic::AtomicU32::new(0),
+            bound: self.0.bound,
+            swarm: self.0.swarm,
+            message_characters: self.0.message_characters,
+            rounds_ceiling: self.0.rounds_ceiling,
+            depth_ceiling: self.0.depth_ceiling,
+            pools,
         }))
     }
 
@@ -1321,6 +1343,16 @@ impl Tree {
     /// The most characters a team message of the turn this tree belongs to may hold.
     pub(crate) fn message_characters(&self) -> usize {
         self.0.message_characters
+    }
+
+    /// Whether `name` is a pool the person's settings declare.
+    pub(crate) fn has_pool(&self, name: &str) -> bool {
+        self.0.pools.contains(name)
+    }
+
+    /// The declared pool names, in order.
+    pub(crate) fn pool_names(&self) -> Vec<String> {
+        self.0.pools.iter().cloned().collect()
     }
 
     /// Whether the turn this tree belongs to runs in swarm mode.

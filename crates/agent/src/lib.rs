@@ -80,6 +80,7 @@ pub mod plugin_said;
 pub mod plugin_servers;
 pub mod plugin_source;
 pub mod plugins;
+pub mod pools;
 pub mod preamble;
 pub mod processor;
 pub mod programs;
