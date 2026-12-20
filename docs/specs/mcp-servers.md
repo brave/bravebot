@@ -2258,10 +2258,10 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [permission-modes.md](permission-modes.md) | [MODE-4](permission-modes.md#MODE-4)'s list of what bypassing answers | Extended by three prompts, a server, its list and a call, and by nothing else, and told of the fourth it refuses, whether a server moved. **Applied**. [SERVERS-13](#SERVERS-13) is the list of what the mode does not reach, which is [MODE-7](permission-modes.md#MODE-7) applied here. That spec's own rule, that nothing approved this way is recorded, covers the new records by its own argument. |
 | [permission-modes.md](permission-modes.md) | [MODE-4](permission-modes.md#MODE-4)'s list of what bypassing answers, once more | Narrowed by one call: a call to a server whose declaration says every call is asked about ([SERVERS-21](#SERVERS-21)) is not answered. **Applied** in `Confining::confirm_mcp_call`. |
 | [delegation.md](delegation.md) | [DELEGATE-10](delegation.md#DELEGATE-10), a delegate's call to a server's tool is put to the person | Narrowed by one call: a delegate's call to a server declared to ask every call is refused with nobody asked ([SERVERS-21](#SERVERS-21)). **Applied**. |
-| [mcp.md](mcp.md) | [MCP-4](mcp.md#MCP-4), the handshake advertises one capability at most and answers what a server asks without acting on it | Extended by one field of a call's own params, `_meta`, which carries the number of the run for a server whose declaration asks for it ([SERVERS-31](#SERVERS-31)). It is no capability, so the handshake is unchanged. **Applied** in `call_params_numbered`. |
+| [mcp.md](mcp.md) | [MCP-4](mcp.md#MCP-4), the handshake advertises one capability at most and answers what a server asks without acting on it | Extended by one field of a call's own params, `_meta`, which carries the number of the run for a server whose declaration asks for it ([SERVERS-31](#SERVERS-31)). It is no capability, so the handshake advertises nothing for it. **Applied** in `call_params_numbered`. |
 | [delegation.md](delegation.md) | [DELEGATE-7](delegation.md#DELEGATE-7), a finished delegate gives its place back | Extended by one fact: the place goes back and the number does not, so no two delegates of a turn are sent the same number ([SERVERS-31](#SERVERS-31)). **Applied**, with the test the clause names. |
 | [delegation.md](delegation.md) | [DELEGATE-13](delegation.md#DELEGATE-13) and [DELEGATE-47](delegation.md#DELEGATE-47), the trail names a run by its number | Extended: the same number is what a server declared to be sent it is told, and the turn's own planner is told `turn`. No field is added to a record. **Applied**. |
-| [trace.md](trace.md) | [TRACE-4](trace.md#TRACE-4), a record names the delegate that took the decision | Extended by a pointer to [SERVERS-31](#SERVERS-31). The record is unchanged. **Applied**. |
+| [trace.md](trace.md) | [TRACE-4](trace.md#TRACE-4), a record names the delegate that took the decision | Extended by a pointer to [SERVERS-31](#SERVERS-31). The record gains no field. **Applied**. |
 | [vetting.md](vetting.md) | [CHECK-10](vetting.md#CHECK-10), a check before every prompt that would promote quarantined content | Extended by a fourth prompt, a server's tool list, whose check reads the whole list as it is drawn. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in | Extended by two rows: a server's tool list a person vouched for, or the mode that answers for them, is trusted and public, and so is where a server's reply pointed once a person says it moved there. **Applied**. |
 | [vetting.md](vetting.md) | the table of routes: `~/.bravebot/vetting` holding one word, and `"vetting": { "auto": true }` read from the home layer only | **Unchanged**, and the precedent this spec's storage copies rather than a spec to amend. A standing answer in the person's own directory, and the key that changes behaviour readable from one layer, are both already settled there. |
@@ -2276,7 +2276,7 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [mcp.md](mcp.md) | [MCP-12](mcp.md#MCP-12), a changed tool list is read again and put to a person | Extended. A release stops from the time the list is read again until the person vouches for the new list. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in and Known costs | Extended by a row for the text of a result from a server declared trusted or one that fits the declared shape, and by the thirteenth Known cost, the comparison of a result with its shape. **Applied**. |
 | [delegation.md](delegation.md) | [DELEGATE-4](delegation.md#DELEGATE-4) and [DELEGATE-24](delegation.md#DELEGATE-24), a delegate holds what its kind and its definition give it | Extended by one fact: a delegate that holds a server whose results the declaration releases is shown a result as the turn is, and a delegate that holds no grant for it has no result. A delegate has no `vet_content`. **Applied**. |
-| [permissions.md](permissions.md) | [PERM-9](permissions.md#PERM-9), a line fed private content is put to the person | **Unchanged**: a released result is public, so a line fed one is not put on that account. A result that stays a reference is private and is asked about as before. |
+| [permissions.md](permissions.md) | [PERM-9](permissions.md#PERM-9), a line fed private content is put to the person | **Unchanged**: a released result is public, so a line fed one is not put on that account. A result that stays a reference is private and is asked about. |
 | [docs/development/reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md) | the four shapes a violation takes in a diff | Extended by the two gates and the one reader, with what a reviewer checks in each. **Applied**. |
 
 ## What is deliberately not adopted
@@ -3674,16 +3674,11 @@ field and nowhere else:
   the trail ([TRACE-4](trace.md#TRACE-4)).
 - **It is added after the arguments are fixed.** `arguments` is the planner's object as it was
   read, and the number is written beside it in `params._meta`, so no key of `arguments` can reach
-  it. A call to such a server whose `arguments` has a key named `_meta` is refused before the
-  person is asked and before the server is reached, with one fixed sentence that names the tool
-  and the key and holds no word of the call. The same call to a server that does not send the
-  number is made as before, and so is a call to this one without that key. A server that defines
-  an argument named `_meta` of its own therefore cannot be given the number and that argument
-  together, and the person chooses which by declaring the option or not. The refusal compares the
-  planner's own key names with one constant, after the arguments passed
-  `Policy::read_planner_argument`, and reads nothing a server wrote.
-- **A server that does not ask is sent nothing new.** Its requests are the bytes they were before
-  this clause, with no `_meta`. [MCP-4](mcp.md#MCP-4) still holds: the handshake advertises
+  it. A call whose `arguments` has a key named `_meta` sends that key as it is, under `arguments`,
+  and sends the number beside it, so a server that defines an argument named `_meta` of its own is
+  sent both and the planner's key never stands for the number.
+- **A server that does not ask is sent no `_meta`.** A request to a server whose declaration does
+  not ask holds no `_meta`. [MCP-4](mcp.md#MCP-4) still holds: the handshake advertises
   nothing for the number, since it is a field of the request and no capability.
 - **Every road to a call sends it.** The turn's own calls, a delegate's calls, a plan run's calls
   and the calls of an `apply` step send the number of the policy that makes them. A plan run and
@@ -3697,7 +3692,7 @@ field and nowhere else:
   records the run in the trail. The only condition around it is the declaration's own flag, and no
   branch has a condition drawn from the number or from what a server does with it.
 - **It is part of the declaration's digest only where it is set.** A declaration without the
-  option digests as it did before, and the approval given it stands. Adding the option to an
+  option digests without the field, and the approval given it stands. Adding the option to an
   approved declaration asks [SERVERS-4](#SERVERS-4)'s question again and names
   `send_delegate_number` among the fields that changed. That question and `get` say, under the
   declaration, that each call is sent the number of its run. The desktop's connector page has no
@@ -3722,12 +3717,7 @@ each delegate only if it is told which run made one. The number has to travel wh
 it and a model's arguments cannot reach it, and has to be the kernel's. The existing name of a run in
 the trail is that number, so the trail and the server agree without a new record. The option is
 opt-in because a server that did not ask has no use for it, and a remote host should learn the tree
-shape only where the person said so. The related issue #3870 labels the same number for another
-reader, and nothing of it is built here.
-
-**A known cost.** A server that defines an argument named `_meta` cannot be sent the number with
-that argument. The refusal says so, and the person declares the server without the option to use
-that argument.
+shape only where the person said so.
 
 `verified-by: bravebot_config::mcp::sending_the_delegate_number_is_read_written_and_roundtripped_on_either_transport`
 `verified-by: bravebot_config::mcp::send_delegate_number_that_is_not_a_boolean_is_a_problem_of_that_entry`
@@ -3735,13 +3725,13 @@ that argument.
 `verified-by: bravebot_config::mcp::a_change_to_sending_the_delegate_number_is_named_and_the_other_builders_keep_it`
 `verified-by: bravebot_cli::mcp::the_send_delegate_number_flag_sets_the_property_on_either_transport_and_takes_no_value`
 `verified-by: bravebot_cli::mcp::add_writes_the_send_delegate_number_property_and_the_question_and_get_say_it`
-`verified-by: bravebot_mcp::protocol::a_numbered_call_carries_the_number_in_meta_and_an_unnumbered_one_is_as_before`
+`verified-by: bravebot_mcp::protocol::a_numbered_call_carries_the_number_in_meta_and_an_unnumbered_one_holds_none`
 `verified-by: bravebot_mcp::stdio::a_call_reaches_the_server_with_the_run_number_in_meta_only_where_one_is_given`
 `verified-by: bravebot_mcp::http::a_remote_call_carries_the_run_number_in_meta_only_where_one_is_given`
 `verified-by: bravebot_core::policy::the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused`
 `verified-by: bravebot_agent::mcp::a_call_carries_the_number_of_the_run_that_made_it_where_the_server_is_declared_to_be_sent_it`
 `verified-by: bravebot_agent::mcp::a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released`
-`verified-by: bravebot_agent::mcp::an_argument_named_meta_is_refused_before_the_call_for_a_server_sent_the_number_only`
+`verified-by: bravebot_agent::mcp::a_call_to_a_server_sent_the_number_carries_it_beside_an_argument_named_meta`
 `verified-by: bravebot_agent::mcp::a_delegates_call_to_a_server_not_sent_the_number_is_the_turns_bytes_with_its_own_meta_argument`
 `verified-by: bravebot_agent::manifest_server_calls::a_planned_call_to_a_server_declared_to_be_sent_the_number_sends_the_turns`
 `verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
@@ -3775,8 +3765,9 @@ the person chooses it for a server they control.
   takes an answer. The release takes effect after the answer and is checked after it, and no
   result is released while the question is open.
 - **The approval binds to the declaration.** The key is part of the declaration's digest only
-  where it is set, so a declaration without it digests as before and its approval stands. Adding
-  it to an approved declaration asks [SERVERS-4](#SERVERS-4)'s question again and names `trusted`
+  where it is set, so a declaration without it digests without the field and its approval stands.
+  Adding it to an approved declaration asks [SERVERS-4](#SERVERS-4)'s question again and names
+  `trusted`
   among the fields that changed ([SERVERS-5](#SERVERS-5)). The release is granted only while the
   declaration the server runs under has the digest it was started under, so a server moved to
   another address ([SERVERS-11](#SERVERS-11)) or replaced is not released from the time it moved. The release also holds only while the tool list stands as the person

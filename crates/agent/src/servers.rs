@@ -10086,10 +10086,10 @@ while {answering}"#
         );
     }
 
-    /// SERVERS-32, SERVERS-27: a plugin's servers file that sets `trusted` is an unusable entry,
-    /// and the person is told so: the entry is listed with the sentence that the key may be set
-    /// only in the person's own mcp.json, no server is started, and nothing is declared. The entry
-    /// without the key, in the same file, is reached as before.
+    /// SERVERS-32, SERVERS-27: a plugin's servers file that sets `trusted` on one entry makes that
+    /// entry unusable, and the person is told so: the entry is listed with the sentence that the key
+    /// may be set only in the person's own mcp.json, no server is started for it, and nothing is
+    /// declared.
     ///
     /// A wrong implementation drops the key and starts the server as an untrusted one, so the
     /// plugin author never learns the key is not honoured, or reads the key and starts the server

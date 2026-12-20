@@ -35,7 +35,7 @@ use bravebot_core::slot::{SlotId, SlotStore};
 use bravebot_core::value::Labelled;
 use bravebot_core::vetting::{Endorsed, Verdict, VettingSpec};
 use bravebot_i18n::t;
-use bravebot_mcp::protocol::{META_ARGUMENT, WIRE_PREFIX, WIRE_SEPARATOR, choice_key, with_choice};
+use bravebot_mcp::protocol::{WIRE_PREFIX, WIRE_SEPARATOR, choice_key, with_choice};
 use bravebot_mcp::{
     Answer as Typed, ElicitationHandler, ElicitationReply, ElicitationRequest, FieldDefault,
     FieldKind,
@@ -1351,15 +1351,6 @@ impl Session {
             .servers
             .iter()
             .any(|server| server.alias == alias && server.ask_every_call)
-    }
-
-    /// Whether the declaration of the server reached as `alias` says it is sent the number of the
-    /// run that makes each call (SERVERS-31).
-    fn sends_delegate_number(&self, alias: &str) -> bool {
-        self.0
-            .servers
-            .iter()
-            .any(|server| server.alias == alias && server.send_delegate_number)
     }
 
     /// The arguments of the tool `tool` of the server reached as `alias` that its declaration says
@@ -3368,19 +3359,6 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
     if let Err(denial) = policy.read_planner_argument("mcp_call", "arguments", &written) {
         return Called::Problem(format!("refused: {denial}"));
     }
-    // A server declared to be sent the run's number gets it in `params._meta`, beside the
-    // arguments (SERVERS-31). An argument named `_meta` is refused before anything is asked or
-    // sent, so what a server reads there is only ever the number. This is read after the planner's
-    // arguments passed `read_planner_argument`, so the key name compared is the planner's own, in
-    // a context that met no untrusted content. It is compared whole with one constant, as the
-    // choice keys are, and the refusal is one sentence that holds no word of the call. Nothing
-    // here is drawn from a server's bytes.
-    if offer.session.sends_delegate_number(alias) && pairs.contains_key(META_ARGUMENT) {
-        return Called::Problem(format!(
-            "refused: {name} is sent the number of the run that calls it, and an argument named \
-             {META_ARGUMENT} is not allowed. Call it again without that argument."
-        ));
-    }
     let labelled = policy.label_model_output("mcp_call", arguments.clone());
 
     let session = &offer.session;
@@ -4817,7 +4795,7 @@ done
     /// MCP-4, DELEGATE-13: a server declared to be sent the run's number gets it in `params._meta`
     /// of each call, `turn` from the main planner and the delegate's own `d1` from a delegate, and
     /// the arguments are the call's alone. The control is the same server declared without the
-    /// option, whose request has no `_meta`.
+    /// option, whose request holds no `_meta`.
     ///
     /// Rejects: a number taken from anything but the run's own place in the tree, so a delegate is
     /// sent `turn` or the planner a delegate's number, and one put inside `arguments`, where a model
@@ -4954,13 +4932,13 @@ done
     /// MCP-4, SERVERS-31: a call made by a delegate to a server that is not declared to be sent
     /// the run's number carries the same request bytes as the same call made by the main planner:
     /// no `_meta` in `params`, and the delegate's own `arguments` passed through unchanged,
-    /// including an argument that is itself named `_meta`, which is refused only for a server
-    /// declared with the option. The control is the same two calls to a server declared with the
-    /// option, whose `params` differ by the number alone.
+    /// including an argument that is itself named `_meta`. The control is the same two calls to a
+    /// server declared with the option, whose `params` hold the number in `_meta` beside the same
+    /// `arguments`, the planner's own `_meta` argument included, and differ by the number alone.
     ///
     /// Rejects an implementation that adds a `_meta` for a delegate whatever the declaration
-    /// says, that drops or rewrites an argument named `_meta` of a server that did not opt in, or
-    /// that refuses it.
+    /// says, that drops or rewrites an argument named `_meta`, that refuses it, or that lets it
+    /// stand for the number.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -5016,7 +4994,13 @@ done
 
             if sends {
                 // The control: the number is the only difference, and it is the planner's own
-                // `_meta` argument that stays under `arguments`.
+                // `_meta` argument that stays under `arguments`, so both are sent.
+                for seen in [&from_turn, &from_delegate] {
+                    assert!(
+                        seen.contains("'arguments':{'_meta':{'k':1},'city':'Paris'}"),
+                        "{name}: {seen}"
+                    );
+                }
                 assert!(
                     from_turn
                         .contains("'_meta':{'brave.com/bravebot/delegate':'turn'},'arguments'"),

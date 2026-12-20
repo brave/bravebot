@@ -2832,18 +2832,17 @@ fn a_servers_tool_called_with_a_read_that_is_not_a_boolean_is_refused_before_the
 }
 
 /// SERVERS-31: a call to a server declared to be sent the run's number, whose arguments hold a key
-/// named `_meta`, is refused before anybody is asked and before the server is reached, and the
-/// planner is told in the one fixed sentence. The number travels in `params._meta`, so such an
-/// argument could only ever be a model's attempt to write it. The controls are the same call to a
-/// server not declared to be sent it, where `_meta` is an ordinary argument and the call is made,
-/// and a call to the declared server without that key, which is made and carries the turn's number.
+/// named `_meta`, is made and asked about as any call is. The request holds the number the turn
+/// sends in `params._meta` and the planner's own `_meta` in `params.arguments`, each untouched, so
+/// the model's value cannot stand for the number. The control is the same call to a server not
+/// declared to be sent it, whose request holds the planner's `_meta` under `arguments` and no
+/// `params._meta`.
 ///
-/// Rejects an implementation that sends the model's `_meta` to the server (where it could stand for
-/// the number), that checks the key for a server that did not opt in, that refuses a call without
-/// the key, and that asks the person about a call it will refuse.
+/// Rejects an implementation that refuses the call, that drops or rewrites the model's `_meta`,
+/// that lets it replace the number, or that sends the number to a server that did not ask.
 #[test]
-fn an_argument_named_meta_is_refused_before_the_call_for_a_server_sent_the_number_only() {
-    let forecast = |name: &str, sends: bool, arguments: &str| {
+fn a_call_to_a_server_sent_the_number_carries_it_beside_an_argument_named_meta() {
+    let forecast = |name: &str, sends: bool| {
         let scratch = Scratch::new(name);
         let (url, server) = serve_weather();
         let session = Session::new(
@@ -2854,8 +2853,13 @@ fn an_argument_named_meta_is_refused_before_the_call_for_a_server_sent_the_numbe
             Managed::default(),
         );
         let _ = methods(&server);
-        let (endpoint, chat) =
-            serve_chat(vec![tool_request(FORECAST, arguments), reply_with("done")]);
+        let (endpoint, chat) = serve_chat(vec![
+            tool_request(
+                FORECAST,
+                r#"{"city":"Paris","_meta":{"brave.com/bravebot/delegate":"d9"}}"#,
+            ),
+            reply_with("done"),
+        ]);
         let mut inner = Answering::new(Decision::Approve, CallDecision::approve());
         call_the_forecast(
             &endpoint,
@@ -2864,49 +2868,52 @@ fn an_argument_named_meta_is_refused_before_the_call_for_a_server_sent_the_numbe
             Task::new("show me the forecast"),
             &mut inner,
         );
-        let made = methods(&server)
-            .iter()
-            .filter(|method| *method == "tools/call")
-            .count();
+        let calls: Vec<Value> = server
+            .try_iter()
+            .filter_map(|body| serde_json::from_str::<Value>(&body).ok())
+            .filter(|request| request["method"] == "tools/call")
+            .map(|request| request["params"].clone())
+            .collect();
         let all: Vec<String> = chat.try_iter().collect();
-        (made, inner.calls.len(), the_answer_the_planner_got(&all))
+        (calls, inner.calls.len(), the_answer_the_planner_got(&all))
     };
 
-    let (made, asked, told) = forecast(
-        "meta-refused",
-        true,
-        r#"{"city":"Paris","_meta":{"brave.com/bravebot/delegate":"d9"}}"#,
+    let (calls, asked, told) = forecast("meta-sent", true);
+    assert_eq!(asked, 1, "the call was not put to the person: {told}");
+    assert_eq!(
+        calls.len(),
+        1,
+        "the server was not sent exactly one call: {told}"
     );
-    assert_eq!(made, 0, "a call with a `_meta` argument reached the server");
-    assert_eq!(asked, 0, "a call that is refused was put to the person");
-    assert!(
-        told.contains(
-            "refused: weather:get_forecast is sent the number of the run that calls it, and an \
-             argument named _meta is not allowed. Call it again without that argument."
-        ),
-        "the planner was not told the fixed sentence: {told}"
-    );
-    assert!(
-        !told.contains("d9"),
-        "the refusal repeated the model's value: {told}"
-    );
-
-    let (made, asked, told) = forecast(
-        "meta-not-sent",
-        false,
-        r#"{"city":"Paris","_meta":{"k":1}}"#,
+    let params = &calls[0];
+    assert_eq!(
+        params["_meta"],
+        json!({"brave.com/bravebot/delegate": "turn"}),
+        "the number was not sent in params._meta: {params}"
     );
     assert_eq!(
-        (made, asked),
-        (1, 1),
-        "a server not declared to be sent it was refused: {told}"
+        params["arguments"]["_meta"],
+        json!({"brave.com/bravebot/delegate": "d9"}),
+        "the planner's own _meta did not stay under arguments: {params}"
     );
+    assert_eq!(params["arguments"]["city"], "Paris", "{params}");
 
-    let (made, asked, told) = forecast("meta-absent", true, r#"{"city":"Paris"}"#);
+    let (calls, asked, told) = forecast("meta-not-sent", false);
+    assert_eq!(asked, 1, "the call was not put to the person: {told}");
     assert_eq!(
-        (made, asked),
-        (1, 1),
-        "a call without the key was refused: {told}"
+        calls.len(),
+        1,
+        "the server was not sent exactly one call: {told}"
+    );
+    let params = &calls[0];
+    assert!(
+        params.get("_meta").is_none(),
+        "a server that did not ask was sent a params._meta: {params}"
+    );
+    assert_eq!(
+        params["arguments"]["_meta"],
+        json!({"brave.com/bravebot/delegate": "d9"}),
+        "the planner's own _meta was changed: {params}"
     );
 }
 

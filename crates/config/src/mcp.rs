@@ -5555,7 +5555,7 @@ mod tests {
     }
 
     /// SERVERS-33 (R9). The shapes are part of the digest only where set, so a declaration without
-    /// them digests as before, a declared shape changes it, a different shape changes it again, and
+    /// them digests without them, a declared shape changes it, a different shape changes it again, and
     /// the question names the field. Rejects a digest that leaves the shapes out, which releases a
     /// result by a shape nobody approved.
     #[test]

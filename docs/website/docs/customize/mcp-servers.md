@@ -765,10 +765,9 @@ nothing else: no task, no word the model wrote and no time. For a service, the h
 that too, which is the reason the flag is yours to add per server, and a rule or a model cannot
 turn it on. A move of the server to another host that you answer yes to keeps the flag.
 
-A call whose arguments include one named `_meta` is refused before you are asked and before the
-server is reached, with a sentence that says so, since that name carries the number. A server that
-takes an argument of that name needs to be added without the flag. Nothing is sent for a reader or
-a checker, which hold no server.
+A call whose arguments include one named `_meta` is sent with it, under `arguments`, and the
+number is sent beside it, so a server that takes an argument of that name is given both. Nothing is
+sent for a reader or a checker, which hold no server.
 
 Adding the flag to a server you already approved asks the approval question again, with
 `send_delegate_number` named as the field that changed. `get`, `list`, `doctor` and the approval
@@ -815,7 +814,7 @@ A result of that tool that is exactly one JSON object with those keys and values
 wrote is given to the model as your own words, in a fixed form written by bravebot from your words
 and the digits of the result: `get_forecast returned values that fit the declared shape`, then one
 `field = value` line for each field. Any other result of that tool, and every result of a tool you
-gave no shape, stays a reference as before. The kinds of field are `integer` and `number` with
+gave no shape, stays a reference. The kinds of field are `integer` and `number` with
 `min` and `max` (`number` also `places`), `boolean`, `enum` with `values`, `id` with `max_len`, and
 `list` of an integer, enum or id with `max_items`. A tool has 1 to 16 fields, a server has at most
 16 tools with a shape, a number's bounds lie between -1000000000 and 1000000000, `places` is at most

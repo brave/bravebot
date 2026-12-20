@@ -1761,11 +1761,6 @@ pub fn call_params(name: &str, arguments: Value) -> Value {
 /// makes a call under (SERVERS-31). Reverse-DNS, so it cannot be taken for a key MCP reserves.
 pub const DELEGATE_META_KEY: &str = "brave.com/bravebot/delegate";
 
-/// The one name of an argument that a call to a server declared to be sent the run's number
-/// refuses (SERVERS-31). The number travels in `params._meta`, which MCP names `_meta`, and a
-/// call whose own `arguments` hold a key of that name is not made.
-pub const META_ARGUMENT: &str = "_meta";
-
 /// Params for `tools/call` made by the run `number` names, for a server whose declaration asks
 /// to be told it (SERVERS-31). With no number they are [`call_params`], byte for byte.
 ///
@@ -2646,7 +2641,7 @@ mod tests {
     /// a key other than the one the spec names, a `_meta` on a call that asks for none (which would
     /// change what a server that did not opt in sees), and a number written as a JSON number.
     #[test]
-    fn a_numbered_call_carries_the_number_in_meta_and_an_unnumbered_one_is_as_before() {
+    fn a_numbered_call_carries_the_number_in_meta_and_an_unnumbered_one_holds_none() {
         let arguments = serde_json::json!({"query": "rust"});
         assert_eq!(
             call_params_numbered("search", arguments.clone(), Some("d2.1")).to_string(),
