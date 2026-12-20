@@ -1185,6 +1185,7 @@ mod tests {
     /// ranking that always returned the first or the last window, rather than the actual closest
     /// one, would show lines far from the passage instead of failing to find it at all.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn closest_lines_finds_the_nearest_lines_to_a_missing_passage() {
         let mut lines: Vec<String> = (0..15).map(|n| format!("line {n}")).collect();
         lines[7] = "gamma delta".to_string();
@@ -1206,6 +1207,7 @@ mod tests {
     /// An excerpt of the lines closest to a long missing passage is held to the same limit a
     /// changed region is, and says how many lines it cut.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn closest_lines_excerpt_is_held_to_its_limit() {
         let current: String = (0..200).map(|n| format!("line {n}\n")).collect();
         // Close enough in character bigrams to line every line up with its own, but not an exact

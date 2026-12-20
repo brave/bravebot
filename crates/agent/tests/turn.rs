@@ -14656,6 +14656,7 @@ fn an_edit_of_a_missing_passage_is_refused() {
 /// last window, rather than the actual closest one, would show lines far from the passage
 /// instead of failing to find it at all.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_missing_passage_shows_the_closest_lines_with_their_numbers() {
     let scratch = Scratch::new("edit-missing-passage-closest");
     let mut lines: Vec<String> = (0..15).map(|n| format!("line {n}")).collect();
@@ -14722,6 +14723,7 @@ fn a_missing_passage_shows_the_closest_lines_with_their_numbers() {
 /// to be coincidence, is told the edit may already be done instead of being shown lines that would
 /// only repeat the same fact.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_already_applied_edit_says_the_replacement_is_already_there() {
     let scratch = Scratch::new("edit-missing-passage-already-applied");
     std::fs::write(
