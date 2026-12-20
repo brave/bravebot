@@ -10,6 +10,11 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Exposes `WebSocket::accept_loopback`, the stand-in server the voice tests connect to. Only a
+# dev-dependency of another crate may turn it on, so no build that ships has it.
+test-server = []
+
 [dependencies]
 bravebot-core = { path = "../core" }
 bravebot-diag = { path = "../diag" }
