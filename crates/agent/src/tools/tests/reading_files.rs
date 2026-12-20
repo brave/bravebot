@@ -9,6 +9,7 @@ fn a_slot_is_filled_with_the_file_and_a_read_also_carries_its_token() {
         lines: vec!["alpha".to_string()],
         ends_with_newline: true,
         first_line: 1,
+        first_column: 1,
         total_lines: 1,
         long_lines: 0,
         change_token: "0123456789abcdef".to_string(),
@@ -19,6 +20,28 @@ fn a_slot_is_filled_with_the_file_and_a_read_also_carries_its_token() {
     assert_eq!(
         render_page(&page, ChangeToken::Shown, true),
         "alpha\n\n(change token 0123456789abcdef)"
+    );
+}
+
+/// READ-2: the column a page names for its shortened lines is the page's first column plus the
+/// line cap. A first column at the top of the range stays there and does not overflow.
+#[test]
+fn the_column_named_for_shortened_lines_does_not_overflow() {
+    let page = Page {
+        lines: vec![String::new()],
+        ends_with_newline: true,
+        first_line: 1,
+        first_column: usize::MAX,
+        total_lines: 1,
+        long_lines: 1,
+        change_token: "0123456789abcdef".to_string(),
+        decoding: bravebot_filetype::Decoding::Utf8,
+    };
+
+    let shown = render_page(&page, ChangeToken::Withheld, true);
+    assert!(
+        shown.contains(&format!("column {} reads each", usize::MAX)),
+        "{shown}"
     );
 }
 
@@ -34,6 +57,7 @@ fn a_decoded_page_says_how_it_was_decoded() {
         lines: vec!["alpha".to_string()],
         ends_with_newline: true,
         first_line: 1,
+        first_column: 1,
         total_lines: 1,
         long_lines: 0,
         change_token: "0123456789abcdef".to_string(),

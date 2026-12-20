@@ -1160,6 +1160,14 @@ arrives at all.
     lines of one result held to 16,000 characters. The
     planner is shown both numbers for any quarantined content ([LABEL-3](#LABEL-3)), and an attacker
     who owns a file already sets them for a read of it.
+  - **Set the count of lines the search cut.** A matching or context line over 500 bytes is cut,
+    and the result says how many lines it cut, beside the reference where the result is quarantined
+    ([SEARCH-16](tools/search.md#SEARCH-16)). The workspace decides each from the length of a line,
+    so an attacker who owns a file sets the number by choosing how many of its matching lines are
+    long, up to the caps above, and chooses nothing else about it. It is a few bits of length
+    information that the attacker sets, like the count of matches, and it is given for a quarantined
+    file too, where a read of the file is not available to the planner. No text of a line is in the
+    sentence.
   - **Make the search report itself incomplete.** By filling the cap on matches, the cap on context
     lines, the cap on files in a tally or the 16,000 characters of a result, or by making files slow
     enough to read that the time cap

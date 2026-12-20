@@ -57,7 +57,12 @@ pub(super) const MAX_MAP_BYTES: usize = 32 * 1024 * 1024;
 
 pub(super) const MAX_MATCHES: usize = 200;
 
-pub(super) const MAX_MATCH_LINE: usize = 500;
+/// The most bytes of a matching line, or of a context line, a search result keeps.
+pub(crate) const MAX_MATCH_LINE: usize = 500;
+
+/// What follows a line a result cut short, in `read_file` and in `search` alike, so a cut line is
+/// told the same way by both tools (SEARCH-16).
+pub(crate) const LINE_CUT_MARKER: &str = " … (line truncated)";
 
 /// The most lines a search shows on each side of a match, whatever it asked for.
 pub const MAX_SEARCH_CONTEXT: usize = 10;
@@ -97,13 +102,19 @@ const GROUP_SEPARATOR_CHARS: usize = 3;
 
 /// What one line of a result costs against [`MAX_SEARCH_CHARS`]: `path`, a separator, the line
 /// number, a separator, the text and the newline after it. A match and a context line cost the same,
-/// since they differ only in which separator they write.
+/// since they differ only in which separator they write. A line that was cut also costs the marker
+/// written after its text (SEARCH-16).
 ///
 /// In the rows of a search that named one file the path is not written, so `path_chars` is 0 there
 /// and the line costs the line number, one separator, the text and the newline.
-fn line_chars(path_chars: usize, line: usize, text: &str) -> usize {
+fn line_chars(path_chars: usize, line: usize, text: &str, cut: bool) -> usize {
     let separators = if path_chars == 0 { 1 } else { 2 };
-    path_chars + line.to_string().len() + separators + text.chars().count() + 1
+    let marker = if cut {
+        LINE_CUT_MARKER.chars().count()
+    } else {
+        0
+    };
+    path_chars + line.to_string().len() + separators + text.chars().count() + marker + 1
 }
 
 /// Drops the lines of a result past [`MAX_SEARCH_CHARS`], and reports whether it dropped anything
@@ -143,17 +154,18 @@ pub(super) fn keep_within_budget(
             (Some(_), None) => true,
             _ => false,
         };
-        let (path, line, text) = if take_match {
+        let (path, line, text, cut) = if take_match {
             let m = &matches[kept_matches];
-            (m.path.as_str(), m.line, m.text.as_str())
+            (m.path.as_str(), m.line, m.text.as_str(), m.cut)
         } else {
             let c = &around[kept_context];
-            (c.path.as_str(), c.line, c.text.as_str())
+            (c.path.as_str(), c.line, c.text.as_str(), c.cut)
         };
         let mut cost = line_chars(
             if of_one_file { 0 } else { path.chars().count() },
             line,
             text,
+            cut,
         );
         if separated && previous.is_some_and(|(before, at)| before != path || at + 1 != line) {
             cost += GROUP_SEPARATOR_CHARS;
@@ -225,7 +237,7 @@ pub(super) const MIN_SEARCH_READS: usize = 1_000;
 /// lines takes several rounds, each re-sending the whole conversation.
 pub(crate) const MAX_PAGE_LINES: usize = 2_000;
 
-pub(super) const MAX_LINE: usize = 2_000;
+pub(crate) const MAX_LINE: usize = 2_000;
 
 /// Characters in a whole page, counting a newline after each line. Without it the worst page is
 /// `MAX_PAGE_LINES` x `MAX_LINE`, four million characters, which a minified bundle reaches in one read.
@@ -249,6 +261,9 @@ pub struct Page {
     pub ends_with_newline: bool,
     /// 1-based number of the first line returned.
     pub first_line: usize,
+    /// 1-based character each returned line starts at, 1 for a read from the start of its lines.
+    /// A line shorter than this comes back empty.
+    pub first_column: usize,
     /// Lines in the whole file, so a caller can tell there is more to ask for.
     pub total_lines: usize,
     /// How many returned lines were individually shortened.
@@ -281,6 +296,9 @@ pub struct Match {
     pub line: usize,
     /// The matching line, truncated to [`MAX_MATCH_LINE`].
     pub text: String,
+    /// Whether `text` is shorter than the line, because the line was over [`MAX_MATCH_LINE`] bytes.
+    /// Decided from the line's length and nothing it says (SEARCH-16).
+    pub cut: bool,
 }
 
 /// What shape a search's result takes.
@@ -336,6 +354,8 @@ pub struct ContextLine {
     pub line: usize,
     /// The line, truncated to [`MAX_MATCH_LINE`].
     pub text: String,
+    /// Whether `text` is shorter than the line, as [`Match::cut`].
+    pub cut: bool,
 }
 
 /// The result of a directory listing.
@@ -510,6 +530,17 @@ impl Matches {
     /// Whether the search returned nothing to show, in whichever shape it was asked for.
     pub fn is_empty(&self) -> bool {
         self.matches.is_empty() && self.tallies.is_empty()
+    }
+
+    /// How many of the lines in this result, matches and context together, were cut to
+    /// [`MAX_MATCH_LINE`] bytes (SEARCH-16).
+    ///
+    /// Counted from the lines that are in the result, so a match an offset passed over or the size
+    /// dropped is not in it. A number the workspace decides from lengths and the driver only
+    /// carries.
+    pub fn lines_shortened(&self) -> usize {
+        self.matches.iter().filter(|m| m.cut).count()
+            + self.context.iter().filter(|c| c.cut).count()
     }
 
     /// Where a further search continues, or that this page fell past the last match.

@@ -199,6 +199,13 @@ the other shape facts of the result (the cap, the unreadable-directory flag) thr
 name or target in that sentence, or that read the target to decide what to say, would be a violation
 of shape 1 or 3 and is not covered by this paragraph.
 
+The count of search lines cut at the match-line cap (SEARCH-16) is the same class as the links
+count. It is derived from the lengths of untrusted lines and not from their text, it is released
+through the existing search release (`authorise_display_release`), and the driver branches on it
+only to choose a fixed sentence (`shortened_note` in `crates/agent/src/turn/sentences.rs`, where
+`shortened == 0` says nothing). A change that put the text of a cut line in that sentence, or that
+chose the sentence from anything but the count, is a violation of shape 1 or 3.
+
 The same holds for the counts of files and subdirectories a bounded listing left out of each
 directory it cut (LIST-5). In `walk_filtered` in `crates/agent/src/workspace.rs` the walk sorts a
 directory's files by name, drops each file the include pattern does not match or a permission rule

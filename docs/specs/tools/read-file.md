@@ -13,8 +13,12 @@ documented-by: docs/website/docs/reference/tools.md
 
 ## Scope
 
-Reading one file. `path`, `offset` and `limit` are routing; the only content argument is the
-`why` every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is the lines, or a reference when the planner may not see them. A session started with quarantine off gives the planner the lines of every file but a picture ([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)).
+Reading one file. `path`, `offset`, `column` and `limit` are routing; the only content argument is
+the `why` every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is the lines, or a
+reference when the planner may not see them. A session started with quarantine off gives the planner
+the lines of every file but a picture ([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)). A
+[plan's `read_file` step](../manifest.md#MANIFEST-8) takes `path`, `offset` and `limit` and no
+`column`, so it reads each line from its first character.
 
 ## Clauses
 
@@ -55,9 +59,27 @@ The `limit` argument's description states these caps and that a read without `li
 offset up to them, and does not say it reads the whole file. A planner told it reads the whole file
 plans its reads on a page size it was not given.
 
+A line over the 2000 characters is cut there and ends with ` … (line truncated)`, and the page says
+how many lines were shortened and which `column` reads each of them from where it was cut. `column`
+is the 1-based character each line of the page starts at, counted in characters as the cap is,
+1 when it is omitted or 0. A line with fewer characters than the column comes back empty, and the
+page goes on to the lines after it. The cap applies to what is left of a line, so a line of 4,500
+characters is read whole in three reads, at columns 1, 2001 and 4001, and the pieces join back
+into the line. A page read from a column other than 1 says which character its lines start at.
+`search` cuts a line at 500 bytes and ends the row with the same
+marker, and its result sends the planner here for more of the line, up to this cap
+([SEARCH-16](search.md#SEARCH-16)).
+
 `verified-by: bravebot_agent::workspace::a_paged_read_is_capped_and_says_where_to_continue`
 `verified-by: bravebot_agent::workspace::the_reported_next_offset_returns_the_following_lines`
 `verified-by: bravebot_agent::workspace::an_over_long_line_is_shortened_and_counted`
+`verified-by: bravebot_agent::turn::a_search_marks_the_lines_it_cut_and_says_how_many`
+`verified-by: bravebot_agent::turn::a_line_between_the_two_caps_is_marked_in_the_search_and_whole_in_the_read`
+`verified-by: bravebot_agent::turn::a_line_over_the_reads_cap_is_read_to_its_end_by_column`
+`verified-by: bravebot_agent::workspace::a_line_over_the_cap_is_read_in_pieces_that_join_back_into_it`
+`verified-by: bravebot_agent::workspace::a_column_counts_characters_of_a_multi_byte_line`
+`verified-by: bravebot_agent::workspace::a_line_shorter_than_the_column_is_empty_and_the_page_goes_on`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::read_file_offers_a_column_for_the_rest_of_a_cut_line`
 `verified-by: bravebot_agent::workspace::a_multi_byte_line_inside_the_cap_is_returned_whole`
 `verified-by: bravebot_agent::workspace::the_cap_keeps_two_thousand_characters_of_a_multi_byte_line`
 `verified-by: bravebot_agent::workspace::a_page_of_long_lines_ends_at_the_size_cap_on_a_whole_line`
@@ -426,7 +448,9 @@ checked and observed, and only what comes back differs.
 **The same window.** The record is of the file as the trust map keys it, the first line and the line
 count the read applied. A different offset or limit is lines the planner has not been shown, whatever
 the token says about the file as a whole, and so is a request that comes to the same lines spelled
-differently, which is the same window.
+differently, which is the same window. A read from a `column` after the first is neither answered with
+the notice nor recorded: its lines are pieces of lines the planner may hold whole, and the notice
+would tell it that it has them.
 
 **Only a window that was shown.** The record is made by the turn, once the result was presented to the
 planner as text. A read that was quarantined, deferred, refused for holding a credential, or that failed
@@ -465,6 +489,7 @@ the rounds after it, to tell the planner what it already had.
 `verified-by: bravebot_agent::turn::a_repeat_read_spelled_differently_is_the_same_window`
 `verified-by: bravebot_agent::turn::a_repeat_read_through_another_spelling_of_a_symlinked_root_is_the_same_window`
 `verified-by: bravebot_agent::turn::a_window_that_differs_in_only_its_offset_or_only_its_limit_is_sent`
+`verified-by: bravebot_agent::turn::a_read_from_a_column_is_not_taken_for_a_repeat_of_the_whole_line`
 `verified-by: bravebot_agent::turn::a_repeat_read_of_a_file_the_planner_may_not_see_is_not_a_notice`
 `verified-by: bravebot_agent::turn::a_window_that_was_quarantined_is_sent_once_the_file_is_vouched_for`
 `verified-by: bravebot_agent::turn::a_window_held_back_behind_a_link_is_sent_once_the_tree_is_vouched_for`

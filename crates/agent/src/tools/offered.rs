@@ -1188,6 +1188,11 @@ fn table(
                         "type": "integer",
                         "description": "1-based line."
                     },
+                    "column": {
+                        "type": "integer",
+                        "description": "1-based character each line starts at, to read the rest \
+                                        of a line cut at its cap."
+                    },
                     "limit": {
                         "type": "integer",
                         "description": format!(

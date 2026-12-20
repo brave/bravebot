@@ -434,6 +434,7 @@ fn a_read_file_does_not_wait_for_a_reader_holding_the_boundary() {
                 &mut policy,
                 &trusted_text("loose.txt"),
                 1,
+                1,
                 10,
                 None,
             );
@@ -498,8 +499,14 @@ fn a_read_file_emits_nothing_while_it_holds_the_boundary() {
     // The probe enters through the policy's own authority, which `with_trust` replaced.
     *authority.lock().unwrap() = Some(policy.file_authority());
 
-    let page =
-        workspace.read_page_unless_unchanged(&mut policy, &trusted_text("loose.txt"), 1, 10, None);
+    let page = workspace.read_page_unless_unchanged(
+        &mut policy,
+        &trusted_text("loose.txt"),
+        1,
+        1,
+        10,
+        None,
+    );
     assert!(page.is_ok());
     let entered = entered.lock().unwrap().clone();
     assert!(
@@ -652,6 +659,7 @@ fn a_read_file_waits_for_an_effect_holding_the_boundary() {
             let page = workspace.read_page_unless_unchanged(
                 &mut policy,
                 &trusted_text("loose.txt"),
+                1,
                 1,
                 10,
                 None,

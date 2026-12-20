@@ -15832,6 +15832,367 @@ fn a_search_result_keeps_a_lines_indentation_as_read_file_shows_it() {
     );
 }
 
+/// SEARCH-16: a match row and a context row the search cut end with the marker `read_file` uses,
+/// the result says how many lines were cut and that `read_file` at the line number shows more, and
+/// `read_file` does return the line whole. A row cut with no sign reads as the whole line, and the
+/// only way to find out is another call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_search_marks_the_lines_it_cut_and_says_how_many() {
+    let scratch = Scratch::new("search-cut-lines");
+    let context_line = "c".repeat(1_500);
+    let match_line = format!("needle {}", "a b ".repeat(375));
+    std::fs::write(
+        scratch.path.join("a.txt"),
+        format!("{context_line}\nneedle short\n{match_line}\nend\n"),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let requests = run_calls_under(
+        &workspace,
+        rules(&[], &[], &[]),
+        trusting_the_workspace(),
+        &[
+            (
+                "search",
+                r#"{"pattern":"needle","directory":"a.txt","context":1}"#,
+            ),
+            ("read_file", r#"{"path":"a.txt"}"#),
+        ],
+    );
+    let found = newest_tool_result_text(&requests[1]);
+    let read = newest_tool_result_text(&requests[2]);
+
+    let rows: Vec<&str> = found.lines().collect();
+    let row = |prefix: &str| {
+        *rows
+            .iter()
+            .find(|row| row.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no row starts with {prefix}: {found}"))
+    };
+    assert!(
+        row("1-ccc").ends_with(" … (line truncated)"),
+        "a cut context row has no marker: {found}"
+    );
+    assert!(
+        row("3:needle a b").ends_with(" … (line truncated)"),
+        "a cut match row has no marker: {found}"
+    );
+    assert_eq!(row("2:"), "2:needle short", "a whole line was marked");
+    assert_eq!(row("4-"), "4-end", "a whole context line was marked");
+    assert!(
+        found.contains(
+            "2 lines were cut to 500 bytes and end with \"… (line truncated)\"; read_file at the \
+             line number shows more of each, up to 2000 characters a line"
+        ),
+        "the result does not say how many lines were cut: {found}"
+    );
+    assert!(
+        read.contains(&context_line),
+        "read_file does not return the line the search cut"
+    );
+    assert!(
+        read.contains(&match_line) && !read.contains("line truncated"),
+        "read_file did not return the matching line whole: {read}"
+    );
+}
+
+/// SEARCH-16: a result with no line over the cap has no marker and no sentence, and `files` and
+/// `count` write no line, so a file holding a long line gets neither from them.
+#[test]
+fn a_search_with_nothing_cut_or_no_lines_written_says_nothing_of_cut_lines() {
+    let scratch = Scratch::new("search-cut-none");
+    std::fs::write(scratch.path.join("short.txt"), "needle one\nneedle two\n").unwrap();
+    std::fs::write(
+        scratch.path.join("long.txt"),
+        format!("needle {}\n", "x".repeat(900)),
+    )
+    .unwrap();
+
+    let told = |arguments: &str| {
+        newest_tool_result_text(&what_the_planner_is_told_of_a_search(&scratch, arguments))
+    };
+    let whole = told(r#"{"pattern":"needle","directory":"short.txt"}"#);
+    assert!(
+        whole.contains("1:needle one"),
+        "the control did not return its lines: {whole}"
+    );
+    for (what, text) in [
+        ("no line was cut", whole),
+        (
+            "output: files",
+            told(r#"{"pattern":"needle","directory":".","output":"files"}"#),
+        ),
+        (
+            "output: count",
+            told(r#"{"pattern":"needle","directory":".","output":"count"}"#),
+        ),
+    ] {
+        assert!(
+            !text.contains("line truncated") && !text.contains("were cut to"),
+            "{what}, and the result still speaks of cut lines: {text}"
+        );
+    }
+    let control = told(r#"{"pattern":"needle","directory":"long.txt"}"#);
+    assert!(
+        control.contains("1 line was cut to 500 bytes"),
+        "the long file is not the control it was meant to be: {control}"
+    );
+}
+
+/// SEARCH-16 and TOOL-6: a turn whose list holds no `read_file` is not sent to it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_cut_line_sentence_names_read_file_only_for_a_turn_offered_it() {
+    for (index, fields) in [
+        "kind: worker\ntools: search, read_file\n",
+        "kind: worker\ntools: search\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let offered = index == 0;
+        let scratch = Scratch::new(&format!("search-cut-no-read-file-{index}"));
+        let home = Scratch::new(&format!("search-cut-no-read-file-{index}-home"));
+        std::fs::write(
+            scratch.path.join("a.txt"),
+            format!("needle {}\n", "x".repeat(900)),
+        )
+        .unwrap();
+        define(&home, "searcher", fields, "SEARCH-IT");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust("a.txt");
+        let (endpoint, received) = serve_by_marker(vec![(
+            "ADDRESSED-SEARCH",
+            vec![
+                tool_request_2("search", r#"{"pattern":"needle","directory":"a.txt"}"#),
+                reply_with("searched"),
+            ],
+        )]);
+        let config = config_for(&endpoint);
+
+        turns::run_cancellable(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &addressed("ADDRESSED-SEARCH", &home, "searcher"),
+            &mut bravebot_agent::Unattended,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trust,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("turn runs");
+
+        let requests: Vec<String> = received.try_iter().collect();
+        let [_first, second] = requests.as_slice() else {
+            panic!("two requests, for two rounds: {requests:?}");
+        };
+        let told = newest_tool_result_text(second);
+        assert!(
+            told.contains("1 line was cut to 500 bytes"),
+            "case {index}: the result says nothing of the cut line, so nothing here was tested: {told}"
+        );
+        assert_eq!(
+            told.contains("read_file"),
+            offered,
+            "case {index} ({fields:?}): {told}"
+        );
+    }
+}
+
+/// SEARCH-16: a quarantined result is a reference and the planner reads no body, so the count of
+/// cut lines is said beside it as the cap and the links are. A line is never in the sentence.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_quarantined_search_still_says_how_many_lines_it_cut() {
+    let scratch = Scratch::new("search-cut-quarantined");
+    let long = format!("needle {}", "x".repeat(900));
+    std::fs::write(
+        scratch.path.join("a.txt"),
+        format!("{long}\n{long}\nneedle\n"),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("search", r#"{"pattern":"needle","directory":"."}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    let task = Task::new("find needle");
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut bravebot_agent::confirm::Unattended,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        !second.contains("xxxxxxxx"),
+        "the lines reached the model, so this is not the quarantined case: {second}"
+    );
+    assert!(
+        second.contains("2 lines were cut to 500 bytes"),
+        "a quarantined search did not say how many lines it cut: {second}"
+    );
+}
+
+/// SEARCH-16, the case the issue reports: a line of about 1,500 characters with the word looked for
+/// near its start. The row ends with the marker, the result counts one cut line, and `read_file`
+/// at that line returns the line whole and unmarked, so the pointer is true for a line between the
+/// search's cap and the read's. A row cut with no sign, or a sentence that promised more than the
+/// read gives, fails here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_line_between_the_two_caps_is_marked_in_the_search_and_whole_in_the_read() {
+    let scratch = Scratch::new("search-cut-between-caps");
+    let line = format!("distinctive {}", "word ".repeat(299));
+    assert!(line.chars().count() > 1_400 && line.chars().count() < 2_000);
+    std::fs::write(scratch.path.join("a.txt"), format!("{line}\n")).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let requests = run_calls_under(
+        &workspace,
+        rules(&[], &[], &[]),
+        trusting_the_workspace(),
+        &[
+            ("search", r#"{"pattern":"distinctive","directory":"a.txt"}"#),
+            ("read_file", r#"{"path":"a.txt","offset":1,"limit":1}"#),
+        ],
+    );
+    let found = newest_tool_result_text(&requests[1]);
+    let read = newest_tool_result_text(&requests[2]);
+
+    let row = found
+        .lines()
+        .find(|row| row.starts_with("1:"))
+        .unwrap_or_else(|| panic!("no row for line 1: {found}"));
+    assert!(
+        row.starts_with("1:distinctive word") && row.ends_with(" … (line truncated)"),
+        "the cut row is not marked: {found}"
+    );
+    assert!(
+        found.contains("1 line was cut to 500 bytes") && found.contains("shows more of it"),
+        "the result does not count the cut line: {found}"
+    );
+    assert!(
+        read.contains(&line) && !read.contains("line truncated"),
+        "read_file did not return the line the search cut, whole: {read}"
+    );
+}
+
+/// SEARCH-16 and READ-2: a line over the read's own cap is cut there too, so the sentence says
+/// `up to` that cap and does not promise the line. The pointer is followed with `column` to read
+/// the rest, and the read says which column continues a line it cut. A sentence that said the read
+/// shows the line, or a read with no way on, leaves the end of such a line out of reach.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_over_the_reads_cap_is_read_to_its_end_by_column() {
+    let scratch = Scratch::new("search-cut-over-read-cap");
+    let line = format!("distinctive {}", "0123456789".repeat(300));
+    assert!(line.chars().count() > 2_000 && line.chars().count() < 4_000);
+    std::fs::write(scratch.path.join("a.txt"), format!("{line}\nnext\n")).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let requests = run_calls_under(
+        &workspace,
+        rules(&[], &[], &[]),
+        trusting_the_workspace(),
+        &[
+            ("search", r#"{"pattern":"distinctive","directory":"a.txt"}"#),
+            ("read_file", r#"{"path":"a.txt","limit":1}"#),
+            ("read_file", r#"{"path":"a.txt","limit":1,"column":2001}"#),
+        ],
+    );
+    let found = newest_tool_result_text(&requests[1]);
+    let first = newest_tool_result_text(&requests[2]);
+    let rest = newest_tool_result_text(&requests[3]);
+
+    assert!(
+        found.contains(
+            "read_file at the line number shows more of it, up to 2000 characters a line"
+        ),
+        "the result does not say the read has a cap of its own: {found}"
+    );
+    assert!(
+        !found.contains("shows the line") && !found.contains("whole"),
+        "the result promises the whole line: {found}"
+    );
+    assert!(
+        first.contains(
+            "1 long line(s) were shortened; column 2001 reads each from where it was cut"
+        ),
+        "the read does not say where the cut line goes on: {first}"
+    );
+    let piece: String = line.chars().take(2_000).collect();
+    assert!(
+        first.contains(&piece),
+        "the first piece is not the line's start: {first}"
+    );
+    let tail: String = line.chars().skip(2_000).collect();
+    assert!(
+        rest.contains(&format!("\n\n{tail}\n\n")) && rest.contains("each line from character 2001"),
+        "the read from column 2001 is not the rest of the line: {rest}"
+    );
+    assert!(
+        !rest.contains("has not changed"),
+        "a read from a column was answered as a repeat of the read from the start: {rest}"
+    );
+}
+
+/// READ-8 and READ-2: a read from a column is never answered with the notice of an earlier read
+/// from the start of the same lines, and is not recorded as one. Read from column 1, then from
+/// column 3, then from column 1 again: the second returns its own text, and the third is the repeat.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_from_a_column_is_not_taken_for_a_repeat_of_the_whole_line() {
+    let scratch = Scratch::new("read-column-not-a-repeat");
+    std::fs::write(scratch.path.join("a.txt"), "abcdefgh\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let requests = run_calls_under(
+        &workspace,
+        rules(&[], &[], &[]),
+        trusting_the_workspace(),
+        &[
+            ("read_file", r#"{"path":"a.txt"}"#),
+            ("read_file", r#"{"path":"a.txt","column":3}"#),
+            ("read_file", r#"{"path":"a.txt","column":3}"#),
+            ("read_file", r#"{"path":"a.txt"}"#),
+        ],
+    );
+    let second = newest_tool_result_text(&requests[2]);
+    let third = newest_tool_result_text(&requests[3]);
+    let fourth = newest_tool_result_text(&requests[4]);
+
+    assert!(
+        second.contains("\n\ncdefgh\n") && !second.contains("has not changed"),
+        "the read from column 3 was answered as a repeat: {second}"
+    );
+    assert!(
+        third.contains("\n\ncdefgh\n") && !third.contains("has not changed"),
+        "a repeat of a read from a column was answered with a notice for the whole line: {third}"
+    );
+    assert!(
+        fourth.contains("has not changed since it was shown to you"),
+        "the read from the start, repeated, lost its notice: {fourth}"
+    );
+}
+
 /// The request that carries the result of one `search` call over `scratch`, with the workspace
 /// vouched for so the planner is shown the result's text.
 fn what_the_planner_is_told_of_a_search(scratch: &Scratch, arguments: &str) -> String {
@@ -23236,6 +23597,66 @@ fn a_search_that_found_nothing_glimpses_no_sentence_of_the_drivers() {
         ],
         "a sentence the driver wrote was glimpsed, or the matches were not: {:?}",
         reporter.returned
+    );
+}
+
+/// SEARCH-16 and VIEW-24: the sentence that counts cut lines is the driver's, so it is not
+/// glimpsed as a row. The rows are the match rows `match_lines` writes, which the reporter clips to
+/// its own width, so a long row's marker is not asserted here.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_glimpsed_search_does_not_carry_the_count_of_cut_lines() {
+    let scratch = Scratch::new("glimpsed-search-cut");
+    std::fs::write(
+        scratch.path.join("notes.md"),
+        format!("needle short\nneedle {}\n", "x".repeat(900)),
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request("search", r#"{"pattern":"needle"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("search"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    let [glimpse] = reporter.returned.as_slice() else {
+        panic!("one search, one glimpse: {:?}", reporter.returned);
+    };
+    assert_eq!(glimpse.lines.len(), 2, "{:?}", glimpse.lines);
+    assert_eq!(glimpse.lines[0], "notes.md:1:needle short");
+    assert!(
+        glimpse.lines[1].starts_with("notes.md:2:needle xxx"),
+        "{:?}",
+        glimpse.lines
+    );
+    assert!(
+        glimpse
+            .lines
+            .iter()
+            .all(|row| !row.contains("were cut") && !row.contains("was cut")),
+        "the count sentence was glimpsed: {:?}",
+        glimpse.lines
     );
 }
 
