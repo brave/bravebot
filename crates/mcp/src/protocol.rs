@@ -1853,10 +1853,15 @@ fn tolerant_surrogates(text: &str) -> std::borrow::Cow<'_, str> {
         Some(bytes) => {
             #[expect(
                 clippy::expect_used,
-                reason = "every byte pushed above is ascii or u+fffd's utf-8 encoding, so this is always valid utf-8"
+                reason = "text is a &str, so it is valid utf-8; the scan only replaces whole \
+                          ascii \\uXXXX escapes with u+fffd's utf-8 and copies every other byte \
+                          unchanged, which keeps it valid utf-8"
             )]
-            let repaired = String::from_utf8(bytes)
-                .expect("every byte copied is ascii or the fixed utf-8 of u+fffd");
+            let repaired = String::from_utf8(bytes).expect(
+                "text is a &str, so it is valid utf-8; the scan only replaces whole ascii \
+                 \\uXXXX escapes with u+fffd's utf-8 and copies every other byte unchanged, \
+                 which keeps it valid utf-8",
+            );
             Cow::Owned(repaired)
         }
         None => Cow::Borrowed(text),
