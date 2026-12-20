@@ -85509,8 +85509,8 @@ const SCRATCH_GONE_FOR_THE_PLANNER: &str = "Its scratch directory has been remov
 /// message that carries the report, and the person in the note. The file is gone from disk, which
 /// is what the planner's `read_file` of it would find.
 ///
-/// Rejects an end notice that names the report and says nothing of the directory, which is what
-/// sent a planner to read a file that was not there.
+/// Rejects an end notice that names the report and says nothing of the directory, so that a
+/// planner reads a file that is no longer there.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_planner_and_the_person_are_told_that_an_answering_delegates_scratch_directory_is_gone() {
