@@ -526,6 +526,172 @@ fn a_session_opens_with_the_level_recorded_for_its_project() {
     assert_eq!(level(&plain), Some(Effort::Low));
 }
 
+/// A turn the window sends naming no model asks the service for the pick `/model` recorded, over the
+/// `model` key of the person's own file, and a turn naming a model asks for that one (BACKEND-11).
+/// The regression it rejects is a handler that falls back from the request straight to the
+/// configured model, ignoring the recorded pick.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the gateway answers a turn already cancelled, so a failed read or write is no fault"
+)]
+#[test]
+fn a_desktop_turn_naming_no_model_asks_for_the_recorded_pick() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    // A gateway that needs no credential and records the body of every request it is sent, then
+    // answers with a 500. `maxRetries` of zero sends each request once.
+    let service = std::net::TcpListener::bind("127.0.0.1:0").expect("a port on this machine");
+    let port = service.local_addr().unwrap().port();
+    let (bodies, received) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Read, Write};
+        for connection in service.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(connection);
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            let _ = bodies.send(String::from_utf8_lossy(&body).into_owned());
+            let _ = reader.get_mut().write_all(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let home = bravebot_agent::home::directory().expect("the profile's state directory");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("settings.json"),
+        format!(
+            r#"{{"provider":{{"local":{{"options":{{"baseURL":"http://127.0.0.1:{port}/v1","maxRetries":0}},"models":{{"configured":{{}},"picked":{{}},"asked":{{}}}}}}}},"model":"local/configured"}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(home.join("model"), "local/picked\n").unwrap();
+    let (_directory, workspace, trust) = project();
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    let mut open = || {
+        bridge.mint(Open::opened(
+            workspace.root().to_path_buf(),
+            State::fresh(trust.clone()),
+            true,
+            None,
+            false,
+        ))
+    };
+    let (handle, enhancing, running) = (open(), open(), open());
+    // The model of the first request sent after now.
+    let asked_for = || -> Value {
+        let body = received
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the turn sent no request");
+        serde_json::from_str::<Value>(&body).expect("a JSON body")["model"].clone()
+    };
+    let mut call = |method: &str, params: Value| dispatch_when_idle(&mut bridge, method, params);
+
+    call(
+        "turn.send",
+        crate::message_ids::with_fresh(json!({"session": handle, "prompt": "say hello"})),
+    );
+    assert_eq!(asked_for(), "picked");
+    call("turn.cancel", json!({"session": handle}));
+    while received.try_recv().is_ok() {}
+
+    call(
+        "turn.send",
+        crate::message_ids::with_fresh(
+            json!({"session": handle, "prompt": "say hello", "model": "local/asked"}),
+        ),
+    );
+    assert_eq!(asked_for(), "asked");
+    call("turn.cancel", json!({"session": handle}));
+    while received.try_recv().is_ok() {}
+
+    // Rewriting a draft and starting a manifest run, each in a session no turn has named a model
+    // for, ask for the pick as a turn does, and not for the configured model.
+    call(
+        "session.enhance",
+        json!({"session": enhancing, "draft": "say hello to the team"}),
+    );
+    assert_eq!(asked_for(), "picked", "the rewrite of a draft");
+    while received.try_recv().is_ok() {}
+    call(
+        "manifest.run",
+        json!({"session": running, "task": "tidy the notes"}),
+    );
+    assert_eq!(asked_for(), "picked", "a manifest run");
+    call("turn.cancel", json!({"session": running}));
+}
+
+/// A conversation reopened with `session.open` reports the model the pick recorded with `/model`
+/// puts in force, and where nothing serves the pick, the configured model and the sentence the
+/// terminal prints when it sets the pick aside (BACKEND-11, BACKEND-47). The regression it rejects
+/// is a reopened conversation that reports the configured model whatever was picked.
+///
+/// In-process, because the record is written where the profile's sessions are read, and the
+/// binary-driven tests in `tests/model_pick.rs` run a program whose home they cannot write records
+/// into by the same path.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_reopened_conversation_reports_the_recorded_pick_or_says_it_was_set_aside() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let home = bravebot_agent::home::directory().expect("the profile's state directory");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("settings.json"),
+        r#"{"provider":{"local":{"options":{"baseURL":"http://127.0.0.1:9/v1"},"models":{"configured":{},"picked":{}}}},"model":"local/configured"}"#,
+    )
+    .unwrap();
+    let (_directory, workspace, _trust) = project();
+    let folder = bravebot_session::sessions::project_directory(workspace.root())
+        .expect("the project's sessions folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut conversation = bravebot_agent::Conversation::new();
+    conversation.push(bravebot_aichat::protocol::Message::user("work"));
+    // Two records naming no model, as a finished turn writes them, one for each reopening.
+    for id in ["reopened-on-the-pick", "reopened-set-aside"] {
+        let record = json!({
+            "id": id, "directory": workspace.root(), "title": "work",
+            "started": 1, "updated": 1, "conversation": conversation.snapshot()
+        });
+        std::fs::write(folder.join(format!("{id}.json")), record.to_string()).unwrap();
+    }
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    let mut reopen = |id: &str| {
+        dispatch_when_idle(
+            &mut bridge,
+            "session.open",
+            json!({"directory": workspace.root(), "id": id}),
+        )
+    };
+
+    std::fs::write(home.join("model"), "local/picked\n").unwrap();
+    let opened = reopen("reopened-on-the-pick");
+    assert_eq!(opened["model"], "local/picked", "{opened}");
+    assert_eq!(opened["modelSetAside"], Value::Null);
+
+    std::fs::write(home.join("model"), "ollama/gone\n").unwrap();
+    let opened = reopen("reopened-set-aside");
+    assert_eq!(opened["model"], "local/configured", "{opened}");
+    assert_eq!(
+        opened["modelSetAside"],
+        "ignoring ollama/gone, picked with /model, because no configured service serves it"
+    );
+}
+
 /// The ChatGPT account is sent one level for a whole session (BACKEND-22), so a session opened in a
 /// project whose own settings name a level begins with that level, and not with the pick the
 /// picker reports as outranked. The regression it rejects is a session that begins with the record

@@ -544,9 +544,27 @@ impl Bridge {
                 let directory = request.optional_string("directory").map(PathBuf::from);
                 let config =
                     crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
-                Ok(crate::models::list(&config, &self.emitter, request.id))
+                let mut listed = crate::models::list(&config, &self.emitter, request.id);
+                crate::models::report_pick(
+                    &mut listed,
+                    &config,
+                    &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
+                );
+                Ok(listed)
             }
             "models.startOn" => self.models_to_start_on(request),
+            "model.set" => {
+                let directory = request.optional_string("directory").map(PathBuf::from);
+                let config =
+                    crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
+                crate::models::record(
+                    request,
+                    &config,
+                    &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
+                )
+            }
             "session.list" => self.list(request),
             "background.list" => Ok(crate::background::list(
                 &mut self.background_reader,
@@ -882,9 +900,11 @@ impl Bridge {
     /// decides it.
     ///
     /// The model in force is the `model` the window picked for the conversation, else the session's
-    /// recorded one, else the configured default. Either of the first two is a model named, which is
-    /// never asked about. Where the model in force is served, or no sign-in is stored, the answer is
-    /// `{asks: false}` and no account is asked for its listing.
+    /// recorded one, else the one a turn naming none is asked on ([`Self::model_in_force`]): the pick
+    /// recorded with `/model` where it is in force, and otherwise the configured default. Either of
+    /// the first two is a model named, which is never asked about, except that a session's is not
+    /// where it is the configured default. Where the model in force is served, or no sign-in is
+    /// stored, the answer is `{asks: false}` and no account is asked for its listing.
     fn models_to_start_on(&self, request: &Request) -> Result<Value, Failure> {
         let open = self
             .open
@@ -892,6 +912,11 @@ impl Bridge {
             .ok_or_else(Failure::no_such_session)?;
         let picked = crate::models::selection(request.params.get("model"))?;
         let config = crate::settings::config(Some(&open.project), self.settings.as_deref())?;
+        let in_force = picked
+            .clone()
+            .or_else(|| open.model.clone())
+            .or_else(|| self.model_in_force(&open.project).0)
+            .unwrap_or_else(|| config.default_model.clone());
         // A session records the model its turn ran on, which is the default where nothing was
         // picked; that is no model named, so a default the session ran on still asks.
         let named = picked.or_else(|| {
@@ -899,8 +924,7 @@ impl Bridge {
                 .clone()
                 .filter(|model| model != &config.default_model)
         });
-        let in_force = named.as_deref().unwrap_or(&config.default_model);
-        let serving = crate::models::serving(&config, in_force);
+        let serving = crate::models::serving(&config, &in_force);
         Ok(
             match bravebot_agent::backend::accounts_to_ask(&serving, named.as_deref()) {
                 Some(accounts) => crate::models::to_start_on(&config, accounts),
@@ -1293,17 +1317,18 @@ impl Bridge {
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        // The definition's own model is what its turns ask for, so it goes before the session's.
+        // The definition's own model is what its turns ask for, so it goes before the rest. Then
+        // the model the window's chat is on, which its next turn sends, so a pick made for that chat
+        // alone, or a pick recorded elsewhere since it opened, does not part the two; then the
+        // session's, and a session that names none reports the model a turn would be asked on
+        // (BACKEND-11).
         let model = open
             .standing
             .model()
             .map(str::to_string)
+            .or_else(|| request.optional_string("model"))
             .or_else(|| open.model.clone())
-            .or_else(|| {
-                crate::settings::config(Some(&open.project), self.settings.as_deref())
-                    .ok()
-                    .map(|config| config.default_model)
-            });
+            .or_else(|| self.model_in_force(&open.project).0);
         let mut status = json!({
             "project": open.project.display().to_string(),
             "folders": open
@@ -1496,6 +1521,21 @@ impl Bridge {
         )
     }
 
+    /// The model a turn naming none would be asked on in `directory`, and the sentence saying a
+    /// recorded pick was set aside where it was: the pick recorded with `/model` (the one recorded
+    /// for `directory` with `/model project` where it has one) where the settings
+    /// do not outrank it and something serves it, and otherwise the configured model
+    /// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). No model where the configuration
+    /// does not load.
+    fn model_in_force(&self, directory: &Path) -> (Option<String>, Option<String>) {
+        let Ok(config) = crate::settings::config(Some(directory), self.settings.as_deref()) else {
+            return (None, None);
+        };
+        let settings = crate::settings::layers(Some(directory), self.settings.as_deref());
+        let (model, set_aside) = crate::models::in_force(&config, &settings, Some(directory));
+        (model.or(Some(config.default_model)), set_aside)
+    }
+
     /// Everything a front-end needs to draw a session it did not watch happen.
     fn recount(
         &self,
@@ -1513,9 +1553,11 @@ impl Bridge {
 
         let todos = todos_json(&record.todo_rows());
 
+        let (model, set_aside) = self.model_in_force(directory);
         json!({
             "session": handle,
-            "model": crate::settings::config(Some(directory), self.settings.as_deref()).ok().map(|config| config.default_model),
+            "model": model,
+            "modelSetAside": set_aside,
             "record": {
                 "id": record.id,
                 "directory": record.directory,
@@ -1668,10 +1710,12 @@ impl Bridge {
         // A kept yes answered the trust question, and the person who gave it is here (TRUST-23).
         self.settle_questions(&handle, bravebot_agent::opening::Whence::Asked);
 
+        let (model, set_aside) = self.model_in_force(&directory);
         let mut made = json!({
             "session": handle,
             "settingsRules": rules,
-            "model": crate::settings::config(Some(&directory), self.settings.as_deref()).ok().map(|config| config.default_model),
+            "model": model,
+            "modelSetAside": set_aside,
             "directory": directory.display().to_string(),
             "branch": branch,
             "autoVetting": auto_vetting,
