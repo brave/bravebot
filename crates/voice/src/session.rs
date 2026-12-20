@@ -9,6 +9,7 @@ use crate::queue::{Lane, PushError, Queue};
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::{NullSink, Sink};
 use bravebot_core::label::Label;
+use bravebot_core::permissions::Permissions;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::slot::SlotId;
 use bravebot_core::value::Labelled;
@@ -200,7 +201,14 @@ impl VoiceHandle {
     /// Returns immediately in [`VoiceState::Connecting`] so the caller's event loop never blocks
     /// on audio-device setup, DNS, TCP connect, or the TLS/WebSocket handshake. Connection and
     /// audio failures are delivered as [`VoiceEvent::Error`] followed by [`VoiceEvent::Stopped`].
-    pub fn start_live(config: VoiceConfig) -> Self {
+    ///
+    /// The connection is made under `permissions`, the session's rules, and its gate decisions, and
+    /// those of the voice loop after it, go to `sink`, the session's trace (NET-14).
+    pub fn start_live<S: Sink + Send + 'static>(
+        config: VoiceConfig,
+        permissions: Permissions,
+        mut sink: S,
+    ) -> Self {
         let model = config.model.clone();
         let voice = config.voice.clone();
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
@@ -222,7 +230,7 @@ impl VoiceHandle {
                     event_tx.finish(None);
                     return;
                 }
-                let provider = match OpenAiRealtime::connect(&config) {
+                let provider = match OpenAiRealtime::connect(&config, &permissions, &mut sink) {
                     Ok(provider) => provider,
                     Err(err) => {
                         event_tx.finish(Some(err.to_string()));
@@ -235,7 +243,7 @@ impl VoiceHandle {
                     &cmd_rx,
                     &event_tx,
                     task_result_plan(),
-                    &mut NullSink,
+                    &mut sink,
                 );
             })
             .ok();

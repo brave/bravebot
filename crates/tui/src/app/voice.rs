@@ -198,7 +198,8 @@ where
 
     let model = voice_config.model.clone();
     let persona = voice_config.voice.clone();
-    let handle = VoiceHandle::start_live(voice_config);
+    let (permissions, trail) = session.voice_connection();
+    let handle = VoiceHandle::start_live(voice_config, permissions, trail);
     session.set_voice_active(model.clone(), persona.clone());
     *session.voice_handle_mut() = Some(handle);
     session.transcript.push(Entry::system(t!(
@@ -287,6 +288,13 @@ pub(super) fn drain_voice_events(
     if stopped {
         *session.voice_handle_mut() = None;
         session.set_voice_off();
+    }
+
+    // What the voice connection's gates decided since the last pass, kept with the trail Ctrl-T shows.
+    let lines = session.take_voice_trail();
+    if !lines.is_empty() {
+        session.keep_trail(lines);
+        *needs_draw = true;
     }
 
     delegated

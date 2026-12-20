@@ -6,7 +6,8 @@
 //! Every outbound connection passes `Policy::before_network` (NET-1), trusts the roots
 //! `Transport` resolved from `SSL_CERT_FILE`/`SSL_CERT_DIR` (NET-7), and tunnels through the
 //! proxy `Transport` resolved from `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY` (NET-8).
-//! Plain `ws://` is permitted only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`).
+//! A plain (unencrypted) `ws` connection is permitted only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), only
+//! when every address the host resolves to is loopback, and never through a proxy (NET-13).
 
 use crate::transport::{ProxyHop, Transport};
 use base64::Engine as _;
@@ -243,6 +244,7 @@ fn is_loopback_host(host: &str) -> bool {
 }
 
 /// Verify that `peer` is a loopback address before accepting a test WebSocket handshake.
+#[cfg(any(test, feature = "test-server"))]
 fn check_loopback_peer(peer: SocketAddr) -> Result<(), WsError> {
     if !peer.ip().is_loopback() {
         return Err(WsError::SchemeRefused(
@@ -370,23 +372,62 @@ fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
     ))
 }
 
-fn dial_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, WsError> {
+/// Turns a host and port into the addresses to connect to. [`system_resolver`] in the product; a
+/// test hands in its own, since the system resolver cannot be made to answer with a chosen address.
+type Resolver<'a> = &'a dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>>;
+
+fn system_resolver(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     let addr_str = if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
         format!("{host}:{port}")
     };
-    let mut addrs = addr_str
-        .to_socket_addrs()
-        .map_err(|err| WsError::Connect(err.to_string()))?;
+    addr_str.to_socket_addrs().map(Iterator::collect)
+}
+
+/// Refuse `addrs` unless every one is a loopback address (NET-13). An IPv4 address carried in an
+/// IPv6 one (`::ffff:a.b.c.d`) is judged as the IPv4 address it carries, so `::ffff:127.0.0.1` is
+/// loopback and `::ffff:198.51.100.10` is not. One address that is not loopback refuses the lot,
+/// whatever its place in the list, since a connect to the others could be followed by a retry that
+/// reaches it.
+fn check_resolved_loopback(addrs: &[SocketAddr]) -> Result<(), WsError> {
+    if addrs
+        .iter()
+        .all(|addr| crate::address::is_loopback(addr.ip()))
+    {
+        return Ok(());
+    }
+    Err(WsError::SchemeRefused(
+        // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
+        "ws:// is permitted only where the host resolves to loopback addresses; use wss://"
+            .to_string(),
+    ))
+}
+
+/// Connect to `host`, which resolves through `resolve`. With `loopback_only`, no connection is
+/// attempted unless every address it resolved to is loopback.
+fn dial_tcp(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    loopback_only: bool,
+    resolve: Resolver<'_>,
+) -> Result<TcpStream, WsError> {
+    let mut addrs = resolve(host, port)
+        .map_err(|err| WsError::Connect(err.to_string()))?
+        .into_iter();
     let Some(first_addr) = addrs.next() else {
         return Err(WsError::Connect(
             "host resolved to no addresses".to_string(),
         ));
     };
+    let addrs: Vec<SocketAddr> = std::iter::once(first_addr).chain(addrs).collect();
+    if loopback_only {
+        check_resolved_loopback(&addrs)?;
+    }
 
     let mut last_err = None;
-    for addr in std::iter::once(first_addr).chain(addrs) {
+    for addr in addrs {
         match TcpStream::connect_timeout(&addr, timeout) {
             Ok(tcp) => {
                 drop(tcp.set_nodelay(true));
@@ -404,6 +445,26 @@ fn dial_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, WsErr
     ))
 }
 
+/// The TCP stream to `target`. A plain `ws` target is dialed directly and only when every address its
+/// host resolves to is loopback: it never goes through a proxy, whatever `NO_PROXY` says, because a
+/// proxy would be sent a cleartext request that is meant to stay on this machine (NET-13). A
+/// `wss://` target goes through the proxy `transport` names unless `NO_PROXY` excludes its host
+/// (NET-8).
+fn open_tcp(
+    target: &ParsedTarget,
+    transport: &Transport,
+    timeout: Duration,
+    resolve: Resolver<'_>,
+) -> Result<TcpStream, WsError> {
+    if !target.tls {
+        return dial_tcp(&target.host, target.port, timeout, true, resolve);
+    }
+    match transport.proxy_for(&target.host) {
+        Some(proxy) => open_proxy_tunnel(&proxy, &target.host, target.port, timeout),
+        None => dial_tcp(&target.host, target.port, timeout, false, resolve),
+    }
+}
+
 fn open_proxy_tunnel(
     proxy: &ProxyHop,
     target_host: &str,
@@ -415,7 +476,7 @@ fn open_proxy_tunnel(
             "HTTPS proxy tunneling for WebSockets is not supported; use an HTTP proxy".to_string(),
         ));
     }
-    let mut tcp = dial_tcp(&proxy.host, proxy.port, timeout)?;
+    let mut tcp = dial_tcp(&proxy.host, proxy.port, timeout, false, &system_resolver)?;
     let authority = if target_host.contains(':') {
         format!("[{target_host}]:{target_port}")
     } else {
@@ -883,10 +944,7 @@ impl WebSocket {
             .before_network(&target.policy_url)
             .map_err(WsError::Policy)?;
 
-        let tcp = match transport.proxy_for(&target.host) {
-            Some(proxy) => open_proxy_tunnel(&proxy, &target.host, target.port, timeout)?,
-            None => dial_tcp(&target.host, target.port, timeout)?,
-        };
+        let tcp = open_tcp(&target, transport, timeout, &system_resolver)?;
 
         let mut stream = if target.tls {
             let tls_config = transport.rustls_client_config().map_err(WsError::Tls)?;
@@ -964,7 +1022,9 @@ impl WebSocket {
     /// Accept a plain WebSocket server handshake on a loopback TCP stream.
     ///
     /// Used by integration tests to exercise the full RFC 6455 wire protocol against a local
-    /// stand-in server.
+    /// stand-in server. Compiled only for this crate's own tests and for a build that turns on the
+    /// `test-server` feature, which only a dev-dependency may do (NET-13).
+    #[cfg(any(test, feature = "test-server"))]
     pub fn accept_loopback(stream: TcpStream) -> Result<(Self, Vec<(String, String)>), WsError> {
         let peer = stream
             .peer_addr()
@@ -1216,6 +1276,220 @@ mod tests {
         assert!(bare_ipv6_only.proxy_for("::1").is_none());
         assert!(bare_ipv6_only.proxy_for("[::1]").is_none());
         assert!(bare_ipv6_only.proxy_for("api.openai.com").is_some());
+    }
+
+    /// The stand-in server is compiled only for this crate's tests and for a build that turns on
+    /// `test-server`, so a build that ships has no way to accept a WebSocket connection (NET-13).
+    /// An implementation that leaves `accept_loopback` or its peer check ungated fails here.
+    #[test]
+    fn the_stand_in_server_is_compiled_only_for_tests_and_the_test_server_feature() {
+        let source = include_str!("websocket.rs");
+        let gate = "#[cfg(any(test, feature = \"test-server\"))]";
+        for item in ["\n    pub fn accept_loopback(", "\nfn check_loopback_peer("] {
+            let at = source.find(item).unwrap();
+            let before = source
+                .get(..at)
+                .unwrap()
+                .trim_end()
+                .lines()
+                .last()
+                .unwrap()
+                .trim();
+            assert_eq!(before, gate, "{item:?} must follow the gate directly");
+            assert_eq!(source.matches(item).count(), 1, "{item:?}");
+        }
+    }
+
+    fn v4(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::new(a, b, c, d)), port)
+    }
+
+    /// A name that passes the literal check (`localhost`) but resolves to a routable address is
+    /// refused before any connection is attempted. An implementation that checks only the spelling
+    /// of the host in the URL connects, and reports `Connect` rather than `SchemeRefused`.
+    #[test]
+    fn a_ws_host_that_resolves_off_loopback_is_refused_without_connecting() {
+        let resolver = |_: &str, port: u16| Ok(vec![v4(198, 51, 100, 10, port)]);
+        let err = dial_tcp("localhost", 9, Duration::from_millis(200), true, &resolver);
+        assert!(matches!(err, Err(WsError::SchemeRefused(_))), "{err:?}");
+    }
+
+    /// One routable address among loopback ones refuses the lot, wherever it sits in the list and
+    /// however the address is spelled. A live loopback listener first in the list stays unaccepted,
+    /// so the check runs before any connect. An implementation that filters the list down to its
+    /// loopback members, or checks only the first address, connects to it.
+    #[test]
+    fn a_ws_host_that_resolves_partly_off_loopback_is_refused_whole() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let mapped: SocketAddr = format!("[::ffff:198.51.100.10]:{port}").parse().unwrap();
+        for list in [
+            vec![v4(127, 0, 0, 1, port), v4(198, 51, 100, 10, port)],
+            vec![v4(198, 51, 100, 10, port), v4(127, 0, 0, 1, port)],
+            vec![v4(127, 0, 0, 1, port), mapped],
+        ] {
+            let resolver = |_: &str, _: u16| Ok(list.clone());
+            let err = dial_tcp(
+                "localhost",
+                port,
+                Duration::from_millis(200),
+                true,
+                &resolver,
+            );
+            assert!(
+                matches!(err, Err(WsError::SchemeRefused(_))),
+                "{list:?}: {err:?}"
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock,
+                "{list:?}: the loopback listener was dialed"
+            );
+        }
+    }
+
+    /// Every spelling of loopback is accepted, an IPv4 address carried in an IPv6 one included, so
+    /// the check does not refuse what the host rule permits. An implementation that tests only
+    /// `is_loopback` on the raw address refuses `::ffff:127.0.0.1`.
+    #[test]
+    fn resolved_loopback_addresses_are_accepted_in_every_spelling() {
+        let accepted = [
+            "127.0.0.1:9",
+            "127.1.2.3:9",
+            "[::1]:9",
+            "[::ffff:127.0.0.1]:9",
+        ];
+        for text in accepted {
+            let addr: SocketAddr = text.parse().unwrap();
+            assert!(check_resolved_loopback(&[addr]).is_ok(), "{text}");
+        }
+        for text in ["198.51.100.10:9", "[2001:db8::1]:9", "[::]:9", "0.0.0.0:9"] {
+            let addr: SocketAddr = text.parse().unwrap();
+            assert!(
+                matches!(
+                    check_resolved_loopback(&[addr]),
+                    Err(WsError::SchemeRefused(_))
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    /// The resolved-address rule belongs to plain `ws` alone: a `wss://` host that resolves to a
+    /// routable address is dialed (the connection to the documentation-range address fails or times
+    /// out, which is a `Connect` error). An implementation that applies the rule to every target
+    /// refuses it with `SchemeRefused`.
+    #[test]
+    fn a_wss_host_may_resolve_off_loopback() {
+        let target = parse_target("wss://voice.example.test/rt").unwrap();
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let resolver = |_: &str, port: u16| Ok(vec![v4(198, 51, 100, 10, port)]);
+        let err = open_tcp(&target, &transport, Duration::from_millis(200), &resolver);
+        assert!(matches!(err, Err(WsError::Connect(_))), "{err:?}");
+    }
+
+    /// A plain `ws` connection goes straight to its loopback server whatever proxy is configured and
+    /// whatever `NO_PROXY` holds, empty included. The proxy is a live listener that must stay
+    /// unaccepted. An implementation that asks `proxy_for` (today's behaviour, which sends the
+    /// connection through the proxy unless `NO_PROXY` happens to name the host) dials it.
+    #[test]
+    fn a_ws_connection_never_uses_a_proxy() {
+        use std::net::TcpListener;
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_uri = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        for no_proxy in [None, Some(""), Some("unrelated.example.test")] {
+            let transport = Transport::stated(TrustRoots::Bundled, Some(&proxy_uri), no_proxy);
+            assert!(
+                transport.proxy_for("127.0.0.1").is_some(),
+                "{no_proxy:?}: the fixture must configure a proxy for the host"
+            );
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = server.local_addr().unwrap().port();
+            let thread = std::thread::spawn(move || {
+                let (tcp, _) = server.accept().unwrap();
+                WebSocket::accept_loopback(tcp).map(|_| ())
+            });
+            let client = WebSocket::connect_with_transport(
+                &mut policy,
+                &transport,
+                &format!("ws://127.0.0.1:{port}/rt"),
+                &[],
+                Duration::from_secs(2),
+            );
+            assert!(client.is_ok(), "{no_proxy:?}: {:?}", client.err());
+            thread.join().unwrap().unwrap();
+            assert_eq!(
+                proxy.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock,
+                // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
+                "{no_proxy:?}: the proxy was dialed for a ws:// connection"
+            );
+        }
+    }
+
+    /// The plain `ws` rule applies on the path a connection takes, not only inside `dial_tcp`: a
+    /// `ws` target on `localhost` whose name resolves off loopback is refused by `open_tcp`. An
+    /// implementation whose `open_tcp` dials a plain `ws` target without asking for the check connects.
+    #[test]
+    fn a_ws_target_that_resolves_off_loopback_is_refused_on_the_connection_path() {
+        let target = parse_target("ws://localhost:9/rt").unwrap();
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let resolver = |_: &str, port: u16| Ok(vec![v4(198, 51, 100, 10, port)]);
+        let err = open_tcp(&target, &transport, Duration::from_millis(200), &resolver);
+        assert!(matches!(err, Err(WsError::SchemeRefused(_))), "{err:?}");
+    }
+
+    /// A `wss://` connection keeps the proxy of NET-8: the tunnel goes to the proxy, and the
+    /// proxy's refusal is what comes back. An implementation that drops the proxy for every scheme
+    /// to satisfy the plain `ws` rule never dials it, so the proxy's wait for a connection times out.
+    #[test]
+    fn a_wss_connection_still_uses_the_configured_proxy() {
+        use std::net::TcpListener;
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_uri = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
+        let thread = std::thread::spawn(move || {
+            let give_up = Instant::now() + Duration::from_secs(5);
+            loop {
+                match proxy.accept() {
+                    Ok((mut tcp, _)) => {
+                        tcp.set_nonblocking(false).unwrap();
+                        let head = read_http_head(&mut tcp).unwrap();
+                        drop(tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n"));
+                        return Some(head);
+                    }
+                    Err(_) if Instant::now() < give_up => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, Some(&proxy_uri), None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            "wss://voice.example.test/rt",
+            &[],
+            Duration::from_secs(2),
+        );
+        assert!(matches!(err, Err(WsError::Connect(_))), "{:?}", err.err());
+        let head = thread.join().unwrap();
+        assert!(
+            head.as_deref()
+                .is_some_and(|h| h.starts_with("CONNECT voice.example.test:443 ")),
+            "{head:?}"
+        );
     }
 
     fn fetch_policy(

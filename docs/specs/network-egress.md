@@ -6,6 +6,7 @@ governs:
   - crates/net/src/address.rs
   - crates/net/src/lib.rs
   - crates/net/src/transport.rs
+  - crates/net/src/websocket.rs
 documented-by: docs/website/docs/security/security.md
 ---
 
@@ -396,6 +397,7 @@ did, since the usual mistake is a uri missing its scheme and the username stays 
 `verified-by: bravebot_net::transport::a_file_proxy_honours_the_no_proxy_it_is_given_and_keeps_its_credential`
 `verified-by: bravebot_net::transport::an_exported_no_proxy_applies_to_a_file_proxy_in_place_of_the_files`
 `verified-by: bravebot_net::transport::a_settings_file_hands_over_the_six_names_and_nothing_else`
+`verified-by: bravebot_net::transport::no_proxy_matches_wildcard_domains_and_cidr_blocks`
 `verified-by: bravebot_cli::doctor::the_network_section_names_the_file_that_stated_the_proxy_and_the_one_that_was_ignored`
 `verified-by: bravebot_cli::doctor::the_network_section_names_no_file_when_the_environment_decided`
 
@@ -589,7 +591,88 @@ failed request.
 `verified-by: bravebot_net::lib::a_refusals_body_is_in_no_text_made_from_the_failure`
 `verified-by: bravebot_net::egress::a_key_the_service_repeats_in_a_refusals_body_is_in_no_failure_text_event_or_log_line`
 
+<a id="NET-13"></a>
+### NET-13: a plain ws connection stays on this machine, whatever the name resolves to and whatever proxy is set
+
+A plain `ws` connection is permitted only where the host is loopback by name or by literal address, and a name is
+not enough: every address the host resolves to has to be loopback as well, with an IPv4 address carried
+in an IPv6 one judged as the IPv4 address it carries. One address that is not loopback refuses the
+connection, wherever it sits in the list, and no connection is attempted to any of them. A plain `ws`
+connection is dialed directly and never through a proxy, whatever `NO_PROXY` holds, empty included,
+because a proxy would be sent a cleartext request meant to stay here. A `wss://` connection keeps the
+proxy of [NET-8](#NET-8) and is not held to the resolved-address rule.
+
+The request that mints the voice secret carries the long-lived API key, and for a plain `ws` endpoint it
+is a plain `http://` request, so it is held to the same rule. `Egress::direct_loopback` makes it: the
+request is sent direct and never through a proxy, whatever the environment or a settings file names
+and whatever `NO_PROXY` holds, empty included, and the host is resolved by this crate and refused
+before any connection unless every address it resolves to is loopback, a host written as an address
+included. That refusal is the same one a plain `ws` dial makes, and the key is not written. A mint
+request to an `https://` endpoint, which a `wss://` endpoint uses, keeps the proxy of
+[NET-8](#NET-8) and is not held to the rule.
+
+`NO_PROXY` entries are read as `*` (every host), a CIDR block such as `10.0.0.0/8` or `fd00::/8` (every
+IP literal in it of the same family), or a host name, with a leading `*` or `.` dropped and any port
+ignored, matching the name and its subdomains. A block that does not parse matches nothing.
+
+`WebSocket::accept_loopback`, the stand-in server the voice tests connect to, and the check it makes of
+its peer exist only in this crate's tests and in a build that turns on the `test-server` feature. Only a
+dev-dependency of another crate does, so a build that ships cannot accept a WebSocket connection.
+
+`verified-by: bravebot_net::websocket::a_ws_host_that_resolves_off_loopback_is_refused_without_connecting`
+`verified-by: bravebot_net::websocket::a_ws_host_that_resolves_partly_off_loopback_is_refused_whole`
+`verified-by: bravebot_net::websocket::resolved_loopback_addresses_are_accepted_in_every_spelling`
+`verified-by: bravebot_net::websocket::a_ws_target_that_resolves_off_loopback_is_refused_on_the_connection_path`
+`verified-by: bravebot_net::websocket::a_wss_host_may_resolve_off_loopback`
+`verified-by: bravebot_net::websocket::a_ws_connection_never_uses_a_proxy`
+`verified-by: bravebot_net::websocket::a_wss_connection_still_uses_the_configured_proxy`
+`verified-by: bravebot_net::websocket::the_stand_in_server_is_compiled_only_for_tests_and_the_test_server_feature`
+`verified-by: bravebot_net::transport::no_proxy_matches_wildcard_domains_and_cidr_blocks`
+`verified-by: bravebot_net::lib::a_direct_loopback_request_goes_to_its_host_and_never_to_a_proxy`
+`verified-by: bravebot_net::lib::a_direct_loopback_request_to_a_host_off_loopback_is_refused_before_a_connection`
+`verified-by: bravebot_net::lib::a_direct_loopback_request_reaches_a_name_that_resolves_to_loopback`
+`verified-by: bravebot_voice::voice_proxy::a_ws_voice_connection_sends_nothing_to_a_configured_proxy`
+
+<a id="NET-14"></a>
+### NET-14: the voice connection is made under the session's rules and recorded in the session's trace
+
+`OpenAiRealtime::connect` takes the session's `Permissions` and the session's trace sink, and builds no
+policy or sink of its own. A `deny` rule for `WebFetch` that covers the host of the endpoint refuses
+the connection before the secret is requested and before any socket is opened, for the request that
+mints the secret and for the realtime socket alike. An `ask` rule that covers the host refuses it the
+same way, because the connection is made on a thread that cannot put a question to a person: the
+refusal names the host and says an ask rule covers it, and it is recorded as a fetch that was not
+approved. A rule that allows the host, or an `ask` rule for another host, changes nothing.
+`Policy::before_network` leaves a `WebFetch` rule out of
+a program's own request, so the connection asks `Policy::before_fetch_rules` for both addresses as well.
+Each gate decision, the connection's host included, goes to the sink the caller gave, so a person reading
+the trace sees where the voice session connected. The terminal interface hands the connection the rules
+the session answers under and a sink that the session reads back into its trail. The rules are those the
+session held when the person started voice, and a change to them after that is not seen by a connection
+that is already made.
+
+The permission mode, the hooks and the capability set of the session are not consulted. That is
+recorded under Known costs.
+
+`verified-by: bravebot_voice::realtime_e2e::a_session_that_denies_web_fetch_refuses_the_voice_connection_before_anything_is_dialed`
+`verified-by: bravebot_voice::realtime_e2e::a_session_with_an_ask_rule_for_the_host_refuses_the_voice_connection_before_anything_is_dialed`
+`verified-by: bravebot_voice::realtime_e2e::an_allow_rule_for_the_host_and_an_ask_rule_for_another_host_leave_the_connection_made`
+`verified-by: bravebot_voice::realtime_e2e::the_voice_connection_is_recorded_in_the_sessions_trace_with_its_host`
+`verified-by: bravebot_tui::state::voice::a_voice_connection_gets_the_sessions_rules_and_writes_to_the_sessions_trail`
+
 ## Known costs
+
+- **A voice connection is not asked about, and the session's mode, hooks and capabilities do not reach
+  it** ([NET-14](#NET-14)). The person starts voice with `/voice on` or F7, and the connection is made on
+  a thread, so no question can be put to them there: a `deny` rule and an `ask` rule both refuse it, and
+  nothing offers to approve it once. A person who wants voice on a host an `ask` rule covers has to
+  change the rule. The permission mode (plan, accepting edits, auto and the rest) governs a fetch the
+  model chose, and this connection is not the model's, so no mode applies to it. A hook is bound to a
+  moment in [HOOK-2](hooks.md#HOOK-2), none of which is a connection started by a person, so no hook
+  fires for it. The capability set is the model session's and the terminal interface does not hold it
+  where voice starts, so the connection is made with `WebFetch` and does not check that the session
+  holds it. A session that withholds `WebFetch` from the model still lets the person start voice. Each
+  of these is a change to what voice starts from, and none is built.
 
 - **A refusal's body is read before its failure is returned** ([NET-12](#NET-12)). A server that sends the
   headers of a refusal and then goes quiet holds the failure for [NET-5](#NET-5)'s gap, two minutes by

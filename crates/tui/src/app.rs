@@ -3151,6 +3151,7 @@ fn event_loop(
     let mut voice_task: Option<voice::DelegatedVoiceTask> = None;
 
     loop {
+        session.set_voice_permissions(&answers.rules.permissions);
         if let Some(delegated) =
             voice::voice_task_to_ask(&mut session, &mut voice_task, &mut needs_draw)
         {
