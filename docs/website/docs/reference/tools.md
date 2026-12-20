@@ -1538,8 +1538,12 @@ turn, what that turn looks at, and that it does not set the wait itself. In a on
 again unchanged.
 
 The wait is held between a second and an hour **before** it is reported back, so the number the
-planner is told is the number it is getting. A call missing the delay (unless it sets `stop`) or the verdict is refused rather
-than filled in, since the count of quiet ticks you are shown is built from the verdict. `reason`
+planner is told is the number it is getting. The description and the confirmation also say how long
+a wait can be before the next run writes the whole conversation to the prompt cache again: 270
+seconds with [`promptCacheTtl`](../customize/configuration.md#promptcachettl) unset or `5m`, and
+3570 with `1h`. A wait over that is kept as asked, since a long wait can be the right one, and the
+confirmation says what it costs. A call missing the delay (unless it sets `stop`) or the verdict is
+refused rather than filled in, since the count of quiet ticks you are shown is built from the verdict. `reason`
 reaches your screen and stops there.
 
 ## `watch_file`

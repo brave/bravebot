@@ -2273,7 +2273,9 @@ never from message content, so no branch depends on an untrusted byte.
 **The same setting bounds one `job_output` wait.** A request sent after the cached prefix expired
 writes the whole conversation again and reads none of it, so the longest wait the tool accepts is 30
 seconds under the lifetime in force: 270 seconds where the setting is `5m` or absent, 600 where it
-is `1h` ([RUN-17](tools/run.md#RUN-17)). Absent is treated as `5m`, whichever service answers,
+is `1h` ([RUN-17](tools/run.md#RUN-17)). The `schedule_next` wait is not bounded by it, and its
+description and its confirmation quote the same lifetime less 30 seconds, 270 seconds or 3570
+([SCHED-7](tools/schedule-next.md#SCHED-7)). Absent is treated as `5m`, whichever service answers,
 including the Brave endpoint and `api.openai.com`, which cache without being asked and whose
 lifetime is not stated here: the conversation's breakpoint carries no lifetime where the setting is
 absent, so the conversation is kept for the service's default of five minutes even where the
@@ -6971,9 +6973,9 @@ cancel kills it rather than asking it to stop.
   BACKEND-32). The longer lifetime is charged at a higher write rate, which is why it is not put on
   the conversation until a person chooses. A wait the tool offers is bounded under the lifetime in force (BACKEND-27), so
   that cost is not paid by a `job_output` wait, and a `run` deadline of five minutes or more is
-  not bounded and its description names the cost. A person who thinks between turns misses more
-  often than the token arithmetic
-  suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
+  not bounded and its description names the cost. A `schedule_next` wait over the lifetime is
+  allowed and pays it, and its description and confirmation name the cost ([schedule-next](tools/schedule-next.md#SCHED-7)). A person who
+  thinks between turns misses more often than the token arithmetic suggests, and a miss looks identical to a service that reports nothing: the reply carries a zero
   read either way.
   Neither figure says when the last request was, so nothing can distinguish a prefix that expired
   from one that was never established. A request records the time since the previous request of

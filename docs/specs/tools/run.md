@@ -1530,7 +1530,9 @@ bounds would move whenever that decision was made. Both of the wait's numbers ar
 planner, in the tool's description and in the refusal, so they are pinned to what a caller is told
 rather than to each other. A foreground `run` deadline of five minutes or more has the same cost
 after it, so the description of `deadline_seconds` says so and points at `background: true` with
-shorter waits. The deadline itself is not changed by the lifetime.
+shorter waits. The deadline itself is not changed by the lifetime. The wait `schedule_next` sets
+is not bounded by it: that tool quotes the lifetime less the same 30 seconds and what a longer wait
+costs ([SCHED-7](schedule-next.md#SCHED-7)).
 
 **The window is named, to the planner and not only on a screen.** A wait that ends early because
 output arrived is otherwise indistinguishable from one that sat out its bound, so the answer says how

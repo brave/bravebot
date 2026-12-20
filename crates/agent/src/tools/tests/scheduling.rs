@@ -4,6 +4,10 @@ use bravebot_core::event::RecordingSink;
 use bravebot_core::policy::{ReleasePlan, Routing};
 
 fn scheduled(scheduling: Scheduling, arguments: Value) -> Produced {
+    scheduled_under(scheduling, Deadlines::BUILT_IN, arguments)
+}
+
+fn scheduled_under(scheduling: Scheduling, deadlines: Deadlines, arguments: Value) -> Produced {
     let mut sink = RecordingSink::new();
     let mut routing = Routing::new();
     routing.insert_trusted("task", "watch the build");
@@ -14,7 +18,7 @@ fn scheduled(scheduling: Scheduling, arguments: Value) -> Produced {
         &mut sink,
     )
     .expect("policy");
-    schedule_next(&mut policy, scheduling, &arguments)
+    schedule_next(&mut policy, scheduling, deadlines, &arguments)
 }
 
 fn call(arguments: Value) -> Produced {
@@ -388,6 +392,7 @@ fn the_reason_is_labelled_from_its_context_and_released_for_display_alone() {
             schedule_next(
                 &mut policy,
                 Scheduling::PacingALoop,
+                Deadlines::BUILT_IN,
                 &json!({"delay_seconds": 300, "noop": false, "reason": reason}),
             )
         };
@@ -515,4 +520,113 @@ fn stop_is_offered_only_to_a_tick_of_a_self_paced_loop() {
     let arranging = schema(Scheduling::ArrangingALook);
     assert!(arranging["properties"].get("stop").is_none());
     assert!(required(&arranging).contains("delay_seconds"));
+}
+
+/// SCHED-7: both descriptions and the `delay_seconds` text quote the prompt cache bound in force
+/// and what a longer wait costs, for each cache lifetime. The figures are written out here, not
+/// read from the constants, so a description built from another figure fails.
+/// Rejects: a description that says nothing of the cache, one that quotes 270 whatever the
+/// lifetime (the `1h` row), and one that quotes 3570 where nobody chose `1h` (the other rows).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_descriptions_quote_the_cache_bound_in_force_and_what_a_longer_wait_costs() {
+    use bravebot_config::CacheTtl;
+
+    for (lifetime, bound, other) in [
+        (None, "270 seconds", "3570"),
+        (Some(CacheTtl::FiveMinutes), "270 seconds", "3570"),
+        (Some(CacheTtl::OneHour), "3570 seconds", "270"),
+    ] {
+        for scheduling in [Scheduling::PacingALoop, Scheduling::ArrangingALook] {
+            let tool = available(
+                scheduling,
+                Arming::Allowed { free: 1 },
+                Deadlines::BUILT_IN.waiting_under(lifetime),
+                Running::Offered,
+            )
+            .into_iter()
+            .find(|t| t.function.name == "schedule_next")
+            .expect("schedule_next is offered");
+            let delay = tool.function.parameters["properties"]["delay_seconds"]["description"]
+                .as_str()
+                .expect("delay_seconds is described")
+                .to_string();
+            for (place, text) in [
+                ("description", &tool.function.description),
+                ("delay_seconds", &delay),
+            ] {
+                assert!(
+                    text.contains(&format!("A wait over {bound}")),
+                    "{lifetime:?} {scheduling:?}: the {place} does not quote {bound}: {text}"
+                );
+                assert!(
+                    text.contains("write the whole conversation to the cache again"),
+                    "{lifetime:?} {scheduling:?}: the {place} does not say what a longer wait \
+                     costs: {text}"
+                );
+                assert!(
+                    !text.contains(other),
+                    "{lifetime:?} {scheduling:?}: the {place} quotes {other}: {text}"
+                );
+            }
+            // The wait is still held only to an hour: the text quotes the bound and does not
+            // narrow the range.
+            assert!(delay.contains("between 1 and 3600 seconds"), "{delay}");
+        }
+    }
+}
+
+/// SCHED-7: the confirmation names the bound in force. A wait over it says the next run writes the
+/// whole conversation again; a wait at or under it does not claim a rewrite. The wait itself is
+/// reported and kept as asked, in every case.
+/// Rejects: a confirmation that omits the bound, one that claims a rewrite for a wait inside the
+/// lifetime (the 270 and the 420 under `1h` rows), one that stays silent about a wait past it, and
+/// a wait cut down to the bound (the 420 and 3600 rows).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_confirmation_names_the_cache_bound_and_a_wait_over_it_is_kept_as_asked() {
+    use bravebot_config::CacheTtl;
+
+    let rewrite = "writes the whole conversation to the cache again";
+    for (lifetime, bound, asked, over) in [
+        (None, 270u64, 270u64, false),
+        (None, 270, 271, true),
+        (None, 270, 420, true),
+        (Some(CacheTtl::FiveMinutes), 270, 420, true),
+        (Some(CacheTtl::OneHour), 3570, 420, false),
+        (Some(CacheTtl::OneHour), 3570, 3570, false),
+        (Some(CacheTtl::OneHour), 3570, 3600, true),
+    ] {
+        for scheduling in [Scheduling::PacingALoop, Scheduling::ArrangingALook] {
+            let produced = scheduled_under(
+                scheduling,
+                Deadlines::BUILT_IN.waiting_under(lifetime),
+                json!({"delay_seconds": asked, "noop": false}),
+            );
+            assert_eq!(
+                produced.wakeup.expect("a wakeup").after,
+                std::time::Duration::from_secs(asked),
+                "{lifetime:?} {scheduling:?}: the wait asked for {asked} was changed"
+            );
+            let told = released(&produced.text);
+            assert!(
+                told.contains(&format!("again in {asked} seconds")),
+                "{lifetime:?} {scheduling:?} {asked}: {told}"
+            );
+            let phrase = if over {
+                format!("over the {bound} seconds")
+            } else {
+                format!("up to {bound} seconds")
+            };
+            assert!(
+                told.contains(&phrase),
+                "{lifetime:?} {scheduling:?} {asked}: the bound is not quoted: {told}"
+            );
+            assert_eq!(
+                told.contains(rewrite),
+                over,
+                "{lifetime:?} {scheduling:?} {asked}: {told}"
+            );
+        }
+    }
 }

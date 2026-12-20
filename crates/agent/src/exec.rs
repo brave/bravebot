@@ -122,6 +122,13 @@ pub struct Deadlines {
     /// [`Deadlines::waiting_under`] from the person's `promptCacheTtl` and never from anything a
     /// job printed.
     pub wait_ceiling: Duration,
+    /// The longest wait after which the next request still arrives inside the prompt cache
+    /// lifetime in force: the lifetime less [`WAIT_CACHE_MARGIN`], with no further ceiling. The
+    /// planner is told it in `schedule_next`, whose wait is held only to an hour, so a wait over it
+    /// is allowed and the next request writes the whole conversation again. Set by
+    /// [`Deadlines::waiting_under`] from the person's `promptCacheTtl` and never from anything a
+    /// job printed.
+    pub cache_bound: Duration,
 }
 
 impl Deadlines {
@@ -130,6 +137,7 @@ impl Deadlines {
         default: LIMIT,
         ceiling: CEILING,
         wait_ceiling: CACHE_LIFETIME_DEFAULT.saturating_sub(WAIT_CACHE_MARGIN),
+        cache_bound: CACHE_LIFETIME_DEFAULT.saturating_sub(WAIT_CACHE_MARGIN),
     };
 
     /// The figures in force, given what a settings file named of each.
@@ -161,6 +169,7 @@ impl Deadlines {
             default: default.unwrap_or(LIMIT).clamp(FLOOR, ceiling),
             ceiling,
             wait_ceiling: Self::BUILT_IN.wait_ceiling,
+            cache_bound: Self::BUILT_IN.cache_bound,
         }
     }
 
@@ -172,7 +181,7 @@ impl Deadlines {
     }
 
     /// These figures with the longest single `job_output` wait held under the cache lifetime the
-    /// settings chose.
+    /// settings chose, and the bound `schedule_next` quotes set from the same lifetime.
     ///
     /// `None` is a setting nobody wrote, and the provider keeps a prefix for five minutes then, so
     /// it is held as `5m` is. `1h` allows the longer wait, up to [`WAIT_CEILING`]. A backend that
@@ -184,6 +193,7 @@ impl Deadlines {
         };
         Self {
             wait_ceiling: WAIT_CEILING.min(lifetime.saturating_sub(WAIT_CACHE_MARGIN)),
+            cache_bound: lifetime.saturating_sub(WAIT_CACHE_MARGIN),
             ..self
         }
     }

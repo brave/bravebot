@@ -3996,7 +3996,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // three is offered this and a call from any of them is answered as an unknown name.
         // Refused here as well as absent from the list.
         "schedule_next" if !tools.delegated && tools.scheduling.offered() => {
-            schedule_next(policy, tools.scheduling, &arguments)
+            schedule_next(policy, tools.scheduling, tools.deadlines, &arguments)
         }
         // A delegate is refused here. A surface that keeps no watches is offered no way to arm
         // one and is refused by `watch_file` itself: the function takes the arming state as an
@@ -9417,10 +9417,13 @@ fn counted(list: &List) -> String {
 /// unreadable.
 ///
 /// The wait is held to its bounds where it is turned into a [`crate::turn::Wakeup`], so what the
-/// planner is told back is what will actually happen rather than what it asked for.
+/// planner is told back is what will actually happen rather than what it asked for. It is not held
+/// to the prompt cache bound: a long wait can be the right one, so the confirmation says what a wait
+/// over the bound costs and leaves the wait as it was.
 fn schedule_next<S: Sink>(
     policy: &mut Policy<'_, S>,
     scheduling: Scheduling,
+    deadlines: crate::exec::Deadlines,
     arguments: &Value,
 ) -> Produced {
     // Only a tick of a self-paced loop can end the loop it belongs to. Anywhere else `stop` is
@@ -9479,6 +9482,19 @@ fn schedule_next<S: Sink>(
     // session's own loop, goal or watch, and a turn nothing will ask again. Dispatch answers a
     // call from any of them as an unknown name, for want of anything a confirmation could
     // truthfully say about a wait nothing keeps.
+    //
+    // Both cases say the bound in force, which comes from the person's `promptCacheTtl` through
+    // `Deadlines`, and the wait is the held one: the sentence is built from those two numbers.
+    // The wait is never shortened to the bound, since a long wait can be the right one.
+    let bound = deadlines.cache_bound.as_secs();
+    let cache = if held > bound {
+        format!(
+            " That is over the {bound} seconds the prompt cache lifetime allows, so the next run \
+             writes the whole conversation to the cache again."
+        )
+    } else {
+        format!(" The prompt cache lifetime in force allows a wait of up to {bound} seconds.")
+    };
     let confirmation = match scheduling {
         _ if stopping => "scheduled: this loop has ended and no further tick will run".to_string(),
         Scheduling::PacingALoop
@@ -9488,11 +9504,11 @@ fn schedule_next<S: Sink>(
         | Scheduling::UnderAWatch
         | Scheduling::NoLaterLook => format!(
             "scheduled: this loop runs again in {held} seconds, sending the user's own prompt \
-             unchanged"
+             unchanged.{cache}"
         ),
         Scheduling::ArrangingALook => format!(
             "scheduled: you will be asked again in {held} seconds, with the user's own prompt \
-             sent unchanged, so the next look is arranged and needs nothing from the user"
+             sent unchanged, so the next look is arranged and needs nothing from the user.{cache}"
         ),
     };
 
