@@ -4842,6 +4842,23 @@ impl Session {
         }
     }
 
+    /// Add lines to the trail of the last entry a turn itself wrote, keeping the lines already there.
+    ///
+    /// For lines that arrive in parts, such as the voice connection's, where [`Session::keep_trail`]
+    /// would replace what an earlier part or a turn left on the entry.
+    pub fn extend_trail(&mut self, lines: Vec<bravebot_session::audit::TrailLine>) {
+        let said = &self.said_while_working;
+        let last = self
+            .transcript
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find(|(at, _)| !said.contains(at));
+        if let Some((_, entry)) = last {
+            entry.trail.extend(lines);
+        }
+    }
+
     /// Stop treating the entries commands said during the turn as the turn's own to set apart,
     /// now that the turn has been folded in.
     pub fn settle_what_was_said(&mut self) {

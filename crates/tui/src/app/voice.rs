@@ -293,7 +293,7 @@ pub(super) fn drain_voice_events(
     // What the voice connection's gates decided since the last pass, kept with the trail Ctrl-T shows.
     let lines = session.take_voice_trail();
     if !lines.is_empty() {
-        session.keep_trail(lines);
+        session.extend_trail(lines);
         *needs_draw = true;
     }
 

@@ -89,9 +89,34 @@ struct MintRequest {
     body: String,
 }
 
+/// Accept one connection on `listener`, or panic with a message if none comes within five seconds,
+/// so a client that failed before it dialed fails its test and does not leave the server's thread
+/// blocked in `accept` for whoever joins it.
+fn accept_within_deadline(listener: &TcpListener) -> std::net::TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match listener.accept() {
+            Ok((tcp, _)) => {
+                listener.set_nonblocking(false).unwrap();
+                tcp.set_nonblocking(false).unwrap();
+                return tcp;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "no connection reached the stand-in server: the client failed before it dialed"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(err) => panic!("accept failed: {err}"),
+        }
+    }
+}
+
 /// Serve one plain HTTP `POST` on `listener` and answer it with `reply` as JSON.
 fn serve_mint(listener: &TcpListener, reply: &str, seen: &Mutex<MintRequest>) {
-    let (mut tcp, _) = listener.accept().unwrap();
+    let mut tcp = accept_within_deadline(listener);
     tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut raw = Vec::new();
     let mut byte = [0_u8; 1];
@@ -510,7 +535,7 @@ fn the_voice_connection_is_recorded_in_the_sessions_trace_with_its_host() {
             r#"{"value":"ek_test_secret"}"#,
             &Mutex::new(MintRequest::default()),
         );
-        let (tcp, _) = listener.accept().unwrap();
+        let tcp = accept_within_deadline(&listener);
         let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
         drop(ws);
     });

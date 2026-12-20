@@ -3714,6 +3714,10 @@ mod tests {
                 );
             }
             assert_eq!(lookups.load(std::sync::atomic::Ordering::SeqCst), 2);
+            // Waits for the listener thread to accept and record a connection that a refused fetch
+            // might have opened anyway: `serve_recording` records on its own thread, as
+            // `a_direct_loopback_request_reaches_a_name_that_resolves_to_loopback` shows. No signal
+            // exists for "no connection will come", so a delay is all a no-request test can use.
             std::thread::sleep(Duration::from_millis(100));
             assert!(
                 seen.lock().expect("lock").is_empty(),
