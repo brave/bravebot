@@ -304,6 +304,10 @@ settings or the agent's own credentials withhold is refused, an unset one is ref
 its name, and a failing `other` is reported by its source text and exit status without what it
 printed. The spec for this is `CMDLINE-17` in `docs/specs/tools/command-line.md`.
 
+The form works only directly in front of the program. `env NAME="$(other)" cmd` is refused,
+because after `env` the word is an argument. The refusal in bypass mode says so, and so does the
+`run` tool's description, which is worded for the mode of the request.
+
 Globs are different, and worth understanding. We expand them **before** the prompt, against the
 actual working tree. So the human doesn't see `src/**/*.ts`: they see the twelve files it
 matched. If it matches nothing, the pattern is passed to the program as written, as bash does, so

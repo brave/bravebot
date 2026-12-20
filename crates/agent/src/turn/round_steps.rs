@@ -1840,6 +1840,12 @@ pub(super) fn build_request<R: Reporter>(
             &mut listed,
             super::setup::read_output_is(task, true).stated_for_vet_content(),
         );
+        // Which lines may hold an expansion in an assignment is asked of the mode again, for the
+        // same reason (CMDLINE-17).
+        tools::state_run_expansions(
+            &mut listed,
+            crate::cmdline::Expansions::of(task.permission_mode.get()),
+        );
         request.with_tools(listed)
     } else {
         request

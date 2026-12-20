@@ -1548,6 +1548,21 @@ and it is not offered the keys that remember a line, because what it will run de
 nobody was shown. (Under bypass no prompt is drawn at all; this is what holds for the same plan if
 it reaches one.)
 
+**The planner is told which mode accepts the form, and where.** In bypass the `run` description
+says that `NAME=$VAR cmd` and `NAME="$(cmd)" cmd` are accepted when the `NAME=value` is written
+directly in front of the program, and refused anywhere else, including after `env`, where the word
+is an argument and not an assignment. In every other mode it says that the two forms are refused.
+The sentence says "this mode" and names none. The mode is read when each request is built, as for
+the `read_output` sentence ([RUN-14](run.md#RUN-14)), so a mode changed while a turn runs is what
+the next request says, and a request carries one such sentence.
+
+In bypass the refusal of a `$VAR`, a `$(…)` or a backtick outside the prefix, such as
+`env NAME="$(cmd)" prog` or `prog NAME=$VAR`, ends with the same position and the same remark about
+`env`. In every other mode it is the refusal of [CMDLINE-2](#CMDLINE-2) with nothing added. Which
+sentence is added depends on the mode and on the reason of the refusal alone; the line is not looked
+at. The compiler, the description and the refusal all read the mode through `Expansions::of`, so
+they cannot disagree about which mode accepts the forms.
+
 `verified-by: bravebot_agent::cmdline::a_variable_is_refused`
 `verified-by: bravebot_agent::cmdline::an_assignment_in_front_of_the_program_is_environment`
 `verified-by: bravebot_agent::cmdline::bypass_expansions_are_refused_outside_bypass_mode`
@@ -1602,6 +1617,11 @@ it reaches one.)
 `verified-by: bravebot_core::command::an_expansion_is_drawn_from_its_source`
 `verified-by: bravebot_core::command::a_step_with_an_expansion_draws_it_in_front_of_its_program`
 `verified-by: bravebot_core::command::the_steps_of_a_plan_list_a_substituted_command_before_the_step_using_it`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_an_expansion_names_the_assignment_form_only_where_the_mode_accepts_it`
+`verified-by: bravebot_agent::cmdline::only_bypass_accepts_an_expansion_in_the_assignment_prefix`
+`verified-by: bravebot_agent::turn::a_refused_expansion_names_the_accepted_form_in_bypass_and_in_no_other_mode`
+`verified-by: bravebot_agent::turn::the_run_description_says_which_modes_accept_an_assignment_expansion`
+`verified-by: bravebot_agent::turn::the_run_description_follows_a_mode_changed_between_requests`
 `verified-by: bravebot_core::command::two_plans_differing_only_in_an_expansion_never_encode_alike`
 `verified-by: bravebot_agent::cmdline::a_plan_holding_a_substituted_command_is_still_paired_with_the_operands_of_the_line`
 `verified-by: bravebot_agent::confirm::a_summary_counts_the_command_inside_a_substitution`

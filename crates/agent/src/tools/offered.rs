@@ -1700,8 +1700,7 @@ fn table(
             // every brace in it to say so.
             "Run one command line. Pipes, &&, ||, ;, ( ), quotes, redirection, globs and {a,b} \
              work, but there is no shell: $(...), backticks, $VAR, ${...}, $?, $$, $@, $*, $#, \
-             $-, $! and $'...' are refused, so write values out (`NAME=$VAR cmd` and \
-             `NAME=\"$(cmd)\" cmd` pass only where everything runs unasked). Single quotes \
+             $-, $! and $'...' are refused, so write values out. Single quotes \
              are literal, double quotes are not; a `$` before no name, \
              brace, parenthesis or quote is literal. Quote a pattern meant for the program: an \
              unquoted one is replaced by the files it matches (`find . -name '*.md'`), but one \
@@ -3358,6 +3357,31 @@ pub fn state_read_output_answer(tools: &mut [Tool], answer: &str) {
     {
         read_output.function.description.push(' ');
         read_output.function.description.push_str(answer);
+    }
+}
+
+/// Say in the `run` description which lines may hold a variable or a command as the value of an
+/// assignment in front of a program, for the session as it stands when the request is built
+/// (CMDLINE-17).
+///
+/// Appended to the table's description, and nothing where the list does not offer `run`. Called
+/// on each request's copy of the list and not on the list itself, so a mode the person changes in
+/// the middle of a turn is what the next request says, and a statement is never appended twice.
+/// The sentence says "this mode" and names none, as the refusal of an undeclared argument does.
+pub fn state_run_expansions(tools: &mut [Tool], expansions: crate::cmdline::Expansions) {
+    if let Some(run) = tools.iter_mut().find(|tool| tool.function.name == "run") {
+        run.function.description.push(' ');
+        run.function.description.push_str(match expansions {
+            crate::cmdline::Expansions::Assignments => {
+                "In this mode `NAME=$VAR cmd` and `NAME=\"$(cmd)\" cmd` are accepted when the \
+                 `NAME=value` is written directly in front of the program. Anywhere else, \
+                 including after `env`, where it is an argument and not an assignment, they are \
+                 refused."
+            }
+            crate::cmdline::Expansions::Refused => {
+                "In this mode `NAME=$VAR cmd` and `NAME=\"$(cmd)\" cmd` are refused too."
+            }
+        });
     }
 }
 

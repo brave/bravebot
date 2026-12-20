@@ -59,6 +59,20 @@ pub enum Expansions {
     Assignments,
 }
 
+impl Expansions {
+    /// What a line may carry in `mode`: [`Expansions::Assignments`] under bypass and
+    /// [`Expansions::Refused`] in every other mode (CMDLINE-17). The compiler, the refusal text
+    /// and the `run` description all ask this, so none of them can disagree about which mode
+    /// admits the forms.
+    pub fn of(mode: crate::PermissionMode) -> Self {
+        if mode == crate::PermissionMode::Bypass {
+            Self::Assignments
+        } else {
+            Self::Refused
+        }
+    }
+}
+
 /// One part of a word.
 ///
 /// A word is a sequence of these rather than a string, because quoting decides meaning and the
@@ -517,13 +531,24 @@ impl fmt::Display for Reason {
 
 impl Refused {
     /// The refusal as the planner is told it, naming `edit_file` only where `editing_offered`
-    /// says the turn's list holds it. What a list that holds it reads is what `Display` writes.
-    pub fn said(&self, editing_offered: bool) -> String {
+    /// says the turn's list holds it, and the assignment form only where `expansions` says the
+    /// mode accepts it (CMDLINE-17). What a list that holds `edit_file` reads in a mode that
+    /// refuses every expansion is what `Display` writes.
+    ///
+    /// The assignment form is added to every refused variable or substitution under
+    /// [`Expansions::Assignments`], wherever it stood in the line, so nothing about the line
+    /// beyond the reason and the mode decides the text.
+    pub fn said(&self, editing_offered: bool, expansions: Expansions) -> String {
         match self.reason {
             Reason::Editor if !editing_offered => format!(
                 "`{}` at offset {}: {EDITOR_WITHOUT_EDIT_FILE}",
                 self.text, self.span.start
             ),
+            Reason::Variable | Reason::CommandSubstitution
+                if expansions == Expansions::Assignments =>
+            {
+                format!("{self}. {ASSIGNMENT_IN_FRONT}")
+            }
             _ => self.to_string(),
         }
     }
@@ -540,6 +565,11 @@ impl fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
+
+/// Added to the refusal of a variable or a substitution in a mode that accepts them in an
+/// assignment in front of a program. `env NAME=value prog` is not that: after `env` the word is
+/// an argument, so the sentence says to leave `env` out.
+const ASSIGNMENT_IN_FRONT: &str = "In this mode a variable or a command may be the value of a `NAME=value` written directly in front of the program, as `NAME=\"$(cmd)\" prog`, and not elsewhere. After `env` the same word is an argument and not an assignment, so write the assignment in front of the program without `env`";
 
 /// What to do instead of opening an editor, for a list that holds `edit_file`.
 const EDITOR_WITH_EDIT_FILE: &str = "an editor needs a terminal. Use `edit_file`, or a program that takes what it needs on the command line";
@@ -6085,7 +6115,7 @@ mod tests {
     fn the_refusal_of_an_interactive_rebase_names_the_routes_that_work() {
         let tree = Tree::new("rebase-routes");
         let refusal = compile_refused("git rebase -i HEAD~3", &tree.root);
-        let said = refusal.said(true);
+        let said = refusal.said(true, Expansions::Refused);
         for route in [
             "GIT_SEQUENCE_EDITOR=<command> git rebase -i",
             "git rebase --autosquash",
@@ -6099,7 +6129,8 @@ mod tests {
         assert!(!said.contains("explicit sequence"), "{said}");
         // The line is refused the same way whichever form of the flag it uses.
         assert_eq!(
-            compile_refused("git rebase --interactive HEAD~3", &tree.root).said(true),
+            compile_refused("git rebase --interactive HEAD~3", &tree.root)
+                .said(true, Expansions::Refused),
             said
         );
     }
@@ -6113,7 +6144,7 @@ mod tests {
         let refused = compile_refused("vim notes.txt", &tree.root);
         assert!(matches!(refused.reason, Reason::Editor));
 
-        let with = refused.said(true);
+        let with = refused.said(true, Expansions::Refused);
         assert_eq!(with, refused.to_string(), "a full list reads other words");
         assert_eq!(
             with,
@@ -6121,7 +6152,7 @@ mod tests {
              takes what it needs on the command line"
         );
 
-        let without = refused.said(false);
+        let without = refused.said(false, Expansions::Refused);
         assert!(!without.contains("edit_file"), "{without}");
         assert_eq!(
             without,
@@ -6131,7 +6162,72 @@ mod tests {
 
         // A refusal that is not about an editor reads the same either way.
         let pager = compile_refused("less notes.txt", &tree.root);
-        assert_eq!(pager.said(false), pager.to_string());
+        assert_eq!(pager.said(false, Expansions::Refused), pager.to_string());
+    }
+
+    /// CMDLINE-17: where the mode accepts an expansion in the assignment prefix, the refusal of one
+    /// anywhere else says so, and says that `env` is not that position. A refusal of
+    /// `env NAME="$(cmd)" prog` that names only the `$(` span sends the planner to retry the same
+    /// shape.
+    ///
+    /// The regressions it rejects: the form named in a mode that refuses it, the form not named
+    /// where it is accepted, the sentence left off a refusal of `$VAR` while `$(...)` carries it,
+    /// and the sentence chosen from the shape of the line, so that one refusal in bypass carries it
+    /// and an equal one does not.
+    #[test]
+    fn the_refusal_of_an_expansion_names_the_assignment_form_only_where_the_mode_accepts_it() {
+        let tree = Tree::new("refusal-assignment-form");
+        tree.executable("bin/cmd");
+        for line in [
+            "env NAME=\"$(./bin/cmd)\" ./bin/cmd",
+            "env NAME=$VAR ./bin/cmd",
+            "./bin/cmd NAME=$VAR",
+            "./bin/cmd $(./bin/cmd)",
+            "FOO=$X $Y",
+        ] {
+            let refused = bypass_refused(line, &tree.root);
+            assert!(
+                matches!(
+                    refused.reason,
+                    Reason::Variable | Reason::CommandSubstitution
+                ),
+                "{line}: {refused}"
+            );
+            let bypass = refused.said(true, Expansions::Assignments);
+            assert!(
+                bypass.starts_with(&refused.to_string())
+                    && bypass.contains("NAME=\"$(cmd)\" prog")
+                    && bypass.contains("without `env`"),
+                "{line}: bypass did not name the accepted form: {bypass}"
+            );
+            assert_eq!(
+                refused.said(true, Expansions::Refused),
+                refused.to_string(),
+                "{line}: a mode that accepts nothing was told about the form"
+            );
+        }
+        // A backtick is refused as a command substitution, and `NAME="$(cmd)" prog` is what
+        // replaces it, so it carries the sentence. Reasons that are not an expansion do not.
+        let backtick = bypass_refused("./bin/cmd FOO=`x`", &tree.root);
+        assert!(
+            backtick
+                .said(true, Expansions::Assignments)
+                .contains("directly in front of the program"),
+            "{backtick}"
+        );
+        for line in ["./bin/cmd $?", "./bin/cmd $$"] {
+            let other = bypass_refused(line, &tree.root);
+            assert_eq!(other.said(true, Expansions::Assignments), other.to_string());
+        }
+    }
+
+    #[test]
+    fn only_bypass_accepts_an_expansion_in_the_assignment_prefix() {
+        use crate::PermissionMode::{AcceptEdits, Ask, Bypass, Plan};
+        assert_eq!(Expansions::of(Bypass), Expansions::Assignments);
+        for mode in [Ask, AcceptEdits, Plan] {
+            assert_eq!(Expansions::of(mode), Expansions::Refused, "{mode:?}");
+        }
     }
 
     /// Standard input is empty so that a program reading it gets nothing rather than the terminal,
