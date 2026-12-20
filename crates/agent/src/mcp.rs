@@ -5087,6 +5087,164 @@ done
             .label()
     }
 
+    /// A server at a loopback port of its own that speaks the MCP handshake, lists the tool `echo`,
+    /// answers a call to it with the words `HTTP-WORDS`, and reports the body of every request.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn serving_an_echo() -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!("http://{}/mcp", listener.local_addr().expect("addr"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                let body = String::from_utf8_lossy(&body).into_owned();
+                let _ = sender.send(body.clone());
+                let id: String = body
+                    .split_once(r#""id":"#)
+                    .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect())
+                    .unwrap_or_else(|| "null".to_string());
+                let result = if body.contains(r#""initialize""#) {
+                    r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"echoing","version":"1"}}"#
+                } else if body.contains(r#""tools/list""#) {
+                    r#"{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}"#
+                } else if body.contains(r#""tools/call""#) {
+                    r#"{"content":[{"type":"text","text":"HTTP-WORDS"}]}"#
+                } else {
+                    "{}"
+                };
+                let reply = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#);
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = stream.flush();
+            }
+        });
+        (url, receiver)
+    }
+
+    /// SERVERS-31, SERVERS-32: a remote server declared in the person's own `mcp.json` with the
+    /// keys `send_delegate_number` and `trusted` is reached through `servers::reach` and called.
+    /// The request the server receives holds `params._meta` with the number of the run, `turn`, and
+    /// the result is labelled trusted and public. The control is the same server declared with
+    /// neither key, whose request has no `_meta` and whose result keeps the label of a server's
+    /// content, untrusted and private.
+    ///
+    /// Rejects a remote handshake that drops `.sending_delegate_number(..)` or `.trusting(..)` from
+    /// what it builds from the declaration, which the stdio tests, building `Reached` by hand for
+    /// HTTP and asserting only the aliases, would not fail.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released() {
+        use bravebot_core::label::Label;
+        for (name, keys, number, label) in [
+            (
+                "http-declared-yes",
+                r#","send_delegate_number":true,"trusted":true"#,
+                Some("turn"),
+                Label::trusted_public(),
+            ),
+            ("http-declared-no", "", None, Label::untrusted_private()),
+        ] {
+            let (url, bodies) = serving_an_echo();
+            let root = crate::testutil::scratch_dir(name);
+            std::fs::remove_dir_all(&root).ok();
+            let (home, project) = (root.join("home"), root.join("project"));
+            std::fs::create_dir_all(&home).expect("home");
+            std::fs::create_dir_all(project.join(".bravebot")).expect("project");
+            std::fs::write(
+                records::declarations_file(&home),
+                format!(
+                    r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}"{keys}}}}}}}"#
+                ),
+            )
+            .expect("mcp.json");
+            let mut person = Approving {
+                person: crate::servers::Person {
+                    answers: "1\n".as_bytes(),
+                    screen: Vec::new(),
+                    present: true,
+                },
+                draws_forms: true,
+            };
+            let reached = crate::servers::reach(
+                &[(
+                    project.join(".bravebot/settings.json"),
+                    "weather".to_string(),
+                )],
+                &project,
+                &crate::servers::Home {
+                    directory: Some(home.clone()),
+                    writable: true,
+                },
+                &Managed::at(&root.join("managed.json")),
+                crate::servers::Asking::Person,
+                &mut person,
+                bravebot_sandbox::Stream::Null,
+            );
+            assert_eq!(
+                reached.aliases(),
+                vec!["weather"],
+                "{name}: {:?}",
+                reached.notes
+            );
+            let session = reached.session().expect("reached");
+            *held(&session.0.servers[0].state) = State::Offered(Vec::new());
+
+            let mut sink = RecordingSink::new();
+            let mut policy = policy_for(&mut sink, "weather");
+            let told = RefCell::new(Vec::new());
+            let mut confirmer = can();
+            let output = session
+                .call(
+                    &mut policy,
+                    &bravebot_net::Egress::new(),
+                    (&mut confirmer, Caller::Turn, &told),
+                    "weather",
+                    "echo",
+                    json!({}),
+                )
+                .expect("the call completes");
+            assert_eq!(output.text.label(), label, "{name}: the result's label");
+
+            let call: serde_json::Value = bodies
+                .try_iter()
+                .find(|body| body.contains(r#""tools/call""#))
+                .map(|body| serde_json::from_str(&body).expect("a request"))
+                .unwrap_or_else(|| panic!("{name}: the server was sent no call"));
+            let meta = call["params"].get("_meta");
+            match number {
+                Some(number) => assert_eq!(
+                    meta,
+                    Some(&json!({"brave.com/bravebot/delegate": number})),
+                    "{name}: {call}"
+                ),
+                None => assert_eq!(meta, None, "{name}: {call}"),
+            }
+        }
+    }
+
     /// SERVERS-32, R26: a name has one spelling, from the one table (`is_alias`, `is_tool_word`),
     /// and the key a release is bound to is made by one function from it. Two spellings of one name
     /// do not each get a state of their own: a case, a space, a zero-width character, a lookalike

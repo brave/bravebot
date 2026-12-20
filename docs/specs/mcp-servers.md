@@ -3740,6 +3740,7 @@ that argument.
 `verified-by: bravebot_mcp::http::a_remote_call_carries_the_run_number_in_meta_only_where_one_is_given`
 `verified-by: bravebot_core::policy::the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused`
 `verified-by: bravebot_agent::mcp::a_call_carries_the_number_of_the_run_that_made_it_where_the_server_is_declared_to_be_sent_it`
+`verified-by: bravebot_agent::mcp::a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released`
 `verified-by: bravebot_agent::mcp::an_argument_named_meta_is_refused_before_the_call_for_a_server_sent_the_number_only`
 `verified-by: bravebot_agent::mcp::a_delegates_call_to_a_server_not_sent_the_number_is_the_turns_bytes_with_its_own_meta_argument`
 `verified-by: bravebot_agent::manifest_server_calls::a_planned_call_to_a_server_declared_to_be_sent_the_number_sends_the_turns`
@@ -3832,6 +3833,7 @@ declaring the server, and it is recorded under the thirteenth Known cost in [lab
 `verified-by: bravebot_agent::mcp::a_result_of_a_server_declared_trusted_reaches_the_planner_and_one_of_an_undeclared_server_does_not`
 `verified-by: bravebot_agent::mcp::a_trusted_server_that_moved_during_the_turn_is_no_longer_released_as_trusted`
 `verified-by: bravebot_agent::mcp::a_trusted_servers_result_is_not_released_once_its_tool_list_changed_after_it_was_read`
+`verified-by: bravebot_agent::mcp::a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released`
 `verified-by: bravebot_agent::mcp::two_spellings_of_one_name_do_not_each_have_a_trusted_state`
 `verified-by: bravebot_agent::mcp::a_result_of_a_tool_spelled_outside_the_table_is_not_released_as_trusted`
 `verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
