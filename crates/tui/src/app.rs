@@ -3057,11 +3057,12 @@ fn plugin_command<A: bravebot_agent::plugins::Asker + ?Sized>(
     after_a_plugin_command(changed.as_ref(), home, opened_in, session, watching);
 }
 
-/// Whether a question about a plugin's `file-changed` entry may be put now: the box holds no draft,
-/// so a key typed into it is never taken as the answer, and the Sessions screen is not what is on
-/// the screen. The event loop needs a real terminal, so this is the condition it tests, named so a
-/// test can reach it.
-fn may_put_a_plugin_question(session: &Session) -> bool {
+/// Whether a question the loop puts of its own accord, one about a plugin's `file-changed` entry or
+/// about a task a voice model handed over, may be put now: the box holds no draft, so a key typed
+/// into it is never taken as the answer, and the Sessions screen is not what is on the screen.
+/// Decided from the box and the screen alone, never from what is waiting to be asked. The event loop
+/// needs a real terminal, so this is the condition it tests, named so a test can reach it.
+fn may_put_a_question(session: &Session) -> bool {
     session.input().is_empty() && !session.showing_sessions()
 }
 
@@ -3129,15 +3130,28 @@ fn event_loop(
     let mut face_held = crate::avatar::look_now();
     // The request for a suggestion that has gone out and not yet answered, if one has (INPUT-43).
     let mut suggesting: Option<Suggesting> = None;
+    // A task the voice model handed over, held until its question may be put. Its question waits
+    // for an empty box, as a plugin's does, so a key typed into a draft is never taken as the answer.
+    let mut voice_task: Option<voice::DelegatedVoiceTask> = None;
 
     loop {
-        if let Some(delegated) = drain_voice_events(&mut session, &mut needs_draw) {
+        if let Some(delegated) =
+            voice::voice_task_to_ask(&mut session, &mut voice_task, &mut needs_draw)
+        {
             if needs_draw {
                 redraw(terminal, &mut session)?;
                 drawn_at = Instant::now();
             }
+            let answer =
+                crate::confirm::ask_voice_task(terminal, session.wheel_rows(), &delegated.task);
+            // The turn starts only after a yes, and a declined task is answered with the driver's
+            // own sentence so the voice session leaves the delegated state.
             let before = session.transcript.len();
-            let prompt = session.start_voice_task(delegated.task);
+            let Some((call_id, prompt)) = voice::settle_voice_task(&mut session, delegated, answer)
+            else {
+                needs_draw = true;
+                continue;
+            };
             let mut held = Held {
                 session: &mut session,
                 conversation: &mut conversation,
@@ -3148,10 +3162,10 @@ fn event_loop(
                 settings: &settings,
                 run_settings: &run_settings,
             };
-            suggesting = held.submit_with_author(terminal, config, prompt, Wrote::TheDriver)?;
+            suggesting = held.submit_with_author(terminal, config, prompt, Wrote::AVoiceModel)?;
             let summary = held.session.voice_task_summary_since(before);
             if let Some(handle) = held.session.voice_handle() {
-                handle.complete_task(delegated.call_id, summary);
+                handle.complete_task(call_id, summary);
             }
             needs_draw = true;
             continue;
@@ -3172,7 +3186,7 @@ fn event_loop(
         // not over the Sessions screen. It waits, with the thread, until then. The decision is the
         // one every moment's plugin hook goes through (PLUGIN-7).
         if let Some(watching) = watching.as_ref()
-            && may_put_a_plugin_question(&session)
+            && may_put_a_question(&session)
         {
             let mut asking = crate::confirm::TerminalConfirmer::new(terminal, session.wheel_rows());
             needs_draw |= watching.serve(&mut asking);

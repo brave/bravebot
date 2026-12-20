@@ -24,6 +24,9 @@ pub enum Provenance {
     TypedWithSessions(String),
     /// A sentence this program wrote.
     Driver,
+    /// A task a voice model handed over from microphone audio, which the person confirmed with a
+    /// key before the turn. The words are the model's and not this program's.
+    VoiceTask,
     /// The model's own earlier words, sent back to it.
     Planner,
     /// A file somebody named or vouched for, which the kernel judged trusted.
@@ -52,6 +55,7 @@ impl Provenance {
             Self::TypedWithFiles => t!(request_label_typed_with_files).to_string(),
             Self::TypedWithSessions(_) => t!(request_label_typed_with_sessions).to_string(),
             Self::Driver => t!(request_label_driver).to_string(),
+            Self::VoiceTask => t!(request_label_voice_task).to_string(),
             Self::Planner => t!(request_label_planner).to_string(),
             Self::TrustedFile(path) => t!(request_label_trusted_file, path = path),
             Self::Trusted(what) => t!(request_trusted, what = what),

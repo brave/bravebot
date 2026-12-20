@@ -3876,6 +3876,9 @@ where
     // The line and what its `@session:` mentions bring are one message, as a pasted picture
     // is, and recorded the way an interjection is: the id and the count, never the words.
     let mut said = task.prompt.clone();
+    if task.from_a_voice_task {
+        policy.admit_voice_task(said.chars().count());
+    }
     for (id, text) in &task.session_excerpts {
         policy.admit_session_excerpt(id, text.chars().count());
         said.push_str("\n\n");
@@ -3973,6 +3976,9 @@ where
     // and by the time a transcript is being drawn the sentence is all that is left to go on.
     match &task.composed {
         Some(composed) => conversation.push_composed(submitted, composed.clone()),
+        None if task.from_a_voice_task => {
+            conversation.push_composed_from(submitted, Composed::Written, Provenance::VoiceTask)
+        }
         None if task.driver_wrote_the_prompt => {
             conversation.push_composed_from(submitted, Composed::Written, Provenance::Driver)
         }

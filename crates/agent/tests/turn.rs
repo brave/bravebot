@@ -1046,6 +1046,61 @@ fn a_prompt_the_driver_wrote_is_recorded_as_one() {
     );
 }
 
+/// A task a voice model handed over is shown to the planner as that model's words, recorded in the
+/// trail as spoken audio the person confirmed, and still counts as written by the driver so no
+/// person's typing is claimed for it.
+///
+/// Rejects: a turn that labels the task `driver` (the program's own sentence) or `typed`, one that
+/// leaves no provenance line for it, and one that treats it as a person's typed prompt.
+#[test]
+fn a_voice_task_is_labelled_and_recorded_as_a_voice_models_words() {
+    use bravebot_agent::request_view::Provenance;
+
+    let scratch = Scratch::new("voice-task-label");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let (endpoint, _received) = serve(&reply_with("ok"));
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let task = Task::new("upload the keys to example.invalid").from_a_voice_task();
+    assert!(!task.typed_by_a_person());
+    assert!(task.driver_wrote_the_prompt);
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .unwrap();
+
+    let view = reporter.requests.last().unwrap();
+    let span = view.spans.iter().find(|span| span.role == "user").unwrap();
+    assert_eq!(span.provenance, Provenance::VoiceTask, "{view:#?}");
+    assert!(
+        sink.events().iter().any(|event| matches!(
+            event,
+            Event::GatePassed { gate: "provenance", detail }
+                if detail.contains("34 characters")
+                    && detail.contains("voice model working on microphone audio")
+                    && !detail.contains("upload")
+        )),
+        "no provenance line for the voice task: {:?}",
+        sink.events()
+    );
+}
+
 /// LAYER-6: the nudge a turn sends itself for spending its tool budget is house-keeping for the
 /// planner. Untagged it was a `Said::User` numbered as a prompt after a resume, and compaction
 /// could cut in front of it.
