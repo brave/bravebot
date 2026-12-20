@@ -6,6 +6,8 @@
 
 #![allow(clippy::unwrap_used, reason = "integration tests unwrap fixture setup")]
 
+mod common;
+
 use bravebot_config::Secret;
 use bravebot_core::event::NullSink;
 use bravebot_core::permissions::Permissions;
@@ -24,6 +26,7 @@ use std::time::{Duration, Instant};
 /// listener is the assertion: it receives the `CONNECT` and answers it with a refusal.
 #[test]
 fn a_wss_voice_mint_goes_to_the_configured_proxy_and_is_not_held_to_loopback() {
+    common::without_proxy_variables();
     let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
     proxy.set_nonblocking(true).unwrap();
     let proxy_uri = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());

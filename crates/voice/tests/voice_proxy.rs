@@ -6,6 +6,8 @@
 
 #![allow(clippy::unwrap_used, reason = "integration tests unwrap fixture setup")]
 
+mod common;
+
 use bravebot_config::Secret;
 use bravebot_core::event::NullSink;
 use bravebot_core::permissions::Permissions;
@@ -25,6 +27,7 @@ use std::time::Duration;
 /// assertion: it is never dialed, while the endpoint received the key on a request of its own.
 #[test]
 fn a_ws_voice_connection_sends_nothing_to_a_configured_proxy() {
+    common::without_proxy_variables();
     let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
     proxy.set_nonblocking(true).unwrap();
     let proxy_uri = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
