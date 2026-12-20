@@ -180,6 +180,52 @@ fn a_pool_that_is_not_a_string_is_refused_before_a_board_is_declared() {
     assert!(board.is_none());
 }
 
+/// TEAMBOARD-11, DELEGATE-42, DELEGATE-44, DELEGATE-56, DELEGATE-57. The description the planner reads
+/// says, for a board of either form, that its delegates may call `message_session`, name any task
+/// of the board and also give `to`, `*` and `group`; that the text arrives at the recipient's next
+/// request as advice, not as a vote, a command or the release of a held task; that it starts no
+/// task; and that only a shared-goal board's delegates are offered `wait_for_message`. It claims no
+/// absence of a subset or broadcast channel, which the code has.
+///
+/// Rejects: a description that names `message_session` only in the shared-goal sentence, so a
+/// planner told to build a team of explicit tasks cannot say its delegates may message each
+/// other; one that limits the target to a dependency; one that leaves out the timing or the
+/// limits on what a message does; and one that says no subset or broadcast channel exists.
+#[test]
+fn the_team_board_description_tells_the_planner_what_a_boards_delegates_may_send_each_other() {
+    let mut tools = Vec::new();
+    offer_team_board(&mut tools, &["reader".to_string()], &[]);
+    let said = super::tool_descriptions::description_of(&tools, "team_board");
+    let flat = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    for stated in [
+        "The delegates of a board, of either form, may call message_session",
+        "unless their definition's tools line leaves it out",
+        "Its target may be any task on the board, not only a dependency",
+        "to takes a list of task ids or \"*\" for every other task",
+        "On a shared-goal board it also takes group, the name of a group you declared with groups",
+        "The text reaches the recipient at the start of its next request, as advice and not as \
+         the person's words",
+        "It is not a vote, a command or a release of a held task, and it starts no task",
+        "Only the delegates of a shared-goal board are also offered wait_for_message",
+    ] {
+        assert!(
+            flat.contains(stated),
+            "the description lacks {stated:?}: {said}"
+        );
+    }
+    for stale in [
+        "no subset",
+        "no broadcast",
+        "no private group",
+        "only to a dependency",
+    ] {
+        assert!(
+            !flat.contains(stale),
+            "the description says {stale:?}: {said}"
+        );
+    }
+}
+
 /// DELEGATE-63. A task's `pool` is offered to the planner only where the person declared a pool, and
 /// then it accepts exactly the declared names.
 ///

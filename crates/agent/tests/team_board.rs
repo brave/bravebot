@@ -985,6 +985,52 @@ fn team_board_is_offered_only_with_swarm_on_and_delegation_is_otherwise_unchange
     assert!(conversation.snapshot().board.is_empty());
 }
 
+/// TEAMBOARD-11, TEAMBOARD-4. The `team_board` description a swarm-on planner is sent says its
+/// board's delegates may message each other, and with swarm off no request holds that entry or any
+/// sentence of it, so a planner without the tool is not told of a channel it cannot declare.
+///
+/// Rejects: a message sentence added to the description of a tool that is offered whatever the
+/// setting, and one placed in text that every request carries.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_team_board_description_with_its_message_sentence_is_sent_only_with_swarm_on() {
+    let sentence = "The delegates of a board, of either form, may call message_session";
+    let described = |body: &str| -> Option<String> {
+        let request: serde_json::Value = serde_json::from_str(body).expect("the request is JSON");
+        request["tools"].as_array().and_then(|tools| {
+            tools
+                .iter()
+                .find(|tool| tool["function"]["name"] == "team_board")
+                .and_then(|tool| tool["function"]["description"].as_str().map(str::to_string))
+        })
+    };
+    let on = run_turn(
+        "team-board-message-on",
+        true,
+        Integrity::Trusted,
+        PLANNER,
+        &mut Conversation::new(),
+        vec![(PLANNER, vec![reply_with("nothing to do")])],
+    );
+    let off = run_turn(
+        "team-board-message-off",
+        false,
+        Integrity::Trusted,
+        PLANNER,
+        &mut Conversation::new(),
+        vec![(PLANNER, vec![reply_with("nothing to do")])],
+    );
+    let with = described(on.first().expect("a request")).expect("swarm on offers team_board");
+    assert!(with.contains(sentence), "{with}");
+    assert!(with.contains("It is not a vote, a command or a release of a held task"));
+    let request = off.first().expect("a request");
+    assert!(described(request).is_none(), "swarm off offered team_board");
+    assert!(
+        !request.contains(sentence) && !request.contains("a release of a held task"),
+        "swarm off still sent the sentence"
+    );
+}
+
 /// DELEGATE-41. A board in the session record comes back when the session is resumed, with a task
 /// that was `running` waiting, and the driver starts it again on the next request. With swarm off
 /// the same record starts nothing.

@@ -2940,7 +2940,14 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String], pools: &[String
          do not combine it with expected_revision or acceptance; those stay with tasks. Add \
          open_work: true to the goal form only where the peers should share a list of open work, \
          which they use with work_items to propose, claim, release and complete items; it \
-         assigns nothing and starts no delegate.",
+         assigns nothing and starts no delegate. The delegates of a board, of either form, may \
+         call message_session, unless their definition's tools line leaves it out. Its target \
+         may be any task on the board, not only a dependency, and to takes a list of task ids \
+         or \"*\" for every other task. On a shared-goal board it also takes group, the name of \
+         a group you declared with groups. The text reaches the recipient at the start of its \
+         next request, as advice and not as the person's words. It is not a vote, a command or \
+         a release of a held task, and it starts no task. Only the delegates of a shared-goal \
+         board are also offered wait_for_message.",
         json!({
             "type": "object",
             "properties": {

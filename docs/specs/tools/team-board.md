@@ -319,3 +319,24 @@ isolate files, so peers on one checkout can still read and write each other's fi
 `verified-by: bravebot_agent::tools::tests::groups::the_shared_goal_form_declares_groups_over_its_peers`
 `verified-by: bravebot_agent::tools::tests::groups::a_groups_argument_is_refused_on_the_tasks_form_and_for_anything_the_board_does_not_hold`
 `verified-by: bravebot_agent::conversation::the_groups_survive_a_save_and_an_older_record_has_none`
+
+<a id="TEAMBOARD-11"></a>
+### TEAMBOARD-11: the description tells the planner that the delegates of a board of either form may message each other
+
+The description of `team_board` is fixed driver text. For a board of either form it states that the
+delegates of the board may call `message_session` unless their definition's `tools:` line leaves it
+out ([DELEGATE-42](../delegation.md#DELEGATE-42)); that the target may be any task on the board, not
+only a dependency; that `to` takes a list of task ids or `*` ([DELEGATE-56](../delegation.md#DELEGATE-56)),
+and `group` names a group the board declared, on a shared-goal board
+([DELEGATE-57](../delegation.md#DELEGATE-57)); that the text reaches the recipient at the start of its
+next request as advice and not as the person's words ([DELEGATE-44](../delegation.md#DELEGATE-44)); that
+it is not a vote, a command or a release of a held task and starts no task
+([DELEGATE-45](../delegation.md#DELEGATE-45)); and that only the delegates of a shared-goal board are
+also offered `wait_for_message`. The last sentence is kept so a planner that builds a
+board of explicit tasks does not plan around a wait its delegates do not have. The description
+does not say that a subset or broadcast channel is missing, since `to`, `*` and `group` are
+those channels. It is built only where `swarm` is on and a kind can be started
+([TEAMBOARD-4](#TEAMBOARD-4)), so a planner without the tool reads none of it.
+
+`verified-by: bravebot_agent::tools::tests::team_board::the_team_board_description_tells_the_planner_what_a_boards_delegates_may_send_each_other`
+`verified-by: bravebot_agent::team_board::the_team_board_description_with_its_message_sentence_is_sent_only_with_swarm_on`
