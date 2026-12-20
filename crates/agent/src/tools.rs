@@ -8641,31 +8641,64 @@ fn cell_request(arguments: &Value) -> Result<Option<CellRequest>, String> {
 
 /// The passages an `edit_file` call carries: the `edits` array, or the single `old_text` and
 /// `new_text` pair, never both.
-fn edit_pairs(arguments: &Value) -> Result<Vec<EditPair>, &'static str> {
+///
+/// A refusal for an entry of `edits` names it as `edit N of M`, as a refusal of a passage does
+/// (EDIT-6), and is made of the entry's number and the names of its keys, so none of the text the
+/// planner gave is repeated.
+fn edit_pairs(arguments: &Value) -> Result<Vec<EditPair>, String> {
     let Some(edits) = arguments.get("edits") else {
         let Some(old_text) = argument(arguments, "old_text") else {
-            return Err("error: 'old_text' is required and must be a string, or give 'edits'");
+            return Err(
+                "error: 'old_text' is required and must be a string, or give 'edits'".into(),
+            );
         };
         let Some(new_text) = argument(arguments, "new_text") else {
-            return Err("error: 'new_text' is required and must be a string");
+            return Err("error: 'new_text' is required and must be a string".into());
         };
         return Ok(vec![(old_text, new_text)]);
     };
     if arguments.get("old_text").is_some() || arguments.get("new_text").is_some() {
-        return Err("error: give either 'edits' or 'old_text' and 'new_text', not both");
+        return Err("error: give either 'edits' or 'old_text' and 'new_text', not both".into());
     }
     let Some(edits) = edits.as_array().filter(|edits| !edits.is_empty()) else {
-        return Err("error: 'edits' must be a non-empty array of old_text and new_text pairs");
+        return Err(
+            "error: 'edits' must be a non-empty array of old_text and new_text pairs".into(),
+        );
     };
     edits
         .iter()
-        .map(|pair| {
+        .enumerate()
+        .map(|(at, pair)| {
             let old_text = argument(pair, "old_text");
             let new_text = argument(pair, "new_text");
-            old_text.zip(new_text)
+            old_text.zip(new_text).ok_or_else(|| {
+                format!(
+                    "error: edit {} of {}: {}; each entry of 'edits' needs 'old_text' and \
+                     'new_text' strings. No edit in this call was applied",
+                    at + 1,
+                    edits.len(),
+                    entry_fault(pair)
+                )
+            })
         })
-        .collect::<Option<Vec<_>>>()
-        .ok_or("error: every entry of 'edits' needs 'old_text' and 'new_text' strings")
+        .collect()
+}
+
+/// What is wrong with an `edits` entry that is not a pair of strings, said of its keys alone.
+fn entry_fault(entry: &Value) -> String {
+    if !entry.is_object() {
+        return "the entry is not an object".into();
+    }
+    let fault = |key: &str| match entry.get(key) {
+        Some(Value::String(_)) => None,
+        Some(_) => Some(format!("'{key}' is not a string")),
+        None => Some(format!("'{key}' is missing")),
+    };
+    [fault("old_text"), fault("new_text")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 /// What `edit_file` says of `cell` on a file that is not a `.ipynb` (EDIT-8). Fixed text, said

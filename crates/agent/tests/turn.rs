@@ -117614,12 +117614,12 @@ fn a_malformed_edits_argument_is_refused_without_asking_or_writing() {
         (
             "edit-many-no-new-text",
             r#"{"path":"a.txt","edits":[{"old_text":"alpha"}]}"#,
-            "'old_text' and 'new_text' strings",
+            "edit 1 of 1: 'new_text' is missing;",
         ),
         (
             "edit-many-number",
             r#"{"path":"a.txt","edits":[{"old_text":"alpha","new_text":7}]}"#,
-            "'old_text' and 'new_text' strings",
+            "edit 1 of 1: 'new_text' is not a string;",
         ),
     ];
     for (name, arguments, refusal) in malformed {
@@ -117628,6 +117628,105 @@ fn a_malformed_edits_argument_is_refused_without_asking_or_writing() {
         assert!(seen.is_empty(), "{name} reached the prompt");
         assert!(second.contains(refusal), "{name}: {second}");
     }
+}
+
+/// A refusal for an entry of `edits` that is not a complete pair of strings names the entry as
+/// `edit N of M`, names each field that is missing or not a string, and says that no edit was
+/// applied, so the planner corrects the one entry instead of guessing which was meant.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_malformed_edits_entry_is_named_by_number_and_field() {
+    let applied = "No edit in this call was applied";
+    let needs = "each entry of 'edits' needs 'old_text' and 'new_text' strings";
+    let named = [
+        (
+            "edit-entry-first",
+            r#"{"path":"a.txt","edits":[
+                {"old_text":"alpha"},
+                {"old_text":"alpha","new_text":"ALPHA"}]}"#,
+            "edit 1 of 2: 'new_text' is missing",
+        ),
+        (
+            "edit-entry-later",
+            r#"{"path":"a.txt","edits":[
+                {"old_text":"alpha","new_text":"ALPHA"},
+                {"path":"a.txt","why":"x"}]}"#,
+            "edit 2 of 2: 'old_text' is missing and 'new_text' is missing",
+        ),
+        (
+            "edit-entry-no-old-text",
+            r#"{"path":"a.txt","edits":[{"new_text":"ALPHA"}]}"#,
+            "edit 1 of 1: 'old_text' is missing;",
+        ),
+        (
+            "edit-entry-no-new-text",
+            r#"{"path":"a.txt","edits":[
+                {"old_text":"alpha","new_text":"ALPHA"},
+                {"old_text":"alpha"},
+                {"old_text":"alpha","new_text":"ALPHA"}]}"#,
+            "edit 2 of 3: 'new_text' is missing;",
+        ),
+        (
+            "edit-entry-not-a-string",
+            r#"{"path":"a.txt","edits":[{"old_text":"alpha","new_text":["x"]}]}"#,
+            "edit 1 of 1: 'new_text' is not a string;",
+        ),
+        (
+            "edit-entry-null",
+            r#"{"path":"a.txt","edits":[{"old_text":null,"new_text":"x"}]}"#,
+            "edit 1 of 1: 'old_text' is not a string;",
+        ),
+        (
+            "edit-entry-missing-and-not-a-string",
+            r#"{"path":"a.txt","edits":[{"new_text":7}]}"#,
+            "edit 1 of 1: 'old_text' is missing and 'new_text' is not a string;",
+        ),
+        (
+            "edit-entry-not-an-object",
+            r#"{"path":"a.txt","edits":[
+                {"old_text":"alpha","new_text":"ALPHA"},
+                "alpha"]}"#,
+            "edit 2 of 2: the entry is not an object;",
+        ),
+        (
+            "edit-entry-a-number",
+            r#"{"path":"a.txt","edits":[7]}"#,
+            "edit 1 of 1: the entry is not an object;",
+        ),
+    ];
+    for (name, arguments, refusal) in named {
+        let (after, seen, second) = run_one_edit(name, "alpha\n", arguments);
+        assert_eq!(after, "alpha\n", "{name} wrote the file");
+        assert!(seen.is_empty(), "{name} reached the prompt");
+        let result = second
+            .split_once("Result of edit_file:")
+            .unwrap_or_else(|| panic!("{name}: no edit result in {second}"))
+            .1;
+        assert!(result.contains(refusal), "{name}: {result}");
+        assert!(result.contains(needs), "{name}: {result}");
+        assert!(result.contains(applied), "{name}: {result}");
+    }
+}
+
+/// The refusal for a malformed entry is made of the entry's number and the names of the keys. The
+/// text the planner put in the entry's other field is not repeated back.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_malformed_edits_entry_refusal_repeats_none_of_the_text_given() {
+    let (_, _, second) = run_one_edit(
+        "edit-entry-echo",
+        "alpha\n",
+        r#"{"path":"a.txt","edits":[{"old_text":"MARKER-OLD-TEXT"}]}"#,
+    );
+    let result = second
+        .split_once("Result of edit_file:")
+        .expect("the second request carries the edit result")
+        .1;
+    assert!(
+        result.contains("edit 1 of 1: 'new_text' is missing"),
+        "{result}"
+    );
+    assert!(!result.contains("MARKER-OLD-TEXT"), "{result}");
 }
 
 /// TURN-9: a call the planner makes for the third time running is held, and the person is asked.
