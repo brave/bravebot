@@ -18,6 +18,7 @@ use crate::oauth::{Bearer, Unsigned};
 use crate::protocol::{
     Listing, PromptListing, PromptResult, RpcRequest, RpcResponse, ToolOutput, ToolResult,
     call_params, declares_prompts, get_prompt_params, initialize_params, paged, paged_prompts,
+    tolerant_decode,
 };
 use crate::{McpError, McpResult, log_step, malformed, named};
 use bravebot_core::capability::{Capability, ServerAlias};
@@ -225,8 +226,8 @@ impl HttpServer {
             ))
         })?;
 
-        let parsed: RpcResponse = serde_json::from_str(payload)
-            .map_err(|e| malformed(format!("reply to {method}"), &e))?;
+        let parsed: RpcResponse =
+            tolerant_decode(payload).map_err(|e| malformed(format!("reply to {method}"), &e))?;
 
         if let Some(error) = parsed.error {
             // The code and the method are structure, and they are the whole of what is reported:
