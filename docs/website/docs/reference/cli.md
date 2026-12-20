@@ -138,6 +138,7 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--accept-edits` | for a one-shot run, write files without asking; commands, fetches and a write that would create a credential are still refused ([below](#--accept-edits)) |
 | `--auto` | open a one-shot run or a session in the auto permission mode, where a classifier answers a confined command and the first fetch of a URL ([below](#--auto)) |
 | `--dangerously-skip-permissions` | bypass every permission check; recommended only for a sandbox with no internet access |
+| `--dangerously-disable-quarantine` | start one new session with quarantine off, as `"quarantine": { "enabled": false }` in your settings file does ([below](#--dangerously-disable-quarantine)) |
 | `--dangerously-bypass-approvals-and-sandbox` | as `--dangerously-skip-permissions` with `--sandbox off`: nothing is asked, a language server's start included, and no program is confined; refused where that flag is, and beside a `--sandbox` other than `off` |
 | `-h`, `--help` | show the help |
 | `-V`, `--version` | show the version |
@@ -987,6 +988,30 @@ they are then released.
 It outranks both standing answers, a recorded `off` included, because it is the narrowest in time.
 There is no flag the other way: for one run without it, change the file the standing answer is kept
 in. See [Vetting](../security/vetting.md).
+
+## `--dangerously-disable-quarantine`
+
+```sh
+bravebot --dangerously-disable-quarantine
+bravebot --dangerously-disable-quarantine -p "summarise this page: https://example.com"
+```
+
+Starts one new session with quarantine off. It is the second way to do what the
+[`quarantine`](../customize/configuration.md#quarantine) key in `~/.bravebot/settings.json` does.
+The model receives what files, commands, fetches, searches and MCP servers return, with no vetting
+and none of the protection described in [Security](../security/security.md#turning-quarantine-off).
+Labels, the rules about what may leave your machine, your permission rules and the sandbox stay in
+force. The session says quarantine is off at the start, in `/status` and in the audit trail, as it
+does for the key.
+
+It works with a new session in the interactive terminal, with `--plain` and with a one-shot `-p` run.
+It is refused beside `--resume`, `--continue` and `--fork`, and beside any command that is not a
+session, because a session keeps the value it started with and a resume ignores the setting of the
+day. It is refused where an administrator's file sets `quarantine.enabled` to `true`. A project file,
+a local file or a `--settings` file still cannot turn quarantine off.
+
+A session started with `--bg` does not carry the flag, and the line printed when you leave a session
+does not include it, since a resume does not need it.
 
 ## `doctor`
 

@@ -412,6 +412,10 @@ pub struct Session {
     /// editing style is, and off until one of the three routes says otherwise. Held on the session
     /// because a turn is built from it and because the `a` key changes it mid-session.
     vetting: bool,
+    /// Whether quarantine is off for this session: decided when the session was created, stored in
+    /// its record, and read back from the record on a resume or a fork. Never read from the
+    /// settings again, so a key edited mid-session or since the session began changes nothing here.
+    quarantine_off: bool,
     /// Configurable keybindings for navigation and shortcuts.
     bindings: crate::keybindings::Keybindings,
     /// The keys the Sessions screen answers (SCREEN-14), and what was refused when they were read.
@@ -1486,6 +1490,9 @@ impl Session {
             // Asking, until a flag, a recorded choice or a settings key says otherwise. A session
             // constructed by a test reads nothing from disk and asks.
             vetting: false,
+            // Quarantine on, until the opening of a new session reads the home setting or the
+            // opening of a resumed one reads its record.
+            quarantine_off: false,
             bindings: crate::keybindings::Keybindings::default(),
             sessions_keys: crate::sessions_keys::SessionsKeys::default(),
             sessions_keys_refused: Vec::new(),

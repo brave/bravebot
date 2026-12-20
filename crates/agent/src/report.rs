@@ -240,6 +240,13 @@ pub fn vetting_in_bypass() -> String {
     bravebot_i18n::t!(session_vetting_in_bypass).to_string()
 }
 
+/// What a session that opened with quarantine off says about it: once at the top of the
+/// transcript, and after the flags line in the plain and one-shot clients. Static text, so nothing
+/// a file or a page held reaches it. A session with quarantine on says nothing.
+pub fn quarantine_off_notice() -> String {
+    bravebot_i18n::t!(session_quarantine_off).to_string()
+}
+
 use crate::diff::Change;
 use bravebot_core::todo::Row;
 use bravebot_core::vetting::Checking;

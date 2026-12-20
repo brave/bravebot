@@ -57,6 +57,13 @@ pub fn update_check(selected: Option<&Path>) -> Option<bool> {
     layers(None, selected).update_check()
 }
 
+/// Whether quarantine is off, read as the terminal reads it: the home layer's setting, which no
+/// project file can turn on. Only a NEW session reads this; a resumed or forked one takes the value
+/// stored with its record (`bravebot_session::store::quarantine_off_for`).
+pub fn quarantine_off(settings: &Settings) -> bool {
+    settings.quarantine_off()
+}
+
 /// Whether a safe verdict releases quarantined content with nobody asked, resolved as the terminal does.
 pub fn auto_vetting(settings: &Settings) -> bool {
     resolve_vetting(settings, bravebot_session::store::load_vetting())

@@ -917,6 +917,19 @@ pub fn auto_vetting(settings: &bravebot_config::Settings) -> bool {
     )
 }
 
+/// Whether a session runs with quarantine off, decided in one place for every front end.
+///
+/// A new session takes the home-layer setting of the day (`setting`, from
+/// `Settings::quarantine_off`). A resumed or forked session takes the value stored with it
+/// (`stored`, from `Handle::quarantine_off` or `Record::quarantine_off`) and ignores the setting:
+/// somebody who turns the key off today must not change what an older session already meant, and
+/// somebody who turns it back on must not leave an old session running without the check it was
+/// opened under. The result is what a front end passes to `Handle::with_quarantine_off` for a new
+/// session and to `Task::with_quarantine_off` for every turn.
+pub fn quarantine_off_for(is_resume: bool, stored: bool, setting: bool) -> bool {
+    if is_resume { stored } else { setting }
+}
+
 /// Read the answer out of the file's contents.
 ///
 /// Separate from the I/O so the rules are testable. Exactly the two words, after trimming: a blank
@@ -1596,6 +1609,51 @@ and this?
             Some(Effort::High),
             "a level spelled in capitals is the same request"
         );
+    }
+
+    /// A new session takes the home-layer setting of the day, in both directions. Rejects a front
+    /// end that ignores the setting for a new session (always on, or always off).
+    #[test]
+    fn a_new_session_reads_the_home_setting_and_stores_it() {
+        // `stored` is the default of a handle that has not been given a value; it is not read.
+        for stored in [false, true] {
+            assert!(quarantine_off_for(false, stored, true));
+            assert!(!quarantine_off_for(false, stored, false));
+        }
+    }
+
+    /// QUARANTINE-7: a process that was given the flag still lets a resumed session keep what it
+    /// started with, in both directions, since a resume passes `is_resume` and so never reads the
+    /// setting (which is where the flag is read), and a new session started with the flag is stored
+    /// as off. Rejects: a resume of an ON session that the flag turns off, and a resume of an OFF
+    /// session that anything turns on.
+    #[test]
+    fn the_flag_reaches_a_new_session_only_and_a_resume_keeps_its_stored_value() {
+        // The flag is part of the `setting` argument: `Settings::quarantine_off` is true under it.
+        let flag_given = true;
+        assert!(
+            quarantine_off_for(false, false, flag_given),
+            "a new session"
+        );
+        assert!(
+            !quarantine_off_for(true, false, flag_given),
+            "a resumed ON session"
+        );
+        assert!(
+            quarantine_off_for(true, true, !flag_given),
+            "a resumed OFF session"
+        );
+    }
+
+    /// A resumed or forked session takes the stored value and ignores the setting of the day.
+    /// Rejects a resume that reads the setting: a key turned off today would take the check away
+    /// from an older session, and a key turned back on would put it on one opened without it.
+    #[test]
+    fn a_resumed_session_ignores_the_setting_of_the_day() {
+        for setting in [false, true] {
+            assert!(quarantine_off_for(true, true, setting));
+            assert!(!quarantine_off_for(true, false, setting));
+        }
     }
 
     /// Both answers round-trip, and off is an answer rather than absence: somebody who turned

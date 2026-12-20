@@ -332,6 +332,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
+| `quarantine.enabled` | your own file alone; every other file naming it is ignored and reported. A managed file's `enabled: true` is read and keeps it on, and its `false` is ignored and reported |
 | `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
@@ -444,6 +445,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `crashReports` | `false` stops crash reports being written and sent. Read from your own file only ([below](#crashreports)) |
 | `usagePing` | `false` stops the daily usage ping. Read from your own file only ([below](#usageping)) |
 | `vetting` | whether quarantined content is checked without asking you ([below](#vetting)) |
+| `quarantine` | `{ "enabled": false }` turns quarantine off for the sessions you start. Read from your own file only ([below](#quarantine)) |
 
 In `env`, only string values: a number or a boolean is skipped rather than coerced, so write `"1"` and
 `"true"`. Every name in the block is read rather than a chosen subset.
@@ -2058,6 +2060,49 @@ could otherwise turn the asking off for whoever opened it.
 :::
 
 A choice you record for yourself while working outranks this file, and a flag outranks both.
+
+### `quarantine`
+
+```json
+{ "quarantine": { "enabled": false } }
+```
+
+Whether the model reads what a session reads. It is **on until you turn it off**: only the boolean
+`false` turns it off, and `"false"` as a string, a number, a missing key or anything else leaves it
+on. With it off, the files the model reads, the output of commands, fetched pages, search results and
+the results of MCP tools reach the model as text. No reference is made for them, you are not asked
+to vouch for a file, nothing is checked, and the model is not offered `vet_content`, `read_output` or
+`spawn_processor`. A picture is still held back. Labels, the rules about what may leave your machine,
+your permission rules, the sandbox and the mode keep deciding as before.
+
+The cost is that a page, a file or a server's reply can carry instructions that the model reads as
+instructions. What it can then do is what your rules and the sandbox allow, and the structural
+protection described in [Security](../security/security.md#turning-quarantine-off) does not apply to
+that session. Turn it off only on a machine and for work where you accept that.
+
+:::note
+**This key is read from `~/.bravebot/settings.json` alone, when a new session starts.** A
+`.bravebot/settings.json` or `.bravebot/settings.local.json` in a checkout, and the file `--settings`
+names, are reported by `doctor` rather than obeyed, so a repository you just cloned cannot turn
+quarantine off. A file an administrator writes can keep it on with `"enabled": true`; its `false` is
+ignored and reported ([Settings pinned by an administrator](managed-settings.md)).
+:::
+
+The session keeps the value it started with. Resuming or forking a session uses the stored value
+whatever the file says now, and a session saved before this key existed reads as on. A session
+started with quarantine on cannot turn it off. A session with it off is recorded once in the audit
+trail and shown in `/status`. The terminal client, the plain client, a one-shot run and ACP say so at
+the start. The desktop window is told but does not show a notice yet. A delegate the session starts
+has it off as well. A new incognito session reads the
+key too and stores nothing. Remove the key or set it to `true` to turn quarantine on for the next
+session.
+
+The flag [`--dangerously-disable-quarantine`](../reference/cli.md#--dangerously-disable-quarantine) is
+the other way to start a new session with quarantine off, for that one session. It differs from the
+key in what it is refused beside: `--resume`, `--continue`, `--fork`, any command that is not a
+session, and an administrator's file with `"enabled": true`. A background session does not carry it,
+and the line shown when you leave a session does not include it, since a resume keeps the value the
+session started with.
 
 ## Pinned by an administrator
 

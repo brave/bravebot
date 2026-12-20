@@ -1314,7 +1314,7 @@ here too. The ones that do not are what this file exists for.
 | what safehouse relies on | in bravebot |
 | --- | --- |
 | a label is a frozen pair of enums with no string field, so it cannot carry a secret | **holds, structurally.** `Label` here is the same shape, two enums and no string field ([LABEL-1](labels.md#LABEL-1)), and [CRED-1](#CRED-1) adds that a secret never becomes a labelled value at all |
-| call parameters are decided from trusted data, with no dirty context | **holds.** Untrusted content never enters the planner ([LABEL-3](labels.md#LABEL-3)), and a decision may be taken only from trusted content ([LABEL-5](labels.md#LABEL-5)) |
+| call parameters are decided from trusted data, with no dirty context | **holds.** With quarantine on, untrusted content never enters the planner ([LABEL-3](labels.md#LABEL-3)), and a decision may be taken only from trusted content ([LABEL-5](labels.md#LABEL-5)) |
 | both model calls are SDK calls, and the key travels in a header the model never sees | **holds.** A request carries the key in an `authorization` header, and the body is the conversation |
 | the environment is read in one place, so it is not an exposure surface | **fails.** The signing key is read in one place and withheld from a subprocess, with the exception [CRED-14](#CRED-14) records, but the rest of the person's environment is handed to every program a turn runs, on purpose: [RUN-12](tools/run.md#RUN-12) keeps it because `run aws s3 ls` is an ordinary request |
 | data slots hold fetched API responses, so no slot holds a credential | **fails.** The content here is the working tree, which the inventory below shows is itself where `.env`, `*.pem` and `*.tfvars` live |
@@ -1402,7 +1402,7 @@ carries a registered value.
 comparison is the planner's own arguments and URL, which reach the matcher only after
 `Policy::read_planner_argument` accepted them from a context that has met nothing untrusted
 ([labels.md](labels.md): untrusted bytes never decide anything). A
-context that has met untrusted content is refused there, so the matcher is never handed bytes it
+context that has met untrusted content is refused there, so with quarantine on the matcher is never handed bytes it
 must not read. An argument a filename pattern produced is a name read out of a directory and is not
 compared. No program output, fetched body or child-process payload is compared. The answer is one
 bit and a yes only adds a question: it grants nothing and removes nothing.

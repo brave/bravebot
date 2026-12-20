@@ -19,7 +19,8 @@ Brave Bot is a general-purpose agent, meant as a drop-in replacement for Claude 
 OpenCode. Brave has always shipped user agents, and this one is the user's agent in both senses:
 
 - **Structural resistance to indirect prompt injection:** no untrusted data the agent reads can
-  redirect it, whether a web page, a file, a command's output, a tool's result or an email.
+  redirect it, whether a web page, a file, a command's output, a tool's result or an email, unless
+  you turned quarantine off in your own settings.
 - **As few tokens as possible.**
 - **As fast as it can be.**
 - **Nothing hidden:** what it read and what it decided are on the screen.
@@ -100,7 +101,7 @@ in-tree under [docs/website](docs/website).
 ## How it works
 
 <p align="center">
-  <img src="docs/assets/readme-how-it-works.svg" alt="Instructions in a web page are blocked and never reach the planner. The planner is handed a reference to the page, ref:2, and starts processors that work on it. A processor holds no tools, no memory and no conversation." width="100%">
+  <img src="docs/assets/readme-how-it-works.svg" alt="With quarantine on, instructions in a web page are blocked and never reach the planner. The planner is handed a reference to the page, ref:2, and starts processors that work on it. A processor holds no tools, no memory and no conversation." width="100%">
 </p>
 
 Before data is processed it is labelled as trusted or untrusted and as public or private.

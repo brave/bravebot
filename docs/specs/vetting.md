@@ -398,7 +398,9 @@ in is `inconclusive`, which claims nothing.
 <a id="CHECK-11"></a>
 ### CHECK-11: auto-vetting is off until somebody turns it on, and there are three ways in
 
-Nothing about a check answers a question until a person has said it may. Three routes say so, and
+Nothing about a check answers a question until a person has said it may. A session started with
+quarantine off makes no check and puts no question, whatever these routes say
+([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)). Three routes say so, and
 they differ in how long the answer lasts rather than in what it says:
 
 | Route | Read from | Lasts |

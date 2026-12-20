@@ -48,7 +48,7 @@ fn an_ended_job_revalidates_its_file_proof_before_releasing_output() {
             let effect = authority.capture().begin("independent.txt").unwrap();
             drop(effect);
         }
-        let ended = jobs.ended(OUTPUT_CAP);
+        let ended = jobs.ended(OUTPUT_CAP, false);
         assert_eq!(ended.len(), 1);
         let printed = ended[0]
             .printed
@@ -434,7 +434,7 @@ fn the_account_of_an_ended_job_continues_the_count_of_the_looks_before_it() {
     std::fs::write(&gate, "").unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let ended = loop {
-        let mut ended = jobs.ended(OUTPUT_CAP);
+        let mut ended = jobs.ended(OUTPUT_CAP, false);
         if let Some(ended) = ended.pop() {
             break ended;
         }
@@ -700,7 +700,7 @@ fn a_job_that_exited_before_its_stop_was_read_is_reported_by_its_exit() {
 
     exited_and_asked(&mut jobs);
     let at_the_round: Vec<(String, Outcome)> = jobs
-        .ended(OUTPUT_CAP)
+        .ended(OUTPUT_CAP, false)
         .into_iter()
         .map(|ended| (ended.name, ended.outcome))
         .collect();
@@ -1019,7 +1019,7 @@ fn a_failed_background_python_is_told_the_driver_started_it_with_p_at_the_later_
     let mut jobs = Jobs::new();
     start_a_hardened_and_an_unhardened_failing_python(&mut jobs, &real);
 
-    let mut told = jobs.ended(OUTPUT_CAP);
+    let mut told = jobs.ended(OUTPUT_CAP, false);
     told.sort_by(|a, b| a.name.cmp(&b.name));
 
     let [first, second] = told.as_slice() else {

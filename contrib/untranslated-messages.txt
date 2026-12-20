@@ -60,6 +60,10 @@ fr:cli-acp-refuses-bypass
 fr:cli-acp-sessions-still-working
 fr:cli-acp-takes-nothing-else
 fr:cli-acp-unreadable-line
+fr:cli-disable-quarantine-not-for-a-command
+fr:cli-disable-quarantine-not-with-resume
+fr:cli-disable-quarantine-pinned
+fr:cli-option-dangerously-disable-quarantine
 fr:cli-usage-acp
 fr:cli-usage-schedule
 fr:cli-usage-skill-eval
@@ -186,6 +190,8 @@ fr:doctor-retrieval-off-from
 fr:doctor-retrieval-on
 fr:doctor-settings-auto-environment-ignored
 fr:doctor-settings-private-values-ignored
+fr:doctor-settings-quarantine-ignored
+fr:doctor-settings-quarantine-managed-ignored
 fr:doctor-settings-repeated
 fr:doctor-settings-repeated-key
 fr:doctor-settings-shared-skill-directories-ignored
@@ -567,6 +573,7 @@ fr:session-preview-denied
 fr:session-preview-lines
 fr:session-preview-too-large
 fr:session-preview-unavailable
+fr:session-quarantine-off
 fr:session-startup-input-lost
 fr:sessions-screen-agent-none
 fr:sessions-screen-archive-body
@@ -740,6 +747,9 @@ fr:skill-model-unconfigured
 fr:skill-named-without-its-slash
 fr:stats-unexplained-misses
 fr:status-mcp-servers-unread-manifest
+fr:status-quarantine
+fr:status-quarantine-off
+fr:status-quarantine-where
 fr:status-sandbox-mode
 fr:status-server-openshell
 fr:status-server-openshell-hosts

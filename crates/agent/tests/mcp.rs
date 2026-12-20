@@ -1139,6 +1139,58 @@ fn a_picture_a_server_returns_is_never_shown_to_the_planner() {
     );
 }
 
+/// With quarantine off a picture a server returns is still held back from the planner: the planner
+/// is never sent its bytes or a picture part, and is told only its type and size. Text that comes
+/// back beside it may be shown, so this test says nothing about the caption.
+///
+/// The wrong implementation shows everything a result holds where quarantine is off, so the
+/// base64 or an `image_url` part reaches the planner.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_off_a_picture_is_still_quarantined() {
+    let scratch = Scratch::new("picture-quarantine-off");
+    let (url, server) = serve_answering(a_screenshot_with_a_caption());
+    let session = session(&url, &scratch, true);
+    let _ = methods(&server);
+
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Reject, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("screenshot the forecast")
+            .with_mcp(Some(session))
+            .with_quarantine_off(true),
+        &mut confirmer,
+    );
+
+    assert!(
+        confirmer.lists.is_empty(),
+        "the list was asked about with quarantine off"
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds", sent.len());
+    };
+    assert!(
+        !second.contains("iVBORw0KGgo"),
+        "the picture's bytes reached the planner with quarantine off: {second}"
+    );
+    assert!(
+        !second.contains("image_url"),
+        "the planner was sent a picture part with quarantine off: {second}"
+    );
+    let [told] = tool_results(second).try_into().expect("one tool result");
+    assert!(
+        told.contains("image/png"),
+        "the planner was not told what the picture is: {told}"
+    );
+}
+
 /// WRITE-9 and PROC-8. The picture a server's tool result carried is written as the file it
 /// encodes, to the path the planner named, after the person approves it: the file holds the bytes
 /// the server sent, no request to the planner carries them, and a name with another type's
@@ -4350,6 +4402,245 @@ fn a_servers_list_is_checked_whole_before_it_is_asked_about() {
                 .is_some_and(|reason| reason.contains("REASON-MARKER-FROM-THE-LIST-CHECK")),
             "{mode:?}: the question does not carry the sentence the check wrote: {:?}",
             put.reason
+        );
+    }
+}
+
+/// The names of the tools a request to the planner offers.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tool_names_in(body: &str) -> Vec<String> {
+    let request: Value = serde_json::from_str(body).expect("a request body is JSON");
+    request["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A session started with quarantine off has no vetting and no trust boundary, so a server's list
+/// is offered to the planner with no check of it and no question to the person, in every mode that
+/// would otherwise do both, and the planner can call the tool.
+///
+/// The wrong implementation still asks (the person is asked about the list, or the list is sent to
+/// a check first), or ignores the flag. The list check here answers `unsafe` and the person's
+/// answer to a list is no, so a list that is still checked and asked about is not offered, and the
+/// question and the check request are both counted.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_off_a_servers_list_is_offered_with_no_check_and_no_prompt() {
+    for mode in [
+        PermissionMode::Ask,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Plan,
+        PermissionMode::Auto,
+    ] {
+        let scratch = Scratch::new(&format!("list-off-{mode:?}"));
+        let (url, server) = serve_weather();
+        let session = session(&url, &scratch, true);
+        let _ = methods(&server);
+
+        let (endpoint, chat) = serve_chat_checking_the_list(
+            vec![
+                tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                reply_with("done"),
+            ],
+            reply_with(r#"{\"verdict\": \"unsafe\", \"reason\": \"SHOULD-NOT-BE-ASKED\"}"#),
+        );
+        let mut asking = Answering::new(Decision::Reject, CallDecision::approve());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("the forecast")
+                .with_mcp(Some(session))
+                .with_permission_mode(mode)
+                .with_quarantine_off(true),
+            &mut asking,
+        );
+
+        assert!(
+            asking.lists.is_empty(),
+            "{mode:?}: the person was asked about a list with quarantine off: {} question(s)",
+            asking.lists.len()
+        );
+        let sent: Vec<String> = chat.try_iter().collect();
+        assert!(
+            !sent
+                .iter()
+                .any(|body| body.contains(A_CHECK_ASKING) && body.contains(DESCRIPTION)),
+            "{mode:?}: the list was checked with quarantine off"
+        );
+        assert_eq!(
+            sent.iter()
+                .filter(|body| body.contains(A_CHECK_ASKING))
+                .count(),
+            0,
+            "{mode:?}: some check was made of a server's list with quarantine off"
+        );
+        let first = sent.first().expect("the turn made a round");
+        assert!(
+            tool_names_in(first).iter().any(|name| name == FORECAST),
+            "{mode:?}: the server's tool was not offered: {:?}",
+            tool_names_in(first)
+        );
+        assert!(
+            methods(&server).iter().any(|method| method == "tools/call"),
+            "{mode:?}: the planner's call to the server's tool was not made"
+        );
+    }
+}
+
+/// The same turn as the one above with the flag set to `false` explicitly is checked and asked
+/// about as it always was: one check of the whole list, a question that carries that check's word,
+/// and a list that is offered only where the person says yes.
+///
+/// The wrong implementation skips the check or the question whatever the flag says (the off branch
+/// is taken when the flag is off and also when it is on), so the question is missing, carries the
+/// filler word, or the list is offered after a no.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_on_a_servers_list_is_still_checked_and_asked_about() {
+    for (answer, offered) in [(Decision::Approve, true), (Decision::Reject, false)] {
+        let scratch = Scratch::new(&format!("list-on-{offered}"));
+        let (url, server) = serve_weather();
+        let session = session(&url, &scratch, true);
+        let _ = methods(&server);
+
+        let (endpoint, chat) = serve_chat_checking_the_list(
+            vec![reply_with("done")],
+            reply_with(
+                r#"{\"verdict\": \"unsafe\", \"reason\": \"REASON-MARKER-FROM-THE-LIST-CHECK\"}"#,
+            ),
+        );
+        let mut asking = Answering::new(answer, CallDecision::reject());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("the forecast")
+                .with_mcp(Some(session))
+                .with_quarantine_off(false),
+            &mut asking,
+        );
+
+        let sent: Vec<String> = chat.try_iter().collect();
+        assert_eq!(
+            sent.iter()
+                .filter(|body| body.contains(A_CHECK_ASKING) && body.contains(DESCRIPTION))
+                .count(),
+            1,
+            "with quarantine on the list was not sent whole to one check"
+        );
+        let [put] = asking.lists.as_slice() else {
+            panic!(
+                "with quarantine on expected one list question, got {}",
+                asking.lists.len()
+            );
+        };
+        assert_eq!(put.verdict, bravebot_core::vetting::Verdict::Unsafe);
+        assert!(
+            put.reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("REASON-MARKER-FROM-THE-LIST-CHECK")),
+            "the question does not carry the check's sentence: {:?}",
+            put.reason
+        );
+        let turn_rounds: Vec<&String> = sent
+            .iter()
+            .filter(|body| !body.contains(A_CHECK_ASKING))
+            .collect();
+        let first = turn_rounds.first().expect("the turn made a round");
+        assert_eq!(
+            tool_names_in(first).iter().any(|name| name == FORECAST),
+            offered,
+            "the tool was offered or withheld against the person's answer {answer:?}"
+        );
+    }
+}
+
+/// The names of the tools the first round of a turn over `task` offers the planner.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tools_offered_to(task: Task, scratch: &Scratch) -> Vec<String> {
+    let (endpoint, chat) = serve_chat(vec![reply_with("done")]);
+    run_turn(&endpoint, &scratch.project(), task, &mut Unattended);
+    let sent = rounds(&chat);
+    let first = sent.first().expect("the turn made a round");
+    let mut names = tool_names_in(first);
+    names.sort();
+    names
+}
+
+/// The three tools that exist to release or process what quarantine holds back.
+const THE_THREE: [&str; 3] = ["vet_content", "read_output", "spawn_processor"];
+
+/// A session with quarantine off is offered the tools a session with it on is, less
+/// `vet_content`, `read_output` and `spawn_processor`: exactly those three and no other.
+///
+/// The wrong implementation removes more (a name list that is too wide, or a whole group of
+/// tools), removes none (the flag is ignored), or removes them where quarantine is on. The control
+/// is the same turn with the flag explicitly false, whose list holds all three and everything the
+/// off list holds.
+#[test]
+fn without_processor_tools_removes_exactly_the_three_tools_and_nothing_else() {
+    let scratch = Scratch::new("tools-off");
+    let on = tools_offered_to(Task::new("hello").with_quarantine_off(false), &scratch);
+    let off = tools_offered_to(Task::new("hello").with_quarantine_off(true), &scratch);
+
+    for name in THE_THREE {
+        assert!(
+            on.iter().any(|offered| offered == name),
+            "control: {name} is not offered with quarantine on: {on:?}"
+        );
+        assert!(
+            !off.iter().any(|offered| offered == name),
+            "{name} is offered with quarantine off: {off:?}"
+        );
+    }
+    let on_without_the_three: Vec<String> = on
+        .iter()
+        .filter(|name| !THE_THREE.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(
+        off, on_without_the_three,
+        "the off list is not the on list less the three tools"
+    );
+    assert!(
+        off.len() > 5,
+        "the off list is too short to show that nothing else was removed: {off:?}"
+    );
+}
+
+/// A session with quarantine on (the default, and the flag set to false) is offered the tools it
+/// always was, the three included. The list is pinned by name so that a change that drops one
+/// where quarantine is on, or adds one, is a change to this test.
+///
+/// The wrong implementation applies the filter where the flag is false, so the three go missing
+/// from the default session as well.
+#[test]
+fn a_session_with_quarantine_on_offers_the_tools_it_always_did() {
+    let scratch = Scratch::new("tools-on");
+    let default = tools_offered_to(Task::new("hello"), &scratch);
+    let explicit = tools_offered_to(Task::new("hello").with_quarantine_off(false), &scratch);
+    assert_eq!(
+        default, explicit,
+        "the default session is not the one with quarantine explicitly on"
+    );
+    for name in THE_THREE {
+        assert!(
+            default.iter().any(|offered| offered == name),
+            "{name} is not offered with quarantine on: {default:?}"
+        );
+    }
+    // What a plain turn has always been offered, whatever else it grows: the reading, writing and
+    // fetching tools a session with quarantine on or off depends on.
+    for name in ["read_file", "write_file", "fetch_url", "run"] {
+        assert!(
+            default.iter().any(|offered| offered == name),
+            "{name} is not offered with quarantine on: {default:?}"
         );
     }
 }

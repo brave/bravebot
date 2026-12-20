@@ -41,7 +41,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 4
-      - crates/core/src/policy.rs: 165
+      - crates/core/src/policy.rs: 170
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -123,7 +123,7 @@ guards:
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
       - crates/agent/tests/workspace.rs: 334
-      - crates/core/src/policy.rs: 33
+      - crates/core/src/policy.rs: 34
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2
   - symbol: Labelled::relabel
@@ -187,7 +187,7 @@ guards:
       - crates/agent/src/lsp.rs: 4
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/turn.rs: 17
-      - crates/core/src/policy.rs: 11
+      - crates/core/src/policy.rs: 15
   - symbol: Policy::render_in_place
     sites:
       - crates/agent/src/aside.rs: 1
@@ -273,7 +273,7 @@ guards:
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/tools/work_items.rs: 3
       - crates/agent/src/workspace.rs: 1
-      - crates/core/src/policy.rs: 17
+      - crates/core/src/policy.rs: 18
   - symbol: Policy::promote_confined_read
     sites:
       - crates/agent/src/lsp.rs: 1
@@ -472,7 +472,9 @@ No inputs means no taint.
 <a id="LABEL-3"></a>
 ### LABEL-3: nothing untrusted in the planner's context
 
-Untrusted content is never placed in a message to the model. It is quarantined in a write-once
+Untrusted content is never placed in a message to the model, unless the session was started with
+quarantine off ([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)), which this clause and the ones
+after it do not describe. It is quarantined in a write-once
 slot and the planner is given a **reference**: origin, line count, byte count, label, and for an
 entry out of a listing whether it stands for a file or for a directory the walk stopped at, said once
 in the listing's result for all its entries ([LIST-2](tools/list-files.md#LIST-2)). The
@@ -937,7 +939,7 @@ strength of a file it never saw, and `present` would then quarantine the planner
 Never move this back to the observation.
 
 **This cannot happen today.** A context only becomes untrusted by resuming one that already was,
-and nothing makes one untrusted in the first place: untrusted content is quarantined rather than
+and nothing makes one untrusted in the first place: with quarantine on, untrusted content is quarantined rather than
 shown, and the only place the context absorbs anything is where content was trusted enough to show.
 The gate is here anyway, because what makes that closure safe to rely on is that something refuses
 if it ever stops holding. If a change ever lets untrusted bytes into the planner's context, this is

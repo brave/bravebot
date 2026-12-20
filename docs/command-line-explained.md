@@ -77,7 +77,7 @@ You'll see this notation everywhere in the code. That's all it means.
 
 ## 3. The one rule that matters
 
-> **The planner never sees untrusted text.**
+> **With quarantine on, the planner never sees untrusted text.**
 
 The "planner" is the model that decides what to do next, the thing with the tools. If untrusted
 text gets into its context, it can be steered, and then everything downstream is compromised.
@@ -96,7 +96,7 @@ what it says.
 
 This is the clever part. The planner can *move a reference around* without reading it:
 
-- Pass `ref:3` to `write_file` → the bytes get written, planner never saw them.
+- Pass `ref:3` to `write_file` → the bytes get written, and with quarantine on the planner never saw them.
 - Pass `ref:3` to a **processor** (a separate, disposable model with no tools and no memory)
   and say "fix the bug in this." The processor reads it, produces new content, and that comes
   back as `ref:7`. Also unread. Write `ref:7` to the file.

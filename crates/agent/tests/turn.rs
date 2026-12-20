@@ -8224,6 +8224,107 @@ fn approving_a_plan_is_recorded_as_the_cause_of_leaving_plan_mode() {
     }
 }
 
+/// The details of the entries a trail holds under the `quarantine_off` gate, in the order written.
+fn quarantine_off_entries(sink: &RecordingSink) -> Vec<String> {
+    sink.events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "quarantine_off",
+                detail,
+            } => Some(detail.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The sink of `turns` ordinary turns of one task in one session, with a fresh model reply each.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sink_after_turns(name: &str, task: &Task, turns_taken: usize) -> RecordingSink {
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let replies = (0..turns_taken).map(|_| reply_with("ok")).collect();
+    let (endpoint, _received) = serve_sequence(replies);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    for _ in 0..turns_taken {
+        turns::run(
+            &config,
+            &egress,
+            &workspace,
+            task,
+            &mut bravebot_agent::Unattended,
+            &mut sink,
+        )
+        .expect("turn runs");
+    }
+    sink
+}
+
+/// QUARANTINE-6, TRACE-12: a session that has quarantine off writes one entry saying so, in fixed
+/// words, ahead of the mode it opened in, and a second turn of the same session does not write it
+/// again. The faults it rejects are an entry written by every turn, and one with words that vary.
+#[test]
+fn the_trail_says_when_quarantine_is_off_once() {
+    let task = Task::new("what is 2 + 2?").with_quarantine_off(true);
+    let sink = sink_after_turns("trail-says-quarantine-off", &task, 2);
+    assert_eq!(
+        quarantine_off_entries(&sink),
+        [
+            "the session opened with quarantine off by the quarantine setting in the home settings file"
+        ],
+        "the trail did not hold the one entry, in its fixed words"
+    );
+    let order: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "quarantine_off" | "permission_mode_opened",
+                detail,
+            } => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order.len(), 2, "{order:?}");
+    assert!(
+        order[0].contains("quarantine off") && order[1].starts_with("the session opened in"),
+        "the entry did not come ahead of the opening mode: {order:?}"
+    );
+}
+
+/// QUARANTINE-6: a session with quarantine on writes no entry about it, however many turns it takes.
+/// The fault it rejects is an entry written whatever the flag says.
+#[test]
+fn no_trail_entry_for_an_ordinary_session() {
+    let task = Task::new("what is 2 + 2?");
+    let sink = sink_after_turns("trail-quarantine-on", &task, 2);
+    assert_eq!(
+        quarantine_off_entries(&sink),
+        Vec::<String>::new(),
+        "a session with quarantine on wrote an entry saying it was off"
+    );
+    let on = Task::new("what is 2 + 2?").with_quarantine_off(false);
+    let sink = sink_after_turns("trail-quarantine-explicitly-on", &on, 1);
+    assert!(quarantine_off_entries(&sink).is_empty());
+}
+
+/// QUARANTINE-6: a delegate writes no entry of its own, even where it has quarantine off, since the
+/// entries of its parent's session are the parent's. The fault it rejects is the delegate's turn
+/// writing the entry as the parent's turn does.
+#[test]
+fn no_trail_entry_from_a_delegate() {
+    let task = a_reader_delegates_task().with_quarantine_off(true);
+    assert!(task.quarantine_off, "the fixture did not carry the flag");
+    let sink = sink_after_turns("trail-delegate", &task, 1);
+    assert!(
+        quarantine_off_entries(&sink).is_empty(),
+        "a delegate wrote the entry: {:?}",
+        quarantine_off_entries(&sink)
+    );
+}
+
 /// An `approval` entry that says "asking" reads as a person having been asked. Where a mode answers
 /// in the person's place nobody was, and a trail that cannot tell the two apart hides the one fact
 /// somebody reading it back came for. A run, a whole-file write and an edit each reach the prompt by
@@ -48923,6 +49024,141 @@ fn with_auto_vetting_a_safe_verdict_reaches_the_planner_unasked() {
     );
 }
 
+/// The names of the tools the planner was offered in the request `body`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tools_offered_in(body: &str) -> Vec<String> {
+    let request: serde_json::Value = serde_json::from_str(body).expect("a request");
+    request["tools"]
+        .as_array()
+        .expect("the request offers tools")
+        .iter()
+        .map(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .expect("a tool name")
+                .to_string()
+        })
+        .collect()
+}
+
+/// The tools that exist to release or process what quarantine holds back.
+const THE_QUARANTINE_TOOLS: [&str; 3] = ["vet_content", "read_output", "spawn_processor"];
+
+/// One turn that fetches `SENTINEL-QUARANTINE-PAGE` from a page nobody vouched for, in the default
+/// mode with auto-vetting off, and with quarantine `off` as the task says. With `then_vet` the
+/// planner then calls `vet_content` on the page's reference, which puts the vetting question to the
+/// person where quarantine is on.
+fn fetch_a_page_with_quarantine(off: bool, then_vet: bool) -> FetchedAskingToRead {
+    // The on case leaves the flag unsaid, so the task's default is what is tested.
+    let task = Task::new("read the page");
+    let task = if off {
+        task.with_quarantine_off(true)
+    } else {
+        task
+    };
+    fetch_script_turn(
+        task,
+        bravebot_agent::PermissionMode::Ask,
+        false,
+        None,
+        a_text_page("SENTINEL-QUARANTINE-PAGE"),
+        |site| {
+            let mut script = vec![tool_request_2(
+                "fetch_url",
+                &format!(r#"{{"url":"{site}/docs"}}"#),
+            )];
+            if then_vet {
+                script.push(tool_request_2(
+                    "vet_content",
+                    r#"{"ref":"ref:1","expects":"a page"}"#,
+                ));
+            }
+            script.push(reply_with("done"));
+            script
+        },
+    )
+}
+
+/// With quarantine on, which every task is unless it says otherwise, a fetched page is held in a
+/// slot the planner is given a reference to, and the three tools that release or process a slot are
+/// offered.
+///
+/// A wrong implementation defaults the flag to off, so the page reaches the planner and the tools
+/// are withdrawn from every turn that said nothing.
+#[test]
+fn with_quarantine_on_a_fetched_page_is_held_in_a_slot_and_the_three_tools_are_offered() {
+    let fetched = fetch_a_page_with_quarantine(false, false);
+    let after = fetched.after_the_fetch();
+    assert_eq!(fetched.fetched, 1, "the page was never fetched");
+    assert!(
+        !after.contains("SENTINEL-QUARANTINE-PAGE"),
+        "a page nobody vouched for reached the planner with quarantine on: {after}"
+    );
+    assert!(
+        after.contains("ref:"),
+        "the planner was given no reference to the held page: {after}"
+    );
+    let offered = tools_offered_in(&fetched.sent[0]);
+    for tool in THE_QUARANTINE_TOOLS {
+        assert!(
+            offered.iter().any(|name| name == tool),
+            "{tool} was not offered with quarantine on: {offered:?}"
+        );
+    }
+    // The control for the next test: with quarantine on, `vet_content` on the page's reference
+    // puts the vetting question to the person.
+    let vetted = fetch_a_page_with_quarantine(false, true);
+    assert_eq!(
+        vetted.vets, 1,
+        "vet_content on a held page did not ask the person with quarantine on"
+    );
+}
+
+/// With quarantine off the fetched page reaches the planner in the result that fetched it, nobody
+/// is asked to vet it, no check is made, and the three tools that release or process a slot are not
+/// offered. A fetch that asks to read, which with quarantine on puts the vetting question to the
+/// person, puts none.
+///
+/// A wrong implementation ignores the flag (the page stays behind a reference), still offers the
+/// three tools, or still puts the vetting question to the person for a fetch that asked to read.
+#[test]
+fn with_quarantine_off_a_fetched_page_reaches_the_planner_and_the_three_tools_are_not_offered() {
+    let fetched = fetch_a_page_with_quarantine(true, false);
+    let after = fetched.after_the_fetch();
+    assert_eq!(fetched.fetched, 1, "the page was never fetched");
+    assert!(
+        after.contains("SENTINEL-QUARANTINE-PAGE"),
+        "the page did not reach the planner with quarantine off: {after}"
+    );
+    assert_eq!(
+        fetched.vets, 0,
+        "a vetting prompt was put to the person with quarantine off"
+    );
+    assert_eq!(
+        fetched.checks_made(),
+        0,
+        "a check was made with quarantine off"
+    );
+    // Every request of the turn, not only the first, since the tools are offered in each round.
+    for body in fetched
+        .sent
+        .iter()
+        .filter(|body| !body.contains(A_CHECK_ASKING))
+    {
+        let offered = tools_offered_in(body);
+        assert!(
+            offered.iter().any(|name| name == "fetch_url"),
+            "the planner was offered no fetch_url, so the turn tests nothing: {offered:?}"
+        );
+        for tool in THE_QUARANTINE_TOOLS {
+            assert!(
+                !offered.iter().any(|name| name == tool),
+                "{tool} was offered with quarantine off: {offered:?}"
+            );
+        }
+    }
+}
+
 /// Who answered a `vet_content` call, for the tests that compare what the planner is told.
 #[derive(Clone, Copy)]
 enum WhoAnswersAVet {
@@ -68007,6 +68243,14 @@ fn premium_config_for(endpoint: &str) -> Config {
 
 /// Everything the kernel settles about a delegate before it exists, for a reader asked one thing.
 fn seeded_reader(task: &str) -> bravebot_agent::delegate::Seeded {
+    seeded_reader_of_a_session(task, false)
+}
+
+/// [`seeded_reader`] for a parent whose session has quarantine off where `quarantine_off`.
+fn seeded_reader_of_a_session(
+    task: &str,
+    quarantine_off: bool,
+) -> bravebot_agent::delegate::Seeded {
     let mut trail = RecordingSink::new();
     let mut routing = bravebot_core::Routing::new();
     routing.insert_trusted("task", "ask a delegate");
@@ -68021,6 +68265,9 @@ fn seeded_reader(task: &str) -> bravebot_agent::delegate::Seeded {
     )
     .expect("a policy")
     .with_trust(trusting_the_workspace());
+    if quarantine_off {
+        policy = policy.without_quarantine();
+    }
 
     // Through the gate rather than assembled, so the delegate holds what a delegate holds: its
     // kind's capabilities narrowed by the run's, and its kind's bound.
@@ -68095,6 +68342,183 @@ fn a_delegate_spends_the_wallet_the_turn_lent_it() {
         vec!["credential-1".to_string(), "credential-2".to_string()],
         "the delegate's request did not ask the source the turn lent it"
     );
+}
+
+/// A file nobody vouched for, read with quarantine off, is shown to the planner as lines and the
+/// person is not asked to vouch for it. With quarantine on the same read is held back and puts one
+/// vouch question to the person, which is the control that shows the double would have recorded it.
+///
+/// A wrong implementation ignores the flag for reads of files (the file stays behind a reference),
+/// or shows the lines and still puts the vouch offer to the person.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_off_reading_an_untrusted_file_draws_no_vouch_offer() {
+    let read_notes = |off: bool| {
+        let scratch = Scratch::new(&format!("read-untrusted-quarantine-off-{off}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        std::fs::write(scratch.path.join("notes.md"), "SENTINEL-XYZZY\n").unwrap();
+        let (endpoint, received) = serve_sequence_answering_checks_with(
+            vec![a_check_finding_nothing()],
+            vec![
+                tool_request("read_file", r#"{"path":"notes.md"}"#),
+                reply_with("done"),
+            ],
+        );
+        let task = Task::new("summarise notes.md");
+        let task = if off {
+            task.with_quarantine_off(true)
+        } else {
+            task
+        };
+        let mut confirmer = ShownAfterAVet::new(false);
+        let vouched = confirmer.vouched.clone();
+        let shown = confirmer.shown.clone();
+        turn::resume(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut bravebot_agent::Conversation::new(),
+            &mut confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            bravebot_core::trust::TrustStore::new(workspace.root()),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn runs");
+        let sent = every_request(&received);
+        let after = sent
+            .iter()
+            .rev()
+            .find(|body| !body.contains(A_CHECK_ASKING))
+            .expect("a request after the read")
+            .clone();
+        let checks = sent
+            .iter()
+            .filter(|body| body.contains(A_CHECK_ASKING))
+            .count();
+        let vouches = vouched.lock().unwrap().len();
+        let vets = shown.lock().unwrap().len();
+        (after, vouches, vets, checks)
+    };
+
+    let (after_on, vouches_on, _, _) = read_notes(false);
+    assert_eq!(
+        vouches_on, 1,
+        "with quarantine on the read did not put a vouch question, so the test checks nothing"
+    );
+    assert!(
+        !after_on.contains("SENTINEL-XYZZY"),
+        "an unvouched file reached the planner with quarantine on: {after_on}"
+    );
+
+    let (after_off, vouches_off, vets_off, checks_off) = read_notes(true);
+    assert_eq!(
+        vouches_off, 0,
+        "the person was asked to vouch for a file with quarantine off"
+    );
+    assert_eq!(
+        vets_off, 0,
+        "the person was asked to let content through with quarantine off"
+    );
+    assert_eq!(
+        checks_off, 0,
+        "a check was made over a file with quarantine off"
+    );
+    assert!(
+        after_off.contains("SENTINEL-XYZZY"),
+        "the file did not reach the planner with quarantine off: {after_off}"
+    );
+}
+
+/// DELEGATE-seed: a delegate runs with quarantine as its parent's session has it, copied from the
+/// parent's policy by `seed` and applied by `run`, and reads no setting. Two parents, one with
+/// quarantine off and one with it on, each start a delegate that is asked one thing, and the
+/// requests the delegates send are what is compared: the one from the off parent is not offered
+/// `spawn_processor`, the only one of the three tools a reader delegate is offered, and the one from
+/// the on parent is.
+///
+/// A wrong implementation lets a delegate reset to on (`seed` or `run` leaves the parent's value
+/// out), lets it default to off for every parent, or has it read a setting that the home of the
+/// machine running the test does not hold.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_from_a_quarantine_off_turn_has_it_off_and_one_from_an_on_turn_has_it_on() {
+    assert!(
+        seeded_reader_of_a_session("ASK-WITH-QUARANTINE-OFF", true).quarantine_off,
+        "a delegate seeded from a parent with quarantine off was not given it off"
+    );
+    assert!(
+        !seeded_reader_of_a_session("ASK-WITH-QUARANTINE-ON", false).quarantine_off,
+        "a delegate seeded from a parent with quarantine on was given it off"
+    );
+
+    for (marker, parent_is_off) in [
+        ("ASK-WITH-QUARANTINE-OFF", true),
+        ("ASK-WITH-QUARANTINE-ON", false),
+    ] {
+        let scratch = Scratch::new(&format!("delegate-quarantine-{parent_is_off}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_by_marker(vec![(marker, vec![reply_with("answered")])]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let ended = bravebot_agent::delegate::run(
+            &seeded_reader_of_a_session(marker, parent_is_off),
+            &config,
+            &egress,
+            &workspace,
+            None,
+            None,
+            None,
+            None,
+            bravebot_agent::PermissionMode::Ask,
+            false,
+            &bravebot_config::Attribution::default(),
+            None,
+            None,
+            bravebot_agent::exec::Deadlines::BUILT_IN,
+            false,
+            bravebot_sandbox::SandboxMode::default(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut bravebot_agent::IgnoreReports,
+            &mut sink,
+            None,
+            None,
+        );
+        assert!(
+            ended.delegated.is_ok(),
+            "the delegate of the parent with quarantine off = {parent_is_off} never answered"
+        );
+        let first = received
+            .try_iter()
+            .find(|body| body.contains(marker))
+            .expect("the delegate sent no request");
+        let offered = tools_offered_in(&first);
+        assert!(
+            !offered.is_empty(),
+            "the delegate was offered no tools, so the test checks nothing"
+        );
+        // A reader is offered `spawn_processor` and neither of the other two, so it is the tool
+        // that shows whether the delegate holds quarantine.
+        assert_eq!(
+            offered.iter().any(|name| name == "spawn_processor"),
+            !parent_is_off,
+            "spawn_processor offered to a delegate whose parent has quarantine off = \
+             {parent_is_off}: {offered:?}"
+        );
+        for tool in ["vet_content", "read_output"] {
+            assert!(
+                !offered.iter().any(|name| name == tool),
+                "{tool} offered to a reader delegate: {offered:?}"
+            );
+        }
+    }
 }
 
 /// A delegate that could not finish is reported as having failed, not as having answered. The
@@ -88535,6 +88959,118 @@ fn a_configured_output_cap_is_what_the_account_of_a_finished_job_is_cut_to() {
         told.contains("the middle of this output was dropped"),
         "the planner was not told the account was cut: {told}"
     );
+}
+
+/// How a program's long output reaches the planner in [`a_midsized_log_seen_by_the_planner`].
+#[derive(Clone, Copy)]
+enum LongOutputReaches {
+    /// A foreground `run`.
+    Run,
+    /// The `job_output` look at a background job that is still running.
+    Look,
+    /// The account a background job gives of itself when it ends.
+    Account,
+}
+
+/// Every request body a turn sent, where the planner has a program print [`a_midsized_log`] by way
+/// of `how`, with the output cap at [`CONFIGURED_CAP`] and quarantine off as `off` says.
+///
+/// Nothing is vouched for, so the output carries an untrusted label in every case: the label is
+/// what the cap is not to depend on where the person turned quarantine off.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_midsized_log_seen_by_the_planner(off: bool, how: LongOutputReaches) -> Vec<String> {
+    let scratch = Scratch::new(&format!("unvouched-capped-output-{off}"));
+    std::fs::write(scratch.path.join("big.log"), a_midsized_log()).unwrap();
+    write_wait_for(&scratch.path);
+    std::fs::write(
+        scratch.path.join("noisy"),
+        "cat big.log\ntouch printed\nsleep 30\n",
+    )
+    .unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = match how {
+        LongOutputReaches::Run => serve_sequence(vec![
+            tool_request("run", r#"{"command":"sed -n p big.log"}"#),
+            reply_with("done"),
+        ]),
+        LongOutputReaches::Look => serve_sequence(vec![
+            tool_request("run", r#"{"command":"sh noisy","background":true}"#),
+            tool_request("run", r#"{"command":"sh wait-for printed"}"#),
+            tool_request("job_output", r#"{"job":"job:1","kill":true}"#),
+            reply_with("done"),
+        ]),
+        LongOutputReaches::Account => serve_until_job_1_finishes(tool_request(
+            "run",
+            r#"{"command":"sed -n p big.log","background":true}"#,
+        )),
+    };
+    let task = Task::new("run it").with_output_cap(Some(CONFIGURED_CAP));
+    let task = if off {
+        task.with_quarantine_off(true)
+    } else {
+        task
+    };
+    // Approved once and not vouched for, so the output is untrusted. `approve_always` would vouch
+    // for the program and make the output readable whatever quarantine says.
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    std::iter::from_fn(|| received.try_recv().ok()).collect()
+}
+
+/// With quarantine off the planner is shown output nobody vouched for, so the output cap bounds it
+/// as it bounds vouched output, at each of the three places a program's output reaches the
+/// planner. With quarantine on, the same output is held behind a reference and none of it, sample
+/// or middle, enters the conversation.
+///
+/// A wrong implementation caps only trusted output, which with quarantine off sends the whole log
+/// to the planner past the figure the person set.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_off_unvouched_output_is_cut_to_the_cap_where_the_planner_is_shown_it() {
+    for how in [
+        LongOutputReaches::Run,
+        LongOutputReaches::Look,
+        LongOutputReaches::Account,
+    ] {
+        let bodies = a_midsized_log_seen_by_the_planner(true, how);
+        let shown = bodies
+            .iter()
+            .find(|body| body.contains("line 0 of a long build log"))
+            .expect("the output never reached the planner with quarantine off");
+        assert!(
+            !shown.contains(MIDDLE_OF_A_MIDSIZED_LOG),
+            "the whole of the output reached the planner past the cap with quarantine off: {shown}"
+        );
+        assert!(
+            shown.contains("the middle of this output was dropped"),
+            "the planner was not told the output was cut with quarantine off: {shown}"
+        );
+
+        let bodies = a_midsized_log_seen_by_the_planner(false, how);
+        assert!(
+            bodies
+                .iter()
+                .all(|body| !body.contains(MIDDLE_OF_A_MIDSIZED_LOG)
+                    && !body.contains("line 0 of a long build log")),
+            "output nobody vouched for reached the planner with quarantine on: {bodies:?}"
+        );
+    }
 }
 
 /// What a person has vouched for changes during a turn, and a job started before that keeps what

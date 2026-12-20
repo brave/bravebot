@@ -2205,7 +2205,7 @@ fn collect_jobs<S: Sink, R: Reporter>(
     round: usize,
     release: &mut ReleaseEnded<'_, S, R>,
 ) -> Result<(), TurnError> {
-    let finished = jobs.ended(output_cap);
+    let finished = jobs.ended(output_cap, policy.quarantine_is_off());
     // Each job that left the tree different from how its line found it is a write in this round,
     // and no command: that was counted when its line started (GROUND-1). From the driver's own
     // marks, not from any output. Counted before anything below can fail or a check on an account
@@ -3086,6 +3086,14 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
         .resuming(conversation.context())
         .holding(conversation.holds());
 
+    // A session started with quarantine off, which the caller read from the session's own record
+    // and never from a setting read now. A delegate's task carries its parent's value, so a
+    // delegate is never decided by what it read. Set before anything is presented, and a branch of
+    // this policy keeps it.
+    if task.quarantine_off {
+        policy = policy.without_quarantine();
+    }
+
     if let Some(authority) = &task.file_authority {
         policy = policy.with_file_authority(authority.clone());
     }
@@ -3135,7 +3143,8 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     // names the mode this turn began in. A delegate shares its parent's handle and leaves the
     // parent's changes to the parent's trail (TRACE-12).
     if task.delegate.is_none() {
-        task.permission_mode.record_into(&mut policy);
+        task.permission_mode
+            .record_into(&mut policy, task.quarantine_off);
     }
     let started_in = task.began_in.unwrap_or_else(|| task.permission_mode.get());
     policy.record_permission_mode(started_in.name());
@@ -4468,7 +4477,8 @@ where
     let reporter = &mut channels.reporter;
     // A change made during the last round, which no later request is there to read (TRACE-12).
     if task.delegate.is_none() {
-        task.permission_mode.record_into(policy);
+        task.permission_mode
+            .record_into(policy, task.quarantine_off);
     }
     round_steps::close_the_rounds(
         policy,

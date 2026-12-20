@@ -1006,7 +1006,8 @@ window is [dropping.md](dropping.md), and accepting a directory a settings file 
 ### TRUST-8: a quarantined read offers the same rule, at the moment it bites
 
 When a turn reads a file nobody has vouched for, the user is shown the path and the first lines of
-it and asked whether to trust it. Where the file is longer than what is shown, every front end says
+it and asked whether to trust it. A session started with quarantine off makes no such offer, since
+its reads are not quarantined ([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)). Where the file is longer than what is shown, every front end says
 after the preview that it is the beginning of the file and not all of it, and that row decides
 nothing: a yes writes the rule whatever it said. Yes writes exactly the rule `@` would have written. Asked once
 per path per turn, and only where the read is quarantined. Declining leaves the file as it was and

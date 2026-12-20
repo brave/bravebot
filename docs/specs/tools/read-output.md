@@ -14,7 +14,9 @@ documented-by:
 
 ## Scope
 
-Letting the planner read what a program printed. The reference naming the result is routing; the
+Letting the planner read what a program printed. A session started with quarantine off is not
+offered this tool, since what a program printed reaches the planner directly
+([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)). The reference naming the result is routing; the
 only content argument is the `why` every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). `offset` is
 a literal, a byte count that names no destination. `pattern` is a routing string, so it comes
 through the gate every routing string comes through rather than being read off the call. What a
