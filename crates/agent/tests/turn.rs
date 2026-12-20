@@ -16050,7 +16050,7 @@ fn a_quarantined_search_still_says_how_many_lines_it_cut() {
     );
 }
 
-/// SEARCH-16, the case the issue reports: a line of about 1,500 characters with the word looked for
+/// SEARCH-16: a line of about 1,500 characters with the word looked for
 /// near its start. The row ends with the marker, the result counts one cut line, and `read_file`
 /// at that line returns the line whole and unmarked, so the pointer is true for a line between the
 /// search's cap and the read's. A row cut with no sign, or a sentence that promised more than the
