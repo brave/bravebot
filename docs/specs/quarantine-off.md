@@ -281,3 +281,11 @@ person who typed it believes quarantine is off.
   confinement of a command and the credential checks have no test that runs them in a session with
   quarantine off. Protected paths, deny and ask rules, a destination named by a reference, the fetch
   endorsement and the confidentiality hold are pinned by the tests the clause names.
+- **A resume restores the stored value for whatever checkout stands at the recorded path.** The
+  record keeps the value as `quarantine_off` and no identity of the checkout, so a directory
+  replaced at the same path is resumed with quarantine off if the session was started so
+  ([QUARANTINE-3](#QUARANTINE-3), and the Known costs of [sessions.md](sessions.md#known-costs)).
+  No settings file, flag or checkout can turn quarantine off for a session that was not started so,
+  since the value comes from the person's home settings or the launch flag when a session starts.
+  This is accepted: a person who started a session with quarantine off asked for it to stay off
+  when resumed.
