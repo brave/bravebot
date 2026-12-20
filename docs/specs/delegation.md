@@ -690,6 +690,7 @@ reader holding every tool a reader has, and the narrowing a person wrote would l
 `verified-by: bravebot_core::policy::a_delegate_cannot_give_itself_a_tree_with_a_bound_of_its_own`
 `verified-by: bravebot_core::policy::a_turn_whose_settings_name_no_bound_has_sixty_four_delegates_running`
 `verified-by: bravebot_core::delegate::a_tree_holds_at_most_its_bound_across_every_handle`
+`verified-by: bravebot_core::policy::the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused`
 `verified-by: bravebot_core::delegate::a_place_goes_back_when_the_last_copy_of_its_spec_does`
 `verified-by: bravebot_core::delegate::a_place_goes_back_when_the_delegates_thread_panics`
 `verified-by: bravebot_agent::turn::a_delegate_can_spawn_its_own_delegate_and_the_trail_names_it`
@@ -940,11 +941,17 @@ run took the decision it holds, and the turn's own records are left unnamed. A n
 records reach the trail through every run above it and carry its own number, not the number of
 a run they passed through.
 
+A server declared to be sent the number of the run ([SERVERS-31](mcp-servers.md#SERVERS-31)) is
+sent this same number in each call: the path for a delegate and the word `turn` for the turn's own
+planner, which has no number in the trail. The trail's record of the run is therefore the record
+of what a server was told, and no field is added for it.
+
 `verified-by: bravebot_agent::turn::one_trail_records_the_delegate_and_the_turn_that_spawned_it`
 `verified-by: bravebot_core::delegate::a_description_names_what_it_holds_but_never_the_task`
 `verified-by: bravebot_core::event::a_record_says_which_run_took_the_decision`
 `verified-by: bravebot_session::audit::a_delegates_records_are_named_and_the_turns_own_are_not`
 `verified-by: bravebot_session::audit::the_written_record_names_the_delegate_that_took_the_decision`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
 `verified-by: bravebot_core::delegate::a_delegates_number_is_its_path_from_the_turn`
 `verified-by: bravebot_core::policy::a_delegate_numbers_its_own_delegates_beneath_it`
 `verified-by: bravebot_core::policy::a_refusal_between_two_delegates_leaves_their_numbers_adjacent`
@@ -2366,12 +2373,17 @@ refusal with its kind. It records each accepted retry confirmation with the task
 delegate cannot start. It records each start the driver makes from the board with the task id and
 the delegate number.
 
+The number is also the one a server declared to be sent the number of the run is told
+([SERVERS-31](mcp-servers.md#SERVERS-31)), so a number a server logged is matched to the trail by
+this name.
+
 `verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
 `verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
 
 `verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
 `verified-by: bravebot_agent::team_board::the_trail_records_the_board_write_and_each_start_by_task_id_and_delegate_number`
 `verified-by: bravebot_core::policy::a_start_is_recorded_with_the_task_id_and_the_delegate_number_and_no_words`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
 
 <a id="DELEGATE-48"></a>
 ### DELEGATE-48: swarm on and a declared board are the approval of a message route, and nobody is asked per message

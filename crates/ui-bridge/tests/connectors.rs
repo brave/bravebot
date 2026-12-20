@@ -508,6 +508,86 @@ fn editing_a_connector_declared_to_ask_every_call_keeps_that_and_approves_it() {
     }
 }
 
+/// SERVERS-31: the settings page has no field for sending the run's number, so editing a connector
+/// declared to send it keeps the property, on either transport, and the fingerprint the page
+/// approves is the digest of the declaration with it. A listing shows the property.
+#[test]
+fn editing_a_connector_declared_to_send_the_delegate_number_keeps_that_and_approves_it() {
+    let scratch = Scratch::new("bridge-connectors-number");
+    std::fs::write(
+        scratch.home().join(".bravebot/mcp.json"),
+        r#"{"servers": {
+            "probe": {"transport": "stdio", "argv": ["bravebot-browser", "mcp", "--group", "probe"],
+                "variables": ["PATH"], "send_delegate_number": true},
+            "calc": {"transport": "http", "url": "http://localhost/mcp", "send_delegate_number": true},
+            "plain": {"transport": "http", "url": "http://localhost/plain"}}}"#,
+    )
+    .expect("declarations");
+    let mut front = FrontEnd::start(&scratch.home());
+
+    let listed = front.call("connectors.list", json!({}));
+    for alias in ["probe", "calc"] {
+        let connector = named(&listed, alias).expect("listed");
+        assert_eq!(
+            connector["sends_delegate_number"], true,
+            "{alias}: {connector}"
+        );
+    }
+    let plain = named(&listed, "plain").expect("listed");
+    assert_eq!(plain["sends_delegate_number"], false, "{plain}");
+
+    let edited_stdio = json!({"alias": "probe", "transport": "stdio",
+        "command": ["bravebot-browser", "mcp", "--group", "probe"],
+        "variables": [{"name": "PATH"}, {"name": "LANG"}]});
+    let edited_http = remote("calc", "http://localhost/moved");
+    for (alias, form) in [("probe", edited_stdio), ("calc", edited_http)] {
+        let shown = front.call("connectors.preview", form.clone());
+        assert_eq!(shown["exists"], true, "{alias}: {shown}");
+        assert_eq!(shown["same"], false, "{alias}: {shown}");
+        let fingerprint = shown["fingerprint"].as_str().expect("a fingerprint");
+        front.call(
+            "connectors.connect",
+            with(
+                with(form, "fingerprint", json!(fingerprint)),
+                "replace",
+                json!(true),
+            ),
+        );
+
+        let declared = Declarations::parse(&scratch.file("mcp.json")).expect("declarations");
+        let written = declared
+            .get(alias)
+            .expect("still declared")
+            .declaration
+            .expect("a declaration");
+        assert!(
+            written.sends_delegate_number(),
+            "{alias}: {}",
+            scratch.file("mcp.json")
+        );
+        assert_eq!(written.digest().to_string(), fingerprint, "{alias}");
+        assert_ne!(
+            written
+                .clone()
+                .sending_delegate_number(false)
+                .digest()
+                .to_string(),
+            fingerprint,
+            "{alias}"
+        );
+    }
+
+    let listed = front.call("connectors.list", json!({}));
+    for alias in ["probe", "calc"] {
+        let connector = named(&listed, alias).expect("listed");
+        assert_eq!(
+            connector["sends_delegate_number"], true,
+            "{alias}: {connector}"
+        );
+        assert_eq!(connector["approved"], true, "{alias}: {connector}");
+    }
+}
+
 /// SERVERS-22: the settings page has no field for the arguments that take a choice, so editing a
 /// connector that names some keeps them. The fingerprint the page shows and approves is the digest
 /// of the declaration with them, so submitting what the listing shows is the declaration it already

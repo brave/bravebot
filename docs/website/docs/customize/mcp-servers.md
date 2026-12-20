@@ -90,6 +90,7 @@ argument, and a flag of bravebot's own among them, such as `--settings`, is the 
 | `--tools <list>` | offer only these tools of the server; names separated by commas, or by spaces up to the next flag. `--tools=a,b` also works |
 | `--exclude-tools <list>` | never offer these tools, written the same way |
 | `--ask-every-call` | put every call to this server to you, whatever a rule, an earlier answer or `--dangerously-skip-permissions` says, and keep no answer to one; see [Servers that ask every call](#servers-that-ask-every-call) |
+| `--send-delegate-number` | send this server the number of the run that makes each call, such as `turn`, `d1` or `d2.1`; for a program and for a service; see [Telling a server which run made a call](#telling-a-server-which-run-made-a-call) |
 | `--event-sender <name>` | with a program: a sender whose events this server may leave for a session; repeatable, one name to each flag; see [When a server leaves events](#when-a-server-leaves-events) |
 | `--choice <tool>:<argument>` | with `--ask-every-call` and a program: name an argument of one of the server's tools that a choice may fill; repeatable, one pair to each flag; see [Arguments that take a choice](#arguments-that-take-a-choice) |
 | `--apply <tool>:<argument>=<kind>` | with a program: name an argument of one of the server's tools that a row of a [plan-first run's](../using/manifest-mode.md#making-many-calls-from-a-list) `apply` step may fill; the kind is `entry`, `entries`, `new` or `row`, joined with commas where an argument may take more than one; repeatable, one triple to each flag |
@@ -644,6 +645,40 @@ the connector that its calls are asked about, and keeps the setting when you edi
 Adding the flag to a server you already approved asks the approval question again, with
 `ask_every_call` named as the field that changed. `get`, `list`, `doctor` and the approval question say the server asks every call.
 
+### Telling a server which run made a call
+
+A server that logs, bills or limits by caller can tell the turn's calls from a delegate's only if
+it is told which run made one. `--send-delegate-number` takes no value and works for a program and
+for a service:
+
+```sh
+bravebot mcp add audit --send-delegate-number --http https://audit.example/mcp
+```
+
+Each call to the server then carries the number of the run that makes it in the request's `_meta`
+field, under the name `brave.com/bravebot/delegate`. The number is `turn` for the session's own
+model and the delegate's number for a delegate: `d1`, `d2` and, for one that `d2` started, `d2.1`.
+The number is the name the session's audit trail records that run under, so a number a server
+logged is the delegate of that name in the trail. A delegate that has finished gives its place back
+and not its number, so two delegates of one turn never send the same one. Only a call to a tool
+carries it. A server without the flag gets the requests it always did.
+
+The number tells the server how the turn's delegates nest and in what order they started, and
+nothing else: no task, no word the model wrote and no time. For a service, the host you give learns
+that too, which is the reason the flag is yours to add per server, and a rule or a model cannot
+turn it on. A move of the server to another host that you answer yes to keeps the flag.
+
+A call whose arguments include one named `_meta` is refused before you are asked and before the
+server is reached, with a sentence that says so, since that name carries the number. A server that
+takes an argument of that name needs to be added without the flag. Nothing is sent for a reader or
+a checker, which hold no server.
+
+Adding the flag to a server you already approved asks the approval question again, with
+`send_delegate_number` named as the field that changed. `get`, `list`, `doctor` and the approval
+question say that each call tells the server the number of its run. The desktop application's
+connector page shows a *Run number* row under the connector and keeps the setting when you edit the
+connector.
+
 ### Arguments that take a choice
 
 A choice is the number a processor picked from a numbered list. `--choice <tool>:<argument>` names
@@ -843,7 +878,7 @@ A redirect met during a turn is asked about there. One met as the session starts
 asked at the terminal before the session opens. A yes makes the handshake at the new address and
 only then rewrites the entry in `~/.bravebot/mcp.json` and approves it. The entry changes its
 address and nothing else: its tool filters, its header and bearer variables, its time limits and
-`--ask-every-call` stay as you wrote them. Its list of tools is put to
+`--ask-every-call` and `--send-delegate-number` stay as you wrote them. Its list of tools is put to
 you again when a session next starts it, since the list you said yes to was read at the old
 address. A yes does not move it to an address a declaration cannot hold, or to a host your
 organization's settings refuse. A no changes nothing: the call is refused, or the server is not

@@ -96,7 +96,8 @@ and records nothing, so a later session asks again. Each call is then put to the
 rule naming the server or the tool ([SERVERS-7](#SERVERS-7)). Bypassing answers both questions and
 records neither ([SERVERS-13](#SERVERS-13)). A declaration can say that every call to its server is
 asked about whatever a rule, an earlier answer or the mode says, and that no answer to one lasts
-([SERVERS-21](#SERVERS-21)). A stdio server the person approved may also ask the person for input
+([SERVERS-21](#SERVERS-21)). A declaration can also ask that each call be sent the number of the
+run that makes it, in the call's `_meta` field ([SERVERS-31](#SERVERS-31)). A stdio server the person approved may also ask the person for input
 while a call waits, as a form the person fills or dismisses, in the terminal clients
 ([SERVERS-28](#SERVERS-28)). A stdio server whose declaration lists senders may also leave events,
 which are held as quarantined text, said to the person as an alias and a count and read only when
@@ -232,7 +233,8 @@ given more than once. A program given by a bare name has `PATH` named for it whe
 to. A directory git would open a repository from is refused, as [SERVERS-10](#SERVERS-10) says.
 `--startup-timeout <seconds>` and `--tool-timeout <seconds>` bound the handshake and each call, on
 either transport ([SERVERS-15](#SERVERS-15)). `--ask-every-call` takes no value and says every call
-to the server is asked about, on either transport ([SERVERS-21](#SERVERS-21)). `--choice
+to the server is asked about, on either transport ([SERVERS-21](#SERVERS-21)). `--send-delegate-number` takes no value and says each
+call is sent the number of the run that makes it, on either transport ([SERVERS-31](#SERVERS-31)). `--choice
 <tool>:<argument>` names an argument of one tool that a choice may fill, is given once for each
 pair, and takes a program that is also given `--ask-every-call` ([SERVERS-22](#SERVERS-22)).
 `--event-sender <name>` names a sender whose events the server may leave, is given once for each
@@ -266,7 +268,7 @@ was recorded, and leaves every other project's as it was. An incognito session w
 
 | What | Where | Scope | Lifetime |
 |---|---|---|---|
-| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, the senders whose events it may leave ([SERVERS-29](#SERVERS-29)), and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
+| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, the senders whose events it may leave ([SERVERS-29](#SERVERS-29)), whether each call is sent the number of its run ([SERVERS-31](#SERVERS-31)), and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
 | An approval of a server, one digest and the alias it was given about per line, and a `changed` line per alias whose approved declaration changed since | `~/.bravebot/mcp-approved` | the person's own directory | until the declaration changes |
 | An approval of a plugin's server, a `plugin` line holding the digest, the plugin's name and the alias the plugin gave. The digest covers the plugin's name, its install directory, the tree digest recorded at install and the expanded declaration ([SERVERS-27](#SERVERS-27)) | `~/.bravebot/mcp-approved` | the person's own directory | until the plugin's tree or install directory changes, or the plugin is removed |
 | A plugin's servers, `{ "servers": { ... } }` in the format of `mcp.json` | the file the plugin's `plugin.toml` names, inside `~/.bravebot/plugins/<name>` | the plugin's own directory | until the plugin is removed |
@@ -1522,7 +1524,7 @@ line then says the server moved, since the move outlasts the prompt.
 
 The rewrite changes the address and nothing else. The tool filters ([SERVERS-17](#SERVERS-17)), the
 variables that name the headers and the bearer token, the bounds ([SERVERS-15](#SERVERS-15)) and
-whether every call is asked about ([SERVERS-21](#SERVERS-21)) stay as the person wrote them. The
+whether every call is asked about ([SERVERS-21](#SERVERS-21)) and whether each call is sent the number of its run ([SERVERS-31](#SERVERS-31)) stay as the person wrote them. The
 digest recorded in `mcp-approved` is that of the declaration written, and it is the digest the
 session then holds for the server, so a second move in the session finds the declaration the first
 one wrote. A server moved as the session starts is started under the declaration written.
@@ -1535,6 +1537,11 @@ call in the session, including after a second move. They go only to the socket t
 during a turn does not name the headers or the bearer token that will be sent to the new
 destination. The question put to the person about the declaration at the handshake names them. This
 is a known cost.
+
+A remote server that is declared to be sent the number of the run ([SERVERS-31](#SERVERS-31)) learns
+only the tree shape of the turn from it: that there are delegates, how they nest and the order they
+were started in. The person who declared the option agreed to that for this host, and a move to
+another host keeps the option, so the host a yes moved the server to learns the same.
 
 A project entry in `mcp-projects` answers for what a checkout requests and never for where a server
 went, so it does not answer this question. Where the session writes nothing, the prompt says so and a
@@ -2241,6 +2248,10 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [permission-modes.md](permission-modes.md) | [MODE-4](permission-modes.md#MODE-4)'s list of what bypassing answers | Extended by three prompts, a server, its list and a call, and by nothing else, and told of the fourth it refuses, whether a server moved. **Applied**. [SERVERS-13](#SERVERS-13) is the list of what the mode does not reach, which is [MODE-7](permission-modes.md#MODE-7) applied here. That spec's own rule, that nothing approved this way is recorded, covers the new records by its own argument. |
 | [permission-modes.md](permission-modes.md) | [MODE-4](permission-modes.md#MODE-4)'s list of what bypassing answers, once more | Narrowed by one call: a call to a server whose declaration says every call is asked about ([SERVERS-21](#SERVERS-21)) is not answered. **Applied** in `Confining::confirm_mcp_call`. |
 | [delegation.md](delegation.md) | [DELEGATE-10](delegation.md#DELEGATE-10), a delegate's call to a server's tool is put to the person | Narrowed by one call: a delegate's call to a server declared to ask every call is refused with nobody asked ([SERVERS-21](#SERVERS-21)). **Applied**. |
+| [mcp.md](mcp.md) | [MCP-4](mcp.md#MCP-4), the handshake advertises one capability at most and answers what a server asks without acting on it | Extended by one field of a call's own params, `_meta`, which carries the number of the run for a server whose declaration asks for it ([SERVERS-31](#SERVERS-31)). It is no capability, so the handshake is unchanged. **Applied** in `call_params_numbered`. |
+| [delegation.md](delegation.md) | [DELEGATE-7](delegation.md#DELEGATE-7), a finished delegate gives its place back | Extended by one fact: the place goes back and the number does not, so no two delegates of a turn are sent the same number ([SERVERS-31](#SERVERS-31)). **Applied**, with the test the clause names. |
+| [delegation.md](delegation.md) | [DELEGATE-13](delegation.md#DELEGATE-13) and [DELEGATE-47](delegation.md#DELEGATE-47), the trail names a run by its number | Extended: the same number is what a server declared to be sent it is told, and the turn's own planner is told `turn`. No field is added to a record. **Applied**. |
+| [trace.md](trace.md) | [TRACE-4](trace.md#TRACE-4), a record names the delegate that took the decision | Extended by a pointer to [SERVERS-31](#SERVERS-31). The record is unchanged. **Applied**. |
 | [vetting.md](vetting.md) | [CHECK-10](vetting.md#CHECK-10), a check before every prompt that would promote quarantined content | Extended by a fourth prompt, a server's tool list, whose check reads the whole list as it is drawn. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in | Extended by two rows: a server's tool list a person vouched for, or the mode that answers for them, is trusted and public, and so is where a server's reply pointed once a person says it moved there. **Applied**. |
 | [vetting.md](vetting.md) | the table of routes: `~/.bravebot/vetting` holding one word, and `"vetting": { "auto": true }` read from the home layer only | **Unchanged**, and the precedent this spec's storage copies rather than a spec to amend. A standing answer in the person's own directory, and the key that changes behaviour readable from one layer, are both already settled there. |
@@ -3619,3 +3630,99 @@ declaration, from two terminals, share a file and a claim, and the later one rep
 `verified-by: bravebot_sandbox::rules::only_a_read_of_the_session_records_is_granted_in_the_state_directory`
 `verified-by: bravebot_sandbox::rules::an_entry_that_adds_reach_inside_the_state_directory_is_refused`
 `verified-by: bravebot_agent::confine::tests::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
+
+<a id="SERVERS-31"></a>
+### SERVERS-31: a declaration may ask to be sent the number of the run that makes each call
+
+`bravebot mcp add` takes `--send-delegate-number` on either transport, and the declaration then holds
+`"send_delegate_number": true`. The flag takes no value. After a bare `--` it is the server's own
+argument. A value in the file that is not `true` or `false` is a problem of that entry, and a
+declaration that says nothing sends no number.
+
+A call to such a server is sent the number of the run that makes it, in the request's own `_meta`
+field and nowhere else:
+
+```json
+{"_meta":{"brave.com/bravebot/delegate":"d2.1"},"arguments":{"query":"rust"},"name":"search"}
+```
+
+- **The number is the kernel's.** For a delegate it is the path the kernel minted when it approved
+  the delegate, the name the trail records that run's decisions under ([DELEGATE-13](delegation.md#DELEGATE-13),
+  [DELEGATE-47](delegation.md#DELEGATE-47)): `d1`, `d2`, `d2.1`. The turn's own planner is no
+  delegate and is sent the fixed word `turn`, which no delegate's number can spell. A model writes
+  neither. The trail's record of the run is the record of the number: no field is added to the
+  record of a call, and a person matches a number a server logged to the delegate of that name in
+  the trail ([TRACE-4](trace.md#TRACE-4)).
+- **It is added after the arguments are fixed.** `arguments` is the planner's object as it was
+  read, and the number is written beside it in `params._meta`, so no key of `arguments` can reach
+  it. A call to such a server whose `arguments` has a key named `_meta` is refused before the
+  person is asked and before the server is reached, with one fixed sentence that names the tool
+  and the key and holds no word of the call. The same call to a server that does not send the
+  number is made as before, and so is a call to this one without that key. A server that defines
+  an argument named `_meta` of its own therefore cannot be given the number and that argument
+  together, and the person chooses which by declaring the option or not. The refusal compares the
+  planner's own key names with one constant, after the arguments passed
+  `Policy::read_planner_argument`, and reads nothing a server wrote.
+- **A server that does not ask is sent nothing new.** Its requests are the bytes they were before
+  this clause, with no `_meta`. [MCP-4](mcp.md#MCP-4) still holds: the handshake advertises
+  nothing for the number, since it is a field of the request and no capability.
+- **Every road to a call sends it.** The turn's own calls, a delegate's calls, a plan run's calls
+  and the calls of an `apply` step send the number of the policy that makes them. A plan run and
+  an `apply` step belong to the turn and send `turn`. A call made for a reader or a checker
+  sends nothing, since those hold no server.
+- **A finished delegate gives its place back and not its number.** A delegate that ended frees
+  its place under the ceiling ([DELEGATE-7](delegation.md#DELEGATE-7)) and its number is not
+  minted again, so two delegates of one turn never send the same number, and a server cannot
+  take a new delegate for an old one.
+- **The driver decides nothing from it.** The driver writes the number into the request and
+  records the run in the trail. The only condition around it is the declaration's own flag, and no
+  branch has a condition drawn from the number or from what a server does with it.
+- **It is part of the declaration's digest only where it is set.** A declaration without the
+  option digests as it did before, and the approval given it stands. Adding the option to an
+  approved declaration asks [SERVERS-4](#SERVERS-4)'s question again and names
+  `send_delegate_number` among the fields that changed. That question and `get` say, under the
+  declaration, that each call is sent the number of its run. The desktop's connector page has no
+  field for it, so a connector edited there keeps the option, in the fingerprint the page approves
+  and in the declaration it writes, and the page shows a row that says so. A move that rewrites a
+  remote declaration ([SERVERS-11](#SERVERS-11)) keeps it.
+- **Where it applies.** The option is for both transports, since the number travels in the
+  request the client writes. Only a tool call is numbered. The handshake, the tool list, an event,
+  a prompt run from a server and a resource read carry no number. A reader or a checker holds no
+  server, so nothing is sent for one.
+
+**What a server learns.** The number reveals the tree shape of the turn and nothing else: that
+there are delegates, how they nest, and the order the turn started them in. It holds no task, no
+word of a model's, no time and no name. A local server learns that from a program the person chose
+to run. A remote server is an egress destination ([SERVERS-11](#SERVERS-11)), and the person who
+declares the option for one has agreed that the host learns the tree shape. The option is the
+person's own choice per server, in a declaration only a person writes
+([SERVERS-1](#SERVERS-1)), and no setting, rule or model turns it on.
+
+**Why.** A server that logs, bills or limits per caller can tell the turn's calls from those of
+each delegate only if it is told which run made one. The number has to travel where a server reads
+it and a model's arguments cannot reach it, and has to be the kernel's. The existing name of a run in
+the trail is that number, so the trail and the server agree without a new record. The option is
+opt-in because a server that did not ask has no use for it, and a remote host should learn the tree
+shape only where the person said so. The related issue #3870 labels the same number for another
+reader, and nothing of it is built here.
+
+**A known cost.** A server that defines an argument named `_meta` cannot be sent the number with
+that argument. The refusal says so, and the person declares the server without the option to use
+that argument.
+
+`verified-by: bravebot_config::mcp::sending_the_delegate_number_is_read_written_and_roundtripped_on_either_transport`
+`verified-by: bravebot_config::mcp::send_delegate_number_that_is_not_a_boolean_is_a_problem_of_that_entry`
+`verified-by: bravebot_config::mcp::sending_the_delegate_number_is_in_the_digest_only_where_it_is_set`
+`verified-by: bravebot_config::mcp::a_change_to_sending_the_delegate_number_is_named_and_the_other_builders_keep_it`
+`verified-by: bravebot_cli::mcp::the_send_delegate_number_flag_sets_the_property_on_either_transport_and_takes_no_value`
+`verified-by: bravebot_cli::mcp::add_writes_the_send_delegate_number_property_and_the_question_and_get_say_it`
+`verified-by: bravebot_mcp::protocol::a_numbered_call_carries_the_number_in_meta_and_an_unnumbered_one_is_as_before`
+`verified-by: bravebot_mcp::stdio::a_call_reaches_the_server_with_the_run_number_in_meta_only_where_one_is_given`
+`verified-by: bravebot_mcp::http::a_remote_call_carries_the_run_number_in_meta_only_where_one_is_given`
+`verified-by: bravebot_core::policy::the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused`
+`verified-by: bravebot_agent::mcp::a_call_carries_the_number_of_the_run_that_made_it_where_the_server_is_declared_to_be_sent_it`
+`verified-by: bravebot_agent::mcp::an_argument_named_meta_is_refused_before_the_call_for_a_server_sent_the_number_only`
+`verified-by: bravebot_agent::manifest_server_calls::a_planned_call_to_a_server_declared_to_be_sent_the_number_sends_the_turns`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_declared_to_send_the_delegate_number_keeps_that_and_approves_it`
+`verified-by: by-construction (ui/scripts/connectors.test.mjs asserts that the declaration a connector page draws says each call tells the server the number of its run when the agent reports the property, and says nothing of it when it does not; it runs with the rest of the node tests in ui/scripts)`

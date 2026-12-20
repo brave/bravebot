@@ -103,6 +103,20 @@ test('a connector declared to ask about every call says so, and says this window
   for (const connector of [base, { ...base, asks_every_call: false }]) assert.ok(!draw(connector).includes('asked about'), JSON.stringify(connector))
 })
 
+test('a connector declared to send the number of the run says so, and one that is not says nothing of it', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const source = buildSync({ entryPoints: ['src/renderer/components/Connectors.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const draw = (connector) => renderToStaticMarkup(React.createElement(module.exports.Declared, { connector }))
+  const base = { alias: 'audit', transport: 'http', url: 'https://audit.example/mcp', requested: true, connected: true, problem: null }
+  const sending = draw({ ...base, sends_delegate_number: true })
+  assert.match(sending, /Run number/)
+  assert.match(sending, /Each call tells the server the number of the run that makes it\./)
+  for (const connector of [base, { ...base, sends_delegate_number: false }]) assert.ok(!draw(connector).includes('Run number'), JSON.stringify(connector))
+})
+
 test('a connector that lists event senders names each in a row of its own with its spaces kept, and one that lists none says nothing of events', () => {
   const React = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')

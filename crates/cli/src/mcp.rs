@@ -140,8 +140,8 @@ fn refused_with_the_forms(message: String) -> Stopped {
     said.push('\n');
     said.push_str(t!(mcp_forms_heading));
     for form in [
-        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--stdio] -- <program> [args...]",
-        "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...]",
+        "bravebot mcp add <alias> [-s <scope>] [-e|--env <name>[=<value>]...]... [--dir <path>] [--allowed-hosts <list>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--send-delegate-number] [--choice <tool>:<argument>]... [--apply <tool>:<argument>=<kind>]... [--plan-covers <tool>]... [--event-sender <name>]... [--openshell <image>] [--stdio] -- <program> [args...]",
+        "bravebot mcp add <alias> [-s <scope>] [--tools <list>] [--exclude-tools <list>] [--ask-every-call] [--send-delegate-number] --http <url> [--bearer-env <name>] [--header-env <header>=<name>...] [--oauth-scope <scope>...]",
         "bravebot mcp enable <alias> [-s <scope>]",
         "bravebot mcp disable <alias> [-s <scope>]",
         "bravebot mcp get <alias>",
@@ -469,6 +469,10 @@ fn declared(
                 typed.ask_every_call = true;
                 taken = 1;
             }
+            "--send-delegate-number" => {
+                typed.send_delegate_number = true;
+                taken = 1;
+            }
             "--openshell" => {
                 // A spaced image starting with `-` is the next flag, and an empty one is refused
                 // by the declaration. A joined image is refused here where it is empty.
@@ -625,6 +629,7 @@ struct Typed {
     exclude_tools: Vec<String>,
     allowed_hosts: Option<Vec<String>>,
     ask_every_call: bool,
+    send_delegate_number: bool,
     openshell: Option<String>,
     choices: ChoiceArguments,
     applies: ApplyArguments,
@@ -650,6 +655,7 @@ impl Typed {
             exclude_tools,
             allowed_hosts,
             ask_every_call,
+            send_delegate_number,
             openshell,
             choices,
             applies,
@@ -685,6 +691,7 @@ impl Typed {
                     .and_then(|declaration| declaration.hosting(allowed_hosts))
                     .and_then(|declaration| declaration.filtering(tools, exclude_tools))
                     .map(|declaration| declaration.asking_every_call(ask_every_call))
+                    .map(|declaration| declaration.sending_delegate_number(send_delegate_number))
                     .and_then(|declaration| declaration.choosing(choices))
                     .and_then(|declaration| declaration.applying(applies))
                     .and_then(|declaration| declaration.marking_covered(covered))
@@ -724,6 +731,7 @@ impl Typed {
                 .and_then(|declaration| declaration.hosting(allowed_hosts))
                 .and_then(|declaration| declaration.filtering(tools, exclude_tools))
                 .map(|declaration| declaration.asking_every_call(ask_every_call))
+                .map(|declaration| declaration.sending_delegate_number(send_delegate_number))
                 .map(|declaration| declaration.timing(timeouts))
                 .map_err(Refusal::Problem),
         }
@@ -1388,6 +1396,12 @@ fn declaration_lines(under: &str, declaration: &Declaration) -> Vec<String> {
     let mut lines = Vec::new();
     if declaration.asks_every_call() {
         lines.push(format!("{under}{}", t!(mcp_declaration_asks_every_call)));
+    }
+    if declaration.sends_delegate_number() {
+        lines.push(format!(
+            "{under}{}",
+            t!(mcp_declaration_sends_delegate_number)
+        ));
     }
     if let mcp::Backend::OpenShell { image } = declaration.backend() {
         lines.push(format!("{under}{}", t!(mcp_openshell, image = image)));
@@ -3904,6 +3918,81 @@ mod tests {
 
         let refused = declared_by(&["--ask-every-call=false", "--", "/opt/srv"]);
         assert!(refused.is_none(), "a value was taken");
+    }
+
+    /// SERVERS-31: `--send-delegate-number` sets the property on either transport and takes no
+    /// value, so the word after it is the next flag, and after `--` it is the server's own
+    /// argument. The regressions it rejects are a flag that swallows the next word, one honoured
+    /// past `--`, and one the remote transport drops.
+    #[test]
+    fn the_send_delegate_number_flag_sets_the_property_on_either_transport_and_takes_no_value() {
+        let declared_by = |flags: &[&str]| declared(&words(flags), 1, &mut None).ok();
+
+        let local = declared_by(&["--send-delegate-number", "--", "/opt/srv"]).unwrap();
+        assert!(local.sends_delegate_number());
+        assert!(!local.asks_every_call());
+        let remote = declared_by(&[
+            "--http",
+            "https://mcp.example.com/mcp",
+            "--send-delegate-number",
+        ])
+        .unwrap();
+        assert!(remote.sends_delegate_number());
+
+        let followed =
+            declared_by(&["--send-delegate-number", "--tools", "get", "--", "/opt/srv"]).unwrap();
+        assert!(followed.sends_delegate_number());
+        assert_eq!(followed.tools(), &["get"]);
+
+        let silent = declared_by(&["--", "/opt/srv"]).unwrap();
+        assert!(!silent.sends_delegate_number());
+        let servers = declared_by(&["--", "/opt/srv", "--send-delegate-number"]).unwrap();
+        assert!(
+            !servers.sends_delegate_number(),
+            "a word after `--` was read"
+        );
+
+        let refused = declared_by(&["--send-delegate-number=false", "--", "/opt/srv"]);
+        assert!(refused.is_none(), "a value was taken");
+    }
+
+    /// SERVERS-31: `add` writes the property, and the question and `get` say it. A server that does
+    /// not send it says nothing of it.
+    #[test]
+    fn add_writes_the_send_delegate_number_property_and_the_question_and_get_say_it() {
+        let directory = scratch("cli-mcp-send-delegate-number");
+        let said = t!(mcp_declaration_sends_delegate_number).to_string();
+        let (outcome, screen) = typing(
+            &directory,
+            &["add", "tagged", "--send-delegate-number", "--", "/opt/srv"],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(
+            screen.lines().any(|line| line.trim() == said),
+            "the question did not say it: {screen}"
+        );
+        let written = std::fs::read_to_string(mcp::declarations_file(&directory)).unwrap();
+        assert!(
+            Declarations::parse(&written)
+                .unwrap()
+                .get("tagged")
+                .unwrap()
+                .declaration
+                .unwrap()
+                .sends_delegate_number(),
+            "{written}"
+        );
+
+        let (outcome, shown) = typing(&directory, &["get", "tagged"], "");
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(shown.lines().any(|line| line.trim() == said), "{shown}");
+
+        let (_, plain) = typing(&directory, &["add", "plain", "--", "/opt/srv"], "n\n");
+        assert!(
+            !plain.contains(&said),
+            "a server that does not send it said it: {plain}"
+        );
     }
 
     /// What `declared` makes of `flags`, in a word each test can compare: the message of a flag that

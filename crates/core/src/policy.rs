@@ -3720,6 +3720,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         delegates.offered_to(&self.capabilities)
     }
 
+    /// The number of the run this policy belongs to, as a server declared to ask for it is told
+    /// (SERVERS-31): the kernel-minted path of a delegate (`d2.1`, DELEGATE-13), and
+    /// [`crate::delegate::TURN_NUMBER`] for the turn's own planner, which is no delegate.
+    ///
+    /// Read from `at` alone, which only [`Policy::within`] sets from a spec the kernel built, so
+    /// nothing a model or a server wrote reaches it. It is carried to a server and recorded, and
+    /// nothing branches on it.
+    pub fn run_number(&self) -> String {
+        self.at.map_or_else(
+            || crate::delegate::TURN_NUMBER.to_string(),
+            |at| at.to_string(),
+        )
+    }
+
     /// Run as the delegate this spec describes: numbering what it spawns beneath it, and
     /// drawing on the tree it was spawned into rather than starting one.
     ///
@@ -31477,6 +31491,44 @@ five
                     "a second delegate ran alongside the first under a bound of one"
                 );
             }
+        }
+
+        /// The number a server declared to ask for it is sent (SERVERS-31) is the kernel's: the
+        /// turn's own planner sends the fixed `turn`, and a delegate sends the path it was minted
+        /// (`d1`, `d2`, ...). A delegate that ended gives its place back and not its number
+        /// (DELEGATE-7), so two delegates of one turn never send the same one, even where the tree
+        /// holds one place and each starts after the last ended. Rejects a number read from
+        /// the place a delegate took (`d1` for every one) and a turn that sends a `dN` path.
+        #[test]
+        fn the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused() {
+            let mut turn_sink = RecordingSink::new();
+            let mut turn = bounded_policy(&mut turn_sink, 1);
+            assert_eq!(turn.run_number(), crate::delegate::TURN_NUMBER);
+            assert_eq!(turn.run_number(), "turn");
+
+            let mut sent: Vec<String> = Vec::new();
+            for n in 1..=4 {
+                let spec = ask_for_a_reader(&mut turn).expect("the place was given back");
+                let mut sink = RecordingSink::new();
+                let delegate = open_policy(&mut sink).within(&spec);
+                assert_eq!(delegate.run_number(), format!("d{n}"));
+                assert_eq!(delegate.run_number(), spec.id().to_string());
+                sent.push(delegate.run_number());
+                drop(delegate);
+                drop(spec);
+            }
+            let mut distinct = sent.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(
+                distinct.len(),
+                sent.len(),
+                "two delegates of one turn sent the same number: {sent:?}"
+            );
+            assert!(
+                !sent.iter().any(|number| number == "turn"),
+                "a delegate sent the number of the turn's own planner"
+            );
         }
 
         /// A run that is a delegate draws on the tree its spec carries. A bound it names for itself

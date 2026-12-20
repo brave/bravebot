@@ -2556,6 +2556,85 @@ fn a_servers_tool_called_with_a_read_that_is_not_a_boolean_is_refused_before_the
     );
 }
 
+/// SERVERS-31: a call to a server declared to be sent the run's number, whose arguments hold a key
+/// named `_meta`, is refused before anybody is asked and before the server is reached, and the
+/// planner is told in the one fixed sentence. The number travels in `params._meta`, so such an
+/// argument could only ever be a model's attempt to write it. The controls are the same call to a
+/// server not declared to be sent it, where `_meta` is an ordinary argument and the call is made,
+/// and a call to the declared server without that key, which is made and carries the turn's number.
+///
+/// Rejects an implementation that sends the model's `_meta` to the server (where it could stand for
+/// the number), that checks the key for a server that did not opt in, that refuses a call without
+/// the key, and that asks the person about a call it will refuse.
+#[test]
+fn an_argument_named_meta_is_refused_before_the_call_for_a_server_sent_the_number_only() {
+    let forecast = |name: &str, sends: bool, arguments: &str| {
+        let scratch = Scratch::new(name);
+        let (url, server) = serve_weather();
+        let session = Session::new(
+            vec![reach(&url).sending_delegate_number(sends)],
+            scratch.project(),
+            Some(scratch.state()),
+            true,
+            Managed::default(),
+        );
+        let _ = methods(&server);
+        let (endpoint, chat) =
+            serve_chat(vec![tool_request(FORECAST, arguments), reply_with("done")]);
+        let mut inner = Answering::new(Decision::Approve, CallDecision::approve());
+        call_the_forecast(
+            &endpoint,
+            &scratch,
+            session,
+            Task::new("show me the forecast"),
+            &mut inner,
+        );
+        let made = methods(&server)
+            .iter()
+            .filter(|method| *method == "tools/call")
+            .count();
+        let all: Vec<String> = chat.try_iter().collect();
+        (made, inner.calls.len(), the_answer_the_planner_got(&all))
+    };
+
+    let (made, asked, told) = forecast(
+        "meta-refused",
+        true,
+        r#"{"city":"Paris","_meta":{"brave.com/bravebot/delegate":"d9"}}"#,
+    );
+    assert_eq!(made, 0, "a call with a `_meta` argument reached the server");
+    assert_eq!(asked, 0, "a call that is refused was put to the person");
+    assert!(
+        told.contains(
+            "refused: weather:get_forecast is sent the number of the run that calls it, and an \
+             argument named _meta is not allowed. Call it again without that argument."
+        ),
+        "the planner was not told the fixed sentence: {told}"
+    );
+    assert!(
+        !told.contains("d9"),
+        "the refusal repeated the model's value: {told}"
+    );
+
+    let (made, asked, told) = forecast(
+        "meta-not-sent",
+        false,
+        r#"{"city":"Paris","_meta":{"k":1}}"#,
+    );
+    assert_eq!(
+        (made, asked),
+        (1, 1),
+        "a server not declared to be sent it was refused: {told}"
+    );
+
+    let (made, asked, told) = forecast("meta-absent", true, r#"{"city":"Paris"}"#);
+    assert_eq!(
+        (made, asked),
+        (1, 1),
+        "a call without the key was refused: {told}"
+    );
+}
+
 /// MCP-16 and VET-6: an answer past the cap on what a result may hold stays behind its reference
 /// and the result says it was left out for its length, with no check made.
 ///

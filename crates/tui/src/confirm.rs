@@ -1804,6 +1804,7 @@ mod tests {
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut deciding = vec!["/opt/tool/serve".to_string()];
         deciding.extend(reads);

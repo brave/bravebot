@@ -1197,6 +1197,13 @@ impl DelegateId {
     }
 }
 
+/// The number a server declared to ask for it is told for the turn's own planner (SERVERS-31).
+///
+/// The turn is no delegate, and [`DelegateId`] cannot spell it: a position counts from one, and
+/// `parse` refuses zero. The word is not `d` and digits, so it is never read back as a delegate's
+/// number.
+pub const TURN_NUMBER: &str = "turn";
+
 /// How a planner names one when it asks about it again, and how a record names the run it
 /// belongs to.
 ///

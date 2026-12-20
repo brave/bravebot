@@ -355,6 +355,8 @@ pub enum Problem {
     /// `event_senders` is not a list of sender names: each a non-empty string of at most
     /// [`MAX_EVENT_SENDER`] characters with no control character in it.
     EventSenders,
+    /// `send_delegate_number` is not `true` or `false`.
+    SendDelegateNumber,
 }
 
 /// The arguments of a server's tools a declaration says take a choice, by tool (SERVERS-22). Each
@@ -507,6 +509,9 @@ pub enum Declaration {
         /// The senders whose events this server may hand over, each once, in the order they were
         /// written. Empty where it hands over none. Part of what an approval binds to.
         event_senders: Vec<String>,
+        /// Whether each call to it carries the number of the run that makes it (SERVERS-31).
+        /// Part of what an approval binds to where it is set.
+        send_delegate_number: bool,
     },
     /// A server somewhere else, reached over HTTP.
     Http {
@@ -529,6 +534,8 @@ pub enum Declaration {
         /// The scopes the server is signed in to with OAuth, each once. Empty where the server is
         /// not signed in to, which is where it is reached with the headers above (SERVERS-30).
         oauth_scopes: Vec<String>,
+        /// Whether each call to it carries the number of the run that makes it (SERVERS-31).
+        send_delegate_number: bool,
     },
 }
 
@@ -551,6 +558,7 @@ impl std::fmt::Debug for Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
             } => f
                 .debug_struct("Stdio")
                 .field("argv", argv)
@@ -568,6 +576,7 @@ impl std::fmt::Debug for Declaration {
                 .field("apply_arguments", apply_arguments)
                 .field("covered_tools", covered_tools)
                 .field("event_senders", event_senders)
+                .field("send_delegate_number", send_delegate_number)
                 .finish(),
             Self::Http {
                 url,
@@ -578,6 +587,7 @@ impl std::fmt::Debug for Declaration {
                 exclude_tools,
                 ask_every_call,
                 oauth_scopes,
+                send_delegate_number,
             } => f
                 .debug_struct("Http")
                 .field("url", url)
@@ -588,6 +598,7 @@ impl std::fmt::Debug for Declaration {
                 .field("exclude_tools", exclude_tools)
                 .field("ask_every_call", ask_every_call)
                 .field("oauth_scopes", oauth_scopes)
+                .field("send_delegate_number", send_delegate_number)
                 .finish(),
         }
     }
@@ -621,6 +632,8 @@ pub enum Field {
     CoveredTools,
     /// The senders whose events the server may hand over.
     EventSenders,
+    /// Whether each call carries the number of the run that makes it.
+    SendDelegateNumber,
 }
 
 impl Field {
@@ -645,6 +658,7 @@ impl Field {
             Self::ApplyArguments => "apply_arguments",
             Self::CoveredTools => "covered_tools",
             Self::EventSenders => "event_senders",
+            Self::SendDelegateNumber => "send_delegate_number",
         }
     }
 }
@@ -679,6 +693,7 @@ impl Declaration {
             apply_arguments: ApplyArguments::new(),
             covered_tools: CoveredTools::new(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         })
     }
 
@@ -702,6 +717,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -737,6 +753,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
         })
     }
 
@@ -757,6 +774,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -790,6 +808,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
         })
     }
 
@@ -811,6 +830,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
                 ..
             } => Self::Stdio {
                 argv,
@@ -828,6 +848,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
             },
             Self::Http {
                 url,
@@ -837,6 +858,7 @@ impl Declaration {
                 exclude_tools,
                 ask_every_call,
                 oauth_scopes,
+                send_delegate_number,
                 ..
             } => Self::Http {
                 url,
@@ -847,6 +869,7 @@ impl Declaration {
                 exclude_tools,
                 ask_every_call,
                 oauth_scopes,
+                send_delegate_number,
             },
         }
     }
@@ -942,6 +965,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
                 ..
             } => Self::Stdio {
                 argv,
@@ -959,6 +983,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
             },
             Self::Http {
                 url,
@@ -967,6 +992,7 @@ impl Declaration {
                 timeouts,
                 ask_every_call,
                 oauth_scopes,
+                send_delegate_number,
                 ..
             } => Self::Http {
                 url,
@@ -977,6 +1003,7 @@ impl Declaration {
                 exclude_tools,
                 ask_every_call,
                 oauth_scopes,
+                send_delegate_number,
             },
         })
     }
@@ -1016,6 +1043,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -1055,6 +1083,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
         })
     }
 
@@ -1117,6 +1146,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
                 ..
             } => Self::Stdio {
                 argv,
@@ -1144,6 +1174,7 @@ impl Declaration {
                     false => covered_tools,
                 },
                 event_senders,
+                send_delegate_number,
             },
             Self::Http {
                 url,
@@ -1153,6 +1184,7 @@ impl Declaration {
                 tools,
                 exclude_tools,
                 oauth_scopes,
+                send_delegate_number,
                 ..
             } => Self::Http {
                 url,
@@ -1163,6 +1195,7 @@ impl Declaration {
                 exclude_tools,
                 ask_every_call: ask,
                 oauth_scopes,
+                send_delegate_number,
             },
         }
     }
@@ -1202,6 +1235,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -1237,6 +1271,7 @@ impl Declaration {
             apply_arguments,
             covered_tools,
             event_senders,
+            send_delegate_number,
         })
     }
 
@@ -1279,6 +1314,7 @@ impl Declaration {
             backend,
             covered_tools,
             event_senders,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -1315,6 +1351,7 @@ impl Declaration {
             apply_arguments: applies,
             covered_tools,
             event_senders,
+            send_delegate_number,
         })
     }
 
@@ -1358,6 +1395,7 @@ impl Declaration {
                 apply_arguments,
                 backend,
                 event_senders,
+                send_delegate_number,
                 ..
             } => Ok(Self::Stdio {
                 argv,
@@ -1375,6 +1413,7 @@ impl Declaration {
                 backend,
                 covered_tools: tools,
                 event_senders,
+                send_delegate_number,
             }),
             Self::Http { .. } => Err(Problem::Remote("covered_tools")),
         }
@@ -1426,6 +1465,7 @@ impl Declaration {
                 backend,
                 apply_arguments,
                 covered_tools,
+                send_delegate_number,
                 ..
             } => Ok(Self::Stdio {
                 argv,
@@ -1443,9 +1483,42 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders: kept,
+                send_delegate_number,
             }),
             Self::Http { .. } => Err(Problem::Remote("event_senders")),
         }
+    }
+
+    /// Whether each call to this server carries the number of the run that makes it (SERVERS-31).
+    pub fn sends_delegate_number(&self) -> bool {
+        match self {
+            Self::Stdio {
+                send_delegate_number,
+                ..
+            }
+            | Self::Http {
+                send_delegate_number,
+                ..
+            } => *send_delegate_number,
+        }
+    }
+
+    /// This declaration with `send` as whether each call to it carries the number of the run that
+    /// makes it (SERVERS-31). Either transport takes it. The setting is part of what an approval
+    /// binds to, so a declaration that turns it on is asked about again.
+    #[must_use]
+    pub fn sending_delegate_number(mut self, send: bool) -> Self {
+        match &mut self {
+            Self::Stdio {
+                send_delegate_number,
+                ..
+            }
+            | Self::Http {
+                send_delegate_number,
+                ..
+            } => *send_delegate_number = send,
+        }
+        self
     }
 
     /// An HTTP declaration, checked as a file's entry is.
@@ -1460,6 +1533,7 @@ impl Declaration {
             exclude_tools: Vec::new(),
             ask_every_call: false,
             oauth_scopes: Vec::new(),
+            send_delegate_number: false,
         })
     }
 
@@ -1478,6 +1552,7 @@ impl Declaration {
             exclude_tools,
             ask_every_call,
             oauth_scopes,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -1493,6 +1568,7 @@ impl Declaration {
             exclude_tools,
             ask_every_call,
             oauth_scopes,
+            send_delegate_number,
         })
     }
 
@@ -1512,6 +1588,7 @@ impl Declaration {
             exclude_tools,
             ask_every_call,
             oauth_scopes,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -1554,6 +1631,7 @@ impl Declaration {
             exclude_tools,
             ask_every_call,
             oauth_scopes,
+            send_delegate_number,
         })
     }
 
@@ -1571,6 +1649,7 @@ impl Declaration {
             tools,
             exclude_tools,
             ask_every_call,
+            send_delegate_number,
             ..
         } = self
         else {
@@ -1605,6 +1684,7 @@ impl Declaration {
             exclude_tools,
             ask_every_call,
             oauth_scopes: kept,
+            send_delegate_number,
         })
     }
 
@@ -1704,6 +1784,7 @@ impl Declaration {
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
                 ..
             } => {
                 let variables: BTreeSet<&String> = variables.iter().collect();
@@ -1757,6 +1838,11 @@ impl Declaration {
                     let senders: BTreeSet<&String> = event_senders.iter().collect();
                     form.push(serde_json::json!({ "event_senders": senders }));
                 }
+                // Only where it is set, so a declaration that does not send the number digests as
+                // it did before there was the option, and the approval given it still stands.
+                if *send_delegate_number {
+                    form.push(serde_json::json!({ "send_delegate_number": true }));
+                }
                 serde_json::Value::Array(form)
             }
             Self::Http {
@@ -1767,6 +1853,7 @@ impl Declaration {
                 exclude_tools,
                 ask_every_call,
                 oauth_scopes,
+                send_delegate_number,
                 ..
             } => {
                 let mut form = vec![DIGEST_FORM.into(), "http".into(), serde_json::json!(url)];
@@ -1799,6 +1886,9 @@ impl Declaration {
                 if !oauth_scopes.is_empty() {
                     let scopes: BTreeSet<&String> = oauth_scopes.iter().collect();
                     form.push(serde_json::json!({ "oauth_scopes": scopes }));
+                }
+                if *send_delegate_number {
+                    form.push(serde_json::json!({ "send_delegate_number": true }));
                 }
                 serde_json::Value::Array(form)
             }
@@ -1853,6 +1943,7 @@ impl Declaration {
                     apply_arguments,
                     covered_tools,
                     event_senders,
+                    send_delegate_number,
                     ..
                 },
                 Self::Stdio {
@@ -1870,6 +1961,7 @@ impl Declaration {
                     apply_arguments: other_apply_arguments,
                     covered_tools: other_covered_tools,
                     event_senders: other_event_senders,
+                    send_delegate_number: other_send_delegate_number,
                     ..
                 },
             ) => {
@@ -1906,6 +1998,10 @@ impl Declaration {
                         set(event_senders) != set(other_event_senders),
                         Field::EventSenders,
                     ),
+                    (
+                        send_delegate_number != other_send_delegate_number,
+                        Field::SendDelegateNumber,
+                    ),
                 ]
                 .into_iter()
                 .filter_map(|(changed, field)| changed.then_some(field))
@@ -1920,6 +2016,7 @@ impl Declaration {
                     exclude_tools,
                     ask_every_call,
                     oauth_scopes,
+                    send_delegate_number,
                     ..
                 },
                 Self::Http {
@@ -1930,6 +2027,7 @@ impl Declaration {
                     exclude_tools: other_exclude_tools,
                     ask_every_call: other_ask_every_call,
                     oauth_scopes: other_oauth_scopes,
+                    send_delegate_number: other_send_delegate_number,
                     ..
                 },
             ) => {
@@ -1966,6 +2064,9 @@ impl Declaration {
                 }
                 if set(oauth_scopes) != set(other_oauth_scopes) {
                     changed.push(Field::OauthScopes);
+                }
+                if send_delegate_number != other_send_delegate_number {
+                    changed.push(Field::SendDelegateNumber);
                 }
                 changed
             }
@@ -2067,6 +2168,9 @@ impl Declaration {
         if self.asks_every_call() {
             entry.insert("ask_every_call".into(), true.into());
         }
+        if self.sends_delegate_number() {
+            entry.insert("send_delegate_number".into(), true.into());
+        }
         self.timeouts().write_into(&mut entry);
         serde_json::Value::Object(entry)
     }
@@ -2105,6 +2209,7 @@ impl Declaration {
                 "apply_arguments",
                 "covered_tools",
                 "event_senders",
+                "send_delegate_number",
                 Timeouts::STARTUP_KEY,
                 Timeouts::TOOL_KEY,
             ],
@@ -2117,6 +2222,7 @@ impl Declaration {
                 "tools",
                 "exclude_tools",
                 "ask_every_call",
+                "send_delegate_number",
                 Timeouts::STARTUP_KEY,
                 Timeouts::TOOL_KEY,
             ],
@@ -2153,6 +2259,11 @@ impl Declaration {
             Some(serde_json::Value::Bool(ask)) => *ask,
             Some(_) => return Err(Problem::AskEveryCall),
         };
+        let send_delegate_number = match entry.get("send_delegate_number") {
+            None => false,
+            Some(serde_json::Value::Bool(send)) => *send,
+            Some(_) => return Err(Problem::SendDelegateNumber),
+        };
         if allowed.contains(&"url") {
             let url = entry.get("url").and_then(|url| url.as_str());
             let env_http_headers = match entry.get("env_http_headers") {
@@ -2186,6 +2297,7 @@ impl Declaration {
                 .signing_in(oauth_scopes)?
                 .filtering(tools, exclude_tools)?
                 .asking_every_call(ask_every_call)
+                .sending_delegate_number(send_delegate_number)
                 .timing(timeouts));
         }
         let argv = match entry.get("argv") {
@@ -2298,6 +2410,7 @@ impl Declaration {
             .applying(applies)?
             .marking_covered(covered)?
             .handing_over_events_from(event_senders)?
+            .sending_delegate_number(send_delegate_number)
             .timing(timeouts))
     }
 }
@@ -4840,6 +4953,149 @@ mod tests {
             .map(|declaration| declaration.timing(Timeouts::default()))
             .unwrap();
         assert!(remote_built.asks_every_call());
+    }
+
+    /// SERVERS-31. A declaration that says `send_delegate_number` keeps it through the file on
+    /// either transport, and one that does not say it writes no key. The regression it rejects is
+    /// a key the reader accepts and the writer drops, which would turn the option off the next time
+    /// the file is written, or a writer that always writes the key.
+    #[test]
+    fn sending_the_delegate_number_is_read_written_and_roundtripped_on_either_transport() {
+        let text = r#"{"servers": {
+            "sends": {"transport": "stdio", "argv": ["browser", "mcp"], "send_delegate_number": true},
+            "sends-remote": {"transport": "http", "url": "https://example.com/mcp", "send_delegate_number": true},
+            "says-no": {"transport": "stdio", "argv": ["browser", "mcp"], "send_delegate_number": false},
+            "silent": {"transport": "http", "url": "https://example.com/mcp"}
+        }}"#;
+        let read = Declarations::parse(text).unwrap();
+        let sends = |declarations: &Declarations, alias: &str| {
+            declarations
+                .get(alias)
+                .unwrap()
+                .declaration
+                .unwrap()
+                .sends_delegate_number()
+        };
+        assert!(sends(&read, "sends"));
+        assert!(sends(&read, "sends-remote"));
+        assert!(!sends(&read, "says-no"));
+        assert!(!sends(&read, "silent"));
+
+        let mut rewritten = Declarations::default();
+        for alias in ["sends", "sends-remote", "says-no", "silent"] {
+            rewritten.insert(alias, &read.get(alias).unwrap().declaration.unwrap());
+        }
+        let written = rewritten.to_text();
+        assert_eq!(
+            written.matches("send_delegate_number").count(),
+            2,
+            "{written}"
+        );
+        let back = Declarations::parse(&written).unwrap();
+        for alias in ["sends", "sends-remote"] {
+            assert!(sends(&back, alias), "{alias}");
+        }
+        for alias in ["says-no", "silent"] {
+            assert!(!sends(&back, alias), "{alias}");
+        }
+    }
+
+    /// SERVERS-31. Only a boolean is read, so a word that is not one cannot be taken for a yes or a
+    /// no. The regression it rejects is a reader that treats any present value as true.
+    #[test]
+    fn send_delegate_number_that_is_not_a_boolean_is_a_problem_of_that_entry() {
+        for value in ["\"true\"", "1", "null", "[]"] {
+            for entry in [
+                r#""transport": "stdio", "argv": ["tool"]"#,
+                r#""transport": "http", "url": "https://example.com/mcp""#,
+            ] {
+                let text = format!(
+                    r#"{{"servers": {{"srv": {{{entry}, "send_delegate_number": {value}}}}}}}"#
+                );
+                let declarations = Declarations::parse(&text).unwrap();
+                assert_eq!(
+                    declarations.get("srv").unwrap().declaration,
+                    Err(Problem::SendDelegateNumber),
+                    "{value} in {entry}"
+                );
+            }
+        }
+    }
+
+    /// SERVERS-31. The option is part of what an approval binds to, so turning it on for an
+    /// approved declaration asks again, and a declaration that does not set it digests exactly as it
+    /// did before the option existed (the pinned digests are the ones
+    /// `asking_every_call_is_in_the_digest_and_a_declaration_that_does_not_ask_digests_as_before`
+    /// pins). The regression it rejects is a digest that leaves the option out, which would let a
+    /// server be handed the tree shape on an old approval, or one that always writes it, which
+    /// would invalidate every existing approval.
+    #[test]
+    fn sending_the_delegate_number_is_in_the_digest_only_where_it_is_set() {
+        let stdio = weather();
+        assert_eq!(
+            stdio.clone().sending_delegate_number(false).digest(),
+            stdio.digest()
+        );
+        assert_ne!(
+            stdio.clone().sending_delegate_number(true).digest(),
+            stdio.digest()
+        );
+        let http = Declaration::http("https://example.com/mcp".into()).unwrap();
+        assert_eq!(
+            http.clone().sending_delegate_number(false).digest(),
+            http.digest()
+        );
+        assert_ne!(
+            http.clone().sending_delegate_number(true).digest(),
+            http.digest()
+        );
+        assert_ne!(
+            http.clone().sending_delegate_number(true).digest(),
+            http.clone().asking_every_call(true).digest()
+        );
+    }
+
+    /// SERVERS-31. The question that asks again after an edit names the option when it is the field
+    /// that differs, on either transport, and the other builders keep it. The regression it rejects
+    /// is a builder that rebuilds the declaration and drops the option.
+    #[test]
+    fn a_change_to_sending_the_delegate_number_is_named_and_the_other_builders_keep_it() {
+        let base = weather();
+        let sending = base.clone().sending_delegate_number(true);
+        assert_eq!(base.changes(&sending), vec![Field::SendDelegateNumber]);
+        assert_eq!(sending.changes(&base), vec![Field::SendDelegateNumber]);
+        assert_eq!(sending.changes(&sending.clone()), Vec::<Field>::new());
+        assert_eq!(Field::SendDelegateNumber.key(), "send_delegate_number");
+
+        let remote = Declaration::http("https://example.com/mcp".into()).unwrap();
+        let remote_sending = remote.clone().sending_delegate_number(true);
+        assert_eq!(
+            remote.changes(&remote_sending),
+            vec![Field::SendDelegateNumber]
+        );
+
+        let built = sending
+            .storing(stored(&[("TOKEN", "x")]))
+            .and_then(|declaration| declaration.reading(vec![somewhere()]))
+            .and_then(|declaration| declaration.filtering(words(&["a"]), Vec::new()))
+            .and_then(|declaration| declaration.hosting(Some(vec!["example.com".into()])))
+            .and_then(|declaration| declaration.handing_over_events_from(vec!["a".into()]))
+            .map(|declaration| declaration.asking_every_call(true))
+            .map(|declaration| declaration.asking_every_call(false))
+            .map(|declaration| declaration.timing(Timeouts::default()))
+            .unwrap();
+        assert!(built.sends_delegate_number());
+        let remote_built = remote_sending
+            .clone()
+            .heading(BTreeMap::new(), Some("TOKEN".into()))
+            .and_then(|declaration| declaration.filtering(words(&["a"]), Vec::new()))
+            .map(|declaration| declaration.asking_every_call(true))
+            .map(|declaration| declaration.timing(Timeouts::default()))
+            .and_then(|declaration| declaration.moved_to("https://example.org/mcp".into()))
+            .unwrap();
+        assert!(remote_built.sends_delegate_number());
+        let signed = remote_sending.signing_in(vec!["read".into()]).unwrap();
+        assert!(signed.sends_delegate_number());
     }
 
     /// The pairs of the browser's `input` group, as a declaration spells them.

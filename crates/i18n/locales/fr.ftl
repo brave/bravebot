@@ -1636,6 +1636,7 @@ mcp-problem-tools = { $key } n'est pas une liste de noms d'outils
 mcp-problem-hosts = { $entry } n'est ni un nom d'hôte ni un domaine *.
 mcp-problem-hosts-list = allowed_hosts n'est pas une liste de noms d'hôtes
 mcp-problem-ask-every-call = ask_every_call n'est ni true ni false
+mcp-problem-send-delegate-number = send_delegate_number n'est ni true ni false
 mcp-problem-choice =
     choice_arguments n'est pas un objet de noms d'outils, chacun avec une liste de noms d'arguments
 mcp-problem-choice-without-asking = choice_arguments a besoin que ask_every_call soit true
@@ -1669,6 +1670,7 @@ mcp-timeouts = temps accordé : { $startup } secondes pour démarrer, { $tool } 
 mcp-declaration-tools = outils : { $names }
 mcp-declaration-exclude-tools = outils exclus : { $names }
 mcp-declaration-asks-every-call = chaque appel est demandé, et aucune réponse n'est conservée
+mcp-declaration-sends-delegate-number = chaque appel indique au serveur le numéro de l'exécution qui le fait
 mcp-declaration-choice-arguments = arguments qui acceptent un choix : { $pairs }
 mcp-declaration-apply-arguments = arguments qu'une étape apply d'un plan peut remplir : { $named }
 mcp-declaration-covered-tools = outils qu'une étape apply exécute sur l'approbation d'un plan, sans demander : { $named }

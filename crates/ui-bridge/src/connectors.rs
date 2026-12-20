@@ -257,6 +257,7 @@ fn drawn(alias: &str, declaration: &Declaration) -> Value {
         "reads": declaration.reads(),
         "directory": directory,
         "asks_every_call": declaration.asks_every_call(),
+        "sends_delegate_number": declaration.sends_delegate_number(),
         "event_senders": declaration.event_senders(),
         "digest": declaration.digest().short(),
         "problem": null,
@@ -275,7 +276,8 @@ fn resolve(
     existing: Option<&Declaration>,
 ) -> Result<Declaration, Failure> {
     let declaration = resolved(request, directory, existing)?;
-    // The form has no field for the bounds, for asking about every call, for the tool filters, for
+    // The form has no field for the bounds, for asking about every call, for sending the run's
+    // number, for the tool filters, for
     // the headers a remote server sends, for the hosts a local one may reach or for the arguments
     // that take a choice, so a declaration the page edits keeps what it had (SERVERS-3,
     // SERVERS-15, SERVERS-21, SERVERS-22). A connector edited to be reached by URL keeps no hosts
@@ -288,6 +290,7 @@ fn resolve(
     let kept = declaration
         .timing(existing.timeouts())
         .asking_every_call(existing.asks_every_call())
+        .sending_delegate_number(existing.sends_delegate_number())
         .filtering(existing.tools().to_vec(), existing.exclude_tools().to_vec())
         .map_err(refused)?;
     match kept {

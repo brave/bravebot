@@ -561,6 +561,29 @@ mod tests {
         );
     }
 
+    /// SERVERS-31: the number a server declared to be sent it is told for a run is the name the trail
+    /// records that run's decisions under, so a person reading the trail can match a call a server
+    /// logged by its number to the record of the call. The turn's own records carry no name, and a
+    /// server is told `turn` for them.
+    ///
+    /// Rejects a number sent in a spelling the trail does not use (`d2.1` as `d2/1`, a bare count),
+    /// which would leave the two unmatchable.
+    #[test]
+    fn the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under() {
+        let nested = DelegateId::nth(2).child(1).expect("a child of d2");
+        for delegate in [DelegateId::nth(3), nested] {
+            let written = as_json(
+                &Event::GatePassed {
+                    gate: "mcp_call",
+                    detail: "called".to_string(),
+                },
+                Some(delegate),
+            );
+            assert_eq!(written["delegate"], delegate.to_string());
+        }
+        assert_eq!(nested.to_string(), "d2.1");
+    }
+
     /// The file is what somebody reads months later, and a name only on the screen would answer
     /// the question for the session that is still open and not for the one that is not.
     #[test]

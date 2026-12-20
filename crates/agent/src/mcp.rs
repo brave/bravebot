@@ -35,7 +35,7 @@ use bravebot_core::slot::{SlotId, SlotStore};
 use bravebot_core::value::Labelled;
 use bravebot_core::vetting::{Endorsed, Verdict, VettingSpec};
 use bravebot_i18n::t;
-use bravebot_mcp::protocol::{WIRE_PREFIX, WIRE_SEPARATOR, choice_key, with_choice};
+use bravebot_mcp::protocol::{META_ARGUMENT, WIRE_PREFIX, WIRE_SEPARATOR, choice_key, with_choice};
 use bravebot_mcp::{
     Answer as Typed, ElicitationHandler, ElicitationReply, ElicitationRequest, FieldDefault,
     FieldKind,
@@ -123,6 +123,9 @@ pub struct Reached {
     exclude_tools: Vec<String>,
     /// Whether the declaration says every call is asked about (SERVERS-21).
     ask_every_call: bool,
+    /// Whether the declaration says each call to the server carries the number of the run that
+    /// makes it (SERVERS-31).
+    send_delegate_number: bool,
     /// The arguments of its tools the declaration says take a choice (SERVERS-22).
     choice_arguments: ChoiceArguments,
     /// The arguments of its tools the declaration says a row of an `apply` step may fill.
@@ -170,6 +173,7 @@ impl Reached {
             tools: Vec::new(),
             exclude_tools: Vec::new(),
             ask_every_call: false,
+            send_delegate_number: false,
             choice_arguments: ChoiceArguments::new(),
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
@@ -204,6 +208,13 @@ impl Reached {
     /// no rule and no earlier answer takes back (SERVERS-21).
     pub fn asking_every_call(mut self, ask: bool) -> Self {
         self.ask_every_call = ask;
+        self
+    }
+
+    /// The same server, with whether its declaration says each call to it carries the number of the
+    /// run that makes it, which a call then sends in the request's `_meta` (SERVERS-31).
+    pub fn sending_delegate_number(mut self, send: bool) -> Self {
+        self.send_delegate_number = send;
         self
     }
 
@@ -424,6 +435,9 @@ struct Server {
     /// Whether every call to it is asked about, whatever a rule or an earlier answer says
     /// (SERVERS-21).
     ask_every_call: bool,
+    /// Whether the declaration says each call to it carries the number of the run that makes it
+    /// (SERVERS-31).
+    send_delegate_number: bool,
     /// The arguments of its tools the declaration says take a choice (SERVERS-22).
     choice_arguments: ChoiceArguments,
     /// The arguments of its tools the declaration says a row of an `apply` step may fill.
@@ -607,6 +621,7 @@ impl Session {
                     tools: reached.tools,
                     exclude_tools: reached.exclude_tools,
                     ask_every_call: reached.ask_every_call,
+                    send_delegate_number: reached.send_delegate_number,
                     choice_arguments: reached.choice_arguments,
                     apply_arguments: reached.apply_arguments,
                     covered_tools: reached.covered_tools,
@@ -1301,6 +1316,15 @@ impl Session {
             .any(|server| server.alias == alias && server.ask_every_call)
     }
 
+    /// Whether the declaration of the server reached as `alias` says it is sent the number of the
+    /// run that makes each call (SERVERS-31).
+    fn sends_delegate_number(&self, alias: &str) -> bool {
+        self.0
+            .servers
+            .iter()
+            .any(|server| server.alias == alias && server.send_delegate_number)
+    }
+
     /// The arguments of the tool `tool` of the server reached as `alias` that its declaration says
     /// take a choice (SERVERS-22).
     fn choice_arguments(&self, alias: &str, tool: &str) -> Option<&BTreeSet<String>> {
@@ -1515,6 +1539,10 @@ impl Session {
         arguments: Value,
     ) -> McpResult<ToolOutput> {
         let server = self.reached(alias)?;
+        // The number of the run making the call, sent only to a server whose declaration asks for
+        // it. It is read from the policy the call is made under, and nothing branches on it
+        // (SERVERS-31). Whether to send it is decided by the declaration alone.
+        let number = server.send_delegate_number.then(|| policy.run_number());
         if self.plugin_stop(server).is_some() {
             return Err(McpError::Transport(format!(
                 "{alias} may not run now: its plugin is off, no longer matches its record or was updated since this session reached it"
@@ -1537,9 +1565,17 @@ impl Session {
                     told,
                     put: false,
                 };
-                server.call_tool_asking(policy, tool, arguments, Some(&mut putting))
+                server.call_tool_numbered_asking(
+                    policy,
+                    tool,
+                    arguments,
+                    number.as_deref(),
+                    Some(&mut putting),
+                )
             }
-            Connection::Http(server) => server.call_tool(policy, egress, tool, arguments),
+            Connection::Http(server) => {
+                server.call_tool_numbered(policy, egress, tool, arguments, number.as_deref())
+            }
         }
     }
 
@@ -3205,6 +3241,19 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
     if let Err(denial) = policy.read_planner_argument("mcp_call", "arguments", &written) {
         return Called::Problem(format!("refused: {denial}"));
     }
+    // A server declared to be sent the run's number gets it in `params._meta`, beside the
+    // arguments (SERVERS-31). An argument named `_meta` is refused before anything is asked or
+    // sent, so what a server reads there is only ever the number. This is read after the planner's
+    // arguments passed `read_planner_argument`, so the key name compared is the planner's own, in
+    // a context that met no untrusted content. It is compared whole with one constant, as the
+    // choice keys are, and the refusal is one sentence that holds no word of the call. Nothing
+    // here is drawn from a server's bytes.
+    if offer.session.sends_delegate_number(alias) && pairs.contains_key(META_ARGUMENT) {
+        return Called::Problem(format!(
+            "refused: {name} is sent the number of the run that calls it, and an argument named \
+             {META_ARGUMENT} is not allowed. Call it again without that argument."
+        ));
+    }
     let labelled = policy.label_model_output("mcp_call", arguments.clone());
 
     let session = &offer.session;
@@ -4313,12 +4362,35 @@ done
     /// [`reach_script_server_in`] with a person who is `present` and whose front end draws a form
     /// as `draws_forms` says, given as `(present, draws_forms)`.
     #[cfg(unix)]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn reach_with_forms(
         name: &str,
         aliases: &[&str],
         script: &str,
         senders: &[&str],
+        asking: crate::servers::Asking,
+        (present, draws_forms): (bool, bool),
+        fresh: bool,
+    ) -> Option<crate::servers::Reached> {
+        reach_declared(
+            name,
+            aliases,
+            script,
+            (senders, false),
+            asking,
+            (present, draws_forms),
+            fresh,
+        )
+    }
+
+    /// [`reach_with_forms`] whose declarations also say, as `(senders, sends_number)` gives them,
+    /// whether the run's number is sent with each call.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn reach_declared(
+        name: &str,
+        aliases: &[&str],
+        script: &str,
+        (senders, sends_number): (&[&str], bool),
         asking: crate::servers::Asking,
         (present, draws_forms): (bool, bool),
         fresh: bool,
@@ -4353,6 +4425,7 @@ done
                             senders.iter().map(ToString::to_string).collect(),
                         )
                     })
+                    .map(|declaration| declaration.sending_delegate_number(sends_number))
                     .expect("declaration");
             declarations.insert(alias, &declaration);
             requested.push((project.join(".bravebot/settings.json"), alias.to_string()));
@@ -4517,6 +4590,147 @@ done
                 draws_forms || seen.contains("'capabilities':{},"),
                 "{name}: {seen}"
             );
+        }
+    }
+
+    /// A server that answers a call to `echo` with the `tools/call` request it read, `"` turned to `'`.
+    #[cfg(unix)]
+    const ECHOING_CALL_SERVER: &str = r##"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"echoing","version":"1"}}}\n' "$id"
+      ;;
+    *'"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+    *'"tools/call"'*)
+      text=$(printf '%s' "$line" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$text"
+      ;;
+  esac
+done
+"##;
+
+    /// What the `tools/call` request of one call to `echo` of the server `weather` read as, made on
+    /// `session` by the run `policy`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn echoed_call<S: Sink>(session: &Session, policy: &mut Policy<'_, S>) -> String {
+        let told = RefCell::new(Vec::new());
+        let mut confirmer = can();
+        let output = session
+            .call(
+                policy,
+                &bravebot_net::Egress::new(),
+                (&mut confirmer, Caller::Turn, &told),
+                "weather",
+                "echo",
+                json!({"city": "Paris"}),
+            )
+            .expect("the call completes");
+        let proof = policy.authorise_display_release("test reads what the server echoed");
+        drawn(&output.text, &proof)
+    }
+
+    /// MCP-4, DELEGATE-13: a server declared to be sent the run's number gets it in `params._meta`
+    /// of each call, `turn` from the main planner and the delegate's own `d1` from a delegate, and
+    /// the arguments are the call's alone. The control is the same server declared without the
+    /// option, whose request has no `_meta`.
+    ///
+    /// Rejects: a number taken from anything but the run's own place in the tree, so a delegate is
+    /// sent `turn` or the planner a delegate's number, and one put inside `arguments`, where a model
+    /// could write it.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_call_carries_the_number_of_the_run_that_made_it_where_the_server_is_declared_to_be_sent_it()
+     {
+        use bravebot_core::delegate::{Definition, Definitions, Kind};
+        let routing = || {
+            let mut routing = bravebot_core::policy::Routing::new();
+            routing.insert_trusted("task", "call a server");
+            routing
+        };
+        let capabilities =
+            || CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))]);
+        for (name, sends) in [("numbered-yes", true), ("numbered-no", false)] {
+            let Some(reached) = reach_declared(
+                name,
+                &["weather"],
+                ECHOING_CALL_SERVER,
+                (&[], sends),
+                crate::servers::Asking::Person,
+                (true, true),
+                true,
+            ) else {
+                return;
+            };
+            let session = reached
+                .session()
+                .unwrap_or_else(|| panic!("{name}: not reached"));
+
+            let mut turn_sink = RecordingSink::new();
+            let mut turn = Policy::begin(
+                routing(),
+                bravebot_core::policy::ReleasePlan::new(),
+                capabilities(),
+                &mut turn_sink,
+            )
+            .expect("policy");
+            let from_turn = echoed_call(&session, &mut turn);
+
+            let mut definitions = Definitions::default();
+            definitions.insert(Definition::from_file(
+                "scribe",
+                "writes the docs",
+                Kind::Worker,
+                None,
+                "",
+                ".bravebot/agents/scribe.md",
+            ));
+            turn.install_delegates(definitions);
+            let spec = turn
+                .before_delegate(
+                    &Labelled::trusted("scribe".to_string()),
+                    &Labelled::trusted("write it up".to_string()),
+                    None,
+                )
+                .expect("a delegate");
+            let mut delegate_sink = RecordingSink::new();
+            let mut delegate = Policy::begin(
+                routing(),
+                bravebot_core::policy::ReleasePlan::new(),
+                capabilities(),
+                &mut delegate_sink,
+            )
+            .expect("policy")
+            .within(&spec);
+            let from_delegate = echoed_call(&session, &mut delegate);
+
+            for seen in [&from_turn, &from_delegate] {
+                assert!(
+                    seen.contains("'arguments':{'city':'Paris'}"),
+                    "{name}: {seen}"
+                );
+            }
+            if sends {
+                assert!(
+                    from_turn.contains("'_meta':{'brave.com/bravebot/delegate':'turn'}"),
+                    "{name}: {from_turn}"
+                );
+                assert!(
+                    from_delegate.contains("'_meta':{'brave.com/bravebot/delegate':'d1'}"),
+                    "{name}: {from_delegate}"
+                );
+            } else {
+                for seen in [&from_turn, &from_delegate] {
+                    assert!(!seen.contains("_meta"), "{name}: {seen}");
+                    assert!(!seen.contains("brave.com/bravebot"), "{name}: {seen}");
+                }
+            }
         }
     }
 

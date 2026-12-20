@@ -1019,6 +1019,8 @@ enum Plan {
         /// The senders whose events its declaration lets it hand over (SERVERS-29). A server in an
         /// OpenShell sandbox has no such field in its plan: no event reaches this process from one.
         event_senders: Vec<String>,
+        /// Whether each call to the server carries the number of the run that makes it (SERVERS-31).
+        send_delegate_number: bool,
     },
     /// A local server that runs in an NVIDIA OpenShell sandbox, offered to manifest runs only.
     OpenShell {
@@ -1039,6 +1041,8 @@ enum Plan {
         apply_arguments: bravebot_config::mcp::ApplyArguments,
         /// The tools its declaration marks plan-covered in an `apply` step.
         covered_tools: bravebot_config::mcp::CoveredTools,
+        /// Whether each call to the server carries the number of the run that makes it (SERVERS-31).
+        send_delegate_number: bool,
     },
     Http {
         url: String,
@@ -2031,6 +2035,7 @@ fn planned_in_openshell(declaration: &Declaration, image: &str) -> Result<Plan, 
         choice_arguments: declaration.choice_arguments().clone(),
         apply_arguments: declaration.apply_arguments().clone(),
         covered_tools: declaration.covered_tools().clone(),
+        send_delegate_number: declaration.sends_delegate_number(),
     })
 }
 
@@ -2122,6 +2127,7 @@ fn planned(
             exclude_tools,
             ask_every_call,
             oauth_scopes: _,
+            send_delegate_number: _,
         } => {
             let headers = http_headers(bearer_env.as_deref(), env_http_headers, environment)?;
             return Ok(Plan::Http {
@@ -2205,6 +2211,7 @@ fn planned(
         apply_arguments: declaration.apply_arguments().clone(),
         covered_tools: declaration.covered_tools().clone(),
         event_senders: declaration.event_senders().to_vec(),
+        send_delegate_number: declaration.sends_delegate_number(),
     })
 }
 
@@ -2877,6 +2884,12 @@ pub fn drawn(alias: &str, declaration: &Declaration, digest: &str) -> Vec<String
     if declaration.asks_every_call() {
         lines.push(format!("{indent}{}", t!(mcp_declaration_asks_every_call)));
     }
+    if declaration.sends_delegate_number() {
+        lines.push(format!(
+            "{indent}{}",
+            t!(mcp_declaration_sends_delegate_number)
+        ));
+    }
     lines.extend(choices_line(declaration).map(|line| format!("{indent}{line}")));
     lines.extend(applies_line(declaration).map(|line| format!("{indent}{line}")));
     lines.extend(covered_line(declaration).map(|line| format!("{indent}{line}")));
@@ -2984,6 +2997,7 @@ pub fn problem(found: &Problem) -> String {
         Problem::Hosts(entry) if entry.is_empty() => t!(mcp_problem_hosts_list).to_string(),
         Problem::Hosts(entry) => t!(mcp_problem_hosts, entry = shown(entry)),
         Problem::AskEveryCall => t!(mcp_problem_ask_every_call).to_string(),
+        Problem::SendDelegateNumber => t!(mcp_problem_send_delegate_number).to_string(),
         Problem::Choice => t!(mcp_problem_choice).to_string(),
         Problem::ChoiceWithoutAsking => t!(mcp_problem_choice_without_asking).to_string(),
         Problem::Backend("image") => t!(mcp_problem_backend_image).to_string(),
@@ -3220,6 +3234,7 @@ fn start_under_offering(
                 apply_arguments,
                 covered_tools,
                 event_senders,
+                send_delegate_number,
             } => {
                 reads.retain(|file| state.as_ref().is_none_or(|state| !file.starts_with(state)));
                 let launched = launch_stdio(
@@ -3271,6 +3286,7 @@ fn start_under_offering(
                             .choosing(choice_arguments)
                             .applying(apply_arguments)
                             .covered(covered_tools)
+                            .sending_delegate_number(send_delegate_number)
                     });
                     (outcome, None)
                 });
@@ -3288,12 +3304,13 @@ fn start_under_offering(
                 choice_arguments,
                 apply_arguments,
                 covered_tools,
+                send_delegate_number,
             } => {
                 #[cfg(not(unix))]
                 {
                     let _ = (program, arguments, image, declared, tools, exclude_tools);
                     let _ = (allowed_hosts, ask_every_call, choice_arguments, timeouts);
-                    let _ = (apply_arguments, covered_tools);
+                    let _ = (apply_arguments, covered_tools, send_delegate_number);
                     notes.push(t!(servers_openshell_unsupported, alias = alias).to_string());
                     continue;
                 }
@@ -3313,6 +3330,7 @@ fn start_under_offering(
                         choice_arguments,
                         apply_arguments,
                         covered_tools,
+                        send_delegate_number,
                     };
                     schedule(&mut waiting, sender, alias, timeouts, move |alias| {
                         let outcome = start_and_handshake_in_openshell(
@@ -3347,6 +3365,7 @@ fn start_under_offering(
                                 &declared.to_string(),
                             )) as Box<dyn bravebot_mcp::oauth::Bearer>
                         });
+                    let sends_number = declaration.sends_delegate_number();
                     let (outcome, hop) = handshake_remote(
                         alias,
                         url.clone(),
@@ -3357,7 +3376,11 @@ fn start_under_offering(
                         &tools,
                         &exclude_tools,
                     );
-                    let outcome = outcome.map(|reached| reached.asking_every_call(ask_every_call));
+                    let outcome = outcome.map(|reached| {
+                        reached
+                            .asking_every_call(ask_every_call)
+                            .sending_delegate_number(sends_number)
+                    });
                     let hop = hop.map(|destination| Hop {
                         alias: alias.to_string(),
                         url,
@@ -4089,6 +4112,7 @@ mod tests {
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
 
@@ -4184,6 +4208,7 @@ mod tests {
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
 
@@ -5748,6 +5773,7 @@ mod tests {
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
                 event_senders: Vec::new(),
+                send_delegate_number: false,
             };
             let mut notes = Vec::new();
             start_under(
@@ -7622,6 +7648,7 @@ mod tests {
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let granting = Capabilities {
             network_denial_enforced: true,
@@ -8441,6 +8468,7 @@ done
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         Some(start(
             vec![("weather".to_string(), plan)],
@@ -8607,6 +8635,7 @@ while {answering}"#
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
 
@@ -9904,6 +9933,7 @@ while {answering}"#
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
 
@@ -10001,6 +10031,7 @@ while {answering}"#
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
 
@@ -10090,6 +10121,7 @@ done
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let home = Home {
             directory: Some(state),
@@ -10565,6 +10597,7 @@ done
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
         let started = start(
@@ -11094,6 +11127,7 @@ for line in sys.stdin:
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
                 event_senders: Vec::new(),
+                send_delegate_number: false,
             };
             let mut notes = Vec::new();
             let started = start(
@@ -11149,6 +11183,7 @@ for line in sys.stdin:
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
 
@@ -11242,6 +11277,7 @@ for line in sys.stdin:
                 apply_arguments: Default::default(),
                 covered_tools: Default::default(),
                 event_senders: Vec::new(),
+                send_delegate_number: false,
             };
             let mut notes = Vec::new();
             let started = start(
@@ -11717,6 +11753,7 @@ done
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
         let started = start(
@@ -11989,6 +12026,7 @@ done
                     apply_arguments: Default::default(),
                     covered_tools: Default::default(),
                     event_senders: Vec::new(),
+                    send_delegate_number: false,
                 },
             )]
         };
@@ -12060,6 +12098,7 @@ done
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let hosts = listing(Some(&["mine.example"]), &[]);
         let mut notes = Vec::new();
@@ -12129,6 +12168,7 @@ done
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
         };
         let mut notes = Vec::new();
 

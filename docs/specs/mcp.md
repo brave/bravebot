@@ -145,6 +145,11 @@ carry no content. A number field's default is offered to the person only where t
 server wrote is the number that was parsed: a whole number written with a point at or past 2^53 is
 rounded by the parse, so none is offered for it and the person types the value.
 
+A call to a server whose declaration asks for it ([SERVERS-31](mcp-servers.md#SERVERS-31)) also
+carries the number of the run that makes it, in the `_meta` field of the call's own params. That is
+a field of the request and no capability, so the handshake still advertises what it did, and a call
+to a server that did not ask is the bytes it was before.
+
 `verified-by: bravebot_mcp::protocol::initialize_advertises_no_capabilities`
 `verified-by: bravebot_mcp::protocol::initialize_advertises_elicitation_only_when_the_caller_opts_in`
 `verified-by: bravebot_mcp::stdio::a_calls_total_time_in_forms_is_capped`

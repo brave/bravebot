@@ -1757,6 +1757,31 @@ pub fn call_params(name: &str, arguments: Value) -> Value {
     serde_json::json!({ "name": name, "arguments": arguments })
 }
 
+/// The key of `params._meta` a server declared to ask for it is sent the number of the run that
+/// makes a call under (SERVERS-31). Reverse-DNS, so it cannot be taken for a key MCP reserves.
+pub const DELEGATE_META_KEY: &str = "brave.com/bravebot/delegate";
+
+/// The one name of an argument that a call to a server declared to be sent the run's number
+/// refuses (SERVERS-31). The number travels in `params._meta`, which MCP names `_meta`, and a
+/// call whose own `arguments` hold a key of that name is not made.
+pub const META_ARGUMENT: &str = "_meta";
+
+/// Params for `tools/call` made by the run `number` names, for a server whose declaration asks
+/// to be told it (SERVERS-31). With no number they are [`call_params`], byte for byte.
+///
+/// The number is put beside the arguments, in `_meta`, after they are fixed, and never inside
+/// them: nothing in `arguments` can reach it, whatever keys it holds.
+pub fn call_params_numbered(name: &str, arguments: Value, number: Option<&str>) -> Value {
+    let mut params = call_params(name, arguments);
+    if let (Some(number), Value::Object(pairs)) = (number, &mut params) {
+        pairs.insert(
+            "_meta".to_string(),
+            serde_json::json!({ DELEGATE_META_KEY: number }),
+        );
+    }
+    params
+}
+
 /// Params for `prompts/get`. A prompt's arguments are strings, and are left out where there are
 /// none.
 pub fn get_prompt_params(name: &str, arguments: &[(String, String)]) -> Value {
@@ -2614,6 +2639,42 @@ mod tests {
         let params = call_params("search", serde_json::json!({"query": "rust"}));
         assert_eq!(params["name"], "search");
         assert_eq!(params["arguments"]["query"], "rust");
+    }
+
+    /// SERVERS-31. The exact bytes of a numbered call, and the bytes of an unnumbered one. The
+    /// regressions it rejects: a number put inside `arguments` where a model's key could meet it,
+    /// a key other than the one the spec names, a `_meta` on a call that asks for none (which would
+    /// change what a server that did not opt in sees), and a number written as a JSON number.
+    #[test]
+    fn a_numbered_call_carries_the_number_in_meta_and_an_unnumbered_one_is_as_before() {
+        let arguments = serde_json::json!({"query": "rust"});
+        assert_eq!(
+            call_params_numbered("search", arguments.clone(), Some("d2.1")).to_string(),
+            r#"{"_meta":{"brave.com/bravebot/delegate":"d2.1"},"arguments":{"query":"rust"},"name":"search"}"#
+        );
+        assert_eq!(
+            call_params_numbered("search", arguments.clone(), Some("turn")).to_string(),
+            r#"{"_meta":{"brave.com/bravebot/delegate":"turn"},"arguments":{"query":"rust"},"name":"search"}"#
+        );
+        assert_eq!(
+            call_params_numbered("search", arguments.clone(), None).to_string(),
+            call_params("search", arguments.clone()).to_string()
+        );
+        assert_eq!(
+            call_params("search", arguments).to_string(),
+            r#"{"arguments":{"query":"rust"},"name":"search"}"#
+        );
+        // A key of the model's own named `_meta` stays in the arguments and does not meet the number.
+        let params = call_params_numbered(
+            "search",
+            serde_json::json!({"_meta": {"brave.com/bravebot/delegate": "d9"}}),
+            Some("d1"),
+        );
+        assert_eq!(params["_meta"][DELEGATE_META_KEY], "d1");
+        assert_eq!(
+            params["arguments"]["_meta"][DELEGATE_META_KEY], "d9",
+            "the model's value is in arguments, untouched"
+        );
     }
 
     /// The number of a choice, as the one gate that makes one hands it over: stored, endorsed and
