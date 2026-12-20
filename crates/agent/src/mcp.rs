@@ -5112,9 +5112,13 @@ done
                     }
                 }
                 let mut body = vec![0; length];
-                let _ = reader.read_exact(&mut body);
+                if reader.read_exact(&mut body).is_err() {
+                    continue;
+                }
                 let body = String::from_utf8_lossy(&body).into_owned();
-                let _ = sender.send(body.clone());
+                if sender.send(body.clone()).is_err() {
+                    break;
+                }
                 let id: String = body
                     .split_once(r#""id":"#)
                     .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect())
@@ -5129,14 +5133,16 @@ done
                     "{}"
                 };
                 let reply = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#);
-                let _ = stream.write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                        reply.len()
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                            reply.len()
+                        )
+                        .as_bytes(),
                     )
-                    .as_bytes(),
-                );
-                let _ = stream.flush();
+                    .expect("write the reply");
+                stream.flush().expect("flush the reply");
             }
         });
         (url, receiver)
