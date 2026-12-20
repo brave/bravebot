@@ -3880,13 +3880,16 @@ label the capability gives it and is a reference to the planner ([MCP-1](mcp.md#
   field in key order, and a list as `[v, v]`. A value is a number the driver formats itself (a
   number with the declared `places`), `true` or `false`, the person's own enum word, or an id of
   the alphabet. No other byte of the result is carried, so a server can choose which of the
-  person's words and which digits arrive, and nothing else. Because no enum word and no id holds a
-  `:`, the text never holds the spelling of a reference (`ref:` followed by a number), and the
-  text a result is written as cannot name a reference the planner holds.
+  person's words and which digits arrive, and nothing else. No enum word and no id holds a `:`, so
+  only the heading `alias:tool`, which always holds one, can spell a reference (`ref:` followed by
+  a number). A heading that holds `ref:` anywhere, as the alias `href` does, is not written, so no
+  result of that server is released, and the text a result is written as cannot name a reference
+  the planner holds.
 - **The default is the reference.** A result outside the shape, outside a range, outside an
-  enum, of a tool with no shape, or on a server whose declaration changed, is held as the transport
-  labelled it. The driver's one branch is on whether the reader gave text, one bit for each call,
-  and the label is the same constant on the one arm that releases.
+  enum, of a tool with no shape, whose heading holds `ref:`, or on a server whose declaration
+  changed, is held as the transport labelled it. The driver's one branch is on whether the reader
+  gave text, one bit for each call, and the label is the same constant on the one arm that
+  releases.
 - **Where it is declared, and what binds it.** The same rules as [SERVERS-32](#SERVERS-32): only
   the person's own `mcp.json`, refused in a plugin's servers file and unread in a checkout's
   settings, a managed layer or a delegate's definition, bound to the digest only where set (so a
