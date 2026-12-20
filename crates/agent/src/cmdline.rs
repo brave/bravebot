@@ -537,7 +537,9 @@ impl Refused {
     ///
     /// The assignment form is added to every refused variable or substitution under
     /// [`Expansions::Assignments`], wherever it stood in the line, so nothing about the line
-    /// beyond the reason and the mode decides the text.
+    /// beyond the reason and the mode decides the text. The sentence names the forms accepted in
+    /// that position, so a word refused where it already stands (`FOO=$1 prog`) is not sent back
+    /// to the same shape.
     pub fn said(&self, editing_offered: bool, expansions: Expansions) -> String {
         match self.reason {
             Reason::Editor if !editing_offered => format!(
@@ -567,9 +569,11 @@ impl fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// Added to the refusal of a variable or a substitution in a mode that accepts them in an
-/// assignment in front of a program. `env NAME=value prog` is not that: after `env` the word is
-/// an argument, so the sentence says to leave `env` out.
-const ASSIGNMENT_IN_FRONT: &str = "In this mode a variable or a command may be the value of a `NAME=value` written directly in front of the program, as `NAME=\"$(cmd)\" prog`, and not elsewhere. After `env` the same word is an argument and not an assignment, so write the assignment in front of the program without `env`";
+/// assignment in front of a program. It names the forms accepted there, since the refused word
+/// may already stand in that position in a form that is not one of them (`$1`, `${NAME:-x}`).
+/// `env NAME=value prog` is not that position: after `env` the word is an argument, so the
+/// sentence says to leave `env` out.
+const ASSIGNMENT_IN_FRONT: &str = "In this mode the value of a `NAME=value` written directly in front of the program may hold `$NAME`, `${NAME}` or `$(cmd)`, as `NAME=\"$(cmd)\" prog`. No other form of variable is accepted there (`$1` and `${NAME:-default}` are refused too), and none is accepted anywhere else. After `env` the same word is an argument and not an assignment, so write the assignment in front of the program without `env`";
 
 /// What to do instead of opening an editor, for a list that holds `edit_file`.
 const EDITOR_WITH_EDIT_FILE: &str = "an editor needs a terminal. Use `edit_file`, or a program that takes what it needs on the command line";
@@ -6184,6 +6188,11 @@ mod tests {
             "./bin/cmd NAME=$VAR",
             "./bin/cmd $(./bin/cmd)",
             "FOO=$X $Y",
+            // Already in the assignment prefix, in a form bypass does not accept: the sentence
+            // must say that form is refused and not send the planner back to the same shape.
+            "FOO=$1 ./bin/cmd",
+            "FOO=${X:-y} ./bin/cmd",
+            "FOO=${#X} ./bin/cmd",
         ] {
             let refused = bypass_refused(line, &tree.root);
             assert!(
@@ -6197,6 +6206,7 @@ mod tests {
             assert!(
                 bypass.starts_with(&refused.to_string())
                     && bypass.contains("NAME=\"$(cmd)\" prog")
+                    && bypass.contains("`$1` and `${NAME:-default}` are refused too")
                     && bypass.contains("without `env`"),
                 "{line}: bypass did not name the accepted form: {bypass}"
             );
@@ -6223,10 +6233,16 @@ mod tests {
 
     #[test]
     fn only_bypass_accepts_an_expansion_in_the_assignment_prefix() {
-        use crate::PermissionMode::{AcceptEdits, Ask, Bypass, Plan};
+        use crate::PermissionMode::{AcceptEdits, AcceptRuns, Ask, Auto, Bypass, Plan};
         assert_eq!(Expansions::of(Bypass), Expansions::Assignments);
-        for mode in [Ask, AcceptEdits, Plan] {
+        for mode in [Ask, AcceptEdits, Plan, Auto, AcceptRuns] {
             assert_eq!(Expansions::of(mode), Expansions::Refused, "{mode:?}");
+        }
+        // Every mode is named here, so a mode added later fails to compile until it is decided.
+        for mode in [Bypass, Ask, AcceptEdits, Plan, Auto, AcceptRuns] {
+            match mode {
+                Bypass | Ask | AcceptEdits | Plan | Auto | AcceptRuns => {}
+            }
         }
     }
 

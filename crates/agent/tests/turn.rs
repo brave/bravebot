@@ -41311,11 +41311,13 @@ fn a_quarantined_run_says_what_would_make_it_visible() {
 
 /// Every mode a turn can run in, for the tests of what the planner is told where the same words
 /// have to hold in each of them.
-const EVERY_MODE: [bravebot_agent::PermissionMode; 4] = [
+const EVERY_MODE: [bravebot_agent::PermissionMode; 6] = [
     bravebot_agent::PermissionMode::Bypass,
     bravebot_agent::PermissionMode::Ask,
     bravebot_agent::PermissionMode::AcceptEdits,
     bravebot_agent::PermissionMode::Plan,
+    bravebot_agent::PermissionMode::Auto,
+    bravebot_agent::PermissionMode::AcceptRuns,
 ];
 
 /// What the result of a quarantined `run` tells the planner about seeing it, from the sentence that
