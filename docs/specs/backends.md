@@ -532,6 +532,7 @@ and the pick is the later of the two.
 `verified-by: bravebot_ui_bridge::models::a_turn_takes_the_requests_model_then_the_sessions_then_the_pick_and_refuses_a_denied_one`
 `verified-by: bravebot_ui_bridge::models::a_recorded_pick_the_machine_denies_is_refused_with_the_terminals_sentence`
 `verified-by: bravebot_ui_bridge::models::a_projects_own_pick_decides_in_the_window_as_in_the_terminal`
+`verified-by: bravebot_ui_bridge::model_pick::a_folders_own_pick_decides_every_window_call_that_names_the_folder`
 `verified-by: bravebot_ui_bridge::account_session_tests::a_reopened_conversation_reports_the_recorded_pick_or_says_it_was_set_aside`
 `verified-by: bravebot_ui_bridge::model_pick::the_status_of_a_chat_naming_no_model_names_the_recorded_pick`
 `verified-by: bravebot_ui_bridge::model_pick::a_pick_that_could_not_be_saved_is_reported_and_not_claimed`
