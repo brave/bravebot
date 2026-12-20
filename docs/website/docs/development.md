@@ -140,6 +140,6 @@ somebody renames one, and it pins the code that exists rather than the behaviour
 
 ## Reviewing for the rule
 
-Everything is predicated on one statement: **untrusted content never enters the driver's context or
-the planner's**. The subtle violations look like safety features, which is what makes them hard to
+Everything is predicated on one statement: **in every session, untrusted content never enters the driver's context or
+the planner's, unless you turned quarantine off in your own `~/.bravebot/settings.json` before the session started**. The subtle violations look like safety features, which is what makes them hard to
 spot. The four things to look for in a diff are in [Security](security/security.md#what-this-defends-against).

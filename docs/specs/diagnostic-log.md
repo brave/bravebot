@@ -152,7 +152,7 @@ does. Nothing a line holds, a host included, is written into an issue: the draft
 host found in the copied logs with `<host>` in every field a model wrote, and the skill's prompts
 forbid quoting a line.
 
-**Why.** The planner and the driver never receive untrusted content and the driver does not branch
+**Why.** With quarantine on, the planner and the driver never receive untrusted content and the driver does not branch
 on it. A log that was read back by the program would be a channel from a remote party's failure into
 the next decision, whatever the log was meant for. The skill keeps that rule because DIAG-1 limits
 what a line can hold, the script reads the files to copy and count them and decides nothing from a

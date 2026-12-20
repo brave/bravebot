@@ -2295,7 +2295,8 @@ fn a_line_running_a_prompt_with_words_that_are_not_arguments_is_not_queued() {
 
 /// A line a person wrote carries the prompt it runs to the turn, with the arguments they typed.
 /// A line this program composed carries none, and neither does a sentence that only mentions a
-/// prompt, a server this session does not hold, or arguments that are not pairs (CMD-26).
+/// prompt, a server this session does not hold, or arguments that are not pairs (CMD-26). A voice
+/// model's task is not a line a person wrote, so it carries none.
 #[test]
 fn a_line_the_person_wrote_carries_its_prompt_to_the_turn() {
     let mut session = holding_the_weather_server();
@@ -2316,6 +2317,11 @@ fn a_line_the_person_wrote_carries_its_prompt_to_the_turn() {
         })
     );
     assert_eq!(carried(line, Wrote::TheDriver), None, "a driver's line");
+    assert_eq!(
+        carried(line, Wrote::AVoiceModel),
+        None,
+        "a voice model's task"
+    );
     for sentence in [
         "run /mcp__weather__summarise_diff file=a.rs",
         "/mcp__other__summarise_diff file=a.rs",

@@ -712,6 +712,16 @@ pub struct Record {
     /// itself, which a record does not keep (MODE-10).
     #[serde(default)]
     pub trust_answered_by_mode: bool,
+    /// The session began with quarantine turned off by the person's own settings.
+    ///
+    /// Fixed when the session was created and never read from the settings again: a resume or a
+    /// fork keeps what the record says, whatever the settings say that day.
+    ///
+    /// Stored as the inverse of what the session does by default, so that a record written before
+    /// this was kept, which has no such field, reads as quarantine on. Left out of a record that
+    /// has quarantine on, so a record of that kind is written as it was before the field existed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quarantine_off: bool,
     /// The checkouts the session's delegates were given and it keeps (CHECKOUT-15).
     ///
     /// Beside the trust map, which holds the rules copied for them: a resume brings the checkouts
@@ -2801,6 +2811,11 @@ pub struct Handle {
     /// other one, which is worse than a record that says nothing.
     front: Front,
     server_children_may_run: bool,
+    /// Quarantine was turned off when this session was created ([`Record::quarantine_off`]).
+    ///
+    /// Set by [`Handle::with_quarantine_off`] on a new session and copied from the record on a
+    /// resume, so no later read of the settings changes it.
+    quarantine_off: bool,
     /// Checkouts the record listed that a resume could not take back, written again with every
     /// save so a state directory that is out of reach for one session does not erase them for the
     /// next (CHECKOUT-16).
@@ -2941,6 +2956,23 @@ impl Handle {
         self
     }
 
+    /// Say whether the session began with quarantine turned off.
+    ///
+    /// Called by the front end on a session it creates, with what the person's settings said then
+    /// ([`Settings::quarantine_off`](bravebot_config::Settings::quarantine_off)). Not for a resumed
+    /// session, which takes the value from its record, and not later in a session's life: the value
+    /// is stored with the first record.
+    pub fn with_quarantine_off(mut self, off: bool) -> Self {
+        self.quarantine_off = off;
+        self
+    }
+
+    /// Whether the session began with quarantine turned off, and so keeps it off for as long as it
+    /// is resumed or forked.
+    pub fn quarantine_off(&self) -> bool {
+        self.quarantine_off
+    }
+
     /// Begin a session under an id that was chosen before it, as a background session's is: the
     /// roster names it by the same id, so the record and the entry are found from one another.
     pub fn begin_as(id: String, project: &Path, front: Front, build: &str) -> Self {
@@ -2967,6 +2999,7 @@ impl Handle {
             served: Vec::new(),
             wrote: false,
             server_children_may_run: false,
+            quarantine_off: false,
             build: build.to_string(),
             front,
             unplaced: Vec::new(),
@@ -3051,6 +3084,7 @@ impl Handle {
             // The record it came from is the one being written back to.
             wrote: true,
             server_children_may_run: record.server_children_may_run(),
+            quarantine_off: record.quarantine_off,
             build: build.to_string(),
             front,
             // Every checkout the record holds is carried through a save until a front end that
@@ -3467,6 +3501,7 @@ impl Handle {
         let mut record = Record {
             server_children_may_run: self.server_children_may_run,
             trust_answered_by_mode: standing.answered_by_mode,
+            quarantine_off: self.quarantine_off,
             id: self.id.clone(),
             directory: self.project.display().to_string(),
             branch: self.branch.clone(),
@@ -9703,6 +9738,7 @@ mod tests {
         Record {
             server_children_may_run: false,
             trust_answered_by_mode: false,
+            quarantine_off: false,
             history: None,
             id: "1-2".to_string(),
             directory: "/tmp/x".to_string(),
@@ -11751,6 +11787,172 @@ mod tests {
         let record = load(&root, handle.id()).expect("the record");
         assert_eq!(record.notes.len(), 1);
         assert_eq!(record.notes[0].turn, 0);
+    }
+
+    /// A session that began with quarantine off, written down.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_saved_session_with_quarantine(root: &Path, off: bool) -> (Handle, Record) {
+        let mut handle = Handle::begin(root, Front::Terminal, A_BUILD).with_quarantine_off(off);
+        save_a_turn_session(&mut handle);
+        let record = load(root, handle.id()).expect("the record was written");
+        (handle, record)
+    }
+
+    /// What a front end passes to write one more turn onto a resumed record.
+    fn one_more_turn<'a>(
+        snapshot: &'a bravebot_agent::conversation::Snapshot,
+        trust: &'a TrustStore,
+    ) -> Continuation<'a> {
+        Continuation {
+            conversation: snapshot,
+            prompt: "next",
+            tokens: 1,
+            split: Default::default(),
+            model: "m",
+            trust,
+            begins: 0,
+            ends: 2,
+            prompt_at: Some(0),
+            rewind: &[],
+            timing: Default::default(),
+            answered_by_mode: false,
+        }
+    }
+
+    /// A record saved before the key existed has no `quarantine_off`, and reads as quarantine on.
+    ///
+    /// The fault this rejects: a default of "off" for the missing field, which turns quarantine off
+    /// for every session that was recorded before the setting existed. A record that has quarantine
+    /// on is also written without the key, so the file is the one older programs wrote.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_record_saved_before_the_key_existed_reads_as_quarantine_on() {
+        let mut off = a_record();
+        off.quarantine_off = true;
+        let mut json = serde_json::to_value(&off).expect("serialises");
+        assert_eq!(json["quarantine_off"], true, "an off record states it");
+        json.as_object_mut()
+            .expect("an object")
+            .remove("quarantine_off");
+        let old: Record = serde_json::from_value(json).expect("an old record still reads");
+        assert!(!old.quarantine_off, "a record without the key read as off");
+
+        let on = serde_json::to_value(a_record()).expect("serialises");
+        assert!(
+            on.get("quarantine_off").is_none(),
+            "a record with quarantine on gained a key older programs never wrote"
+        );
+    }
+
+    /// A session that began with quarantine off writes that into its record, and a resume reads it
+    /// back from there, as do the sessions that begin without it.
+    ///
+    /// The fault this rejects: `save` leaving the value out of the record it builds, so a resumed
+    /// session is quarantined whatever it began with.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_started_with_quarantine_off_stores_it_and_a_resume_reads_it_back() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-quarantine-stored");
+        let (handle, record) = a_saved_session_with_quarantine(&root, true);
+        assert!(handle.quarantine_off());
+        assert!(record.quarantine_off, "the record did not keep the value");
+        drop(handle);
+        let resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert!(resumed.quarantine_off(), "the resume lost the value");
+
+        let other = an_empty_project("bravebot-session-quarantine-stored-on");
+        let (handle, record) = a_saved_session_with_quarantine(&other, false);
+        assert!(!handle.quarantine_off() && !record.quarantine_off);
+        drop(handle);
+        let resumed = Handle::resuming(&other, &record, Front::Terminal, A_BUILD)
+            .expect("the record is free");
+        assert!(!resumed.quarantine_off());
+    }
+
+    /// A resume uses the value stored with the session and not what the settings say now, in
+    /// either direction. The resume takes no settings, so nothing it is given can change the value.
+    ///
+    /// The fault this rejects: a resume that answers from the setting of the day, which is off
+    /// when the person has since turned quarantine off and on when they have since turned it on.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_resume_ignores_the_setting_of_the_day() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let today_on = bravebot_config::Settings::parse("{}");
+        let today_off = bravebot_config::Settings::parse(r#"{"quarantine": {"enabled": false}}"#);
+        assert!(!today_on.quarantine_off() && today_off.quarantine_off());
+
+        let root = an_empty_project("bravebot-session-quarantine-of-the-day-off");
+        let (handle, record) = a_saved_session_with_quarantine(&root, true);
+        drop(handle);
+        let resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert!(resumed.quarantine_off());
+        assert_ne!(resumed.quarantine_off(), today_on.quarantine_off());
+
+        let other = an_empty_project("bravebot-session-quarantine-of-the-day-on");
+        let (handle, record) = a_saved_session_with_quarantine(&other, false);
+        drop(handle);
+        let resumed = Handle::resuming(&other, &record, Front::Terminal, A_BUILD)
+            .expect("the record is free");
+        assert!(!resumed.quarantine_off());
+        assert_ne!(resumed.quarantine_off(), today_off.quarantine_off());
+    }
+
+    /// A fork keeps the value of the session it was cut from, in its record and in the session
+    /// that picks the copy up, whichever way the value is.
+    ///
+    /// The fault this rejects: a fork that starts over with quarantine on (or off), so a copy of a
+    /// session behaves otherwise than the one it came from.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_fork_keeps_the_value() {
+        if !in_isolated_profile() {
+            return;
+        }
+        for off in [true, false] {
+            let root = an_empty_project(&format!("bravebot-session-quarantine-fork-{off}"));
+            let (handle, _) = a_saved_session_with_quarantine(&root, off);
+            let copy = fork(&root, handle.id()).expect("the session forks");
+            assert_eq!(copy.quarantine_off, off, "the fork's record changed it");
+            let on_disk = load(&root, &copy.id).expect("the fork was written");
+            assert_eq!(on_disk.quarantine_off, off);
+            let picked_up = Handle::resuming(&root, &on_disk, Front::Terminal, A_BUILD)
+                .expect("the copy is free");
+            assert_eq!(picked_up.quarantine_off(), off);
+        }
+    }
+
+    /// A continuation writes the record back with the value it had, whichever way it is.
+    ///
+    /// The fault this rejects: a continuation that rebuilds the value from something other than the
+    /// record, which loses an off session's value at its first one-shot resume.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_continuation_keeps_the_value() {
+        if !in_isolated_profile() {
+            return;
+        }
+        for off in [true, false] {
+            let root = an_empty_project(&format!("bravebot-session-quarantine-continue-{off}"));
+            let (handle, record) = a_saved_session_with_quarantine(&root, off);
+            let id = handle.id().to_string();
+            drop(handle);
+            let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+                .expect("the record is free");
+            let snapshot = bravebot_agent::Conversation::new().snapshot();
+            let trust = TrustStore::new("/work");
+            assert!(resumed.save_continuation(record, one_more_turn(&snapshot, &trust)));
+            let after = load(&root, &id).expect("the record is still there");
+            assert_eq!(after.turns, 2);
+            assert_eq!(after.quarantine_off, off);
+        }
     }
 
     /// SESSION-36: a fork is a copy of the record, so it carries the notes of the session it came

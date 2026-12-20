@@ -192,6 +192,44 @@ const SWARM_KEY: &str = "swarm";
 /// Named as a constant for the reason [`SWARM_KEY`] is.
 const SWARM_MESSAGE_ALLOWANCE_KEY: &str = "swarmMessageAllowance";
 
+/// The key that sets how deep a tree of delegates may go.
+const MAX_DELEGATE_DEPTH_KEY: &str = "maxDelegateDepth";
+/// The key that sets how many rounds one delegate may take.
+const MAX_DELEGATE_ROUNDS_KEY: &str = "maxDelegateRounds";
+/// The key that sets how many messages one task may send to one other task in one run.
+const SWARM_MESSAGES_PER_TASK_KEY: &str = "swarmMessagesPerTask";
+/// The key that sets how many unread messages a swarm's board holds for one delegate.
+const SWARM_MESSAGES_HELD_UNREAD_KEY: &str = "swarmMessagesHeldUnread";
+/// The key that sets how many characters one swarm message may hold.
+const SWARM_MESSAGE_CHARACTERS_KEY: &str = "swarmMessageCharacters";
+
+/// The depth of a tree of delegates when no `maxDelegateDepth` is stated.
+pub const DEFAULT_MAX_DELEGATE_DEPTH: u32 = 3;
+/// The largest `maxDelegateDepth` read. A larger number states nothing.
+pub const MOST_MAX_DELEGATE_DEPTH: u32 = 8;
+/// The rounds one delegate may take when no `maxDelegateRounds` is stated.
+pub const DEFAULT_MAX_DELEGATE_ROUNDS: u32 = 200;
+/// The largest `maxDelegateRounds` read. A larger number states nothing.
+pub const MOST_MAX_DELEGATE_ROUNDS: u32 = 200;
+/// The messages one task may send when no `swarmMessagesPerTask` is stated.
+pub const DEFAULT_SWARM_MESSAGES_PER_TASK: u32 = 10;
+/// The largest `swarmMessagesPerTask` read. A larger number states nothing.
+pub const MOST_SWARM_MESSAGES_PER_TASK: u32 = 100;
+/// The unread messages held for one delegate when no `swarmMessagesHeldUnread` is stated.
+pub const DEFAULT_SWARM_MESSAGES_HELD_UNREAD: u32 = 8;
+/// The largest `swarmMessagesHeldUnread` read. A larger number states nothing.
+pub const MOST_SWARM_MESSAGES_HELD_UNREAD: u32 = 64;
+/// The characters one swarm message may hold when no `swarmMessageCharacters` is stated.
+pub const DEFAULT_SWARM_MESSAGE_CHARACTERS: u32 = 4000;
+/// The largest `swarmMessageCharacters` read. A larger number states nothing.
+pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
+/// The key naming the pools of slots that tasks of a swarm's boards share (DELEGATE-63): an object
+/// of pool name to a whole positive count.
+///
+/// Named as a constant because the table of keys a checkout may not name, the list of keys this
+/// build reads and the report of the file that carried it all spell it here.
+const RESOURCE_POOLS_KEY: &str = "resourcePools";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -216,6 +254,18 @@ pub(crate) const IMAGE_GIF_KEY: &str = "imageGif";
 
 /// The key that turns Tip of the Day on or off (default on).
 pub(crate) const TIP_OF_THE_DAY_KEY: &str = "tipOfTheDay";
+
+/// The block holding `quarantine.enabled`, which only the person's own settings file may state.
+///
+/// Named as a constant because the read of the value and the list of keys this build reads both
+/// spell it here.
+const QUARANTINE_BLOCK: &str = "quarantine";
+
+/// `quarantine.enabled`, the key that turns quarantine off for a session when it is `false`.
+///
+/// Named as a constant because the table of keys a checkout may not name, the names a settings
+/// report lists and the managed layer all spell it here.
+pub(crate) const QUARANTINE_KEY: &str = "quarantine.enabled";
 
 /// The key that turns the daily usage ping off, which only the person's own settings file is asked.
 ///
@@ -313,6 +363,11 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // so only the person's own home settings file decides it and a checkout's file cannot override
     // it.
     (TIP_OF_THE_DAY_KEY, Entitled::Own),
+    // `false` shows content nobody vouched for to the planner without a person being asked, so
+    // the person's own home file is the one place that may turn quarantine off. A checkout's file
+    // arrives with a clone and would be choosing it for whoever opened the checkout, and a file the
+    // command line named is not the home layer either (QUARANTINE-1).
+    (QUARANTINE_KEY, Entitled::Own),
     // An entry makes a directory reachable and puts its description in front of the planner, so a
     // checkout's file cannot write one (REFER-2).
     (REFERENCES_BLOCK, Entitled::OwnOrNamed),
@@ -337,6 +392,24 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // arrives with a clone, would be choosing when a person's team stops being able to talk. The
     // same file could also raise it past what the person allowed (DELEGATE-54).
     (SWARM_MESSAGE_ALLOWANCE_KEY, Entitled::OwnOrNamed),
+    // The depth bounds how far a delegate may start delegates of its own, so a checkout's file,
+    // which arrives with a clone, would be choosing how large a tree a turn may grow.
+    (MAX_DELEGATE_DEPTH_KEY, Entitled::OwnOrNamed),
+    // The count bounds how long one delegate may run, so a checkout's file would be choosing how
+    // much work a delegate may spend on a person's account.
+    (MAX_DELEGATE_ROUNDS_KEY, Entitled::OwnOrNamed),
+    // The count bounds how many messages one task may send between delegates, so a checkout's
+    // file would be choosing how much text a team may pass around.
+    (SWARM_MESSAGES_PER_TASK_KEY, Entitled::OwnOrNamed),
+    // The count bounds how many unread messages a board holds for a delegate, so a checkout's file
+    // would be choosing how much unread text a delegate is handed.
+    (SWARM_MESSAGES_HELD_UNREAD_KEY, Entitled::OwnOrNamed),
+    // The count bounds the length of one message between delegates, so a checkout's file would be
+    // choosing how much text one message may carry.
+    (SWARM_MESSAGE_CHARACTERS_KEY, Entitled::OwnOrNamed),
+    // The pools decide how many tasks of a team run at once, and a checkout's file arrives with a
+    // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
+    (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -714,6 +787,8 @@ const READ_KEYS: &[&str] = &[
     "language",
     "limit",
     "limitAskPercentLeft",
+    MAX_DELEGATE_DEPTH_KEY,
+    MAX_DELEGATE_ROUNDS_KEY,
     "maxRunningDelegates",
     "mcp",
     "mcpServers",
@@ -726,7 +801,9 @@ const READ_KEYS: &[&str] = &[
     "processorModel",
     "promptCacheTtl",
     PROVIDER_BLOCK,
+    QUARANTINE_BLOCK,
     REFERENCES_BLOCK,
+    RESOURCE_POOLS_KEY,
     RETENTION_KEY,
     RETRIEVAL_BLOCK,
     "run",
@@ -739,6 +816,9 @@ const READ_KEYS: &[&str] = &[
     "summaryModel",
     SWARM_KEY,
     SWARM_MESSAGE_ALLOWANCE_KEY,
+    SWARM_MESSAGE_CHARACTERS_KEY,
+    SWARM_MESSAGES_HELD_UNREAD_KEY,
+    SWARM_MESSAGES_PER_TASK_KEY,
     "terminalTitle",
     TIP_OF_THE_DAY_KEY,
     "tui",
@@ -791,6 +871,25 @@ pub fn lock() {
 /// Whether [`lock`] was called.
 pub fn locked() -> bool {
     LOCKED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Whether this process was started with `--dangerously-disable-quarantine` (QUARANTINE-7).
+static QUARANTINE_DISABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Turn quarantine off for a session this process starts new, for the rest of this process.
+///
+/// Called once, from the entry point, before anything has read a setting, and only where the line
+/// names no way of continuing a session and the managed file has not pinned quarantine on. One way,
+/// for the reason the other process-wide switches have no way back. The flag is read by
+/// [`Settings::quarantine_off`] and by nothing else, which is read only where a session is new.
+pub fn disable_quarantine() {
+    QUARANTINE_DISABLED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether [`disable_quarantine`] was called.
+pub fn quarantine_disabled() -> bool {
+    QUARANTINE_DISABLED.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// The file [`name_a_settings_file`] named, for a caller reading the layers of a directory the
@@ -859,6 +958,10 @@ impl std::fmt::Debug for EnvMap {
 /// Clears its `env` block when it goes, that block being a buffer this program owns a credential in
 /// ([CRED-23](../../../docs/specs/credential-protection.md#CRED-23)).
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag records a separate thing a layer or the managed file said, so none can be derived from another"
+)]
 pub struct Settings {
     /// [`EnvMap`]'s own `Debug` withholds [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value, which
     /// a settings file may state (NET-11): the passphrase is in no `Debug` text, and this block is
@@ -993,11 +1096,32 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a board with no
     /// allowance of its own, which keeps the bounds of DELEGATE-46 alone (DELEGATE-54).
     swarm_message_allowance: Option<u64>,
+    /// The pools the top-level `resourcePools` key named, each with a whole positive count. An entry
+    /// with any other value is left out.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is a session that
+    /// names no pool (DELEGATE-63).
+    resource_pools: BTreeMap<String, u32>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
     /// delegates, for the reason [`Settings::wheel_rows`] gives about its own count.
     max_running_delegates: Option<u32>,
+    /// What the top-level `maxDelegateDepth` key said, if it said a whole count from one to
+    /// [`MOST_MAX_DELEGATE_DEPTH`]. Read from the layers entitled to say it only: see [`HOME_ONLY`].
+    max_delegate_depth: Option<u32>,
+    /// What the top-level `maxDelegateRounds` key said, if it said a whole count from one to
+    /// [`MOST_MAX_DELEGATE_ROUNDS`]. Read from the layers entitled to say it only.
+    max_delegate_rounds: Option<u32>,
+    /// What the top-level `swarmMessagesPerTask` key said, if it said a whole count from one to
+    /// [`MOST_SWARM_MESSAGES_PER_TASK`]. Read from the layers entitled to say it only.
+    swarm_messages_per_task: Option<u32>,
+    /// What the top-level `swarmMessagesHeldUnread` key said, if it said a whole count from one to
+    /// [`MOST_SWARM_MESSAGES_HELD_UNREAD`]. Read from the layers entitled to say it only.
+    swarm_messages_held_unread: Option<u32>,
+    /// What the top-level `swarmMessageCharacters` key said, if it said a whole count from one to
+    /// [`MOST_SWARM_MESSAGE_CHARACTERS`]. Read from the layers entitled to say it only.
+    swarm_message_characters: Option<u32>,
     /// What the top-level `notificationMethod` key named, if it named anything.
     ///
     /// The word as the file spelled it, for the reason `editor_mode` above keeps one: which words
@@ -1035,6 +1159,20 @@ pub struct Settings {
     /// the one worth saying out loud. Somebody who wrote it into a checkout has to be told it was
     /// ignored, not left to wonder why the prompt still appears.
     vetting_ignored: Vec<PathBuf>,
+    /// What `quarantine.enabled` said, where the layer that said it was entitled to.
+    ///
+    /// The key is a row of [`HOME_ONLY`], so every layer but the home one has it removed before the
+    /// merge and the value here is the home layer's. [`Settings::under`] sets `Some(true)` where the
+    /// managed file pinned quarantine on, whatever the home layer said. A value that is not a
+    /// boolean is `None`. Read through [`Settings::quarantine_off`].
+    quarantine: Option<bool>,
+    /// Whether the managed file pinned quarantine on, set only by [`Settings::under`].
+    ///
+    /// Kept apart from `quarantine`, which reads `Some(true)` for a home layer that said `true`
+    /// as well, because the flag that turns quarantine off for one session outranks a home `true`
+    /// and does not outrank a pin (QUARANTINE-7). Read through
+    /// [`Settings::quarantine_pinned_on`].
+    managed_pinned_quarantine: bool,
     /// The strictest thing any layer said about the two `permissions` keys that only refuse.
     ///
     /// Settled by [`Settings::layered`] rather than read off the merged root, because the merge
@@ -1563,6 +1701,10 @@ struct LayerFacts {
     /// file a name came from and this is the one name where that decides whether it is obeyed.
     vetting: Option<bool>,
     vetting_ignored: Vec<PathBuf>,
+    /// `quarantine.enabled`, settled per layer for the same reason: removing the key from a
+    /// checkout's layer leaves an empty `quarantine` block there, and the merge lets that block
+    /// replace the home layer's whole block, so the merged root cannot be trusted to hold it.
+    quarantine: Option<bool>,
     /// Settled per layer as well, and for the opposite reason: every layer may ask for one of
     /// these, and what is wanted is the strictest thing any of them said rather than what the
     /// last one to speak said. The merged root can only give the second (PERM-18).
@@ -1715,6 +1857,10 @@ impl LayerFacts {
     }
 
     fn vetting_and_narrowing(&mut self, root: &Document, path: &Path, own: bool) {
+        // Only the home layer is read: `home_only` has already taken the key out of any other.
+        if own {
+            self.quarantine = quarantine_stated(root);
+        }
         if root.contains_key(VETTING_BLOCK) {
             match own {
                 true => self.vetting = auto_vetting(root),
@@ -1958,6 +2104,7 @@ impl LayerFacts {
         // cannot reach this even where the home layer said nothing.
         settings.vetting = self.vetting;
         settings.vetting_ignored = self.vetting_ignored;
+        settings.quarantine = self.quarantine;
         // Overwritten for the reason above it: the merged root holds whichever layer spoke last
         // about either key, and what is in force is the strictest thing any of them said.
         settings.narrowing = self.narrowing;
@@ -2051,6 +2198,12 @@ impl Settings {
         if managed.retrieval_off() {
             self.retrieval = Some(false);
             self.retrieval_from = managed.path().map(Path::to_path_buf);
+        }
+        // Only `true` is a pin: the managed file can force quarantine on and cannot turn it off,
+        // so what the home layer said is replaced by `true` and never by `false`.
+        if managed.quarantine_on() {
+            self.quarantine = Some(true);
+            self.managed_pinned_quarantine = true;
         }
         let (Some(path), rules) = (managed.path(), managed.rules()) else {
             return self;
@@ -2435,10 +2588,37 @@ impl Settings {
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         settings.swarm = flag(root, SWARM_KEY);
         settings.swarm_message_allowance = positive(root.get(SWARM_MESSAGE_ALLOWANCE_KEY));
+        settings.resource_pools = object(root, RESOURCE_POOLS_KEY)
+            .map(|pools| {
+                pools
+                    .iter()
+                    .filter_map(|(name, count)| {
+                        let count = positive(Some(count))?;
+                        Some((name.clone(), u32::try_from(count).unwrap_or(u32::MAX)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
             .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        settings.max_delegate_depth =
+            positive_at_most(root.get(MAX_DELEGATE_DEPTH_KEY), MOST_MAX_DELEGATE_DEPTH);
+        settings.max_delegate_rounds =
+            positive_at_most(root.get(MAX_DELEGATE_ROUNDS_KEY), MOST_MAX_DELEGATE_ROUNDS);
+        settings.swarm_messages_per_task = positive_at_most(
+            root.get(SWARM_MESSAGES_PER_TASK_KEY),
+            MOST_SWARM_MESSAGES_PER_TASK,
+        );
+        settings.swarm_messages_held_unread = positive_at_most(
+            root.get(SWARM_MESSAGES_HELD_UNREAD_KEY),
+            MOST_SWARM_MESSAGES_HELD_UNREAD,
+        );
+        settings.swarm_message_characters = positive_at_most(
+            root.get(SWARM_MESSAGE_CHARACTERS_KEY),
+            MOST_SWARM_MESSAGE_CHARACTERS,
+        );
         settings.notification_method = word(root, "notificationMethod");
         settings.notification_condition = word(root, "notificationCondition");
         settings.retention_days = root.get(RETENTION_KEY).and_then(retention_days);
@@ -2446,6 +2626,9 @@ impl Settings {
         // [`Settings::layered`], which is the only caller that knows which layer this came
         // from and so the only one entitled to answer.
         settings.vetting = auto_vetting(root);
+        // A key of [`HOME_ONLY`], so the merged root holds the home layer's value alone. Read here
+        // for the same reason as the keys above, and for the managed root, which is parsed alone.
+        settings.quarantine = quarantine_stated(root);
         // Read here so one root's worth can be parsed on its own, which is what the managed
         // layer is, and overwritten by [`Settings::layered`] for the four layers it reads: the
         // strictest answer is a fact about the set of them rather than about one root.
@@ -2797,6 +2980,48 @@ impl Settings {
         self.max_running_delegates
     }
 
+    /// How deep a tree of delegates may go, if the person's files say.
+    ///
+    /// `None` where nothing is stated or the value is not a whole number from one to
+    /// [`MOST_MAX_DELEGATE_DEPTH`]: zero, a negative or fractional number, a string, `null` and a
+    /// number above the most are absence, which leaves [`DEFAULT_MAX_DELEGATE_DEPTH`]. A checkout's
+    /// file and the managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn max_delegate_depth(&self) -> Option<u32> {
+        self.max_delegate_depth
+    }
+
+    /// How many rounds one delegate may take, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_MAX_DELEGATE_ROUNDS`], and
+    /// absence leaves [`DEFAULT_MAX_DELEGATE_ROUNDS`].
+    pub fn max_delegate_rounds(&self) -> Option<u32> {
+        self.max_delegate_rounds
+    }
+
+    /// How many messages one task may send to one other task in one run, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_SWARM_MESSAGES_PER_TASK`], and
+    /// absence leaves [`DEFAULT_SWARM_MESSAGES_PER_TASK`].
+    pub fn swarm_messages_per_task(&self) -> Option<u32> {
+        self.swarm_messages_per_task
+    }
+
+    /// How many unread messages a board holds for one delegate, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_SWARM_MESSAGES_HELD_UNREAD`],
+    /// and absence leaves [`DEFAULT_SWARM_MESSAGES_HELD_UNREAD`].
+    pub fn swarm_messages_held_unread(&self) -> Option<u32> {
+        self.swarm_messages_held_unread
+    }
+
+    /// How many characters one swarm message may hold, if the person's files say.
+    ///
+    /// Read as [`Settings::max_delegate_depth`] is, against [`MOST_SWARM_MESSAGE_CHARACTERS`], and
+    /// absence leaves [`DEFAULT_SWARM_MESSAGE_CHARACTERS`].
+    pub fn swarm_message_characters(&self) -> Option<u32> {
+        self.swarm_message_characters
+    }
+
     /// The way the settings in force ask the terminal to be told a turn ended or a question is
     /// waiting, if they named one.
     ///
@@ -2845,6 +3070,37 @@ impl Settings {
     /// The files that named `vetting.auto` and were not obeyed, weakest first, for `doctor`.
     pub fn vetting_ignored(&self) -> impl Iterator<Item = &Path> {
         self.vetting_ignored.iter().map(PathBuf::as_path)
+    }
+
+    /// Whether quarantine is off for a session that starts new under these settings
+    /// (QUARANTINE-1, QUARANTINE-7).
+    ///
+    /// True where the home layer stated `quarantine.enabled` as `false` and the managed file, once
+    /// [`Settings::under`] has been applied, did not pin it on, or where this process was started
+    /// with `--dangerously-disable-quarantine` ([`disable_quarantine`]) and the managed file did not
+    /// pin it on. A home `true` does not outrank the flag, which is the person's own and the
+    /// narrower in time. A project, local or named file naming the key is not obeyed and is listed
+    /// by [`Settings::not_obeyed_all`] for `doctor`. A missing key and a value that is not a
+    /// boolean leave quarantine on.
+    ///
+    /// Read only where a session is new: a resumed or forked one takes the value stored with it
+    /// (`bravebot_session::store::quarantine_off_for` is the one caller that decides which).
+    pub fn quarantine_off(&self) -> bool {
+        self.quarantine_off_when(quarantine_disabled())
+    }
+
+    /// [`Settings::quarantine_off`] with the answer about the flag given, so that a test can ask
+    /// both ways without setting a switch that every other test in the process would read.
+    pub fn quarantine_off_when(&self, flag_given: bool) -> bool {
+        if self.managed_pinned_quarantine {
+            return false;
+        }
+        self.quarantine == Some(false) || flag_given
+    }
+
+    /// Whether the managed file pinned quarantine on, so that no flag can turn it off.
+    pub fn quarantine_pinned_on(&self) -> bool {
+        self.managed_pinned_quarantine
     }
 
     /// The strictest thing any layer in force said about the two keys that only refuse.
@@ -3274,11 +3530,17 @@ impl Settings {
             && self.away_summary_enabled.is_none()
             && self.away_summary_idle_seconds.is_none()
             && self.max_running_delegates.is_none()
+            && self.max_delegate_depth.is_none()
+            && self.max_delegate_rounds.is_none()
+            && self.swarm_messages_per_task.is_none()
+            && self.swarm_messages_held_unread.is_none()
+            && self.swarm_message_characters.is_none()
             && self.notification_method.is_none()
             && self.notification_condition.is_none()
             && self.retention_days.is_none()
             && self.retention_unreadable.is_empty()
             && self.vetting.is_none()
+            && self.quarantine.is_none()
             && self.narrowing.is_empty()
             // A key named as something other than a boolean said something too, and `doctor` names
             // the file that holds it, so reading it as no settings at all would contradict the line
@@ -3350,6 +3612,7 @@ impl Settings {
             && self.slash_commands.is_none()
             && self.swarm.is_none()
             && self.swarm_message_allowance.is_none()
+            && self.resource_pools.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3551,6 +3814,16 @@ impl Settings {
         self.swarm_message_allowance
     }
 
+    /// The pools of slots the settings in force name, each with its count, which only the person's
+    /// own file and the file `--settings` names can say (DELEGATE-63).
+    ///
+    /// An entry whose count is not a whole number above zero is left out. Whether a name is one a
+    /// board may use is the kernel's to decide. A checkout's file and the managed file are never
+    /// obeyed: see [`Settings::not_obeyed_all`].
+    pub fn resource_pools(&self) -> &BTreeMap<String, u32> {
+        &self.resource_pools
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -3699,6 +3972,27 @@ impl Settings {
                     .is_some()
                     .then_some(SWARM_MESSAGE_ALLOWANCE_KEY),
             )
+            .chain(
+                [
+                    (self.max_delegate_depth.is_some(), MAX_DELEGATE_DEPTH_KEY),
+                    (self.max_delegate_rounds.is_some(), MAX_DELEGATE_ROUNDS_KEY),
+                    (
+                        self.swarm_messages_per_task.is_some(),
+                        SWARM_MESSAGES_PER_TASK_KEY,
+                    ),
+                    (
+                        self.swarm_messages_held_unread.is_some(),
+                        SWARM_MESSAGES_HELD_UNREAD_KEY,
+                    ),
+                    (
+                        self.swarm_message_characters.is_some(),
+                        SWARM_MESSAGE_CHARACTERS_KEY,
+                    ),
+                ]
+                .into_iter()
+                .filter_map(|(set, key)| set.then_some(key)),
+            )
+            .chain((!self.resource_pools.is_empty()).then_some(RESOURCE_POOLS_KEY))
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -3749,6 +4043,7 @@ impl Settings {
             )
             .chain(self.retention_days.is_some().then_some(RETENTION_KEY))
             .chain(self.vetting.is_some().then_some("vetting.auto"))
+            .chain(self.quarantine.is_some().then_some(QUARANTINE_KEY))
             .chain(self.narrowing.named())
             .chain(
                 (self.sandbox_chosen.is_some() || !self.sandbox_asked_strict.is_empty())
@@ -4459,6 +4754,16 @@ pub(crate) fn positive(value: Option<&serde_json::Value>) -> Option<u64> {
         .filter(|figure| *figure > 0)
 }
 
+/// A whole number from one to `most`, where the value is one.
+///
+/// A number above `most` is absence, as zero is, so a key that bounds something cannot be used
+/// to lift the bound past what this build allows.
+pub(crate) fn positive_at_most(value: Option<&serde_json::Value>, most: u32) -> Option<u32> {
+    positive(value)
+        .filter(|figure| *figure <= u64::from(most))
+        .and_then(|figure| u32::try_from(figure).ok())
+}
+
 /// The `vetting` block's `auto` key, as a boolean and nothing else.
 ///
 /// A boolean rather than a word, because this is the one value here that is not a name being passed
@@ -4468,6 +4773,14 @@ pub(crate) fn positive(value: Option<&serde_json::Value>) -> Option<u64> {
 /// leaves the prompt appearing, which is the direction to be wrong in.
 fn auto_vetting(root: &serde_json::Map<String, serde_json::Value>) -> Option<bool> {
     object(root, VETTING_BLOCK).and_then(|block| flag(block, "auto"))
+}
+
+/// What `quarantine.enabled` says in `root`, where it says a boolean.
+///
+/// A missing block, a missing `enabled` and a value that is not a boolean say nothing, so a session
+/// keeps quarantine on.
+pub(crate) fn quarantine_stated(root: &serde_json::Map<String, serde_json::Value>) -> Option<bool> {
+    object(root, QUARANTINE_BLOCK).and_then(|block| flag(block, "enabled"))
 }
 
 /// The `permissions` keys that only ever refuse, as one layer stated them.
@@ -12223,6 +12536,7 @@ mod tests {
         ("sharedSkillDirectories", false, false),
         ("retrieval", false, false),
         ("language", true, true),
+        ("quarantine.enabled", true, true),
         ("retentionDays", true, true),
         (TIP_OF_THE_DAY_KEY, true, true),
         ("references", false, false),
@@ -12232,6 +12546,12 @@ mod tests {
         ("acp.slashCommands", false, false),
         ("swarm", false, false),
         ("swarmMessageAllowance", false, false),
+        ("maxDelegateDepth", false, false),
+        ("maxDelegateRounds", false, false),
+        ("swarmMessagesPerTask", false, false),
+        ("swarmMessagesHeldUnread", false, false),
+        ("swarmMessageCharacters", false, false),
+        ("resourcePools", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -13770,6 +14090,176 @@ mod tests {
         assert!(managed.is_empty(), "the key must pin nothing");
     }
 
+    /// QUARANTINE-1: the home layer may turn quarantine off. Rejects: never reading the key.
+    #[test]
+    fn the_home_layer_may_turn_quarantine_off() {
+        let settings = Layers::new("quarantine-home")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(settings.quarantine_off());
+        assert_eq!(settings.not_obeyed(QUARANTINE_KEY).count(), 0);
+        assert!(!Layers::new("quarantine-default").read().quarantine_off());
+        assert!(
+            !Layers::new("quarantine-home-true")
+                .global(r#"{"quarantine": {"enabled": true}}"#)
+                .read()
+                .quarantine_off()
+        );
+    }
+
+    /// QUARANTINE-1: a checkout's layer is not obeyed and is reported, and it cannot override the home
+    /// layer in either direction. Rejects: reading the merged root, where the later layer wins.
+    #[test]
+    fn a_project_layer_cannot_turn_quarantine_off() {
+        let alone = Layers::new("quarantine-project")
+            .project(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!alone.quarantine_off(), "a checkout turned quarantine off");
+        assert_eq!(alone.not_obeyed(QUARANTINE_KEY).count(), 1);
+        let over = Layers::new("quarantine-project-over-home")
+            .global(r#"{"quarantine": {"enabled": true}}"#)
+            .project(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!over.quarantine_off());
+        let kept = Layers::new("quarantine-project-under-home")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .project(r#"{"quarantine": {"enabled": true}}"#)
+            .read();
+        assert!(kept.quarantine_off(), "a checkout overrode the home layer");
+    }
+
+    /// QUARANTINE-1: the local layer is a checkout's file under another name.
+    #[test]
+    fn the_local_layer_cannot_turn_quarantine_off_either() {
+        let settings = Layers::new("quarantine-local")
+            .local(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!settings.quarantine_off());
+        assert_eq!(settings.not_obeyed(QUARANTINE_KEY).count(), 1);
+    }
+
+    /// QUARANTINE-1: a file the command line named is not the home layer.
+    #[test]
+    fn a_named_layer_cannot_turn_quarantine_off() {
+        let settings = Layers::new("quarantine-named")
+            .named(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!settings.quarantine_off());
+        assert_eq!(settings.not_obeyed(QUARANTINE_KEY).count(), 1);
+    }
+
+    /// QUARANTINE-1: managed `enabled: true` keeps quarantine on over the home layer's `false`, and a
+    /// managed `false` turns nothing off and is named. Rejects: letting the managed file replace the
+    /// answer with its own value.
+    #[test]
+    fn a_managed_pin_keeps_quarantine_on_and_a_managed_off_is_ignored() {
+        let on = pinned("quarantine-on", r#"{"quarantine": {"enabled": true}}"#);
+        let home =
+            Layers::new("quarantine-managed-on").global(r#"{"quarantine": {"enabled": false}}"#);
+        assert!(!home.read().under(&on).quarantine_off());
+        assert!(!on.names_quarantine_off());
+        let off = pinned("quarantine-off", r#"{"quarantine": {"enabled": false}}"#);
+        assert!(
+            !Layers::new("quarantine-managed-off")
+                .read()
+                .under(&off)
+                .quarantine_off()
+        );
+        assert!(off.names_quarantine_off());
+        let home_false = Layers::new("quarantine-managed-off-home")
+            .global(r#"{"quarantine": {"enabled": false}}"#);
+        assert!(home_false.read().under(&off).quarantine_off());
+    }
+
+    /// QUARANTINE-7: the flag turns quarantine off with no key, over a home `true` and beside a home
+    /// `false`, and a managed pin outranks it. Rejects: a home `true` outranking the flag, and the
+    /// flag outranking the administrator's pin.
+    #[test]
+    fn the_flag_turns_quarantine_off_unless_the_managed_file_pinned_it_on() {
+        let none = Layers::new("quarantine-flag-none").read();
+        assert!(!none.quarantine_off_when(false));
+        assert!(none.quarantine_off_when(true), "the flag alone did nothing");
+        let home_true = Layers::new("quarantine-flag-home-true")
+            .global(r#"{"quarantine": {"enabled": true}}"#)
+            .read();
+        assert!(!home_true.quarantine_off_when(false));
+        assert!(
+            home_true.quarantine_off_when(true),
+            "a home true outranked the flag"
+        );
+        assert!(!home_true.quarantine_pinned_on());
+        let home_false = Layers::new("quarantine-flag-home-false")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(home_false.quarantine_off_when(false));
+        assert!(home_false.quarantine_off_when(true));
+
+        let on = pinned(
+            "quarantine-flag-pin",
+            r#"{"quarantine": {"enabled": true}}"#,
+        );
+        let pinned_settings = home_true.under(&on);
+        assert!(pinned_settings.quarantine_pinned_on());
+        assert!(
+            !pinned_settings.quarantine_off_when(true),
+            "the flag beat a pin"
+        );
+        let pinned_over_false = Layers::new("quarantine-flag-pin-over-false")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .read()
+            .under(&on);
+        assert!(!pinned_over_false.quarantine_off_when(true));
+        assert!(!pinned_over_false.quarantine_off_when(false));
+        // A managed file that says `false` pins nothing.
+        let off = pinned(
+            "quarantine-flag-managed-off",
+            r#"{"quarantine": {"enabled": false}}"#,
+        );
+        assert!(
+            !Layers::new("quarantine-flag-off")
+                .read()
+                .under(&off)
+                .quarantine_pinned_on()
+        );
+        // A project, local or named file cannot do what the flag does.
+        assert!(
+            !Layers::new("quarantine-flag-project")
+                .project(r#"{"quarantine": {"enabled": false}}"#)
+                .read()
+                .quarantine_off_when(false)
+        );
+    }
+
+    /// QUARANTINE-1: a value that is not a boolean, and a block with no `enabled`, say nothing.
+    #[test]
+    fn a_quarantine_key_that_is_not_a_boolean_says_nothing() {
+        for text in [
+            r#"{"quarantine": {"enabled": "false"}}"#,
+            r#"{"quarantine": {"enabled": 0}}"#,
+            r#"{"quarantine": {"enabled": null}}"#,
+            r#"{"quarantine": {}}"#,
+            r#"{"quarantine": false}"#,
+        ] {
+            assert!(
+                !Layers::new("quarantine-not-boolean")
+                    .global(text)
+                    .read()
+                    .quarantine_off(),
+                "{text} was read as an answer"
+            );
+        }
+    }
+
+    /// A layer naming only the key is not a layer that said nothing, so `doctor` does not print
+    /// "no settings.json" above its path.
+    #[test]
+    fn a_layer_that_named_only_quarantine_is_not_a_layer_that_said_nothing() {
+        let settings = Layers::new("quarantine-only")
+            .project(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(!settings.is_empty());
+    }
+
     /// DELEGATE-54: `swarmMessageAllowance` is a whole positive count and only the person's own
     /// files state it. Zero, a negative or fractional number, a string, `null` and the key inside
     /// another block state nothing, and a checkout's layers are reported and not obeyed.
@@ -13828,6 +14318,161 @@ mod tests {
         );
     }
 
+    /// The five delegation bounds: key, default, most, and how to read the key back.
+    #[expect(
+        clippy::type_complexity,
+        reason = "a table of key, default, most and reader, read once by the tests"
+    )]
+    fn delegation_bounds() -> [(&'static str, u32, u32, fn(&Settings) -> Option<u32>); 5] {
+        [
+            (
+                "maxDelegateDepth",
+                DEFAULT_MAX_DELEGATE_DEPTH,
+                MOST_MAX_DELEGATE_DEPTH,
+                Settings::max_delegate_depth,
+            ),
+            (
+                "maxDelegateRounds",
+                DEFAULT_MAX_DELEGATE_ROUNDS,
+                MOST_MAX_DELEGATE_ROUNDS,
+                Settings::max_delegate_rounds,
+            ),
+            (
+                "swarmMessagesPerTask",
+                DEFAULT_SWARM_MESSAGES_PER_TASK,
+                MOST_SWARM_MESSAGES_PER_TASK,
+                Settings::swarm_messages_per_task,
+            ),
+            (
+                "swarmMessagesHeldUnread",
+                DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
+                MOST_SWARM_MESSAGES_HELD_UNREAD,
+                Settings::swarm_messages_held_unread,
+            ),
+            (
+                "swarmMessageCharacters",
+                DEFAULT_SWARM_MESSAGE_CHARACTERS,
+                MOST_SWARM_MESSAGE_CHARACTERS,
+                Settings::swarm_message_characters,
+            ),
+        ]
+    }
+
+    /// The built-in defaults and maxima of the five delegation bounds are the figures the issue
+    /// names, written out here so a changed constant disagrees with them.
+    ///
+    /// Rejects: a default or a maximum edited without the spec and the other crates following.
+    #[test]
+    fn the_delegation_bounds_have_the_defaults_and_maxima_the_spec_names() {
+        let figures: Vec<_> = delegation_bounds()
+            .iter()
+            .map(|(key, default, most, _)| (*key, *default, *most))
+            .collect();
+        assert_eq!(
+            figures,
+            [
+                ("maxDelegateDepth", 3, 8),
+                ("maxDelegateRounds", 200, 200),
+                ("swarmMessagesPerTask", 10, 100),
+                ("swarmMessagesHeldUnread", 8, 64),
+                ("swarmMessageCharacters", 4000, 16000),
+            ]
+        );
+    }
+
+    /// Each delegation bound is a whole count from one to its maximum. Zero, a negative or
+    /// fractional number, a string, `null`, the key inside another block and a number above the
+    /// maximum state nothing, and the nearest of the person's files that states one wins.
+    ///
+    /// Rejects: zero read as a bound, a quoted number accepted, a copy inside a block honoured, a
+    /// number above the maximum clamped or carried through, and the maximum itself refused.
+    #[test]
+    fn each_delegation_bound_is_a_count_up_to_its_maximum() {
+        for (key, _, most, read) in delegation_bounds() {
+            let settings = Settings::parse(&format!(r#"{{"{key}": 1}}"#));
+            assert_eq!(read(&settings), Some(1), "{key}");
+            assert!(!settings.is_empty(), "{key}");
+            assert_eq!(settings.names().collect::<Vec<_>>(), [key]);
+            let at_most = Settings::parse(&format!(r#"{{"{key}": {most}}}"#));
+            assert_eq!(read(&at_most), Some(most), "{key}: the maximum itself");
+
+            let above = most + 1;
+            for text in [
+                format!(r#"{{"{key}": 0}}"#),
+                format!(r#"{{"{key}": -1}}"#),
+                format!(r#"{{"{key}": 1.5}}"#),
+                format!(r#"{{"{key}": "5"}}"#),
+                format!(r#"{{"{key}": null}}"#),
+                format!(r#"{{"{key}": {above}}}"#),
+                format!(r#"{{"{key}": 5000000000}}"#),
+                format!(r#"{{"swarm": {{"{key}": 1}}}}"#),
+                "{}".to_string(),
+            ] {
+                let settings = Settings::parse(&text);
+                assert_eq!(read(&settings), None, "{text:?} named a bound");
+            }
+
+            let layers = Layers::new(&format!("bound-layers-{key}"))
+                .global(&format!(r#"{{"{key}": 1}}"#))
+                .named(&format!(r#"{{"{key}": 2}}"#))
+                .read();
+            assert_eq!(read(&layers), Some(2), "{key}: nearest file");
+
+            // A file naming a number above the maximum has spoken and what it said is absence,
+            // as a zero is for every other count here: the default stands, and the number a
+            // weaker file named does not come back.
+            let spoiled = Layers::new(&format!("bound-above-{key}"))
+                .global(&format!(r#"{{"{key}": 1}}"#))
+                .named(&format!(r#"{{"{key}": {above}}}"#))
+                .read();
+            assert_eq!(read(&spoiled), None, "{key}: above the maximum");
+            let alone = Layers::new(&format!("bound-above-alone-{key}"))
+                .named(&format!(r#"{{"{key}": {above}}}"#))
+                .read();
+            assert_eq!(read(&alone), None, "{key}: above the maximum alone");
+        }
+    }
+
+    /// A project or local layer naming a delegation bound is reported and not obeyed, whether it
+    /// would lower or raise the figure, and a person's own files still decide it.
+    ///
+    /// Rejects: a checkout's file setting or raising a bound, and a bound missing from the names
+    /// `doctor` reports.
+    #[test]
+    fn a_checkout_naming_a_delegation_bound_is_not_obeyed() {
+        for (key, _, most, read) in delegation_bounds() {
+            let layers = Layers::new(&format!("bound-checkout-{key}"))
+                .global(&format!(r#"{{"{key}": 1}}"#))
+                .project(&format!(r#"{{"{key}": {most}}}"#))
+                .local(&format!(r#"{{"{key}": 2}}"#))
+                .read();
+            assert_eq!(read(&layers), Some(1), "{key}: a checkout moved it");
+            assert_eq!(layers.not_obeyed(key).count(), 2, "{key}");
+
+            let only_project = Layers::new(&format!("bound-only-project-{key}"))
+                .project(&format!(r#"{{"{key}": 1}}"#))
+                .read();
+            assert_eq!(read(&only_project), None, "{key}: a checkout set it");
+            assert_eq!(only_project.not_obeyed(key).count(), 1, "{key}");
+            assert!(!only_project.is_empty(), "{key}");
+            assert!(
+                only_project.not_obeyed_all().any(|(name, _)| name == key),
+                "{key}: not reported by not_obeyed_all"
+            );
+
+            let managed = pinned(key, &format!(r#"{{"{key}": 1}}"#));
+            assert_eq!(
+                read(
+                    &Layers::new(&format!("bound-managed-{key}"))
+                        .read()
+                        .under(&managed)
+                ),
+                None,
+                "{key}: the managed file set it"
+            );
+        }
+    }
+
     /// DELEGATE-36: only a boolean `true` at the top level turns swarm mode on. Absent, `false`, a
     /// quoted word, a number, `null`, a list and the name inside another block leave it off.
     /// Rejects: a default of `true`, and a value read as a word or a truthy value.
@@ -13879,6 +14524,61 @@ mod tests {
                 .read()
                 .under(&managed)
                 .swarm()
+        );
+    }
+
+    /// DELEGATE-63: `resourcePools` is the person's to say, so a checkout's layers cannot name a
+    /// pool and each is reported, and the managed file is not read for it. Only an object of whole
+    /// positive counts names a pool. Rejects: a project or local layer read for the key, a checkout
+    /// raising the person's count, and a count of zero, a word or a fraction read as a pool.
+    #[test]
+    fn only_the_persons_files_name_resource_pools_and_only_by_positive_counts() {
+        let pools = r#"{"resourcePools": {"build": 2, "simulator": 1}}"#;
+        let settings = Settings::parse(pools);
+        assert_eq!(
+            settings.resource_pools().iter().collect::<Vec<_>>(),
+            [(&"build".to_string(), &2), (&"simulator".to_string(), &1)]
+        );
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["resourcePools"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+        for text in [
+            r#"{"resourcePools": {"build": 0}}"#,
+            r#"{"resourcePools": {"build": "2"}}"#,
+            r#"{"resourcePools": {"build": 1.5}}"#,
+            r#"{"resourcePools": {"build": -1}}"#,
+            r#"{"resourcePools": ["build"]}"#,
+            r#"{"resourcePools": null}"#,
+            r#"{"swarm": {"resourcePools": {"build": 1}}}"#,
+            "{}",
+        ] {
+            assert!(
+                Settings::parse(text).resource_pools().is_empty(),
+                "{text:?} named a pool"
+            );
+        }
+
+        let home = Layers::new("pools-home").global(pools).read();
+        assert_eq!(home.resource_pools().len(), 2);
+        assert_eq!(home.not_obeyed("resourcePools").count(), 0);
+        let raised = r#"{"resourcePools": {"build": 50, "gpu": 9}}"#;
+        let checkout = Layers::new("pools-checkout")
+            .global(pools)
+            .project(raised)
+            .local(raised)
+            .read();
+        assert_eq!(checkout.resource_pools().get("build"), Some(&2));
+        assert_eq!(checkout.resource_pools().get("gpu"), None);
+        assert_eq!(checkout.not_obeyed("resourcePools").count(), 2);
+        let named = Layers::new("pools-named").named(pools).read();
+        assert_eq!(named.resource_pools().len(), 2);
+        let managed = pinned("pools", pools);
+        assert!(
+            Layers::new("pools-managed-only")
+                .read()
+                .under(&managed)
+                .resource_pools()
+                .is_empty()
         );
     }
 

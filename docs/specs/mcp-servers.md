@@ -985,7 +985,9 @@ namespace. A name that would collide with a built-in tool, or with another alias
 it: the alias is what disambiguates, and an alias is a name a person typed.
 
 A tool's description and its input schema are content from outside, so they are labelled untrusted
-and quarantined like the results [MCP-1](mcp.md#MCP-1) already covers. Where a description reaches
+and quarantined like the results [MCP-1](mcp.md#MCP-1) already covers, unless the session was
+started with quarantine off, which offers the list without that check and without the question about it
+([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)). Where a description reaches
 the planner it is marked as content, inside a margin the renderer draws
 ([LAYER-3](layering.md#LAYER-3)), and it is never concatenated into the instructions that tell the
 planner how to behave.

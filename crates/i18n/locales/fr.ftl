@@ -787,6 +787,36 @@ doctor-settings-swarm-ignored =
 # personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-swarm-message-allowance-ignored =
     swarmMessageAllowance dans { $path } n'est pas appliqué : le nombre de messages qu'accepte le tableau d'une équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir la profondeur de l'arbre de délégués, ce que seuls les réglages de la personne et le
+# fichier nommé par --settings peuvent faire.
+doctor-settings-max-delegate-depth-ignored =
+    maxDelegateDepth dans { $path } n'est pas appliqué : le nombre de niveaux de délégués d'un tour n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de tours un délégué peut faire, ce que seuls les réglages de la personne et le
+# fichier nommé par --settings peuvent faire.
+doctor-settings-max-delegate-rounds-ignored =
+    maxDelegateRounds dans { $path } n'est pas appliqué : le nombre de tours qu'un délégué peut faire n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages une tâche peut envoyer à une autre tâche, ce que seuls les réglages
+# de la personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-messages-per-task-ignored =
+    swarmMessagesPerTask dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut envoyer à une autre tâche n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages une tâche peut garder non lus, ce que seuls les réglages de la
+# personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-messages-held-unread-ignored =
+    swarmMessagesHeldUnread dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut garder non lus n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir la longueur d'un message d'équipe, ce que seuls les réglages de la personne et le fichier
+# nommé par --settings peuvent faire.
+doctor-settings-swarm-message-characters-ignored =
+    swarmMessageCharacters dans { $path } n'est pas appliqué : le nombre de caractères d'un message d'équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# déclarer les réserves qui limitent combien de tâches d'une équipe tournent à la fois d'un tableau
+# à l'autre, ce que seuls les réglages de la personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-resource-pools-ignored =
+    resourcePools dans { $path } n'est pas appliqué : les réserves qui limitent combien de tâches tournent à la fois ne sont déclarées que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
 # quota de la personne est épuisé.
 swarm-allowance-spent =
@@ -4558,6 +4588,14 @@ tool-picture = { $bytes ->
 tool-pdf = { $bytes ->
     [one] un PDF, { $bytes } octet, gardé sous { $slot } et tenu hors de portée du modèle
    *[other] un PDF, { $bytes } octets, gardé sous { $slot } et tenu hors de portée du modèle
+    }
+tool-picture-attached = { $bytes ->
+    [one] une image, { $media }, { $bytes } octet, lue dans un dossier de confiance et jointe pour le modèle sous { $slot }
+   *[other] une image, { $media }, { $bytes } octets, lue dans un dossier de confiance et jointe pour le modèle sous { $slot }
+    }
+tool-pdf-attached = { $bytes ->
+    [one] un PDF, { $bytes } octet, lu dans un dossier de confiance et joint pour le modèle sous { $slot }
+   *[other] un PDF, { $bytes } octets, lu dans un dossier de confiance et joint pour le modèle sous { $slot }
     }
 tool-picture-look = Demandez au modèle de l'écrire dans un fichier que vous pouvez ouvrir, ou d'utiliser vet_content dessus, ce qui vous interroge sur une copie avant que le modèle la voie.
 tool-picture-look-vets = Demandez au modèle d'utiliser vet_content dessus, ce qui vous interroge sur une copie avant que le modèle la voie.

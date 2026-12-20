@@ -789,9 +789,10 @@ impl Transport {
         let auth_header = proxy.username().map(|user| {
             use base64::Engine as _;
             let pass = proxy.password().unwrap_or("");
-            let encoded =
-                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
-            format!("Basic {encoded}")
+            // Each buffer that holds the credential, in the clear or encoded, is cleared on drop.
+            let pair = Zeroizing::new(format!("{user}:{pass}"));
+            let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(&*pair));
+            Zeroizing::new(format!("Basic {}", *encoded))
         });
         Some(ProxyHop {
             host: proxy.host().to_string(),
@@ -803,12 +804,28 @@ impl Transport {
 }
 
 /// Resolved proxy destination for an outbound WebSocket `CONNECT` tunnel (NET-8).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ProxyHop {
     pub(crate) host: String,
     pub(crate) port: u16,
     pub(crate) tls: bool,
-    pub(crate) auth_header: Option<String>,
+    /// The `Proxy-Authorization` value, a credential. Zeroized on drop and never printed.
+    pub(crate) auth_header: Option<Zeroizing<String>>,
+}
+
+/// Prints the proxy's address and whether a credential is held, never the credential.
+impl std::fmt::Debug for ProxyHop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyHop")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("tls", &self.tls)
+            .field(
+                "auth_header",
+                &self.auth_header.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 /// Whether `host` is excluded from proxying by a comma-separated `NO_PROXY` list.
@@ -1239,6 +1256,78 @@ fn holds_nothing(path: &Path) -> TrustError {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    const LOGIN_NAME: &str = "distinct-test-name";
+    const LOGIN_WORD: &str = "distinct-test-word";
+
+    /// The `Proxy-Authorization` value for the test login, worked out here.
+    fn login_header_value() -> String {
+        use base64::Engine as _;
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(format!("{LOGIN_NAME}:{LOGIN_WORD}"));
+        format!("Basic {encoded}")
+    }
+
+    /// A transport stated with a proxy whose URL carries the test login.
+    fn transport_with_proxy_login() -> Transport {
+        let login = [LOGIN_NAME, LOGIN_WORD].join(":");
+        let proxy = ["http://", &login, "@proxy.corp:3128"].concat();
+        Transport::stated(TrustRoots::Bundled, Some(&proxy), None)
+    }
+
+    /// A proxy hop's `Debug` output, plain and pretty, names the address and says only that a
+    /// credential is held. It prints neither the header nor the login behind it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_proxy_hop_never_prints_its_credential_in_debug() {
+        let value = login_header_value();
+        let hop = ProxyHop {
+            host: "proxy.corp".to_string(),
+            port: 3128,
+            tls: false,
+            auth_header: Some(Zeroizing::new(value.clone())),
+        };
+        let encoded = value.trim_start_matches("Basic ").to_string();
+        for shown in [format!("{hop:?}"), format!("{hop:#?}")] {
+            for secret in [&value, &encoded, LOGIN_NAME, LOGIN_WORD] {
+                assert!(!shown.contains(secret), "{secret} printed in {shown}");
+            }
+            assert!(shown.contains("proxy.corp"), "{shown}");
+            assert!(shown.contains("3128"), "{shown}");
+            assert!(shown.contains("redacted"), "{shown}");
+        }
+        let bare = ProxyHop {
+            auth_header: None,
+            ..hop
+        };
+        assert!(format!("{bare:?}").contains("auth_header: None"));
+
+        // The same holds for a hop resolved from a proxy URL that carries a login.
+        let resolved = transport_with_proxy_login()
+            .proxy_for("api.openai.com")
+            .expect("a proxy is stated");
+        let shown = format!("{resolved:?}");
+        for secret in [&value, &encoded, LOGIN_NAME, LOGIN_WORD] {
+            assert!(!shown.contains(secret), "{secret} printed in {shown}");
+        }
+    }
+
+    /// The credential a proxy hop holds is a `Zeroizing` buffer, so it is cleared when the hop is
+    /// dropped. Safe code cannot read freed memory, so what this pins is the field's type, which
+    /// the compiler checks, and that clearing a copy of the value empties it. That the destructor
+    /// runs on drop is the guarantee of `zeroize::Zeroizing` and is not observed here.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_proxy_hops_credential_is_a_zeroizing_buffer_that_clears() {
+        let hop = transport_with_proxy_login()
+            .proxy_for("api.openai.com")
+            .expect("a proxy is stated");
+        let held: &Option<Zeroizing<String>> = &hop.auth_header;
+        let mut copy = held.clone().expect("credentials were stated");
+        assert_eq!(*copy, login_header_value());
+        zeroize::Zeroize::zeroize(&mut copy);
+        assert!(copy.is_empty());
+    }
 
     /// A scratch directory under the workspace `target/`, which is per-checkout and already
     /// ignored. The shared system temporary directory is what the security scan flags, and a fixed

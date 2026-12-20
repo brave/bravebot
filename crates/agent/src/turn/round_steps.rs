@@ -331,7 +331,8 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     let chosen = task.permission_mode.get();
     // In the order they were made, once each, before the notice that follows from them (TRACE-12).
     if task.delegate.is_none() {
-        task.permission_mode.record_into(policy);
+        task.permission_mode
+            .record_into(policy, task.quarantine_off);
     }
     if let Some(notice) = state.told_mode.change_notice(chosen) {
         // A notice is only ever into plan mode or out of it, so the conversation now says plan
@@ -788,7 +789,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         // asked for that work, so what the delegate says is part of what the turn was for:
         // the answer so far goes into the conversation, the reports follow it, and the
         // planner answers once more knowing what came back.
-        if !delegates.is_empty() {
+        if !delegates.is_empty() || state.team_pools.has_tickets() {
             // Between-calls text rather than the reply: the round is not the
             // turn's last, and left as the reply in progress it would be cleared
             // when the next round starts and never reach the transcript.
@@ -797,6 +798,10 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
+            // A slot given to one of this turn's tasks since the start pass last looked at its
+            // tickets is a reason to start it, including one given while the request was in flight.
+            // The pass is the baseline, and a pass that returns without starting anything notes the
+            // slots it did not use, so the wake is a rise that happens once.
             if wait_for_a_wake(
                 delegates,
                 task,
@@ -805,6 +810,8 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 reporter,
                 waits,
                 state.scheduled_target.map(|n| (conversation.board(), n)),
+                state.team_pools.has_tickets(),
+                &|| state.team_pools.granted_since_start_pass(),
             ) {
                 return Ok(AfterReply::Reschedule);
             }
@@ -2415,6 +2422,30 @@ pub(super) fn note_substituted_models<R: Reporter>(
     }
 }
 
+/// What the delegates this turn has started and not yet collected may still spend between them,
+/// which is the sum of the budgets they were started with (DELEGATE-29).
+///
+/// What a delegate spent is added to the turn's account only when the turn collects it, so until
+/// then the account does not show it and a later `spawn_agent` call would hand out the same
+/// tokens again. A delegate started under a budget always carries one, so a delegate with none
+/// reserves nothing. Counts the driver holds, never a reply.
+pub(super) fn reserved_by(delegates: &[Working<'_>]) -> u64 {
+    delegates
+        .iter()
+        .filter_map(|delegate| delegate.budget)
+        .fold(0, u64::saturating_add)
+}
+
+/// What a delegate's budget leaves for the delegates it starts: the budget less what the delegate
+/// has spent and less `reserved`, the budgets of the delegates it started and has not collected
+/// (DELEGATE-29). `None` for a run that is not a delegate or has no budget. Counts only.
+fn budget_left(task: &Task, spent: u64, reserved: u64) -> Option<u64> {
+    task.delegate
+        .as_ref()
+        .and_then(bravebot_core::delegate::DelegateSpec::budget)
+        .map(|budget| budget.saturating_sub(spent).saturating_sub(reserved))
+}
+
 /// Everything a tool works with for one call of a round: the turn's inputs, what the plan settled,
 /// the counters and handles the tools change, and the conversation's quarantine and shown reads.
 ///
@@ -2436,6 +2467,7 @@ pub(super) fn tools_for_a_call<'a>(
     delegate_may_delegate: bool,
     board_running: bool,
     board: Option<bravebot_core::board::Board>,
+    reserved: u64,
 ) -> tools::Tools<'a> {
     let Inputs {
         config,
@@ -2477,11 +2509,7 @@ pub(super) fn tools_for_a_call<'a>(
         cache: task.cache.as_deref(),
         remembering: task.remembering.as_deref(),
         deadline: state.deadline,
-        budget_left: task
-            .delegate
-            .as_ref()
-            .and_then(bravebot_core::delegate::DelegateSpec::budget)
-            .map(|budget| budget.saturating_sub(state.account.budgeted_tokens)),
+        budget_left: budget_left(task, state.account.budgeted_tokens, reserved),
         advising: advisor.map(|model| crate::advisor::Advising {
             model,
             context: messages,
@@ -2555,12 +2583,13 @@ fn keep_references<P: Reporter + ?Sized>(
     }
 }
 
-/// A task the board has ready: its place, id, kind, isolation, instruction and the reports it
+/// A task the board has ready: its place, id, kind, isolation, pool, instruction and the reports it
 /// depends on.
 type ReadyTask = (
     usize,
     String,
     String,
+    Option<String>,
     Option<String>,
     String,
     Vec<(String, bravebot_core::value::Labelled<String>)>,
@@ -2631,6 +2660,18 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     }
     let running = conversation.board().running_count();
     if running >= scheduled {
+        if scheduled == 0 {
+            // A board held at a target of 0 starts nothing, so it holds no place in a pool and its
+            // turn ends as it does without pools. The tasks queue again when the hold is lifted.
+            state
+                .team_pools
+                .keep_only(&std::collections::BTreeSet::new());
+        } else {
+            // The delegates running fill the target. Nothing is started or asked about, so the
+            // slots the tickets hold now are noted as seen, and a slot given after this wakes the
+            // wait once.
+            state.team_pools.mark_start_pass();
+        }
         return;
     }
     let ready: Vec<ReadyTask> = conversation
@@ -2650,13 +2691,56 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 task.id().to_string(),
                 task.kind().to_string(),
                 task.isolation().map(str::to_string),
+                task.pool().map(str::to_string),
                 task.brief().to_string(),
                 conversation.board().reports_for(at),
             )
         })
         .collect();
+    // A task that started, failed or left the board gives up its place in a pool's queue. A task
+    // that is ready and names a pool takes its place the first time it is seen ready, so the queue
+    // of a pool is in the order tasks became ready, across every board of the process
+    // (DELEGATE-63). Read from the ready tasks' ids and pools, which the driver holds.
+    // Only a task that names a pool keeps a place, so a board that replaces another and reuses an id
+    // for a task with no pool gives the old place up.
+    let ready_ids: std::collections::BTreeSet<&str> = ready
+        .iter()
+        .filter(|(_, _, _, _, pool, _, _)| pool.is_some())
+        .map(|(_, id, ..)| id.as_str())
+        .collect();
+    state.team_pools.keep_only(&ready_ids);
     if ready.is_empty() {
         return;
+    }
+    let mut undeclared: Vec<(usize, String, String)> = Vec::new();
+    let mut slotted: Vec<ReadyTask> = Vec::with_capacity(ready.len());
+    for entry in ready {
+        let (at, id, _, _, pool, _, _) = &entry;
+        let Some(pool) = pool else {
+            slotted.push(entry);
+            continue;
+        };
+        // A restored or edited board can name a pool the settings no longer declare. The task is
+        // set aside as one the gate refuses for good.
+        let Some(capacity) = config.resource_pools.get(pool).copied() else {
+            undeclared.push((
+                *at,
+                id.clone(),
+                format!(
+                    "The pool '{pool}' is not declared by the settings, so a task cannot take a \
+                     slot of it."
+                ),
+            ));
+            continue;
+        };
+        if state.team_pools.holds(id, pool, capacity) {
+            slotted.push(entry);
+        }
+    }
+    let ready = slotted;
+    for (task_id, pool, in_use) in state.team_pools.take_to_tell() {
+        policy.record_team_wait(&task_id, &pool);
+        state.pool_waits.push((task_id, pool, in_use));
     }
     // The team's delegates are offered `message_session` for the other tasks of the board in place
     // of the planner's own (DELEGATE-42). The list is the same for every task of the team.
@@ -2665,6 +2749,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         &mut team_tools,
         conversation.board().shared_goal(),
         conversation.board().open_work(),
+        policy.team_message_characters(),
     );
     let inherited = super::Inherited {
         tools: team_tools,
@@ -2688,9 +2773,10 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             may_delegate,
             board_running,
             None,
+            reserved_by(delegates),
         );
-        let mut refused: Vec<(usize, String, String)> = Vec::new();
-        for (at, id, kind, isolation, instruction, reports) in ready {
+        let mut refused: Vec<(usize, String, String)> = std::mem::take(&mut undeclared);
+        for (at, id, kind, isolation, _, instruction, reports) in ready {
             // Refusals leave the place free. A lower target never withdraws a start.
             if running + started.len() >= target.get() {
                 break;
@@ -2706,7 +2792,8 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             ) {
                 tools::TaskStart::Started(seeded) => started.push((at, id, seeded)),
                 // The ceiling lifts when a running delegate ends, so the pass stops and the task
-                // and the ones after it keep their places for the next.
+                // and the ones after it keep their places for the next. A task that holds a slot
+                // of a pool keeps it until it starts.
                 tools::TaskStart::WaitsForAPlace => break,
                 // Nothing a running delegate does lifts this one, so the task is set aside and the
                 // tasks after it are tried.
@@ -2716,6 +2803,8 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         refused_now = refused;
     }
     for (at, task_id, refusal) in refused_now {
+        // A task set aside for good gives up its place in a pool.
+        state.team_pools.release(&task_id);
         conversation.board_mut().refused(at);
         reporter.save_board(conversation.stored_board());
         state.refused_tasks.push((task_id, refusal));
@@ -2729,6 +2818,8 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             reporter.save_board(conversation.stored_board());
             policy.record_team_start(&task_id, *id);
             mail.started(&task_id, *id);
+            // The delegate holds the slot until its thread ends, by any route (DELEGATE-63).
+            first.pool_ticket = state.team_pools.take(&task_id);
             first.team = Some(crate::messages::Team::new(
                 std::sync::Arc::clone(&mail),
                 task_id,
@@ -2907,6 +2998,18 @@ fn say_the_held_back_tasks_wait(conversation: &mut Conversation, why: &str) {
 /// `failed` with no word of it. The sentence names no task text: the id is one the board accepted
 /// ([`bravebot_core::board::valid_id`]) and the reason is the one `spawn_agent` gives.
 pub(super) fn tell_of_refused_tasks(state: &mut State<'_>, conversation: &mut Conversation) {
+    for (task, pool, in_use) in state.pool_waits.drain(..) {
+        conversation.push_composed_from(
+            Message::user(format!(
+                "The task '{task}' of your board is ready and waits: the pool '{pool}' has all \
+                 {in_use} of its slots in use, across every board in this process. The driver \
+                 starts it when a slot is free, in the order tasks became ready, and starts the \
+                 tasks that need no slot meanwhile."
+            )),
+            Composed::Notice,
+            Provenance::Driver,
+        );
+    }
     for (task, refusal) in state.refused_tasks.drain(..) {
         conversation.push_composed_from(
             Message::user(format!(

@@ -255,6 +255,8 @@ pub(super) fn clear_session(
         }
         None => session.note(t!(session_cleared)),
     }
+    // The transcript is empty again, so the notice is said again at the top of it.
+    session.say_quarantine_off();
     workspace.end_session();
     (Conversation::new(), stored)
 }
@@ -272,7 +274,9 @@ pub(super) fn handle_after_clear(
     );
     handle.set_agent(session.standing_definition().map(|one| one.name.clone()));
     handle.set_skill_mode(session.skill_mode().map(str::to_string));
-    handle
+    // The value this process's session already holds, not the setting read again: the key is read
+    // once per process when a session opens, so a file edited since changes nothing here.
+    handle.with_quarantine_off(session.quarantine_off())
 }
 
 /// How many of the turns addressed to a definition elsewhere are noted when a session works under

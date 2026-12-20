@@ -5,37 +5,97 @@
 //! Exposes a single `run_task` tool to the voice model so all actual workspace/tool execution
 //! remains in bravebot's existing planner and driver.
 
-use crate::config::VoiceConfig;
+use crate::config::{PLAIN_WS_PREFIX, VoiceConfig};
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
+use crate::queue::{Lane, PushError, Queue};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::NullSink;
+use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::websocket::{WebSocket, WsMessage};
+use bravebot_core::url::host_of;
+use bravebot_net::websocket::{WebSocket, WsMessage, WsReader, WsWriter};
+use bravebot_net::{Egress, EgressError, Request, Zeroizing, names_this_machine};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 /// Name of the single handoff tool exposed to the voice model.
 pub const RUN_TASK_TOOL_NAME: &str = "run_task";
 
+/// Path, on the realtime endpoint's origin, that mints an ephemeral client secret.
+pub const CLIENT_SECRETS_PATH: &str = "/v1/realtime/client_secrets";
+
+/// Most bytes of a mint response that are parsed. A client secret reply is a few hundred bytes.
+const MOST_MINT_REPLY_BYTES: usize = 16 * 1024;
+
 /// Connection timeout for the initial WebSocket handshake.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Poll timeout so the session thread can service outgoing audio and shutdown signals promptly.
+/// Poll timeout so the reader thread notices a closed session promptly.
 const POLL_TIMEOUT: Duration = Duration::from_millis(20);
 
+/// How long the writer thread waits for a command before it checks whether the session closed.
+const WRITER_WAIT: Duration = Duration::from_millis(100);
+
+/// Commands waiting for the writer thread: about five seconds of microphone audio in 100 ms
+/// chunks, plus control commands. Microphone audio is dropped oldest first beyond this; control
+/// commands are never dropped (see [`crate::queue`]).
+const OUTGOING_BOUND: usize = 64;
+
+/// Events waiting for the session loop. Assistant audio and text deltas are dropped oldest first
+/// beyond this; every other event is kept, and a consumer that lets 512 of them wait ends the
+/// session with an error.
+const INCOMING_BOUND: usize = 512;
+
+impl Lane for ClientCommand {
+    fn droppable(&self) -> bool {
+        matches!(self, Self::SendAudio(_))
+    }
+
+    /// A barge-in cancel is sent before microphone audio that a slow network has not taken yet.
+    fn urgent(&self) -> bool {
+        matches!(self, Self::CancelResponse)
+    }
+}
+
+/// What the reader thread hands to [`OpenAiRealtime::poll`].
+enum Incoming {
+    Event(ProviderEvent),
+    Failed(VoiceError),
+}
+
+impl Lane for Incoming {
+    fn droppable(&self) -> bool {
+        matches!(
+            self,
+            Self::Event(
+                ProviderEvent::AssistantAudioDelta(_) | ProviderEvent::AssistantTextDelta { .. }
+            )
+        )
+    }
+}
+
 /// OpenAI Realtime WebSocket provider.
+///
+/// The socket is read on one thread and written on another, so a stalled write or read never
+/// blocks the session loop that handles microphone audio, playback and barge-in. A write that
+/// fails or times out closes the connection and surfaces as the error `poll` returns next.
 pub struct OpenAiRealtime {
-    ws: WebSocket,
+    outgoing: Arc<Queue<ClientCommand>>,
+    incoming: Arc<Queue<Incoming>>,
 }
 
 impl OpenAiRealtime {
-    /// Connect to the OpenAI Realtime API and send the initial `session.update` configuration.
+    /// Mint an ephemeral client secret with the long-lived key, then connect with only the secret.
+    ///
+    /// The long-lived key goes on one ordinary HTTP request to the endpoint's origin, which
+    /// refuses redirects so the key is never re-sent. The WebSocket upgrade request carries the
+    /// minted secret and never the key. The secret is carried to the upgrade request and is
+    /// refused when absent or empty; nothing here branches on what else the reply says.
     pub fn connect(config: &VoiceConfig) -> Result<Self, VoiceError> {
-        let url = build_realtime_url(&config.endpoint, &config.model);
-        let auth = format!("Bearer {}", config.api_key.expose());
-        let headers = [("Authorization", auth.as_str())];
         let mut routing = Routing::new();
         routing.insert_trusted("task", "voice realtime session");
         let mut sink = NullSink;
@@ -46,6 +106,11 @@ impl OpenAiRealtime {
             &mut sink,
         )
         .map_err(|err| VoiceError::Connect(err.to_string()))?;
+
+        let secret = mint_client_secret(&mut policy, config)?;
+        let url = build_realtime_url(&config.endpoint, &config.model);
+        let auth = Zeroizing::new(format!("Bearer {}", secret.as_str()));
+        let headers = [("Authorization", auth.as_str())];
         let mut ws = WebSocket::connect(&mut policy, &url, &headers, CONNECT_TIMEOUT)
             .map_err(|err| VoiceError::Connect(err.to_string()))?;
         ws.set_read_timeout(Some(POLL_TIMEOUT))
@@ -55,41 +120,234 @@ impl OpenAiRealtime {
         ws.send_text(&update.to_string())
             .map_err(|err| VoiceError::Protocol(err.to_string()))?;
 
-        Ok(Self { ws })
+        Ok(Self::over(ws))
+    }
+
+    /// Run the reader and writer threads for an open connection.
+    fn over(ws: WebSocket) -> Self {
+        let (reader, writer) = ws.split();
+        let outgoing = Arc::new(Queue::new(OUTGOING_BOUND));
+        let incoming = Arc::new(Queue::new(INCOMING_BOUND));
+        {
+            let (incoming, writer) = (Arc::clone(&incoming), writer.clone());
+            thread::spawn(move || read_loop(reader, &incoming, &writer));
+        }
+        {
+            let (outgoing, incoming) = (Arc::clone(&outgoing), Arc::clone(&incoming));
+            thread::spawn(move || write_loop(&outgoing, &incoming, &writer));
+        }
+        Self { outgoing, incoming }
     }
 }
 
-impl VoiceProvider for OpenAiRealtime {
-    fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
-        let payloads = encode_client_command(cmd);
-        for payload in payloads {
-            self.ws
-                .send_text(&payload.to_string())
-                .map_err(|err| VoiceError::Protocol(err.to_string()))?;
-        }
-        Ok(())
-    }
+/// End the session from a network thread: report why, then close the socket so the other network
+/// thread returns.
+fn fail(incoming: &Queue<Incoming>, writer: &WsWriter, error: VoiceError) {
+    incoming.push_final(Incoming::Failed(error));
+    writer.abort();
+}
 
-    fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
-        loop {
-            match self.ws.read() {
-                Ok(None) => return Ok(None),
-                Ok(Some(WsMessage::Close)) => return Err(VoiceError::Closed),
-                Ok(Some(WsMessage::Binary(_))) => {
-                    // OpenAI Realtime uses JSON text frames.
-                }
-                Ok(Some(WsMessage::Text(text))) => {
-                    if let Some(event) = parse_server_event(&text)? {
-                        return Ok(Some(event));
+/// What the reader reports when the connection ends. A write that failed or timed out closes the
+/// socket, and the reader can see that close before the writer thread has queued the write's error.
+/// The writer records the reason before it closes the socket, so the reader reports that reason
+/// and the session ends with an error and not silently.
+fn closed_error(writer: &WsWriter) -> VoiceError {
+    writer.failure().map_or(VoiceError::Closed, |err| {
+        VoiceError::Protocol(err.to_string())
+    })
+}
+
+fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter) {
+    while !incoming.is_closed() {
+        match reader.read() {
+            Ok(None) => {}
+            Ok(Some(WsMessage::Close)) => {
+                fail(incoming, writer, closed_error(writer));
+                return;
+            }
+            // OpenAI Realtime uses JSON text frames.
+            Ok(Some(WsMessage::Binary(_))) => {}
+            Ok(Some(WsMessage::Text(text))) => match parse_server_event(&text) {
+                Ok(Some(event)) => match incoming.push(Incoming::Event(event)) {
+                    Ok(()) => {}
+                    Err(PushError::Full) => {
+                        fail(
+                            incoming,
+                            writer,
+                            VoiceError::Protocol(
+                                "voice events were not consumed fast enough".to_string(),
+                            ),
+                        );
+                        return;
                     }
+                    Err(PushError::Closed) => return,
+                },
+                Ok(None) => {}
+                Err(error) => {
+                    fail(incoming, writer, error);
+                    return;
                 }
-                Err(err) => return Err(VoiceError::Protocol(err.to_string())),
+            },
+            Err(_) if incoming.is_closed() => return,
+            Err(err) => {
+                fail(incoming, writer, VoiceError::Protocol(err.to_string()));
+                return;
             }
         }
     }
+}
 
+fn write_loop(outgoing: &Queue<ClientCommand>, incoming: &Queue<Incoming>, writer: &WsWriter) {
+    loop {
+        // Answers to pings are written here, so the reader thread never waits on the network.
+        writer.flush_pong();
+        let Some(command) = outgoing.pop_wait(WRITER_WAIT) else {
+            if outgoing.is_closed() {
+                drop(writer.send_close());
+                return;
+            }
+            if writer.is_closed() {
+                return;
+            }
+            continue;
+        };
+        for payload in encode_client_command(command) {
+            if let Err(err) = writer.send_text(&payload.to_string()) {
+                if !incoming.is_closed() {
+                    fail(incoming, writer, VoiceError::Protocol(err.to_string()));
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// The URL that mints a client secret for `endpoint`: the same scheme (`wss` as `https`, a plain
+/// `ws` as `http`) and authority, and [`CLIENT_SECRETS_PATH`].
+///
+/// Refuses an endpoint with userinfo, so the long-lived key is never sent to a host the text
+/// before an `@` only appears to name. Refuses a plain `ws` endpoint whose host is not this
+/// machine, because the egress gate allows plain `http` to any host and the key would travel
+/// unencrypted. The refusal is made here, before any request, and names the host and never the key.
+pub fn mint_url(endpoint: &str) -> Result<String, VoiceError> {
+    let (scheme, rest) = if let Some(rest) = endpoint.strip_prefix("wss://") {
+        ("https", rest)
+    } else if let Some(rest) = endpoint.strip_prefix(PLAIN_WS_PREFIX) {
+        ("http", rest)
+    } else {
+        return Err(VoiceError::Connect(
+            "the realtime endpoint is not a ws or wss URL".to_string(),
+        ));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err(VoiceError::Connect(
+            "the realtime endpoint has no host or has userinfo".to_string(),
+        ));
+    }
+    if scheme == "http" {
+        let host = host_of(&format!("http://{rest}")).unwrap_or_default();
+        if !names_this_machine(&host) {
+            return Err(VoiceError::Connect(format!(
+                "refusing to mint a client secret over a plain ws connection to {host}: the API key would travel unencrypted, and a plain ws connection is only used for this machine"
+            )));
+        }
+    }
+    Ok(format!("{scheme}://{authority}{CLIENT_SECRETS_PATH}"))
+}
+
+/// POST the long-lived key to the mint URL and return the secret the reply holds.
+fn mint_client_secret<S: bravebot_core::event::Sink>(
+    policy: &mut Policy<'_, S>,
+    config: &VoiceConfig,
+) -> Result<Zeroizing<String>, VoiceError> {
+    let url = mint_url(&config.endpoint)?;
+    let body = json!({ "session": { "type": "realtime", "model": config.model } });
+    let body = serde_json::to_vec(&body).map_err(|err| VoiceError::Connect(err.to_string()))?;
+    let long_lived = Zeroizing::new(format!("Bearer {}", config.api_key.expose()));
+    // `Request::header` takes an owned `String`, so the request holds a copy of the header value
+    // that is not cleared when the request is dropped. Only `long_lived` is cleared.
+    let request = Request::post(url, body)
+        .header("content-type", "application/json")
+        .header("authorization", long_lived.as_str())
+        .reply_within(CONNECT_TIMEOUT)
+        .refusing_redirects();
+    let response = Egress::new()
+        .fetch(policy, request, Label::untrusted_public())
+        .map_err(|err| match err {
+            // The status and URL only, so a reply body never reaches the screen.
+            EgressError::Status { status, .. } => VoiceError::Connect(format!(
+                "minting a client secret failed: the endpoint answered HTTP {status}"
+            )),
+            other => VoiceError::Connect(format!("minting a client secret failed: {other}")),
+        })?;
+    let truncated = response.truncated;
+    let label = response.body.label();
+    let (bytes, _) = policy
+        .decode_transport("voice client secret", label)
+        .decode(response.body);
+    let bytes = Zeroizing::new(bytes);
+    if truncated || bytes.len() > MOST_MINT_REPLY_BYTES {
+        return Err(VoiceError::Connect(
+            "the client secret reply was larger than expected".to_string(),
+        ));
+    }
+    client_secret_from(&bytes)
+}
+
+/// Take the secret out of a mint reply: `{"value": ..}` or `{"client_secret": {"value": ..}}`.
+///
+/// Refuses a reply with no non-empty string there. The refusal names neither the key nor any text
+/// of the reply.
+pub fn client_secret_from(reply: &[u8]) -> Result<Zeroizing<String>, VoiceError> {
+    let absent =
+        || VoiceError::Connect("the client secret reply held no client secret".to_string());
+    let Ok(Value::Object(mut top)) = serde_json::from_slice::<Value>(reply) else {
+        return Err(absent());
+    };
+    let found = match top.remove("value") {
+        Some(Value::String(secret)) => secret,
+        _ => match top.remove("client_secret") {
+            Some(Value::Object(mut nested)) => match nested.remove("value") {
+                Some(Value::String(secret)) => secret,
+                _ => return Err(absent()),
+            },
+            _ => return Err(absent()),
+        },
+    };
+    // The secret is moved out of the parsed value, so no second copy of it is left in `top`.
+    let found = Zeroizing::new(found);
+    if found.is_empty() {
+        return Err(absent());
+    }
+    Ok(found)
+}
+
+impl VoiceProvider for OpenAiRealtime {
+    /// Queue a command for the writer thread. Never waits on the network.
+    fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
+        match self.outgoing.push(cmd) {
+            Ok(()) => Ok(()),
+            Err(PushError::Closed) => Err(VoiceError::Closed),
+            Err(PushError::Full) => Err(VoiceError::Protocol(
+                "voice commands were not sent fast enough".to_string(),
+            )),
+        }
+    }
+
+    fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+        match self.incoming.pop() {
+            Some(Incoming::Event(event)) => Ok(Some(event)),
+            Some(Incoming::Failed(error)) => Err(error),
+            None => Ok(None),
+        }
+    }
+
+    /// Stop the network threads and send a close frame once queued commands are written. Never
+    /// waits on the network.
     fn close(&mut self) {
-        drop(self.ws.send_close());
+        self.outgoing.close();
+        self.incoming.close();
     }
 }
 
@@ -310,6 +568,107 @@ mod tests {
     use crate::config::{VoiceConfig, VoiceProviderKind};
     use bravebot_config::Secret;
 
+    /// A plain `ws` URL for `rest`, built from the prefix the code under test reads, so the
+    /// fixtures below are not each a cleartext WebSocket literal.
+    fn plain(rest: &str) -> String {
+        format!("{PLAIN_WS_PREFIX}{rest}")
+    }
+
+    #[test]
+    fn mint_url_follows_the_endpoint_origin() {
+        assert_eq!(
+            mint_url("wss://api.openai.com/v1/realtime").unwrap(),
+            "https://api.openai.com/v1/realtime/client_secrets"
+        );
+        assert_eq!(
+            mint_url(&plain("127.0.0.1:9999/realtime?x=1")).unwrap(),
+            "http://127.0.0.1:9999/v1/realtime/client_secrets"
+        );
+        for refused in [
+            "https://api.openai.com/v1/realtime".to_string(),
+            plain("evil.example/v1/realtime"),
+            plain("[2001:db8::1]:8080/v1/realtime"),
+            plain("127.0.0.1.evil.example/v1/realtime"),
+            "wss://api.openai.com@evil.example/v1/realtime".to_string(),
+            "wss:///v1/realtime".to_string(),
+        ] {
+            assert!(mint_url(&refused).is_err(), "{refused}");
+        }
+    }
+
+    /// A plain `ws` endpoint off this machine is refused before a request, with the host named and
+    /// not the key. The regression it rejects is a mint POST that carries the key in cleartext.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_cleartext_mint_to_another_host_is_refused_naming_the_host() {
+        let err = mint_url(&plain("evil.example:8080/realtime")).unwrap_err();
+        let shown = err.to_string();
+        assert!(matches!(err, VoiceError::Connect(_)), "{shown}");
+        assert!(shown.contains("evil.example"), "{shown}");
+        assert!(shown.contains("unencrypted"), "{shown}");
+        for allowed in [
+            "localhost:9/x",
+            "LOCALHOST/x",
+            "127.0.0.1:9/x",
+            "127.9.9.9/x",
+            "[::1]:9/x",
+            "[::ffff:127.0.0.1]:9/x",
+        ] {
+            mint_url(&plain(allowed)).expect(allowed);
+        }
+    }
+
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn connect_refuses_a_cleartext_endpoint_off_this_machine_before_any_request() {
+        let cfg = VoiceConfig {
+            provider: VoiceProviderKind::OpenAiRealtime,
+            endpoint: plain("evil.example/v1/realtime"),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: Secret::new("sk-cleartext-key"),
+            instructions: String::new(),
+        };
+        let Err(err) = OpenAiRealtime::connect(&cfg) else {
+            panic!("a cleartext mint to another host was attempted");
+        };
+        let shown = err.to_string();
+        assert!(shown.contains("evil.example"), "{shown}");
+        assert!(shown.contains("unencrypted"), "{shown}");
+        assert!(!shown.contains("sk-cleartext-key"), "{shown}");
+    }
+
+    #[test]
+    fn reads_a_client_secret_in_either_reply_shape() {
+        let flat = client_secret_from(br#"{"value":"ek_a","expires_at":1}"#).unwrap();
+        assert_eq!(flat.as_str(), "ek_a");
+        let nested = client_secret_from(br#"{"client_secret":{"value":"ek_b"}}"#).unwrap();
+        assert_eq!(nested.as_str(), "ek_b");
+    }
+
+    /// A reply with no secret is refused, and the refusal holds neither the long-lived key nor any
+    /// text of the reply. The regression it rejects is an error built from the reply or the
+    /// request, which would print the key or a server's words.
+    #[test]
+    fn a_reply_with_no_secret_is_refused_without_echoing_anything() {
+        for reply in [
+            &br#"{"value":""}"#[..],
+            br#"{"value":7}"#,
+            br#"{"client_secret":{"value":""}}"#,
+            br#"{"client_secret":"sk-live-key reflected by the server"}"#,
+            br#"{"error":"sk-live-key reflected by the server"}"#,
+            b"not json sk-live-key reflected by the server",
+            b"",
+        ] {
+            let err = client_secret_from(reply).unwrap_err();
+            let shown = err.to_string();
+            assert!(matches!(err, VoiceError::Connect(_)), "{shown}");
+            assert!(!shown.contains("sk-live-key"), "{shown}");
+            assert!(!shown.contains("reflected"), "{shown}");
+        }
+    }
+
     #[test]
     fn pcm16_base64_roundtrip() {
         let original = vec![i16::MIN, -1234, 0, 1234, i16::MAX];
@@ -390,6 +749,82 @@ mod tests {
                 call_id: "call_42".to_string(),
                 task: "run git status".to_string(),
             })
+        );
+    }
+
+    /// A barge-in cancel is written before microphone audio still waiting for the network, and
+    /// is never dropped when the outgoing queue is full of audio.
+    #[test]
+    fn cancel_response_is_queued_ahead_of_microphone_audio_and_survives_a_full_queue() {
+        let queue = Queue::new(OUTGOING_BOUND);
+        for _ in 0..OUTGOING_BOUND {
+            queue.push(ClientCommand::SendAudio(vec![1; 4])).unwrap();
+        }
+        queue.push(ClientCommand::CancelResponse).unwrap();
+        assert_eq!(queue.pop(), Some(ClientCommand::CancelResponse));
+        let mut audio = 0;
+        while let Some(ClientCommand::SendAudio(_)) = queue.pop() {
+            audio += 1;
+        }
+        assert_eq!(audio, OUTGOING_BOUND - 1, "the oldest audio made room");
+    }
+
+    /// A write that times out closes the socket before its error is queued, so the reader thread
+    /// can see the close first. `poll` still returns the write's error and not a plain close,
+    /// which the session loop would end on without telling the person why.
+    #[test]
+    fn write_timeout_is_reported_as_the_error_and_not_as_a_plain_close() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (_ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // Read nothing, so the client's socket buffers fill.
+            release_rx.recv_timeout(Duration::from_secs(30)).ok();
+        });
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "voice test");
+        let mut sink = NullSink;
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .unwrap();
+        let mut ws = WebSocket::connect(
+            &mut policy,
+            &format!("ws://127.0.0.1:{port}/realtime"),
+            &[],
+            CONNECT_TIMEOUT,
+        )
+        .unwrap();
+        ws.set_read_timeout(Some(POLL_TIMEOUT)).unwrap();
+        ws.set_write_deadline(Duration::from_millis(300));
+        let mut provider = OpenAiRealtime::over(ws);
+        for _ in 0..16 {
+            provider
+                .send(ClientCommand::SendAudio(vec![1; 4 * 1024 * 1024]))
+                .unwrap();
+        }
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut outcome = None;
+        while std::time::Instant::now() < deadline && outcome.is_none() {
+            match provider.poll() {
+                Ok(_) => thread::sleep(Duration::from_millis(5)),
+                Err(err) => outcome = Some(err),
+            }
+        }
+        provider.close();
+        drop(release_tx);
+        server.join().unwrap();
+        assert!(
+            matches!(&outcome, Some(VoiceError::Protocol(msg)) if msg.contains("timed out")),
+            "expected the write timeout, got {outcome:?}"
         );
     }
 

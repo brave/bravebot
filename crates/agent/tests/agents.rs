@@ -666,6 +666,50 @@ fn a_project_replacement_is_held_to_the_ceiling_of_the_kind_it_is_loaded_as() {
     );
 }
 
+/// DELEGATE-6. A policy holding the turn's lowered `maxDelegateRounds` tells the set of kinds
+/// the figure, and a definition asking for more than it is told it is given the figure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_lowered_max_delegate_rounds_is_what_a_definition_is_told_it_is_held_to() {
+    let scratch = Scratch::new("definition-rounds-lowered");
+    let home = scratch.home();
+    let project = scratch.workspace();
+    write_definition(
+        &home,
+        "rule-reviewer",
+        &format!(
+            "{}\nrounds: 100",
+            frontmatter("rule-reviewer", "reads a diff against the rule", "reader")
+        ),
+        "read the diff and report the shape",
+    );
+    let workspace = Workspace::new(&project).expect("workspace");
+
+    let mut sink = RecordingSink::new();
+    let (definitions, notices) = {
+        let mut policy = policy(&mut sink, &["."]).with_delegate_rounds(40);
+        let (mut definitions, notices) = agents::discover(&mut policy, &workspace, Some(&home));
+        definitions = definitions.held_to_rounds(policy.delegate_rounds_ceiling());
+        (definitions, notices)
+    };
+    assert_eq!(definitions.rounds_ceiling(), 40);
+    let found = definitions.get("rule-reviewer").expect("selectable");
+    assert_eq!(found.rounds_within(definitions.rounds_ceiling()), 40);
+    assert_eq!(found.rounds(), 100, "the kind's own ceiling is unchanged");
+
+    let said: Vec<&str> = notices
+        .iter()
+        .map(|notice| notice.message.as_str())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "~/.bravebot/agents/rule-reviewer.md asks for 100 rounds, more than the 40 a reader may \
+          make, so its delegate is given 40"
+        ]
+    );
+}
+
 /// CHECKOUT-2. A project's file keeps the checkout the person's own of the same name asked for,
 /// and is told so. Where it makes the name a reader, the checkout is held to the kind and that is
 /// said instead, so neither line reads to its author as the one in force.

@@ -118,7 +118,8 @@ about every time ([RUN-6](tools/run.md#RUN-6)).
 <a id="PROC-5"></a>
 ### PROC-5: the output is never shown to the planner
 
-It is presented like any other untrusted content: a reference, and nothing else.
+It is presented like any other untrusted content: a reference, and nothing else. A session started
+with quarantine off is not offered `spawn_processor` ([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)).
 
 `verified-by: bravebot_agent::turn::the_planner_is_told_the_shape_of_what_a_processor_produced`
 `verified-by: bravebot_agent::turn::what_a_processor_says_reaches_the_person_and_no_model`

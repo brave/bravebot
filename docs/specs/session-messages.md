@@ -14,7 +14,7 @@ guards:
   - symbol: Policy::before_message
     sites:
       - crates/agent/src/tools/message.rs: 1
-      - crates/core/src/policy.rs: 8
+      - crates/core/src/policy.rs: 9
 documented-by:
   - none (gap: a page on one session sending text to another, owed until the design is built)
 ---
@@ -319,7 +319,9 @@ failed to cross would otherwise make the content trusted by moving it.
 ### MSG-10: a session sends a bounded number of messages
 
 A turn sends at most ten messages to one session, and a turn that tries an eleventh is refused for
-that target until the next turn. A refused call does not ask a person.
+that target until the next turn. A refused call does not ask a person. The ten and the 4,000
+characters of [MSG-6](#MSG-6) are fixed. The settings that bound the messages between the tasks of a
+team ([DELEGATE-60](delegation.md#DELEGATE-60) to [DELEGATE-62](delegation.md#DELEGATE-62)) do not change them.
 
 **Why.** A planner in a loop could otherwise fill a receiver's queue ([MSG-6](#MSG-6)) or put a prompt
 in front of a person each round.

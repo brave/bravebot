@@ -16,6 +16,7 @@ use bravebot_voice::openai::{
 use bravebot_voice::session::{VoiceEvent, VoiceHandle, VoiceState};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -78,12 +79,60 @@ fn read_text_frame(ws: &mut WebSocket) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// What the mock mint endpoint saw: the request line, the headers (names lowercased), the body.
+#[derive(Default)]
+struct MintRequest {
+    request_line: String,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+/// Serve one plain HTTP `POST` on `listener` and answer it with `reply` as JSON.
+fn serve_mint(listener: &TcpListener, reply: &str, seen: &Mutex<MintRequest>) {
+    let (mut tcp, _) = listener.accept().unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut raw = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !raw.ends_with(b"\r\n\r\n") {
+        tcp.read_exact(&mut byte).unwrap();
+        raw.push(byte[0]);
+    }
+    let head = String::from_utf8(raw).unwrap();
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap().to_string();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+    let length: usize = headers
+        .iter()
+        .find(|(k, _)| k == "content-length")
+        .map_or(0, |(_, v)| v.parse().unwrap());
+    let mut body = vec![0_u8; length];
+    tcp.read_exact(&mut body).unwrap();
+    *seen.lock().unwrap() = MintRequest {
+        request_line,
+        headers,
+        body: String::from_utf8(body).unwrap(),
+    };
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+        reply.len()
+    );
+    tcp.write_all(response.as_bytes()).unwrap();
+    tcp.flush().unwrap();
+}
+
 fn run_mock_realtime_server(
     listener: &TcpListener,
     assistant_b64: &str,
     recv_clone: &Arc<Mutex<Vec<Value>>>,
     headers_clone: &Arc<Mutex<Vec<(String, String)>>>,
+    mint_clone: &Arc<Mutex<MintRequest>>,
 ) {
+    // 0. The mint request, a plain HTTP POST on its own connection.
+    serve_mint(listener, r#"{"value":"ek_test_secret"}"#, mint_clone);
+
     let (tcp, _) = listener.accept().unwrap();
     let (mut ws, headers) = WebSocket::accept_loopback(tcp).unwrap();
     *headers_clone.lock().unwrap() = headers;
@@ -166,6 +215,10 @@ fn run_mock_realtime_server(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test of the whole round trip, with its setup and every wire-level assertion"
+)]
 fn openai_realtime_full_websocket_e2e_roundtrip() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -174,11 +227,19 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
     let server_headers = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
     let recv_clone = Arc::clone(&server_received);
     let headers_clone = Arc::clone(&server_headers);
+    let server_mint = Arc::new(Mutex::new(MintRequest::default()));
+    let mint_clone = Arc::clone(&server_mint);
 
     let assistant_pcm = vec![500_i16, -500, 1200, -1200];
     let assistant_b64 = encode_pcm16_base64(&assistant_pcm);
     let server = thread::spawn(move || {
-        run_mock_realtime_server(&listener, &assistant_b64, &recv_clone, &headers_clone);
+        run_mock_realtime_server(
+            &listener,
+            &assistant_b64,
+            &recv_clone,
+            &headers_clone,
+            &mint_clone,
+        );
     });
 
     let config = VoiceConfig {
@@ -229,12 +290,33 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
     server.join().unwrap();
     handle.stop();
 
-    // Verify upgrade headers.
+    // The long-lived key went on the mint request, and only there.
+    let mint = server_mint.lock().unwrap();
+    assert_eq!(
+        mint.request_line,
+        "POST /v1/realtime/client_secrets HTTP/1.1"
+    );
+    assert!(
+        mint.headers
+            .iter()
+            .any(|(k, v)| k == "authorization" && v == "Bearer sk-e2e-test-key")
+    );
+    let mint_body: Value = serde_json::from_str(&mint.body).unwrap();
+    assert_eq!(mint_body["session"]["type"], "realtime");
+    assert_eq!(mint_body["session"]["model"], "gpt-realtime");
+
+    // The upgrade request carried the minted secret and nothing of the long-lived key.
     let headers = server_headers.lock().unwrap();
     assert!(
         headers
             .iter()
-            .any(|(k, v)| k == "authorization" && v == "Bearer sk-e2e-test-key")
+            .any(|(k, v)| k == "authorization" && v == "Bearer ek_test_secret")
+    );
+    assert!(
+        headers
+            .iter()
+            .all(|(k, v)| !k.contains("sk-e2e-test-key") && !v.contains("sk-e2e-test-key")),
+        "the long-lived key reached the WebSocket upgrade request: {headers:?}"
     );
     assert!(!headers.iter().any(|(k, _)| k == "openai-beta"));
 
@@ -258,6 +340,297 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
             && m["item"]["output"] == "Branch is clean."
     }));
     assert!(msgs.iter().any(|m| m["type"] == "response.create"));
+}
+
+/// A peer that accepts the connection, sends `script` after `delay`, and never reads anything the
+/// client writes. Returns the endpoint and a sender whose drop releases the server.
+fn start_peer_that_never_reads(
+    delay: Duration,
+    script: Vec<Value>,
+) -> (String, std::sync::mpsc::Sender<()>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let (tcp, _) = listener.accept().unwrap();
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        thread::sleep(delay);
+        for frame in script {
+            if ws.send_text(&frame.to_string()).is_err() {
+                return;
+            }
+        }
+        // Hold the connection open, reading nothing, until the test is done.
+        release_rx.recv_timeout(Duration::from_secs(30)).ok();
+    });
+    (
+        format!("ws://127.0.0.1:{port}/realtime"),
+        release_tx,
+        server,
+    )
+}
+
+fn config_for(endpoint: String) -> VoiceConfig {
+    VoiceConfig {
+        provider: VoiceProviderKind::OpenAiRealtime,
+        endpoint,
+        model: "gpt-realtime".to_string(),
+        voice: "alloy".to_string(),
+        transcription_model: "gpt-4o-mini-transcribe".to_string(),
+        api_key: Secret::new("sk-e2e-test-key"),
+        instructions: "delegate tools".to_string(),
+    }
+}
+
+/// While the network write is stalled because the peer reads nothing, a barge-in from the peer
+/// still clears playback and cancels the response. A session loop that writes to the socket
+/// itself is stuck in that write and handles the barge-in only after the write times out.
+#[test]
+fn stalled_network_write_does_not_delay_barge_in_or_playback() {
+    let assistant_b64 = encode_pcm16_base64(&[7_i16; 480]);
+    let (endpoint, release, server) = start_peer_that_never_reads(
+        Duration::from_secs(1),
+        vec![
+            json!({ "type": "session.created", "session": { "id": "s" } }),
+            json!({ "type": "response.output_audio.delta", "delta": assistant_b64 }),
+            json!({ "type": "input_audio_buffer.speech_started" }),
+        ],
+    );
+    let provider = OpenAiRealtime::connect(&config_for(endpoint)).unwrap();
+
+    // 16 MiB of microphone audio, far more than the socket buffers hold, so the writer stalls.
+    let mic_queue = Arc::new(Mutex::new(VecDeque::from(vec![1_i16; 8 * 1024 * 1024])));
+    let played = Arc::new(Mutex::new(Vec::new()));
+    let clears = Arc::new(Mutex::new(0));
+    let mut handle = VoiceHandle::start_with(
+        Box::new(provider),
+        Box::new(SharedAudio {
+            mic_queue: Arc::clone(&mic_queue),
+            played: Arc::clone(&played),
+            clears: Arc::clone(&clears),
+        }),
+        "gpt-realtime".to_string(),
+        "alloy".to_string(),
+    );
+
+    let started = Instant::now();
+    let events = wait_for_event(&handle, |e| {
+        matches!(e, VoiceEvent::StateChanged(VoiceState::UserSpeaking))
+    });
+    assert!(
+        events.contains(&VoiceEvent::StateChanged(VoiceState::UserSpeaking)),
+        "the barge-in was handled while the write was stalled, saw {events:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the barge-in waited behind the stalled write: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(played.lock().unwrap().len(), 480, "playback was queued");
+    assert!(*clears.lock().unwrap() >= 1, "playback was cleared");
+    assert!(
+        mic_queue.lock().unwrap().is_empty(),
+        "the microphone kept being drained while the write was stalled"
+    );
+
+    handle.stop();
+    drop(release);
+    server.join().unwrap();
+}
+
+/// A peer that drops the connection makes the next write fail, and the session reports the
+/// failure and stops instead of continuing on a connection that cannot be written.
+#[test]
+fn failed_network_write_ends_the_session_with_an_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let (tcp, _) = listener.accept().unwrap();
+        let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        drop(ws);
+    });
+    let provider = OpenAiRealtime::connect(&config_for(format!("ws://127.0.0.1:{port}/realtime")));
+    // The peer may already have gone by the time the first frame is written.
+    let Ok(provider) = provider else {
+        server.join().unwrap();
+        return;
+    };
+    let mic_queue = Arc::new(Mutex::new(VecDeque::new()));
+    let mut handle = VoiceHandle::start_with(
+        Box::new(provider),
+        Box::new(SharedAudio {
+            mic_queue: Arc::clone(&mic_queue),
+            played: Arc::new(Mutex::new(Vec::new())),
+            clears: Arc::new(Mutex::new(0)),
+        }),
+        "gpt-realtime".to_string(),
+        "alloy".to_string(),
+    );
+    server.join().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stopped = false;
+    while Instant::now() < deadline && !stopped {
+        mic_queue.lock().unwrap().extend([5_i16; 2400]);
+        while let Some(event) = handle.try_recv() {
+            stopped |= event == VoiceEvent::Stopped;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(stopped, "the session stopped after the connection failed");
+    handle.stop_and_join();
+}
+
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() {
+    let mint = TcpListener::bind("127.0.0.1:0").unwrap();
+    let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+    mint.set_nonblocking(true).unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
+    let mint_port = mint.local_addr().unwrap().port();
+    let elsewhere_port = elsewhere.local_addr().unwrap().port();
+
+    let server = thread::spawn(move || {
+        // Poll for the connection so a `connect` that never reaches the mint fails at the
+        // deadline with a message.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut tcp = loop {
+            match mint.accept() {
+                Ok((tcp, _)) => break tcp,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => panic!("the mint endpoint received no connection in 10 s: {err}"),
+            }
+        };
+        tcp.set_nonblocking(false).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut raw = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !raw.ends_with(b"\r\n\r\n") {
+            tcp.read_exact(&mut byte).unwrap();
+            raw.push(byte[0]);
+        }
+        let response = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{elsewhere_port}/stolen\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        tcp.write_all(response.as_bytes()).unwrap();
+        tcp.flush().unwrap();
+    });
+
+    let config = VoiceConfig {
+        provider: VoiceProviderKind::OpenAiRealtime,
+        endpoint: format!("ws://127.0.0.1:{mint_port}/realtime"),
+        model: "gpt-realtime".to_string(),
+        voice: "alloy".to_string(),
+        transcription_model: "gpt-4o-mini-transcribe".to_string(),
+        api_key: Secret::new("sk-redirect-key"),
+        instructions: "x".to_string(),
+    };
+    let Err(err) = OpenAiRealtime::connect(&config) else {
+        panic!("a redirected mint reply was accepted");
+    };
+    assert!(!err.to_string().contains("sk-redirect-key"), "{err}");
+    assert!(err.to_string().contains("HTTP 307"), "{err}");
+    // The mint connection was accepted, since the refusal names the 307 it sent.
+    server.join().unwrap();
+    // Nothing connected to the redirect target, so the key was not sent there.
+    assert!(
+        elsewhere.accept().is_err(),
+        "the redirect target received a connection"
+    );
+}
+
+/// A mint reply is a short JSON object, so a larger one is not trusted to hold a secret. The
+/// refusal must not repeat the key, the secret or any text of the reply, because the error reaches
+/// the screen and the log.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
+    const PADDING: &str = "oversize_padding_text";
+    let mint = TcpListener::bind("127.0.0.1:0").unwrap();
+    mint.set_nonblocking(true).unwrap();
+    let mint_port = mint.local_addr().unwrap().port();
+
+    // A valid reply that holds a secret, followed by a field that puts it past 16 KiB.
+    let reply = format!(
+        r#"{{"value":"ek_oversize_secret","padding":"{}"}}"#,
+        PADDING.repeat(1000)
+    );
+    assert!(reply.len() > 16 * 1024);
+
+    let server = thread::spawn(move || {
+        // Poll for the connection so a `connect` that never reaches the mint fails at the
+        // deadline with a message.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut tcp = loop {
+            match mint.accept() {
+                Ok((tcp, _)) => break tcp,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => panic!("the mint endpoint received no connection in 10 s: {err}"),
+            }
+        };
+        tcp.set_nonblocking(false).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut raw = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !raw.ends_with(b"\r\n\r\n") {
+            tcp.read_exact(&mut byte).unwrap();
+            raw.push(byte[0]);
+        }
+        let head = String::from_utf8(raw).unwrap();
+        let length: usize = head
+            .split("\r\n")
+            .filter_map(|line| line.split_once(':'))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+            .map_or(0, |(_, v)| v.trim().parse().unwrap());
+        let mut body = vec![0_u8; length];
+        tcp.read_exact(&mut body).unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        );
+        tcp.write_all(response.as_bytes()).unwrap();
+        tcp.flush().unwrap();
+    });
+
+    let config = VoiceConfig {
+        provider: VoiceProviderKind::OpenAiRealtime,
+        endpoint: format!("ws://127.0.0.1:{mint_port}/realtime"),
+        model: "gpt-realtime".to_string(),
+        voice: "alloy".to_string(),
+        transcription_model: "gpt-4o-mini-transcribe".to_string(),
+        api_key: Secret::new("sk-oversize-key"),
+        instructions: "x".to_string(),
+    };
+    let Err(err) = OpenAiRealtime::connect(&config) else {
+        panic!("an oversized mint reply was accepted");
+    };
+    let message = err.to_string();
+    assert!(message.contains("larger than expected"), "{message}");
+    assert!(!message.contains("sk-oversize-key"), "{message}");
+    assert!(!message.contains("ek_oversize_secret"), "{message}");
+    assert!(!message.contains(PADDING), "{message}");
+    server.join().unwrap();
 }
 
 #[test]

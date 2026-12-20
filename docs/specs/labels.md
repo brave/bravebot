@@ -28,6 +28,7 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
       - crates/agent/src/workspace.rs: 21
+      - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/workspace.rs: 47
       - crates/aichat/src/anthropic.rs: 6
@@ -40,7 +41,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 4
-      - crates/core/src/policy.rs: 164
+      - crates/core/src/policy.rs: 170
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -74,12 +75,13 @@ guards:
       - crates/agent/src/turn/round_steps.rs: 1
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 4
+      - crates/voice/src/session.rs: 2
       - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 76
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 86
+      - crates/core/src/policy.rs: 87
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 8
@@ -121,7 +123,7 @@ guards:
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
       - crates/agent/tests/workspace.rs: 334
-      - crates/core/src/policy.rs: 33
+      - crates/core/src/policy.rs: 34
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2
   - symbol: Labelled::relabel
@@ -131,7 +133,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 79
+      - crates/core/src/policy.rs: 80
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -185,7 +187,7 @@ guards:
       - crates/agent/src/lsp.rs: 4
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/turn.rs: 17
-      - crates/core/src/policy.rs: 11
+      - crates/core/src/policy.rs: 15
   - symbol: Policy::render_in_place
     sites:
       - crates/agent/src/aside.rs: 1
@@ -196,7 +198,7 @@ guards:
       - crates/agent/src/mcp.rs: 3
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/skills.rs: 2
-      - crates/agent/src/tools.rs: 43
+      - crates/agent/src/tools.rs: 45
       - crates/agent/src/tools/recall.rs: 4
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/turn.rs: 1
@@ -213,7 +215,7 @@ guards:
   - symbol: Policy::label_model_output
     sites:
       - crates/agent/src/mcp.rs: 1
-      - crates/agent/src/tools.rs: 7
+      - crates/agent/src/tools.rs: 8
       - crates/agent/src/tools/recall.rs: 3
       - crates/agent/src/turn/round_steps.rs: 1
       - crates/core/src/policy.rs: 27
@@ -271,7 +273,7 @@ guards:
       - crates/agent/src/tools/web_search.rs: 1
       - crates/agent/src/tools/work_items.rs: 3
       - crates/agent/src/workspace.rs: 1
-      - crates/core/src/policy.rs: 16
+      - crates/core/src/policy.rs: 18
   - symbol: Policy::promote_confined_read
     sites:
       - crates/agent/src/lsp.rs: 1
@@ -303,6 +305,7 @@ guards:
       - crates/net/src/lib.rs: 1
       - crates/net/tests/egress.rs: 3
       - crates/update/src/lib.rs: 1
+      - crates/voice/src/openai.rs: 1
   - symbol: Policy::read_a_number
     sites:
       - crates/choice/src/lib.rs: 1
@@ -469,7 +472,9 @@ No inputs means no taint.
 <a id="LABEL-3"></a>
 ### LABEL-3: nothing untrusted in the planner's context
 
-Untrusted content is never placed in a message to the model. It is quarantined in a write-once
+Untrusted content is never placed in a message to the model, unless the session was started with
+quarantine off ([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)), which this clause and the ones
+after it do not describe. It is quarantined in a write-once
 slot and the planner is given a **reference**: origin, line count, byte count, label, and for an
 entry out of a listing whether it stands for a file or for a directory the walk stopped at, said once
 in the listing's result for all its entries ([LIST-2](tools/list-files.md#LIST-2)). The
@@ -876,6 +881,7 @@ and the content has no say in it.
 | a picture pasted at the keyboard | none, because it joins the user's own message, which carries none either, so it is recorded instead | `verified-by: bravebot_core::policy::a_pasted_image_is_recorded_in_the_audit_trail` |
 | pasted text | none, for the same reason, but with the characters a terminal draws as nothing taken out first and counted on the screen ([PASTE-10](pasting.md#PASTE-10)): a character map that reads no meaning from the text and decides no effect | `verified-by: bravebot_tui::state::tests::a_paste_loses_the_characters_a_terminal_draws_as_nothing_and_says_how_many` |
 | a prompt typed while a turn is running | none, for the same reason, and recorded the same way | `verified-by: bravebot_core::policy::an_interjection_is_recorded_in_the_audit_trail` |
+| a task a voice model handed over, once the person confirmed it with a key | none, because the key takes the place of the user's own message and the person read the whole task before it. The trail records it as spoken to a voice model and confirmed at the keyboard, and not as typed, and it may not route ([CMD-36](commands.md#CMD-36)) | `verified-by: bravebot_core::policy::a_voice_task_is_recorded_as_spoken_and_confirmed_and_does_not_lower_the_context` |
 | a line sent while a turn is running on an input channel the person vouched for with `--trust-input-lines` | none, for the reason a typed line gets none: the flag the person typed is the vouching, and the trail records it as that and not as typed ([CLI-36](cli.md#CLI-36)) | `verified-by: bravebot_core::policy::a_vouched_line_is_recorded_as_that_and_does_not_lower_the_context` `verified-by: bravebot_agent::turn::a_line_from_a_vouched_channel_is_recorded_as_vouched_for_and_not_as_typed` |
 | the words of an `answer` line to a question of one prompt, on an input channel the person vouched for with `--trust-input-lines` | trusted and private, as an answer a person typed is, because the flag the person typed is the vouching. The trail records it as words from a vouched channel and not as typed, and a position among the choices the planner offered is recorded as neither. A channel nobody vouched for has its words refused ([CLI-36](cli.md#CLI-36)) | `verified-by: bravebot_agent::tools::tests::questions::words_from_a_vouched_channel_are_recorded_as_that_and_a_position_is_not` `verified-by: bravebot_cli::running::words_are_refused_on_a_channel_nobody_vouched_for` |
 | a line on an input channel nobody vouched for | untrusted and private, as input piped into the process is, because the launching program is not necessarily the person ([CLI-36](cli.md#CLI-36)) | `verified-by: bravebot_cli::running::lines_nobody_vouched_for_never_reach_the_planner_and_vouched_ones_do` |
@@ -933,7 +939,7 @@ strength of a file it never saw, and `present` would then quarantine the planner
 Never move this back to the observation.
 
 **This cannot happen today.** A context only becomes untrusted by resuming one that already was,
-and nothing makes one untrusted in the first place: untrusted content is quarantined rather than
+and nothing makes one untrusted in the first place: with quarantine on, untrusted content is quarantined rather than
 shown, and the only place the context absorbs anything is where content was trusted enough to show.
 The gate is here anyway, because what makes that closure safe to rely on is that something refuses
 if it ever stops holding. If a change ever lets untrusted bytes into the planner's context, this is
@@ -1151,17 +1157,17 @@ arrives at all.
 
   - **Set the result's line and byte counts.** Within the caps the search keeps, which are 200
     matches, 1,000 context lines and 200 files in a tally, with a line cut at 500 bytes and the
-    lines of one result held to 20,000 characters. The
+    lines of one result held to 16,000 characters. The
     planner is shown both numbers for any quarantined content ([LABEL-3](#LABEL-3)), and an attacker
     who owns a file already sets them for a read of it.
   - **Make the search report itself incomplete.** By filling the cap on matches, the cap on context
-    lines, the cap on files in a tally or the 20,000 characters of a result, or by making files slow
+    lines, the cap on files in a tally or the 16,000 characters of a result, or by making files slow
     enough to read that the time cap
     stops the walk before it reaches the rest. The planner is told the result is incomplete and,
     where the cap on matches or the size of the result was the reason, is given the offset for the
     next page, which is the offset it asked for plus the number of matches that were returned.
     Where the cap on matches was the reason that number is the cap, and where the size was it is how
-    many matched lines of the lengths the attacker chose fit in 20,000 characters, so the offset
+    many matched lines of the lengths the attacker chose fit in 16,000 characters, so the offset
     also tells the planner roughly how long those lines were. Being given that offset also tells it
     which cap was reached.
     That is the fact of being cut short, which cap did it, the rough length of the lines that
@@ -1934,3 +1940,15 @@ arrives at all.
   number reaches the display as digits the driver formatted. A change that lets a limit, a gate or
   a label depend on the stated cost, or that keeps a stated word from the reply, is a violation of
   shape 1 and is not covered here.
+
+- **The voice mint reply is parsed and refused on its shape, and is not one of the twelve.**
+  `bravebot-voice` posts the OpenAI key to the client-secrets endpoint, takes the reply through
+  `Policy::decode_transport`, and reads it as JSON for a non-empty string `value` (or
+  `client_secret.value`). It refuses the reply where the body is cut or larger than 16 KiB, is not
+  an object, or holds no such string or an empty one, and the refusal names no text of the reply.
+  That is a branch on bytes a service wrote, taken in the transport crate, which is not the driver.
+  It is not counted among the twelve because it decides only whether the voice session starts. The
+  secret is carried unchanged into the `Authorization` header of the WebSocket upgrade request,
+  and nothing else is read from the reply: no route, limit, stop or label depends on it. A change
+  that reads another field of the reply, or that lets the value pick the host the upgrade goes to,
+  is a violation of shape 1 and is not covered here.

@@ -114,6 +114,10 @@ pub struct Declared {
     /// Where the task's delegate works, one of [`ISOLATIONS`], or `None` for the planner's own
     /// directory.
     pub isolation: Option<String>,
+    /// The named pool of slots the task takes one of while its delegate runs, or `None` for a task
+    /// that takes none (DELEGATE-63). Compared with the pools the person configured by the gate
+    /// that takes the board.
+    pub pool: Option<String>,
 }
 
 /// One task as the tool layer received it, every field still carrying the label the tool layer
@@ -126,6 +130,7 @@ pub struct Proposed {
     pub dependencies: Vec<Labelled<String>>,
     pub kind: Labelled<String>,
     pub isolation: Option<Labelled<String>>,
+    pub pool: Option<Labelled<String>>,
 }
 
 /// The human acceptance checkpoint a planner declared: one producer, a separate reviewer that
@@ -195,6 +200,8 @@ pub enum Fault {
     UnknownGroupMember { group: String, member: String },
     /// A group names one member twice.
     RepeatedGroupMember { group: String, member: String },
+    /// A task's `pool` is not a name of the form [`valid_id`] describes.
+    BadPool { task: String, pool: String },
 }
 
 impl fmt::Display for Fault {
@@ -285,6 +292,12 @@ impl fmt::Display for Fault {
             Self::RepeatedGroupMember { group, member } => {
                 write!(f, "the group '{group}' names '{member}' twice")
             }
+            Self::BadPool { task, pool } => write!(
+                f,
+                "task '{task}' names the pool '{pool}', which is not a pool name: use up to \
+                 {MOST_ID_CHARACTERS} ASCII letters, digits, '.', '_' and '-', beginning with a \
+                 letter or a digit"
+            ),
         }
     }
 }
@@ -309,6 +322,7 @@ pub struct Task {
     dependencies: Vec<String>,
     kind: String,
     isolation: Option<String>,
+    pool: Option<String>,
     status: Status,
     /// How many times the driver has started a delegate for it. A person's acceptance names the
     /// attempt of each task it was given for (DELEGATE-50).
@@ -339,6 +353,7 @@ impl Task {
             dependencies: task.dependencies,
             kind: task.kind,
             isolation: task.isolation,
+            pool: task.pool,
             status: Status::Waiting,
             attempt: 0,
             previous: Vec::new(),
@@ -361,6 +376,7 @@ impl Task {
             dependencies: self.dependencies.clone(),
             kind: self.kind.clone(),
             isolation: self.isolation.clone(),
+            pool: self.pool.clone(),
         }
     }
 
@@ -394,6 +410,12 @@ impl Task {
         (self.remaining_rounds, self.remaining_tokens)
     }
 
+    /// The pool of slots the task takes one of while it runs, or `None` for a task that takes none
+    /// (DELEGATE-63).
+    pub fn pool(&self) -> Option<&str> {
+        self.pool.as_deref()
+    }
+
     pub fn status(&self) -> Status {
         self.status
     }
@@ -420,6 +442,8 @@ pub struct Row {
     pub kind: String,
     /// The task's `isolation`, or `None` where it names none.
     pub isolation: Option<String>,
+    /// The task's `pool`, or `None` where it names none.
+    pub pool: Option<String>,
     /// The status word ([`Status::as_str`]).
     pub status: String,
     /// The driver's record of how many delegates it started.
@@ -663,6 +687,14 @@ impl Board {
                 return Err(Fault::BadIsolation {
                     task: task.id.clone(),
                     isolation: isolation.clone(),
+                });
+            }
+            if let Some(pool) = &task.pool
+                && !valid_id(pool)
+            {
+                return Err(Fault::BadPool {
+                    task: task.id.clone(),
+                    pool: pool.clone(),
                 });
             }
             for dependency in &task.dependencies {
@@ -1114,6 +1146,7 @@ impl Board {
                 dependencies: task.dependencies.clone(),
                 kind: task.kind.clone(),
                 isolation: task.isolation.clone(),
+                pool: task.pool.clone(),
                 status: task.status.as_str().to_string(),
                 attempt: task.attempt,
                 previous: task
@@ -1181,6 +1214,7 @@ impl Board {
                 dependencies: row.dependencies.clone(),
                 kind: row.kind.clone(),
                 isolation: row.isolation.clone(),
+                pool: row.pool.clone(),
             })
             .collect();
         let decision = acceptance.as_ref().and_then(|row| row.decision.clone());
@@ -1260,6 +1294,7 @@ mod tests {
             dependencies: after.iter().map(|d| (*d).to_string()).collect(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         }
     }
 
@@ -1925,6 +1960,38 @@ mod tests {
         assert_eq!(restored.revision(), 2);
         assert_eq!(Board::restored(board.rows()).at_revision(0).revision(), 1);
         assert_eq!(Board::restored(Vec::new()).at_revision(5).revision(), 0);
+    }
+
+    /// DELEGATE-63. A pool name has the form of an id and refuses the board whole when it does not,
+    /// and a task's pool survives a save and a restore while an edited record with a bad name
+    /// restores no board.
+    ///
+    /// Rejects: a board that takes any word as a pool, and a record that drops the pool, which would
+    /// start a restored task outside the limit it was written under.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_pool_is_a_name_and_survives_a_save() {
+        let mut asked = task("a", &[]);
+        asked.pool = Some("two words".to_string());
+        assert_eq!(
+            Board::declare(vec![asked]).unwrap_err(),
+            Fault::BadPool {
+                task: "a".to_string(),
+                pool: "two words".to_string()
+            }
+        );
+        let mut kept = task("a", &[]);
+        kept.pool = Some("simulator".to_string());
+        let board = Board::declare(vec![kept]).expect("a board");
+        assert_eq!(board.tasks()[0].pool(), Some("simulator"));
+        let restored = Board::restored(board.rows());
+        assert_eq!(restored.tasks()[0].pool(), Some("simulator"));
+        let mut edited = board.rows();
+        edited[0].pool = Some("../x".to_string());
+        assert!(
+            Board::restored(edited).is_empty(),
+            "an edited pool name was restored"
+        );
     }
 
     /// Rejects a restore that trusts an edited record: a cycle, or a word that is not a status.

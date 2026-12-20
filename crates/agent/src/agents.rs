@@ -698,7 +698,10 @@ pub(crate) fn discover_naming_memories_left<S: Sink>(
             }
         }
     }
-    notices.extend(rounds_held_to_their_kind(&definitions));
+    notices.extend(rounds_held_to_their_kind(
+        &definitions,
+        policy.delegate_rounds_ceiling(),
+    ));
     notices.extend(checkouts_held_to_their_kind(&definitions));
     // Asked once every file is in, since a later definition of a name takes its key over. A
     // memory inside the person's own directory is one the map does not govern, so no write and no
@@ -1058,17 +1061,18 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
 ///
 /// Its delegate is given the ceiling, and silence would leave the number reading to its author as
 /// the bound in force. Asked once every file is in, because a replacement is held to the kind it
-/// was loaded as rather than the one it named.
-fn rounds_held_to_their_kind(definitions: &Definitions) -> Vec<Notice> {
+/// was loaded as rather than the one it named. `ceiling` is the turn's `maxDelegateRounds`, which
+/// lowers each kind's ceiling when it is below it (DELEGATE-6).
+fn rounds_held_to_their_kind(definitions: &Definitions, ceiling: usize) -> Vec<Notice> {
     definitions
         .iter()
         .filter_map(|definition| {
-            let asked = definition.rounds_beyond_its_kind()?;
+            let asked = definition.rounds_beyond_within(ceiling)?;
             Some(Notice::from_message(t!(
                 delegate_rounds_held,
                 definition = definition.origin(),
                 asked = asked,
-                most = definition.rounds(),
+                most = definition.rounds_within(ceiling),
                 kind = definition.kind()
             )))
         })
@@ -2480,15 +2484,62 @@ mod tests {
             .with_rounds(Kind::Reader.most_rounds()),
         );
 
-        let said: Vec<String> = rounds_held_to_their_kind(&definitions)
+        let said: Vec<String> = rounds_held_to_their_kind(
+            &definitions,
+            bravebot_core::delegate::DEFAULT_ROUNDS_CEILING,
+        )
+        .into_iter()
+        .map(|notice| notice.message)
+        .collect();
+        assert_eq!(
+            said,
+            [
+                "test asks for 500 rounds, more than the 120 a reader may make, so its delegate is \
+              given 120"
+            ]
+        );
+    }
+
+    /// The room a delegate's number has is the most the person may set `maxDelegateDepth` to, and
+    /// the default is what the settings default to, so no accepted figure overruns the number.
+    #[test]
+    fn the_depth_figures_of_core_and_config_are_one() {
+        assert_eq!(
+            u32::try_from(bravebot_core::delegate::MOST_DEPTH),
+            Ok(bravebot_config::MOST_MAX_DELEGATE_DEPTH)
+        );
+        assert_eq!(
+            u32::try_from(bravebot_core::delegate::DEFAULT_DEPTH_CEILING),
+            Ok(bravebot_config::DEFAULT_MAX_DELEGATE_DEPTH)
+        );
+    }
+
+    /// A `maxDelegateRounds` below a kind's ceiling is the ceiling a definition is held to, and the
+    /// notice names it (DELEGATE-6).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_lowered_rounds_ceiling_is_the_one_a_definition_is_told_it_was_held_to() {
+        let mut definitions = Definitions::default();
+        definitions.insert(definition_of(
+            "---\nname: long-reader\ndescription: reads a lot\nkind: reader\nrounds: 100\n---\n",
+        ));
+        let named = definitions.get("long-reader").expect("inserted").clone();
+        assert_eq!(named.rounds_within(50), 50);
+        assert_eq!(named.rounds_within(200), 100);
+        assert_eq!(
+            rounds_held_to_their_kind(&definitions, 200).len(),
+            0,
+            "100 is within a reader's 120 and the default ceiling"
+        );
+
+        let said: Vec<String> = rounds_held_to_their_kind(&definitions, 50)
             .into_iter()
             .map(|notice| notice.message)
             .collect();
         assert_eq!(
             said,
             [
-                "test asks for 500 rounds, more than the 120 a reader may make, so its delegate is \
-              given 120"
+                "test asks for 100 rounds, more than the 50 a reader may make, so its delegate is given 50"
             ]
         );
     }

@@ -222,6 +222,10 @@ cli-auto-needs-a-run =
 cli-option-vet =
     For this run, let a check answer: content it finds nothing in is promoted without asking you,
     and where nobody can be asked, anything else is kept back
+cli-option-dangerously-disable-quarantine =
+    Start this one new session with quarantine off: nothing is vetted and no trust boundary applies.
+    A resumed session keeps the value it started with, and a managed file that keeps quarantine on
+    refuses this. Recommended only for sessions that read nothing you do not trust
 cli-option-sandbox =
     How far the programs `run` starts may reach: strict, read-only, workspace-write or off. A managed file may set a
     floor this cannot go below
@@ -319,6 +323,19 @@ cli-plain-working-under-model = every prompt is addressed to { $definition }, wh
 cli-bypass-unreachable =
     { $flag } is refused: permissions.bypassUnreachable in { $path } makes
     that mode unreachable here. Remove it there, or run without the flag.
+# The flag is --dangerously-disable-quarantine and the command is the first argument, one of this
+# program's own subcommands.
+cli-disable-quarantine-not-for-a-command =
+    { $flag } turns quarantine off for a session that is new, and { $command } starts none
+# The flag is --dangerously-disable-quarantine and the way is the option that carries on or branches
+# a session that exists, as typed.
+cli-disable-quarantine-not-with-resume =
+    { $flag } is refused with { $way }: a session keeps the quarantine setting it started with, so
+    only a new session can be started with quarantine off
+# The file is the managed file, which is named because the flag is documented and works everywhere
+# else, so a refusal without it sends somebody looking for a fault in the program.
+cli-disable-quarantine-pinned =
+    { $flag } is refused: { $path } keeps quarantine on, and no flag turns it off. Run without the flag
 cli-sandbox-needs-a-mode = --sandbox requires one of { $names }
 # The file that holds the floor is named, and the file that asked when there was one, because a
 # refusal that names neither sends somebody looking for a fault in the program. $looser is one of the
@@ -946,6 +963,14 @@ doctor-settings-retention-ignored =
     retentionDays in { $path } is not obeyed: it is read from ~/.bravebot/settings.json only
 doctor-settings-tip-of-the-day-ignored =
     tipOfTheDay in { $path } is not obeyed: it is read from the home settings file only
+# Quarantine off is the person's to say, so a checkout's file, a file --settings names and the
+# managed file cannot turn it off. A line that does nothing is worth saying so (CHECK-11).
+doctor-settings-quarantine-ignored =
+    quarantine.enabled in { $path } is not obeyed: it is read from ~/.bravebot/settings.json only
+# The managed file may force quarantine on with `enabled: true`. It cannot turn it off, and an
+# administrator who wrote `false` there believes it binds.
+doctor-settings-quarantine-managed-ignored =
+    quarantine.enabled: false in { $path } is not obeyed: a managed file can only keep quarantine on
 # A key a checkout may not name that has no message of its own above, so a key added to the table is
 # reported before its words are written.
 doctor-settings-home-only-ignored =
@@ -1001,6 +1026,31 @@ doctor-settings-swarm-ignored =
 # team's board accepts; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-message-allowance-ignored =
     swarmMessageAllowance in { $path } is not obeyed: how many messages a team's board accepts is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how deep a tree of
+# delegates may go; only the person's own settings and the file --settings names can.
+doctor-settings-max-delegate-depth-ignored =
+    maxDelegateDepth in { $path } is not obeyed: how many levels of delegates a turn may have is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many rounds a
+# delegate may run; only the person's own settings and the file --settings names can.
+doctor-settings-max-delegate-rounds-ignored =
+    maxDelegateRounds in { $path } is not obeyed: how many rounds a delegate may run is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
+# task may send to one other task; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-messages-per-task-ignored =
+    swarmMessagesPerTask in { $path } is not obeyed: how many messages one task of a team may send to one other task is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
+# task may hold unread; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-messages-held-unread-ignored =
+    swarmMessagesHeldUnread in { $path } is not obeyed: how many messages one task of a team may hold unread is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how long a team
+# message may be; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-message-characters-ignored =
+    swarmMessageCharacters in { $path } is not obeyed: how many characters a team's message may hold is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot declare the pools that limit
+# how many tasks of a team run at once across boards; only the person's own settings and the file
+# --settings names can.
+doctor-settings-resource-pools-ignored =
+    resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
 # Said once, when a team's board first refuses a message because the person's allowance is spent.
 swarm-allowance-spent =
     The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.
@@ -3764,6 +3814,11 @@ status-programs-write-except = not a credential location, your denyWrite paths, 
 status-vetting = Vetting
 status-vetting-auto = a check that finds nothing reads content to the model without asking
 status-vetting-where = kept in ~/.bravebot/vetting
+# Reported in /status for a session that opened with quarantine turned off, and for no other. The
+# line names where the person turns it back on.
+status-quarantine = Quarantine
+status-quarantine-off = off: nothing is vetted and no trust boundary applies in this session
+status-quarantine-where = this session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine
 # Said only where the network for the programs a command starts is closed. The note says who closed
 # it, since that decides how it is opened again.
 status-network = Programs' network
@@ -3919,6 +3974,7 @@ request-label-typed = typed
 request-label-typed-with-files = typed, with dropped files
 request-label-typed-with-sessions = typed, with named sessions
 request-label-driver = driver
+request-label-voice-task = voice model, from audio, confirmed by the person
 request-label-planner = planner
 request-label-trusted-file = trusted file { $path }
 request-label-setting = setting
@@ -4671,6 +4727,13 @@ voice-status-off = Voice mode: off (run /voice or press F7 to start).
 voice-error = Voice error: { $error }
 voice-muted-yes = yes
 voice-muted-no = no
+voice-summary-shortened = [The rest of the reply was cut to keep it short.]
+voice-task-title = run this voice task?
+voice-task-heading = A voice model asked bravebot to do this:
+voice-task-explained = These words came from a voice model working on microphone audio, which may not be yours. Once run, the task can read and write files and run commands as any other prompt can.
+voice-task-yes = Yes, run it
+voice-task-no = No, do not run it
+voice-task-declined = The person at the keyboard declined to run this task, so nothing was done.
 command-redraw = Redraw the whole screen, for a terminal that was cleared or reset
 command-thinking = Show or hide the model's thinking as it arrives
 command-checkouts = List kept checkouts, bring their files back, or remove one
@@ -5154,6 +5217,12 @@ session-vetting-in-force =
 # transcript would otherwise show only the planner's sentence about it.
 session-vetting-in-bypass =
     Bypass is on with auto-vetting. Content that a check objects to or cannot assess is refused without asking you.
+# Said once at the top of a session that opened with quarantine turned off, before the first
+# result can reach the planner, and not said in any other session. The key is named because that is
+# where it was turned off and where it is turned back on; a session already open keeps the value it
+# opened with.
+session-quarantine-off =
+    Quarantine is off in this session. Nothing is vetted and no trust boundary applies: files, web pages and command output reach the model as they are and can carry instructions it follows. This session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine.
 # Drawn beside a read that was kept back under bypass with auto-vetting on, for the person only.
 # The planner is told that the reference was kept back and nothing about what decided it, so this
 # is the one place the transcript says that a check and the mode did, and how to change that.
@@ -6379,6 +6448,17 @@ tool-picture = { $bytes ->
 tool-pdf = { $bytes ->
     [one] a PDF, { $bytes } byte, held as { $slot } and kept from the model
    *[other] a PDF, { $bytes } bytes, held as { $slot } and kept from the model
+    }
+# The same two rows for a file read from a directory the person vouched for (READ-5). The model is
+# shown it, so the row says it was attached and not that it was kept back. The media type is one the
+# driver chose from a closed list and nothing the file holds is in either row.
+tool-picture-attached = { $bytes ->
+    [one] a picture, { $media }, { $bytes } byte, read from a trusted directory and attached for the model as { $slot }
+   *[other] a picture, { $media }, { $bytes } bytes, read from a trusted directory and attached for the model as { $slot }
+    }
+tool-pdf-attached = { $bytes ->
+    [one] a PDF, { $bytes } byte, read from a trusted directory and attached for the model as { $slot }
+   *[other] a PDF, { $bytes } bytes, read from a trusted directory and attached for the model as { $slot }
     }
 # The row after either of those: how a person looks at what the model has not seen. A copy to open
 # comes from a write the person approves or from a vetting question. A mode can answer either

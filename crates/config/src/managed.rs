@@ -339,6 +339,14 @@ pub struct Managed {
     /// Kept apart from [`Managed::pinned`], since nothing is pinned: an administrator who wrote it
     /// believing it binds would otherwise find no word that it does not.
     start_in_auto_named: bool,
+    /// Whether the file wrote `quarantine.enabled` as `true`, which forces quarantine on whatever
+    /// the person's own file says (QUARANTINE-1). Only `true` is a pin: a managed file can keep
+    /// quarantine on and cannot turn it off.
+    quarantine_on: bool,
+    /// Whether the file wrote `quarantine.enabled` as `false`, which is not read from this layer and
+    /// so decides nothing, for `doctor` to say so (QUARANTINE-1). Kept apart from [`Managed::pinned`]
+    /// for the reason `start_in_auto_named` is.
+    quarantine_off_named: bool,
     /// Whether the file stated `privateValues`, whatever it holds, which is not read from this
     /// layer and so decides nothing, for `doctor` to say so (CRED-27). Kept apart from
     /// [`Managed::pinned`] for the reason `start_in_auto_named` is. Only the fact is kept: the
@@ -507,15 +515,7 @@ impl Managed {
             crate::settings::NetworkStated::Absent => (None, false),
         };
         let sandbox = crate::sandbox::stated(&root);
-        let mut filesystem: [Option<Vec<String>>; 4] = Default::default();
-        let mut filesystem_unreadable = Vec::new();
-        for (slot, list) in crate::settings::FILESYSTEM_LISTS.into_iter().enumerate() {
-            match crate::settings::filesystem_list(&root, list) {
-                crate::settings::ListStated::Absent => {}
-                crate::settings::ListStated::Entries(entries) => filesystem[slot] = Some(entries),
-                crate::settings::ListStated::Unreadable => filesystem_unreadable.push(list),
-            }
-        }
+        let (filesystem, filesystem_unreadable) = filesystem_stated(&root);
         let mut server_entries_unusable = Vec::new();
         let mut read_server_list = |key: &str, name: &'static str| {
             let (kept, skipped) = rules(server_list(&root, key)?);
@@ -536,6 +536,8 @@ impl Managed {
             narrowing,
             narrowing_unreadable,
             start_in_auto_named: layer.start_in_auto(),
+            quarantine_on: crate::settings::quarantine_stated(&root) == Some(true),
+            quarantine_off_named: crate::settings::quarantine_stated(&root) == Some(false),
             private_values_named: root.get("privateValues").is_some(),
             auto_environment_named: states_auto_environment(&root),
             slash_commands_named: layer.slash_commands(),
@@ -709,6 +711,18 @@ impl Managed {
         self.start_in_auto_named
     }
 
+    /// Whether the file pinned quarantine on with `quarantine.enabled: true`, which nothing the
+    /// person's own file says turns off (QUARANTINE-1).
+    pub fn quarantine_on(&self) -> bool {
+        self.quarantine_on
+    }
+
+    /// Whether the file named `quarantine.enabled` as `false`, which a managed file cannot do:
+    /// turning quarantine off is the person's to say in their own settings file (QUARANTINE-1).
+    pub fn names_quarantine_off(&self) -> bool {
+        self.quarantine_off_named
+    }
+
     /// Whether the file stated `privateValues`, whatever it holds, which a managed file cannot
     /// do: which values are private is the person's to say (CRED-27). An empty list, a list with no
     /// usable entry and a value that is not an array are named too, since the administrator who
@@ -811,6 +825,10 @@ impl Managed {
             .chain((!self.models.denied.is_empty()).then_some(MODEL_DENY))
             .chain(self.narrowing.named())
             .chain(self.turned_off.iter().copied())
+            .chain(
+                self.quarantine_on
+                    .then_some(crate::settings::QUARANTINE_KEY),
+            )
             .chain((!self.rules.deny.is_empty()).then_some(RULES_DENY))
             .chain((!self.rules.ask.is_empty()).then_some(RULES_ASK))
             .chain(self.network.is_some().then_some(RUN_NETWORK))
@@ -863,6 +881,23 @@ fn approved(gateways: &[Provider]) -> Vec<Provider> {
             ..gateway.clone()
         })
         .collect()
+}
+
+/// The sandbox filesystem lists a file states, one slot to a list, and the lists it states as
+/// something that is not a list of strings.
+fn filesystem_stated(
+    root: &serde_json::Map<String, serde_json::Value>,
+) -> ([Option<Vec<String>>; 4], Vec<bravebot_sandbox::rules::List>) {
+    let mut filesystem: [Option<Vec<String>>; 4] = Default::default();
+    let mut unreadable = Vec::new();
+    for (slot, list) in crate::settings::FILESYSTEM_LISTS.into_iter().enumerate() {
+        match crate::settings::filesystem_list(root, list) {
+            crate::settings::ListStated::Absent => {}
+            crate::settings::ListStated::Entries(entries) => filesystem[slot] = Some(entries),
+            crate::settings::ListStated::Unreadable => unreadable.push(list),
+        }
+    }
+    (filesystem, unreadable)
 }
 
 /// Whether the file states `autoMode.environment`, whatever it holds.

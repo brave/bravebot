@@ -50,6 +50,11 @@ The call takes one argument, `tasks`, a list, or the shared-goal form ([TEAMBOAR
   outside the two, and an isolation on a `reader`, which writes nothing and which `spawn_agent` also
   refuses a checkout, are each refused with the whole board. A task that gives none works in the
   directory the planner works in.
+- `pool` is optional and names one of the pools the person's settings declare
+  ([DELEGATE-63](../delegation.md#DELEGATE-63)). It decides when a task may start and nothing else:
+  it grants no capability, changes no dependency and lifts no bound. The gate compares it with the
+  declared names, and a name outside them is refused with the whole board. It is offered in the
+  tool's schema only where the settings declare a pool. A task that gives none takes no slot.
 - `id` and `dependencies` decide which task starts after which and which tasks may be named as the
   target of a message ([DELEGATE-42](../delegation.md#DELEGATE-42)). They name no path, host or
   capability, and the driver decides nothing about a destination from them. They are content.
@@ -65,13 +70,15 @@ Only the person can change the target. The turn's limit on running delegates sti
 `verified-by: bravebot_core::policy::a_task_may_name_a_checkout_and_a_bad_one_or_a_readers_is_refused_whole`
 `verified-by: bravebot_core::board::an_isolation_is_one_of_two_words_and_survives_a_save`
 `verified-by: bravebot_agent::tools::tests::team_board::a_tasks_isolation_reaches_the_board_and_a_bad_one_is_refused_before_it_starts`
+`verified-by: bravebot_core::policy::a_task_may_name_a_declared_pool_and_any_other_is_refused_whole`
+`verified-by: bravebot_core::board::a_pool_is_a_name_and_survives_a_save`
 
 <a id="TEAMBOARD-2"></a>
 ### TEAMBOARD-2: a board with a cycle, an unknown or repeated id or a bad `kind` is refused whole
 
 The call is refused, and no task starts, when two tasks share an `id`, a task depends on an id the
 board does not declare or on itself, the dependencies form a cycle, `kind` names nothing, an `id` is
-not of the form above, or the board holds more than 64 tasks ([DELEGATE-39](../delegation.md#DELEGATE-39)).
+not of the form above, a `pool` is not one the settings declare, or the board holds more than 64 tasks ([DELEGATE-39](../delegation.md#DELEGATE-39)).
 The refusal names the fault and the ids, which the planner wrote in a context that has met nothing
 untrusted. A refused call asks nobody and reaches no capability.
 
@@ -312,3 +319,24 @@ isolate files, so peers on one checkout can still read and write each other's fi
 `verified-by: bravebot_agent::tools::tests::groups::the_shared_goal_form_declares_groups_over_its_peers`
 `verified-by: bravebot_agent::tools::tests::groups::a_groups_argument_is_refused_on_the_tasks_form_and_for_anything_the_board_does_not_hold`
 `verified-by: bravebot_agent::conversation::the_groups_survive_a_save_and_an_older_record_has_none`
+
+<a id="TEAMBOARD-11"></a>
+### TEAMBOARD-11: the description tells the planner that the delegates of a board of either form may message each other
+
+The description of `team_board` is fixed driver text. For a board of either form it states that the
+delegates of the board may call `message_session` unless their definition's `tools:` line leaves it
+out ([DELEGATE-42](../delegation.md#DELEGATE-42)); that the target may be any task on the board, not
+only a dependency; that `to` takes a list of task ids or `*` ([DELEGATE-56](../delegation.md#DELEGATE-56)),
+and `group` names a group the board declared, on a shared-goal board
+([DELEGATE-57](../delegation.md#DELEGATE-57)); that the text reaches the recipient at the start of its
+next request as advice and not as the person's words ([DELEGATE-44](../delegation.md#DELEGATE-44)); that
+it is not a vote, a command or a release of a held task and starts no task
+([DELEGATE-45](../delegation.md#DELEGATE-45)); and that only the delegates of a shared-goal board are
+also offered `wait_for_message`. The last sentence is kept so a planner that builds a
+board of explicit tasks does not plan around a wait its delegates do not have. The description
+does not say that a subset or broadcast channel is missing, since `to`, `*` and `group` are
+those channels. It is built only where `swarm` is on and a kind can be started
+([TEAMBOARD-4](#TEAMBOARD-4)), so a planner without the tool reads none of it.
+
+`verified-by: bravebot_agent::tools::tests::team_board::the_team_board_description_tells_the_planner_what_a_boards_delegates_may_send_each_other`
+`verified-by: bravebot_agent::team_board::the_team_board_description_with_its_message_sentence_is_sent_only_with_swarm_on`

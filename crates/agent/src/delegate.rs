@@ -668,6 +668,13 @@ pub struct Seeded {
     /// seconds. The delegate does not end at it; the delegates it starts are checked against it
     /// (DELEGATE-29). Copied from the parent's clock reading, never from anything read.
     pub deadline: Option<std::time::Instant>,
+    /// The slot of a named pool the task holds while its delegate runs, for a task of a board that
+    /// names one (DELEGATE-63). Held by the delegate's thread and dropped as it ends by any route,
+    /// which gives the slot to the oldest waiter. Never read.
+    pub pool_ticket: Option<crate::pools::Ticket>,
+    /// Whether the spawning turn's session has quarantine off. Read from the parent's policy by
+    /// [`seed`], so a delegate runs as its parent does and never reads the setting itself.
+    pub quarantine_off: bool,
 }
 
 /// How long a delegate waits for the first delegate of its call to have its first request
@@ -924,6 +931,8 @@ pub fn seed<S: Sink>(
         reports: Vec::new(),
         team: None,
         deadline: None,
+        pool_ticket: None,
+        quarantine_off: policy.quarantine_is_off(),
     }
 }
 
@@ -1116,6 +1125,7 @@ pub fn run(
         .with_permissions(seeded.permissions.clone())
         .with_permission_mode(permission_mode)
         .with_auto_vetting(auto_vetting)
+        .with_quarantine_off(seeded.quarantine_off)
         .with_attribution(attribution.clone())
         .with_system_prompts(crate::turn::SystemPrompts {
             replacing: None,

@@ -60,12 +60,13 @@ use crate::finish::{
     stopped_before_the_turn, what_ran, with_declined,
 };
 use crate::flags::{
-    ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, INCOGNITO, SAFE, SKIP_PERMISSIONS,
-    TASK_FLAGS, VET, bypass_made_unreachable, continues_with_a_task, flag_named,
-    interactive_out_of_place, is_a_one_shot, opens_a_session, sandbox_refusal, starts_no_program,
-    take_agent, take_flag, take_links, take_log_level, take_run_network, take_sandbox,
-    take_sandbox_filesystem, take_settings, take_system_prompts, take_tool_limit, wants_json,
-    without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
+    ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, DISABLE_QUARANTINE, INCOGNITO, SAFE,
+    SKIP_PERMISSIONS, TASK_FLAGS, VET, bypass_made_unreachable, continues_with_a_task,
+    disable_quarantine_refusal, flag_named, interactive_out_of_place, is_a_one_shot,
+    opens_a_session, sandbox_refusal, starts_no_program, take_agent, take_flag, take_links,
+    take_log_level, take_run_network, take_sandbox, take_sandbox_filesystem, take_settings,
+    take_system_prompts, take_tool_limit, wants_json, without_a_definition,
+    without_a_prompt_to_give, without_a_tool_set_to_limit,
 };
 use crate::invocation::{
     Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
@@ -150,6 +151,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
                     | "--tools"
                     | "--no-shell"
                     | "--vet"
+                    | "--dangerously-disable-quarantine"
                     | "--processor-model"
                     | "--settings"
                     | "--run-network"
@@ -221,6 +223,12 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         bravebot_core::vetting::ask_for_it();
         typed.vet = true;
     }
+
+    // Taken out here with the others so that it composes with every way of starting a session, and
+    // acted on only after the line is known to be one that may carry it, below, where the command is
+    // the first argument left. It is not recorded in `typed`: a session resumed from the line printed
+    // when this one is left keeps the value this one started with and ignores the flag (QUARANTINE-2).
+    let disable_quarantine = take_flag(args, DISABLE_QUARANTINE);
 
     // Taken out before anything dispatches on the first argument, because this one belongs to every
     // way of starting: a session, a resumed session, and a one-shot run all put the same four
@@ -505,6 +513,17 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // Before the words after a bare `--` rejoin the line, since those are another program's.
     if let Some(refused) = interactive_out_of_place(args) {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+    }
+
+    // After every flag that takes a value is out, so the first argument left is the command, and
+    // before the switch is thrown: a line that is refused leaves quarantine as it found it. The
+    // switch is one way, and `Settings::quarantine_off` is read only where a session is new
+    // (QUARANTINE-7).
+    if disable_quarantine {
+        if let Some(refused) = disable_quarantine_refusal(args, &Managed::load()) {
+            return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+        }
+        bravebot_config::disable_quarantine();
     }
 
     args.extend(foreign);
@@ -1435,6 +1454,15 @@ fn prepare_the_run(
             },
         ));
     task = task_from_the_settings(task, &settings, Some(workspace.root()), effort);
+    // Quarantine is off for this run only if the session it continues was opened that way, or, for
+    // a new session, if the home layer said so. A continued session never reads today's setting.
+    task = task.with_quarantine_off(bravebot_session::store::quarantine_off_for(
+        continued.is_some(),
+        continued
+            .as_ref()
+            .is_some_and(|continuing| continuing.quarantine_off),
+        settings.quarantine_off(),
+    ));
     // A one-shot run puts no question to anybody (ASK-7), so the planner is told to say in its
     // reply what it could not read. A run reading lines sends its questions to the program feeding
     // it, which answers them.
@@ -1464,6 +1492,12 @@ fn prepare_the_run(
     // run ends, since dropping one stops its server.
     let reached = reach_the_servers(&settings, workspace.root(), skip_permissions);
     task = task.with_mcp(reached.session());
+    // After the flags line, on stderr beside the progress lines, so a pipe of the reply is
+    // unaffected. Said for a continued run too: the value is the one its record holds. A run with
+    // quarantine on says nothing.
+    if let Some(line) = crate::plain::quarantine_off_line(task.quarantine_off) {
+        eprintln!("{line}");
+    }
 
     // Before the turn, so the sign-in's own output is not interleaved with progress lines and a
     // browser opening is accounted for. Nothing happens where no sign-in is wanted, which includes
@@ -2384,6 +2418,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
                 events: sink.stamped(),
                 touched: workspace.touched_record(),
                 answered_by_mode: permission_mode.has_bypassed(),
+                quarantine_off: task.quarantine_off,
             },
         );
     }
@@ -4376,6 +4411,67 @@ mod tests {
             assert!(take_flag(&mut arguments, INCOGNITO), "{typed:?}");
             assert_eq!(arguments, args(&["-p", "x"]), "{typed:?}");
         }
+    }
+
+    /// QUARANTINE-7: the flag is taken out wherever it is typed and beside `-p`, `--incognito` and
+    /// `--settings`, so every way of starting a new session reads the same line. Left in, `-p`
+    /// would read it as the start of its prompt. Rejects: a flag read per subcommand, and one that
+    /// takes the word after it for a value.
+    #[test]
+    fn the_disable_quarantine_flag_is_taken_out_wherever_it_appears_and_composes() {
+        for (typed, left) in [
+            (
+                &["--dangerously-disable-quarantine", "-p", "do a thing"][..],
+                &["-p", "do a thing"][..],
+            ),
+            (
+                &["-p", "--dangerously-disable-quarantine", "do a thing"][..],
+                &["-p", "do a thing"][..],
+            ),
+            (
+                &["-p", "do a thing", "--dangerously-disable-quarantine"][..],
+                &["-p", "do a thing"][..],
+            ),
+            (&["--dangerously-disable-quarantine"][..], &[][..]),
+            (
+                &["--dangerously-disable-quarantine", "--plain"][..],
+                &["--plain"][..],
+            ),
+            (
+                &[
+                    "--settings",
+                    "/etc/ci.json",
+                    "--dangerously-disable-quarantine",
+                    "--incognito",
+                    "-p",
+                    "x",
+                ][..],
+                &["-p", "x"][..],
+            ),
+            (
+                &[
+                    "--incognito",
+                    "--dangerously-disable-quarantine",
+                    "--dangerously-disable-quarantine",
+                    "--settings",
+                    "/etc/ci.json",
+                    "--plain",
+                ][..],
+                &["--plain"][..],
+            ),
+        ] {
+            let mut arguments = args(typed);
+            assert!(take_flag(&mut arguments, DISABLE_QUARANTINE), "{typed:?}");
+            take_flag(&mut arguments, INCOGNITO);
+            assert!(take_settings(&mut arguments).is_ok(), "{typed:?}");
+            assert_eq!(arguments, args(left), "left over: {typed:?}");
+        }
+        let mut mentioned = args(&["-p", "explain --dangerously-disable-quarantine to me"]);
+        assert!(!take_flag(&mut mentioned, DISABLE_QUARANTINE));
+        assert_eq!(
+            mentioned,
+            args(&["-p", "explain --dangerously-disable-quarantine to me"])
+        );
     }
 
     fn a_plan() -> ManifestRequest {

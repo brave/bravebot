@@ -70,6 +70,11 @@ pub struct State {
     /// Bypass was on at some point while this session ran, so the map and the directories above
     /// may hold what the mode answered, and the record says so (MODE-4).
     pub answered_by_mode: bool,
+    /// Whether quarantine is off for this session. Settled once when the session opens: a new
+    /// session takes the home setting of the day, and a resumed or forked one the value stored with
+    /// the record it came from (`bravebot_session::store::quarantine_off_for`). Stored with a new
+    /// session's handle when it is created, and given to every turn's task.
+    pub quarantine_off: bool,
     /// The checkouts the session's delegates were given and it keeps, which each turn's workspace
     /// is given because it is dropped when the turn ends (CHECKOUT-16). `None` until the first
     /// turn, or until a record that lists checkouts is opened.
@@ -286,11 +291,13 @@ pub fn begin_named(
     named: Option<String>,
     handed_off_from: Option<String>,
     project: &Path,
+    quarantine_off: bool,
 ) -> Handle {
-    let mut handle = match named {
+    let handle = match named {
         Some(id) => Handle::begin_as(id, project, crate::FRONT, crate::agent_build()),
         None => Handle::begin(project, crate::FRONT, crate::agent_build()),
     };
+    let mut handle = handle.with_quarantine_off(quarantine_off);
     if let Some(source) = handed_off_from {
         handle.hand_off_from(&source);
     }
@@ -327,8 +334,9 @@ impl State {
     pub fn handle_or_begin(&mut self, project: &Path) -> &mut Handle {
         let named = self.named.take();
         let handed_off_from = self.handed_off_from.take();
+        let quarantine_off = self.quarantine_off;
         self.handle
-            .get_or_insert_with(|| begin_named(named, handed_off_from, project))
+            .get_or_insert_with(|| begin_named(named, handed_off_from, project, quarantine_off))
     }
 
     pub fn fresh(trust: TrustStore) -> Self {
@@ -350,6 +358,8 @@ impl State {
             answers,
             directories: Vec::new(),
             answered_by_mode: false,
+            // A new session's value is set by the bridge from the home setting when it opens.
+            quarantine_off: false,
             kept: None,
             handle: None,
             named: None,
@@ -421,6 +431,7 @@ impl State {
                 .filter_map(bravebot_session::sessions::RecordedDirectory::found)
                 .collect(),
             handle: Some(handle),
+            quarantine_off: record.quarantine_off,
             turns: record.turns,
             history: record.history.clone(),
             tokens: record.tokens,

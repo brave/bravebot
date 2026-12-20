@@ -1655,9 +1655,12 @@ impl Jobs {
     /// not the round's own call: the turn holds the figure it read from the settings and hands it
     /// over here.
     ///
+    /// `quarantine_off` is whether the session started with quarantine off, read from the policy:
+    /// where it is, the planner is shown output whatever its label, so the cap applies to it.
+    ///
     /// A job the person asked to stop is killed here, at the turn's next step after they asked
     /// (RUN-27), and reported with the rest.
-    pub fn ended(&mut self, cap: usize) -> Vec<Ended> {
+    pub fn ended(&mut self, cap: usize, quarantine_off: bool) -> Vec<Ended> {
         let mut finished = Vec::new();
         for (name, job) in self.running.iter_mut() {
             if job.reported {
@@ -1688,10 +1691,10 @@ impl Jobs {
             let changed_a_file = job.wrote();
             let (printed, look) = job.take();
             job.label = job.label_now();
-            // Capped only where the planner may read it, exactly as a run's output is: what it may
-            // not read is quarantined whole, and there is nothing of it in the conversation to
-            // bound.
-            let sample = if job.label.is_trusted() {
+            // Capped only where the planner is shown it, exactly as a run's output is: what it is
+            // not shown is quarantined whole, and there is nothing of it in the conversation to
+            // bound. With quarantine off it is shown whatever its label, so it is capped too.
+            let sample = if planner_is_shown_output(job.label, quarantine_off) {
                 bounded(&printed, cap)
             } else {
                 None
@@ -5514,6 +5517,102 @@ fn credentials_an_edit_would_show<S: Sink>(
     found
 }
 
+/// What the lines a `NotFound` refusal's hint would show hold that would authenticate somewhere
+/// (CRED-15), at the numbers in the file they came from.
+///
+/// Unlike [`credentials_an_edit_would_show`], nothing is filtered out: no write has happened, so
+/// nothing in this excerpt has already been put to the person on a write's approval screen, and
+/// every value found here is a fresh disclosure.
+fn credentials_a_hint_would_show<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    shown_path: &str,
+    region: &Labelled<Option<crate::replace::Excerpt>>,
+) -> Vec<bravebot_core::credentials::Finding> {
+    let Ok(Some(excerpt)) = policy.read_trusted_content("edit_file", region) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (at, (first_line, _)) in excerpt.runs().enumerate() {
+        let run = policy.render_in_place("edit_file", region, |region| {
+            region
+                .and_then(|excerpt| excerpt.runs().nth(at))
+                .map(|(_, text)| text)
+                .unwrap_or_default()
+        });
+        found.extend(policy.scan_a_read("edit_file", shown_path, first_line, &run));
+    }
+    found
+}
+
+/// What a `ReplaceError::NotFound` refusal adds about the text the failing pair was compared
+/// against (the issue's scope, EDIT-1): either that `new_text` is already there, or the lines of
+/// it closest to `old_text`, scanned and asked about exactly as a landed edit's own lines are
+/// (EDIT-4, CRED-15). `original` is the file as `edit_file` first read it and `running` is what
+/// the earlier pairs of this call left: the already-there check reads `original`, since nothing
+/// from this call has reached the file yet (EDIT-6), while the closest lines read `running`, what
+/// `old_text` was actually compared against. `base` is the fixed refusal a single-passage or a
+/// several-passage call already says, and this appends to it or returns it unchanged. Shown only
+/// where the file is already known trusted, since the caller reaches this only after
+/// `read_trusted_content` above has established that (EDIT-2, LABEL-5).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is borrowed from edit_file's own locals and owned by a different holder, so no struct exists to bundle them"
+)]
+fn edit_not_found_result<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    confirmer: &mut C,
+    workspace: &Workspace,
+    recording: &crate::findings::Recording<'_>,
+    shown_path: &str,
+    proposed_path: &str,
+    original: &str,
+    running: &str,
+    old_text: &str,
+    new_text: &str,
+    base: String,
+) -> Produced {
+    match crate::replace::not_found_hint(original, running, old_text, new_text) {
+        crate::replace::NotFoundHint::AlreadyPresent => Produced::problem(format!(
+            "{base}. new_text is already in the file, so this edit may already have been made. \
+             Read the file before trying again, rather than repeating this edit"
+        )),
+        crate::replace::NotFoundHint::Nothing => Produced::problem(base),
+        crate::replace::NotFoundHint::Closest(excerpt) => {
+            let labelled = policy.label_model_output("edit_file", Some(excerpt));
+            let exposed = credentials_a_hint_would_show(policy, shown_path, &labelled);
+            let keyed = workspace.trust_key(proposed_path);
+            if !exposed.is_empty() {
+                recording.record(workspace.root(), &exposed.iter().collect::<Vec<_>>());
+                if !policy.read_exposure_is_allowed(&keyed) {
+                    let request = crate::confirm::ExposureRequest {
+                        path: shown_path.to_string(),
+                        credentials: described(&exposed),
+                    };
+                    let (decision, answered_by) =
+                        confirmer.confirm_exposing_read_noting_the_mode(&request);
+                    if decision != Decision::Approve {
+                        policy.refuse_unapproved_exposure("edit_file");
+                        return Produced::problem(format!(
+                            "{base}. The lines closest to it are not shown: {shown_path} holds \
+                             what looks like a credential, and the user did not agree to you \
+                             being shown it. Do not try to read it another way: work without \
+                             them, or say in your reply what you needed from them."
+                        ));
+                    }
+                    policy.allow_exposing_read(&keyed, answered_by);
+                }
+            }
+            let text = policy.render_in_place("edit_file", &labelled, |region| match region {
+                Some(excerpt) => format!("{base}\n\n{}", excerpt.render()),
+                None => base.clone(),
+            });
+            let mut produced = Produced::new(text, String::new(), base).marked_untrusted(false);
+            produced.failed = true;
+            produced
+        }
+    }
+}
+
 /// The text a slot holds for a file, read at the moment something needs it.
 ///
 /// The same shaping an eager read would have applied, from the same two functions, so a
@@ -8830,6 +8929,45 @@ fn edit_file<S: Sink, C: Confirmer>(
             Ok(r) => {
                 running = r.contents;
                 occurrences += r.occurrences;
+            }
+            // The excerpt and the already-present statement are added only for `NotFound`: an
+            // ambiguous match, an identical replacement and an empty pattern already say
+            // everything the file could add, and showing lines beside those would not help.
+            Err(e @ crate::replace::ReplaceError::NotFound) if total == 1 => {
+                let base = format!("error: {}", e.said(policy.writing_is_offered()));
+                return priced(edit_not_found_result(
+                    policy,
+                    confirmer,
+                    workspace,
+                    &recording,
+                    &shown_path,
+                    &proposed_path,
+                    &current,
+                    &running,
+                    old_text,
+                    new_text,
+                    base,
+                ));
+            }
+            Err(e @ crate::replace::ReplaceError::NotFound) => {
+                let base = format!(
+                    "error: edit {} of {total}: {}. No edit in this call was applied",
+                    at + 1,
+                    e.said(policy.writing_is_offered())
+                );
+                return priced(edit_not_found_result(
+                    policy,
+                    confirmer,
+                    workspace,
+                    &recording,
+                    &shown_path,
+                    &proposed_path,
+                    &current,
+                    &running,
+                    old_text,
+                    new_text,
+                    base,
+                ));
             }
             Err(e) if total == 1 => {
                 return priced(Produced::problem(format!(
@@ -14449,9 +14587,10 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 tools.confined_failures.note();
             }
 
-            // Capped only where the planner may read it. Output it may not read is quarantined
-            // whole, so nothing of it enters the conversation and there is nothing to bound.
-            let sample = if label.is_trusted() {
+            // Capped only where the planner is shown it. Output it is not shown is quarantined
+            // whole, so nothing of it enters the conversation and there is nothing to bound. With
+            // quarantine off it is shown whatever its label, so it is capped too.
+            let sample = if planner_is_shown_output(label, policy.quarantine_is_off()) {
                 bounded(&text, tools.output_cap)
             } else {
                 None
@@ -15527,9 +15666,10 @@ fn job_output<S: Sink, R: Reporter>(
         tally(look.lines, "new line", "new lines")
     );
 
-    // Capped only where the planner may read it, exactly as a foreground run is: output it may not
-    // read is quarantined whole, and there is nothing of it in the conversation to bound.
-    let sample = if label.is_trusted() {
+    // Capped only where the planner is shown it, exactly as a foreground run is: output it is not
+    // shown is quarantined whole, and there is nothing of it in the conversation to bound. With
+    // quarantine off it is shown whatever its label, so it is capped too.
+    let sample = if planner_is_shown_output(label, policy.quarantine_is_off()) {
         bounded(&fresh, tools.output_cap)
     } else {
         None
@@ -15573,6 +15713,16 @@ pub(crate) const OUTPUT_CAP: usize = 16 * 1024;
 /// A disk-budget decision: the bytes go to a file and never into the conversation, so this bounds
 /// what one call can leave on the person's disk. `download.maxBytes` may name another.
 pub(crate) const DOWNLOAD_CAP: usize = 100 * 1024 * 1024;
+
+/// Whether the planner is shown what a program printed, so that the output cap bounds it.
+///
+/// It is where the output is trusted, and where the session started with quarantine off, which
+/// shows it whatever its label. Output the planner is not shown is quarantined whole, and there is
+/// nothing of it in the conversation to bound. Decided from the label and the setting, never from
+/// a byte of the output.
+fn planner_is_shown_output(label: bravebot_core::label::Label, quarantine_off: bool) -> bool {
+    quarantine_off || label.is_trusted()
+}
 
 /// `text` cut to `cap` bytes, keeping the head and the tail, or `None` where it fits.
 ///
@@ -16258,15 +16408,18 @@ fn spawn_agent<S: Sink, R: Reporter>(
         format!(
             "the {kind_name} delegate {named} has started. Its report will reach you when it is \
              ready, and you do not have to wait for it: carry on, or spawn another. When it is all \
-             that is left, end the round with one line naming what is outstanding: {asked_again}"
+             that is left, end the round with one line naming what is outstanding: {asked_again} \
+             {stopping}",
+            stopping = offered::STOPPING_A_DELEGATE
         )
     } else {
         format!(
             "{} {kind_name} delegates have started: {named}. Each reports on its own and you do \
              not have to wait for any of them: carry on, or spawn another. When they are \
              all that is left, end the round with one line naming what is outstanding: \
-             {asked_again}",
-            started.len()
+             {asked_again} {stopping}",
+            started.len(),
+            stopping = offered::STOPPING_A_DELEGATE
         )
     };
     let body = match started_without_sentence(&without, started.len()) {

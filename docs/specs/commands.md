@@ -1220,7 +1220,7 @@ write is `write_file`, so it is shown and asked about like any other write, and 
 this name is read from the next turn on ([INSTR-7](instructions.md#INSTR-7)).
 
 **Why.** A guide drafted from bytes nobody vouched for would be a standing instruction file built from
-untrusted content, and the planner never has those bytes ([AGENTS.md](../../agents/AGENTS.md)), so
+untrusted content, and with quarantine on the planner never has those bytes ([AGENTS.md](../../agents/AGENTS.md)), so
 the only footing it has there is what the person says. Refusing on the name keeps `/init` from
 offering a write over a file somebody wrote, and keeps the check from depending on content.
 
@@ -2020,6 +2020,14 @@ model is needed to read it out.
 
 ## Known costs
 
+- **A confirmed voice task's reply goes to the voice model, and the program does not read it
+  (CMD-36).** The planner's answer to a task can hold what the planner read from files, the web or
+  command output. After the person confirmed the task, up to 2000 characters of that answer go to a
+  hosted voice model, which reads them aloud. The person is not asked about the reply. A spoken
+  confirmation of the reply is not built. The voice session's trail lines go to a null sink in the
+  terminal interface, so the release is checked by the gate and recorded only where a caller gives
+  the session a sink.
+
 - **The list is one row per command and per skill, and a screen with no room for it loses the
   last of them.** Nothing bounds it and nothing scrolls it: the rows are handed to the layout and
   whatever does not fit is dropped from the bottom, so a terminal a few rows short of the whole
@@ -2483,3 +2491,57 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::backends_accounts::a_clear_begins_the_account_session_at_a_session_only_level`
 `verified-by: bravebot_tui::app::tests::backends_accounts::a_session_only_level_on_a_chatgpt_account_is_said_to_apply_from_clear_and_not_to_be_recorded`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_on_a_chatgpt_account_says_the_sentence_of_the_scope_it_was_picked_in`
+
+<a id="CMD-36"></a>
+### CMD-36: a task a voice model hands over runs only after a keypress, is labelled as that model's words, and its reply goes back capped through a one-slot release plan
+
+In voice mode the voice model may hand the planner a task. The words come from a model working on
+microphone audio, and the audio need not have come from the person at the keyboard, so the program
+never starts a turn on them without asking. Every task is put to the person before the turn begins,
+whatever it says, since the program cannot know in advance whether a task writes files or runs
+commands. The question shows the whole task behind the margin that marks words somebody else wrote,
+and a key answers it: `y` runs the task, and `n`, Esc, Ctrl-C and a terminal that cannot be read
+decline it. No key is chosen from what the task says. The question is put only while the box holds
+no draft and the Sessions screen is not showing, as a plugin's question is, so a key typed into a
+draft is never taken as the answer. The task waits until then, and a second task that arrives while
+one waits is declined the same way. A declined task starts no turn, writes nothing
+to the transcript, and is answered to the voice model with a fixed sentence the program wrote, so the
+voice session leaves its waiting state.
+
+A confirmed task begins a turn that is not the person's typing. A `@path` in it vouches for no
+file, as in a line the driver wrote. The trail records its character count and that it was spoken
+to a voice model and confirmed by the person, and not what it says. The request view labels the
+message as a voice model's words from audio, confirmed by the person, and not as `typed` or as the
+program's own `driver` sentence.
+
+The reply that goes back to the voice model is the planner's last answer of the turn, which can hold
+content the planner read. At most 2000 characters of it are sent, followed by a fixed notice when
+there was more, and the cut counts characters and reads none of them. It passes through the voice
+session's own policy, whose release plan names one slot, `task_result`, so the gate records the
+release in the trail and refuses any other slot. Where the gate refuses, the voice model is sent a
+fixed sentence the program wrote and not the reply.
+
+**Why.** A sentence a voice model wrote from audio that need not be the person's would start a turn
+that can write files and run commands with nobody asked, and the planner's whole reply, which may
+hold a file's text or a web page, would go to a hosted model unbounded and unrecorded. A key from
+the person is the only thing that can say the audio was theirs, and a count and a plan fixed before
+the reply exists bound what leaves without the program reading the reply.
+
+`verified-by: bravebot_tui::confirm::voice::the_question_shows_the_task_behind_the_margin`
+`verified-by: bravebot_tui::confirm::voice::only_a_y_runs_the_task_and_every_other_answer_declines`
+`verified-by: bravebot_tui::confirm::voice::the_task_s_words_do_not_change_what_a_key_does`
+`verified-by: bravebot_tui::confirm::voice::no_yes_is_taken_before_every_row_of_a_long_task_has_been_drawn`
+`verified-by: bravebot_tui::app::voice::a_declined_voice_task_starts_no_turn_and_is_answered_with_the_fixed_sentence`
+`verified-by: bravebot_tui::app::voice::an_interrupted_question_declines_the_voice_task`
+`verified-by: bravebot_tui::app::voice::a_confirmed_voice_task_starts_the_turn_and_sends_nothing_yet`
+`verified-by: bravebot_tui::app::voice::a_voice_task_is_asked_about_only_while_the_box_holds_no_draft`
+`verified-by: bravebot_tui::app::voice::a_held_voice_task_is_dropped_once_the_voice_session_has_ended`
+`verified-by: bravebot_tui::app::voice::a_second_voice_task_while_one_is_held_is_declined_and_the_first_is_kept`
+`verified-by: bravebot_tui::app::tests::naming::a_name_in_a_voice_task_gives_the_turn_no_file`
+`verified-by: bravebot_core::policy::a_voice_task_is_recorded_as_spoken_and_confirmed_and_does_not_lower_the_context`
+`verified-by: bravebot_agent::turn::a_voice_task_is_labelled_and_recorded_as_a_voice_models_words`
+`verified-by: bravebot_tui::state::voice::a_long_summary_is_cut_and_carries_the_notice_and_a_short_one_is_unchanged`
+`verified-by: bravebot_tui::state::voice::a_long_failure_and_a_long_stop_are_cut_after_their_prefix`
+`verified-by: bravebot_voice::session::a_task_result_is_released_through_the_plan_and_the_trail_records_it`
+`verified-by: bravebot_voice::session::a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent`
+`verified-by: bravebot_voice::session::a_task_result_is_withheld_when_the_session_has_no_policy`

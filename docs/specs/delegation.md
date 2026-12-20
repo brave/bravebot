@@ -290,8 +290,10 @@ Every kind carries a round limit: 60 for a `reader`, 80 for a `checker` and 120 
 definition may name its own with `rounds:`, a whole number above zero, and its delegate runs to
 that number instead. Each kind also carries a ceiling no definition passes: 120 for a `reader`
 and 160 for a `checker`, twice their own, and 200 for a `worker`, the bound on a turn nobody is
-watching. The call sets no round bound at all. On the limiting round the delegate loses its tools
-rather than its run, and answers with what it has. [DELEGATE-29](#DELEGATE-29) adds a bound in
+watching. These are the figures with no setting. A person may lower every limit and ceiling with
+`maxDelegateRounds` ([DELEGATE-59](#DELEGATE-59)), which holds each to the smaller of its own figure
+and the setting. The call sets no round bound at all. On the limiting round the delegate loses its
+tools rather than its run, and answers with what it has. [DELEGATE-29](#DELEGATE-29) adds a bound in
 tokens.
 
 A round is one reply of the delegate with its tool calls, however many calls it holds, and the
@@ -495,7 +497,10 @@ both ended it.
 
 **A delegate under delegate.** A child is given the least of its own figures and the tokens its
 parent has left under its own budget when the child starts. The delegates of one fan-out divide
-what is left between them, so together they carry no more than the parent had. A parent with
+what is left between them, so together they carry no more than the parent had. Delegates started
+by separate calls of one round divide it the same way: what the parent has left is its budget less
+what it has spent and less the budgets of the delegates it started and has not collected, since
+what those spend reaches the total only when they are collected (#5411). A parent with
 nothing left starts no delegate, and the refusal takes no number. What a child spends, its
 checks and processors excluded, is added to its parent's budgeted total when the parent collects
 its report, and all of it to the parent's spend, so a parent cannot spend more than its budget by
@@ -567,6 +572,7 @@ tool result or a command's deadline enters it.
 `verified-by: bravebot_agent::turn::a_delegates_own_rounds_still_spend_its_budget_beside_a_check`
 `verified-by: bravebot_agent::turn::a_delegates_check_does_not_shrink_the_budget_it_hands_its_child`
 `verified-by: bravebot_agent::turn::a_fan_out_divides_what_its_parent_has_left_between_its_delegates`
+`verified-by: bravebot_agent::turn::delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had`
 `verified-by: bravebot_core::policy::a_delegates_end_names_the_budget_it_spent`
 `verified-by: bravebot_agent::agents::a_definition_reads_the_token_budget_it_names`
 `verified-by: bravebot_agent::agents::a_budget_line_that_is_not_a_count_of_tokens_is_not_a_definition`
@@ -586,13 +592,14 @@ tool result or a command's deadline enters it.
 `verified-by: bravebot_agent::turn::a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_parent`
 
 <a id="DELEGATE-7"></a>
-### DELEGATE-7: a delegate may delegate, to a fixed depth and under one ceiling on the delegates running at once
+### DELEGATE-7: a delegate may delegate, to the turn's depth figure and under one ceiling on the delegates running at once
 
 A delegate is told it may delegate when it sits above the bottom of the tree, and `spawn_agent` is listed to it
 as to its parent ([DELEGATE-35](#DELEGATE-35)). It may start delegates of its own, and those theirs, down to
-three levels below the turn. Two bounds hold the tree, and both are the kernel's:
+three levels below the turn, or as many as `maxDelegateDepth` names ([DELEGATE-58](#DELEGATE-58)). Two bounds hold the tree, and both are the kernel's:
 
-- **Depth.** A delegate three levels below the turn has `spawn_agent` in its list, as its parent's list
+- **Depth.** A delegate at the turn's depth figure (three unless `maxDelegateDepth` sets it,
+  [DELEGATE-58](#DELEGATE-58)) levels below the turn has `spawn_agent` in its list, as its parent's list
   holds it, and is told it cannot delegate. A call to it there is refused at dispatch, before any tool
   arm and before anyone is asked, reading only the depth limit and the tool name
   ([DELEGATE-35](#DELEGATE-35)). Two refusals rather than one, because a bound resting on the tool
@@ -609,7 +616,8 @@ three levels below the turn. Two bounds hold the tree, and both are the kernel's
   ceiling part-way starts the ones that fit, and the run that asked is told how many did not start
   and why.
 
-The 64 is the default of the `maxRunningDelegates` setting: a whole number above zero in a settings
+The depth, the rounds of a delegate and the messages between a team's tasks are settings too
+([DELEGATE-58](#DELEGATE-58) to [DELEGATE-62](#DELEGATE-62)). The 64 is the default of the `maxRunningDelegates` setting: a whole number above zero in a settings
 file, where the nearest file that names it wins. Zero, a negative or fractional number, a number in
 quotes or any other value leaves 64. The kernel reads the figure the session's configuration carries
 when a turn starts, and a run that is a delegate draws on the tree of the turn that started it and
@@ -674,6 +682,7 @@ reader holding every tool a reader has, and the narrowing a person wrote would l
 `verified-by: bravebot_core::policy::a_delegate_refused_at_the_ceiling_is_recorded_only_as_refused`
 `verified-by: bravebot_agent::delegate::a_delegate_is_told_whether_it_may_delegate_by_where_it_sits`
 `verified-by: bravebot_core::policy::a_delegate_at_the_bottom_of_the_tree_cannot_delegate`
+`verified-by: bravebot_core::policy::the_turns_depth_figure_is_how_far_down_a_delegate_may_sit`
 `verified-by: bravebot_core::policy::a_turns_tree_holds_at_most_its_bound_however_it_is_arranged`
 `verified-by: bravebot_core::policy::a_refused_delegate_takes_no_place_in_the_tree`
 `verified-by: bravebot_core::policy::a_refused_request_still_takes_no_place_once_places_return`
@@ -1757,10 +1766,22 @@ bytes. The press is a person's input and is neither read from nor written into a
 going the wrong way costs the work of the ones going the right way. The stop is a bound on the same
 futility as the round limit and takes the same way out, which keeps what the delegate found.
 
+**What the planner is told.** The planner has no way to set the token. Its description of
+`spawn_agent` and the result of a call that started a delegate carry one fixed sentence of the
+driver's: it cannot stop a delegate, a person can stop just that one with `x` in its view while the
+turn and the other delegates go on, and when a person asks it to drop a delegate's work it says so
+and does not suggest ending the session (#5409). The sentence names no delegate and holds no
+content, so nothing about it is decided from bytes. A planner not told the route has no way to know
+a person can stop one delegate, and the only stop it can name is ending the session, which ends
+every other delegate too.
+
 `verified-by: bravebot_core::cancel::asking_one_delegate_to_stop_reaches_no_other`
 `verified-by: bravebot_core::cancel::a_clone_of_a_delegates_stop_reaches_the_same_delegate`
 `verified-by: bravebot_agent::turn::stopping_one_delegate_leaves_the_other_and_the_turn_going`
 `verified-by: bravebot_agent::turn::a_stop_the_delegate_never_acted_on_is_not_reported_as_one`
+`verified-by: bravebot_agent::turn::the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it`
+`verified-by: bravebot_agent::turn::the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_one`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_told_a_person_can_stop_one_delegate`
 `verified-by: bravebot_agent::shared::a_stopped_delegates_question_is_declined_and_a_siblings_is_asked`
 `verified-by: bravebot_agent::shared::a_question_waiting_for_the_person_is_declined_when_its_delegate_is_stopped_meanwhile`
 `verified-by: bravebot_agent::shared::a_stopped_delegate_is_refused_what_the_mode_would_have_approved`
@@ -2040,9 +2061,10 @@ the directory prevents is a collision of names and not a delegate that goes look
 off unless a settings file says `true`. A string, a number, `null`, a list and a `swarm` key inside
 another block leave it off. With it off nothing in delegation changes.
 
-The driver reads it once, when a turn starts, and carries it with the turn's bound on running
-delegates ([DELEGATE-7](#DELEGATE-7)). A delegate draws on its turn's figure and cannot set its own,
-and nothing a delegate or the planner reads or writes changes it.
+The driver reads it once, when a turn starts, and carries it in the turn's tree with the bound on
+running delegates and the other figures a person may set for the tree ([DELEGATE-7](#DELEGATE-7),
+[DELEGATE-58](#DELEGATE-58) to [DELEGATE-62](#DELEGATE-62)). A delegate draws on its turn's figures and
+cannot set its own, and nothing a delegate or the planner reads or writes changes them.
 
 Only the person's home settings file and the file named with `--settings` are read for it. A
 settings file in a clone arrives with the clone and is content, as a hook
@@ -2052,7 +2074,7 @@ are, so a project or local layer naming `swarm` is not obeyed and is reported.
 Decision D2: the setting is user scope only, for that reason.
 
 The board, the `team_board` tool and the messages between the delegates of a swarm are the clauses
-that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-57](#DELEGATE-57). They are built: the board
+that follow, [DELEGATE-37](#DELEGATE-37) to [DELEGATE-63](#DELEGATE-63). They are built: the board
 in `crates/core/src/board.rs`, the tool in `crates/agent/src/tools/team_board.rs`, and the messages in
 `crates/agent/src/messages.rs` and `crates/agent/src/tools/message.rs`. A clause that no test pins
 reads `verified-by: none` and is listed in [../../unverified-clauses.txt](../../unverified-clauses.txt).
@@ -2320,10 +2342,11 @@ its caller's choosing.
 <a id="DELEGATE-46"></a>
 ### DELEGATE-46: the messages a delegate sends and the messages held unread for it are bounded
 
-A delegate sends at most ten messages to one task in one run, and a message of more than 4,000
+By default a delegate sends at most ten messages to one task in one run, and a message of more than 4,000
 characters is refused whole, the numbers [MSG-10](session-messages.md#MSG-10) and
-[MSG-6](session-messages.md#MSG-6) give. At most eight messages are held unread for one delegate, and a
-ninth is refused to its sender as full. A refused send asks nobody. A person may also bound the whole
+[MSG-6](session-messages.md#MSG-6) give for a message between sessions. By default at most eight messages are held unread for one delegate, and a
+ninth is refused to its sender as full. A person may change the three figures for a team
+([DELEGATE-60](#DELEGATE-60) to [DELEGATE-62](#DELEGATE-62)). A refused send asks nobody. A person may also bound the whole
 board ([DELEGATE-54](#DELEGATE-54)), and the traffic across it is watched
 ([DELEGATE-55](#DELEGATE-55)).
 
@@ -2692,6 +2715,176 @@ from the inbox cannot lose or repeat a message.
 `verified-by: bravebot_agent::tools::tests::groups::the_mailbox_wait_reports_cancellation_before_a_held_message_and_a_timeout_before_nothing`
 `verified-by: bravebot_agent::tools::tests::groups::a_wait_changes_no_group`
 `verified-by: bravebot_agent::team_board::a_group_send_reaches_the_other_member_once_and_a_nonmember_is_refused`
+
+<a id="DELEGATE-58"></a>
+### DELEGATE-58: a person may set how many levels of delegates a turn may have, up to eight
+
+`maxDelegateDepth` is a whole number from one to eight, read from the person's home settings file
+and the file named with `--settings` and from no other layer, as `swarm` is
+([DELEGATE-36](#DELEGATE-36)). The nearest of those files that names it wins. Zero, a negative or
+fractional number, a string, `null`, a number above eight and the key inside another block leave
+the default of three. A project or local layer that names it is not obeyed and `doctor` reports it.
+
+The driver reads it when a turn starts and carries it in the turn's tree, so every delegate of the
+turn is held to the same depth ([DELEGATE-7](#DELEGATE-7)). A delegate, or the planner, cannot set
+or raise it.
+
+**Why eight.** A delegate's number is its path from the turn, and the path is stored in a fixed
+number of places. Past that a loop of delegates starting delegates is bounded by nothing but the
+ceiling on running ones. Eight is deep enough for any staged task and keeps the largest tree a
+setting can ask for short enough to read.
+
+`verified-by: bravebot_config::settings::the_delegation_bounds_have_the_defaults_and_maxima_the_spec_names`
+`verified-by: bravebot_config::settings::each_delegation_bound_is_a_count_up_to_its_maximum`
+`verified-by: bravebot_config::settings::a_checkout_naming_a_delegation_bound_is_not_obeyed`
+`verified-by: bravebot_config::lib::the_delegation_bounds_reach_the_configuration_with_their_defaults`
+`verified-by: bravebot_core::policy::the_turns_depth_figure_is_how_far_down_a_delegate_may_sit`
+`verified-by: bravebot_core::policy::a_delegate_cannot_raise_the_turns_depth_figure`
+`verified-by: bravebot_core::delegate::an_id_holds_a_path_as_deep_as_the_most_depth_and_no_deeper`
+`verified-by: bravebot_core::delegate::a_trees_depth_figure_defaults_to_three_and_is_held_to_the_most_depth`
+`verified-by: bravebot_agent::turn::a_lowered_max_delegate_depth_is_where_a_delegate_is_told_it_cannot_delegate`
+`verified-by: bravebot_cli::doctor::a_checkout_naming_a_delegation_bound_is_reported_with_the_key_and_the_file`
+
+<a id="DELEGATE-59"></a>
+### DELEGATE-59: a person may lower how many rounds a delegate may run
+
+`maxDelegateRounds` is a whole number from one to 200, read and refused as
+[DELEGATE-58](#DELEGATE-58) says, with a default of 200. It holds every kind's round limit and ceiling
+and a definition's `rounds:` to the smaller of their own figure and the setting
+([DELEGATE-6](#DELEGATE-6)). At 200 nothing changes, so the setting can only lower a bound. It does
+not change the bound `--max-rounds` gives a run nor the planner's own bound, and a delegate cannot
+set or raise it.
+
+**Why no more than 200.** A delegate is a run nobody watches, and 200 is the bound on an unwatched
+turn. A larger figure would let a loop of rounds run past the bound that protects the tree.
+
+`verified-by: bravebot_config::settings::each_delegation_bound_is_a_count_up_to_its_maximum`
+`verified-by: bravebot_core::policy::the_turns_rounds_figure_holds_every_delegate_and_a_delegate_reads_it`
+`verified-by: bravebot_agent::agents::a_lowered_rounds_ceiling_is_the_one_a_definition_is_told_it_was_held_to`
+`verified-by: bravebot_agent::turn::a_lowered_max_delegate_rounds_is_the_bound_a_delegate_carries`
+`verified-by: bravebot_agent::agents::a_lowered_max_delegate_rounds_is_what_a_definition_is_told_it_is_held_to`
+
+<a id="DELEGATE-60"></a>
+### DELEGATE-60: a person may set how many messages one task of a team may send to one other task in one run, up to 100
+
+`swarmMessagesPerTask` is a whole number from one to 100, read and refused as
+[DELEGATE-58](#DELEGATE-58) says, with a default of ten ([DELEGATE-46](#DELEGATE-46)). The driver
+reads it when a turn starts. The refusal a sender is given names the figure in force. A delegate
+cannot set or raise it.
+
+The bound counts the messages from one sender to one target. A sender at the bound to one task can
+still send to another task.
+
+**Why no more than 100.** A delegate in a loop could otherwise fill another's inbox or its own
+request, and a larger figure removes the protection the bound is for.
+
+`verified-by: bravebot_config::settings::each_delegation_bound_is_a_count_up_to_its_maximum`
+`verified-by: bravebot_agent::messages::the_per_task_bound_in_force_is_the_figure_the_turn_set`
+`verified-by: bravebot_agent::tools::tests::team_board::the_refusals_name_the_per_task_and_held_unread_figures_in_force`
+`verified-by: bravebot_agent::team_board::the_message_bounds_in_the_settings_hold_for_the_tasks_the_turn_starts`
+
+<a id="DELEGATE-61"></a>
+### DELEGATE-61: a person may set how many messages one task of a team may hold unread, up to 64
+
+`swarmMessagesHeldUnread` is a whole number from one to 64, read and refused as
+[DELEGATE-58](#DELEGATE-58) says, with a default of eight ([DELEGATE-46](#DELEGATE-46)). Past the
+figure a send is refused to its sender as full. A delegate cannot set or raise it.
+
+**Why no more than 64.** Each unread message is put in front of the receiving delegate's next
+request, so the figure bounds what one sender in a loop can put there.
+
+`verified-by: bravebot_config::settings::each_delegation_bound_is_a_count_up_to_its_maximum`
+`verified-by: bravebot_agent::messages::the_held_unread_bound_in_force_is_the_figure_the_turn_set`
+`verified-by: bravebot_agent::tools::tests::team_board::at_most_eight_messages_are_held_unread_for_one_task`
+
+<a id="DELEGATE-62"></a>
+### DELEGATE-62: a person may set how many characters a team's message may hold, up to 16,000
+
+`swarmMessageCharacters` is a whole number from one to 16,000, read and refused as
+[DELEGATE-58](#DELEGATE-58) says, with a default of 4,000. A team message longer than the figure is
+refused whole. The figure applies to messages between the tasks of a team only; the 4,000 characters a
+message between sessions may hold ([MSG-6](session-messages.md#MSG-6)) stays. The decision reads
+only the count of characters. A delegate cannot set or raise the figure.
+
+**Why no more than 16,000.** The text is put into another planner's request, so the figure bounds
+what a delegate in a loop can add to it each time.
+
+`verified-by: bravebot_config::settings::each_delegation_bound_is_a_count_up_to_its_maximum`
+`verified-by: bravebot_core::policy::the_turns_figure_bounds_a_team_message_and_a_delegate_reads_it`
+`verified-by: bravebot_agent::tools::tests::team_board::a_task_sends_at_most_ten_messages_to_one_task_and_no_text_over_the_bound`
+
+<a id="DELEGATE-63"></a>
+### DELEGATE-63: a task may name a pool of slots the person declared, and the driver starts it only while the pool has a slot free for it, across every board in the process
+
+The `resourcePools` setting is an object of pool name to a whole number above zero, for example
+`{"build": 2, "simulator": 1}`. Only the person's home settings file and the file named with
+`--settings` are read for it, for the reason [DELEGATE-36](#DELEGATE-36) gives for `swarm`: a
+settings file in a clone is content, so a project or local layer naming it is not obeyed and is
+reported. An entry whose count is not a whole number above zero is not a pool.
+
+A task of a board may name one pool in `pool`, from the names the settings declare. The gate reads
+it as it reads `kind` ([TEAMBOARD-1](tools/team-board.md#TEAMBOARD-1)) and refuses the whole board,
+before any task starts, when the name is not one the settings declare. A task that names none takes
+no slot. A pool is scheduling only. It grants no capability, changes no dependency, and does not
+lift the ceiling on running delegates ([DELEGATE-7](#DELEGATE-7)) or any bound of
+[DELEGATE-38](#DELEGATE-38), which a task that holds a slot meets as any task does. Waiting for a
+slot occupies no running delegate's place.
+
+A task takes its place in its pool's queue when the driver first finds it ready, which is when the
+board says every dependency is finished. Every board in the host process shares each pool's slots,
+and the pool serves its waiters in the order they became ready, whichever board they are on. A
+task is started only while it holds a slot. A task that waits does not hold back the ready tasks
+after it that take no slot or take one of another pool. The planner is told once, in a sentence the
+driver writes from the task id, the pool name and the count of slots in use, that a task waits and
+which pool is full, and the trail records the wait with the same two names.
+
+The slot is held by the delegate's own thread and given back as that thread ends, by any route:
+the delegate reports, fails, is stopped by a person or a bound, or its thread dies. Nothing gives a
+slot back by a call, so no route to an end can be the one that forgot to, and a slot is not given
+back twice. A task that waits when its turn ends, or is stopped, leaves the queue and never starts.
+A task set aside for good gives up its place. A board restored from a session record
+([DELEGATE-41](#DELEGATE-41)) takes new places: a task that was `running` is `waiting`, and every
+ready task with a pool queues behind what the pool already holds. A pool name read from a record is
+checked as the gate checks it, and a name the settings no longer declare sets the task `failed`.
+The turn that has a task waiting for a slot does not end while the task waits, except that a board
+held at a target of 0 ([DELEGATE-38](#DELEGATE-38)) starts nothing: its tasks give up their places,
+and its waiting tasks alone neither keep the turn open nor cause polling, as without pools. They
+queue again when the hold is lifted.
+
+**What the queue reads.** The task ids and pool names of boards the gate accepted, the counts the
+person's settings gave, and a counter the driver increments. No report, message, title or
+instruction.
+
+**Why.** A bound on delegates says how many run at once and nothing about what they run against.
+Two boards each building at the same time, or each driving the one simulator, need a limit the
+person states once and every board keeps. The queue lives in the process because the resource does.
+A limit that lived in a board would be a limit per board, which the person did not ask for.
+
+`verified-by: bravebot_config::settings::only_the_persons_files_name_resource_pools_and_only_by_positive_counts`
+`verified-by: bravebot_config::lib::resource_pools_reach_the_configuration_as_positive_counts`
+`verified-by: bravebot_core::policy::a_task_may_name_a_declared_pool_and_any_other_is_refused_whole`
+`verified-by: bravebot_core::policy::a_delegate_cannot_change_the_pools_its_turn_declared`
+`verified-by: bravebot_core::board::a_pool_is_a_name_and_survives_a_save`
+`verified-by: bravebot_agent::pools::slots_go_to_waiters_in_the_order_they_queued`
+`verified-by: bravebot_agent::pools::a_waiter_that_is_dropped_never_holds_a_slot_and_pools_are_apart`
+`verified-by: bravebot_agent::pools::capacity_is_not_leaked_by_tickets_that_came_and_went`
+`verified-by: bravebot_agent::pools::a_slot_is_given_back_when_the_thread_holding_it_panics`
+`verified-by: bravebot_agent::pools::a_turn_gives_up_the_place_of_a_task_that_is_no_longer_waiting`
+`verified-by: bravebot_agent::pools::a_slot_given_after_the_start_pass_is_seen_once`
+`verified-by: bravebot_agent::pools::a_task_id_reused_for_another_pool_takes_a_new_place`
+`verified-by: bravebot_agent::team_board::a_board_held_at_a_target_of_zero_gives_up_its_places_in_a_pool`
+`verified-by: bravebot_agent::team_board::a_replacement_board_reusing_a_waiting_tasks_id_for_a_task_with_no_pool_gives_the_place_up`
+`verified-by: bravebot_agent::team_board::a_retried_task_of_a_full_pool_starts_when_the_other_holder_gives_the_slot_up`
+`verified-by: bravebot_agent::tools::tests::team_board::a_pool_that_is_not_a_string_is_refused_before_a_board_is_declared`
+`verified-by: bravebot_agent::tools::tests::team_board::a_tasks_pool_is_offered_only_with_declared_pools_and_only_by_their_names`
+`verified-by: bravebot_agent::team_board::a_task_waits_for_a_slot_held_by_another_board_and_the_unpooled_task_starts_meanwhile`
+`verified-by: bravebot_agent::team_board::a_waiting_task_whose_turn_is_stopped_never_starts_and_leaves_the_queue`
+`verified-by: bravebot_agent::team_board::a_slot_comes_back_when_its_delegate_finishes_and_when_it_fails`
+`verified-by: bravebot_agent::team_board::a_restored_task_naming_a_pool_the_settings_no_longer_declare_is_failed`
+`verified-by: bravebot_agent::team_board::a_restored_board_waits_for_a_free_slot_before_it_starts_a_task`
+`verified-by: bravebot_agent::team_board::a_board_naming_an_undeclared_pool_is_refused_before_any_task_starts`
+`verified-by: bravebot_agent::team_board::a_pool_does_not_lift_the_ceiling_on_delegates_or_a_dependency`
+`verified-by: bravebot_agent::conversation::a_tasks_pool_survives_a_save_and_an_older_record_has_none`
 
 ## Guidance from a person
 

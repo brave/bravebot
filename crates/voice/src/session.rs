@@ -5,15 +5,69 @@ use crate::audio::{AudioIO, CpalAudio, SAMPLE_RATE};
 use crate::config::VoiceConfig;
 use crate::openai::OpenAiRealtime;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use crate::queue::{Lane, PushError, Queue};
+use bravebot_core::capability::{Capability, CapabilitySet};
+use bravebot_core::event::{NullSink, Sink};
+use bravebot_core::label::Label;
+use bravebot_core::policy::{Policy, ReleasePlan, Routing};
+use bravebot_core::slot::SlotId;
+use bravebot_core::value::Labelled;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+
+/// Events waiting for the UI. Streaming assistant text deltas are dropped oldest first beyond
+/// this; every other event is kept, and a UI that lets this many of them wait ends the session
+/// with an error rather than growing the queue ([`crate::queue`]).
+const EVENT_BOUND: usize = 256;
+
+/// Commands waiting for the session loop, which drains them every few milliseconds. None is
+/// dropped; `Stop` is queued past the bound.
+const COMMAND_BOUND: usize = 64;
 
 /// Chunk size for outgoing microphone audio (~100 ms at 24 kHz).
 const MIC_CHUNK_SAMPLES: usize = (SAMPLE_RATE as usize) / 10;
 
 /// Small sleep when neither audio nor provider had work, to avoid spinning a core.
 const IDLE_SLEEP: Duration = Duration::from_millis(5);
+
+/// The one slot the release plan of a voice session names: the planner's reply to a task the
+/// voice model handed over, on its way back to the voice model.
+pub const TASK_RESULT_SLOT: &str = "task_result";
+
+/// What the voice model is told when the release gate refuses a task's reply.
+///
+/// Written by the driver and never derived from the reply, so the voice model is not left
+/// waiting for a result that will not come.
+pub const TASK_RESULT_WITHHELD: &str =
+    "The result of the task could not be released to the voice session.";
+
+/// What the release plan of a voice session allows: one slot, [`TASK_RESULT_SLOT`], released
+/// from the label the planner's reply may carry to the voice model. The plan is fixed before
+/// any reply exists, so a reply cannot nominate another slot or another place for itself. The
+/// caller caps the reply's length before it reaches the session.
+fn task_result_plan() -> ReleasePlan {
+    ReleasePlan::new().allow(SlotId::new(TASK_RESULT_SLOT))
+}
+
+/// Pass a task's reply through the session's release gate.
+///
+/// The reply is labelled untrusted and private, because the session cannot know what the
+/// planner's context held: it may hold content read from files, the web or command output. The
+/// text is read only where the plan names the slot, and the gate records the release in the
+/// trail. Where the slot is not in the plan the gate refuses and the driver's fixed sentence is
+/// sent in its place. Nothing here looks at the bytes of the reply.
+fn release_task_result<S: Sink>(policy: Option<&mut Policy<'_, S>>, summary: String) -> String {
+    let Some(policy) = policy else {
+        return TASK_RESULT_WITHHELD.to_string();
+    };
+    let labelled = Labelled::new(summary, Label::untrusted_private());
+    match policy.declassify(&SlotId::new(TASK_RESULT_SLOT), labelled.label()) {
+        Ok(proof) => labelled.declassify(&proof),
+        Err(_) => TASK_RESULT_WITHHELD.to_string(),
+    }
+}
 
 /// Observable state of the voice-to-voice session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -62,6 +116,12 @@ pub enum VoiceEvent {
     Stopped,
 }
 
+impl Lane for VoiceEvent {
+    fn droppable(&self) -> bool {
+        matches!(self, Self::AssistantDelta(_))
+    }
+}
+
 /// Commands sent from the UI to the running voice session thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceCommand {
@@ -70,12 +130,58 @@ pub enum VoiceCommand {
     Stop,
 }
 
+impl Lane for VoiceCommand {
+    fn droppable(&self) -> bool {
+        false
+    }
+
+    fn urgent(&self) -> bool {
+        matches!(self, Self::Stop)
+    }
+}
+
+/// The session's side of the event queue. A send that finds the queue full of events that may not
+/// be dropped sets `overflowed`, which ends the session loop with an error.
+struct Events {
+    queue: Queue<VoiceEvent>,
+    overflowed: AtomicBool,
+}
+
+impl Events {
+    fn new() -> Self {
+        Self {
+            queue: Queue::new(EVENT_BOUND),
+            overflowed: AtomicBool::new(false),
+        }
+    }
+
+    fn send(&self, event: VoiceEvent) {
+        if self.queue.push(event) == Err(PushError::Full) {
+            self.overflowed.store(true, Ordering::Release);
+        }
+    }
+
+    fn overflowed(&self) -> bool {
+        self.overflowed.load(Ordering::Acquire)
+    }
+
+    /// The closing events, queued past the bound so the UI always sees the session end.
+    fn finish(&self, error: Option<String>) {
+        if let Some(message) = error {
+            self.queue.push_final(VoiceEvent::Error(message));
+        }
+        self.queue
+            .push_final(VoiceEvent::StateChanged(VoiceState::Off));
+        self.queue.push_final(VoiceEvent::Stopped);
+    }
+}
+
 /// Handle to a running background voice-to-voice session.
 pub struct VoiceHandle {
     model: String,
     voice: String,
-    cmd_tx: Sender<VoiceCommand>,
-    event_rx: Receiver<VoiceEvent>,
+    commands: Arc<Queue<VoiceCommand>>,
+    events: Arc<Events>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -97,48 +203,48 @@ impl VoiceHandle {
     pub fn start_live(config: VoiceConfig) -> Self {
         let model = config.model.clone();
         let voice = config.voice.clone();
-        let (cmd_tx, cmd_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
+        let commands = Arc::new(Queue::new(COMMAND_BOUND));
+        let events = Arc::new(Events::new());
+        let (cmd_rx, event_tx) = (Arc::clone(&commands), Arc::clone(&events));
 
         let worker = thread::Builder::new()
             .name("bravebot-voice".to_string())
             .spawn(move || {
-                drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Connecting)));
+                event_tx.send(VoiceEvent::StateChanged(VoiceState::Connecting));
                 let audio = match CpalAudio::open() {
                     Ok(audio) => audio,
                     Err(err) => {
-                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
-                        drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
-                        drop(event_tx.send(VoiceEvent::Stopped));
+                        event_tx.finish(Some(err.to_string()));
                         return;
                     }
                 };
-                if matches!(
-                    cmd_rx.try_recv(),
-                    Ok(VoiceCommand::Stop) | Err(TryRecvError::Disconnected)
-                ) {
-                    drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
-                    drop(event_tx.send(VoiceEvent::Stopped));
+                if matches!(cmd_rx.pop(), Some(VoiceCommand::Stop)) {
+                    event_tx.finish(None);
                     return;
                 }
                 let provider = match OpenAiRealtime::connect(&config) {
                     Ok(provider) => provider,
                     Err(err) => {
-                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
-                        drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
-                        drop(event_tx.send(VoiceEvent::Stopped));
+                        event_tx.finish(Some(err.to_string()));
                         return;
                     }
                 };
-                run_voice_loop(Box::new(provider), Box::new(audio), &cmd_rx, &event_tx);
+                run_voice_loop(
+                    Box::new(provider),
+                    Box::new(audio),
+                    &cmd_rx,
+                    &event_tx,
+                    task_result_plan(),
+                    &mut NullSink,
+                );
             })
             .ok();
 
         Self {
             model,
             voice,
-            cmd_tx,
-            event_rx,
+            commands,
+            events,
             worker,
         }
     }
@@ -150,21 +256,44 @@ impl VoiceHandle {
         model: String,
         voice: String,
     ) -> Self {
-        let (cmd_tx, cmd_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
+        Self::start_with_trail(provider, audio, model, voice, NullSink)
+    }
+
+    /// Like [`VoiceHandle::start_with`], recording the session's gate decisions to `sink`.
+    pub fn start_with_trail<S: Sink + Send + 'static>(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+        sink: S,
+    ) -> Self {
+        Self::start_gated(provider, audio, model, voice, task_result_plan(), sink)
+    }
+
+    fn start_gated<S: Sink + Send + 'static>(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+        plan: ReleasePlan,
+        mut sink: S,
+    ) -> Self {
+        let commands = Arc::new(Queue::new(COMMAND_BOUND));
+        let events = Arc::new(Events::new());
+        let (cmd_rx, event_tx) = (Arc::clone(&commands), Arc::clone(&events));
 
         let worker = thread::Builder::new()
             .name("bravebot-voice".to_string())
             .spawn(move || {
-                run_voice_loop(provider, audio, &cmd_rx, &event_tx);
+                run_voice_loop(provider, audio, &cmd_rx, &event_tx, plan, &mut sink);
             })
             .ok();
 
         Self {
             model,
             voice,
-            cmd_tx,
-            event_rx,
+            commands,
+            events,
             worker,
         }
     }
@@ -181,19 +310,19 @@ impl VoiceHandle {
 
     /// Non-blocking receive of the next [`VoiceEvent`].
     pub fn try_recv(&self) -> Option<VoiceEvent> {
-        self.event_rx.try_recv().ok()
+        self.events.queue.pop()
     }
 
     /// Mute or unmute microphone capture.
     pub fn set_muted(&self, muted: bool) {
-        drop(self.cmd_tx.send(VoiceCommand::SetMuted(muted)));
+        drop(self.commands.push(VoiceCommand::SetMuted(muted)));
     }
 
     /// Deliver the planner's completed answer for a delegated `run_task` call.
     pub fn complete_task(&self, call_id: String, summary: String) {
         drop(
-            self.cmd_tx
-                .send(VoiceCommand::TaskCompleted { call_id, summary }),
+            self.commands
+                .push(VoiceCommand::TaskCompleted { call_id, summary }),
         );
     }
 
@@ -203,7 +332,7 @@ impl VoiceHandle {
     /// worker observes `Stop` (or channel disconnect) as soon as connect returns, closes the
     /// provider/audio, and exits.
     pub fn stop(&mut self) {
-        drop(self.cmd_tx.send(VoiceCommand::Stop));
+        self.commands.push_final(VoiceCommand::Stop);
         drop(self.worker.take());
     }
 
@@ -211,7 +340,7 @@ impl VoiceHandle {
     ///
     /// Intended for tests that inspect mock provider state after shutdown.
     pub fn stop_and_join(&mut self) {
-        drop(self.cmd_tx.send(VoiceCommand::Stop));
+        self.commands.push_final(VoiceCommand::Stop);
         if let Some(worker) = self.worker.take() {
             drop(worker.join());
         }
@@ -224,10 +353,10 @@ impl Drop for VoiceHandle {
     }
 }
 
-fn emit_state(event_tx: &Sender<VoiceEvent>, current: &mut VoiceState, next: VoiceState) {
+fn emit_state(event_tx: &Events, current: &mut VoiceState, next: VoiceState) {
     if *current != next {
         *current = next;
-        drop(event_tx.send(VoiceEvent::StateChanged(next)));
+        event_tx.send(VoiceEvent::StateChanged(next));
     }
 }
 
@@ -235,7 +364,7 @@ fn handle_provider_event(
     event: ProviderEvent,
     provider: &mut dyn VoiceProvider,
     audio: &mut dyn AudioIO,
-    event_tx: &Sender<VoiceEvent>,
+    event_tx: &Events,
     state: &mut VoiceState,
     muted: bool,
     waiting_for_task: &mut bool,
@@ -265,13 +394,13 @@ fn handle_provider_event(
             }
         }
         ProviderEvent::UserTranscript { text, .. } => {
-            drop(event_tx.send(VoiceEvent::UserSaid(text)));
+            event_tx.send(VoiceEvent::UserSaid(text));
         }
         ProviderEvent::AssistantTextDelta { delta, .. } => {
-            drop(event_tx.send(VoiceEvent::AssistantDelta(delta)));
+            event_tx.send(VoiceEvent::AssistantDelta(delta));
         }
         ProviderEvent::AssistantTextDone { text, .. } => {
-            drop(event_tx.send(VoiceEvent::AssistantSaid(text)));
+            event_tx.send(VoiceEvent::AssistantSaid(text));
         }
         ProviderEvent::AssistantAudioDelta(samples) => {
             audio.queue_playback(&samples);
@@ -292,22 +421,38 @@ fn handle_provider_event(
         ProviderEvent::TaskRequested { call_id, task } => {
             *waiting_for_task = true;
             emit_state(event_tx, state, VoiceState::DelegatedTask);
-            drop(event_tx.send(VoiceEvent::RunTask { call_id, task }));
+            event_tx.send(VoiceEvent::RunTask { call_id, task });
         }
         ProviderEvent::Error(message) => {
-            drop(event_tx.send(VoiceEvent::Error(message)));
+            event_tx.send(VoiceEvent::Error(message));
         }
     }
 }
 
-fn run_voice_loop(
+#[expect(clippy::too_many_lines, reason = "one loop of one voice session")]
+fn run_voice_loop<S: Sink>(
     mut provider: Box<dyn VoiceProvider>,
     mut audio: Box<dyn AudioIO>,
-    cmd_rx: &Receiver<VoiceCommand>,
-    event_tx: &Sender<VoiceEvent>,
+    cmd_rx: &Queue<VoiceCommand>,
+    event_tx: &Events,
+    plan: ReleasePlan,
+    sink: &mut S,
 ) {
+    // The policy lives as long as the session so the trail holds every release. Routing is
+    // never read here: the voice session sends no effect that content could steer. Beginning
+    // fails only on empty routing, which is not the case; were it to fail, every reply is
+    // withheld.
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "voice realtime session");
+    let mut policy = Policy::begin(
+        routing,
+        plan,
+        CapabilitySet::from_iter(std::iter::empty::<Capability>()),
+        sink,
+    )
+    .ok();
     let mut state = VoiceState::Connecting;
-    drop(event_tx.send(VoiceEvent::StateChanged(state)));
+    event_tx.send(VoiceEvent::StateChanged(state));
 
     let mut muted = false;
     let mut waiting_for_task = false;
@@ -317,12 +462,12 @@ fn run_voice_loop(
         // 1. Drain UI commands.
         let mut should_stop = false;
         loop {
-            match cmd_rx.try_recv() {
-                Ok(VoiceCommand::Stop) | Err(TryRecvError::Disconnected) => {
+            match cmd_rx.pop() {
+                Some(VoiceCommand::Stop) => {
                     should_stop = true;
                     break;
                 }
-                Ok(VoiceCommand::SetMuted(next_muted)) => {
+                Some(VoiceCommand::SetMuted(next_muted)) => {
                     muted = next_muted;
                     audio.set_muted(muted);
                     if muted {
@@ -334,19 +479,19 @@ fn run_voice_loop(
                         emit_state(event_tx, &mut state, VoiceState::Listening);
                     }
                 }
-                Ok(VoiceCommand::TaskCompleted { call_id, summary }) => {
+                Some(VoiceCommand::TaskCompleted { call_id, summary }) => {
                     waiting_for_task = false;
                     emit_state(event_tx, &mut state, VoiceState::Thinking);
-                    if let Err(err) = provider.send(ClientCommand::SendToolResult {
-                        call_id,
-                        output: summary,
-                    }) {
-                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
+                    let output = release_task_result(policy.as_mut(), summary);
+                    if let Err(err) =
+                        provider.send(ClientCommand::SendToolResult { call_id, output })
+                    {
+                        event_tx.send(VoiceEvent::Error(err.to_string()));
                         should_stop = true;
                         break;
                     }
                 }
-                Err(TryRecvError::Empty) => break,
+                None => break,
             }
         }
         if should_stop {
@@ -363,7 +508,7 @@ fn run_voice_loop(
                     let take = mic_buf.len().min(MIC_CHUNK_SAMPLES);
                     let chunk: Vec<i16> = mic_buf.drain(..take).collect();
                     if let Err(err) = provider.send(ClientCommand::SendAudio(chunk)) {
-                        drop(event_tx.send(VoiceEvent::Error(err.to_string())));
+                        event_tx.send(VoiceEvent::Error(err.to_string()));
                         should_stop = true;
                         break;
                     }
@@ -396,9 +541,13 @@ fn run_voice_loop(
             Ok(None) => {}
             Err(VoiceError::Closed) => break,
             Err(err) => {
-                drop(event_tx.send(VoiceEvent::Error(err.to_string())));
+                event_tx.send(VoiceEvent::Error(err.to_string()));
                 break;
             }
+        }
+
+        if event_tx.overflowed() {
+            break;
         }
 
         if !did_work {
@@ -408,15 +557,20 @@ fn run_voice_loop(
 
     audio.clear_playback();
     provider.close();
-    drop(event_tx.send(VoiceEvent::StateChanged(VoiceState::Off)));
-    drop(event_tx.send(VoiceEvent::Stopped));
+    event_tx.finish(
+        event_tx
+            .overflowed()
+            .then(|| "the interface did not keep up with voice events".to_string()),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::audio::NullAudio;
+    use bravebot_core::event::{Event, RecordingSink};
     use std::collections::VecDeque;
+    use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
 
     struct MockProvider {
@@ -542,6 +696,111 @@ mod tests {
         assert!(recorded.contains(&ClientCommand::CancelResponse));
     }
 
+    /// A sink the test keeps a handle to after the session thread owns the policy.
+    #[derive(Clone, Default)]
+    struct SharedTrail(Arc<Mutex<RecordingSink>>);
+
+    impl Sink for SharedTrail {
+        fn emit(&mut self, event: Event) {
+            self.0.lock().unwrap().emit(event);
+        }
+
+        fn recording_for(&mut self, delegate: Option<bravebot_core::delegate::DelegateId>) {
+            self.0.lock().unwrap().recording_for(delegate);
+        }
+    }
+
+    fn run_one_task(plan: ReleasePlan, trail: &SharedTrail, summary: &str) -> Vec<ClientCommand> {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let provider = MockProvider {
+            incoming: VecDeque::from([ProviderEvent::TaskRequested {
+                call_id: "call_9".to_string(),
+                task: "list the crates".to_string(),
+            }]),
+            sent: Arc::clone(&sent),
+        };
+        let mut handle = VoiceHandle::start_gated(
+            Box::new(provider),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            plan,
+            trail.clone(),
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
+        handle.complete_task("call_9".to_string(), summary.to_string());
+        drain_until(&handle, |e| {
+            matches!(e, VoiceEvent::StateChanged(VoiceState::Thinking))
+        });
+        handle.stop_and_join();
+        sent.lock().unwrap().clone()
+    }
+
+    /// Rejects a loop that sends the reply without asking the gate: the trail would hold no
+    /// release for the slot.
+    #[test]
+    fn a_task_result_is_released_through_the_plan_and_the_trail_records_it() {
+        let trail = SharedTrail::default();
+        let sent = run_one_task(task_result_plan(), &trail, "Found 38 crates.");
+
+        assert!(sent.contains(&ClientCommand::SendToolResult {
+            call_id: "call_9".to_string(),
+            output: "Found 38 crates.".to_string(),
+        }));
+        let recorded = trail.0.lock().unwrap();
+        let releases: Vec<_> = recorded
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Declassified { slot, from, to, .. } => Some((slot.as_str(), *from, *to)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            releases,
+            [(
+                TASK_RESULT_SLOT,
+                Label::untrusted_private(),
+                Label::untrusted_public()
+            )]
+        );
+        assert!(recorded.clean());
+    }
+
+    /// Rejects a loop that falls back to sending the reply when the gate refuses, or that sends
+    /// nothing and leaves the voice model waiting.
+    #[test]
+    fn a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent() {
+        let trail = SharedTrail::default();
+        let sent = run_one_task(ReleasePlan::new(), &trail, "secret planner reply");
+
+        assert_eq!(
+            sent,
+            [ClientCommand::SendToolResult {
+                call_id: "call_9".to_string(),
+                output: TASK_RESULT_WITHHELD.to_string(),
+            }]
+        );
+        let recorded = trail.0.lock().unwrap();
+        assert_eq!(recorded.blocked().count(), 1);
+        assert!(
+            !recorded
+                .events()
+                .iter()
+                .any(|e| matches!(e, Event::Declassified { .. }))
+        );
+    }
+
+    /// Rejects a fallback that sends the reply when the session has no policy: with no gate to ask,
+    /// nothing leaves but the fixed sentence.
+    #[test]
+    fn a_task_result_is_withheld_when_the_session_has_no_policy() {
+        assert_eq!(
+            release_task_result::<NullSink>(None, "secret planner reply".to_string()),
+            TASK_RESULT_WITHHELD
+        );
+    }
+
     struct BlockingProvider {
         entered_tx: Option<Sender<()>>,
         release_rx: Option<Receiver<()>>,
@@ -563,6 +822,99 @@ mod tests {
         }
 
         fn close(&mut self) {}
+    }
+
+    /// A provider that produces events without end.
+    struct Flood {
+        make: fn(usize) -> ProviderEvent,
+        produced: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl VoiceProvider for Flood {
+        fn send(&mut self, _cmd: ClientCommand) -> Result<(), VoiceError> {
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+            let n = self
+                .produced
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(Some((self.make)(n)))
+        }
+
+        fn close(&mut self) {}
+    }
+
+    /// A UI that never reads events does not make the queue grow with streaming text: deltas are
+    /// dropped oldest first and the queue stays at its bound however many arrive.
+    #[test]
+    fn unread_streaming_deltas_are_bounded_and_do_not_stop_the_session() {
+        let produced = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(Flood {
+                make: |n| ProviderEvent::AssistantTextDelta {
+                    response_id: "r".to_string(),
+                    delta: format!("word{n} "),
+                },
+                produced: Arc::clone(&produced),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while produced.load(std::sync::atomic::Ordering::Relaxed) < 10 * EVENT_BOUND
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(produced.load(std::sync::atomic::Ordering::Relaxed) >= 10 * EVENT_BOUND);
+        let queued = handle.events.queue.len();
+        assert!(queued <= EVENT_BOUND, "{queued} events queued");
+        assert!(handle.events.queue.dropped() > 0, "deltas were dropped");
+        assert!(
+            !handle.events.overflowed(),
+            "dropping deltas is not an overflow"
+        );
+        handle.stop_and_join();
+    }
+
+    /// A UI that never reads events while the provider produces events that may not be dropped
+    /// ends the session with an error followed by `Off` and `Stopped`, and the queue never holds
+    /// more than its bound plus those closing events.
+    #[test]
+    fn unread_transcript_events_end_the_session_with_an_error_at_the_bound() {
+        let produced = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(Flood {
+                make: |n| ProviderEvent::UserTranscript {
+                    item_id: n.to_string(),
+                    text: format!("said {n}"),
+                },
+                produced: Arc::clone(&produced),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !handle.events.overflowed() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(handle.events.overflowed(), "the queue reached its bound");
+        handle.stop_and_join();
+        let queued = handle.events.queue.len();
+        assert!(queued <= EVENT_BOUND + 3, "{queued} events queued");
+        let mut seen = Vec::new();
+        while let Some(event) = handle.try_recv() {
+            seen.push(event);
+        }
+        assert!(
+            seen.iter()
+                .any(|e| matches!(e, VoiceEvent::Error(m) if m.contains("did not keep up"))),
+            "an error says the interface fell behind"
+        );
+        assert_eq!(seen.last(), Some(&VoiceEvent::Stopped));
     }
 
     #[test]
