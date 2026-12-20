@@ -14386,6 +14386,148 @@ fn each_checkout_is_a_numbered_workspace_under_the_state_directory() {
     assert_eq!(workspace.checkout().map(|c| c.id().to_string()), None);
 }
 
+/// CHECKOUT-5. A session numbers its checkouts past the `worktrees/` entries earlier sessions left
+/// in the repository, so seventeen leftover entries do not refuse the next checkout, and what was
+/// there is left as it was.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_is_numbered_past_the_entries_left_in_the_repository() {
+    let (scratch, state, workspace) =
+        repository_with_a_state_directory("checkout-for-left-entries", &[("README", "hello\n")]);
+    let mut sink = RecordingSink::new();
+    let policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    for number in 1..=17 {
+        let entry = scratch.path.join(format!(".git/worktrees/c{number}"));
+        std::fs::create_dir_all(&entry).expect("a leftover entry");
+        std::fs::write(entry.join("gitdir"), "/gone/.git\n").expect("gitdir");
+    }
+
+    let made = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect("a checkout where seventeen entries are left");
+
+    assert_eq!(made.checkout().expect("a checkout").id(), "c18");
+    assert_eq!(
+        std::fs::read_to_string(made.root().join("README")).expect("README"),
+        "hello\n"
+    );
+    for number in 1..=17 {
+        let gitdir = scratch
+            .path
+            .join(format!(".git/worktrees/c{number}/gitdir"));
+        assert_eq!(
+            std::fs::read_to_string(&gitdir).expect("the leftover entry"),
+            "/gone/.git\n",
+            "{gitdir:?}"
+        );
+    }
+}
+
+/// CHECKOUT-5, CHECKOUT-16. Directories under `checkouts/<key>` that an opening sweep leaves
+/// (here at a mode other than the claimed one) and a `worktrees/` entry numbered above them are
+/// all passed over, and a name that is not `c` and a number holds no number.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_is_numbered_past_the_directories_the_sweep_leaves() {
+    use std::os::unix::fs::PermissionsExt;
+    let (scratch, state, workspace) = repository_with_a_state_directory(
+        "checkout-for-left-directories",
+        &[("README", "hello\n")],
+    );
+    let mut sink = RecordingSink::new();
+    let policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    let keyed = state
+        .path
+        .canonicalize()
+        .unwrap()
+        .join("checkouts")
+        .join(bravebot_agent::home::key_for(workspace.root()));
+    std::fs::create_dir_all(&keyed).expect("keyed");
+    for directory in [
+        state.path.canonicalize().unwrap().join("checkouts"),
+        keyed.clone(),
+    ] {
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for number in 1..=17 {
+        let left = keyed.join(format!("c{number}"));
+        std::fs::create_dir(&left).expect("a leftover checkout");
+        std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    for name in ["c", "c9x", "x99", "c-5"] {
+        std::fs::create_dir(keyed.join(name)).expect("a name with no number");
+    }
+    std::fs::create_dir_all(scratch.path.join(".git/worktrees/c30")).expect("a higher entry");
+
+    let made = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect("a checkout where seventeen directories are left");
+
+    assert_eq!(made.checkout().expect("a checkout").id(), "c31");
+    assert_eq!(made.root(), keyed.join("c31"));
+    for number in 1..=17 {
+        let left = keyed.join(format!("c{number}"));
+        assert!(
+            std::fs::read_dir(&left).is_err() || std::fs::read_dir(&left).unwrap().count() == 0,
+            "{left:?} was written into"
+        );
+    }
+}
+
+/// CHECKOUT-5. Where the numbers a scan cannot see are all taken, the refusal names the last
+/// directory it tried, how many numbers it tried and how a person removes old checkouts, holds
+/// only driver-written text, and leaves what was there as it was. `worktrees/` is made unreadable,
+/// so the scan sees none of the seventeen entries and the retries are all used.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_refused_for_taken_numbers_names_the_path_the_count_and_the_removal() {
+    use std::os::unix::fs::PermissionsExt;
+    let (scratch, state, workspace) =
+        repository_with_a_state_directory("checkout-for-taken", &[("README", "hello\n")]);
+    let mut sink = RecordingSink::new();
+    let policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    let worktrees = scratch.path.join(".git/worktrees");
+    for number in 1..=17 {
+        std::fs::create_dir_all(worktrees.join(format!("c{number}"))).expect("an entry");
+    }
+    std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o300)).unwrap();
+    if std::fs::read_dir(&worktrees).is_ok() {
+        eprintln!("this account reads a directory it has no read permission on");
+        std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+
+    let refused = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect_err("every number is taken");
+
+    std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let keyed = state
+        .path
+        .canonicalize()
+        .unwrap()
+        .join("checkouts")
+        .join(bravebot_agent::home::key_for(workspace.root()));
+    let last = keyed.join("c17");
+    assert!(
+        refused.starts_with("No checkout was made"),
+        "the refusal's start: {refused}"
+    );
+    assert!(refused.contains(&last.display().to_string()), "{refused}");
+    assert!(refused.contains("17 checkout numbers"), "{refused}");
+    assert!(refused.contains("/checkouts remove"), "{refused}");
+    assert!(refused.contains("git worktree prune"), "{refused}");
+    for number in 1..=17 {
+        assert!(worktrees.join(format!("c{number}")).is_dir());
+        assert!(
+            !keyed.join(format!("c{number}")).exists(),
+            "a refused attempt left c{number}"
+        );
+    }
+}
+
 /// CHECKOUT-6. Where the session has no state directory a checkout is made under the system
 /// temporary directory, outside the working directory. Once the session's last workspace is
 /// gone its entry in the repository is gone, and the checkout is gone soon after, since ending a
