@@ -3759,6 +3759,11 @@ failure-rate-limited-for =
     }
 failure-unavailable = le service n'a pas pu répondre
 failure-refused = le service a rejeté la requête
+failure-refused-in-reply-invalid-request = le service a indiqué dans sa réponse, sans statut HTTP, que la requête n'était pas valide
+failure-refused-in-reply-too-large = le service a indiqué dans sa réponse, sans statut HTTP, que la requête était trop volumineuse
+failure-refused-in-reply-not-found = le service a indiqué dans sa réponse, sans statut HTTP, que ce que la requête désignait est introuvable
+failure-refused-in-reply-declined = le service a refusé, dans sa réponse et sans statut HTTP, d'écrire la réponse
+failure-refused-in-reply-context-full = la conversation a rempli la fenêtre du modèle pendant l'écriture de la réponse, ce que le service a indiqué dans sa réponse, sans statut HTTP
 failure-with-backend = { $what }, envoyée vers { $backend }
 failure-with-model = { $what }, avec le modèle { $model }
 failure-with-conceded = { $what }, les nouvelles tentatives ayant retiré { $fields }

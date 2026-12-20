@@ -5410,6 +5410,15 @@ failure-rate-limited-for =
     }
 failure-unavailable = the service could not answer
 failure-refused = the service rejected the request
+# A refusal the service reported in the body of a reply it had already answered with a success
+# status (BACKEND-37, TURN-19). Each says that no HTTP status came with it, and which refusal it was,
+# one of a closed set this program chose by comparing the service's code with a list. Every word is
+# this program's own.
+failure-refused-in-reply-invalid-request = the service said in its reply, with no HTTP status, that the request was not valid
+failure-refused-in-reply-too-large = the service said in its reply, with no HTTP status, that the request was too large
+failure-refused-in-reply-not-found = the service said in its reply, with no HTTP status, that what the request named was not found
+failure-refused-in-reply-declined = the service declined, in its reply and with no HTTP status, to write the reply
+failure-refused-in-reply-context-full = the conversation filled the model's window while the reply was being written, which the service said in its reply with no HTTP status
 # Said after a refused request, in this order: the status, the backend that sent it, the model the
 # turn ran on, the count of tries
 # and the request fields the retries left out (BACKEND-37). Every word is this program's own, chosen

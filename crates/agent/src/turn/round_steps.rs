@@ -707,6 +707,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
 ) -> Result<AfterReply, TurnError> {
     let Inputs { task, cancel, .. } = inputs;
     state.retries.asked_after_an_empty_reply = false;
+    state.retries.asked_after_a_reply_refused_it = false;
     // The backend carries no call out of a reply the ceiling stopped (BACKEND-42),
     // and one that did would be a call nobody finished writing.
     if completion.cut_off.is_some() {
@@ -1716,6 +1717,10 @@ pub(super) struct Retries {
     pub(super) refused: Option<BackendError>,
     /// Whether the last request went out because the one before it came back empty (TURN-6).
     pub(super) asked_after_an_empty_reply: bool,
+    /// Whether the last request went out because the one before it was refused in the body of a
+    /// reply the service had already answered (TURN-19). Cleared by an answered request, so a long
+    /// turn can come back from more than one, and a second refusal in a row is the turn's failure.
+    pub(super) asked_after_a_reply_refused_it: bool,
     /// Which kinds of ceiling stop the run of stops this request belongs to has asked about
     /// (TURN-7). Each kind is asked about once, so a run of stops costs at most two more requests.
     pub(super) asked_after_a_ceiling_stop: AskedAfterCeilingStops,
@@ -1819,6 +1824,16 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
         {
             retries.compacted_after_a_refusal = true;
             retries.refused = Some(error);
+            return Ok(Recovery::Retry);
+        }
+        // A refusal the service reported in the body of a reply it had begun, which no status told
+        // and which a transient failure's retry does not cover. Asked again once, as a request that
+        // failed in transit is, and not again until a request has been answered: a turn that has
+        // done hours of work should not end on the first one, and one the service keeps refusing
+        // costs one more request (TURN-19). Decided from the closed failure the client compared the
+        // code with, so nothing the reply wrote reaches it.
+        Err(error) if error.refused_in_the_reply() && !retries.asked_after_a_reply_refused_it => {
+            retries.asked_after_a_reply_refused_it = true;
             return Ok(Recovery::Retry);
         }
         Err(error) if error.is_empty_reply() && !retries.asked_after_an_empty_reply => {
@@ -3392,6 +3407,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
 mod tests {
     use super::*;
     use crate::report::{RecordingReporter, Why};
+    use bravebot_aichat::anthropic::protocol::Failure;
     use bravebot_aichat::responses::protocol::Refusal;
     use bravebot_aichat::{AccountFailure, ChatError, RenewalFailure};
     use bravebot_core::capability::{Capability, CapabilitySet};
@@ -3523,6 +3539,91 @@ mod tests {
         let mut window = Moves::default();
         after_a_failure(refusal(), &mut window);
         assert!(window.why.is_empty());
+    }
+
+    /// TURN-19: a refusal the service reported in the body of a reply is sent again once, and not
+    /// again until a request has been answered. The window filling is not sent again, and neither is a
+    /// failure that is not a refusal.
+    ///
+    /// Rejects no retry (a long turn ends on its first refusal), a retry every time (a service that
+    /// keeps refusing costs a request a round without end), a count that an answered request does not
+    /// clear (a long turn comes back from one refusal only), and a retry of a window that filled.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_refusal_reported_in_the_reply_is_asked_again_once_until_a_request_is_answered() {
+        let refused = || {
+            BackendError::from(ChatError::Reported {
+                failure: Failure::NotFound,
+            })
+        };
+        let mut retries = Retries::default();
+        let again = |error: BackendError, retries: &mut Retries| {
+            let mut config = Config::from_lookup(|key| match key {
+                "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+                "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+                "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
+                _ => None,
+            })
+            .expect("config");
+            config.fallback_model = None;
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "ask a model");
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::WebFetch]),
+                &mut sink,
+            )
+            .expect("a policy");
+            let recovered = recover_from_failed_request(
+                Err(error),
+                &ChatRequest::new("m", vec![Message::user("hello")]),
+                &config,
+                &mut policy,
+                &mut Conversation::new(),
+                &mut RecordingReporter::default(),
+                0,
+                &mut None,
+                retries,
+                false,
+                false,
+                true,
+            );
+            matches!(recovered, Ok(Recovery::Retry))
+        };
+        assert!(
+            again(refused(), &mut retries),
+            "the first refusal ended the turn"
+        );
+        assert!(
+            !again(refused(), &mut retries),
+            "a second refusal in a row was sent again"
+        );
+        // A request that was answered clears it, as after_a_reply does.
+        retries.asked_after_a_reply_refused_it = false;
+        assert!(
+            again(refused(), &mut retries),
+            "a later refusal ended the turn"
+        );
+        let filled = || {
+            BackendError::from(ChatError::Reported {
+                failure: Failure::ContextFull,
+            })
+        };
+        assert!(
+            !again(filled(), &mut Retries::default()),
+            "a full window was sent again unchanged"
+        );
+        let unlisted = || {
+            BackendError::from(ChatError::Reported {
+                failure: Failure::Unknown,
+            })
+        };
+        assert!(
+            !again(unlisted(), &mut Retries::default()),
+            "an unlisted failure was sent again"
+        );
     }
 
     /// RETRIEVE-19. A large window gets no more excerpts than the ceiling; a small one gets a

@@ -10,7 +10,7 @@
 //! environment and the user's own settings file before any turn starts, and nothing a model says can
 //! reach it.
 
-use crate::outcome::{BackendKind, Category, Diagnosis, RetrySetting};
+use crate::outcome::{BackendKind, Category, Diagnosis, RefusalKind, RetrySetting};
 use bravebot_aichat::anthropic::AnthropicClient;
 use bravebot_aichat::anthropic::protocol::Failure;
 use bravebot_aichat::call::Conceded;
@@ -526,6 +526,15 @@ impl BackendError {
             },
         };
         match self {
+            // The refusal the service reported in the body of a reply it had already answered, kept
+            // as the closed kind the client compared its code with, since no status came with it
+            // to say which refusal it was (BACKEND-37).
+            Self::Aichat(ChatError::Reported { failure }) if category == Category::Refused => {
+                match refusal_kind(*failure) {
+                    Some(kind) => Diagnosis::of(category).with_refusal(kind),
+                    None => Diagnosis::of(category),
+                }
+            }
             // Beside the category, which is the class of the failure, for a front end that words
             // it as the account's own sentence (CHATGPT-8). The value was chosen by the step that
             // failed, or by the client that sent the request comparing a code with the closed
@@ -607,6 +616,22 @@ impl BackendError {
         }
     }
 
+    /// Whether the service refused the request in the body of a reply it had already answered with
+    /// a success status, so that no status says which refusal it was (TURN-19).
+    ///
+    /// Decided from the closed failure the client compared the service's code with, never from what
+    /// the reply wrote. The one that filled the model's window is not here: it is a refusal of the
+    /// body and has its own answer, a shorter conversation (COMPACT-14).
+    pub fn refused_in_the_reply(&self) -> bool {
+        match self {
+            Self::Aichat(ChatError::Reported { failure }) => {
+                refusal_kind(*failure).is_some() && *failure != Failure::ContextFull
+            }
+            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_in_the_reply(),
+            _ => false,
+        }
+    }
+
     /// Whether the service answered 413, the status it uses to say the body is larger than it will
     /// take (COMPACT-20).
     ///
@@ -638,6 +663,27 @@ impl BackendError {
             Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.is_empty_reply(),
             _ => false,
         }
+    }
+}
+
+/// The refusal a failure the service reported in a reply stands for, where it is one.
+///
+/// One match over the closed set of failures, so a failure added to the set has to be placed here.
+fn refusal_kind(failure: Failure) -> Option<RefusalKind> {
+    match failure {
+        Failure::InvalidRequest => Some(RefusalKind::InvalidRequest),
+        Failure::RequestTooLarge => Some(RefusalKind::RequestTooLarge),
+        Failure::NotFound => Some(RefusalKind::NotFound),
+        Failure::Refusal => Some(RefusalKind::Declined),
+        Failure::ContextFull => Some(RefusalKind::ContextFull),
+        Failure::Authentication
+        | Failure::Permission
+        | Failure::Billing
+        | Failure::RateLimit
+        | Failure::Api
+        | Failure::Overloaded
+        | Failure::Timeout
+        | Failure::Unknown => None,
     }
 }
 
@@ -5634,6 +5680,57 @@ mod tests {
         ] {
             assert!(!reported(failure).refused_the_body(), "{failure}");
         }
+    }
+
+    /// TURN-19, BACKEND-37: a refusal the service reported in the body of a reply says which of five
+    /// it was, and the four that a second request is not known to be refused again are sent again,
+    /// while the window filling is answered by a shorter conversation and a failure that is not a
+    /// refusal is neither.
+    ///
+    /// Rejects a diagnosis that drops the kind (so the line cannot say which refusal it was), a kind
+    /// given to a failure that is not a refusal, a retry that also takes the window filling (which
+    /// would resend a conversation that cannot fit), and a retry that takes a refusal that came as a
+    /// status, which COMPACT-14 and the client's own rules decide.
+    #[test]
+    fn a_refusal_reported_in_the_reply_is_told_by_its_kind_and_the_window_filling_is_not_asked_again()
+     {
+        use crate::outcome::RefusalKind;
+        let reported = |failure| BackendError::from(ChatError::Reported { failure });
+        for (failure, kind, asked_again) in [
+            (Failure::InvalidRequest, RefusalKind::InvalidRequest, true),
+            (Failure::RequestTooLarge, RefusalKind::RequestTooLarge, true),
+            (Failure::NotFound, RefusalKind::NotFound, true),
+            (Failure::Refusal, RefusalKind::Declined, true),
+            (Failure::ContextFull, RefusalKind::ContextFull, false),
+        ] {
+            let error = reported(failure);
+            assert_eq!(error.diagnosis().in_reply, Some(kind), "{failure}");
+            assert_eq!(error.refused_in_the_reply(), asked_again, "{failure}");
+            // Kept through the wrapper the call driver puts round it, as the category is.
+            let counted = reported(failure).counted(1, None, None);
+            assert_eq!(counted.diagnosis().in_reply, Some(kind), "{failure}");
+            assert_eq!(counted.refused_in_the_reply(), asked_again, "{failure}");
+        }
+        for failure in [
+            Failure::Authentication,
+            Failure::RateLimit,
+            Failure::Overloaded,
+            Failure::Unknown,
+        ] {
+            let error = reported(failure);
+            assert_eq!(error.diagnosis().in_reply, None, "{failure}");
+            assert!(!error.refused_in_the_reply(), "{failure}");
+        }
+        // A refusal that arrived as a status has its status and no kind, and is not asked again here.
+        let status = BackendError::from(ChatError::Egress(bravebot_net::EgressError::Status {
+            url: "https://api.example.invalid/v1/messages".to_string(),
+            status: 400,
+            retry_after: None,
+            body: None,
+        }));
+        assert_eq!(status.diagnosis().in_reply, None);
+        assert_eq!(status.diagnosis().status, Some(400));
+        assert!(!status.refused_in_the_reply());
     }
 
     /// One request answered with `reply` as `content_type`, with what it carried handed back.

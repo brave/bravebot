@@ -3321,6 +3321,12 @@ fn failed_turn(diagnosis: Diagnosis) -> String {
         "{FAILED_TURN} Failure category: {}.",
         diagnosis.category.name()
     );
+    // Which refusal the service reported in the body of a reply, in the driver's words for one of a
+    // closed set the client chose, so the planner can tell a request it must change from a refusal
+    // that came from nowhere it can act on (TURN-13).
+    if let Some(kind) = diagnosis.in_reply {
+        note.push_str(&format!(" Refusal: {}.", refusal_in_the_reply(kind)));
+    }
     if caused && let Some(cause) = transport_cause(diagnosis) {
         note.push_str(&format!(" Cause: {cause}."));
     }
@@ -3336,6 +3342,21 @@ fn failed_turn(diagnosis: Diagnosis) -> String {
         note.push_str(" A new message from the person continues from what was already done.");
     }
     note
+}
+
+/// A refusal the service reported in the body of a reply, in the driver's words. One of a closed set
+/// the client chose by comparing the service's code with a list, so nothing the service wrote is in it.
+fn refusal_in_the_reply(kind: crate::outcome::RefusalKind) -> &'static str {
+    use crate::outcome::RefusalKind;
+    match kind {
+        RefusalKind::InvalidRequest => "the service said the request was not valid",
+        RefusalKind::RequestTooLarge => "the service said the request was too large",
+        RefusalKind::NotFound => "the service said what the request named was not found",
+        RefusalKind::Declined => "the service declined to write the reply",
+        RefusalKind::ContextFull => {
+            "the conversation filled the model's window while the reply was being written"
+        }
+    }
 }
 
 /// Which part of the request a transport failure ended, in the driver's words, with the gap in
@@ -4798,6 +4819,62 @@ mod tests {
             failed_turn(Diagnosis::of(Category::Unauthorized).after(0)),
             "the AWS sign-in mark reached the planner"
         );
+    }
+
+    /// TURN-13, BACKEND-37: a refusal the service reported in the body of a reply is told to the
+    /// planner as the kind it was, in the driver's fixed words, so a planner can tell a request it must
+    /// change from a refusal it cannot act on. A refusal with a status, and every other failure, keep
+    /// the category and the count alone, and the status is still not said.
+    ///
+    /// Rejects a note that says the category alone for a reported refusal (the planner cannot tell
+    /// which it was), one sentence for all five kinds, and a kind said for a failure that has none.
+    #[test]
+    fn the_note_about_a_failed_turn_names_a_refusal_reported_in_the_reply() {
+        use crate::outcome::{Category, RefusalKind};
+        let mut notes = Vec::new();
+        for (kind, said) in [
+            (
+                RefusalKind::InvalidRequest,
+                "the service said the request was not valid",
+            ),
+            (
+                RefusalKind::RequestTooLarge,
+                "the service said the request was too large",
+            ),
+            (
+                RefusalKind::NotFound,
+                "the service said what the request named was not found",
+            ),
+            (
+                RefusalKind::Declined,
+                "the service declined to write the reply",
+            ),
+            (
+                RefusalKind::ContextFull,
+                "the conversation filled the model's window while the reply was being written",
+            ),
+        ] {
+            let note = failed_turn(Diagnosis::of(Category::Refused).with_refusal(kind).after(1));
+            assert!(
+                note.ends_with(&format!(
+                    "Failure category: refused. Refusal: {said}. Requests sent for the failed call: 1."
+                )),
+                "{note}"
+            );
+            notes.push(note);
+        }
+        notes.sort();
+        notes.dedup();
+        assert_eq!(notes.len(), 5);
+
+        let with_a_status = failed_turn(Diagnosis::of(Category::Refused).with_status(400).after(1));
+        assert!(
+            with_a_status
+                .ends_with("Failure category: refused. Requests sent for the failed call: 1."),
+            "{with_a_status}"
+        );
+        let other = failed_turn(Diagnosis::of(Category::Unavailable).after(1));
+        assert!(!other.contains("Refusal:"), "{other}");
     }
 
     /// TURN-13, BACKEND-37: the note about a transport failure says which part of the request it

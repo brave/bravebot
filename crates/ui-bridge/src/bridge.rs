@@ -7513,7 +7513,8 @@ impl bravebot_agent::servers::Asker for FollowingTheMode<'_> {
 ///
 /// `failureMessage` is the agent's own failure line for a request that did not get through, for a
 /// reply that went quiet past the gap, for a reply that reached its output limit, for a
-/// configured gateway's 404 and for an account with no credit or at its spending limit, from the one
+/// configured gateway's 404, for an account with no credit or at its spending limit and for a
+/// refusal reported in the body of a reply, from the one
 /// function the terminal's line is made by ([`bravebot_session::sessions::failure_words`]), so the
 /// window says the cause, the figure, the setting and the next step in the same words and keeps no
 /// table of them (BACKEND-37). It is joined into one sentence, as the card says a failure, and is
@@ -7608,7 +7609,8 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
 /// Whether the window is sent the agent's line for a failure, chosen by its closed category and
 /// cause: a request that did not get through, a reply that went quiet past the gap, a reply
 /// that reached its output limit, a configured gateway's 404, which has no endpoint for the
-/// model and account, and an account with no credit or at its spending limit.
+/// model and account, an account with no credit or at its spending limit, and a refusal the service
+/// reported in the body of a reply, whose kind only that line says.
 fn says_the_agents_line(diagnosis: bravebot_agent::Diagnosis) -> bool {
     matches!(
         diagnosis.category,
@@ -7617,6 +7619,7 @@ fn says_the_agents_line(diagnosis: bravebot_agent::Diagnosis) -> bool {
             | bravebot_agent::Category::Billing
     ) || bravebot_session::sessions::went_quiet_past_the_gap(diagnosis)
         || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis)
+        || diagnosis.in_reply.is_some()
 }
 
 /// The terminal's words as the window draws them, and the words they write between backticks. The
