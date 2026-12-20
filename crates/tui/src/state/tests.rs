@@ -9837,7 +9837,7 @@ fn a_trail_skips_what_a_command_said_while_the_turn_worked() {
 fn trail_lines_that_arrive_in_parts_add_to_what_the_entry_has() {
     let mut s = session();
     s.type_char('a');
-    s.submit().expect("submitted");
+    assert!(s.submit().is_some(), "the prompt was not submitted");
     let line = |text: &str| bravebot_session::audit::TrailLine {
         text: text.into(),
         blocked: false,

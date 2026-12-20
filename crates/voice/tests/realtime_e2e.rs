@@ -102,14 +102,18 @@ fn accept_within_deadline(listener: &TcpListener) -> std::net::TcpStream {
                 tcp.set_nonblocking(false).unwrap();
                 return tcp;
             }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(err) => {
+                assert_eq!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock,
+                    "accept failed: {err}"
+                );
                 assert!(
                     Instant::now() < deadline,
                     "no connection reached the stand-in server: the client failed before it dialed"
                 );
                 thread::sleep(Duration::from_millis(5));
             }
-            Err(err) => panic!("accept failed: {err}"),
         }
     }
 }

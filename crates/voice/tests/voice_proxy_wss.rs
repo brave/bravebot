@@ -70,10 +70,12 @@ fn a_wss_voice_mint_goes_to_the_configured_proxy_and_is_not_held_to_loopback() {
     };
     let mut sink = NullSink;
     let outcome = OpenAiRealtime::connect(&config, &Permissions::default(), &mut sink);
-    let shown = outcome
-        .err()
-        .expect("the proxy refused the tunnel")
-        .to_string();
+    let refusal = outcome.err().map(|err| err.to_string());
+    assert!(
+        refusal.is_some(),
+        "the proxy refused the tunnel, so the connection must fail"
+    );
+    let shown = refusal.unwrap_or_default();
     assert!(
         !shown.contains("does not resolve to this machine") && !shown.contains("plain ws"),
         "the https mint was held to the loopback rule: {shown}"
