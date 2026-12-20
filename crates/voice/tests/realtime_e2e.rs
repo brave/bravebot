@@ -7,6 +7,8 @@
 #![allow(clippy::unwrap_used, reason = "integration tests unwrap fixture setup")]
 
 use bravebot_config::Secret;
+use bravebot_core::event::{Event, NullSink, RecordingSink};
+use bravebot_core::permissions::{Anchors, Permissions};
 use bravebot_net::websocket::{WebSocket, WsMessage};
 use bravebot_voice::audio::{AudioIO, CpalAudio, NullAudio};
 use bravebot_voice::config::{VoiceConfig, VoiceProviderKind};
@@ -87,9 +89,38 @@ struct MintRequest {
     body: String,
 }
 
+/// Accept one connection on `listener`, or panic with a message if none comes within five seconds,
+/// so a client that failed before it dialed fails its test and does not leave the server's thread
+/// blocked in `accept` for whoever joins it.
+fn accept_within_deadline(listener: &TcpListener) -> std::net::TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match listener.accept() {
+            Ok((tcp, _)) => {
+                listener.set_nonblocking(false).unwrap();
+                tcp.set_nonblocking(false).unwrap();
+                return tcp;
+            }
+            Err(err) => {
+                assert_eq!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock,
+                    "accept failed: {err}"
+                );
+                assert!(
+                    Instant::now() < deadline,
+                    "no connection reached the stand-in server: the client failed before it dialed"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
 /// Serve one plain HTTP `POST` on `listener` and answer it with `reply` as JSON.
 fn serve_mint(listener: &TcpListener, reply: &str, seen: &Mutex<MintRequest>) {
-    let (mut tcp, _) = listener.accept().unwrap();
+    let mut tcp = accept_within_deadline(listener);
     tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut raw = Vec::new();
     let mut byte = [0_u8; 1];
@@ -252,7 +283,8 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
         instructions: "delegate tools".to_string(),
     };
 
-    let provider = OpenAiRealtime::connect(&config).unwrap();
+    let provider =
+        OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink).unwrap();
     let mic_samples = vec![111_i16, -222, 333, -444];
     let mic_queue = Arc::new(Mutex::new(VecDeque::from(mic_samples.clone())));
     let played = Arc::new(Mutex::new(Vec::new()));
@@ -375,6 +407,160 @@ fn start_peer_that_never_reads(
     )
 }
 
+/// A session whose rules deny `WebFetch` refuses the voice connection, and nothing is dialed: the
+/// listener never sees the mint request. The regression it rejects is a connection built on its
+/// own policy, which ignores the session's rules.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_session_that_denies_web_fetch_refuses_the_voice_connection_before_anything_is_dialed() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let (denying, rejected) =
+        Permissions::parse(&["WebFetch".to_string()], &[], &[], &Anchors::none());
+    assert!(rejected.is_empty(), "{rejected:?}");
+    let mut sink = RecordingSink::new();
+    let Err(err) = OpenAiRealtime::connect(
+        &config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        &denying,
+        &mut sink,
+    ) else {
+        panic!("a denied WebFetch still connected");
+    };
+    assert!(err.to_string().contains("127.0.0.1"), "{err}");
+    assert!(
+        matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "something dialed the endpoint"
+    );
+    assert!(
+        sink.events().iter().any(Event::is_refusal),
+        "{:?}",
+        sink.events()
+    );
+}
+
+/// A session whose rules ask about the endpoint's host refuses the voice connection, and nothing is
+/// dialed. The connection is made on a thread that cannot put a question to anybody, so a rule that
+/// says "ask" cannot be answered and the connection is not made. The regression it rejects is a
+/// connection that reads only `deny` rules, so that an `ask` rule changes nothing and the host is
+/// reached with nobody asked. The refusal names the host and says an ask rule covers it, and it is
+/// in the session's trace.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_session_with_an_ask_rule_for_the_host_refuses_the_voice_connection_before_anything_is_dialed()
+{
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let (asking, rejected) = Permissions::parse(
+        &[],
+        &["WebFetch(domain:127.0.0.1)".to_string()],
+        &[],
+        &Anchors::none(),
+    );
+    assert!(rejected.is_empty(), "{rejected:?}");
+    let mut sink = RecordingSink::new();
+    let Err(err) = OpenAiRealtime::connect(
+        &config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        &asking,
+        &mut sink,
+    ) else {
+        panic!("an ask rule for the host still connected");
+    };
+    let shown = err.to_string();
+    assert!(shown.contains("127.0.0.1"), "{shown}");
+    assert!(shown.contains("ask rule"), "{shown}");
+    assert!(
+        matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "something dialed the endpoint"
+    );
+    assert!(
+        sink.events().iter().any(Event::is_refusal),
+        "{:?}",
+        sink.events()
+    );
+}
+
+/// An `allow` rule for the host, and an `ask` rule for another host, leave the connection as it
+/// was. The regression it rejects is a refusal for any rule that matched, or for any ask rule
+/// whatever its host, which would stop a person who wrote `allow` or an unrelated `ask` from using
+/// voice.
+#[test]
+fn an_allow_rule_for_the_host_and_an_ask_rule_for_another_host_leave_the_connection_made() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let (tcp, _) = listener.accept().unwrap();
+        let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        drop(ws);
+    });
+    let (rules, rejected) = Permissions::parse(
+        &[],
+        &["WebFetch(domain:elsewhere.example)".to_string()],
+        &["WebFetch(domain:127.0.0.1)".to_string()],
+        &Anchors::none(),
+    );
+    assert!(rejected.is_empty(), "{rejected:?}");
+    let mut sink = RecordingSink::new();
+    let outcome = OpenAiRealtime::connect(
+        &config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        &rules,
+        &mut sink,
+    );
+    // Checked before the server thread is joined, so a connection refused here fails the test and
+    // does not leave it waiting for a request that was never made.
+    // The peer's early close may fail the first frame; a refusal by the rules would name the rule.
+    if let Err(err) = &outcome {
+        assert!(!err.to_string().contains("rule"), "{err}");
+    }
+    assert!(
+        !sink.events().iter().any(Event::is_refusal),
+        "{:?}",
+        sink.events()
+    );
+    server.join().unwrap();
+}
+
+/// The connection's host appears in the session's trace, so a person reading it sees where the
+/// voice session connected. The regression it rejects is a connection that records to a sink of
+/// its own, which the session never reads.
+#[test]
+fn the_voice_connection_is_recorded_in_the_sessions_trace_with_its_host() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        drop(ws);
+    });
+    let mut sink = RecordingSink::new();
+    // Whether the peer's early close fails the first frame is not what this test is about.
+    drop(OpenAiRealtime::connect(
+        &config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        &Permissions::default(),
+        &mut sink,
+    ));
+    server.join().unwrap();
+    assert!(
+        sink.events().iter().any(|event| matches!(
+            event,
+            Event::GatePassed { gate: "network", detail } if detail.contains("127.0.0.1")
+        )),
+        "{:?}",
+        sink.events()
+    );
+}
+
 fn config_for(endpoint: String) -> VoiceConfig {
     VoiceConfig {
         provider: VoiceProviderKind::OpenAiRealtime,
@@ -401,7 +587,12 @@ fn stalled_network_write_does_not_delay_barge_in_or_playback() {
             json!({ "type": "input_audio_buffer.speech_started" }),
         ],
     );
-    let provider = OpenAiRealtime::connect(&config_for(endpoint)).unwrap();
+    let provider = OpenAiRealtime::connect(
+        &config_for(endpoint),
+        &Permissions::default(),
+        &mut NullSink,
+    )
+    .unwrap();
 
     // 16 MiB of microphone audio, far more than the socket buffers hold, so the writer stalls.
     let mic_queue = Arc::new(Mutex::new(VecDeque::from(vec![1_i16; 8 * 1024 * 1024])));
@@ -459,7 +650,11 @@ fn failed_network_write_ends_the_session_with_an_error() {
         let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
         drop(ws);
     });
-    let provider = OpenAiRealtime::connect(&config_for(format!("ws://127.0.0.1:{port}/realtime")));
+    let provider = OpenAiRealtime::connect(
+        &config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        &Permissions::default(),
+        &mut NullSink,
+    );
     // The peer may already have gone by the time the first frame is written.
     let Ok(provider) = provider else {
         server.join().unwrap();
@@ -541,7 +736,7 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
         api_key: Secret::new("sk-redirect-key"),
         instructions: "x".to_string(),
     };
-    let Err(err) = OpenAiRealtime::connect(&config) else {
+    let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("a redirected mint reply was accepted");
     };
     assert!(!err.to_string().contains("sk-redirect-key"), "{err}");
@@ -622,7 +817,7 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
         api_key: Secret::new("sk-oversize-key"),
         instructions: "x".to_string(),
     };
-    let Err(err) = OpenAiRealtime::connect(&config) else {
+    let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("an oversized mint reply was accepted");
     };
     let message = err.to_string();

@@ -11,8 +11,9 @@ use crate::queue::{Lane, PushError, Queue};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bravebot_core::capability::{Capability, CapabilitySet};
-use bravebot_core::event::NullSink;
+use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
+use bravebot_core::permissions::{Decision, Permissions, Ruling};
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::url::host_of;
 use bravebot_net::websocket::{WebSocket, WsMessage, WsReader, WsWriter};
@@ -95,20 +96,41 @@ impl OpenAiRealtime {
     /// refuses redirects so the key is never re-sent. The WebSocket upgrade request carries the
     /// minted secret and never the key. The secret is carried to the upgrade request and is
     /// refused when absent or empty; nothing here branches on what else the reply says.
-    pub fn connect(config: &VoiceConfig) -> Result<Self, VoiceError> {
+    ///
+    /// The connection is made under the session's own rules: `permissions` are the session's, so
+    /// a `deny` rule for `WebFetch` that covers the endpoint's host refuses the connection before
+    /// any request, and so does an `ask` rule, because this runs where nobody can be asked. Every
+    /// gate decision, the connection's host included, is emitted to `sink`, which is the session's
+    /// trace. The session's permission mode, its hooks and its capability set are not consulted:
+    /// the person started the connection and it is not a tool call (NET-14).
+    pub fn connect<S: Sink>(
+        config: &VoiceConfig,
+        permissions: &Permissions,
+        sink: &mut S,
+    ) -> Result<Self, VoiceError> {
         let mut routing = Routing::new();
         routing.insert_trusted("task", "voice realtime session");
-        let mut sink = NullSink;
         let mut policy = Policy::begin(
             routing,
             ReleasePlan::new(),
             CapabilitySet::from_iter([Capability::WebFetch]),
-            &mut sink,
+            sink,
         )
-        .map_err(|err| VoiceError::Connect(err.to_string()))?;
+        .map_err(|err| VoiceError::Connect(err.to_string()))?
+        .with_permissions(permissions.clone());
 
-        let secret = mint_client_secret(&mut policy, config)?;
         let url = build_realtime_url(&config.endpoint, &config.model);
+        // `before_network` leaves a `WebFetch` rule out of a program's own request, so the rule is
+        // asked here, for both the mint request and the socket, before either is made.
+        policy
+            .before_fetch_rules(&mint_url(&config.endpoint)?)
+            .and_then(|()| policy.before_fetch_rules(&url))
+            .map_err(|err| VoiceError::Connect(err.to_string()))?;
+        // An `ask` rule is a statement that a person is asked first. This connection is made where
+        // nobody can be asked, so the rule refuses it, for both addresses and before either is used.
+        refuse_an_ask_rule(&mut policy, permissions, &mint_url(&config.endpoint)?)?;
+        refuse_an_ask_rule(&mut policy, permissions, &url)?;
+        let secret = mint_client_secret(&mut policy, config)?;
         let auth = Zeroizing::new(format!("Bearer {}", secret.as_str()));
         let headers = [("Authorization", auth.as_str())];
         let mut ws = WebSocket::connect(&mut policy, &url, &headers, CONNECT_TIMEOUT)
@@ -138,6 +160,26 @@ impl OpenAiRealtime {
         }
         Self { outgoing, incoming }
     }
+}
+
+/// Refuse the connection to `url` where an `ask` rule for `WebFetch` covers its host, and say so in
+/// the session's trace. A `deny` rule has refused by now ([`Policy::before_fetch_rules`]), and a URL
+/// naming no host passes, as it does there.
+fn refuse_an_ask_rule<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    permissions: &Permissions,
+    url: &str,
+) -> Result<(), VoiceError> {
+    let Some(host) = host_of(url) else {
+        return Ok(());
+    };
+    if permissions.for_host(&host) != Decision::Ruled(Ruling::Ask) {
+        return Ok(());
+    }
+    policy.refuse_unapproved_fetch(&host);
+    Err(VoiceError::Connect(format!(
+        "an ask rule for WebFetch covers {host}, and a voice connection cannot be asked about, so it was not made"
+    )))
 }
 
 /// End the session from a network thread: report why, then close the socket so the other network
@@ -257,11 +299,12 @@ pub fn mint_url(endpoint: &str) -> Result<String, VoiceError> {
 }
 
 /// POST the long-lived key to the mint URL and return the secret the reply holds.
-fn mint_client_secret<S: bravebot_core::event::Sink>(
+fn mint_client_secret<S: Sink>(
     policy: &mut Policy<'_, S>,
     config: &VoiceConfig,
 ) -> Result<Zeroizing<String>, VoiceError> {
     let url = mint_url(&config.endpoint)?;
+    let plain_http = url.starts_with("http://");
     let body = json!({ "session": { "type": "realtime", "model": config.model } });
     let body = serde_json::to_vec(&body).map_err(|err| VoiceError::Connect(err.to_string()))?;
     let long_lived = Zeroizing::new(format!("Bearer {}", config.api_key.expose()));
@@ -272,13 +315,26 @@ fn mint_client_secret<S: bravebot_core::event::Sink>(
         .header("authorization", long_lived.as_str())
         .reply_within(CONNECT_TIMEOUT)
         .refusing_redirects();
-    let response = Egress::new()
+    // A plain `http` request is the one a `ws` endpoint mints with, and it carries the long-lived key
+    // unencrypted. It is made direct, never through a proxy, and only to an address on this machine
+    // (NET-13). A `wss` endpoint keeps the session's proxy and its trust roots (NET-8).
+    let egress = if plain_http {
+        Egress::direct_loopback()
+    } else {
+        Egress::new()
+    };
+    let response = egress
         .fetch(policy, request, Label::untrusted_public())
         .map_err(|err| match err {
             // The status and URL only, so a reply body never reaches the screen.
             EgressError::Status { status, .. } => VoiceError::Connect(format!(
                 "minting a client secret failed: the endpoint answered HTTP {status}"
             )),
+            // Nothing was sent: the host resolved to an address that is not on this machine.
+            EgressError::AddressRefused { .. } => VoiceError::Connect(
+                "refusing to mint a client secret over a plain ws connection: the host does not resolve to this machine, so the API key would travel unencrypted off it"
+                    .to_string(),
+            ),
             other => VoiceError::Connect(format!("minting a client secret failed: {other}")),
         })?;
     let truncated = response.truncated;
@@ -567,6 +623,7 @@ mod tests {
     use super::*;
     use crate::config::{VoiceConfig, VoiceProviderKind};
     use bravebot_config::Secret;
+    use bravebot_core::event::NullSink;
 
     /// A plain `ws` URL for `rest`, built from the prefix the code under test reads, so the
     /// fixtures below are not each a cleartext WebSocket literal.
@@ -630,7 +687,11 @@ mod tests {
             api_key: Secret::new("sk-cleartext-key"),
             instructions: String::new(),
         };
-        let Err(err) = OpenAiRealtime::connect(&cfg) else {
+        let Err(err) = OpenAiRealtime::connect(
+            &cfg,
+            &bravebot_core::permissions::Permissions::default(),
+            &mut NullSink,
+        ) else {
             panic!("a cleartext mint to another host was attempted");
         };
         let shown = err.to_string();

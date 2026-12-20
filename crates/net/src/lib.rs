@@ -926,6 +926,52 @@ impl Egress {
         Self::with_timeouts(Timeouts::default())
     }
 
+    /// An egress for a request that carries a credential in the clear to this machine, the plain
+    /// `http` request that mints a voice secret for a plain `ws` endpoint (NET-13).
+    ///
+    /// It never uses a proxy, whatever the environment or a settings file names and whatever
+    /// `NO_PROXY` holds, empty included, because a proxy would be sent the credential. It resolves the
+    /// host itself and refuses the request, before any connection, unless every address the host
+    /// resolves to is loopback, an address written in the URL included. The refusal is
+    /// [`EgressError::AddressRefused`], which for this egress means the host is not on this machine.
+    /// It presents no client certificate. Only the destination is restricted: the policy gate still
+    /// runs for every hop.
+    pub fn direct_loopback() -> Self {
+        Self::direct_loopback_through(
+            Timeouts::default(),
+            Transport::shared(),
+            ureq::unversioned::resolver::DefaultResolver::default,
+        )
+    }
+
+    /// As [`Egress::direct_loopback`], against the transport and the lookup the caller states, so a
+    /// test can configure a proxy and say what a name resolves to.
+    fn direct_loopback_through<R: ureq::unversioned::resolver::Resolver>(
+        timeouts: Timeouts,
+        transport: &Transport,
+        system: impl Fn() -> R + Clone + Send + Sync + 'static,
+    ) -> Self {
+        let mut egress =
+            Self::resolving_through(timeouts, &transport.without_proxy(), system.clone());
+        let config = egress.agent.config().clone();
+        let loopback_only = || {
+            ureq::Agent::with_parts(
+                config.clone(),
+                ureq::unversioned::transport::DefaultConnector::default(),
+                address::GuardedResolver::over_every_host(
+                    address::Lookup::new(system()),
+                    address::is_loopback,
+                ),
+            )
+        };
+        // Both agents: which one a request goes out on depends on whether a fetch is in flight, and
+        // this egress is held to the same rule for either.
+        egress.agent = loopback_only();
+        egress.guarded = loopback_only();
+        egress.presenting = None;
+        egress
+    }
+
     /// The gap between two pieces of a reply this egress allows where a request states none
     /// ([`Request::idle_within`]).
     pub fn idle(&self) -> Duration {
@@ -3516,6 +3562,213 @@ mod tests {
         let outcome = egress.fetch(&mut policy, request, Label::untrusted_public());
         policy.fetch_finished();
         outcome
+    }
+
+    /// A listener that records, for each connection, the request head and body it was sent, so a
+    /// test can tell no connection from a connection that sent nothing, and read what was sent. It
+    /// answers each with a JSON reply.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn serve_recording() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .expect("timeout");
+                let mut raw = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !raw.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+                    raw.push(byte[0]);
+                }
+                record
+                    .lock()
+                    .expect("lock")
+                    .push(String::from_utf8_lossy(&raw).into_owned());
+                drop(stream.write_all(page("{}").as_bytes()));
+            }
+        });
+        (port, seen)
+    }
+
+    /// A POST carrying a credential, as the voice mint request is, sent as a request that is not a
+    /// fetch in flight and then as a fetch in flight, since the egress sends them on different agents.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn posted_both_ways(egress: &Egress, url: &str) -> [Result<Response, EgressError>; 2] {
+        let post = || {
+            Request::post(url.to_string(), b"{}".to_vec())
+                .header("authorization", "Bearer sk-long-lived")
+                .refusing_redirects()
+        };
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "mint a client secret");
+        let mut sink = bravebot_core::event::NullSink;
+        let Ok(mut policy) = bravebot_core::policy::Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([
+                bravebot_core::capability::Capability::WebFetch,
+            ]),
+            &mut sink,
+        ) else {
+            panic!("policy begins");
+        };
+        let not_in_flight = egress.fetch(&mut policy, post(), Label::untrusted_public());
+        [not_in_flight, fetched(egress, post())]
+    }
+
+    /// NET-13: the request that mints a voice secret carries the long-lived key in the clear, so
+    /// [`Egress::direct_loopback`] is made direct and reaches the host. Rejects an implementation
+    /// that builds it from the transport as it is, which sends the request to the proxy the
+    /// environment names unless `NO_PROXY` lists the host, and an empty `NO_PROXY` lists none. The
+    /// control line holds that the same transport would send an ordinary egress's request to the
+    /// proxy, so a stand-in proxy that was never dialed is a result and not an unused fixture.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_direct_loopback_request_goes_to_its_host_and_never_to_a_proxy() {
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        proxy.set_nonblocking(true).expect("nonblocking");
+        let proxy_uri = format!(
+            "http://127.0.0.1:{}",
+            proxy.local_addr().expect("addr").port()
+        );
+        for no_proxy in [None, Some(""), Some("unrelated.example.test")] {
+            let transport = Transport::stated(TrustRoots::Bundled, Some(&proxy_uri), no_proxy);
+            let (port, seen) = serve_recording();
+            let url = format!("http://127.0.0.1:{port}/v1/realtime/client_secrets");
+            assert!(
+                Egress::with_transport(Timeouts::default(), &transport).proxied(&url),
+                "{no_proxy:?}: the fixture must put a proxy in front of the host"
+            );
+
+            let egress = Egress::direct_loopback_through(
+                Timeouts::default(),
+                &transport,
+                ureq::unversioned::resolver::DefaultResolver::default,
+            );
+            for (way, outcome) in ["not in flight", "in flight"]
+                .into_iter()
+                .zip(posted_both_ways(&egress, &url))
+            {
+                assert!(outcome.is_ok(), "{no_proxy:?}, {way}: {outcome:?}");
+            }
+            let heads = seen.lock().expect("lock").clone();
+            assert_eq!(heads.len(), 2, "{no_proxy:?}: {heads:?}");
+            assert!(
+                heads
+                    .iter()
+                    .all(|head| head.starts_with("POST /v1/realtime/client_secrets ")
+                        && head
+                            .to_ascii_lowercase()
+                            .contains("authorization: bearer sk-long-lived")),
+                "{no_proxy:?}: {heads:?}"
+            );
+            assert_eq!(
+                proxy.accept().expect_err("the proxy was dialed").kind(),
+                std::io::ErrorKind::WouldBlock,
+                "{no_proxy:?}: a request meant for this machine was sent to the proxy"
+            );
+        }
+    }
+
+    /// NET-13: a host that resolves to an address off loopback, or to one off loopback among
+    /// loopback ones, is refused before a connection is made, so the key is never written to it. The
+    /// listener is on loopback and the resolver's answer holds a loopback address, so an
+    /// implementation that connects to the first or to any loopback address of the answer, or that
+    /// admits every address, reaches it and the recorded request is not empty. A host written as an
+    /// address is held to the same rule, which rejects an implementation that lets a literal through
+    /// as the fetch guard does.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_direct_loopback_request_to_a_host_off_loopback_is_refused_before_a_connection() {
+        for answer in [
+            vec!["198.51.100.10"],
+            vec!["127.0.0.1", "198.51.100.10"],
+            vec!["198.51.100.10", "127.0.0.1"],
+            vec!["::ffff:198.51.100.10"],
+            vec!["10.1.2.3"],
+        ] {
+            let (port, seen) = serve_recording();
+            let lookups = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let answers: Vec<std::net::IpAddr> = answer.iter().copied().map(ip).collect();
+            let counted = lookups.clone();
+            let egress = Egress::direct_loopback_through(
+                Timeouts::default(),
+                &Transport::stated(TrustRoots::Bundled, None, None),
+                move || Answers {
+                    lookups: counted.clone(),
+                    answers: vec![answers.clone()],
+                },
+            );
+            let url = format!("http://voice.example.test:{port}/v1/realtime/client_secrets");
+            for (way, outcome) in ["not in flight", "in flight"]
+                .into_iter()
+                .zip(posted_both_ways(&egress, &url))
+            {
+                assert!(
+                    matches!(&outcome, Err(EgressError::AddressRefused { .. })),
+                    "{answer:?}, {way}: {outcome:?}"
+                );
+            }
+            assert_eq!(lookups.load(std::sync::atomic::Ordering::SeqCst), 2);
+            // Waits for the listener thread to accept and record a connection that a refused fetch
+            // might have opened anyway: `serve_recording` records on its own thread, as
+            // `a_direct_loopback_request_reaches_a_name_that_resolves_to_loopback` shows. No signal
+            // exists for "no connection will come", so a delay is all a no-request test can use.
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(
+                seen.lock().expect("lock").is_empty(),
+                "{answer:?}: the host was connected to"
+            );
+        }
+
+        let egress = Egress::direct_loopback_through(
+            Timeouts::default(),
+            &Transport::stated(TrustRoots::Bundled, None, None),
+            ureq::unversioned::resolver::DefaultResolver::default,
+        );
+        for url in [
+            "http://198.51.100.10:9/v1/realtime/client_secrets",
+            "http://[::ffff:198.51.100.10]:9/v1/realtime/client_secrets",
+            "http://[2001:db8::1]:9/v1/realtime/client_secrets",
+        ] {
+            for (way, outcome) in ["not in flight", "in flight"]
+                .into_iter()
+                .zip(posted_both_ways(&egress, url))
+            {
+                assert!(
+                    matches!(&outcome, Err(EgressError::AddressRefused { .. })),
+                    "{url}, {way}: {outcome:?}"
+                );
+            }
+        }
+    }
+
+    /// NET-13: the refusal is of an address and not of a name, so a host that resolves to loopback
+    /// only, in either spelling of it, is reached. Rejects an implementation that refuses every name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_direct_loopback_request_reaches_a_name_that_resolves_to_loopback() {
+        let (port, seen) = serve_recording();
+        let egress = Egress::direct_loopback_through(
+            Timeouts::default(),
+            &Transport::stated(TrustRoots::Bundled, None, None),
+            || Answers {
+                lookups: std::sync::Arc::default(),
+                answers: vec![vec![ip("127.0.0.1"), ip("::ffff:127.0.0.1")]],
+            },
+        );
+        let url = format!("http://localhost.example.test:{port}/v1/realtime/client_secrets");
+        for (way, outcome) in ["not in flight", "in flight"]
+            .into_iter()
+            .zip(posted_both_ways(&egress, &url))
+        {
+            assert!(outcome.is_ok(), "{way}: {outcome:?}");
+        }
+        assert_eq!(seen.lock().expect("lock").len(), 2);
     }
 
     #[test]

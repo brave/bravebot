@@ -4,6 +4,25 @@ use super::{Entry, Session, Speaker};
 use bravebot_i18n::t;
 use bravebot_voice::{VoiceEvent, VoiceState};
 
+/// A sink the voice worker thread writes the connection's gate decisions to, which the session
+/// reads from the thread that draws.
+#[derive(Debug, Clone)]
+pub struct VoiceTrail(std::sync::Arc<std::sync::Mutex<bravebot_session::audit::Trail>>);
+
+impl bravebot_core::event::Sink for VoiceTrail {
+    fn emit(&mut self, event: bravebot_core::event::Event) {
+        if let Ok(mut trail) = self.0.lock() {
+            trail.emit(event);
+        }
+    }
+
+    fn recording_for(&mut self, delegate: Option<bravebot_agent::report::DelegateId>) {
+        if let Ok(mut trail) = self.0.lock() {
+            trail.recording_for(delegate);
+        }
+    }
+}
+
 /// Display and status state for the TUI's live voice-to-voice mode.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VoiceUi {
@@ -94,6 +113,35 @@ impl Session {
     /// Mutably borrow the active voice worker handle slot.
     pub fn voice_handle_mut(&mut self) -> &mut Option<bravebot_voice::VoiceHandle> {
         &mut self.voice_handle
+    }
+
+    /// Record the session's own rules, which a voice session started afterwards connects under.
+    pub fn set_voice_permissions(&mut self, rules: &bravebot_core::permissions::Permissions) {
+        if self.voice_permissions != *rules {
+            self.voice_permissions = rules.clone();
+        }
+    }
+
+    /// The rules, and a sink writing the session's voice trail, for a voice connection to use.
+    pub fn voice_connection(&self) -> (bravebot_core::permissions::Permissions, VoiceTrail) {
+        (
+            self.voice_permissions.clone(),
+            VoiceTrail(std::sync::Arc::clone(&self.voice_trail)),
+        )
+    }
+
+    /// The voice trail's events not yet shown, as transcript lines.
+    pub fn take_voice_trail(&mut self) -> Vec<bravebot_session::audit::TrailLine> {
+        let Ok(trail) = self.voice_trail.lock() else {
+            return Vec::new();
+        };
+        let lines = trail.lines();
+        let fresh = lines
+            .get(self.voice_trail_shown..)
+            .unwrap_or_default()
+            .to_vec();
+        self.voice_trail_shown = lines.len();
+        fresh
     }
 
     /// Begin a turn for a task delegated by the voice model's `run_task` tool.
@@ -262,6 +310,30 @@ mod tests {
         let summary = stopped.voice_task_summary_since(0);
         assert_eq!(summary, format!("The task was stopped: {capped}"));
         assert!(!summary.contains("tail"));
+    }
+
+    /// Rejects a session that hands a voice connection default rules instead of its own, which
+    /// would let a `deny` rule on `WebFetch` go unread, and a trail that is not the one the session
+    /// reads back.
+    #[test]
+    fn a_voice_connection_gets_the_sessions_rules_and_writes_to_the_sessions_trail() {
+        use bravebot_core::event::{Event, Sink};
+        use bravebot_core::permissions::{Anchors, Permissions};
+        let (denying, rejected) =
+            Permissions::parse(&["WebFetch".to_string()], &[], &[], &Anchors::none());
+        assert!(rejected.is_empty());
+        let mut session = Session::new("none");
+        session.set_voice_permissions(&denying);
+        let (rules, mut sink) = session.voice_connection();
+        assert_eq!(rules, denying);
+        assert!(session.take_voice_trail().is_empty());
+        sink.emit(Event::GatePassed {
+            gate: "network",
+            detail: "api.example.com".to_string(),
+        });
+        let lines = session.take_voice_trail();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(session.take_voice_trail().is_empty());
     }
 
     #[test]
