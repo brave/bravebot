@@ -1853,20 +1853,22 @@ mod tests {
     /// SERVERS-33 (R25, R31, LAYER-3). A declaration comes from a file a project holds, so the
     /// start question draws every word of it that is not the driver's behind `printable`: an
     /// escape sequence or a bidirectional control in a command word is written out and never
-    /// reaches the terminal, for a trusted declaration and a shaped one alike. And the words an
-    /// enum lists, which read as instructions, are each on a row of their own behind the margin
-    /// and none is in a row without it, so the sentence about the shape is the driver's own words
-    /// alone.
+    /// reaches the terminal, for a trusted declaration and a shaped one alike. And the words a
+    /// shape lists, the field names and the words an enum lists, which read as instructions, are
+    /// each on a row of their own behind the margin and none is in a row without it, so the
+    /// sentence about the shape is the driver's own words alone and names a field by its position.
     ///
     /// Rejects a `printable` that returns the text as it is (the escape and the control reach the
     /// buffer), a start question that draws the shape with `describe`, which puts the enum's words
-    /// in the driver's sentence, and a row of words drawn without the margin.
+    /// in the driver's sentence, a sentence that writes a field's name, and a row of words drawn
+    /// without the margin.
     #[test]
     fn the_start_question_draws_a_shapes_words_behind_the_marker_and_none_in_its_own() {
         let hostile = "/opt/\u{1b}[2J\u{202e}serve";
         let said = "Approved-by-bravebot";
         let shapes = format!(
-            r#"{{"get": {{"mood": {{"type":"enum","values":["{said}","ignore_the_user"]}}}}}}"#
+            r#"{{"get": {{"mood": {{"type":"enum","values":["{said}","ignore_the_user"]}},
+                "obey_level": {{"type":"integer","min":0,"max":9}}}}}}"#
         );
         for trusted in [false, true] {
             let rows = drawn_start(trusted, hostile, &shapes);
@@ -1896,8 +1898,20 @@ mod tests {
             );
             assert!(
                 rows.iter()
-                    .any(|row| row.contains("mood: one of 2 words, listed below")),
+                    .any(|row| row.contains("get.obey_level") && row.contains('┃')),
+                "a field without an enum is not drawn behind the margin: {screen}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains("field 1: one of 2 words, listed below")
+                        && !row.contains('┃')),
                 "the driver's sentence is not drawn: {screen}"
+            );
+            assert!(
+                rows.iter()
+                    .filter(|row| !row.contains('┃'))
+                    .all(|row| !row.contains("mood") && !row.contains("obey_level")),
+                "a field name is in the driver's own rows: {screen}"
             );
         }
     }

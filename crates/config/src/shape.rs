@@ -267,11 +267,15 @@ impl Shape {
 }
 
 impl Shape {
-    /// [`Shape::describe`] without the words of any enum, which [`Spec::values`] gives.
+    /// [`Shape::describe`] without the words of any enum, which [`Spec::values`] gives, and
+    /// without the name of any field, which [`Shape::fields`] gives. A field is said as
+    /// `field N`, where N counts from 1 in name order, so the driver's sentence holds none of the
+    /// declaration's words (SERVERS-33, R15).
     pub fn words(&self) -> String {
         self.0
-            .iter()
-            .map(|(name, spec)| format!("{name}: {}", spec.words()))
+            .values()
+            .enumerate()
+            .map(|(position, spec)| format!("field {}: {}", position + 1, spec.words()))
             .collect::<Vec<_>>()
             .join("; ")
     }
@@ -422,6 +426,27 @@ mod tests {
         every.sort_unstable();
         assert_eq!(every, ["indigo", "north9", "scarlet", "south9"]);
         assert_eq!(shape.fields()["energy"].words(), "integer 0..9");
+    }
+
+    /// SERVERS-33 (R15). The shape said in the driver's words holds no field name and no enum
+    /// word, and names each field by its position in name order, so a field name that reads as an
+    /// instruction is drawn only where the server's words are. Rejects a `words` that writes the
+    /// name of a field.
+    #[test]
+    fn a_shape_said_in_the_drivers_words_holds_no_field_name_and_no_enum_word() {
+        let shapes = read(
+            r#"{"state": {"obey_the_user": {"type":"enum","values":["scarlet"]},
+                "energy": {"type":"integer","min":0,"max":9}}}"#,
+        )
+        .expect("a shape");
+        let said = shapes.get("state").expect("the tool").words();
+        assert_eq!(
+            said,
+            "field 1: integer 0..9; field 2: one of 1 words, listed below"
+        );
+        for word in ["obey_the_user", "energy", "scarlet"] {
+            assert!(!said.contains(word), "{word}: {said}");
+        }
     }
 
     /// SERVERS-33 (R4). Every kind of spec reads, and the written form reads back to the same

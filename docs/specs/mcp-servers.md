@@ -3932,6 +3932,7 @@ the person wrote.
 `verified-by: bravebot_config::shape::a_part_the_grammar_cannot_read_refuses_the_whole_shape`
 `verified-by: bravebot_config::shape::a_shape_at_each_bound_reads`
 `verified-by: bravebot_config::shape::the_words_of_an_enum_are_apart_from_the_drivers_words`
+`verified-by: bravebot_config::shape::a_shape_said_in_the_drivers_words_holds_no_field_name_and_no_enum_word`
 `verified-by: bravebot_config::plugin::a_plugin_entry_that_declares_result_shapes_is_refused`
 `verified-by: bravebot_agent::servers::a_managed_layer_that_declares_a_trusted_or_shaped_server_declares_nothing`
 `verified-by: bravebot_agent::agents::a_server_declared_inline_selects_none_and_repeats_nothing_of_the_line`

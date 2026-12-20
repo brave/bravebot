@@ -3013,7 +3013,9 @@ pub fn result_shape_lines(declaration: &Declaration) -> Vec<String> {
 }
 
 /// [`result_shape_lines`], and where `apart` the shapes said without the words of their enums and
-/// those words as rows, `tool.field: word` (see [`drawn_apart`]). The rows are empty otherwise.
+/// the names of their fields, and those words as rows (see [`drawn_apart`]): `tool.field: word` for
+/// each word of an enum, and `tool.field` for a field that has none, so every field name is drawn
+/// once, behind the margin. The rows are empty otherwise.
 fn result_shape_lines_as(declaration: &Declaration, apart: bool) -> (Vec<String>, Vec<String>) {
     let mut words = Vec::new();
     let lines = declaration
@@ -3026,8 +3028,12 @@ fn result_shape_lines_as(declaration: &Declaration, apart: bool) -> (Vec<String>
             };
             if apart {
                 for (field, spec) in shape.fields() {
+                    let values = spec.values();
+                    if values.is_empty() {
+                        words.push(format!("{tool}.{field}"));
+                    }
                     words.extend(
-                        spec.values()
+                        values
                             .into_iter()
                             .map(|word| format!("{tool}.{field}: {word}")),
                     );
@@ -9969,6 +9975,11 @@ while {answering}"#
         assert!(
             !mcp::declarations_file(&home).exists(),
             "the plugin's alias was written into mcp.json"
+        );
+        let destination = Declaration::http(moved_to).expect("destination");
+        assert!(
+            !Approvals::read(&home).approves(&destination.digest()),
+            "the destination was approved"
         );
     }
 
