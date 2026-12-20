@@ -5290,6 +5290,16 @@ service refused as too long is, by a shorter conversation ([COMPACT-14](compacti
 asked for again as one answered 503 is. The model that answered is the one the reply names, which for
 an alias is the dated model behind it.
 
+The text of a reply is its text blocks laid end to end, and a block of another kind between two of
+them, a call or reasoning, puts the second on a new paragraph (`\n\n`), so that a sentence the
+model wrote before a call is never read as continuing into the one it wrote after. The reply is
+read the same way whole and as events, and in a Bedrock reply as in this one. Two text blocks with
+no block between them stay joined as written, since a service cuts one sentence in two where it
+attaches a citation to part of it. Where the break goes is decided from the kinds and order of the
+blocks alone and never from the words, so a text that ends in a paragraph break or begins with
+whitespace gets the same one. A call or reasoning before the first text, or after the last, adds
+nothing to the text.
+
 **Why.** The service takes a key in a header of its own and refuses a request that lacks its version
 header, so a gateway client with the other header is a request that cannot work. A copy of the key
 anywhere but the header the service reads is a copy for anything on the path to log, and the absence
@@ -5350,6 +5360,14 @@ turning prompt caching off for the rest of the session.
 `verified-by: bravebot_aichat::anthropic::protocol::a_result_that_wrote_nothing_carries_no_content`
 `verified-by: bravebot_aichat::anthropic::protocol::an_attachment_crosses_as_inline_data_under_the_block_its_type_names`
 `verified-by: bravebot_aichat::anthropic::protocol::a_reply_is_read_back_into_text_and_calls`
+`verified-by: bravebot_aichat::anthropic::protocol::text_either_side_of_a_call_is_two_paragraphs_and_text_beside_text_is_one`
+`verified-by: bravebot_aichat::anthropic::protocol::a_call_at_either_end_of_a_reply_adds_no_break_to_its_text`
+`verified-by: bravebot_aichat::anthropic::streamed_text_either_side_of_a_call_is_two_paragraphs`
+`verified-by: bravebot_aichat::reply_text::text_is_broken_only_where_a_block_of_another_kind_lay_between`
+`verified-by: bravebot_aichat::reply_text::a_break_goes_between_two_pieces_of_text_and_never_at_either_end`
+`verified-by: bravebot_aichat::reply_text::the_break_is_the_same_whatever_the_words_are`
+`verified-by: bravebot_bedrock::protocol::text_either_side_of_a_call_is_two_paragraphs_and_text_beside_text_is_one`
+`verified-by: bravebot_bedrock::lib::streamed_text_either_side_of_a_call_or_thinking_is_two_paragraphs`
 `verified-by: bravebot_aichat::anthropic::protocol::a_reply_calling_a_tool_with_no_arguments_keeps_the_call`
 `verified-by: bravebot_aichat::anthropic::protocol::a_block_kind_this_does_not_model_leaves_the_rest_of_the_reply_readable`
 `verified-by: bravebot_aichat::anthropic::protocol::the_events_that_carry_a_reply_decode`
@@ -5446,7 +5464,9 @@ what the turn built and without supplying `tools`, `toolConfig` or `tool_config`
 `generationConfig` among them joining the settings the turn wrote there. A reply is read whole or as
 server-sent events, each holding the next parts, and a stream is complete once a piece carries a
 finish reason: one that stops before is a reply that did not finish, which is sent again. A call
-arrives whole and is never assembled from fragments. A prompt
+arrives whole and is never assembled from fragments. The text on either side of a call or of a
+reasoning part is on separate paragraphs as [BACKEND-57](#BACKEND-57) says, within one response and
+across the responses of a stream, and parts of text with none between them stay joined. A prompt
 the service blocked, and a reply it stopped for what it would have said, are refusals and are not
 asked for again. A call it wrote badly, a rate limit, an unavailable service, a fault of its own and
 a timeout are asked for again, a failure written into a stream being named from the closed set
@@ -5515,6 +5535,8 @@ value, while which models read a budget at all is learned from a refusal as BACK
 `verified-by: bravebot_aichat::generate_content::protocol::a_request_offering_no_tools_sends_calls_and_results_as_text`
 `verified-by: bravebot_aichat::generate_content::protocol::an_attachment_is_inline_data_for_a_media_type_this_api_takes`
 `verified-by: bravebot_aichat::generate_content::protocol::a_whole_reply_is_read_into_text_calls_and_cost`
+`verified-by: bravebot_aichat::generate_content::protocol::text_either_side_of_a_call_is_two_paragraphs_in_one_response_and_across_two`
+`verified-by: bravebot_aichat::generate_content::streamed_text_either_side_of_a_call_is_two_paragraphs`
 `verified-by: bravebot_aichat::generate_content::protocol::a_call_naming_no_arguments_has_an_empty_object_and_each_call_its_own_id`
 `verified-by: bravebot_aichat::generate_content::protocol::a_note_after_the_line_a_person_typed_is_a_part_on_a_new_paragraph`
 `verified-by: bravebot_aichat::generate_content::protocol::a_reply_that_stopped_for_a_reason_is_a_failure_and_an_ordinary_stop_is_not`
@@ -5798,7 +5820,9 @@ request that asks a service to keep a conversation puts the conversation somewhe
 it from, and because the session already holds all of it. The stream is always asked for because the host that
 serves the subscription refuses a request that is not, and a reply read as events is read the same way whoever
 asked. The reply is assembled from items because a final event with an empty list is a reply with nothing in
-it to any reader that trusts it. A reasoning item is left out because the one a reply carries is an opaque
+it to any reader that trusts it. The text on either side of a call item or a reasoning item is on
+separate paragraphs as [BACKEND-57](#BACKEND-57) says, and text with no item between stays joined.
+A reasoning item is left out because the one a reply carries is an opaque
 value that only the service reads, a conversation of rounds would send it again every round, and the
 service answers the same request without it. This program adds no sampling field because it has no value to choose,
 and the ChatGPT host refuses `temperature`, so a field added for every service would fail on the one this
@@ -5827,6 +5851,7 @@ clause was written for.
 `verified-by: bravebot_aichat::client::a_responses_reply_is_read_from_its_events_and_its_cost_from_the_final_one`
 `verified-by: bravebot_aichat::client::a_responses_reasoning_summary_reaches_progress_and_never_the_reply`
 `verified-by: bravebot_aichat::client::a_responses_call_is_taken_from_its_item_and_named_while_it_is_written`
+`verified-by: bravebot_aichat::responses::streamed_text_either_side_of_a_call_or_reasoning_is_two_paragraphs`
 `verified-by: bravebot_aichat::client::a_responses_stream_that_stops_short_is_asked_again_and_hands_on_no_unfinished_call`
 `verified-by: bravebot_aichat::client::an_incomplete_responses_reply_keeps_its_words_and_not_its_call`
 `verified-by: bravebot_aichat::client::a_failed_responses_reply_is_named_from_a_closed_set_and_asked_again_only_where_it_could_pass`

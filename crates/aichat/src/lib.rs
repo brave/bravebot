@@ -28,6 +28,7 @@ pub mod models;
 pub mod ollama;
 pub mod ollama_chat;
 pub mod protocol;
+pub mod reply_text;
 pub mod request_rate;
 pub mod responses;
 pub mod roster;
