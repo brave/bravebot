@@ -2646,6 +2646,7 @@ mod tests {
     /// session settled on. Rejects: a notice for a session with quarantine on (people learn to skim
     /// it), no notice for one with it off, and a notice that does not carry the fixed text.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_notice_is_said_for_a_session_with_quarantine_off_and_for_no_other() {
         let said = quarantine_off_line(true).expect("a session with quarantine off says so");
         assert!(
@@ -2656,6 +2657,7 @@ mod tests {
     }
 
     /// The settings of a scratch home whose settings file says `text`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn settings_with_home(name: &str, text: Option<&str>) -> bravebot_config::Settings {
         let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/test-scratch")
@@ -2770,6 +2772,7 @@ mod tests {
     /// The faults this rejects: charging nothing to a failed turn, charging the report's own wall
     /// figure, and charging a turn that completed no request.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_failed_turn_is_charged_what_its_completed_requests_cost() {
         use bravebot_agent::timing::Timing;
 
@@ -4578,6 +4581,7 @@ mod tests {
     /// The record a background session writes names what its own turns are addressed to, and not
     /// the definition of the record it resumed: its turns are not addressed to that one.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_background_session_records_the_definition_it_works_under_not_the_one_it_resumed() {
         let record: bravebot_session::sessions::Record =
             serde_json::from_value(serde_json::json!({

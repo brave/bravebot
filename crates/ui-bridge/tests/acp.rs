@@ -3174,6 +3174,7 @@ fn a_turn_whose_model_states_no_window_sends_no_usage_update() {
 /// Rejects: an adapter that never says it, one that says it on every session, and one that says it
 /// on every prompt rather than once.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_acp_session_with_quarantine_off_says_so_in_its_opening_notes_and_an_ordinary_one_does_not() {
     if !test_profile::in_isolated_profile() {
         return;

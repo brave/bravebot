@@ -588,26 +588,7 @@ impl Acp {
         // window's in auto (AUTO-1). An editor's modes are asking, accepting edits and planning, the
         // editor is the person who answers its questions (ACP-5), and it is not offered auto to move
         // back to.
-        let rules = &made["settingsRules"];
-        let opening_notes: Vec<String> = rules["namedWithheld"]
-            .as_str()
-            .into_iter()
-            .chain(
-                rules["droppedKeys"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str),
-            )
-            .map(str::to_string)
-            .collect();
-        // Said once, with the other opening notes, at the first prompt: a session that opened with
-        // quarantine off tells the editor's person so. The value is the bridge's boolean, read from
-        // the home setting when this new session opened.
-        let mut opening_notes = opening_notes;
-        if made["quarantineOff"].as_bool() == Some(true) {
-            opening_notes.push(bravebot_agent::report::quarantine_off_notice());
-        }
+        let opening_notes = opening_notes_of(&made);
         // The models the person's roster offers for this directory, which are the values the
         // `model` option takes (ACP-14). Asked of the services the model picker asks, so a person
         // sees the same list in an editor as in a window. A roster that could not be read leaves
@@ -999,6 +980,30 @@ fn initialized(params: &Value, sign_in: &[Way]) -> Value {
         },
         "authMethods": crate::acp_auth::methods(sign_in, terminal),
     })
+}
+
+/// What a new session says at its first prompt, from the reply to `session.new`: the settings
+/// rules the session opened under, and, for a session that opened with quarantine off, the notice
+/// that says so. The value is the bridge's boolean, read from the home setting when the session
+/// opened.
+fn opening_notes_of(made: &Value) -> Vec<String> {
+    let rules = &made["settingsRules"];
+    let mut notes: Vec<String> = rules["namedWithheld"]
+        .as_str()
+        .into_iter()
+        .chain(
+            rules["droppedKeys"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .map(str::to_string)
+        .collect();
+    if made["quarantineOff"].as_bool() == Some(true) {
+        notes.push(bravebot_agent::report::quarantine_off_notice());
+    }
+    notes
 }
 
 fn modes(current: &str) -> Value {

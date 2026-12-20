@@ -8239,6 +8239,7 @@ fn quarantine_off_entries(sink: &RecordingSink) -> Vec<String> {
 }
 
 /// The sink of `turns` ordinary turns of one task in one session, with a fresh model reply each.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn sink_after_turns(name: &str, task: &Task, turns_taken: usize) -> RecordingSink {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -49024,6 +49025,7 @@ fn with_auto_vetting_a_safe_verdict_reaches_the_planner_unasked() {
 }
 
 /// The names of the tools the planner was offered in the request `body`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn tools_offered_in(body: &str) -> Vec<String> {
     let request: serde_json::Value = serde_json::from_str(body).expect("a request");
     request["tools"]
@@ -68349,6 +68351,7 @@ fn a_delegate_spends_the_wallet_the_turn_lent_it() {
 /// A wrong implementation ignores the flag for reads of files (the file stays behind a reference),
 /// or shows the lines and still puts the vouch offer to the person.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn with_quarantine_off_reading_an_untrusted_file_draws_no_vouch_offer() {
     let read_notes = |off: bool| {
         let scratch = Scratch::new(&format!("read-untrusted-quarantine-off-{off}"));
@@ -68442,6 +68445,7 @@ fn with_quarantine_off_reading_an_untrusted_file_draws_no_vouch_offer() {
 /// out), lets it default to off for every parent, or has it read a setting that the home of the
 /// machine running the test does not hold.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegate_from_a_quarantine_off_turn_has_it_off_and_one_from_an_on_turn_has_it_on() {
     assert!(
         seeded_reader_of_a_session("ASK-WITH-QUARANTINE-OFF", true).quarantine_off,

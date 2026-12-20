@@ -1129,6 +1129,7 @@ fn a_creation_in_a_private_session_is_not_told_how_the_number_is_learned() {
 /// fault it rejects is the entry written without asking whether the session is incognito; the
 /// fixture would then hold it in the sink the turn was given.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn no_trail_entry_for_incognito() {
     let scratch = Scratch::new("quarantine-off-trail");
     assert!(

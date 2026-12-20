@@ -11790,6 +11790,7 @@ mod tests {
     }
 
     /// A session that began with quarantine off, written down.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_saved_session_with_quarantine(root: &Path, off: bool) -> (Handle, Record) {
         let mut handle = Handle::begin(root, Front::Terminal, A_BUILD).with_quarantine_off(off);
         save_a_turn_session(&mut handle);
@@ -11824,6 +11825,7 @@ mod tests {
     /// for every session that was recorded before the setting existed. A record that has quarantine
     /// on is also written without the key, so the file is the one older programs wrote.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_record_saved_before_the_key_existed_reads_as_quarantine_on() {
         let mut off = a_record();
         off.quarantine_off = true;
@@ -11848,6 +11850,7 @@ mod tests {
     /// The fault this rejects: `save` leaving the value out of the record it builds, so a resumed
     /// session is quarantined whatever it began with.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_session_started_with_quarantine_off_stores_it_and_a_resume_reads_it_back() {
         if !in_isolated_profile() {
             return;
@@ -11876,6 +11879,7 @@ mod tests {
     /// The fault this rejects: a resume that answers from the setting of the day, which is off
     /// when the person has since turned quarantine off and on when they have since turned it on.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_resume_ignores_the_setting_of_the_day() {
         if !in_isolated_profile() {
             return;
@@ -11907,6 +11911,7 @@ mod tests {
     /// The fault this rejects: a fork that starts over with quarantine on (or off), so a copy of a
     /// session behaves otherwise than the one it came from.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_fork_keeps_the_value() {
         if !in_isolated_profile() {
             return;
@@ -11929,6 +11934,7 @@ mod tests {
     /// The fault this rejects: a continuation that rebuilds the value from something other than the
     /// record, which loses an off session's value at its first one-shot resume.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_continuation_keeps_the_value() {
         if !in_isolated_profile() {
             return;

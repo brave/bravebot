@@ -1146,6 +1146,8 @@ fn a_picture_a_server_returns_is_never_shown_to_the_planner() {
 /// The wrong implementation shows everything a result holds where quarantine is off, so the
 /// base64 or an `image_url` part reaches the planner.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn with_quarantine_off_a_picture_is_still_quarantined() {
     let scratch = Scratch::new("picture-quarantine-off");
     let (url, server) = serve_answering(a_screenshot_with_a_caption());
@@ -4405,6 +4407,7 @@ fn a_servers_list_is_checked_whole_before_it_is_asked_about() {
 }
 
 /// The names of the tools a request to the planner offers.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn tool_names_in(body: &str) -> Vec<String> {
     let request: Value = serde_json::from_str(body).expect("a request body is JSON");
     request["tools"]
@@ -4427,6 +4430,7 @@ fn tool_names_in(body: &str) -> Vec<String> {
 /// answer to a list is no, so a list that is still checked and asked about is not offered, and the
 /// question and the check request are both counted.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn with_quarantine_off_a_servers_list_is_offered_with_no_check_and_no_prompt() {
     for mode in [
         PermissionMode::Ask,
@@ -4497,6 +4501,8 @@ fn with_quarantine_off_a_servers_list_is_offered_with_no_check_and_no_prompt() {
 /// is taken when the flag is off and also when it is on), so the question is missing, carries the
 /// filler word, or the list is offered after a no.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn with_quarantine_on_a_servers_list_is_still_checked_and_asked_about() {
     for (answer, offered) in [(Decision::Approve, true), (Decision::Reject, false)] {
         let scratch = Scratch::new(&format!("list-on-{offered}"));
@@ -4556,6 +4562,7 @@ fn with_quarantine_on_a_servers_list_is_still_checked_and_asked_about() {
 }
 
 /// The names of the tools the first round of a turn over `task` offers the planner.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn tools_offered_to(task: Task, scratch: &Scratch) -> Vec<String> {
     let (endpoint, chat) = serve_chat(vec![reply_with("done")]);
     run_turn(&endpoint, &scratch.project(), task, &mut Unattended);

@@ -2897,6 +2897,7 @@ mod tests {
     /// the home file stating it is not. Rejects: the key falling to the generic line, which names no
     /// reason, and the line missing.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn doctor_names_a_project_file_that_tried_to_turn_quarantine_off() {
         let root = scratch("quarantine-ignored");
         let home = root.join("home");
@@ -2928,6 +2929,8 @@ mod tests {
     /// so and names the file, since an administrator who wrote it believes it binds. `true` (a pin,
     /// reported as one), a quoted `"false"` and a file without the key are not reported as ignored.
     #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn doctor_says_a_managed_file_turning_quarantine_off_decides_nothing() {
         let scratch = Scratch::new("doctor-managed-quarantine");
         let path = scratch.path.join("managed.json");
