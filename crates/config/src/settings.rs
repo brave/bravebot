@@ -873,6 +873,25 @@ pub fn locked() -> bool {
     LOCKED.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// Whether this process was started with `--dangerously-disable-quarantine` (QUARANTINE-7).
+static QUARANTINE_DISABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Turn quarantine off for a session this process starts new, for the rest of this process.
+///
+/// Called once, from the entry point, before anything has read a setting, and only where the line
+/// names no way of continuing a session and the managed file has not pinned quarantine on. One way,
+/// for the reason the other process-wide switches have no way back. The flag is read by
+/// [`Settings::quarantine_off`] and by nothing else, which is read only where a session is new.
+pub fn disable_quarantine() {
+    QUARANTINE_DISABLED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether [`disable_quarantine`] was called.
+pub fn quarantine_disabled() -> bool {
+    QUARANTINE_DISABLED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The file [`name_a_settings_file`] named, for a caller reading the layers of a directory the
 /// process did not start in, which [`Settings::load`] cannot.
 pub fn named_settings_file() -> Option<&'static Path> {
@@ -939,6 +958,10 @@ impl std::fmt::Debug for EnvMap {
 /// Clears its `env` block when it goes, that block being a buffer this program owns a credential in
 /// ([CRED-23](../../../docs/specs/credential-protection.md#CRED-23)).
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag records a separate thing a layer or the managed file said, so none can be derived from another"
+)]
 pub struct Settings {
     /// [`EnvMap`]'s own `Debug` withholds [`crate::env_var::CLIENT_KEY_PASSPHRASE`]'s value, which
     /// a settings file may state (NET-11): the passphrase is in no `Debug` text, and this block is
@@ -1143,6 +1166,13 @@ pub struct Settings {
     /// managed file pinned quarantine on, whatever the home layer said. A value that is not a
     /// boolean is `None`. Read through [`Settings::quarantine_off`].
     quarantine: Option<bool>,
+    /// Whether the managed file pinned quarantine on, set only by [`Settings::under`].
+    ///
+    /// Kept apart from `quarantine`, which reads `Some(true)` for a home layer that said `true`
+    /// as well, because the flag that turns quarantine off for one session outranks a home `true`
+    /// and does not outrank a pin (QUARANTINE-7). Read through
+    /// [`Settings::quarantine_pinned_on`].
+    managed_pinned_quarantine: bool,
     /// The strictest thing any layer said about the two `permissions` keys that only refuse.
     ///
     /// Settled by [`Settings::layered`] rather than read off the merged root, because the merge
@@ -2173,6 +2203,7 @@ impl Settings {
         // so what the home layer said is replaced by `true` and never by `false`.
         if managed.quarantine_on() {
             self.quarantine = Some(true);
+            self.managed_pinned_quarantine = true;
         }
         let (Some(path), rules) = (managed.path(), managed.rules()) else {
             return self;
@@ -3041,14 +3072,35 @@ impl Settings {
         self.vetting_ignored.iter().map(PathBuf::as_path)
     }
 
-    /// Whether quarantine is off for a session that starts under these settings (QUARANTINE-1).
+    /// Whether quarantine is off for a session that starts new under these settings
+    /// (QUARANTINE-1, QUARANTINE-7).
     ///
-    /// True only where the home layer stated `quarantine.enabled` as `false` and the managed file,
-    /// once [`Settings::under`] has been applied, did not pin it on. A project, local or named file
-    /// naming the key is not obeyed and is listed by [`Settings::not_obeyed_all`] for `doctor`. A
-    /// missing key and a value that is not a boolean leave quarantine on.
+    /// True where the home layer stated `quarantine.enabled` as `false` and the managed file, once
+    /// [`Settings::under`] has been applied, did not pin it on, or where this process was started
+    /// with `--dangerously-disable-quarantine` ([`disable_quarantine`]) and the managed file did not
+    /// pin it on. A home `true` does not outrank the flag, which is the person's own and the
+    /// narrower in time. A project, local or named file naming the key is not obeyed and is listed
+    /// by [`Settings::not_obeyed_all`] for `doctor`. A missing key and a value that is not a
+    /// boolean leave quarantine on.
+    ///
+    /// Read only where a session is new: a resumed or forked one takes the value stored with it
+    /// (`bravebot_session::store::quarantine_off_for` is the one caller that decides which).
     pub fn quarantine_off(&self) -> bool {
-        self.quarantine == Some(false)
+        self.quarantine_off_when(quarantine_disabled())
+    }
+
+    /// [`Settings::quarantine_off`] with the answer about the flag given, so that a test can ask
+    /// both ways without setting a switch that every other test in the process would read.
+    pub fn quarantine_off_when(&self, flag_given: bool) -> bool {
+        if self.managed_pinned_quarantine {
+            return false;
+        }
+        self.quarantine == Some(false) || flag_given
+    }
+
+    /// Whether the managed file pinned quarantine on, so that no flag can turn it off.
+    pub fn quarantine_pinned_on(&self) -> bool {
+        self.managed_pinned_quarantine
     }
 
     /// The strictest thing any layer in force said about the two keys that only refuse.
@@ -14117,6 +14169,65 @@ mod tests {
         let home_false = Layers::new("quarantine-managed-off-home")
             .global(r#"{"quarantine": {"enabled": false}}"#);
         assert!(home_false.read().under(&off).quarantine_off());
+    }
+
+    /// QUARANTINE-7: the flag turns quarantine off with no key, over a home `true` and beside a home
+    /// `false`, and a managed pin outranks it. Rejects: a home `true` outranking the flag, and the
+    /// flag outranking the administrator's pin.
+    #[test]
+    fn the_flag_turns_quarantine_off_unless_the_managed_file_pinned_it_on() {
+        let none = Layers::new("quarantine-flag-none").read();
+        assert!(!none.quarantine_off_when(false));
+        assert!(none.quarantine_off_when(true), "the flag alone did nothing");
+        let home_true = Layers::new("quarantine-flag-home-true")
+            .global(r#"{"quarantine": {"enabled": true}}"#)
+            .read();
+        assert!(!home_true.quarantine_off_when(false));
+        assert!(
+            home_true.quarantine_off_when(true),
+            "a home true outranked the flag"
+        );
+        assert!(!home_true.quarantine_pinned_on());
+        let home_false = Layers::new("quarantine-flag-home-false")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .read();
+        assert!(home_false.quarantine_off_when(false));
+        assert!(home_false.quarantine_off_when(true));
+
+        let on = pinned(
+            "quarantine-flag-pin",
+            r#"{"quarantine": {"enabled": true}}"#,
+        );
+        let pinned_settings = home_true.under(&on);
+        assert!(pinned_settings.quarantine_pinned_on());
+        assert!(
+            !pinned_settings.quarantine_off_when(true),
+            "the flag beat a pin"
+        );
+        let pinned_over_false = Layers::new("quarantine-flag-pin-over-false")
+            .global(r#"{"quarantine": {"enabled": false}}"#)
+            .read()
+            .under(&on);
+        assert!(!pinned_over_false.quarantine_off_when(true));
+        assert!(!pinned_over_false.quarantine_off_when(false));
+        // A managed file that says `false` pins nothing.
+        let off = pinned(
+            "quarantine-flag-managed-off",
+            r#"{"quarantine": {"enabled": false}}"#,
+        );
+        assert!(
+            !Layers::new("quarantine-flag-off")
+                .read()
+                .under(&off)
+                .quarantine_pinned_on()
+        );
+        // A project, local or named file cannot do what the flag does.
+        assert!(
+            !Layers::new("quarantine-flag-project")
+                .project(r#"{"quarantine": {"enabled": false}}"#)
+                .read()
+                .quarantine_off_when(false)
+        );
     }
 
     /// QUARANTINE-1: a value that is not a boolean, and a block with no `enabled`, say nothing.

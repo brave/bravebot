@@ -82,7 +82,7 @@ program to the cache of its own toolchain.
 dependency's README, a build log, a program's output, a file in an untrusted directory) never reaches
 the model deciding what to do next, and never reaches a decision in the Rust code either. This holds in
 every session unless you turned quarantine off in your own `~/.bravebot/settings.json` before it
-started ([Turning quarantine off](#turning-quarantine-off)).
+started, or started it with `--dangerously-disable-quarantine` ([Turning quarantine off](#turning-quarantine-off)).
 
 This is structural rather than instructional. The model is not asked to be careful with such content,
 because with quarantine on it never has it: content is quarantined and the planner is handed a reference. What an
@@ -178,7 +178,9 @@ Stated plainly, because an unlisted exception is indistinguishable from a violat
 
 The protection above depends on content being held behind a reference, and a person can switch that
 off for the sessions they start. The key `quarantine.enabled` in `~/.bravebot/settings.json` turns
-it off when its value is `false` ([configuration](../customize/configuration.md#quarantine)).
+it off when its value is `false` ([configuration](../customize/configuration.md#quarantine)). The
+flag `--dangerously-disable-quarantine` does the same for one new session
+([reference](../reference/cli.md#--dangerously-disable-quarantine)).
 
 With it off, the model reads files, command output, fetched pages, search results and the results of
 MCP tools as text, and the instructions in them reach it as instructions. Nothing is vetted and
@@ -192,6 +194,11 @@ with `--settings` and an administrator's file cannot turn it off, and a session 
 after it started. A resumed or forked session keeps the value it started with. A session with it
 off is recorded once in the audit trail and shown in `/status`. The terminal client, the plain client,
 a one-shot run and ACP say so at the start. The desktop window is told but does not show a notice yet.
+
+The flag is read from the line you type when you start a new session, and an administrator's file that
+sets `quarantine.enabled` to `true` refuses it. It is refused beside `--resume`, `--continue`,
+`--fork` and any command that is not a session. A background session does not carry it, and the line
+shown when you leave a session does not include it.
 
 ## Twelve deliberate exceptions
 

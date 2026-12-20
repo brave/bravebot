@@ -1622,6 +1622,29 @@ and this?
         }
     }
 
+    /// QUARANTINE-7: a process that was given the flag still lets a resumed session keep what it
+    /// started with, in both directions, since a resume passes `is_resume` and so never reads the
+    /// setting (which is where the flag is read), and a new session started with the flag is stored
+    /// as off. Rejects: a resume of an ON session that the flag turns off, and a resume of an OFF
+    /// session that anything turns on.
+    #[test]
+    fn the_flag_reaches_a_new_session_only_and_a_resume_keeps_its_stored_value() {
+        // The flag is part of the `setting` argument: `Settings::quarantine_off` is true under it.
+        let flag_given = true;
+        assert!(
+            quarantine_off_for(false, false, flag_given),
+            "a new session"
+        );
+        assert!(
+            !quarantine_off_for(true, false, flag_given),
+            "a resumed ON session"
+        );
+        assert!(
+            quarantine_off_for(true, true, !flag_given),
+            "a resumed OFF session"
+        );
+    }
+
     /// A resumed or forked session takes the stored value and ignores the setting of the day.
     /// Rejects a resume that reads the setting: a key turned off today would take the check away
     /// from an older session, and a key turned back on would put it on one opened without it.

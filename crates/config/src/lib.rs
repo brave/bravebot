@@ -86,9 +86,9 @@ pub use settings::{
     DEFAULT_SWARM_MESSAGES_PER_TASK, MOST_MAX_DELEGATE_DEPTH, MOST_MAX_DELEGATE_ROUNDS,
     MOST_SWARM_MESSAGE_CHARACTERS, MOST_SWARM_MESSAGES_HELD_UNREAD, MOST_SWARM_MESSAGES_PER_TASK,
     Narrowing, NotADocument, PermissionLists, Reference, ReferenceFault, Retention, RuleSources,
-    RunDeadlines, Settings, check_document, local_settings_file, lock, locked,
+    RunDeadlines, Settings, check_document, disable_quarantine, local_settings_file, lock, locked,
     name_a_settings_file, named_settings_file, processor_model_named, project_settings_file,
-    user_settings_file,
+    quarantine_disabled, user_settings_file,
 };
 
 pub mod bedrock;

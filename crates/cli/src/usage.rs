@@ -204,6 +204,10 @@ pub(crate) fn print_help() {
         ("--safe", t!(cli_option_safe)),
         ("--locked", t!(cli_option_locked)),
         ("--vet", t!(cli_option_vet)),
+        (
+            "--dangerously-disable-quarantine",
+            t!(cli_option_dangerously_disable_quarantine),
+        ),
         ("--accept-edits", t!(cli_option_accept_edits)),
         ("--auto", t!(cli_option_auto)),
         (

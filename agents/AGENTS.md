@@ -8,7 +8,7 @@ happens.
 
 **In every session, the driver and the planner NEVER have untrusted content in their context,
 unless the person turned quarantine off in their own `~/.bravebot/settings.json` before that
-session started.**
+session started, or started the session with `--dangerously-disable-quarantine`.**
 
 The whole repository is predicated on this. It is not a matter of degree, not a matter of the model
 behaving well, and not "influenced but unable to act". In a session with quarantine on, untrusted
@@ -16,7 +16,8 @@ content does not enter either context at all.
 
 The one exception is the person's own choice, written in [QUARANTINE](docs/specs/quarantine-off.md).
 The key that turns quarantine off is read from `~/.bravebot/settings.json` only, before the session
-starts, and from no other file, flag, tool result, content or prompt. A session that opened with
+starts, and from no other file, tool result, content or prompt. The one flag that does the same is
+`--dangerously-disable-quarantine`, which the person types when starting a new session. A session that opened with
 quarantine on cannot turn it off. A session with it off is recorded once in the audit trail, and the terminal client, the plain client, a one-shot run and ACP say so at the start.
 Nothing else in this repository may weaken the rule, and no code path may read the key from
 untrusted bytes or from a layer that a checkout or an administrator's file can write.

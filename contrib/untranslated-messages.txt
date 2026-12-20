@@ -60,6 +60,10 @@ fr:cli-acp-refuses-bypass
 fr:cli-acp-sessions-still-working
 fr:cli-acp-takes-nothing-else
 fr:cli-acp-unreadable-line
+fr:cli-disable-quarantine-not-for-a-command
+fr:cli-disable-quarantine-not-with-resume
+fr:cli-disable-quarantine-pinned
+fr:cli-option-dangerously-disable-quarantine
 fr:cli-usage-acp
 fr:cli-usage-schedule
 fr:cli-usage-skill-eval

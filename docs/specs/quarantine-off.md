@@ -6,7 +6,10 @@ governs:
   - crates/config/src/settings.rs
   - crates/config/src/managed.rs
   - crates/cli/src/doctor.rs
+  - crates/cli/src/flags.rs
+  - crates/cli/src/main.rs
   - crates/session/src/sessions.rs
+  - crates/session/src/store.rs
   - crates/session/src/import.rs
   - crates/core/src/policy.rs
   - crates/agent/src/turn.rs
@@ -23,9 +26,10 @@ documented-by:
 
 ## Scope
 
-A key in the person's own settings file turns quarantine off for the sessions they start. What the
-key is and which layers read it, when a session takes its value, what the planner receives while it
-is off, what stays in force, what a delegate does, and how the person is told.
+A key in the person's own settings file, or a flag the person types at launch, turns quarantine off
+for the sessions they start. What the key and the flag are and which layers read them, when a
+session takes its value, what the planner receives while it is off, what stays in force, what a
+delegate does, and how the person is told.
 
 This is the one written exception to the rule in [AGENTS.md](../../agents/AGENTS.md) that untrusted
 content never reaches the driver or the planner. Every other clause in these specs describes a
@@ -52,11 +56,13 @@ that names only this key does not replace the home layer's other keys. A managed
 `enabled` to `true` keeps quarantine on whatever the home file says. A managed file that sets it to
 `false` decides nothing, and `doctor` says so.
 
-**Why.** A checkout, an administrator's file or a flag typed on a line must not be able to remove
-the protection a person did not choose to give up, so the key is read from the one file the person
-wrote themselves. An administrator may require quarantine, as for any protection, and may not remove
-it for the person, because a managed `false` would turn the guarantee off for sessions on content the
-administrator never saw. Only `false` turns it off so that a typing mistake leaves the protection on.
+**Why.** A checkout, an administrator's file and a settings file named on the line must not be able
+to remove the protection a person did not choose to give up, so the key is read from the one file
+the person wrote themselves. The person's own flag typed at launch can, since nobody but the person
+can type it (QUARANTINE-7). An administrator may require quarantine, as for any protection, and may
+not remove it for the person, because a managed `false` would turn the guarantee off for sessions on
+content the administrator never saw. Only `false` turns it off so that a typing mistake leaves the
+protection on.
 
 `verified-by: bravebot_config::settings::the_home_layer_may_turn_quarantine_off`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_turn_quarantine_off`
@@ -196,6 +202,44 @@ the session opened in, so it records the fact without holding anything the sessi
 `verified-by: bravebot_agent::turn::the_trail_says_when_quarantine_is_off_once`
 `verified-by: bravebot_agent::incognito::no_trail_entry_for_incognito`
 
+<a id="QUARANTINE-7"></a>
+### QUARANTINE-7: `--dangerously-disable-quarantine` starts one new session with quarantine off, and nothing else
+
+The flag `--dangerously-disable-quarantine` turns quarantine off for the one new session the line
+starts, as a `false` under `quarantine.enabled` in the home settings file does. It is taken out of
+the arguments wherever it is typed, so it composes with `-p`, `--plain`, lines input, `--incognito`
+and `--settings`. It outranks a home `quarantine.enabled: true`. It is read from the command line
+and from no other place: there is no environment variable for it, and a project, a local or a named
+settings file cannot give it.
+
+The flag is refused, with a message naming the flag, and nothing starts, where it cannot mean one
+new session:
+
+- beside `--resume`, `-r`, `--continue`, `-c`, `--fork`, `-f` or `--from-pr`, which carry on a
+  session that exists and keep the value it started with (QUARANTINE-2), including where a task flag
+  leads and one of them follows;
+- beside a command that starts no session, as `--settings` is;
+- where the managed file sets `quarantine.enabled` to `true`, the message also naming that file.
+  The flag is never ignored silently.
+
+The flag is not carried by a session started in the background, which refuses it as it refuses
+`--vet`. The line printed when a session is left does not repeat it, and a resume ignores it. A
+session started with the flag is recorded, announced and trailed as one started by the key
+(QUARANTINE-6) and its delegates take its value (QUARANTINE-5).
+
+**Why.** A person who wants one session without the check should not have to edit a file and
+remember to put it back. Only the person can type the flag, so reading it does not give a checkout
+or an administrator a way to turn the protection off. It is one-way and read once for a new session,
+so a session that opened with quarantine on cannot be turned off, and a resume that took it would
+contradict QUARANTINE-2. It is refused rather than ignored where it would not apply, because a
+person who typed it believes quarantine is off.
+
+`verified-by: bravebot_cli::main::the_disable_quarantine_flag_is_taken_out_wherever_it_appears_and_composes`
+`verified-by: bravebot_cli::flags::the_disable_quarantine_flag_is_refused_beside_a_resume_and_a_command_that_starts_no_session`
+`verified-by: bravebot_cli::flags::the_disable_quarantine_flag_is_refused_under_a_managed_pin_naming_the_file`
+`verified-by: bravebot_config::settings::the_flag_turns_quarantine_off_unless_the_managed_file_pinned_it_on`
+`verified-by: bravebot_session::store::the_flag_reaches_a_new_session_only_and_a_resume_keeps_its_stored_value`
+
 ## Known costs
 
 - **A session with quarantine off gives the planner and the driver untrusted content.** The key is
@@ -208,8 +252,9 @@ the session opened in, so it records the fact without holding anything the sessi
   permission rules, the egress rules and the sandbox allow.
 - **The person chose this.** The key is read from the home layer alone, so a checkout, a managed
   file and a `--settings` file cannot turn it off, and a session cannot turn it off after it started.
-  Removing the key or setting it to `true` turns quarantine on for the next new session. A resumed
-  session keeps the value it stored.
+  The flag is typed by the person on the line that starts the session, and a managed file that pins
+  quarantine on refuses it. Removing the key or setting it to `true` turns quarantine on for the next
+  new session. A resumed session keeps the value it stored.
 - **Pictures stay quarantined with quarantine off.** The planner's request on this path carries no
   image, so the session has no way to show one. A picture the planner needs to read goes through a
   processor, which is not offered with quarantine off, so the picture cannot be read in such a

@@ -2097,6 +2097,13 @@ has it off as well. A new incognito session reads the
 key too and stores nothing. Remove the key or set it to `true` to turn quarantine on for the next
 session.
 
+The flag [`--dangerously-disable-quarantine`](../reference/cli.md#--dangerously-disable-quarantine) is
+the other way to start a new session with quarantine off, for that one session. It differs from the
+key in what it is refused beside: `--resume`, `--continue`, `--fork`, any command that is not a
+session, and an administrator's file with `"enabled": true`. A background session does not carry it,
+and the line shown when you leave a session does not include it, since a resume keeps the value the
+session started with.
+
 ## Pinned by an administrator
 
 A file an administrator writes answers above the process environment and every other source. See [Settings pinned by an administrator](managed-settings.md).

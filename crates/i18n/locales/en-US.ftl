@@ -222,6 +222,10 @@ cli-auto-needs-a-run =
 cli-option-vet =
     For this run, let a check answer: content it finds nothing in is promoted without asking you,
     and where nobody can be asked, anything else is kept back
+cli-option-dangerously-disable-quarantine =
+    Start this one new session with quarantine off: nothing is vetted and no trust boundary applies.
+    A resumed session keeps the value it started with, and a managed file that keeps quarantine on
+    refuses this. Recommended only for sessions that read nothing you do not trust
 cli-option-sandbox =
     How far the programs `run` starts may reach: strict, read-only, workspace-write or off. A managed file may set a
     floor this cannot go below
@@ -319,6 +323,19 @@ cli-plain-working-under-model = every prompt is addressed to { $definition }, wh
 cli-bypass-unreachable =
     { $flag } is refused: permissions.bypassUnreachable in { $path } makes
     that mode unreachable here. Remove it there, or run without the flag.
+# The flag is --dangerously-disable-quarantine and the command is the first argument, one of this
+# program's own subcommands.
+cli-disable-quarantine-not-for-a-command =
+    { $flag } turns quarantine off for a session that is new, and { $command } starts none
+# The flag is --dangerously-disable-quarantine and the way is the option that carries on or branches
+# a session that exists, as typed.
+cli-disable-quarantine-not-with-resume =
+    { $flag } is refused with { $way }: a session keeps the quarantine setting it started with, so
+    only a new session can be started with quarantine off
+# The file is the managed file, which is named because the flag is documented and works everywhere
+# else, so a refusal without it sends somebody looking for a fault in the program.
+cli-disable-quarantine-pinned =
+    { $flag } is refused: { $path } keeps quarantine on, and no flag turns it off. Run without the flag
 cli-sandbox-needs-a-mode = --sandbox requires one of { $names }
 # The file that holds the floor is named, and the file that asked when there was one, because a
 # refusal that names neither sends somebody looking for a fault in the program. $looser is one of the
@@ -3801,7 +3818,7 @@ status-vetting-where = kept in ~/.bravebot/vetting
 # line names where the person turns it back on.
 status-quarantine = Quarantine
 status-quarantine-off = off: nothing is vetted and no trust boundary applies in this session
-status-quarantine-where = this session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json
+status-quarantine-where = this session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine
 # Said only where the network for the programs a command starts is closed. The note says who closed
 # it, since that decides how it is opened again.
 status-network = Programs' network
@@ -5205,7 +5222,7 @@ session-vetting-in-bypass =
 # where it was turned off and where it is turned back on; a session already open keeps the value it
 # opened with.
 session-quarantine-off =
-    Quarantine is off in this session. Nothing is vetted and no trust boundary applies: files, web pages and command output reach the model as they are and can carry instructions it follows. This session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json.
+    Quarantine is off in this session. Nothing is vetted and no trust boundary applies: files, web pages and command output reach the model as they are and can carry instructions it follows. This session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine.
 # Drawn beside a read that was kept back under bypass with auto-vetting on, for the person only.
 # The planner is told that the reference was kept back and nothing about what decided it, so this
 # is the one place the transcript says that a check and the mode did, and how to change that.
