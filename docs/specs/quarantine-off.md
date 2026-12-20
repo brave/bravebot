@@ -102,6 +102,11 @@ would see neither.
 `verified-by: bravebot_ui_bridge::quarantine_off::a_new_bridge_session_reads_the_home_setting_and_stores_it`
 `verified-by: bravebot_ui_bridge::quarantine_off::a_resumed_bridge_session_keeps_its_stored_value_whatever_the_setting_says`
 `verified-by: bravebot_ui_bridge::quarantine_off::a_forked_bridge_session_takes_its_parents_value`
+`verified-by: bravebot_cli::quarantine_off::a_one_shot_run_with_the_home_setting_off_says_so_stores_it_and_one_without_does_not`
+`verified-by: bravebot_cli::quarantine_off::a_continued_one_shot_run_keeps_the_value_its_record_holds`
+`verified-by: bravebot_cli::quarantine_off::a_session_in_lines_with_the_home_setting_off_says_so_and_stores_it_and_one_without_does_not`
+`verified-by: bravebot_cli::quarantine_off::a_session_in_lines_started_again_keeps_the_value_its_record_holds`
+`verified-by: bravebot_cli::quarantine_off::an_incognito_run_with_the_home_setting_off_says_so_and_writes_no_record`
 `verified-by: bravebot_tui::app::tests::quarantine_off::a_new_tui_session_with_the_home_setting_off_has_quarantine_off_in_its_task_and_handle`
 `verified-by: bravebot_tui::app::tests::quarantine_off::a_resumed_tui_session_keeps_its_stored_value_whatever_the_setting_says`
 
@@ -138,6 +143,8 @@ picture is not shown because nothing in the request could carry it.
 `verified-by: bravebot_agent::mcp::without_processor_tools_removes_exactly_the_three_tools_and_nothing_else`
 `verified-by: bravebot_agent::mcp::a_session_with_quarantine_on_offers_the_tools_it_always_did`
 `verified-by: bravebot_agent::mcp::with_quarantine_off_a_picture_is_still_quarantined`
+`verified-by: bravebot_cli::quarantine_off::a_one_shot_run_with_the_home_setting_off_says_so_stores_it_and_one_without_does_not`
+`verified-by: bravebot_cli::quarantine_off::a_session_in_lines_with_the_home_setting_off_says_so_and_stores_it_and_one_without_does_not`
 
 <a id="QUARANTINE-4"></a>
 ### QUARANTINE-4: with quarantine off the labels, the egress rules, the permission rules and the sandbox stay in force
@@ -201,6 +208,9 @@ the session opened in, so it records the fact without holding anything the sessi
 `verified-by: bravebot_ui_bridge::acp::an_acp_session_with_quarantine_off_says_so_in_its_opening_notes_and_an_ordinary_one_does_not`
 `verified-by: bravebot_agent::turn::the_trail_says_when_quarantine_is_off_once`
 `verified-by: bravebot_agent::incognito::no_trail_entry_for_incognito`
+`verified-by: bravebot_cli::quarantine_off::a_plain_session_with_the_home_setting_off_says_so_in_its_transcript_and_one_without_does_not`
+`verified-by: bravebot_cli::quarantine_off::a_one_shot_run_with_the_home_setting_off_says_so_stores_it_and_one_without_does_not`
+`verified-by: bravebot_cli::quarantine_off::an_incognito_run_with_the_home_setting_off_says_so_and_writes_no_record`
 
 <a id="QUARANTINE-7"></a>
 ### QUARANTINE-7: `--dangerously-disable-quarantine` starts one new session with quarantine off, and nothing else
@@ -239,6 +249,8 @@ person who typed it believes quarantine is off.
 `verified-by: bravebot_cli::flags::the_disable_quarantine_flag_is_refused_under_a_managed_pin_naming_the_file`
 `verified-by: bravebot_config::settings::the_flag_turns_quarantine_off_unless_the_managed_file_pinned_it_on`
 `verified-by: bravebot_session::store::the_flag_reaches_a_new_session_only_and_a_resume_keeps_its_stored_value`
+`verified-by: bravebot_cli::quarantine_off::the_disable_flag_turns_quarantine_off_for_a_one_shot_run_with_no_settings_key`
+`verified-by: bravebot_cli::quarantine_off::the_disable_flag_beside_a_resume_is_refused_naming_the_flag`
 
 ## Known costs
 

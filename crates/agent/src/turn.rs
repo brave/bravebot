@@ -2205,7 +2205,7 @@ fn collect_jobs<S: Sink, R: Reporter>(
     round: usize,
     release: &mut ReleaseEnded<'_, S, R>,
 ) -> Result<(), TurnError> {
-    let finished = jobs.ended(output_cap);
+    let finished = jobs.ended(output_cap, policy.quarantine_is_off());
     // Each job that left the tree different from how its line found it is a write in this round,
     // and no command: that was counted when its line started (GROUND-1). From the driver's own
     // marks, not from any output. Counted before anything below can fail or a check on an account

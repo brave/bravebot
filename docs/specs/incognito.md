@@ -170,6 +170,7 @@ to remember.
 `verified-by: bravebot_agent::stage_record_incognito::an_incognito_session_reads_the_record_and_adds_nothing_to_it`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_reads_a_window_an_earlier_session_kept`
 `verified-by: bravebot_cli::window_lookup::an_incognito_session_writes_no_kept_window`
+`verified-by: bravebot_cli::quarantine_off::an_incognito_run_with_the_home_setting_off_says_so_and_writes_no_record`
 
 <a id="INCOG-6"></a>
 ### INCOG-6: asking is one way, and composes with every other way of starting

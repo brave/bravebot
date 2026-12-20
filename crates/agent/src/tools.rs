@@ -1655,9 +1655,12 @@ impl Jobs {
     /// not the round's own call: the turn holds the figure it read from the settings and hands it
     /// over here.
     ///
+    /// `quarantine_off` is whether the session started with quarantine off, read from the policy:
+    /// where it is, the planner is shown output whatever its label, so the cap applies to it.
+    ///
     /// A job the person asked to stop is killed here, at the turn's next step after they asked
     /// (RUN-27), and reported with the rest.
-    pub fn ended(&mut self, cap: usize) -> Vec<Ended> {
+    pub fn ended(&mut self, cap: usize, quarantine_off: bool) -> Vec<Ended> {
         let mut finished = Vec::new();
         for (name, job) in self.running.iter_mut() {
             if job.reported {
@@ -1688,10 +1691,10 @@ impl Jobs {
             let changed_a_file = job.wrote();
             let (printed, look) = job.take();
             job.label = job.label_now();
-            // Capped only where the planner may read it, exactly as a run's output is: what it may
-            // not read is quarantined whole, and there is nothing of it in the conversation to
-            // bound.
-            let sample = if job.label.is_trusted() {
+            // Capped only where the planner is shown it, exactly as a run's output is: what it is
+            // not shown is quarantined whole, and there is nothing of it in the conversation to
+            // bound. With quarantine off it is shown whatever its label, so it is capped too.
+            let sample = if planner_is_shown_output(job.label, quarantine_off) {
                 bounded(&printed, cap)
             } else {
                 None
@@ -14449,9 +14452,10 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 tools.confined_failures.note();
             }
 
-            // Capped only where the planner may read it. Output it may not read is quarantined
-            // whole, so nothing of it enters the conversation and there is nothing to bound.
-            let sample = if label.is_trusted() {
+            // Capped only where the planner is shown it. Output it is not shown is quarantined
+            // whole, so nothing of it enters the conversation and there is nothing to bound. With
+            // quarantine off it is shown whatever its label, so it is capped too.
+            let sample = if planner_is_shown_output(label, policy.quarantine_is_off()) {
                 bounded(&text, tools.output_cap)
             } else {
                 None
@@ -15527,9 +15531,10 @@ fn job_output<S: Sink, R: Reporter>(
         tally(look.lines, "new line", "new lines")
     );
 
-    // Capped only where the planner may read it, exactly as a foreground run is: output it may not
-    // read is quarantined whole, and there is nothing of it in the conversation to bound.
-    let sample = if label.is_trusted() {
+    // Capped only where the planner is shown it, exactly as a foreground run is: output it is not
+    // shown is quarantined whole, and there is nothing of it in the conversation to bound. With
+    // quarantine off it is shown whatever its label, so it is capped too.
+    let sample = if planner_is_shown_output(label, policy.quarantine_is_off()) {
         bounded(&fresh, tools.output_cap)
     } else {
         None
@@ -15573,6 +15578,16 @@ pub(crate) const OUTPUT_CAP: usize = 16 * 1024;
 /// A disk-budget decision: the bytes go to a file and never into the conversation, so this bounds
 /// what one call can leave on the person's disk. `download.maxBytes` may name another.
 pub(crate) const DOWNLOAD_CAP: usize = 100 * 1024 * 1024;
+
+/// Whether the planner is shown what a program printed, so that the output cap bounds it.
+///
+/// It is where the output is trusted, and where the session started with quarantine off, which
+/// shows it whatever its label. Output the planner is not shown is quarantined whole, and there is
+/// nothing of it in the conversation to bound. Decided from the label and the setting, never from
+/// a byte of the output.
+fn planner_is_shown_output(label: bravebot_core::label::Label, quarantine_off: bool) -> bool {
+    quarantine_off || label.is_trusted()
+}
 
 /// `text` cut to `cap` bytes, keeping the head and the tail, or `None` where it fits.
 ///

@@ -2362,6 +2362,10 @@ is not told twice. Where a person answers, `read` changes nothing, and the cost 
 that did not ask. The driver decides this from the size the slot
 states and from nothing the output holds: a size at or below the cap, or none stated, adds nothing.
 
+**With quarantine off the cap bounds output whatever its label.** The planner is shown such output, so a foreground result, a `job_output` look and the account of a finished job are each cut to the cap and the whole is kept behind a reference, as for output nobody needs to vouch for ([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)). The driver decides this from the label and the session's setting alone.
+
+`verified-by: bravebot_agent::turn::with_quarantine_off_unvouched_output_is_cut_to_the_cap_where_the_planner_is_shown_it`
+
 `verified-by: bravebot_config::settings::a_settings_file_names_what_a_commands_output_may_spend`
 `verified-by: bravebot_config::settings::a_cap_of_zero_or_of_nonsense_leaves_the_built_in_one`
 `verified-by: bravebot_config::settings::the_nearest_layer_that_named_an_output_cap_wins`

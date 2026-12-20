@@ -1077,7 +1077,9 @@ fn shown_to_the_planner(label: Label, picture: bool) -> bool {
 /// but a picture, because the agent turns a shown picture into text, not into an attached image.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        r == ((off && !picture) || crate::spec::shown_to_the_planner(label, picture)),
+        picture ==> !r,
+        !off ==> r == crate::spec::shown_to_the_planner(label, picture),
+        (off && !picture) ==> r,
 ))]
 fn shown_in_session(off: bool, label: Label, picture: bool) -> bool {
     let by_label = shown_to_the_planner(label, picture);

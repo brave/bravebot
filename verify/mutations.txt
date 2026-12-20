@@ -589,6 +589,14 @@ mutation: shown_in_session shows a picture in a session that turned quarantine o
 file: crates/core/src/policy.rs
 replace: (off && !picture) || by_label => off || by_label
 
+mutation: shown_in_session shows trusted content only in a session that turned quarantine off, so a session that did not shows nothing
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => (off && !picture) || (by_label && off)
+
+mutation: shown_in_session holds a session that turned quarantine off to the label, so untrusted content it was to be shown is a reference
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => by_label
+
 mutation: Context::absorb lets a trusted observation restore integrity already lost
 file: crates/core/src/policy.rs
 replace: let met = self.integrity.meet(observed); => let met = observed;
