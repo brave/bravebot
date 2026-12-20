@@ -352,6 +352,11 @@ fn start_peer_that_never_reads(
     let port = listener.local_addr().unwrap().port();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
         let (tcp, _) = listener.accept().unwrap();
         let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
         thread::sleep(delay);
@@ -445,6 +450,11 @@ fn failed_network_write_ends_the_session_with_an_error() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
         let (tcp, _) = listener.accept().unwrap();
         let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
         drop(ws);
