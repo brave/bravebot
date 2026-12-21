@@ -2764,6 +2764,15 @@ impl Config {
             .model_names
             .get(name.trim())
             .map_or(name, String::as_str);
+        self.model_unmapped(name)
+    }
+
+    /// The model a name asks for without reading `modelNames`: a tier word resolved as
+    /// [`Config::model_named`] resolves it, and any other name left as it is.
+    ///
+    /// The resolution of the `model` setting, which `modelNames` does not map (AGENT-9), and of a
+    /// name that is already the model a request carries.
+    pub fn model_unmapped(&self, name: &str) -> String {
         resolved_model(name, self.tier_account(), self.serves_aichat())
     }
 
@@ -2915,6 +2924,10 @@ impl Config {
     /// `{"model": "opus"}` reach the pinned account whatever the lists said. Resolving a name that is
     /// already a model leaves it as it is, so a caller holding a resolved one may ask with that.
     ///
+    /// `name` is not read through `modelNames` ([`Config::model_unmapped`]), so the default model is
+    /// checked as the request carries it (AGENT-9). A caller holding a name that the map does resolve,
+    /// a definition's `model:` or a skill's, asks with [`Config::model_named`] of it.
+    ///
     /// Asked of every route to a model rather than at the moment a request goes out, for the reason
     /// [`Config::model_named`] is shared: a name means the same model wherever it was written down,
     /// and an answer that differed per route would be an answer per route to get wrong.
@@ -2922,7 +2935,7 @@ impl Config {
         &self,
         name: &str,
     ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
-        let name = self.model_named(name);
+        let name = self.model_unmapped(name);
         // The lists answer for the service [`Config::serves`] selects. Bedrock is asked before a
         // gateway, so a bare name that both offer is matched by the Bedrock id, not by a gateway
         // alias that shares the key. On a gateway route a deny may name the asked name, the map key or
@@ -6897,6 +6910,40 @@ mod tests {
             let config = resolved_under(&managed, &settings, |_| None, complete_env).unwrap();
             assert_eq!(config.fallback().as_deref(), used, "{named}");
         }
+    }
+
+    /// BACKEND-48, AGENT-9: the default model is checked against the managed lists as it is sent,
+    /// and the `model` setting is not read through `modelNames`, so a key of the map that is also
+    /// the default is not checked as the model the key maps to. Rejects: `model_refused` mapping
+    /// the default, which lets a denied default through because the model it maps to is allowed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_default_model_is_checked_as_it_is_sent_and_not_as_model_names_maps_it() {
+        let managed = managed::scratch(
+            "resolve-models-default-not-mapped",
+            r#"{"models": {"deny": ["x"]}}"#,
+        );
+        let settings = Settings::parse(r#"{"model": "x", "modelNames": {"x": "y"}}"#);
+        let config = resolved_under(
+            &managed,
+            &settings,
+            |name| match name {
+                env_var::DEFAULT_MODEL => Some("x".into()),
+                _ => None,
+            },
+            complete_env,
+        )
+        .expect("configured");
+        assert_eq!(config.default_model, "x");
+        assert_eq!(config.model_names.get("x").map(String::as_str), Some("y"));
+        assert_eq!(
+            config
+                .model_refused(&config.default_model)
+                .map(|(_, why)| why),
+            Some(ModelRefusal::Denied),
+            "the default model was checked as the model modelNames maps it to"
+        );
+        assert_eq!(config.model_refused("y"), None);
     }
 
     #[test]

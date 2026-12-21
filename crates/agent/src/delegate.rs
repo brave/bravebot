@@ -1031,8 +1031,8 @@ pub fn run(
         .map(|written| (written, config.model_named(written)));
     // The machine-level layer first, as the addressed route asks it: a model this machine does not
     // request is refused whatever its credentials are, and nothing is started for it (BACKEND-48).
-    if let Some((written, _)) = &definition_model
-        && let Some((file, why)) = config.model_refused(written)
+    if let Some((written, resolved)) = &definition_model
+        && let Some((file, why)) = config.model_refused(resolved)
     {
         let said = t!(
             delegate_model_refused,

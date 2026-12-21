@@ -349,7 +349,9 @@ refusal, a `<id>/<name>` with no `provider` block of that id, and a sign-in it n
 answered by a different model says so, naming the call's name as it would a definition's. A
 definition's `model:`, `--model`, `/advisor` and the `advisorModel`, `fallbackModel`,
 `summaryModel`, `processorModel` and `planModel` settings resolve a key of `modelNames` the same
-way. The `model` setting, the default model, is not read through `modelNames`.
+way. The `model` setting, the default model, is not read through `modelNames`, so the managed
+layer's lists and the check for a `<id>/<name>` with no `provider` block judge it as the request
+carries it.
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_offered_a_model_and_an_effort_for_its_delegates`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_model_or_effort_that_is_not_a_name_is_refused`
@@ -368,3 +370,5 @@ way. The `model` setting, the default model, is not read through `modelNames`.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_list_with_one_name_a_call_may_not_give_starts_no_delegate`
 `verified-by: bravebot_agent::turn::a_list_with_one_model_or_effort_a_call_may_not_name_starts_no_delegate`
 `verified-by: bravebot_core::policy::a_calls_other_models_are_checked_with_its_first_delegate`
+`verified-by: bravebot_config::lib::the_default_model_is_checked_as_it_is_sent_and_not_as_model_names_maps_it`
+`verified-by: bravebot_ui_bridge::models::the_window_judges_the_configured_model_as_written_and_not_through_model_names`

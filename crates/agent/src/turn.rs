@@ -918,7 +918,7 @@ fn adopt(
                     definition = definition
                 ));
             }
-        } else if let Some((file, why)) = config.model_refused(written) {
+        } else if let Some((file, why)) = config.model_refused(&resolved) {
             // Before the sign-in question, which would send somebody to fix the wrong thing
             // (BACKEND-48).
             said.push(t!(
