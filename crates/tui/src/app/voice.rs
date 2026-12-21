@@ -152,6 +152,8 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
 /// the provider does not have is refused here with the list rather than at the next start. The voice
 /// is checked against the provider that start would use, which a provider chosen now changes. A
 /// model is any non-empty word, since the models a service runs are the service's to say.
+/// `/voice provider` reads no configured provider, so it lists and chooses even when the settings or
+/// `BRAVEBOT_VOICE_PROVIDER` name one that does not exist.
 fn choose_or_list(
     session: &mut Session,
     file: &bravebot_config::voice::VoiceSettings,
@@ -159,13 +161,28 @@ fn choose_or_list(
     word: &str,
     value: &str,
 ) {
+    if word == VOICE_PROVIDER {
+        let line = if value.is_empty() {
+            let names: Vec<String> = bravebot_voice::VoiceProviderKind::ALL
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            t!(voice_providers_listed, providers = names.join(", "))
+        } else {
+            match bravebot_voice::VoiceProviderKind::named(value) {
+                Ok(kind) => {
+                    let name = kind.to_string();
+                    session.choose_voice(|chosen| chosen.provider = Some(name.clone()));
+                    t!(voice_choice_set, setting = word, value = name)
+                }
+                Err(err) => t!(voice_choice_refused, error = err),
+            }
+        };
+        session.transcript.push(Entry::system(line));
+        return;
+    }
     let provider = match bravebot_voice::provider_in(file, session.voice_chosen(), lookup) {
         Ok(provider) => provider,
-        Err(err) if word == VOICE_PROVIDER && !value.is_empty() => {
-            // A provider is being chosen, so the one that was refused is about to be replaced.
-            drop(err);
-            bravebot_voice::VoiceProviderKind::OpenAiRealtime
-        }
         Err(err) => {
             session
                 .transcript
@@ -174,27 +191,12 @@ fn choose_or_list(
         }
     };
     let line = match (word, value.is_empty()) {
-        (VOICE_PROVIDER, true) => {
-            let names: Vec<String> = bravebot_voice::VoiceProviderKind::ALL
-                .iter()
-                .map(ToString::to_string)
-                .collect();
-            t!(voice_providers_listed, providers = names.join(", "))
-        }
         (VOICE_VOICES, _) => t!(
             voice_voices_listed,
             provider = provider,
             voices = provider.voices().join(", ")
         ),
         (_, true) => t!(voice_choice_needs_value, setting = word),
-        (VOICE_PROVIDER, false) => match bravebot_voice::VoiceProviderKind::named(value) {
-            Ok(kind) => {
-                let name = kind.to_string();
-                session.choose_voice(|chosen| chosen.provider = Some(name.clone()));
-                t!(voice_choice_set, setting = word, value = name)
-            }
-            Err(err) => t!(voice_choice_refused, error = err),
-        },
         (VOICE_VOICE, false) => match provider.voice_named(value) {
             Ok(known) => {
                 session.choose_voice(|chosen| chosen.voice = Some(known.to_string()));
@@ -1167,8 +1169,32 @@ mod tests {
         }
     }
 
-    /// A voice chosen in the session reaches the next start: the refusal for a missing key names the
-    /// start, and a choice that names an unknown voice stops it before any key is read.
+    /// With a provider in the file that the build cannot speak, a bare `/voice provider` still lists
+    /// the providers, since choosing one of them is how the person gets past the bad name. The
+    /// regression it rejects is the listing refused because the configured provider was read first.
+    #[test]
+    fn a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one() {
+        let file = bravebot_config::voice::VoiceSettings {
+            provider: Some("gemini-live".to_string()),
+            ..Default::default()
+        };
+        let mut session = test_session();
+        choose_or_list(&mut session, &file, &|_| None, VOICE_PROVIDER, "");
+        let said = system_lines(&session).join("\n");
+        assert!(said.contains("openai-realtime"), "{said}");
+        assert!(
+            !session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::Failure),
+            "the listing was refused"
+        );
+        assert!(session.voice_chosen().is_empty());
+    }
+
+    /// The session's choice has to reach the resolver at the next start and outrank the settings
+    /// file, or a voice chosen with `/voice voice` would be ignored. The session's unknown `nobody`
+    /// is refused over the file's valid `coral`, with a key present so nothing else stops the start.
     #[test]
     fn a_start_uses_the_sessions_choice_over_the_file() {
         let config = Config::from_lookup(|name| match name {
