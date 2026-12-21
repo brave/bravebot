@@ -90,7 +90,7 @@ PERSISTING = re.compile(
     r"|\bWorkManager\b|\bworkDataOf\b|\bsetInputData\b|\bandroidx\.work\b"
     r"|\bContentValues\b|\b[cC]ontentResolver\b|\bNotification\w*\b|\w*Clipboard\w*\b|\bClipData\b"
     # a classic view, which saves its own state, and a log line
-    r"|\bAndroidView\b|\bimport android\.util\.\*|\bandroid\.util\.Log\b|\bLog\b|\bprintln\b|\bprint\(|\bSystem\.out\b|\bSystem\.err\b"
+    r"|\bAndroidView\b|\bsetContentView\b|\b\w*(?:EditText|TextView)\b|\bLayoutInflater\b|\bR\.layout\b|\bShareCompat\b|\bACTION_SEND\b|\bEXTRA_TEXT\b|\bimport android\.util\.\*|\bandroid\.util\.Log\b|\bLog\b|\bprintln\b|\bprint\(|\bSystem\.out\b|\bSystem\.err\b"
     r"|\bprintStackTrace\b|\bTimber\b|\bjava\.util\.logging\b|\bLogger\b"
     # state the system saves and restores, which includes what Compose saves by itself, such as
     # the text of a field made with rememberTextFieldState
@@ -175,6 +175,8 @@ def problems(settings_text, builds, sources, lockfile=""):
                 found.append(f"{path} uses {kept.group(1)}, which keeps content or writes it to a log")
     for module, files in sources.items():
         for path, text in sorted(files.items()):
+            if module in CONTENT_SURFACE and "/res/layout" in path and not TESTS.search(path):
+                found.append(f"{path} is a classic layout, whose views save their own state")
             if path.endswith("AndroidManifest.xml") and "android.permission.INTERNET" in text:
                 found.append(f"{path} asks for the INTERNET permission, and the app makes no connection of its own yet")
             if module in CONTENT_SURFACE and path.endswith("AndroidManifest.xml") and not TESTS.search(path):
@@ -202,7 +204,7 @@ def read(android=ANDROID):
         if build.exists():
             builds[name] = build.read_text(encoding="utf-8")
         sources[name] = {str(path.relative_to(android)): path.read_text(encoding="utf-8")
-                         for pattern in ("*.kt", "*.java", "AndroidManifest.xml")
+                         for pattern in ("*.kt", "*.java", "AndroidManifest.xml", "res/layout*/*.xml")
                          for path in directory.rglob(pattern)
                          if path.relative_to(directory).parts[0] != "build"}
     lockfile = android / "app" / "gradle.lockfile"
@@ -513,6 +515,25 @@ def selftest():
         ('a folder made by name',
          problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val d = getDir("x", 0)\n'}}),
          ['app/A.kt uses getDir(, which keeps content or writes it to a log']),
+        ('a classic view in code',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'setContentView(EditText(this))\n'}}),
+         ['app/A.kt uses setContentView, which keeps content or writes it to a log']),
+        ('an edit text on its own',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val e = EditText(c)\n'}}),
+         ['ui/A.kt uses EditText, which keeps content or writes it to a log']),
+        ('a layout inflated',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val v = LayoutInflater.from(c)\n'}}),
+         ['ui/A.kt uses LayoutInflater, which keeps content or writes it to a log']),
+        ('a share intent',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'ShareCompat.IntentBuilder(a)\n'}}),
+         ['app/A.kt uses ShareCompat, which keeps content or writes it to a log']),
+        ('text put in a send intent',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'i.putExtra(Intent.EXTRA_TEXT, t)\n'}}),
+         ['app/A.kt uses EXTRA_TEXT, which keeps content or writes it to a log']),
+        ('a classic layout file',
+         problems(settings, builds, {**clean, ':app': {'app/src/main/res/layout/main.xml': '<EditText/>\n'}}),
+         ['app/src/main/res/layout/main.xml uses EditText, which keeps content or writes it to a log',
+          'app/src/main/res/layout/main.xml is a classic layout, whose views save their own state']),
         ('a java source writes a file',
          problems(settings, builds, {**clean, ':ui': {'ui/src/main/java/W.java': 'new FileOutputStream(f);\n'}}),
          ['ui/src/main/java/W.java uses FileOutputStream, which keeps content or writes it to a log']),
