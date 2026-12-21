@@ -936,8 +936,8 @@ fn an_effort_that_names_no_level_is_refused_before_anything_starts() {
 }
 
 /// AGENT-9. One call's `model` and `effort` reach every delegate it fans out over, in
-/// the spec each delegate is seeded with. Rejects: `spawn_agent` dropping the fields, as it did
-/// before they were parsed, and passing them to the first delegate of the call only.
+/// the spec each delegate is seeded with. Rejects: `spawn_agent` ignoring the fields, and passing
+/// them to the first delegate of the call only.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn every_delegate_of_a_call_runs_on_the_model_and_effort_it_named() {
