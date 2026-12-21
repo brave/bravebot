@@ -689,37 +689,6 @@ mod tests {
         two.stop();
     }
 
-    /// A machine whose macOS firewall blocks the host, so the check has a problem to say.
-    struct Blocking;
-
-    impl Machine for Blocking {
-        fn platform(&self) -> readiness::Platform {
-            readiness::Platform::Macos
-        }
-        fn program(&self) -> Option<PathBuf> {
-            Some(PathBuf::from("/opt/bravebot-host"))
-        }
-        fn mac_firewall(&self, _program: &Path) -> readiness::MacFirewall {
-            readiness::MacFirewall::Blocked
-        }
-        fn tailscale(&self) -> readiness::Tailscale {
-            readiness::Tailscale::NotFound
-        }
-    }
-
-    fn link_on_a_blocking_machine(workspace: &Path, address: &str) -> Link {
-        Link::start(
-            address.parse().unwrap(),
-            &[workspace.to_path_buf()],
-            false,
-            Arc::new(|_| {}),
-            Arc::new(|_: &Path| Some(bravebot_listener::registry::narrow_ceiling("\"/w\""))),
-            Arc::new(Stub::default()),
-            Arc::new(Blocking),
-        )
-        .unwrap()
-    }
-
     /// `check` says what the machine's answers make of the host's address, on the host's own lines,
     /// and takes no argument. `check` is no command a device is offered, so it is only the host's.
     #[test]
@@ -739,17 +708,22 @@ mod tests {
         link.stop();
     }
 
-    /// The check is said before the invitation, so a firewall that blocks the host is seen before
-    /// the person spends the pairing window, and a pair that is refused says nothing of it.
+    /// The check's lines come before the invitation's, so whatever the check finds is seen before
+    /// the person spends the pairing window, and a pair that is refused says nothing of it. The
+    /// listener is on a loopback address, so the problem the check finds is that address.
     #[test]
     fn a_pair_says_the_check_before_the_invitation() {
         let workspace = tempfile::tempdir().unwrap();
-        let link = link_on_a_blocking_machine(workspace.path(), "127.0.0.1:0");
+        let link = link_over(&[workspace.path().to_path_buf()]);
         let said = said_lines(link.command("pair kitchen-phone read").unwrap());
-        let checked = link.check().len();
-        assert_eq!(said[..checked], link.check()[..]);
+        let checked = link.check();
         assert!(
-            said[checked].starts_with("pairing kitchen-phone with read"),
+            checked[0].starts_with("check: problem: the host's address is 127.0.0.1:"),
+            "{checked:?}"
+        );
+        assert_eq!(said[..checked.len()], checked[..]);
+        assert!(
+            said[checked.len()].starts_with("pairing kitchen-phone with read"),
             "{said:?}"
         );
 
