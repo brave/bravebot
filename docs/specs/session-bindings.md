@@ -124,7 +124,7 @@ The library the Android app calls is built with the `replay` feature in a debug 
 **Why.** A release build that could play a session no host sent would show a person words and an approval card nothing real asked for.
 
 `verified-by: bravebot_session_bindings::tests::the_replay_build_carries_the_recorded_session`
-`verified-by: bravebot_session_bindings::tests::the_recorded_session_reads_completely_and_its_question_can_be_answered`
+`verified-by: bravebot_session_bindings::tests::the_recorded_session_reads_completely_and_each_of_its_questions_can_be_answered`
 `verified-by: by-construction (crates/session-client/src/lib.rs stops the build with compile_error! when the replay feature is asked for without debug assertions, and contrib/check-android-apk.py, which make check-android runs, reads the release APK for the recording)`
 
 <a id="BIND-9"></a>

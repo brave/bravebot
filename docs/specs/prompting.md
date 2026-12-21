@@ -29,6 +29,9 @@ governs:
   - ui/scripts/path-card.test.mjs
   - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardsTest.kt
   - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardKindsTest.kt
+  - apps/android/ui/src/androidTest/kotlin/com/brave/bravebot/ui/ApprovalCardTest.kt
+  - apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardAnswersTest.kt
 documented-by:
   - docs/website/docs/security/permissions.md
   - docs/website/docs/security/permission-modes.md
@@ -219,9 +222,9 @@ bound to the arguments as held.
 `verified-by: bravebot_core::command::an_invisible_character_in_an_environment_value_or_a_redirect_is_spelled`
 `verified-by: bravebot_tui::confirm::run::a_run_prompt_draws_names_that_differ_in_an_invisible_character_apart`
 
-The Android app draws a write question with the path and the changed lines the presenter gives, each piece set apart as content and each mark the presenter made kept as a mark, and the effect on the file in words. A question it cannot show whole offers no answer and says so, and it does not draw part of it.
+The Android app draws each question a phone answers from the presenter's card: a write with its path, effect and changed lines, a command with the line as written, the programs it starts, where it runs, what it writes and what confines it, a fetch with the host a yes agrees to and the address as sent, the agent's questions with their choices, and the startup question about trust. A fetch's yes covers that address only, since the phone offers no keeping a host for the session. Each piece of content is set apart and each mark the presenter made is kept as a mark. A yes to a write, a command or a fetch waits until the card is read to its end, and a card offers no answer where the presenter offers none. A question the phone cannot answer says so and why, and the app does not draw part of it.
 
-`verified-by: by-construction (the Android app's unit tests apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardsTest.kt, which asserts the write card's path, effect and changed lines and that a question it cannot draw offers no answer, and apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt, which asserts each piece of the write card is set apart and keeps its marks; both run with make check-android)`
+`verified-by: by-construction (the Android app's unit tests apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardsTest.kt and apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardKindsTest.kt, which assert the words and the order of the lines of each kind of card, the controls each offers and that a question the phone cannot answer offers none, apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/ContentIsSetApartTest.kt, which asserts each piece of content of each card is set apart and keeps its marks, and apps/android/ui/src/test/kotlin/com/brave/bravebot/ui/CardAnswersTest.kt, which asserts that a card draws its controls by its kind and request, that a control sends one answer, for the request of the card and by the way its kind is answered, and that choosing and typing tell the presenter by the choice's own index and the question's place, and the instrumented test apps/android/ui/src/androidTest/kotlin/com/brave/bravebot/ui/ApprovalCardTest.kt, which asserts that a tap on a write card sends that answer; the unit tests run with make check-android and the instrumented tests with make check-android-device)`
 
 A terminal question lays its rows out in one layout, and counts them in 16 bits. A question whose
 body, or whose rows that decide the answer, reach that count is one the layout cannot number, so a

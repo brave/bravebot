@@ -57,7 +57,11 @@ private class Quiet : LinkListener {
 
 /** Every piece of content a screen draws, from between the isolates that set it apart. */
 private fun contentOf(state: ChatState): Set<String> {
-    val lines = state.rows.flatMap { it.lines } + state.card?.lines.orEmpty()
+    val prompts = state.card?.prompts.orEmpty().flatMap { prompt ->
+        listOfNotNull(prompt.header, prompt.question, prompt.place) +
+            prompt.choices.flatMap { listOfNotNull(it.label, it.detail) }
+    }.map { Line(Style.Body, it) }
+    val lines = state.rows.flatMap { it.lines } + state.card?.lines.orEmpty() + prompts
     return lines.flatMap { Regex("$FSI(.*?)$PDI", RegexOption.DOT_MATCHES_ALL).findAll(it.runs.plain()).map { m -> m.groupValues[1] } }
         .map { it.trim() }
         .filter { it.length >= 5 }
@@ -134,22 +138,34 @@ class NoTraceOnDiskTest {
         val presenter = ChatPresenter(
             link,
             link.connection()!!.attach("s1"),
-            listOf("confirm"),
+            listOf("confirm", "run", "fetch", "ask"),
             "recording",
             null,
             true,
             model,
         )
         try {
-            assertTrue("the recording played its first batch", host.advance())
-            val asked = awaitState("a card that offers its answers", model) { it.card?.answers?.offered == true }
-            val request = asked.card!!.request!!
-            presenter.readToEnd(request)
-            awaitState("a card whose yes is open", model) { it.card?.answers?.yesEnabled == true }
-            presenter.decide(request, true)
+            var seen = emptySet<String>()
+            for (question in 1..4) {
+                assertTrue("the recording played question $question", host.advance())
+                val asked = awaitState("question $question, offering its answers", model) {
+                    it.card?.answers?.offered == true && it.card.request == question.toULong()
+                }
+                seen += contentOf(asked)
+                val request = asked.card!!.request!!
+                if (asked.card.answers.how == Answer.Questions) {
+                    presenter.choose(request, 0uL, 1uL)
+                    awaitState("an answer to the questions", model) { it.card?.answers?.yesEnabled == true }
+                    presenter.sendAnswers(request)
+                } else {
+                    presenter.readToEnd(request)
+                    awaitState("a card whose yes is open", model) { it.card?.answers?.yesEnabled == true }
+                    presenter.decide(request, true)
+                }
+            }
             assertTrue("the recording played its reply", host.advance())
-            val done = awaitState("the reply, with no card", model) { it.card == null && it.rows.size >= 4 }
-            val seen = contentOf(asked) + contentOf(done)
+            val done = awaitState("the reply, with no card", model) { it.card == null && it.rows.size >= 7 }
+            seen += contentOf(done)
             presenter.stop()
             queue.drain()
             waitForLogToHold("end of the played session 7d41")

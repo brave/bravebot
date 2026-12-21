@@ -59,6 +59,16 @@ internal class Recorder : ChatActions {
     override suspend fun decide(request: ULong, approve: Boolean) {
         decided += request to approve
     }
+
+    override fun choose(request: ULong, prompt: ULong, index: ULong) = Unit
+
+    override fun typeAnswer(request: ULong, prompt: ULong, text: String) = Unit
+
+    override suspend fun sendAnswers(request: ULong) = Unit
+
+    override suspend fun decline(request: ULong) = Unit
+
+    override suspend fun trust(trusted: Boolean) = Unit
 }
 
 private fun said(tag: String) = BindingsSaid(Language { tag })
