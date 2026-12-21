@@ -2025,8 +2025,7 @@ model is needed to read it out.
   PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. No
   device can be chosen by name, and a change of the default device while voice runs is not followed:
   a device that disappears ends the session on Linux, and on macOS and Windows the session
-  keeps running on a stream that no longer delivers audio. The conversion functions this crate once
-  held were removed because no backend called them.
+  keeps running on a stream that no longer delivers audio.
 - **The Windows and macOS backends do not report a device lost after the open (CMD-38).** winmm
   results of `waveInPrepareHeader`, `waveInAddBuffer`, `waveOutPrepareHeader` and `waveOutWrite` are
   dropped, so a failed call sounds like silence. macOS does not ask for microphone permission or check
