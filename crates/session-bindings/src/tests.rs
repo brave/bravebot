@@ -3237,3 +3237,17 @@ fn every_message_given_is_said_in_every_catalog() {
         }
     }
 }
+
+/// The platform asks its TLS stack for the exporter value with the label and the context the host
+/// checks the pairing proof against, which it takes from here rather than writing them again.
+#[test]
+fn the_exporter_label_and_context_are_the_hosts() {
+    assert_eq!(
+        crate::objects::exporter_label().as_bytes(),
+        bravebot_listener::pairing::EXPORTER_LABEL
+    );
+    assert_eq!(
+        crate::objects::exporter_context(),
+        bravebot_listener::pairing::EXPORTER_CONTEXT
+    );
+}
