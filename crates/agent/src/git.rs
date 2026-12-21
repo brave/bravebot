@@ -2928,6 +2928,7 @@ mod tests {
     /// makes it cut. A planner told a whole answer was cut narrows a question that needed none.
     /// A diff is checked both where its bytes run out first and where its lines do.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_listing_or_a_diff_that_fills_the_answer_says_it_was_cut_only_when_more_was_left() {
         let repo = Repo::new("fills");
         let empty = repo.blob("");
