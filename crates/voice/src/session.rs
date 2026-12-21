@@ -1158,6 +1158,10 @@ mod tests {
 
         fn clear_playback(&mut self) {}
 
+        fn pending_playback(&self) -> usize {
+            0
+        }
+
         fn set_muted(&mut self, _muted: bool) {}
 
         fn failure(&mut self) -> Option<AudioError> {

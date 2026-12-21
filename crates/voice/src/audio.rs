@@ -144,6 +144,10 @@ impl AudioIO for Unsupported {
         match self.0 {}
     }
 
+    fn pending_playback(&self) -> usize {
+        match self.0 {}
+    }
+
     fn set_muted(&mut self, _muted: bool) {
         match self.0 {}
     }
