@@ -393,7 +393,7 @@ mod tests {
     }
 
     /// The recording, played through the real client, joins its session from the snapshot,
-    /// carries the quarantined row and the question whole, and takes the answer to the question.
+    /// carries the quarantined row and each question whole, and takes the answer to each.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_recording_played_through_the_client_shows_its_session_and_takes_an_answer() {
@@ -424,9 +424,27 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(session.view().unwrap().rows[2].resolved);
+
+        // The recording goes on to ask for a command and a fetch, which are approved, and a
+        // question, which is answered by choosing.
+        for (request, kind) in [(2, "run"), (3, "fetch")] {
+            assert!(player.advance());
+            let pending = session.view().unwrap().pending.clone().unwrap();
+            assert_eq!((pending.kind.as_str(), pending.request), (kind, request));
+            now(session.decide(request, Decision::Approve, &[]))
+                .unwrap()
+                .unwrap();
+        }
+        assert!(player.advance());
+        let pending = session.view().unwrap().pending.clone().unwrap();
+        assert_eq!((pending.kind.as_str(), pending.request), ("ask", 4));
+        now(session.answer(4, &[crate::client::AskAnswer::Chosen(vec![1])]))
+            .unwrap()
+            .unwrap();
+
         assert!(player.advance());
         let view = session.view().unwrap();
-        assert_eq!((view.status, view.rows.len()), (Status::Completed, 4));
+        assert_eq!((view.status, view.rows.len()), (Status::Completed, 7));
         assert!(!player.advance());
     }
 

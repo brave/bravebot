@@ -2595,7 +2595,7 @@ fn the_replay_build_carries_the_recorded_session() {
 /// unreadable, and so fails this test.
 #[cfg(feature = "replay")]
 #[test]
-fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
+fn the_recorded_session_reads_completely_and_each_of_its_questions_can_be_answered() {
     let queue = Arc::new(Queue::default());
     let told = Arc::new(Told::default());
     let host = crate::objects::ReplayHost::new(queue.clone(), told, settings(), backoff())
@@ -2610,7 +2610,9 @@ fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
     let presenter = ChatPresenter::new(
         link,
         session,
-        vec!["confirm".to_owned()],
+        ["confirm", "run", "fetch", "ask"]
+            .map(str::to_owned)
+            .to_vec(),
         Some("storefront".into()),
         None,
         true,
@@ -2624,38 +2626,52 @@ fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
     };
     assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
 
-    assert!(host.advance());
-    assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
-    let asked = screens.last().expect("the screen after the question");
-    let card = asked.card.expect("the question is a card");
-    assert!(
-        matches!(card.body, crate::ffi::CardBody::Write { .. }),
-        "{:?}",
-        card.body
-    );
-    assert!(
-        card.answers.offered && card.answers.enabled,
-        "{:?}",
-        card.answers
-    );
-
-    // The yes works once the card has been read to its end, which the platform measures.
-    assert!(
-        card.answers.after_reading && !card.answers.yes_enabled,
-        "{:?}",
-        card.answers
-    );
-    presenter.read_to_end(1);
-    assert!(
-        screens
+    // Each question the recording asks is a card that offers its answers, and every row reads.
+    let mut kinds = Vec::new();
+    for request in 1..=4_u64 {
+        assert!(host.advance(), "the question {request} plays");
+        assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
+        let card = screens
             .last()
-            .is_some_and(|screen| matches!(&screen.card, Some(card) if card.answers.yes_enabled))
-    );
-    now(presenter.decide(1, true)).expect("answered");
-    queue.run_all();
+            .and_then(|screen| screen.card)
+            .expect("the question is a card");
+        kinds.push(match &card.body {
+            crate::ffi::CardBody::Write { .. } => "write",
+            crate::ffi::CardBody::Run { .. } => "run",
+            crate::ffi::CardBody::Fetch { .. } => "fetch",
+            crate::ffi::CardBody::Ask { .. } => "ask",
+            other => panic!("a card this recording does not ask: {other:?}"),
+        });
+        assert_eq!(card.request, Some(request));
+        assert!(
+            card.answers.offered && card.answers.enabled,
+            "{:?}",
+            card.answers
+        );
+        if matches!(card.body, crate::ffi::CardBody::Ask { .. }) {
+            // The agent's questions are answered by choosing, and wait for no reading.
+            assert!(!card.answers.after_reading, "{:?}", card.answers);
+            presenter.choose(request, 0, 1);
+            now(presenter.send_answers(request)).expect("answered");
+        } else {
+            // The yes works once the card has been read to its end, which the platform measures.
+            assert!(
+                card.answers.after_reading && !card.answers.yes_enabled,
+                "{:?}",
+                card.answers
+            );
+            presenter.read_to_end(request);
+            assert!(screens.last().is_some_and(
+                |screen| matches!(&screen.card, Some(card) if card.answers.yes_enabled)
+            ));
+            now(presenter.decide(request, true)).expect("answered");
+        }
+        queue.run_all();
+    }
+    assert_eq!(kinds, ["write", "run", "fetch", "ask"]);
     assert!(
         host.advance(),
-        "the reply plays once the question is answered"
+        "the reply plays once the questions are answered"
     );
     assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
     let last = presenter.rows().pop().expect("a row");
