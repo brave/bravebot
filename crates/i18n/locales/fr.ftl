@@ -686,6 +686,10 @@ doctor-settings-processor-ignored =
 doctor-settings-commit-message-ignored =
     commitMessage dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-voice-ignored =
+    voice dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc aucun
+    fournisseur, point de terminaison, modèle ni voix indiqué là n'est utilisé pour une session vocale
 doctor-settings-agent-ignored =
     agent dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -3237,10 +3241,15 @@ command-sidebar = Choisir les sections que le panneau d'informations affiche
 command-diff = Lister les fichiers écrits par la session et afficher chaque modification de celui qui est sélectionné
 command-todos = Afficher le plan en entier, chaque tâche avec son état
 command-caffeinate = Garder l'ordinateur éveillé tant qu'un tour ou une boucle est en attente
-command-voice = Activer ou désactiver le mode vocal en direct (on, off, mute, status)
+command-voice = Activer ou désactiver le mode vocal en direct (on, off, mute, status) ou choisir son fournisseur, son modèle et sa voix
 voice-already-active = Le mode vocal est déjà actif (F8 pour couper le micro, F7 ou /voice off pour arrêter).
 voice-already-off = Le mode vocal est déjà désactivé.
-voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status]
+voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status | provider | model | voice | voices]
+voice-choice-set = Réglage vocal { $setting } défini sur { $value } pour le prochain démarrage vocal.
+voice-choice-needs-value = Indiquez une valeur après /voice { $setting }.
+voice-choice-refused = Réglage vocal inchangé : { $error }
+voice-providers-listed = Fournisseurs vocaux : { $providers }
+voice-voices-listed = Voix pour { $provider } : { $voices }
 voice-off-hint = Le mode vocal est désactivé. Lancez /voice ou appuyez sur F7 pour l'activer.
 voice-muted = Microphone vocal coupé (F8 pour réactiver).
 voice-unmuted = Microphone vocal réactivé.

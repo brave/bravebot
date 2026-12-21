@@ -45,7 +45,10 @@ pub(crate) mod queue;
 pub mod session;
 
 pub use audio::{AudioError, AudioIO, CpalAudio, NativeAudio, NullAudio, SAMPLE_RATE};
-pub use config::{VoiceConfig, VoiceProviderKind, resolve_voice_config};
+pub use config::{
+    VoiceConfig, VoiceConfigError, VoiceProviderKind, provider_in, resolve_voice_config,
+    resolve_voice_config_in,
+};
 pub use openai::OpenAiRealtime;
 pub use provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
 pub use session::{VoiceCommand, VoiceEvent, VoiceHandle, VoiceState};

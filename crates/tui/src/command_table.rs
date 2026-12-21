@@ -273,6 +273,10 @@ pub(crate) const VOICE_ON: &str = "on";
 pub(crate) const VOICE_OFF: &str = "off";
 pub(crate) const VOICE_MUTE: &str = "mute";
 pub(crate) const VOICE_STATUS: &str = "status";
+pub(crate) const VOICE_PROVIDER: &str = "provider";
+pub(crate) const VOICE_MODEL: &str = "model";
+pub(crate) const VOICE_VOICE: &str = "voice";
+pub(crate) const VOICE_VOICES: &str = "voices";
 
 /// The line that gives the terminal's modes back, asks for them again and draws the whole screen.
 ///
@@ -811,7 +815,7 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: VOICE_COMMAND,
-            argument: "[on | off | mute | status]",
+            argument: "[on | off | mute | status | provider | model | voice | voices]",
             description: t!(command_voice),
             mid_turn: MidTurn::Runs,
         },
