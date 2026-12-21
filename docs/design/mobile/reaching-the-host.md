@@ -1,6 +1,6 @@
 # Reaching the host from a phone
 
-Status: proposal. Nothing here is built. It records what stops a paired phone from reaching `bravebot-host --listen`, measured on 2026-12-01 with a Samsung Galaxy S22 and an iPhone 18 Pro against a server on a Mac, except where a row says otherwise ([decision 20](decisions-and-tradeoffs.md#20-the-phone-connects-over-tls-with-pinned-keys)), and plans a readiness check on the host and walkthrough screens on the phone and the desktop for each. Development-only steps, such as trusting a developer profile, are not product concerns and are not listed.
+Status: the host's readiness check is built ([HOST-17](../../specs/local-host.md#HOST-17)), except its attestation report; the rest is a proposal. It records what stops a paired phone from reaching `bravebot-host --listen`, measured on 2026-12-01 with a Samsung Galaxy S22 and an iPhone 18 Pro against a server on a Mac, except where a row says otherwise ([decision 20](decisions-and-tradeoffs.md#20-the-phone-connects-over-tls-with-pinned-keys)), and plans a readiness check on the host and walkthrough screens on the phone and the desktop for each. Development-only steps, such as trusting a developer profile, are not product concerns and are not listed.
 
 ## What stops a connection
 
@@ -25,11 +25,11 @@ The host checks what it can read without changing anything, and says what to do 
 - when the person types `pair`, before the invitation is shown, since a pairing that cannot connect wastes the pairing window;
 - when the person types `check`, alongside the host's other typed commands (`pair`, `confirm`, `devices`, `approve`, `revoke`).
 
-It reports, one line each:
+It reports, one line each, in lines that begin `check:`; a line that is a defect begins `check: problem:`:
 
-1. **The address.** That the listener holds the address it was given, which interface carries it, and whether that is loopback, a private network address or a tailnet address. A loopback address cannot be reached from a phone.
-2. **The macOS firewall.** Whether the application firewall is on, and whether it blocks this program or has no rule for it yet, read with `socketfilterfw --getglobalstate` and `--getappblocked` for the host's own path, which need no administrator. A block is reported with the steps to allow the program in System Settings → Network → Firewall → Options. No rule yet is reported as "the first phone that connects will make macOS ask; choose Allow".
-3. **Linux firewalls.** That the rules cannot be read without root, with the command for the firewall the system uses to allow the listener's port.
+1. **The address.** The address the listener holds, and whether it is loopback, a private network address or a tailnet address. A loopback address cannot be reached from a phone, so the firewall and Tailscale are not read for it. Which interface carries the address is not reported.
+2. **The macOS firewall.** Whether the application firewall is on, and whether it blocks this program or has no rule for it yet, read with `socketfilterfw --getglobalstate`, `--getappblocked` and `--listapps` for the host's own path, which need no administrator. A block is reported with the steps to allow the program in System Settings → Network → Firewall → Options. No rule yet is reported as a note that the first phone that connects makes macOS ask, and that the answer to give is Allow. Block-all, which blocks every program whatever its rule says, is reported as a problem, read with `--getblockall`.
+3. **Linux firewalls.** That the rules cannot be read without root, with the commands that allow the listener's port in `ufw` and `firewalld`, and a mention of `nftables`; which firewall the system uses is not detected.
 4. **Tailscale.** Where the address is a tailnet address, that Tailscale is running and holds it.
 5. **Attestation.** Whether the host can reach Google's attestation revocation list, and the age of the copy it holds in memory, which an Android pairing may use for 7 days ([decision 25](decisions-and-tradeoffs.md#25-an-authenticated-control-phone-answers-as-the-person)). Reaching Apple's attestation service is the iPhone's, so the phone reports that.
 

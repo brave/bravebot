@@ -323,9 +323,14 @@ fn start_link(
         say,
         ceiling_of,
         devices,
+        std::sync::Arc::new(bravebot_ui_bridge::readiness::System),
     ) {
         Ok(link) => {
             eprintln!("bravebot-host: {}", link.listening());
+            // Whether a phone could reach it, before the person is asked to pair one.
+            for line in link.check() {
+                eprintln!("bravebot-host: {line}");
+            }
             std::sync::Arc::new(link)
         }
         Err(error) => {
@@ -351,13 +356,15 @@ fn say_in_answer(link: Option<&bravebot_ui_bridge::device_link::Link>, line: &st
         }
         None if matches!(
             line.split_whitespace().next(),
-            Some("pair" | "confirm" | "devices" | "approve" | "revoke")
+            Some("pair" | "confirm" | "devices" | "approve" | "revoke" | "check")
         ) =>
         {
-            eprintln!("bravebot-host: start the host with --listen ADDR:PORT to pair a device");
+            eprintln!(
+                "bravebot-host: start the host with --listen ADDR:PORT to pair a device or check that a phone can reach it"
+            );
         }
         None => eprintln!(
-            "bravebot-host: type `launch NAME` or `quit`, or where it listens `pair`, `confirm`, `devices`, `approve` or `revoke`"
+            "bravebot-host: type `launch NAME` or `quit`, or where it listens `pair`, `confirm`, `devices`, `approve`, `revoke` or `check`"
         ),
     }
 }
