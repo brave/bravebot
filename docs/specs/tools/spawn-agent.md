@@ -10,10 +10,11 @@ documented-by: docs/website/docs/reference/tools.md
 
 ## Scope
 
-The call that starts a delegated agent. `kind`, `mcp_servers` and `budget` are routing; `task` and `each`
-are content. The call answers as soon as the kernel has approved it, and the report follows later.
-What a delegate is, what it may do and how long it may live is [delegation.md](../delegation.md);
-this spec is the call surface.
+The call that starts a delegated agent. `kind`, `mcp_servers`, `budget`, `model` and `effort` are
+routing; `task` and `each` are content. `model` selects from names a person wrote before the turn
+([AGENT-9](#AGENT-9)). The call answers as soon as the kernel has approved it, and the report
+follows later. What a delegate is, what it may do and how long it may live is
+[delegation.md](../delegation.md); this spec is the call surface.
 
 [CHECKOUT-1](../checkouts.md#CHECKOUT-1) adds a routing field, `isolation`, whose value `checkout`
 asks for a checkout of the delegate's own and whose value `checkout_with_changes` also carries the
@@ -287,3 +288,83 @@ stated in the text of `each`.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_kind_the_planner_may_pick_names_the_rounds_it_allows`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_way_to_delegate_is_described_without_the_numbers_that_bound_it`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_each_field_says_one_call_starts_at_most_the_fan_out_limit`
+
+<a id="AGENT-9"></a>
+### AGENT-9: `model` and `effort` name what each delegate runs on, and are read only after the integrity gate
+
+`model` and `effort` are optional, and each is a string or a list of strings. A call with `model`
+runs each delegate it starts on that model in place of its definition's
+([DELEGATE-22](../delegation.md#DELEGATE-22)), and a call with
+`effort` runs each at that level in place of its definition's
+([DELEGATE-27](../delegation.md#DELEGATE-27)). A call without the field leaves the definition's
+value, or the turn's where the definition names none. In a fan-out a string applies to every
+delegate the call starts. A list gives each delegate its own value, in the order of `each`, so one
+call can start delegates on different models and at different levels. A list must have one
+element per delegate. `inherit`, as the string or as an element, read case-insensitively, names
+no model or level for its delegate, as it does in a definition, so that delegate keeps its
+definition's value, or the turn's where the definition names none. In `["inherit", "high"]` the
+first delegate keeps its definition's level and the second runs at `high`. The word is read in
+the planner's own argument before the kernel is handed anything, so the kernel is handed no value
+for that delegate and compares none. The schema offers `effort` the five levels the driver sends
+and `inherit` in its string form, and a list of strings in its other form. A value that is not a
+non-empty string, a list of a different length, and a list with an element that is not a non-empty
+string are each refused with a sentence naming the field, and nothing starts. An `effort` word, or
+element, that is none of the five levels, read case-insensitively, and is not `inherit` is refused
+the same way, the sentence naming the five levels, before the kernel is handed anything. The word
+is the planner's own argument, so the check reads no content. A definition's such word is reported
+and its file still loads ([DELEGATE-27](../delegation.md#DELEGATE-27)), because a person wrote the
+file before the turn and is told about it, and the planner that wrote a call's word is told at once
+and can call again.
+
+The driver does not choose a model or a level for a delegate. Each delegate runs on what the
+call, its definition or the turn names, in that order, and nothing in the driver picks one from
+the task.
+
+Each value, and each element of a list, is labelled as the planner's argument and goes to the
+kernel with its own delegate. It must be public and is read only after the integrity gate has
+passed, as `budget` is
+([AGENT-7](#AGENT-7)). A run that has met something untrusted is refused before the value is read,
+so a model or level taken from a processor's output or from a file a delegate read never selects
+what a delegate runs on.
+
+**What a person approves.** A model is where a delegate's requests go and what they cost, so it is
+routing ([ROUTE-7](../routing.md#ROUTE-7)). The field a person could approve alone is the set of
+model names a call may select from, all written by a person before the turn: the tier words
+`opus`, `sonnet` and `haiku`, the keys of `modelNames` in the person's settings, and each model a
+loaded definition names. `modelNames` is an object of name to model, such as
+`{"astra": "astra-6.3", "cheap": "haiku"}`, read from the person's own file and the file
+`--settings` names only ([BACKEND-24](../backends.md#BACKEND-24)): a project or local layer naming
+it is not obeyed, and the managed file is not read for it, since a checkout's file would otherwise
+choose where a call may send a delegate's requests. The kernel compares the declassified value,
+trimmed, with that set and nothing else, before a place in the tree is taken, so selecting from it
+is what `kind` does under [AGENT-1](#AGENT-1). A name outside the set is refused, the refusal
+names the set, and nothing starts. The kernel compares every model the call names when it gates
+each delegate, so a list that names one outside the set is refused at its first delegate and
+starts none. The level is one of five words the driver wrote, and selects no destination.
+
+A name in the set resolves as any named model does: a key of `modelNames` to the model it maps,
+then a tier word to the model it stands for. The resolved model then passes every check a
+definition's model passes under [DELEGATE-22](../delegation.md#DELEGATE-22): the managed layer's
+refusal, a `<id>/<name>` with no `provider` block of that id, and a sign-in it needs. A delegate
+answered by a different model says so, naming the call's name as it would a definition's. A
+definition's `model:`, `--model`, `/advisor` and the `advisorModel`, `fallbackModel`,
+`summaryModel`, `processorModel` and `planModel` settings resolve a key of `modelNames` the same
+way. The `model` setting, the default model, is not read through `modelNames`.
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_offered_a_model_and_an_effort_for_its_delegates`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_model_or_effort_that_is_not_a_name_is_refused`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::an_effort_that_names_no_level_is_refused_before_anything_starts`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::every_delegate_of_a_call_runs_on_the_model_and_effort_it_named`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::one_call_runs_each_delegate_on_its_own_model_and_effort`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_list_of_models_or_efforts_must_name_one_for_each_delegate`
+`verified-by: bravebot_core::policy::a_calls_model_and_effort_replace_the_definitions`
+`verified-by: bravebot_core::policy::a_private_model_or_effort_cannot_direct_a_delegate`
+`verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_model_is_read`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_calls_model_and_effort_replace_a_definitions_and_inherit_keeps_it`
+`verified-by: bravebot_core::policy::a_call_may_name_only_a_model_a_person_wrote_in_advance`
+`verified-by: bravebot_config::lib::a_mapped_model_name_resolves_to_its_model_and_may_be_named`
+`verified-by: bravebot_config::settings::only_the_persons_files_map_model_names_and_only_to_words`
+`verified-by: bravebot_agent::turn::a_calls_model_resolves_through_the_persons_names_and_passes_a_definitions_checks`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_list_with_one_name_a_call_may_not_give_starts_no_delegate`
+`verified-by: bravebot_agent::turn::a_list_with_one_model_or_effort_a_call_may_not_name_starts_no_delegate`
+`verified-by: bravebot_core::policy::a_calls_other_models_are_checked_with_its_first_delegate`

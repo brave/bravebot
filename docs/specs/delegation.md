@@ -955,8 +955,15 @@ sent this same number in each call: the path for a delegate and the word `turn` 
 planner, which has no number in the trail. The trail's record of the run is therefore the record
 of what a server was told, and no field is added for it.
 
+The entry that records a delegate's start names the model and effort level its spec holds, where
+the call ([AGENT-9](tools/spawn-agent.md#AGENT-9)) or its definition
+([DELEGATE-22](#DELEGATE-22), [DELEGATE-27](#DELEGATE-27)) named one, as `on model opus at effort
+high`, and names neither where neither did. The driver writes the words from the spec, so the
+entry holds no content.
+
 `verified-by: bravebot_agent::turn::one_trail_records_the_delegate_and_the_turn_that_spawned_it`
 `verified-by: bravebot_core::delegate::a_description_names_what_it_holds_but_never_the_task`
+`verified-by: bravebot_core::delegate::a_description_names_the_model_and_effort_the_spec_holds`
 `verified-by: bravebot_core::event::a_record_says_which_run_took_the_decision`
 `verified-by: bravebot_session::audit::a_delegates_records_are_named_and_the_turns_own_are_not`
 `verified-by: bravebot_session::audit::the_written_record_names_the_delegate_that_took_the_decision`
@@ -1627,7 +1634,9 @@ question and not this one. The name of a definition that keeps a memory also nam
 `model:` is optional. A definition naming one runs its delegate on that model, resolved the way any
 named model is, so a tier alias such as `haiku` means that tier's configured model and anything
 else is sent as written. A definition naming none, or naming `inherit`, runs on the model of the
-turn that spawned it.
+turn that spawned it. A `spawn_agent` call's `model` comes before the definition's
+([AGENT-9](tools/spawn-agent.md#AGENT-9)), and a call naming none or `inherit` leaves the
+definition's model.
 
 The name is configuration, not content. A definition loads only from a source somebody vouched for
 ([DELEGATE-20](#DELEGATE-20)), so the file is the endorsement for the request field the name lands
@@ -1674,7 +1683,9 @@ definition could ask for one model and have every delegate it starts answered by
 `verified-by: bravebot_agent::turn::a_delegate_whose_model_names_a_service_with_no_block_does_not_run_and_says_so`
 `verified-by: bravebot_agent::turn::an_addressed_definition_naming_a_service_with_no_block_sends_nothing_and_names_it`
 `verified-by: bravebot_agent::turn::a_delegate_answered_by_a_model_other_than_its_definitions_says_so`
+`verified-by: bravebot_agent::turn::a_calls_model_resolves_through_the_persons_names_and_passes_a_definitions_checks`
 `verified-by: bravebot_agent::turn::a_delegate_on_an_alias_the_reply_resolves_reports_no_substitution`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_calls_model_and_effort_replace_a_definitions_and_inherit_keeps_it`
 
 <a id="DELEGATE-23"></a>
 ### DELEGATE-23: a definition may name the skills its delegate is offered
@@ -1815,10 +1826,15 @@ every other delegate too.
 `effort:` is optional and holds one of the five words `/effort` takes, read case-insensitively. A
 definition naming one has its delegate's requests carry that level. A definition naming none, or
 writing an empty line, has its delegate ask for the level the turn that spawned it runs at, so a
-level chosen for a session reaches the delegates started in it.
+level chosen for a session reaches the delegates started in it. A `spawn_agent` call's `effort`
+comes before the definition's ([AGENT-9](tools/spawn-agent.md#AGENT-9)), and a call naming none
+or `inherit` leaves the definition's level, then the turn's.
 
 A word naming none of the five levels is reported, naming the file and the word, and the definition
-still loads with no level of its own. An unrecognised word is never sent as a level.
+still loads with no level of its own. An unrecognised word is never sent as a level. A
+`spawn_agent` call's word naming none of them is refused and starts nothing
+([AGENT-9](tools/spawn-agent.md#AGENT-9)). The two differ because a person wrote the file before
+the turn and is told about it at load, while the planner that wrote a call can call again.
 
 The level is configuration, not content, on the same footing as the model beside it
 ([DELEGATE-22](#DELEGATE-22)): a definition loads only from a source somebody vouched for
@@ -1848,6 +1864,7 @@ a service to send the conversation to.
 `verified-by: bravebot_core::delegate::a_definition_may_name_an_effort_and_the_spec_carries_it`
 `verified-by: bravebot_agent::turn::a_delegate_asks_for_the_effort_its_definition_named`
 `verified-by: bravebot_core::delegate::a_later_definition_takes_over_the_effort_the_one_it_replaces_named`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_calls_model_and_effort_replace_a_definitions_and_inherit_keeps_it`
 
 <a id="DELEGATE-28"></a>
 ### DELEGATE-28: a definition may limit the files its delegate writes
@@ -2175,7 +2192,9 @@ dependency is ready when the board is written. The driver starts ready tasks in 
 number of running delegates and the depth ([DELEGATE-7](#DELEGATE-7)), the budget a delegate may
 be given ([DELEGATE-29](#DELEGATE-29)) and the held set the kind gets ([DELEGATE-4](#DELEGATE-4)).
 A task whose dependency has the status
-`failed` or `stopped` stays `waiting`.
+`failed` or `stopped` stays `waiting`. A task names no model or effort level, so its delegate runs
+on its definition's, or the turn's where the definition names none, as a `spawn_agent` call without
+the two fields does ([AGENT-9](tools/spawn-agent.md#AGENT-9)).
 
 Each board has its own target for running tasks, initially 64. Only the person may change it, to a
 whole number from 0 to 64. Before each start the driver checks that fewer tasks than the target

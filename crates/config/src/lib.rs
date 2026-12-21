@@ -1547,6 +1547,10 @@ pub struct Config {
     /// which only the person's own file and the file `--settings` names can state. Empty names no
     /// pool (`delegation.md` DELEGATE-63).
     pub resource_pools: std::collections::BTreeMap<String, u32>,
+    /// The names the `modelNames` setting maps to models, which only the person's own file and the
+    /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
+    /// maps to, and a `spawn_agent` call may name one (`tools/spawn-agent.md` AGENT-9).
+    pub model_names: std::collections::BTreeMap<String, String>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1994,6 +1998,7 @@ impl Config {
             .swarm_message_characters()
             .unwrap_or(DEFAULT_SWARM_MESSAGE_CHARACTERS);
         config.resource_pools = settings.resource_pools().clone();
+        config.model_names = settings.model_names().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2172,6 +2177,7 @@ impl Config {
             swarm_messages_held_unread: DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
             swarm_message_characters: DEFAULT_SWARM_MESSAGE_CHARACTERS,
             resource_pools: std::collections::BTreeMap::new(),
+            model_names: std::collections::BTreeMap::new(),
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -2750,8 +2756,26 @@ impl Config {
     /// rather than the settings key's, so a route that resolved names itself would accept a
     /// different set of them, and one that resolved none would send a word the service has never
     /// heard of and be answered by whatever it substitutes.
+    ///
+    /// A key of `modelNames` is read as the model it maps to first, and that model is then resolved
+    /// as any other name is, so a map entry may name a tier word (AGENT-9).
     pub fn model_named(&self, name: &str) -> String {
+        let name = self
+            .model_names
+            .get(name.trim())
+            .map_or(name, String::as_str);
         resolved_model(name, self.tier_account(), self.serves_aichat())
+    }
+
+    /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
+    /// before the turn: the three tier words and the keys of `modelNames` (AGENT-9). The models the
+    /// loaded definitions name are added by the caller, which holds them.
+    pub fn model_names_a_call_may_name(&self) -> Vec<String> {
+        bedrock::Tier::ALL
+            .into_iter()
+            .map(|tier| tier.alias().to_string())
+            .chain(self.model_names.keys().cloned())
+            .collect()
     }
 
     /// The model the settings in force name as the planner's advisor, resolved like `--advisor`.
@@ -5828,6 +5852,30 @@ mod tests {
         let none = Settings::default();
         let config = resolved(&none, |_| None, complete_env).expect("configured");
         assert!(config.resource_pools.is_empty());
+    }
+
+    /// AGENT-9: a key of `modelNames` resolves to the model it maps to wherever a name is
+    /// resolved, a tier word it maps to resolves as that tier, and the names a call may name are the
+    /// tier words and the keys. Rejects: a mapped name sent as written, a map read for a model's own
+    /// spelling, and a key left out of the names a call may name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_mapped_model_name_resolves_to_its_model_and_may_be_named() {
+        let named = Settings::parse(r#"{"modelNames": {"astra": "astra-6.3", "cheap": "haiku"}}"#);
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(config.model_named("astra"), "astra-6.3");
+        assert_eq!(config.model_named(" astra "), "astra-6.3");
+        assert_eq!(config.model_named("cheap"), config.model_named("haiku"));
+        assert_eq!(config.model_named("astra-6.3"), "astra-6.3");
+        assert_eq!(
+            config.model_names_a_call_may_name(),
+            ["opus", "sonnet", "haiku", "astra", "cheap"]
+        );
+        let none = resolved(&Settings::default(), |_| None, complete_env).expect("configured");
+        assert_eq!(
+            none.model_names_a_call_may_name(),
+            ["opus", "sonnet", "haiku"]
+        );
     }
 
     /// DELEGATE-7: the bound a settings file names on the delegates a turn may have running is what

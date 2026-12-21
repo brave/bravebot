@@ -65208,6 +65208,7 @@ fn a_delegate_uses_the_model_its_definition_selected() {
 /// reaches the delegate's requests rather than the spawning turn's. Where it names none, the
 /// delegate asks for the level the turn runs at, so `/effort` reaches delegates.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_delegate_asks_for_the_effort_its_definition_named() {
     let scratch = Scratch::new("delegate-definition-effort");
     let home = Scratch::new("delegate-definition-effort-home");
@@ -65297,6 +65298,94 @@ fn a_delegate_asks_for_the_effort_its_definition_named() {
     assert!(
         inherited.contains(r#""reasoning_effort":"xhigh""#),
         "a definition naming no level did not inherit the turn's: {inherited}"
+    );
+
+    // The trail names what each ran at (TRACE-8, DELEGATE-13): the start record the
+    // level the definition named, the end record the level the driver resolved, the turn's for
+    // the definition naming none.
+    let details: Vec<String> = sink
+        .recorded()
+        .filter_map(|(_, event)| match event {
+            Event::GatePassed {
+                gate: "delegate",
+                detail,
+            } => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    let has = |needle: &str| details.iter().any(|detail| detail.contains(needle));
+    assert!(
+        has("cheap-reader delegate (reader) holding") && has(" rounds, on effort low, from "),
+        "the start record does not name the definition's level: {details:?}"
+    );
+    for level in ["low", "xhigh"] {
+        assert!(
+            has(&format!(
+                "rounds on the configured model at effort {level}: it answered"
+            )),
+            "no end record names the level {level}: {details:?}"
+        );
+    }
+}
+
+/// AGENT-9, DELEGATE-27. A `spawn_agent` call's `effort` replaces the level its definition names,
+/// and the call's level reaches the delegate's requests. Rejects: a call's effort dropped, so the
+/// definition's level is sent.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_effort_reaches_the_delegates_request_over_its_definitions() {
+    let scratch = Scratch::new("delegate-call-effort");
+    let home = Scratch::new("delegate-call-effort-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("cheap-reader.md"),
+        "---\nname: cheap-reader\ndescription: Reads cheaply.\nkind: reader\neffort: low\n---\n\nREAD-CHEAP\n",
+    )
+    .expect("write the cheap definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-AT-CALL-EFFORT",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"cheap-reader","task":"CHECK-AT-CALL-EFFORT","effort":" High"}"#,
+                ),
+                reply_with("nothing to add while it works"),
+                reply_with("delegate finished"),
+            ],
+        ),
+        ("CHECK-AT-CALL-EFFORT", vec![reply_with("call clear")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("DELEGATE-AT-CALL-EFFORT").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    let delegate = requests
+        .iter()
+        .find(|body| {
+            body.contains("CHECK-AT-CALL-EFFORT") && !body.contains("DELEGATE-AT-CALL-EFFORT")
+        })
+        .expect("the delegate's request was sent");
+    assert!(
+        delegate.contains(r#""reasoning_effort":"high""#),
+        "the delegate did not ask for the level its call named: {delegate}"
     );
 }
 
@@ -65874,6 +65963,185 @@ fn a_delegate_whose_model_names_a_service_with_no_block_does_not_run_and_says_so
         outcome.notices.iter().any(said),
         "the turn's account did not say why the delegate did not run: {:?}",
         outcome.notices
+    );
+}
+
+/// AGENT-9, DELEGATE-22: a call's model passes the checks a definition's does. A name the person's
+/// `modelNames` maps is sent as the model it maps to, and a delegate answered by another model says
+/// so in the words a definition's would. A mapped name for a service with no `provider` block does
+/// not run and says why, and a name outside the set is refused before anything is sent. Rejects: a
+/// mapped name sent as written, a substituted answer passing unsaid for a call's model, a call's
+/// model skipping the provider check, and an unlisted name reaching the service.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_model_resolves_through_the_persons_names_and_passes_a_definitions_checks() {
+    let scratch = Scratch::new("delegate-call-model");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-BY-CALL",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"CHECK-ON-ASTRA","model":"astra"}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"CHECK-LOCALLY","model":"local"}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"CHECK-UNLISTED","model":"gpt-9"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("CHECK-ON-ASTRA", vec![reply_with("clear")]),
+        ("CHECK-LOCALLY", vec![reply_with("clear")]),
+        ("CHECK-UNLISTED", vec![reply_with("clear")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config
+        .model_names
+        .insert("astra".to_string(), "astra-6.3".to_string());
+    config
+        .model_names
+        .insert("local".to_string(), "ollama/some-model".to_string());
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-BY-CALL"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    let own = |marker: &str| {
+        requests
+            .iter()
+            .filter(|body| body.contains(marker) && !body.contains("DELEGATE-BY-CALL"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let astra = own("CHECK-ON-ASTRA");
+    assert!(
+        !astra.is_empty()
+            && astra
+                .iter()
+                .all(|body| body.contains(r#""model":"astra-6.3""#)),
+        "the mapped name was not sent as the model it maps to: {astra:?}"
+    );
+    assert!(
+        own("CHECK-LOCALLY").is_empty(),
+        "the unconfigured service was sent a request"
+    );
+    assert!(
+        own("CHECK-UNLISTED").is_empty(),
+        "an unlisted model ran a delegate"
+    );
+    assert!(
+        requests.iter().any(|body| body
+            .contains("there is no model called 'gpt-9' that a call may name")
+            && body.contains("opus, sonnet, haiku, astra, local")),
+        "the planner was not told the names it may use: {requests:?}"
+    );
+
+    let substituted = "reader asked for astra and was answered by a different model";
+    assert!(
+        reporter.notices.iter().any(|notice| notice == substituted)
+            && outcome.notices.iter().any(|notice| notice == substituted),
+        "a substituted answer to a call's model passed unsaid: {:?}",
+        reporter.notices
+    );
+    let unconfigured = |notice: &String| {
+        notice.contains("reader asked for local")
+            && notice.contains("no provider block named ollama")
+    };
+    assert!(
+        reporter.notices.iter().any(unconfigured) && outcome.notices.iter().any(unconfigured),
+        "nobody was told why the call's model did not run: {:?}",
+        reporter.notices
+    );
+}
+
+/// AGENT-9: a fan-out whose list of models names one a call may not name, after one it may, or
+/// whose list of levels names a word that is no level, after one that is, starts no delegate and
+/// sends nothing, and the planner is told the refusal. Rejects: a gate that approves the delegates
+/// before the bad element and refuses only the rest.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_list_with_one_model_or_effort_a_call_may_not_name_starts_no_delegate() {
+    let scratch = Scratch::new("delegate-call-mixed-list");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-MIXED",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"CHECK-MIXED-MODEL","each":["a","b"],"model":["opus","gpt-9"]}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"CHECK-MIXED-EFFORT","each":["a","b"],"effort":["high","bogus"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("CHECK-MIXED-MODEL", vec![reply_with("clear")]),
+        ("CHECK-MIXED-EFFORT", vec![reply_with("clear")]),
+    ]);
+    let config = config_for(&endpoint);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-MIXED"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    for marker in ["CHECK-MIXED-MODEL", "CHECK-MIXED-EFFORT"] {
+        assert!(
+            !requests
+                .iter()
+                .any(|body| body.contains(marker) && !body.contains("DELEGATE-MIXED")),
+            "a delegate of the call with {marker} sent a request"
+        );
+    }
+    assert!(
+        reporter.delegated.is_empty(),
+        "{} delegates started",
+        reporter.delegated.len()
+    );
+    let planner = requests.join("\n");
+    assert!(
+        planner.contains("refused: there is no model called 'gpt-9' that a call may name"),
+        "the planner was not told the model refusal: {planner}"
+    );
+    assert!(
+        planner.contains("error: 'effort' must be one of"),
+        "the planner was not told the effort refusal: {planner}"
     );
 }
 
@@ -69364,7 +69632,10 @@ fn a_delegate_that_failed_leaves_its_fixed_cause_in_the_trail_and_none_of_the_re
     );
     assert!(
         detail.starts_with("d1: ended after ")
-            && detail.ends_with("s and 0 of 60 rounds: it did not finish (refused)"),
+            && detail.ends_with(
+                "s and 0 of 60 rounds on the configured model at no effort level: it did not \
+                 finish (refused)"
+            ),
         "the trail does not say how the delegate ended: {detail}"
     );
 
@@ -69507,7 +69778,9 @@ fn a_delegates_time_reaches_the_planner_in_whole_minutes_and_its_rounds_and_caus
         panic!("the trail did not record the delegate ending once: {ends:?}");
     };
     assert!(
-        trail.ends_with("s and 1 of 60 rounds: it answered"),
+        trail.ends_with(
+            "s and 1 of 60 rounds on the configured model at no effort level: it answered"
+        ),
         "the trail does not say how the delegate ended: {trail}"
     );
     let (_, note, failed) = reporter
@@ -69581,7 +69854,10 @@ fn a_delegates_time_reaches_the_planner_in_whole_minutes_and_its_rounds_and_caus
         panic!("the trail did not record the delegate ending once: {ends:?}");
     };
     assert!(
-        trail.ends_with("s and 0 of 60 rounds: it did not finish (refused)"),
+        trail.ends_with(
+            "s and 0 of 60 rounds on the configured model at no effort level: it did not finish \
+             (refused)"
+        ),
         "the trail does not say how the delegate ended: {trail}"
     );
     let (_, note, failed) = reporter
@@ -69669,7 +69945,9 @@ fn a_delegates_time_reaches_the_planner_in_whole_minutes_and_its_rounds_and_caus
         panic!("the trail did not record the delegate ending once: {ends:?}");
     };
     assert!(
-        trail.contains("1 of 1 rounds: it reached its round limit"),
+        trail.contains(
+            "1 of 1 rounds on the configured model at no effort level: it reached its round limit"
+        ),
         "the trail does not say the delegate reached its bound: {trail}"
     );
     let (_, note, _) = reporter
@@ -70176,7 +70454,8 @@ fn a_delegate_that_reached_its_round_limit_says_so_in_the_trail_and_the_note() {
     assert!(
         detail.starts_with("d1: ended after ")
             && detail.ends_with(
-                "s and 1 of 1 rounds: it reached its round limit and answered with what it had"
+                "s and 1 of 1 rounds on the configured model at no effort level: it reached its \
+                 round limit and answered with what it had"
             ),
         "the trail does not say the delegate was held to its rounds: {detail}"
     );
@@ -80378,7 +80657,9 @@ fn a_lowered_max_delegate_rounds_is_the_bound_a_delegate_carries() {
         panic!("the trail did not record the delegate ending once: {ends:?}");
     };
     assert!(
-        trail.ends_with("s and 0 of 50 rounds: it answered"),
+        trail.ends_with(
+            "s and 0 of 50 rounds on the configured model at no effort level: it answered"
+        ),
         "the delegate was not held to the turn's figure: {trail}"
     );
 }
@@ -110551,6 +110832,66 @@ fn a_config_listing_a_search_model(endpoint: &str) -> Config {
     .expect("json");
     config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
     config
+}
+
+/// LABEL-8, AGENT-9. A call's model that names, through the person's `modelNames`, a model that
+/// searches the web over chat completions is refused as a definition's is, and its task is never
+/// sent. Rejects: a call's model skipping the web check that a definition's model meets.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_mapped_model_that_searches_the_web_sends_nothing_and_says_why() {
+    let scratch = Scratch::new("delegate-call-model-retrieves");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-ON-A-SEARCHER",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"CHECK-ON-A-SEARCHER","model":"searcher"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("delegate finished"),
+            ],
+        ),
+        ("CHECK-ON-A-SEARCHER", vec![reply_with("clear")]),
+    ]);
+    let mut config = a_config_listing_a_search_model(&endpoint);
+    config.model_names.insert(
+        "searcher".to_string(),
+        "openai/gpt-5-search-api".to_string(),
+    );
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-ON-A-SEARCHER"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    assert!(
+        !requests
+            .iter()
+            .any(|body| body.contains("CHECK-ON-A-SEARCHER")
+                && !body.contains("DELEGATE-ON-A-SEARCHER")),
+        "the call's search model was sent the task"
+    );
+    assert!(
+        reporter
+            .notices
+            .iter()
+            .any(|notice| notice.contains("searcher") && notice.contains("searches the web")),
+        "nobody was told why the call's model did not run: {:?}",
+        reporter.notices
+    );
 }
 
 /// LABEL-8, DELEGATE-22. A delegate the planner starts with `spawn_agent` is not requested on a

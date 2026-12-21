@@ -237,6 +237,120 @@ impl fmt::Display for Denial {
 
 impl std::error::Error for Denial {}
 
+/// What a `spawn_agent` call chose for one delegate beyond its kind and task: a token budget, a
+/// model and an effort level (AGENT-7, AGENT-9). `None` is a field the call left out.
+///
+/// Each value is the planner's argument, read as `kind` is: the gate refuses a private one, and
+/// reads none of them until the integrity gate has passed.
+///
+/// `models_of_the_call` is the model the call names for each of its delegates, this one's
+/// included, in the order of `each`, or empty where the call names none, and `efforts_of_the_call`
+/// is the same for its efforts. The gate compares every one of them for each delegate, so a call
+/// naming any private model or effort, or any model a call may not name, starts none (AGENT-9).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DelegateChoices<'a> {
+    pub budget: Option<&'a Labelled<u64>>,
+    pub model: Option<&'a Labelled<String>>,
+    pub effort: Option<&'a Labelled<String>>,
+    pub models_of_the_call: &'a [Option<Labelled<String>>],
+    pub efforts_of_the_call: &'a [Option<Labelled<String>>],
+}
+
+/// The field a `spawn_agent` call chose a private value for, with that value's label.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+enum PrivateChoice {
+    Model(Label),
+    Effort(Label),
+}
+
+/// The first of a call's model, effort, the models it names for its delegates and the efforts it
+/// names for them, in that order, whose label is not public, or `None` where every one it chose is
+/// public (AGENT-9). The label returned is that value's own.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is None <==> !crate::spec::a_delegate_choice_is_private(
+            model,
+            effort,
+            models_of_the_call@,
+            efforts_of_the_call@,
+        ),
+        r matches Some(PrivateChoice::Model(label)) ==> label.confidentiality
+            != Confidentiality::Public
+            && crate::spec::chosen_or_listed(label, model, models_of_the_call@),
+        r matches Some(PrivateChoice::Effort(label)) ==> label.confidentiality
+            != Confidentiality::Public
+            && crate::spec::chosen_or_listed(label, effort, efforts_of_the_call@)
+            && !crate::spec::chosen_in_private(crate::spec::chosen_label(model)),
+))]
+fn private_delegate_choice(
+    model: Option<&Labelled<String>>,
+    effort: Option<&Labelled<String>>,
+    models_of_the_call: &[Option<Labelled<String>>],
+    efforts_of_the_call: &[Option<Labelled<String>>],
+) -> Option<PrivateChoice> {
+    if let Some(chosen) = model {
+        let label = chosen.label();
+        let model_is_private = !label.is_public();
+        if model_is_private {
+            return Some(PrivateChoice::Model(label));
+        }
+    }
+    if let Some(chosen) = effort {
+        let label = chosen.label();
+        let effort_is_private = !label.is_public();
+        if effort_is_private {
+            return Some(PrivateChoice::Effort(label));
+        }
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= models_of_the_call.len(),
+            !crate::spec::chosen_in_private(crate::spec::chosen_label(model)),
+            !crate::spec::chosen_in_private(crate::spec::chosen_label(effort)),
+            forall|i: int| 0 <= i < at ==> !crate::spec::chosen_in_private(
+                crate::spec::listed_label(#[trigger] models_of_the_call@[i]),
+            ),
+        decreases models_of_the_call.len() - at,
+    ))]
+    while at < models_of_the_call.len() {
+        if let Some(named) = &models_of_the_call[at] {
+            let label = named.label();
+            let listed_is_private = !label.is_public();
+            if listed_is_private {
+                return Some(PrivateChoice::Model(named.label()));
+            }
+        }
+        at += 1;
+    }
+    at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= efforts_of_the_call.len(),
+            !crate::spec::chosen_in_private(crate::spec::chosen_label(model)),
+            !crate::spec::chosen_in_private(crate::spec::chosen_label(effort)),
+            forall|i: int| 0 <= i < models_of_the_call@.len() ==> !crate::spec::chosen_in_private(
+                crate::spec::listed_label(#[trigger] models_of_the_call@[i]),
+            ),
+            forall|i: int| 0 <= i < at ==> !crate::spec::chosen_in_private(
+                crate::spec::listed_label(#[trigger] efforts_of_the_call@[i]),
+            ),
+        decreases efforts_of_the_call.len() - at,
+    ))]
+    while at < efforts_of_the_call.len() {
+        if let Some(named) = &efforts_of_the_call[at] {
+            let label = named.label();
+            let listed_effort_is_private = !label.is_public();
+            if listed_effort_is_private {
+                return Some(PrivateChoice::Effort(named.label()));
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
 /// What a run has left to give a delegate, both read from the driver: the tokens under its own
 /// budget and the time under a person's limit in seconds. `None` is no bound of that kind.
 #[derive(Debug, Clone, Copy)]
@@ -1808,6 +1922,11 @@ pub struct Policy<'sink, S: Sink> {
     /// comparison decides nothing an attacker steers only because the enumeration does not
     /// either.
     delegates: crate::delegate::Definitions,
+    /// The model names a planner's `spawn_agent` call may name, beside those the definitions in
+    /// [`Policy::delegates`] name: the ones a person wrote before the turn, installed by the driver
+    /// from the person's own settings (AGENT-9). Empty until installed, and a call naming a model
+    /// then may name only a definition's.
+    model_names: Vec<String>,
     /// Which delegate this run is, where it is one, which is what the ones it spawns are
     /// numbered beneath.
     at: Option<crate::delegate::DelegateId>,
@@ -2010,6 +2129,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             // resolved set with `with_delegates`; one that found none is in exactly the state
             // every session was in before there were files to find.
             delegates: crate::delegate::Definitions::default(),
+            model_names: Vec::new(),
             // The turn's own, and a fresh tree for it. A delegate's run takes its place and its
             // tree from its spec with `within`.
             at: None,
@@ -3431,6 +3551,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             remembered: self.remembered.clone(),
             permissions: self.permissions.clone(),
             delegates: self.delegates.clone(),
+            model_names: self.model_names.clone(),
             at: self.at,
             named_out_delegating: self.named_out_delegating,
             started_without: self.started_without.clone(),
@@ -3847,6 +3968,29 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// The kinds of delegate a name may select.
     pub fn delegates(&self) -> &crate::delegate::Definitions {
         &self.delegates
+    }
+
+    /// Installs the model names a person wrote before the turn that a `spawn_agent` call may name:
+    /// the tier words and the names their settings map (AGENT-9). The models the installed
+    /// definitions name are added when a call is compared, so they are not passed here.
+    pub fn install_model_names(&mut self, names: Vec<String>) {
+        self.model_names = names;
+    }
+
+    /// The model names a `spawn_agent` call may name: those installed, then each one an installed
+    /// definition names, once each, in that order (AGENT-9).
+    pub fn model_names_a_call_may_name(&self) -> Vec<String> {
+        let mut names = self.model_names.clone();
+        for written in self
+            .delegates
+            .iter()
+            .filter_map(|definition| definition.model())
+        {
+            if !names.iter().any(|name| name == written) {
+                names.push(written.to_string());
+            }
+        }
+        names
     }
 
     /// Of `delegates`, the ones this run is offered to start: those whose kind's capabilities it
@@ -7707,7 +7851,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             kind,
             task,
             keeping,
-            budget,
+            DelegateChoices {
+                budget,
+                ..DelegateChoices::default()
+            },
             Left {
                 tokens: parent_left,
                 time: time_left,
@@ -7722,12 +7869,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// The answer is set where the gate finds the tree full and nowhere else, so a caller that
     /// holds a task back until a place frees reads it from this return and never from the words of
     /// the refusal.
+    ///
+    /// `chosen` also carries the model and effort level the call named for this delegate, which
+    /// the spec carries in place of its definition's (AGENT-9).
     pub fn before_delegate_or_wait(
         &mut self,
         kind: &Labelled<String>,
         task: &Labelled<String>,
         keeping: Option<&Labelled<Vec<String>>>,
-        budget: Option<&Labelled<u64>>,
+        chosen: DelegateChoices<'_>,
         parent_left: Option<u64>,
         time_left: Option<std::time::Duration>,
     ) -> Result<crate::delegate::DelegateSpec, Unapproved> {
@@ -7736,7 +7886,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             kind,
             task,
             keeping,
-            budget,
+            chosen,
             Left {
                 tokens: parent_left,
                 time: time_left,
@@ -7756,10 +7906,17 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         kind: &Labelled<String>,
         task: &Labelled<String>,
         keeping: Option<&Labelled<Vec<String>>>,
-        budget: Option<&Labelled<u64>>,
+        chosen: DelegateChoices<'_>,
         left: Left,
         tree_is_full: &mut bool,
     ) -> Gated<crate::delegate::DelegateSpec> {
+        let DelegateChoices {
+            budget,
+            model,
+            effort,
+            models_of_the_call,
+            efforts_of_the_call,
+        } = chosen;
         let Left {
             tokens: parent_left,
             time: time_left,
@@ -7862,6 +8019,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
 
+        // Every model and effort the call names is checked here, not only this delegate's, so a
+        // private one for a later delegate refuses the first and nothing starts (AGENT-9).
+        if let Some(private) =
+            private_delegate_choice(model, effort, models_of_the_call, efforts_of_the_call)
+        {
+            let (field, label) = match private {
+                PrivateChoice::Model(label) => ("model", label),
+                PrivateChoice::Effort(label) => ("effort", label),
+            };
+            return Err(self.deny(
+                "delegate",
+                Principle::Confinement,
+                format!(
+                    "{field} is {label}, and private content must not decide what a \
+                     delegate runs on; name the {field} rather than pasting what was read"
+                ),
+            ));
+        }
+
         // Read, not carried, and only now: a name has to be compared against the enumerated set
         // to select anything at all. Comparing it decides nothing an attacker steers, because
         // this run has met nothing an attacker wrote.
@@ -7920,6 +8096,42 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 Some(kept)
             }
         };
+
+        // Read before a place in the tree is taken, so a refusal takes none, and after the
+        // integrity gate, for the reason the kind's name is: this run has met nothing an attacker
+        // wrote, so the planner chose the word. It is compared with the names a person wrote
+        // before the turn and nothing else, so the set it may route to is enumerated (AGENT-9,
+        // ROUTE-7).
+        //
+        // Each model the call names for its other delegates is read and compared here as well, so
+        // a call whose list names any model outside the set is refused at its first delegate,
+        // before anything starts (AGENT-9).
+        let read = |named: &Labelled<String>| {
+            let proof = Declassification::authorise("the model a delegate runs on");
+            named.clone().declassify(&proof).trim().to_string()
+        };
+        let model = model.map(read);
+        let named_by_the_call: Vec<String> = model
+            .iter()
+            .cloned()
+            .chain(models_of_the_call.iter().flatten().map(read))
+            .collect();
+        if !named_by_the_call.is_empty() {
+            let allowed = self.model_names_a_call_may_name();
+            if let Some(named) = named_by_the_call
+                .iter()
+                .find(|named| !allowed.iter().any(|name| name == *named))
+            {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Capability,
+                    format!(
+                        "there is no model called '{named}' that a call may name; the names are {}",
+                        allowed.join(", ")
+                    ),
+                ));
+            }
+        }
 
         let Some(place) = self.tree.claim() else {
             *tree_is_full = true;
@@ -8067,6 +8279,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             (Some(asked), Some(left)) => Some(asked.min(left)),
             (asked, left) => asked.or(left),
         };
+        // The model was read and compared above. The effort is read only now, after the integrity
+        // gate, for the reason the kind's name is (AGENT-9). Carried here and not compared with
+        // anything yet.
+        let effort = effort.map(|named| {
+            let proof = Declassification::authorise("the effort level a delegate runs at");
+            named.clone().declassify(&proof)
+        });
 
         // The limits this run is under come first and stay, so a delegate cannot write where the
         // run that started it may not. The definition's own are read here because reading one
@@ -8103,6 +8322,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             .limited_to(limits)
             .started_without(without)
             .budgeted_to(asked)
+            .chosen_by_call(model, effort)
             .spawning_within(self.spawns.as_deref());
 
         let beneath = if spec.may_delegate() {
@@ -8185,12 +8405,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// driver holds, or `None` for a delegate that carried no budget. A run that reached the budget
     /// says so, beside the round limit where it reached that too, so the trail names which bound
     /// ended the run (DELEGATE-29).
+    ///
+    /// `ran_on` is the model and level the driver resolved for it, or `None` where it was refused
+    /// before it sent a request, and the record names them (TRACE-8).
     pub fn record_delegate_end_within(
         &mut self,
         id: crate::delegate::DelegateId,
         bound: usize,
         spent: Option<(u64, u64)>,
         finish: crate::delegate::Finish,
+        ran_on: Option<&crate::delegate::RanOn>,
     ) {
         use crate::delegate::Finish;
         let out_of_tokens = spent.filter(|(budget, tokens)| tokens >= budget);
@@ -8240,10 +8464,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 return;
             }
         };
+        let on = match ran_on {
+            None => String::new(),
+            Some(ran_on) => {
+                let model = ran_on.model.as_deref().unwrap_or("the configured model");
+                match &ran_on.effort {
+                    Some(effort) => format!(" on {model} at effort {effort}"),
+                    None => format!(" on {model} at no effort level"),
+                }
+            }
+        };
         self.allow(
             "delegate",
             format!(
-                "{id}: ended after {:.1}s and {rounds} of {bound} rounds: {cause}",
+                "{id}: ended after {:.1}s and {rounds} of {bound} rounds{on}: {cause}",
                 took.as_secs_f64()
             ),
         );
@@ -30063,6 +30297,298 @@ five
             );
         }
 
+        fn choosing<'a>(
+            model: Option<&'a Labelled<String>>,
+            effort: Option<&'a Labelled<String>>,
+        ) -> DelegateChoices<'a> {
+            DelegateChoices {
+                budget: None,
+                model,
+                effort,
+                models_of_the_call: &[],
+                efforts_of_the_call: &[],
+            }
+        }
+
+        /// AGENT-9, ROUTE-7. A call may name a model only from the names a person wrote before
+        /// the turn and the models the installed definitions name, and a name outside them is
+        /// refused before a place in the tree is taken, with the names listed. Rejects: a gate
+        /// that passes any name, one that forgets a definition's model, one whose refusal omits
+        /// the names, and one that takes a place for a refused call.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_call_may_name_only_a_model_a_person_wrote_in_advance() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "migrator",
+                    "a staged refactor",
+                    Kind::Worker,
+                    None,
+                    "",
+                    ".bravebot/agents/migrator.md",
+                )
+                .with_model("astra-6.3"),
+            );
+            policy.install_delegates(definitions);
+            policy.install_model_names(vec!["opus".to_string(), "cheap".to_string()]);
+            assert_eq!(
+                policy.model_names_a_call_may_name(),
+                ["opus", "cheap", "astra-6.3"]
+            );
+            let call = |policy: &mut Policy<'_, _>, named: &str| {
+                let model = argument(named);
+                policy
+                    .before_delegate_or_wait(
+                        &argument("migrator"),
+                        &argument("migrate it"),
+                        None,
+                        choosing(Some(&model), None),
+                        None,
+                        None,
+                    )
+                    .map(|spec| spec.model().map(str::to_string))
+            };
+            for allowed in ["opus", "cheap", "astra-6.3", " cheap "] {
+                assert_eq!(
+                    call(&mut policy, allowed).ok().flatten().as_deref(),
+                    Some(allowed.trim()),
+                    "{allowed:?} was refused"
+                );
+            }
+
+            let refused = call(&mut policy, "gpt-9").expect_err("an unlisted model is refused");
+            let said = refused.denial.to_string();
+            assert!(!refused.tree_is_full, "the refusal was the tree's");
+            assert!(
+                said.contains("'gpt-9'") && said.contains("opus, cheap, astra-6.3"),
+                "the refusal does not list the names: {said}"
+            );
+            // Every place is free again, and the refusal is the model's rather than the tree's,
+            // so the name was compared before a place was taken.
+            assert!(policy.tree.claim().is_some(), "a refused call kept a place");
+        }
+
+        /// AGENT-9. A call's model and effort replace its definition's in the spec the delegate
+        /// runs from, and a call naming neither leaves the definition's. Rejects: a gate that
+        /// drops the call's fields, one that lets the definition's win, and a setter that clears
+        /// the definition's value when the call names nothing.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_calls_model_and_effort_replace_the_definitions() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "migrator",
+                    "a staged refactor",
+                    Kind::Worker,
+                    None,
+                    "",
+                    ".bravebot/agents/migrator.md",
+                )
+                .with_model("haiku")
+                .with_effort("low"),
+            );
+            policy.install_delegates(definitions);
+            policy.install_model_names(vec!["opus".to_string()]);
+
+            let left = policy
+                .before_delegate_or_wait(
+                    &argument("migrator"),
+                    &argument("migrate it"),
+                    None,
+                    DelegateChoices::default(),
+                    None,
+                    None,
+                )
+                .expect("a resolved definition may be selected");
+            assert_eq!((left.model(), left.effort()), (Some("haiku"), Some("low")));
+
+            let model = argument("opus");
+            let effort = argument("xhigh");
+            let chosen = policy
+                .before_delegate_or_wait(
+                    &argument("migrator"),
+                    &argument("migrate it"),
+                    None,
+                    choosing(Some(&model), Some(&effort)),
+                    None,
+                    None,
+                )
+                .expect("a call may name a model and a level");
+            assert_eq!(
+                (chosen.model(), chosen.effort()),
+                (Some("opus"), Some("xhigh"))
+            );
+
+            let only_effort = policy
+                .before_delegate_or_wait(
+                    &argument("migrator"),
+                    &argument("migrate it"),
+                    None,
+                    choosing(None, Some(&effort)),
+                    None,
+                    None,
+                )
+                .expect("a call may name a level alone");
+            assert_eq!(
+                (only_effort.model(), only_effort.effort()),
+                (Some("haiku"), Some("xhigh"))
+            );
+        }
+
+        /// AGENT-9. A model or level the planner wrote from private content is refused, as a
+        /// private budget is, and nothing starts. Rejects: a gate that reads the call's model or
+        /// effort without checking its label.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_private_model_or_effort_cannot_direct_a_delegate() {
+            let private = Labelled::new("opus".to_string(), Label::untrusted_private());
+            for (field, chosen) in [
+                ("model", choosing(Some(&private), None)),
+                ("effort", choosing(None, Some(&private))),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                let err = policy
+                    .before_delegate_or_wait(
+                        &argument("worker"),
+                        &argument("fix it"),
+                        None,
+                        chosen,
+                        None,
+                        None,
+                    )
+                    .expect_err("a private value must not steer a delegate")
+                    .denial;
+                assert_eq!(err.principle, Principle::Confinement, "{field}");
+                assert!(
+                    format!("{err}").starts_with(&format!("{field} is ")),
+                    "{err}"
+                );
+                assert_eq!(
+                    policy.delegates_started().count(),
+                    0,
+                    "a refused {field} took a number"
+                );
+            }
+        }
+
+        /// AGENT-9. The gate compares every model the call names for its delegates, not only the
+        /// one for the delegate it is asked about, so a call whose list holds a private model or a
+        /// name outside the set for a later delegate is refused at the first, which takes no
+        /// number. Rejects: a gate that reads only this delegate's model, so a fan-out starts the
+        /// delegates before the bad element.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_calls_other_models_are_checked_with_its_first_delegate() {
+            let allowed = Labelled::new("opus".to_string(), Label::untrusted_public());
+            let unlisted = Labelled::new("gpt-9".to_string(), Label::untrusted_public());
+            let private = Labelled::new("sonnet".to_string(), Label::untrusted_private());
+            for (list, principle, said) in [
+                (
+                    vec![Some(allowed.clone()), Some(unlisted)],
+                    Principle::Capability,
+                    "there is no model called 'gpt-9' that a call may name",
+                ),
+                (
+                    vec![Some(allowed.clone()), Some(private)],
+                    Principle::Confinement,
+                    "model is ",
+                ),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_model_names(vec!["opus".to_string(), "sonnet".to_string()]);
+                let err = policy
+                    .before_delegate_or_wait(
+                        &argument("worker"),
+                        &argument("fix it"),
+                        None,
+                        DelegateChoices {
+                            models_of_the_call: &list,
+                            ..choosing(Some(&allowed), None)
+                        },
+                        None,
+                        None,
+                    )
+                    .expect_err("a later delegate's model must refuse the first")
+                    .denial;
+                assert_eq!(err.principle, principle, "{err}");
+                assert!(format!("{err}").starts_with(said), "{err}");
+                assert_eq!(policy.delegates_started().count(), 0, "{err}");
+            }
+        }
+
+        /// AGENT-9. The gate compares every effort the call names for its delegates, not only the
+        /// one for the delegate it is asked about, so a call whose list holds a private effort for
+        /// a later delegate is refused at the first, which takes no number, and the refusal names
+        /// the effort and that entry's own label. Rejects: a gate that reads only this delegate's
+        /// effort, so a fan-out starts the delegates before the private element.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_calls_other_efforts_are_checked_with_its_first_delegate() {
+            let public = Labelled::new("low".to_string(), Label::untrusted_public());
+            let private = Labelled::new("high".to_string(), Label::trusted_private());
+            let list = vec![Some(public.clone()), Some(private)];
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        efforts_of_the_call: &list,
+                        ..choosing(None, Some(&public))
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a later delegate's private effort must refuse the first")
+                .denial;
+            assert_eq!(err.principle, Principle::Confinement, "{err}");
+            let said = format!("{err}");
+            assert!(
+                said.starts_with(&format!("effort is {}", Label::trusted_private())),
+                "{said}"
+            );
+            assert_eq!(policy.delegates_started().count(), 0, "{err}");
+        }
+
+        /// AGENT-9. A run that has met something untrusted is refused by the integrity gate
+        /// before the call's model or level is read, so the refusal names neither. Rejects: a
+        /// gate that compares or records the call's model ahead of the integrity check.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_fallen_run_is_refused_before_a_calls_model_is_read() {
+            let mut sink = RecordingSink::new();
+            let mut fallen = open_policy(&mut sink).resuming(crate::label::Integrity::Untrusted);
+            let model = argument("a-model-nobody-has");
+            let effort = argument("xhigh");
+            let err = fallen
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    choosing(Some(&model), Some(&effort)),
+                    None,
+                    None,
+                )
+                .expect_err("a fallen run cannot delegate")
+                .denial;
+            assert_eq!(err.principle, Principle::IntegrityGate);
+            let said = format!("{err}");
+            assert!(
+                !said.contains("a-model-nobody-has") && !said.contains("xhigh"),
+                "{said}"
+            );
+        }
+
         /// DELEGATE-29. A figure the planner wrote from private content is refused, as a private
         /// server list is, and nothing starts.
         #[test]
@@ -30277,10 +30803,10 @@ five
             let mut turn = open_policy(&mut sink);
             let id = DelegateId::nth(1);
             let answered = |rounds| Finish::Answered { took, rounds };
-            turn.record_delegate_end_within(id, 120, Some((5_000, 5_100)), answered(7));
-            turn.record_delegate_end_within(id, 120, Some((5_000, 5_100)), answered(120));
-            turn.record_delegate_end_within(id, 120, Some((5_000, 4_999)), answered(7));
-            turn.record_delegate_end_within(id, 120, Some((5_000, 4_999)), answered(120));
+            turn.record_delegate_end_within(id, 120, Some((5_000, 5_100)), answered(7), None);
+            turn.record_delegate_end_within(id, 120, Some((5_000, 5_100)), answered(120), None);
+            turn.record_delegate_end_within(id, 120, Some((5_000, 4_999)), answered(7), None);
+            turn.record_delegate_end_within(id, 120, Some((5_000, 4_999)), answered(120), None);
             turn.record_delegate_end_within(
                 id,
                 120,
@@ -30291,6 +30817,7 @@ five
                     why: "unavailable",
                     cause: None,
                 },
+                None,
             );
             let said: Vec<String> = sink
                 .events()
@@ -31513,9 +32040,27 @@ five
             let mut sink = RecordingSink::new();
             let mut turn = open_policy(&mut sink);
             let id = DelegateId::nth(1);
-            turn.record_delegate_end_within(id, 120, None, Finish::Answered { took, rounds: 7 });
-            turn.record_delegate_end_within(id, 120, None, Finish::Answered { took, rounds: 120 });
-            turn.record_delegate_end_within(id, 120, None, Finish::Stopped { took, rounds: 12 });
+            turn.record_delegate_end_within(
+                id,
+                120,
+                None,
+                Finish::Answered { took, rounds: 7 },
+                None,
+            );
+            turn.record_delegate_end_within(
+                id,
+                120,
+                None,
+                Finish::Answered { took, rounds: 120 },
+                None,
+            );
+            turn.record_delegate_end_within(
+                id,
+                120,
+                None,
+                Finish::Stopped { took, rounds: 12 },
+                None,
+            );
             turn.record_delegate_end_within(
                 id,
                 120,
@@ -31526,6 +32071,7 @@ five
                     why: "unavailable",
                     cause: None,
                 },
+                None,
             );
             // Which part of the request a transport failure ended is told to the planner and the
             // person, and the trail keeps the category alone.
@@ -31539,8 +32085,9 @@ five
                     why: "transport",
                     cause: Some("idle-gap"),
                 },
+                None,
             );
-            turn.record_delegate_end_within(id, 120, None, Finish::Lost);
+            turn.record_delegate_end_within(id, 120, None, Finish::Lost, None);
             drop(turn);
             let recorded: Vec<&str> = sink
                 .events()
@@ -31565,6 +32112,46 @@ five
                     "d1: ended after 1563.0s and 37 of 120 rounds: it did not finish (transport)",
                     "d1: ended without handing anything back, so how long it ran and how many of \
                      its 120 rounds it made are not known",
+                ]
+            );
+        }
+
+        /// TRACE-8. The end record names the model and effort level the driver
+        /// resolved for the delegate, and the configured model or no level where it resolved
+        /// none. Rejects: an end record that drops them, and one that names the model alone.
+        #[test]
+        fn a_delegates_end_names_the_model_and_effort_it_ran_on() {
+            use crate::delegate::{Finish, RanOn};
+            let took = std::time::Duration::from_secs(2);
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            let id = DelegateId::nth(1);
+            let chosen = RanOn {
+                model: Some("claude-opus".to_string()),
+                effort: Some("xhigh".to_string()),
+            };
+            let answered = Finish::Answered { took, rounds: 4 };
+            turn.record_delegate_end_within(id, 60, None, answered, Some(&chosen));
+            turn.record_delegate_end_within(id, 60, None, answered, Some(&RanOn::default()));
+            drop(turn);
+            let recorded: Vec<&str> = sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GatePassed {
+                        gate: "delegate",
+                        detail,
+                    } => Some(detail.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                recorded,
+                [
+                    "d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effort xhigh: it \
+                     answered",
+                    "d1: ended after 2.0s and 4 of 60 rounds on the configured model at no \
+                     effort level: it answered",
                 ]
             );
         }

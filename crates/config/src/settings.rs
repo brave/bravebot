@@ -230,6 +230,12 @@ pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
 /// build reads and the report of the file that carried it all spell it here.
 const RESOURCE_POOLS_KEY: &str = "resourcePools";
 
+/// The key mapping names a person chose to the models they stand for, which a `spawn_agent` call, a
+/// definition and every other route to a model may name (AGENT-9).
+///
+/// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
+const MODEL_NAMES_KEY: &str = "modelNames";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -414,6 +420,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The pools decide how many tasks of a team run at once, and a checkout's file arrives with a
     // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
     (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
+    // A name here is one a planner's `spawn_agent` call may name, and the model it maps to is where
+    // that delegate's requests go, so a checkout's file would be choosing what a call may route to
+    // (AGENT-9).
+    (MODEL_NAMES_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -807,6 +817,7 @@ const READ_KEYS: &[&str] = &[
     PROVIDER_BLOCK,
     QUARANTINE_BLOCK,
     REFERENCES_BLOCK,
+    MODEL_NAMES_KEY,
     RESOURCE_POOLS_KEY,
     RETENTION_KEY,
     RETRIEVAL_BLOCK,
@@ -1112,6 +1123,13 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is a session that
     /// names no pool (DELEGATE-63).
     resource_pools: BTreeMap<String, u32>,
+    /// The names the top-level `modelNames` key mapped to models, each to a non-blank string. An
+    /// entry with any other value is left out.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. A planner's `spawn_agent`
+    /// call may name a key of it, so a checkout's file naming one would be a file choosing what a
+    /// call may route to (AGENT-9).
+    model_names: BTreeMap<String, String>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -2610,6 +2628,19 @@ impl Settings {
                     .collect()
             })
             .unwrap_or_default();
+        settings.model_names = object(root, MODEL_NAMES_KEY)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|(name, model)| {
+                        let name = name.trim();
+                        let model = model.as_str()?.trim();
+                        (!name.is_empty() && !model.is_empty())
+                            .then(|| (name.to_string(), model.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         // A count past what a `u32` holds is more delegates than a turn could start, which is
         // no bound at all, so it is read as the largest the kernel counts rather than dropped.
         settings.max_running_delegates = positive(root.get("maxRunningDelegates"))
@@ -3634,6 +3665,7 @@ impl Settings {
             && self.swarm.is_none()
             && self.swarm_message_allowance.is_none()
             && self.resource_pools.is_empty()
+            && self.model_names.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3846,6 +3878,14 @@ impl Settings {
         &self.resource_pools
     }
 
+    /// The names `modelNames` maps to models, trimmed, each to a non-blank string (AGENT-9).
+    ///
+    /// An entry whose value is not a non-blank string is left out. A checkout's file and the
+    /// managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn model_names(&self) -> &BTreeMap<String, String> {
+        &self.model_names
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -4015,7 +4055,14 @@ impl Settings {
                 .into_iter()
                 .filter_map(|(set, key)| set.then_some(key)),
             )
-            .chain((!self.resource_pools.is_empty()).then_some(RESOURCE_POOLS_KEY))
+            .chain(
+                [
+                    (!self.resource_pools.is_empty(), RESOURCE_POOLS_KEY),
+                    (!self.model_names.is_empty(), MODEL_NAMES_KEY),
+                ]
+                .into_iter()
+                .filter_map(|(set, key)| set.then_some(key)),
+            )
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -12584,6 +12631,7 @@ mod tests {
         ("swarmMessagesHeldUnread", false, false),
         ("swarmMessageCharacters", false, false),
         ("resourcePools", false, false),
+        ("modelNames", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -14661,6 +14709,49 @@ mod tests {
                 .read()
                 .under(&managed)
                 .resource_pools()
+                .is_empty()
+        );
+    }
+
+    /// AGENT-9: only the person's own files and the file `--settings` names map a name to a model,
+    /// and only to a non-blank string. Rejects: a project or local layer read for the key, the
+    /// managed file read for it, and a number, a blank or a list read as a model.
+    #[test]
+    fn only_the_persons_files_map_model_names_and_only_to_words() {
+        let names =
+            r#"{"modelNames": {" astra ": " astra-6.3 ", "blank": " ", "n": 3, "l": ["x"]}}"#;
+        let settings = Settings::parse(names);
+        assert_eq!(
+            settings.model_names().iter().collect::<Vec<_>>(),
+            [(&"astra".to_string(), &"astra-6.3".to_string())]
+        );
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["modelNames"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+
+        let home = Layers::new("model-names-home").global(names).read();
+        assert_eq!(home.model_names().len(), 1);
+        assert_eq!(home.not_obeyed("modelNames").count(), 0);
+        let other = r#"{"modelNames": {"astra": "elsewhere", "cheap": "elsewhere"}}"#;
+        let checkout = Layers::new("model-names-checkout")
+            .global(names)
+            .project(other)
+            .local(other)
+            .read();
+        assert_eq!(
+            checkout.model_names().get("astra").map(String::as_str),
+            Some("astra-6.3")
+        );
+        assert_eq!(checkout.model_names().get("cheap"), None);
+        assert_eq!(checkout.not_obeyed("modelNames").count(), 2);
+        let named = Layers::new("model-names-named").named(names).read();
+        assert_eq!(named.model_names().len(), 1);
+        let managed = pinned("model-names", names);
+        assert!(
+            Layers::new("model-names-managed-only")
+                .read()
+                .under(&managed)
+                .model_names()
                 .is_empty()
         );
     }

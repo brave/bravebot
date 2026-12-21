@@ -1276,6 +1276,26 @@ a delegate rather than the turn is asking. With several running, reading only th
 approving a change whose reason is one of the tasks you did not read.
 :::
 
+## A delegate's model and effort
+
+A [`spawn_agent`](#spawn_agent) call's `model` names the model each delegate runs on, and `effort`
+the level it runs at, in place of its [definition's](../customize/agents.md). A delegate runs on
+what the call names, else its definition's, else the turn's, and nothing picks a model from the
+task. A string applies to every delegate of the call. A list must be as long as `each` and gives
+each delegate its own value, in the order of `each`. `inherit`, as the string or as an element, in
+any case, names no value for its delegate, so it keeps its definition's or the turn's: in
+`"effort": ["inherit", "high"]` the first delegate keeps its definition's level and the second runs
+at `high`.
+
+The names a call may give are `opus`, `sonnet`, `haiku`, the keys of
+[`modelNames`](../customize/configuration.md#modelnames) in your own settings, and each model a
+loaded definition names. Any other name is refused, the refusal lists the names, and nothing starts.
+The levels are `low`, `medium`, `high`, `xhigh` and `max`, and any other word is refused the same
+way. The values are read only while the run has met no untrusted content, and a value taken from
+private content is refused. The audit trail's record of a delegate's start names the model and
+effort the call or its definition chose, where either chose one. The record of its end names the
+model and effort it ran on.
+
 ## `load_skill`
 
 Reads one of the skills the planner was listed, or one `search_skills` found.
