@@ -2029,9 +2029,7 @@ model is needed to read it out.
 - **The Windows and macOS backends do not report a device lost after the open (CMD-38).** winmm
   results of `waveInPrepareHeader`, `waveInAddBuffer`, `waveOutPrepareHeader` and `waveOutWrite` are
   dropped, so a failed call sounds like silence. macOS does not ask for microphone permission or check
-  it, so with it denied the indicator reads "listening" and the microphone delivers silence. Both
-  backends are being rewritten for another defect in
-  [#5370](https://github.com/brave/bravebot/issues/5370), and the change to them waits for that.
+  it, so with it denied the indicator reads "listening" and the microphone delivers silence.
 - **CoreAudio callbacks take a `Mutex` and can allocate on the audio thread (CMD-38).** A callback
   that waits on the lock held by the session thread can drop audio.
 - **Playback has no jitter buffer and no pre-roll, and a reply longer than 30 seconds loses its
