@@ -10,6 +10,7 @@ governs:
   - crates/ui-bridge/src/workers.rs
   - crates/ui-bridge/src/widening.rs
   - crates/ui-bridge/src/device_view.rs
+  - crates/ui-bridge/src/readiness.rs
   - crates/ui-bridge/src/bin/bravebot-host.rs
   - packages/agent-client/scripts/host-client.ts
 documented-by: none (internal: the host is started by a person from a command line and driven by a program they chose; nothing in the product launches it yet)
@@ -30,7 +31,7 @@ The host is started with `--sessions-root DIR`, one or more `--workspace DIR`, a
 
 Before it starts any client, the host asks on its standard error about each `--workspace`, in the order given, whether to trust it ([TRUST-23](trust-map.md#TRUST-23)). It puts the same lines and the same question as a session in lines ([CLI-14](cli.md#CLI-14)), and reads the answer from its standard input before it reads any `launch` or `quit`. A yes is kept in the record the terminal and the desktop interface read, in a line that names no session, so a session later opened in that workspace starts trusted and its client is not asked. A no, or any line that is not yes, keeps nothing, and each session there asks its client as before. `quit` at the question stops the host with nothing kept about that workspace and no client started. The end of the input there, or a read of it that fails, answers no and stops the host in the same way. A workspace that a kept yes already answers for is not asked about, and the host says so, when the yes was given and how to be asked again. Nor is one where a yes cannot be kept: the home directory or one holding it, a filesystem root, a directory whose creation time the filesystem does not give, or a process that may write nothing. A yes there would answer nothing, so the host says that each session there asks. The person typed the command line and types the answer, so the answer is theirs.
 
-When it starts, the host starts every client at once, in the order of the command line, each over a new channel of its own, and serves them all at once. A client ending ends its channel and leaves the host running. The person starts a client again by typing `launch NAME` on the host's standard input. A bare `launch` starts the only client where there is one, and is refused where there are several. A `launch` of a name no client has, or of a client that is connected, is refused on standard error and not kept for later. A client counts as connected from its launch until the host has finished dealing with the loss of its connection. The host then says on standard error that the client ended, and a `launch` of it typed from then on is accepted. A client whose channel the host cannot keep a copy of for `quit` is not served: the host ends the channel, stops the client program, says on standard error that it cannot start the client and why, and counts the client as not connected, as it does for a client that fails to start. `quit`, or the end of that input, stops the host, whether or not a client is connected: it ends every connection, closes every session and waits up to ten seconds for the threads working for them, so a turn writing its record is not cut off, and says on standard error if any were still working. Where the host listens it also takes `pair NAME read|control [WORKSPACE]`, `confirm CODE`, `devices`, `approve NAME SESSION` and `revoke NAME` on that input ([LISTEN-5](device-listener.md#LISTEN-5), [LISTEN-6](device-listener.md#LISTEN-6)), and where it does not listen it answers those words by saying to start it with `--listen`. Nothing a client or a device sends starts a client or is read as one of these commands, and nothing but the startup question and these commands reads the host's standard input. A line on it that is not text is reported and skipped; a read error, or the end of the input, is reported on standard error before the host stops.
+When it starts, the host starts every client at once, in the order of the command line, each over a new channel of its own, and serves them all at once. A client ending ends its channel and leaves the host running. The person starts a client again by typing `launch NAME` on the host's standard input. A bare `launch` starts the only client where there is one, and is refused where there are several. A `launch` of a name no client has, or of a client that is connected, is refused on standard error and not kept for later. A client counts as connected from its launch until the host has finished dealing with the loss of its connection. The host then says on standard error that the client ended, and a `launch` of it typed from then on is accepted. A client whose channel the host cannot keep a copy of for `quit` is not served: the host ends the channel, stops the client program, says on standard error that it cannot start the client and why, and counts the client as not connected, as it does for a client that fails to start. `quit`, or the end of that input, stops the host, whether or not a client is connected: it ends every connection, closes every session and waits up to ten seconds for the threads working for them, so a turn writing its record is not cut off, and says on standard error if any were still working. Where the host listens it also takes `pair NAME read|control [WORKSPACE]`, `confirm CODE`, `devices`, `approve NAME SESSION`, `revoke NAME` and `check` on that input ([LISTEN-5](device-listener.md#LISTEN-5), [LISTEN-6](device-listener.md#LISTEN-6), [HOST-17](#HOST-17)), and where it does not listen it answers those words by saying to start it with `--listen`. Nothing a client or a device sends starts a client or is read as one of these commands, and nothing but the startup question and these commands reads the host's standard input. A line on it that is not text is reported and skipped; a read error, or the end of the input, is reported on standard error before the host stops.
 
 `verified-by: bravebot_ui_bridge::host_process::a_command_line_that_names_no_client_or_a_relative_one_is_refused_before_anything_is_made`
 `verified-by: bravebot_ui_bridge::bin::bravebot-host::each_client_keeps_what_its_group_named_in_order`
@@ -45,6 +46,7 @@ When it starts, the host starts every client at once, in the order of the comman
 `verified-by: bravebot_ui_bridge::device_listener::a_listen_that_does_not_name_one_address_is_refused_before_anything_is_made`
 `verified-by: bravebot_ui_bridge::device_listener::a_listen_that_cannot_be_bound_stops_the_host_before_its_client_starts`
 `verified-by: bravebot_ui_bridge::device_listener::a_host_not_told_to_listen_says_how_to_pair`
+`verified-by: bravebot_ui_bridge::device_listener::a_listening_host_says_whether_a_phone_could_reach_it`
 `verified-by: bravebot_ui_bridge::device_listener::quit_ends_a_phones_connection_and_stops_the_host`
 `verified-by: bravebot_ui_bridge::host_process::a_workspace_that_does_not_exist_stops_the_host_before_anything_is_made`
 `verified-by: bravebot_ui_bridge::host_process::a_workspace_already_trusted_is_not_asked_about`
@@ -394,3 +396,32 @@ A file name is not withheld for what it is. Where a tool's activity or a write q
 `verified-by: bravebot_ui_bridge::host::the_host_refuses_a_local_only_question_when_the_last_local_connection_goes`
 `verified-by: bravebot_ui_bridge::control_tests::a_devices_reply_to_a_question_it_is_not_offered_is_refused_by_the_bridge`
 `verified-by: bravebot_ui_bridge::answering_tests::a_device_cannot_answer_a_question_it_is_not_offered_however_soon_it_replies`
+
+<a id="HOST-17"></a>
+### HOST-17: the host says whether a phone could reach it, and why not
+
+When the host starts listening, before each invitation `pair` shows, and when the person types `check`, the host says on standard error whether a phone could reach it. Each line begins `check:`. A line that is a defect begins `check: problem:`, and the last line counts the problems and says that the check cannot see the phone's network or its permissions. The check changes no firewall rule, setting or file and runs no installer: it reads, and it says what the person can do. The host's address is read from the listener and is not tested by connecting to it, since a connection from the same machine passes the macOS firewall and proves only that the host is listening.
+
+The check reports:
+
+- the address the host listens on and offers, as loopback (a problem, since no phone can reach it, and the firewall and Tailscale are then not read), a private network address, a tailnet address (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`), or another address;
+- on macOS, whether the application firewall is off, is set to block all incoming connections (a problem), allows the host's own program, blocks it (a problem, with the setting that allows it), or has no rule for it yet, for the file the host's program path leads to, and where the firewall cannot be read, that it could not;
+- on Linux, a note that the firewall is not read because that needs root, with the commands that allow the listener's port, and no probe;
+- where the address is a tailnet address, whether Tailscale is running and holds it. A Tailscale that is not running, or that does not hold the address, is a problem. One that is not found or gives no answer that can be read is said and is not a problem.
+
+The machine's answers reach the report through an interface that a test replaces, so the report is tested without reading the machine it runs on. The system's own answers come from `socketfilterfw` and `tailscale`, each started by its absolute path with `bravebot_sandbox::programs::start`, given no input, waited for at most five seconds, and read for at most 1 MiB and one second after that. Their output is matched against fixed words and is never repeated, and the one value written into a line that was not typed by the person is the host's own program path, with every control character and every character that is not ASCII written escaped ([LISTEN-5](device-listener.md#LISTEN-5)). The lines go to the person on the host and nowhere else: no model, client or device is sent one, and `check` is a line the person types on the host and not a bridge method. A `check` with an argument is answered with a line that says to type `check` alone and reads nothing.
+
+`verified-by: bravebot_ui_bridge::readiness::the_address_is_named_and_a_loopback_one_is_a_problem`
+`verified-by: bravebot_ui_bridge::readiness::the_macos_firewall_reports_each_rule_and_a_block_is_a_problem`
+`verified-by: bravebot_ui_bridge::readiness::the_programs_path_is_written_escaped`
+`verified-by: bravebot_ui_bridge::readiness::a_link_to_the_hosts_program_is_followed_to_its_file`
+`verified-by: bravebot_ui_bridge::readiness::linux_gets_a_note_with_the_port`
+`verified-by: bravebot_ui_bridge::readiness::a_tailnet_address_is_checked_against_tailscale`
+`verified-by: bravebot_ui_bridge::readiness::a_private_address_says_nothing_of_tailscale`
+`verified-by: bravebot_ui_bridge::readiness::the_firewalls_answers_are_read_into_a_rule`
+`verified-by: bravebot_ui_bridge::readiness::a_firewall_that_blocks_everything_is_a_problem`
+`verified-by: bravebot_ui_bridge::readiness::a_probe_answers_in_time_and_gives_up_on_one_that_fails_or_is_slow`
+`verified-by: bravebot_ui_bridge::readiness::tailscales_status_is_read_into_its_state_and_addresses`
+`verified-by: bravebot_ui_bridge::device_link::check_reports_the_machines_answers_for_the_hosts_address`
+`verified-by: bravebot_ui_bridge::device_link::a_pair_says_the_check_before_the_invitation`
+`verified-by: bravebot_ui_bridge::device_listener::a_listening_host_says_whether_a_phone_could_reach_it`

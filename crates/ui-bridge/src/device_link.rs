@@ -10,6 +10,7 @@
 //! What the person types on the host is the only way a device is paired, approved for a session or
 //! removed, and what a device sends is never read as a command.
 
+use crate::readiness::{self, Machine};
 use bravebot_core::device::Grant;
 use bravebot_core::scope::{Approvals, Confinement, Field, Reads, Scope, Writes};
 use bravebot_listener::identity::{Identity, KeyHash};
@@ -73,6 +74,7 @@ pub struct Link {
     draws_codes: bool,
     ceiling_of: CeilingOf,
     devices: Arc<dyn Devices>,
+    machine: Arc<dyn Machine>,
 }
 
 /// The scope a new session in a workspace would hold now, which a device paired on it is approved
@@ -105,7 +107,7 @@ impl Link {
     /// may be given a grant on. `draws_codes` is whether the person's terminal can show a QR code.
     /// What the host has to say about a pairing as it goes is given to `say`. `ceiling_of` gives
     /// the limits a device paired on a workspace is approved for, and `devices` serves each paired
-    /// device's connection.
+    /// device's connection. `machine` gives the facts the readiness check reads ([`Link::check`]).
     pub fn start(
         address: SocketAddr,
         workspaces: &[PathBuf],
@@ -113,6 +115,7 @@ impl Link {
         say: Say,
         ceiling_of: CeilingOf,
         devices: Arc<dyn Devices>,
+        machine: Arc<dyn Machine>,
     ) -> Result<Self, StartError> {
         if address.ip().is_unspecified() {
             return Err(StartError::Unspecified);
@@ -141,6 +144,7 @@ impl Link {
             draws_codes,
             ceiling_of,
             devices,
+            machine,
         })
     }
 
@@ -163,6 +167,13 @@ impl Link {
         )
     }
 
+    /// What the host says about whether a phone could reach it: the readiness check, in lines that
+    /// each begin `check:`. It runs when the host starts listening, before each invitation and on
+    /// the person's `check`, and changes nothing on this machine ([`readiness::report`]).
+    pub fn check(&self) -> Vec<String> {
+        readiness::report(self.address(), self.machine.as_ref())
+    }
+
     /// Stop accepting, close the window and end every connection.
     pub fn stop(&self) {
         self.listener.stop();
@@ -179,6 +190,8 @@ impl Link {
             "devices" => Some(self.devices().into_iter().map(Said::Line).collect()),
             "revoke" => Some(vec![Said::Line(self.revoke(&rest))]),
             "approve" => Some(vec![Said::Line(self.approve(&rest))]),
+            "check" if rest.is_empty() => Some(self.check().into_iter().map(Said::Line).collect()),
+            "check" => Some(vec![Said::Line("type `check` alone".to_string())]),
             _ => None,
         }
     }
@@ -227,6 +240,9 @@ impl Link {
             ));
         };
         let shown = limits(&ceiling);
+        // Before the window opens and the invitation is shown, since a pairing that cannot connect
+        // wastes the window.
+        let readiness = self.check();
         let opened = match self.invitations.open(Terms {
             name: (*name).to_string(),
             grant,
@@ -237,12 +253,13 @@ impl Link {
             Err(error) => return line(format!("not opened: {error}")),
         };
         let link = invitation::link(&self.key_hash(), &[self.address()], &opened.secret);
-        let mut said = line(format!(
+        let mut said: Vec<Said> = readiness.into_iter().map(Said::Line).collect();
+        said.push(Said::Line(format!(
             "pairing {name} with {} on {}: scan this on the phone within {} seconds, then type the code the phone shows as `confirm CODE`",
             grant_word(grant),
             workspace.display(),
             opened.lifetime.as_secs()
-        ));
+        )));
         said.push(Said::Line(format!(
             "typing the code also approves these limits for {name}, and agrees {name} may show what a session there shows you, with what bravebot marks as from somewhere nobody vouched for shown as a placeholder, though file names may still show; a session that goes past the limits stops reaching {name} until you approve it again:"
         )));
@@ -596,6 +613,24 @@ mod tests {
         );
     }
 
+    /// A machine the readiness check reads nothing from.
+    struct Nothing;
+
+    impl Machine for Nothing {
+        fn platform(&self) -> readiness::Platform {
+            readiness::Platform::Other
+        }
+        fn program(&self) -> Option<PathBuf> {
+            None
+        }
+        fn mac_firewall(&self, _program: &Path) -> readiness::MacFirewall {
+            readiness::MacFirewall::Unreadable
+        }
+        fn tailscale(&self) -> readiness::Tailscale {
+            readiness::Tailscale::NotFound
+        }
+    }
+
     fn link_over(workspaces: &[PathBuf]) -> Link {
         Link::start(
             "127.0.0.1:0".parse().unwrap(),
@@ -608,6 +643,7 @@ mod tests {
                 ))
             }),
             Arc::new(Stub::default()),
+            Arc::new(Nothing),
         )
         .unwrap()
     }
@@ -631,8 +667,12 @@ mod tests {
 
         let one = link_over(&[first.path().to_path_buf()]);
         let said = said_lines(one.command("pair kitchen-phone read").unwrap());
+        let invitation = said
+            .iter()
+            .find(|line| line.starts_with("pairing "))
+            .unwrap();
         assert!(
-            said[0].starts_with(&format!(
+            invitation.starts_with(&format!(
                 "pairing kitchen-phone with read on {}",
                 first_path.display()
             )),
@@ -647,6 +687,78 @@ mod tests {
         assert!(said[0].contains(&first_path.display().to_string()));
         assert!(said[0].contains(&second.path().canonicalize().unwrap().display().to_string()));
         two.stop();
+    }
+
+    /// A machine whose macOS firewall blocks the host, so the check has a problem to say.
+    struct Blocking;
+
+    impl Machine for Blocking {
+        fn platform(&self) -> readiness::Platform {
+            readiness::Platform::Macos
+        }
+        fn program(&self) -> Option<PathBuf> {
+            Some(PathBuf::from("/opt/bravebot-host"))
+        }
+        fn mac_firewall(&self, _program: &Path) -> readiness::MacFirewall {
+            readiness::MacFirewall::Blocked
+        }
+        fn tailscale(&self) -> readiness::Tailscale {
+            readiness::Tailscale::NotFound
+        }
+    }
+
+    fn link_on_a_blocking_machine(workspace: &Path, address: &str) -> Link {
+        Link::start(
+            address.parse().unwrap(),
+            &[workspace.to_path_buf()],
+            false,
+            Arc::new(|_| {}),
+            Arc::new(|_: &Path| Some(bravebot_listener::registry::narrow_ceiling("\"/w\""))),
+            Arc::new(Stub::default()),
+            Arc::new(Blocking),
+        )
+        .unwrap()
+    }
+
+    /// `check` says what the machine's answers make of the host's address, on the host's own lines,
+    /// and takes no argument. `check` is no command a device is offered, so it is only the host's.
+    #[test]
+    fn check_reports_the_machines_answers_for_the_hosts_address() {
+        let workspace = tempfile::tempdir().unwrap();
+        let link = link_over(&[workspace.path().to_path_buf()]);
+        let said = said_lines(link.command("check").unwrap());
+        assert_eq!(said, link.check());
+        assert!(
+            said[0].starts_with("check: problem: the host's address is 127.0.0.1:"),
+            "{said:?}"
+        );
+        assert_eq!(
+            said_lines(link.command("check now").unwrap()),
+            ["type `check` alone"]
+        );
+        link.stop();
+    }
+
+    /// The check is said before the invitation, so a firewall that blocks the host is seen before
+    /// the person spends the pairing window, and a pair that is refused says nothing of it.
+    #[test]
+    fn a_pair_says_the_check_before_the_invitation() {
+        let workspace = tempfile::tempdir().unwrap();
+        let link = link_on_a_blocking_machine(workspace.path(), "127.0.0.1:0");
+        let said = said_lines(link.command("pair kitchen-phone read").unwrap());
+        let checked = link.check().len();
+        assert_eq!(said[..checked], link.check()[..]);
+        assert!(
+            said[checked].starts_with("pairing kitchen-phone with read"),
+            "{said:?}"
+        );
+
+        let refused = said_lines(link.command("pair BAD read").unwrap());
+        assert!(
+            refused.iter().all(|line| !line.starts_with("check:")),
+            "{refused:?}"
+        );
+        link.stop();
     }
 
     /// A directory that is not one of the host's is refused with the ones that are.
@@ -679,6 +791,7 @@ mod tests {
             Arc::new(|_| {}),
             ceiling_of,
             Arc::new(Stub::default()),
+            Arc::new(Nothing),
         )
         .unwrap()
     }
@@ -854,6 +967,7 @@ mod tests {
             Arc::new(|_| {}),
             Arc::new(|_: &Path| None),
             Arc::clone(&stub) as Arc<dyn Devices>,
+            Arc::new(Nothing),
         )
         .unwrap();
         link.registry.admit([7; 32], device(Grant::Read)).unwrap();
