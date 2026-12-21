@@ -2990,7 +2990,8 @@ mod tests {
 
     /// A commit of `count` files of `lines` lines of 100 characters each, every file changed from
     /// a one-line version, named `file-0`, `file-1` and so on, and the commit's own `HEAD`.
-    fn wide_changes(repo: &Repo, count: usize, lines: usize) {
+    /// Returns that commit.
+    fn wide_changes(repo: &Repo, count: usize, lines: usize) -> ObjectId {
         let before = repo.blob("old\n");
         let body = |n: usize| -> String {
             (0..lines)
@@ -3012,24 +3013,41 @@ mod tests {
         let first = repo.commit(tree(false), &[], T1, "before");
         let second = repo.commit(tree(true), &[first], T1 + DAY, "after");
         repo.point("refs/heads/main", second);
+        second
     }
 
     /// A diff under 2,000 lines and 2,000 characters a line can hold megabytes, and every later
     /// request in the turn sends the answer again, so a diff holds at most [`MAX_ANSWER_BYTES`].
     /// It ends at a file it holds whole and says it was cut, and a file that did not fit is
     /// neither printed in part nor named as shown, so the label and the credential scan are for
-    /// what the planner was sent. A diff and a show of the same commit are held alike. The
-    /// regressions it rejects are no byte bound, a bound that cuts the second file mid-hunk, and
-    /// one that records the path of a file it left out.
+    /// what the planner was sent. A diff, a show of the same commit and a show of an annotated tag
+    /// that names it are held alike. The regressions it rejects are no byte bound, a bound that
+    /// cuts the second file mid-hunk, one that records the path of a file it left out, and a hold
+    /// in a show that leaves out a tag.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_diff_stops_at_its_bytes_on_a_whole_file_and_names_only_the_files_it_printed() {
         let repo = Repo::new("diff-bytes");
         // Each patch is about 10,500 bytes: one fits and two do not.
-        wide_changes(&repo, 3, 100);
-        for (query, revision) in [(Query::Diff, "HEAD~1..HEAD"), (Query::Show, "HEAD")] {
+        let head = wide_changes(&repo, 3, 100);
+        let tag = repo.object(
+            Kind::Tag,
+            format!(
+                "object {}\ntype commit\ntag wide\ntagger T A Gger <tagger@example.com> {} +0000\n\n\
+                 release wide\n",
+                head.to_hex(),
+                T1 + 2 * DAY
+            )
+            .as_bytes(),
+        );
+        repo.point("refs/tags/wide", tag);
+        for (query, revision) in [
+            (Query::Diff, "HEAD~1..HEAD"),
+            (Query::Show, "HEAD"),
+            (Query::Show, "wide"),
+        ] {
             let answer = repo.ask(query, Some(revision), None).expect("answered");
-            let case = format!("{query:?}");
+            let case = format!("{query:?} {revision}");
             assert!(
                 answer.text.len() <= MAX_ANSWER_BYTES,
                 "{case}: {}",
