@@ -144,6 +144,14 @@ For each state the presenter gives, and for the words that stand by themselves, 
 `verified-by: bravebot_session_bindings::tests::each_exported_function_says_the_message_of_its_own_state`
 `verified-by: bravebot_session_bindings::tests::every_message_of_the_presenter_is_given_by_some_function`
 `verified-by: by-construction (crates/session-bindings/src/ffi/messages.rs maps each variant of each state's type to the presenter's by a match with no catch-all arm, and each label in both directions)`
+<a id="BIND-10"></a>
+### BIND-10: the platform takes the exporter's label and context from the core
+
+The value pairing needs from a connection is the TLS exporter value for a label and a context that the host reads its pairing proof with ([LISTEN-5](device-listener.md#LISTEN-5)). The bindings give the platform that label and that context, which are the host's own constants, so no app writes them again and an app that did could not drift from the host unseen.
+
+**Why.** A label or a context written twice, once in Rust and once in Kotlin, makes every pairing fail with a proof the host refuses, and the failure shows nothing about which of the two changed.
+
+`verified-by: bravebot_session_bindings::tests::the_exporter_label_and_context_are_the_hosts`
 
 ## Known costs
 

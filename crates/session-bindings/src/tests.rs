@@ -29,16 +29,17 @@ use crate::ffi::given::{
     composer_note_message, counts_message, effect_message, elided_message, end_reason_message,
     failure_message, hidden_message, intent_message, kept_line_message, label_message,
     link_message, list_status_message, not_here_message, omitted_message, own_answer_message,
-    preview_message, problem_message, programs_message, project_message, questions_message,
-    reach_message, ready_in_message, remark_message, removed_line_message, session_state_message,
-    suggested_prompt_messages, unreadable_message, vetted_message, watch_message, way_out_message,
+    pairing_message, preview_message, problem_message, programs_message, project_message,
+    questions_message, reach_message, ready_in_message, remark_message, removed_line_message,
+    session_state_message, suggested_prompt_messages, unreadable_message, vetted_message,
+    watch_message, way_out_message,
 };
 use crate::ffi::{
     ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
     ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, Intent, KeptSend, Label,
     LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
-    PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange, RowKind,
-    Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
+    PairingNote, PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange,
+    RowKind, Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
 };
 use crate::objects::{
     Attempt, ChatListener, ChatPresenter, Connection, Connector, Link, LinkEvent, LinkListener,
@@ -2877,6 +2878,26 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     ] {
         add(format!("{way:?}"), way_out_message(way));
     }
+    for note in [
+        PairingNote::InvitationLabel,
+        PairingNote::InvitationHint,
+        PairingNote::InvitationUnreadable,
+        PairingNote::HostAddress,
+        PairingNote::HostKey,
+        PairingNote::Pair,
+        PairingNote::CodeInstruction,
+        PairingNote::Waiting,
+        PairingNote::Paired,
+        PairingNote::Refused,
+        PairingNote::KeyDiffers,
+        PairingNote::NoSecureLock,
+        PairingNote::NoRoute,
+        PairingNote::LocalNetworkDenied,
+        PairingNote::KeyUnavailable,
+        PairingNote::Failed,
+    ] {
+        add(format!("{note:?}"), pairing_message(note));
+    }
     for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
         add(format!("{intent:?}"), intent_message(intent));
     }
@@ -2958,6 +2979,7 @@ fn each_exported_function_says_the_message_of_its_own_state() {
         link_message(LinkState::Connecting),
         not_here_message(NotHereReason::OnTheComputer),
         way_out_message(WayOut::NewSession),
+        pairing_message(PairingNote::Paired),
         intent_message(Intent::Edit),
         label_message(Label::Close),
         omitted_message(3),

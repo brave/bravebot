@@ -602,6 +602,27 @@ pub enum WayOut {
     AnotherDevice,
 }
 
+/// What the pairing screen says, other than the values it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PairingNote {
+    InvitationLabel,
+    InvitationHint,
+    InvitationUnreadable,
+    HostAddress,
+    HostKey,
+    Pair,
+    CodeInstruction,
+    Waiting,
+    Paired,
+    Refused,
+    KeyDiffers,
+    NoSecureLock,
+    NoRoute,
+    LocalNetworkDenied,
+    KeyUnavailable,
+    Failed,
+}
+
 /// What a card shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum CardBody {

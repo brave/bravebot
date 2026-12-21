@@ -584,6 +584,18 @@ pub fn key_hash(certificate: Vec<u8>) -> Option<Vec<u8>> {
     pairing::key_hash(&certificate).map(|hash| hash.to_vec())
 }
 
+/// The label the platform gives its TLS stack for the exporter value pairing needs.
+#[uniffi::export]
+pub fn exporter_label() -> String {
+    String::from_utf8_lossy(pairing::EXPORTER_LABEL).into_owned()
+}
+
+/// The context the platform gives its TLS stack for the exporter value pairing needs.
+#[uniffi::export]
+pub fn exporter_context() -> Vec<u8> {
+    pairing::EXPORTER_CONTEXT.to_vec()
+}
+
 /// The phone's self-signed certificate, built around the platform key's public point and signed
 /// by `signer`.
 #[uniffi::export]

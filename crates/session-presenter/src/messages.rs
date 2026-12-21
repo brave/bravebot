@@ -25,7 +25,7 @@ use crate::questions::Intent;
 use crate::rows::Reach;
 use crate::screens::{
     ApprovalState, AskedKind, CallState, Control, EndReason, Link, ListStatus, NotHere, Note,
-    SessionState, WayOut,
+    PairingNote, SessionState, WayOut,
 };
 use crate::text::Segment;
 
@@ -219,6 +219,24 @@ specs! {
     LINK_WAITING_LONG = LinkWaitingLong "phone-link-waiting-long" [];
     LINK_NOT_THE_PAIRED_HOST = LinkNotThePairedHost "phone-link-not-the-paired-host" [];
     LINK_NO_LONGER_ACCEPTED = LinkNoLongerAccepted "phone-link-no-longer-accepted" [];
+
+    // The pairing screen.
+    PAIRING_INVITATION_LABEL = PairingInvitationLabel "phone-pairing-invitation-label" [];
+    PAIRING_INVITATION_HINT = PairingInvitationHint "phone-pairing-invitation-hint" [];
+    PAIRING_INVITATION_UNREADABLE = PairingInvitationUnreadable "phone-pairing-invitation-unreadable" [];
+    PAIRING_HOST_ADDRESS = PairingHostAddress "phone-pairing-host-address" [];
+    PAIRING_HOST_KEY = PairingHostKey "phone-pairing-host-key" [];
+    PAIRING_PAIR = PairingPair "phone-pairing-pair" [];
+    PAIRING_CODE_INSTRUCTION = PairingCodeInstruction "phone-pairing-code-instruction" [];
+    PAIRING_WAITING = PairingWaiting "phone-pairing-waiting" [];
+    PAIRING_PAIRED = PairingPaired "phone-pairing-paired" [];
+    PAIRING_REFUSED = PairingRefused "phone-pairing-refused" [];
+    PAIRING_KEY_DIFFERS = PairingKeyDiffers "phone-pairing-key-differs" [];
+    PAIRING_NO_SECURE_LOCK = PairingNoSecureLock "phone-pairing-no-secure-lock" [];
+    PAIRING_NO_ROUTE = PairingNoRoute "phone-pairing-no-route" [];
+    PAIRING_LOCAL_NETWORK_DENIED = PairingLocalNetworkDenied "phone-pairing-local-network-denied" [];
+    PAIRING_KEY_UNAVAILABLE = PairingKeyUnavailable "phone-pairing-key-unavailable" [];
+    PAIRING_FAILED = PairingFailed "phone-pairing-failed" [];
 
     // A card that offers no answer.
     NOT_HERE_TITLE = NotHereTitle "phone-not-here-title" [];
@@ -478,6 +496,30 @@ impl Link {
             Self::Waiting { past_bound: true } => LINK_WAITING_LONG.plain(),
             Self::NotThePairedHost => LINK_NOT_THE_PAIRED_HOST.plain(),
             Self::NoLongerAccepted => LINK_NO_LONGER_ACCEPTED.plain(),
+        }
+    }
+}
+
+impl PairingNote {
+    /// What the pairing screen says.
+    pub fn message(self) -> Message {
+        match self {
+            Self::InvitationLabel => PAIRING_INVITATION_LABEL.plain(),
+            Self::InvitationHint => PAIRING_INVITATION_HINT.plain(),
+            Self::InvitationUnreadable => PAIRING_INVITATION_UNREADABLE.plain(),
+            Self::HostAddress => PAIRING_HOST_ADDRESS.plain(),
+            Self::HostKey => PAIRING_HOST_KEY.plain(),
+            Self::Pair => PAIRING_PAIR.plain(),
+            Self::CodeInstruction => PAIRING_CODE_INSTRUCTION.plain(),
+            Self::Waiting => PAIRING_WAITING.plain(),
+            Self::Paired => PAIRING_PAIRED.plain(),
+            Self::Refused => PAIRING_REFUSED.plain(),
+            Self::KeyDiffers => PAIRING_KEY_DIFFERS.plain(),
+            Self::NoSecureLock => PAIRING_NO_SECURE_LOCK.plain(),
+            Self::NoRoute => PAIRING_NO_ROUTE.plain(),
+            Self::LocalNetworkDenied => PAIRING_LOCAL_NETWORK_DENIED.plain(),
+            Self::KeyUnavailable => PAIRING_KEY_UNAVAILABLE.plain(),
+            Self::Failed => PAIRING_FAILED.plain(),
         }
     }
 }
@@ -935,6 +977,26 @@ mod tests {
         ] {
             given.push(way.message());
         }
+        for note in [
+            PairingNote::InvitationLabel,
+            PairingNote::InvitationHint,
+            PairingNote::InvitationUnreadable,
+            PairingNote::HostAddress,
+            PairingNote::HostKey,
+            PairingNote::Pair,
+            PairingNote::CodeInstruction,
+            PairingNote::Waiting,
+            PairingNote::Paired,
+            PairingNote::Refused,
+            PairingNote::KeyDiffers,
+            PairingNote::NoSecureLock,
+            PairingNote::NoRoute,
+            PairingNote::LocalNetworkDenied,
+            PairingNote::KeyUnavailable,
+            PairingNote::Failed,
+        ] {
+            given.push(note.message());
+        }
         for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
             given.push(intent.message());
         }
@@ -1115,6 +1177,45 @@ mod tests {
                 "phone-way-cancel",
                 "phone-way-new-session",
                 "phone-way-another-device",
+            ]
+        );
+        let notes = [
+            PairingNote::InvitationLabel,
+            PairingNote::InvitationHint,
+            PairingNote::InvitationUnreadable,
+            PairingNote::HostAddress,
+            PairingNote::HostKey,
+            PairingNote::Pair,
+            PairingNote::CodeInstruction,
+            PairingNote::Waiting,
+            PairingNote::Paired,
+            PairingNote::Refused,
+            PairingNote::KeyDiffers,
+            PairingNote::NoSecureLock,
+            PairingNote::NoRoute,
+            PairingNote::LocalNetworkDenied,
+            PairingNote::KeyUnavailable,
+            PairingNote::Failed,
+        ];
+        assert_eq!(
+            ids(notes.map(PairingNote::message)),
+            [
+                "phone-pairing-invitation-label",
+                "phone-pairing-invitation-hint",
+                "phone-pairing-invitation-unreadable",
+                "phone-pairing-host-address",
+                "phone-pairing-host-key",
+                "phone-pairing-pair",
+                "phone-pairing-code-instruction",
+                "phone-pairing-waiting",
+                "phone-pairing-paired",
+                "phone-pairing-refused",
+                "phone-pairing-key-differs",
+                "phone-pairing-no-secure-lock",
+                "phone-pairing-no-route",
+                "phone-pairing-local-network-denied",
+                "phone-pairing-key-unavailable",
+                "phone-pairing-failed",
             ]
         );
         let asked = [
