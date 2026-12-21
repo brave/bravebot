@@ -486,8 +486,19 @@ opens. What a program in a checkout later commits is in the repository the two s
 [CHECKOUT-12](#CHECKOUT-12) labels it.
 
 Built. The writing returns the paths it left out, and the delegate is told them
-([CHECKOUT-7](#CHECKOUT-7)). The session numbers its checkouts from 1. A resume numbers the next one after the
-highest it brings back ([CHECKOUT-16](#CHECKOUT-16)).
+([CHECKOUT-7](#CHECKOUT-7)). The session numbers its checkouts from 1. Before each checkout it
+reads the names of the entries in this working directory's `checkouts/<key>` directory and in the
+repository's `worktrees/` directory, and raises its next number to follow the highest `c<number>`
+there where that is higher, whatever the entry is and whether any record lists it. It takes `c` and
+up to six digits and no other name, reads at most 10,000 entries of a directory, and reads names
+only, never what is in an entry. A directory that is a link or cannot be read holds no number. A
+resume numbers the next one after the
+highest it brings back ([CHECKOUT-16](#CHECKOUT-16)), or after the highest name in those two
+directories where that is higher. A number that is taken after all, as another session opening at the
+same time took it, is passed over, up to 17 numbers in all. Past that the checkout is refused in a
+sentence that names the last directory it tried, the number of numbers it tried, and says to remove
+old checkouts with `/checkouts remove` or to run `git worktree prune` in the working directory.
+The sentence holds only text written here and the path the driver chose.
 
 `verified-by: bravebot_agent::git::a_checkout_writes_heads_tree_as_a_detached_linked_worktree`
 `verified-by: bravebot_agent::git::git_reads_the_checkout_as_a_clean_detached_worktree`
@@ -499,6 +510,10 @@ highest it brings back ([CHECKOUT-16](#CHECKOUT-16)).
 `verified-by: bravebot_agent::git::a_worktrees_link_declines_the_checkout`
 `verified-by: bravebot_agent::git::a_link_target_holding_a_nul_is_written_with_an_underscore`
 `verified-by: bravebot_agent::workspace::each_checkout_is_a_numbered_workspace_under_the_state_directory`
+`verified-by: bravebot_agent::workspace::a_checkout_is_numbered_past_the_entries_left_in_the_repository`
+`verified-by: bravebot_agent::workspace::a_checkout_is_numbered_past_the_directories_the_sweep_leaves`
+`verified-by: bravebot_agent::workspace::a_checkout_refused_for_taken_numbers_names_the_path_the_count_and_the_removal`
+`verified-by: bravebot_agent::git::the_highest_checkout_number_is_read_from_plain_names_only`
 `verified-by: bravebot_agent::turn::under_read_only_a_spawn_asking_for_a_checkout_makes_none`
 
 <a id="CHECKOUT-6"></a>
@@ -539,7 +554,8 @@ Built. Ending the session removes only each checkout's `worktrees/<id>` entry
 `SessionScratch` bounded removal, not one checkout after another. The one test asking from a session
 that has no state directory asks through a definition
 ([CHECKOUT-2](#CHECKOUT-2)); a leftover directory of a killed session is taken by the scratch
-sweep, and its `worktrees/<id>` entries are not.
+sweep, and its `worktrees/<id>` entries are not. A leftover directory or entry does not block a
+later checkout: the session numbers past it ([CHECKOUT-5](#CHECKOUT-5)).
 
 `verified-by: bravebot_agent::workspace::each_checkout_is_a_numbered_workspace_under_the_state_directory`
 `verified-by: bravebot_agent::workspace::a_checkout_is_keyed_by_the_workspace_and_readable_by_its_owner_alone`
@@ -1094,6 +1110,13 @@ directory and not a link, that no record of the project lists and that this sess
 with its path, and says another session may be using it. It names none where a record cannot be read.
 Unix names none: the sweep removes them, and one it leaves is held by a running session.
 
+**Why the sweep leaves a directory.** A record lists it, so a person removes it with `/checkouts
+remove` in a session that has it back; a running session holds it; or it is not at the mode a
+claimed checkout is left at. A `worktrees/<id>` entry with no directory is not read by the sweep,
+which visits directories only, and `git worktree prune` removes it. None of these blocks a later
+checkout, which takes a number after the highest name in `checkouts/<key>` and `worktrees/`
+([CHECKOUT-5](#CHECKOUT-5)). Removing such entries in the sweep is not built.
+
 `verified-by: bravebot_agent::git::the_sweep_takes_only_an_unlisted_checkout_nobody_holds`
 `verified-by: bravebot_agent::git::the_unlisted_checkouts_are_the_numbered_directories_no_record_lists`
 `verified-by: bravebot_agent::workspace::a_checkout_the_session_keeps_is_not_named_as_one_no_record_lists`
@@ -1425,7 +1448,8 @@ Built.
   home directory ([CHECKOUT-7](#CHECKOUT-7)).
 - **A killed session that kept nothing leaves `worktrees/<id>/` entries** in the person's `.git`
   ([CHECKOUT-6](#CHECKOUT-6)), where it was killed before it removed them.
-  `git worktree prune` removes them. A session that ends while the directory is still being removed
+  `git worktree prune` removes them. They do not block a later checkout, which is numbered past
+  them ([CHECKOUT-5](#CHECKOUT-5)). A session that ends while the directory is still being removed
   leaves a directory and no entry, and the next session's sweep takes it.
 - **A file a program wrote is not found where a status is not answered**, which is where one path
   in the checkout is distrusted or a rule covers a file the status reads

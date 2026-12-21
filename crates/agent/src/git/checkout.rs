@@ -765,6 +765,50 @@ pub fn unlisted(directory: &Path, listed: &dyn Fn(&str) -> bool) -> Vec<(String,
     found.into_iter().map(|(_, id, path)| (id, path)).collect()
 }
 
+/// The most entries of one directory [`highest_number`] reads, so a directory holding a great many
+/// names costs a bounded read.
+const NUMBERS_READ: usize = 10_000;
+
+/// The most digits of a number [`highest_number`] takes, so no name moves a session's numbering
+/// further than a million.
+const NUMBER_DIGITS: usize = 6;
+
+/// The highest `n` among the entries named `c<n>` in `directories`, a workspace's
+/// `checkouts/<key>` and the repository's `worktrees/` (CHECKOUT-5). Answers `None` where none is.
+///
+/// Reads names only, never what is in an entry, and takes a plain `c` and up to six digits and
+/// nothing else, whether the entry is a directory, a file or a link. A directory that is a link, or
+/// is not readable, holds no number.
+pub fn highest_number(directories: &[&Path]) -> Option<u64> {
+    let mut highest = None;
+    for directory in directories {
+        let plain =
+            std::fs::symlink_metadata(directory).is_ok_and(|found| found.file_type().is_dir());
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        if !plain {
+            continue;
+        }
+        for entry in entries.flatten().take(NUMBERS_READ) {
+            let name = entry.file_name();
+            let Some(digits) = name.to_str().and_then(|name| name.strip_prefix('c')) else {
+                continue;
+            };
+            if digits.is_empty()
+                || digits.len() > NUMBER_DIGITS
+                || !digits.bytes().all(|b| b.is_ascii_digit())
+            {
+                continue;
+            }
+            if let Ok(number) = digits.parse::<u64>() {
+                highest = highest.max(Some(number));
+            }
+        }
+    }
+    highest
+}
+
 /// Remove a checkout [`make`] made: its directory and its `worktrees/<id>` entry, and nothing else.
 ///
 /// A link is never followed. A `worktrees` directory that is one is left alone, as [`make`] would

@@ -18,5 +18,8 @@ bravebot-net = { path = "../net" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+bravebot-net = { path = "../net", features = ["test-server"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }

@@ -1,7 +1,7 @@
 //! Voice session controller: coordinates audio I/O, the realtime provider, barge-in, transcript
 //! events, and delegated task handoffs to bravebot's planner.
 
-use crate::audio::{AudioIO, CpalAudio, SAMPLE_RATE};
+use crate::audio::{AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
 use crate::config::VoiceConfig;
 use crate::openai::OpenAiRealtime;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
@@ -9,6 +9,7 @@ use crate::queue::{Lane, PushError, Queue};
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::{NullSink, Sink};
 use bravebot_core::label::Label;
+use bravebot_core::permissions::Permissions;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::slot::SlotId;
 use bravebot_core::value::Labelled;
@@ -200,7 +201,31 @@ impl VoiceHandle {
     /// Returns immediately in [`VoiceState::Connecting`] so the caller's event loop never blocks
     /// on audio-device setup, DNS, TCP connect, or the TLS/WebSocket handshake. Connection and
     /// audio failures are delivered as [`VoiceEvent::Error`] followed by [`VoiceEvent::Stopped`].
-    pub fn start_live(config: VoiceConfig) -> Self {
+    ///
+    /// The connection is made under `permissions`, the session's rules, and its gate decisions, and
+    /// those of the voice loop after it, go to `sink`, the session's trace (NET-14).
+    pub fn start_live<S: Sink + Send + 'static>(
+        config: VoiceConfig,
+        permissions: Permissions,
+        sink: S,
+    ) -> Self {
+        Self::start_live_with(config, permissions, sink, || {
+            CpalAudio::open().map(|audio| Box::new(audio) as Box<dyn AudioIO>)
+        })
+    }
+
+    /// [`VoiceHandle::start_live`] with the audio device opened by `open_audio` on the worker
+    /// thread, so a caller without a sound device can still start the live connection.
+    pub fn start_live_with<S, A>(
+        config: VoiceConfig,
+        permissions: Permissions,
+        mut sink: S,
+        open_audio: A,
+    ) -> Self
+    where
+        S: Sink + Send + 'static,
+        A: FnOnce() -> Result<Box<dyn AudioIO>, AudioError> + Send + 'static,
+    {
         let model = config.model.clone();
         let voice = config.voice.clone();
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
@@ -211,7 +236,7 @@ impl VoiceHandle {
             .name("bravebot-voice".to_string())
             .spawn(move || {
                 event_tx.send(VoiceEvent::StateChanged(VoiceState::Connecting));
-                let audio = match CpalAudio::open() {
+                let audio = match open_audio() {
                     Ok(audio) => audio,
                     Err(err) => {
                         event_tx.finish(Some(err.to_string()));
@@ -222,7 +247,7 @@ impl VoiceHandle {
                     event_tx.finish(None);
                     return;
                 }
-                let provider = match OpenAiRealtime::connect(&config) {
+                let provider = match OpenAiRealtime::connect(&config, &permissions, &mut sink) {
                     Ok(provider) => provider,
                     Err(err) => {
                         event_tx.finish(Some(err.to_string()));
@@ -231,11 +256,11 @@ impl VoiceHandle {
                 };
                 run_voice_loop(
                     Box::new(provider),
-                    Box::new(audio),
+                    audio,
                     &cmd_rx,
                     &event_tx,
                     task_result_plan(),
-                    &mut NullSink,
+                    &mut sink,
                 );
             })
             .ok();

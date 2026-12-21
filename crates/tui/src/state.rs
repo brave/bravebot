@@ -65,6 +65,7 @@ pub use scroller::{Bar, Footer, HintRow, Laid, Panel, Popup, Scroller, TopOfView
 pub use settings::{ProjectClear, wheel_rows_named};
 pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
+pub(crate) use voice::VoiceTrail;
 pub use voice::VoiceUi;
 pub(crate) use watching::GuidanceDraft;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
@@ -991,6 +992,13 @@ pub struct Session {
     /// Running voice-to-voice worker handle, owned by the session so both the idle loop and the
     /// mid-turn handler can mute or stop it.
     voice_handle: Option<bravebot_voice::VoiceHandle>,
+    /// The rules the voice connection is made under. Set from the session's own rules before a
+    /// voice session starts, so a `deny` rule that covers the endpoint refuses it (NET-14).
+    voice_permissions: bravebot_core::permissions::Permissions,
+    /// The gate decisions of the voice connection, written by the voice worker thread and read here.
+    voice_trail: std::sync::Arc<std::sync::Mutex<bravebot_session::audit::Trail>>,
+    /// How many of the trail's events the transcript has been shown.
+    voice_trail_shown: usize,
     /// What starts the browser for an address a click or `/open` named, which says whether it was
     /// started. A test names one that starts nothing.
     pub(crate) opens_an_address: fn(&str) -> bool,
@@ -1664,6 +1672,9 @@ impl Session {
             references: Vec::new(),
             voice: VoiceUi::default(),
             voice_handle: None,
+            voice_permissions: bravebot_core::permissions::Permissions::default(),
+            voice_trail: std::sync::Arc::default(),
+            voice_trail_shown: 0,
             // A unit test that clicks a link must not start the tester's browser; it names an
             // opener of its own to see the address.
             #[cfg(test)]
@@ -4829,6 +4840,23 @@ impl Session {
             .find(|(at, _)| !said.contains(at));
         if let Some((_, entry)) = last {
             entry.trail = trail;
+        }
+    }
+
+    /// Add lines to the trail of the last entry a turn itself wrote, keeping the lines already there.
+    ///
+    /// For lines that arrive in parts, such as the voice connection's, where [`Session::keep_trail`]
+    /// would replace what an earlier part or a turn left on the entry.
+    pub fn extend_trail(&mut self, lines: Vec<bravebot_session::audit::TrailLine>) {
+        let said = &self.said_while_working;
+        let last = self
+            .transcript
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find(|(at, _)| !said.contains(at));
+        if let Some((_, entry)) = last {
+            entry.trail.extend(lines);
         }
     }
 

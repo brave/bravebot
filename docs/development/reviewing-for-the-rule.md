@@ -282,6 +282,18 @@ or a submodule. It never opens the `.git` file: the `gitdir:` line it holds is t
 content, and a change that read it, or named the directory it points to, would be a violation of
 shape 1.
 
+The number a checkout gets (CHECKOUT-5, `highest_number` in `crates/agent/src/git/checkout.rs`) is
+read from the names of directory entries, which a checkout or an earlier session may have written.
+The driver lists `checkouts/<key>` and the repository's `worktrees/` directory, reads at most 10,000
+names from each, and keeps the highest name that is `c` and one to six digits. It opens no entry and
+reads no content. The result is one number of at most six digits, used only to number the next
+checkout. The refusal for taken numbers names the checkout's path, which holds digits derived from
+that number and no other part of a name. No label, gate, rule or effect depends on the number, and
+nothing is chosen from it but the next checkout's number. A change that put a name or a longer
+number in a sentence, or that chose
+anything but the checkout's number from a name, would be a violation of shape 1 or 3 and is not
+covered by this paragraph.
+
 Whether the way to a path goes through a link whose target is a network path
 (`bravebot_filetype::network_path::reaches_a_network_path`, used by `destination`, the skill, agent
 and instruction-file loaders and the `@` list) decides one thing: whether the link is followed. It

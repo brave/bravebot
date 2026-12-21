@@ -1380,6 +1380,12 @@ pub(crate) struct Worked {
     /// leaves them out (GROUND-1), so the unbuilt-changes warning and a goal's judge never read it.
     /// Said only in a finished delegate's sentence (GROUND-2).
     pub(crate) session_writes: usize,
+    /// Whether the driver made a scratch directory for this delegate alone, which goes when its
+    /// thread ends (DELEGATE-34). Set by the thread that made it, from whether `DelegateScratch`
+    /// was made, and by nothing a delegate or its report said. Not taken back into a parent's
+    /// record by `adopt`: it says what is true of the delegate collected, and only in the
+    /// sentence beside its report (DELEGATE-34).
+    pub(crate) own_scratch: bool,
 }
 
 impl Worked {
@@ -1953,6 +1959,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
             finish,
             tokens,
             work,
+            scratch_removed,
             retired,
         } = delegate_end::join_delegate(
             working, policy, reporter, waits, spent, notices, worked, round,
@@ -2037,6 +2044,14 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                     None => (note, bound),
                 };
+                // After what it did, since the files it made are among what went (DELEGATE-34).
+                let (note, bound) = match delegate_end::scratch_sentences(scratch_removed) {
+                    Some((said, told)) => (
+                        delegate_end::joined_by_semicolon(note, &said),
+                        format!("{bound}{told}"),
+                    ),
+                    None => (note, bound),
+                };
                 // Driver-held durations in whole minutes, told and never branched on (DELEGATE-9).
                 let bound = format!(
                     "{bound}{}",
@@ -2107,6 +2122,14 @@ fn collect_delegates<S: Sink, R: Reporter>(
                         (delegate_end::joined_by_semicolon(note, &said), told)
                     }
                     None => (note, String::new()),
+                };
+                // Said whichever way it ended, since the directory went with it (DELEGATE-34).
+                let (note, done) = match delegate_end::scratch_sentences(scratch_removed) {
+                    Some((said, told)) => (
+                        delegate_end::joined_by_semicolon(note, &said),
+                        format!("{done}{told}"),
+                    ),
+                    None => (note, done),
                 };
                 let done = format!(
                     "{done}{}",
@@ -7188,6 +7211,17 @@ mod tests {
         work: crate::outcome::Work,
         session_writes: usize,
     ) -> (String, String, Option<crate::report::Reported>) {
+        collected_in_full(came, work, session_writes, false)
+    }
+
+    /// [`collected_having_written_in_the_session_directory`], for a delegate the driver did or did
+    /// not make a scratch directory for (`own_scratch`).
+    fn collected_in_full(
+        came: Came,
+        work: crate::outcome::Work,
+        session_writes: usize,
+        own_scratch: bool,
+    ) -> (String, String, Option<crate::report::Reported>) {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
@@ -7236,6 +7270,7 @@ mod tests {
                         worked: Worked {
                             work,
                             session_writes,
+                            own_scratch,
                             ..Worked::default()
                         },
                     },
@@ -7372,6 +7407,30 @@ mod tests {
             told.contains(" since the prompt. It reported:\n\nTHE-REPORT-WORDS"),
             "{told}"
         );
+    }
+
+    /// DELEGATE-34, GROUND-2. A delegate the driver made a scratch directory for is said to have
+    /// lost it, to the planner and in the person's note, whether it answered, answered on untrusted
+    /// ground or failed. One it made none for, and one whose thread died, are said nothing of.
+    ///
+    /// Rejects the sentence in the answered branch alone (the failed case would lack it), one said
+    /// whatever the driver's flag held (the `false` cases would carry it), one that depends on the
+    /// report's label, and one said for a lost thread, which has no record of a directory.
+    #[test]
+    fn a_delegate_with_its_own_scratch_directory_is_said_to_have_lost_it_however_it_ended() {
+        const TOLD: &str = "Its scratch directory has been removed, so anything the next step needs \
+                            must be in the report text or in a file in the project.";
+        for came in [Came::Clean, Came::Untrusted, Came::Failed] {
+            let (told, note, _) = collected_in_full(came, BUILT, 0, true);
+            assert!(told.contains(TOLD), "{told}");
+            assert!(note.contains("its scratch directory was removed"), "{note}");
+            let (told, note, _) = collected_in_full(came, BUILT, 0, false);
+            assert!(!told.contains("scratch directory"), "{told}");
+            assert!(!note.contains("scratch directory"), "{note}");
+        }
+        let (told, note, _) = collected_in_full(Came::Lost, BUILT, 0, true);
+        assert!(!told.contains("scratch directory"), "{told}");
+        assert!(!note.contains("scratch directory"), "{note}");
     }
 
     /// GROUND-2. Nothing run is said as nothing, which is the case the sentence is for.

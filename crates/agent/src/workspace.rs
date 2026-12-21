@@ -5120,6 +5120,14 @@ impl Workspace {
                 "no trust rule can be keyed under its directory",
             ));
         }
+        let worktrees = self.root.join(".git").join("worktrees");
+        if let Some(highest) =
+            crate::git::checkout::highest_number(&[made_directory.as_path(), worktrees.as_path()])
+        {
+            self.kept
+                .checkout_numbers
+                .fetch_max(highest + 1, Ordering::SeqCst);
+        }
         let mut tries = 0;
         let (id, target, made) = loop {
             let number = self.kept.checkout_numbers.fetch_add(1, Ordering::SeqCst);
@@ -5131,6 +5139,21 @@ impl Workspace {
                     refused: crate::git::checkout::Refused::Taken,
                     ..
                 }) if tries < 16 => tries += 1,
+                Err(WorkspaceError::Checkout {
+                    refused: crate::git::checkout::Refused::Taken,
+                    ..
+                }) => {
+                    return Err(refused(
+                        CheckoutRefusal::RepositoryRefused,
+                        &format!(
+                            "{} is taken, and so were the other numbers tried: {} checkout numbers in \
+                             all. Remove old checkouts with /checkouts remove, or run git worktree \
+                             prune in the working directory.",
+                            target.display(),
+                            tries + 1,
+                        ),
+                    ));
+                }
                 Err(WorkspaceError::Checkout { refused: why, .. }) => {
                     return Err((
                         CheckoutRefusal::RepositoryRefused,

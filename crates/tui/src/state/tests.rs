@@ -9831,6 +9831,33 @@ fn a_trail_skips_what_a_command_said_while_the_turn_worked() {
     assert!(s.transcript[1].trail.is_empty(), "the note took the trail");
 }
 
+/// Lines that arrive in parts, as the voice connection's do, add to the entry's trail. The
+/// regression it rejects is a later part replacing an earlier one, or a turn's own trail.
+#[test]
+fn trail_lines_that_arrive_in_parts_add_to_what_the_entry_has() {
+    let mut s = session();
+    s.type_char('a');
+    assert!(s.submit().is_some(), "the prompt was not submitted");
+    let line = |text: &str| bravebot_session::audit::TrailLine {
+        text: text.into(),
+        blocked: false,
+    };
+    s.keep_trail(vec![line("ran")]);
+
+    s.extend_trail(vec![line("voice: connected to host")]);
+    s.extend_trail(vec![line("voice: gate passed")]);
+
+    let texts: Vec<&str> = s.transcript[0]
+        .trail
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        vec!["ran", "voice: connected to host", "voice: gate passed"]
+    );
+}
+
 /// A command that said something and then a turn that did work: the stop is recorded and the
 /// prompt stays sent, as it does when no command was typed.
 #[test]

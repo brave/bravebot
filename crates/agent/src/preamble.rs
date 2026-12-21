@@ -1004,7 +1004,8 @@ pub fn scratch_note(workspace: &Workspace) -> Option<String> {
     if let Some(own) = workspace.delegate_scratch() {
         return Some(format!(
             "The scratch directory of this delegate is {}. It belongs to this delegate alone and \
-             is removed when this delegate ends. It replaces any path an earlier message gave \
+             is removed when this delegate ends, so put what the next step needs in your final \
+             answer or in a file in the project. It replaces any path an earlier message gave \
              for it.",
             own.display()
         ));

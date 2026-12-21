@@ -497,6 +497,19 @@ impl Transport {
         self.client_passphrase = passphrase;
     }
 
+    /// The same roots and nothing else: no proxy, and none named or left unparseable. For a
+    /// connection that must not go through one whatever the environment and `NO_PROXY` hold
+    /// ([`Egress::direct_loopback`](crate::Egress::direct_loopback)).
+    pub(crate) fn without_proxy(&self) -> Self {
+        let mut direct = self.clone();
+        direct.proxy = None;
+        direct.unusable_proxy = None;
+        direct.unparseable_proxies = Vec::new();
+        direct.no_proxy = None;
+        direct.proxy_from_file = false;
+        direct
+    }
+
     /// The pair the files held when the environment was read.
     pub fn client_pair(&self) -> ClientPair {
         ClientPair::of(self.client.clone(), self.client_problems.clone())
@@ -829,6 +842,12 @@ impl std::fmt::Debug for ProxyHop {
 }
 
 /// Whether `host` is excluded from proxying by a comma-separated `NO_PROXY` list.
+///
+/// An entry is `*` (every host), a CIDR block such as `10.0.0.0/8` or `fd00::/8` (every IP literal
+/// in it), or a host name with an optional port that is ignored. A name matches itself and its
+/// subdomains, and a leading `*` or `.` is dropped first, so `*.example.com`, `.example.com` and
+/// `example.com` all match `api.example.com`. An entry with a `/` that is not a valid block
+/// matches nothing.
 fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
     let Some(list) = no_proxy else {
         return false;
@@ -842,6 +861,12 @@ fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
         if entry == "*" {
             return true;
         }
+        if entry.contains('/') {
+            if host_in_cidr(&host_lower, &entry) {
+                return true;
+            }
+            continue;
+        }
         let entry_host = if let Some(rest) = entry.strip_prefix('[') {
             rest.split_once(']').map_or(rest, |(h, _)| h)
         } else if entry.matches(':').count() > 1 {
@@ -850,7 +875,7 @@ fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
         } else {
             entry.split_once(':').map_or(entry.as_str(), |(h, _)| h)
         };
-        let suffix = entry_host.trim_start_matches('.');
+        let suffix = entry_host.trim_start_matches(['*', '.']);
         if !suffix.is_empty()
             && (host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")))
         {
@@ -858,6 +883,33 @@ fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
         }
     }
     false
+}
+
+/// Whether the IP literal `host` is inside the CIDR block `block` (`address/prefix`). A host that
+/// is not an IP literal, an address of the other family, and a block that does not parse (a prefix
+/// longer than the address, or no digits) are all not inside.
+fn host_in_cidr(host: &str, block: &str) -> bool {
+    use std::net::IpAddr;
+    let Some((network, prefix)) = block.split_once('/') else {
+        return false;
+    };
+    let (Ok(host), Ok(network), Ok(prefix)) = (
+        host.parse::<IpAddr>(),
+        network.trim_matches(['[', ']']).parse::<IpAddr>(),
+        prefix.parse::<u32>(),
+    ) else {
+        return false;
+    };
+    let (host_bits, network_bits, width) = match (host, network) {
+        (IpAddr::V4(h), IpAddr::V4(n)) => (u128::from(u32::from(h)), u128::from(u32::from(n)), 32),
+        (IpAddr::V6(h), IpAddr::V6(n)) => (u128::from(h), u128::from(n), 128),
+        _ => return false,
+    };
+    let Some(shift) = u32::checked_sub(width, prefix) else {
+        return false;
+    };
+    // A shift of the whole width leaves nothing to compare, so a `/0` block holds every address.
+    host_bits.checked_shr(shift).unwrap_or(0) == network_bits.checked_shr(shift).unwrap_or(0)
 }
 
 impl fmt::Debug for Transport {
@@ -1902,8 +1954,57 @@ mod tests {
             .is_some_and(|proxy| proxy.is_no_proxy(&uri))
     }
 
-    /// NET-8: a launcher that hands the process no shell profile is the case this exists for, so a
-    /// proxy a settings file states is the route a client is built with.
+    /// NET-8: `NO_PROXY` entries beyond a literal host. `*.example.com` and `.example.com` name the
+    /// subdomains of `example.com`; a CIDR block names every address in it, IPv4 and IPv6. An
+    /// implementation that reads `*.example.com` as the literal suffix `*.example.com` bypasses
+    /// nothing, and one that reads `10.0.0.0/8` as a host name never bypasses `10.1.2.3`.
+    #[test]
+    fn no_proxy_matches_wildcard_domains_and_cidr_blocks() {
+        let matches = |entry: &str, host: &str| host_matches_no_proxy(host, Some(entry));
+        for (entry, host) in [
+            ("*.example.com", "api.example.com"),
+            ("*.example.com", "a.b.example.com"),
+            ("*.EXAMPLE.com", "API.example.com"),
+            (".example.com", "example.com"),
+            (".example.com", "api.example.com"),
+            ("*.example.com", "example.com"),
+            ("example.com", "api.example.com"),
+            ("10.0.0.0/8", "10.1.2.3"),
+            ("10.0.0.0/8", "10.0.0.0"),
+            ("10.0.0.0/8", "10.255.255.255"),
+            ("192.168.1.0/24", "192.168.1.77"),
+            ("127.0.0.1/32", "127.0.0.1"),
+            ("0.0.0.0/0", "203.0.113.9"),
+            ("fd00::/8", "fd12:3456::1"),
+            ("fd00::/8", "[fd12:3456::1]"),
+            ("::1/128", "::1"),
+            ("api.corp, 10.0.0.0/8", "10.9.9.9"),
+        ] {
+            assert!(matches(entry, host), "{entry} should bypass {host}");
+        }
+        for (entry, host) in [
+            ("*.example.com", "badexample.com"),
+            ("*.example.com", "example.com.evil.test"),
+            ("*example.com", "example.org"),
+            ("10.0.0.0/8", "11.0.0.1"),
+            ("10.0.0.0/8", "9.255.255.255"),
+            ("192.168.1.0/24", "192.168.2.1"),
+            ("192.168.1.0/24", "api.example.com"),
+            ("127.0.0.1/32", "127.0.0.2"),
+            ("10.0.0.0/8", "fd12::1"),
+            ("fd00::/8", "10.0.0.1"),
+            ("fd00::/8", "fe80::1"),
+            ("10.0.0.0/33", "10.0.0.1"),
+            ("10.0.0.0/", "10.0.0.1"),
+            ("10.0.0.0/x", "10.0.0.1"),
+            ("/8", "10.0.0.1"),
+            ("example.com/8", "example.com"),
+        ] {
+            assert!(!matches(entry, host), "{entry} should not bypass {host}");
+        }
+    }
+
+    /// NET-8: a proxy a settings file states is the route a client is built with.
     #[test]
     fn a_proxy_a_settings_file_states_is_the_one_a_client_carries() {
         let transport = resolved(&[], &[("HTTPS_PROXY", "http://proxy.corp:3128")], None);

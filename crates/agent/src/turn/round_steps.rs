@@ -1554,7 +1554,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             let mut confirmer = confirming.delegate_stoppable(id, stopped_by);
             let mut reporter = reporting.delegate(id);
             let mut sink = recording.delegate(id);
-            let ended = crate::delegate::run(
+            let mut ended = crate::delegate::run(
                 &seeded,
                 config,
                 egress,
@@ -1579,6 +1579,10 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
                 premium_key,
                 shared,
             );
+            // Whether the driver made this delegate a directory of its own, which `own` removes as
+            // this thread ends (DELEGATE-34). From the result of making it, not from anything the
+            // delegate did.
+            ended.worked.own_scratch = own.is_some();
             (
                 ended,
                 reporter.last_spent(),

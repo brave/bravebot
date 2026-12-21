@@ -69,7 +69,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [connectors.md](connectors.md) | `CONNECTOR` | 21 | the installed definitions a connector call is made against, and the client that hands a credential authority one request and reads its one reply |
 | [browser.md](browser.md) | `BROWSER` | 46 | reaching a Brave extension from a session: the relay between them, who starts each half, and how each trusts the other |
 | [hooks.md](hooks.md) | `HOOK` | 11 | a command a person asked to have run when something happens, and the question before a plugin's hook first fires |
-| [network-egress.md](network-egress.md) | `NET` | 12 | every request that leaves this process, and what comes back |
+| [network-egress.md](network-egress.md) | `NET` | 14 | every request that leaves this process, and what comes back |
 | [backends.md](backends.md) | `BACKEND` | 79 | which service answers a request, and what a person may choose between |
 | [import.md](import.md) | `IMPORT` | 12 | a first start with nothing configured: what Claude Code and opencode set up, or a running Ollama, LM Studio or llama-server serves, and what of it may be copied here |
 | [compaction.md](compaction.md) | `COMPACT` | 20 | shortening a long conversation into a summary of itself, in the request only |
@@ -131,7 +131,7 @@ the routing-versus-content split they share.
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |
 | [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 11 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
-| [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 5 | `schedule_next` |
+| [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 6 | `schedule_next` |
 | [tools/watch-file.md](tools/watch-file.md) | `ARM` | 6 | `watch_file` |
 | [tools/ask-user.md](tools/ask-user.md) | `ASK` | 13 | `ask_user` |
 | [tools/request-path.md](tools/request-path.md) | `PATHREQ` | 7 | `request_path` |

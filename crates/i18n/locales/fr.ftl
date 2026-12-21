@@ -1888,6 +1888,7 @@ delegate-work-writes = { $count ->
 delegate-work-in-checkout = dans sa propre copie de travail
 delegate-work-in-project = dans le projet
 delegate-work-and-session = { $work } et { $session } dans le repertoire de la session
+delegate-scratch-removed = son repertoire temporaire a ete supprime
 
 delegate-checkout-removed-mark = sa copie de travail a ete supprimee
 delegate-checkout-kept-mark = sa copie de travail { $id } a ete gardee
