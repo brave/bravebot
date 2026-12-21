@@ -324,7 +324,7 @@ one thing leaves everything else in force:
 | `permissions.deny`, `permissions.ask`, `permissions.additionalDirectories`, `mcp.request` | every file's entries are kept |
 | `run.scrubEnv` | your own file and the file `--settings` names, whose entries are kept together; a project or local file's list is ignored and reported, and the rest of its `run` block is read as before |
 | `permissions.allow` | your own file's entries, the file `--settings` names, and a project's entries you granted |
-| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `attribution`, `webSearch.keyFile`, `webSearch.env` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
+| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `attribution`, `webSearch.keyFile`, `webSearch.env`, `voice` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
 | `references` | your own file and the file `--settings` names; a project or local file's block is ignored and reported, and a later file's block replaces an earlier one's |
 | `run.network` | your own file and the file `--settings` names may set either word; a project or local file may set `closed` and never `open`, and is reported when it tried |
 | `sandbox.network.deniedHosts`, `sandbox.network.onUnlisted: refuse` | every file's entries are kept |
@@ -394,6 +394,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `planModel` | the model a turn that begins in plan mode runs on ([below](#planmodel)) |
 | `processorModel` | the model an isolated processor runs on ([below](#processormodel)) |
 | `commitMessage.instructions` | the format `/commit-message` follows when none is typed ([below](#commitmessageinstructions)) |
+| `voice.provider`, `voice.endpoint`, `voice.model`, `voice.voice` | the realtime provider, its WebSocket address, its model and the voice a live voice session uses. Your own file and the file `--settings` names only ([below](#voice-keys)) |
 | `references` | directories outside the project that the planner may consult, each with a name and a description ([below](#references)) |
 | `agent` | the definition every turn of a session is addressed to when `--agent` names none ([below](#agent)) |
 | `effort` | how hard the model is asked to think when nobody has chosen ([below](#effort)) |
@@ -697,6 +698,40 @@ there.
 no other.** A `.bravebot/settings.json` or `.bravebot/settings.local.json` that names one is ignored and
 reported by `bravebot doctor`, so a repository you cloned cannot choose which file on your machine is
 sent to a host. The value must be an absolute path.
+
+## Voice keys
+
+
+```json
+{ "voice": { "provider": "openai-realtime", "model": "gpt-realtime", "voice": "marin" } }
+```
+
+What `/voice on` and `F7` start. Each key is a string, and a blank or non-string value states nothing.
+
+| Key | What it holds | Default |
+|---|---|---|
+| `provider` | the realtime protocol to speak. `openai-realtime` is the only one built; a name that is not a provider is refused when voice starts, and is never replaced by the default | `openai-realtime` |
+| `endpoint` | the WebSocket address of the service. An API key is sent only to the host it belongs to, whichever source named the address | `wss://api.openai.com/v1/realtime` |
+| `model` | the model the service runs | `gpt-realtime` |
+| `voice` | the voice the model speaks with. It must be one the provider has, checked when voice starts, in any case | `alloy` |
+
+Each key is settled on its own, strongest first: a choice made in the session with `/voice provider`,
+`/voice model` or `/voice voice`; then the variable `BRAVEBOT_VOICE_PROVIDER`, `BRAVEBOT_VOICE_ENDPOINT`,
+`BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; then this block; then the default. A session choice is
+kept for the rest of the session and written nowhere.
+
+`/voice voices` lists the voices the provider speaks with, `/voice provider` lists the providers, and
+`/voice voice <name>` and `/voice model <name>` choose for the next start. A voice the provider does not
+have is refused with the list. Voice mode that is already running keeps what it started with.
+
+The server events read are those of the GA Realtime API (`response.output_audio.delta` and the
+matching transcript and done events), the same shape the session update sends. The beta names are not read.
+
+**The block is read from `~/.bravebot/settings.json` and from the file `--settings` names, and from no
+other.** The endpoint decides where your API key is sent and the model hears your microphone, so a
+`.bravebot/settings.json` or `.bravebot/settings.local.json` that names the block is ignored and reported
+by `bravebot doctor`. Where the file `--settings` names states only some keys, the others keep your own
+file's values.
 
 ## Planning, reference and effort keys
 

@@ -999,6 +999,10 @@ pub struct Session {
     voice_trail: std::sync::Arc<std::sync::Mutex<bravebot_session::audit::Trail>>,
     /// How many of the trail's events the transcript has been shown.
     voice_trail_shown: usize,
+    /// What the person chose with `/voice model`, `/voice voice` and `/voice provider` in this
+    /// session. It ranks above the environment and the settings files for the next voice start and
+    /// is kept nowhere.
+    voice_chosen: bravebot_config::voice::VoiceSettings,
     /// What starts the browser for an address a click or `/open` named, which says whether it was
     /// started. A test names one that starts nothing.
     pub(crate) opens_an_address: fn(&str) -> bool,
@@ -1675,6 +1679,7 @@ impl Session {
             voice_permissions: bravebot_core::permissions::Permissions::default(),
             voice_trail: std::sync::Arc::default(),
             voice_trail_shown: 0,
+            voice_chosen: bravebot_config::voice::VoiceSettings::default(),
             // A unit test that clicks a link must not start the tester's browser; it names an
             // opener of its own to see the address.
             #[cfg(test)]

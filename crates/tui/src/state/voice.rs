@@ -157,6 +157,20 @@ impl Session {
         )
     }
 
+    /// The choices the person made in this session with `/voice provider`, `/voice model` and
+    /// `/voice voice`.
+    pub fn voice_chosen(&self) -> &bravebot_config::voice::VoiceSettings {
+        &self.voice_chosen
+    }
+
+    /// Keep a choice for the next voice start, which ranks above the environment and the files.
+    pub fn choose_voice(
+        &mut self,
+        choice: impl FnOnce(&mut bravebot_config::voice::VoiceSettings),
+    ) {
+        choice(&mut self.voice_chosen);
+    }
+
     /// Mark voice mode active with the configured model and voice persona.
     pub fn set_voice_active(&mut self, model: String, voice: String) {
         self.voice.state = VoiceState::Connecting;

@@ -291,6 +291,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "planModel" => t!(doctor_settings_plan_ignored, path = path),
         "processorModel" => t!(doctor_settings_processor_ignored, path = path),
         "commitMessage" => t!(doctor_settings_commit_message_ignored, path = path),
+        "voice" => t!(doctor_settings_voice_ignored, path = path),
         "agent" => t!(doctor_settings_agent_ignored, path = path),
         "style" => t!(doctor_settings_style_ignored, path = path),
         "sharedSkillDirectories" => {

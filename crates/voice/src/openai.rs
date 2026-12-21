@@ -1,7 +1,9 @@
 //! OpenAI Realtime API (`wss://api.openai.com/v1/realtime`) provider implementation.
 //!
 //! Speaks JSON events over `bravebot_net::websocket::WebSocket` with 24 kHz mono PCM16 audio
-//! base64-encoded in `input_audio_buffer.append` and `response.audio.delta` frames.
+//! base64-encoded in `input_audio_buffer.append` and `response.output_audio.delta` frames.
+//! The session update and the server events are the GA shape of the API, and the beta event names
+//! (`response.audio.delta` and the like) are not read.
 //! Exposes a single `run_task` tool to the voice model so all actual workspace/tool execution
 //! remains in bravebot's existing planner and driver.
 
@@ -551,7 +553,7 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
+        "response.output_audio_transcript.delta" => {
             let delta = field_str(&value, "delta").to_string();
             if delta.is_empty() {
                 Ok(None)
@@ -562,7 +564,7 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.audio_transcript.done" | "response.output_audio_transcript.done" => {
+        "response.output_audio_transcript.done" => {
             let text = field_str(&value, "transcript").trim().to_string();
             if text.is_empty() {
                 Ok(None)
@@ -573,16 +575,14 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.audio.delta" | "response.output_audio.delta" => {
+        "response.output_audio.delta" => {
             let Some(b64) = value.get("delta").and_then(Value::as_str) else {
                 return Ok(None);
             };
             let samples = decode_pcm16_base64(b64)?;
             Ok((!samples.is_empty()).then_some(ProviderEvent::AssistantAudioDelta(samples)))
         }
-        "response.audio.done" | "response.output_audio.done" => {
-            Ok(Some(ProviderEvent::AssistantAudioDone))
-        }
+        "response.output_audio.done" => Ok(Some(ProviderEvent::AssistantAudioDone)),
         "response.function_call_arguments.done" => Ok(parse_function_call_done(&value)),
         "response.done" => Ok(Some(ProviderEvent::ResponseDone)),
         "error" => {
@@ -774,6 +774,54 @@ mod tests {
         );
         assert_eq!(payload["session"]["audio"]["output"]["voice"], "alloy");
         assert!(payload["session"].get("modalities").is_none());
+        assert_eq!(payload["session"]["output_modalities"], json!(["audio"]));
+        assert_eq!(
+            payload["session"]["audio"]["input"]["format"]["rate"],
+            24000
+        );
+        assert_eq!(
+            payload["session"]["audio"]["input"]["transcription"]["model"],
+            "gpt-4o-mini-transcribe"
+        );
+        for beta in ["input_audio_format", "output_audio_format", "voice"] {
+            assert!(
+                payload["session"].get(beta).is_none(),
+                "the beta field {beta} is in the GA session"
+            );
+        }
+    }
+
+    /// The session shape is GA and so are the events read, so an event the beta API named is not
+    /// read as audio, a transcript or the end of one. The regression it rejects is a parser that
+    /// takes both spellings, which reads a server speaking another protocol version as if the
+    /// session had been configured for it.
+    #[test]
+    fn beta_event_names_are_not_read_and_ga_names_are_() {
+        let audio_b64 = encode_pcm16_base64(&[1, 2, 3]);
+        for beta in [
+            format!(r#"{{"type":"response.audio.delta","delta":"{audio_b64}"}}"#),
+            r#"{"type":"response.audio.done"}"#.to_string(),
+            r#"{"type":"response.audio_transcript.delta","delta":"hi"}"#.to_string(),
+            r#"{"type":"response.audio_transcript.done","transcript":"hi"}"#.to_string(),
+        ] {
+            assert_eq!(parse_server_event(&beta).unwrap(), None, "{beta}");
+        }
+        assert_eq!(
+            parse_server_event(r#"{"type":"response.output_audio.done"}"#).unwrap(),
+            Some(ProviderEvent::AssistantAudioDone)
+        );
+        assert!(
+            parse_server_event(r#"{"type":"response.output_audio_transcript.delta","delta":"hi"}"#)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            parse_server_event(
+                r#"{"type":"response.output_audio_transcript.done","transcript":"hi"}"#
+            )
+            .unwrap()
+            .is_some()
+        );
     }
 
     #[test]

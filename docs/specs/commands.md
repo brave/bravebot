@@ -2545,3 +2545,51 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_voice::session::a_task_result_is_released_through_the_plan_and_the_trail_records_it`
 `verified-by: bravebot_voice::session::a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent`
 `verified-by: bravebot_voice::session::a_task_result_is_withheld_when_the_session_has_no_policy`
+
+<a id="CMD-37"></a>
+### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
+
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds four keys,
+`provider`, `endpoint`, `model` and `voice`, each a non-blank string. Each key is settled on its own,
+strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
+voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
+`BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
+default. A project or local settings file naming the block is ignored and reported
+([BACKEND-24](backends.md#BACKEND-24)).
+
+The provider named is one of those the build can speak, which is `openai-realtime`, and a name that
+is none of them is refused with the names that are, and is never replaced by the default, since the
+default would send the key to a service the person did not choose. The voice is one the provider has,
+found without regard to case and kept as the provider spells it, and a voice that is not is refused with
+the list. `/voice voices` lists them and `/voice provider` with no value lists the providers. The
+endpoint is held to the host check for the key whichever source named it, so a settings file cannot
+send a key to a host it does not belong to. A voice session starts the provider `config.provider`
+names, and the match that does so has no arm for a provider the build does not connect.
+
+The session update sent and the server events read are the GA shape of the Realtime API. An event the
+beta API named (`response.audio.delta`, `response.audio.done` and the beta transcript events) is not read.
+
+**Why.** The endpoint is where the credential goes and the model hears the microphone, so a checkout
+that arrives with a clone cannot choose them. A choice that is checked when it is made, and again at
+start, fails in front of the person and not in the middle of a connection. One protocol version in the
+session update and the parser means a reply in the other version is not mistaken for this one.
+
+**Not built:** a second provider. `VoiceProviderKind` and the dispatch in `start_live` are where one is
+added, with its own credential resolution, since the key resolved today is OpenAI's. Each provider has its own session shape, event
+names and credential, and one added without a way to run it against the real service would be
+untested wire code. The transcription model stays the provider's default and has no setting.
+
+`verified-by: bravebot_voice::config::a_session_choice_beats_the_environment_which_beats_the_file_key_by_key`
+`verified-by: bravebot_voice::config::an_endpoint_from_the_settings_file_is_refused_for_another_host`
+`verified-by: bravebot_voice::config::a_voice_the_provider_does_not_have_is_refused_with_the_list`
+`verified-by: bravebot_voice::config::an_unknown_provider_is_refused_and_a_known_one_is_chosen`
+`verified-by: bravebot_voice::openai::session_update_declares_run_task_tool`
+`verified-by: bravebot_voice::openai::beta_event_names_are_not_read_and_ga_names_are_`
+`verified-by: bravebot_tui::app::voice::a_voice_choice_is_kept_when_the_provider_has_it_and_refused_with_the_list_when_not`
+`verified-by: bravebot_tui::app::voice::the_lists_keep_nothing_and_a_model_is_kept_as_typed`
+`verified-by: bravebot_tui::app::voice::an_unknown_provider_is_refused_and_not_kept`
+`verified-by: bravebot_tui::app::voice::a_bad_provider_in_force_refuses_voice_model_and_listing_words`
+`verified-by: bravebot_tui::app::voice::a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one`
+`verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
+`verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`

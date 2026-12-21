@@ -914,6 +914,8 @@ doctor-settings-processor-ignored =
     processorModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-commit-message-ignored =
     commitMessage in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-voice-ignored =
+    voice in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so no provider, endpoint, model or voice named there is used for a voice session
 doctor-settings-agent-ignored =
     agent in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-shared-skill-directories-ignored =
@@ -4727,10 +4729,15 @@ command-diff = List the files the session wrote and show every edit to the one h
 command-todos = Print the whole plan, every task with its status
 command-unfinished = List what this session left open, and whose move each is
 command-caffeinate = Keep the computer awake while a turn or loop is pending
-command-voice = Toggle live voice-to-voice mode (on, off, mute, status)
+command-voice = Toggle voice mode (on, off, mute, status) or set its provider, model or voice
 voice-already-active = Voice mode is already active (F8 to mute, F7 or /voice off to stop).
 voice-already-off = Voice mode is already off.
-voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | status]
+voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | status | provider | model | voice | voices]
+voice-choice-set = Voice { $setting } set to { $value } for the next voice start.
+voice-choice-needs-value = Name a value after /voice { $setting }.
+voice-choice-refused = Voice setting not changed: { $error }
+voice-providers-listed = Voice providers: { $providers }
+voice-voices-listed = Voices for { $provider }: { $voices }
 voice-off-hint = Voice mode is off. Run /voice or press F7 to start it.
 voice-muted = Voice microphone muted (F8 to unmute).
 voice-unmuted = Voice microphone unmuted.

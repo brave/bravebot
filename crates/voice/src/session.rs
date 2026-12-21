@@ -2,7 +2,7 @@
 //! events, and delegated task handoffs to bravebot's planner.
 
 use crate::audio::{AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
-use crate::config::VoiceConfig;
+use crate::config::{VoiceConfig, VoiceProviderKind};
 use crate::openai::OpenAiRealtime;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
 use crate::queue::{Lane, PushError, Queue};
@@ -177,6 +177,19 @@ impl Events {
     }
 }
 
+/// Connect the provider `config.provider` names. The match has no wildcard arm, so a provider
+/// added to [`VoiceProviderKind`] does not compile until it is connected here.
+fn connect_provider<S: Sink>(
+    config: &VoiceConfig,
+    permissions: &Permissions,
+    sink: &mut S,
+) -> Result<Box<dyn VoiceProvider>, VoiceError> {
+    match config.provider {
+        VoiceProviderKind::OpenAiRealtime => OpenAiRealtime::connect(config, permissions, sink)
+            .map(|provider| Box::new(provider) as Box<dyn VoiceProvider>),
+    }
+}
+
 /// Handle to a running background voice-to-voice session.
 pub struct VoiceHandle {
     model: String,
@@ -247,7 +260,7 @@ impl VoiceHandle {
                     event_tx.finish(None);
                     return;
                 }
-                let provider = match OpenAiRealtime::connect(&config, &permissions, &mut sink) {
+                let provider = match connect_provider(&config, &permissions, &mut sink) {
                     Ok(provider) => provider,
                     Err(err) => {
                         event_tx.finish(Some(err.to_string()));
@@ -255,7 +268,7 @@ impl VoiceHandle {
                     }
                 };
                 run_voice_loop(
-                    Box::new(provider),
+                    provider,
                     audio,
                     &cmd_rx,
                     &event_tx,

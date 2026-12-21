@@ -340,6 +340,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // Its words steer a model that reads files nobody vouched for, and a checkout's file would be
     // writing the instructions of the person's commit messages.
     (COMMIT_MESSAGE_BLOCK, Entitled::OwnOrNamed),
+    // The endpoint is where the voice session's credential is sent, and the model and voice are
+    // the service the microphone audio goes to, which makes the block a destination, and a
+    // checkout cannot choose one.
+    (crate::voice::BLOCK, Entitled::OwnOrNamed),
     // A definition chosen for every turn is a prompt and a narrowing nobody vouched for where a
     // checkout wrote it, so only a file the person wrote or named can choose one.
     ("agent", Entitled::OwnOrNamed),
@@ -825,6 +829,7 @@ const READ_KEYS: &[&str] = &[
     "updateCheck",
     USAGE_PING_KEY,
     VETTING_BLOCK,
+    crate::voice::BLOCK,
     WEB_SEARCH_BLOCK,
 ];
 
@@ -1009,6 +1014,11 @@ pub struct Settings {
     /// The words as the file spelled them but for their edges: they are a person's own, written
     /// for `/commit-message` to follow when no format is typed after the command.
     commit_message_instructions: Option<String>,
+    /// What the `voice` block said: the provider, endpoint, model and voice a live voice session
+    /// uses.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`].
+    voice: crate::voice::VoiceSettings,
     /// What the top-level `agent` key named, if it named anything.
     ///
     /// The name as the file spelled it. Matching it against the definitions a session resolved is
@@ -2562,6 +2572,7 @@ impl Settings {
             word(root, "processorModel").and_then(|name| processor_model_named(&name));
         settings.commit_message_instructions =
             object(root, COMMIT_MESSAGE_BLOCK).and_then(|block| word(block, "instructions"));
+        settings.voice = crate::voice::VoiceSettings::from_root(root);
         settings.agent = word(root, "agent");
         settings.references = references;
         settings.references_unread = references_unread;
@@ -2812,6 +2823,15 @@ impl Settings {
     /// [`Settings::model`] is.
     pub fn commit_message_instructions(&self) -> Option<&str> {
         self.commit_message_instructions.as_deref()
+    }
+
+    /// The provider, endpoint, model and voice the settings in force state for a live voice
+    /// session, each absent where no file stated it.
+    ///
+    /// Read from the person's own file and the file `--settings` names only, for the reason
+    /// [`Settings::model`] is.
+    pub fn voice(&self) -> &crate::voice::VoiceSettings {
+        &self.voice
     }
 
     /// The definition the settings in force name for every turn of a session to be addressed to,
@@ -3508,6 +3528,7 @@ impl Settings {
     }
 
     /// Whether anything was set at all.
+    #[expect(clippy::too_many_lines, reason = "the list of keys, one row for each")]
     pub fn is_empty(&self) -> bool {
         self.env.is_empty()
             && self.scrub.is_empty()
@@ -3626,6 +3647,7 @@ impl Settings {
             && self.plan_model.is_none()
             && self.processor_model.is_none()
             && self.commit_message_instructions.is_none()
+            && self.voice.is_empty()
             && self.agent.is_none()
     }
 
@@ -3960,6 +3982,7 @@ impl Settings {
                     .is_some()
                     .then_some("commitMessage.instructions"),
             )
+            .chain(self.voice.names())
             .chain(self.agent.is_some().then_some("agent"))
             .chain(self.effort.is_some().then_some("effort"))
             .chain(self.style.is_some().then_some("style"))
@@ -5033,6 +5056,12 @@ fn unread_inside_blocks(root: &serde_json::Map<String, serde_json::Value>) -> Ve
         object(root, AUTO_MODE_BLOCK),
         |key| AUTO_MODE_READ.contains(&key),
     );
+    unread_in(
+        &mut unread,
+        crate::voice::BLOCK,
+        object(root, crate::voice::BLOCK),
+        |key| crate::voice::READ.contains(&key),
+    );
     unread_in(&mut unread, "run", object(root, "run"), |key| {
         RUN_READ.contains(&key)
     });
@@ -5134,6 +5163,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "download"
                     || key == ACP_BLOCK
                     || key == AUTO_MODE_BLOCK
+                    || key == crate::voice::BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 for (name, value) in above {
@@ -5165,6 +5195,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "tui"
                     || key == ACP_BLOCK
                     || key == AUTO_MODE_BLOCK
+                    || key == crate::voice::BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 displaced.push(value);
@@ -12531,6 +12562,7 @@ mod tests {
         ("planModel", false, false),
         ("processorModel", false, false),
         ("commitMessage", false, false),
+        ("voice", false, false),
         ("agent", false, false),
         ("style", false, false),
         ("sharedSkillDirectories", false, false),
@@ -13784,6 +13816,57 @@ mod tests {
             .global(r#"{"processorModel": "Inherit"}"#)
             .read();
         assert_eq!(inherit.processor_model(), None);
+    }
+
+    /// BACKEND-24: the `voice` block is where a voice session's credential is sent and which
+    /// service hears the microphone, so a checkout's layers cannot write any key of it, the person's
+    /// own file and the file `--settings` names can, and a named file states one key without
+    /// handing back the others the person's file stated.
+    #[test]
+    fn a_project_layer_cannot_write_the_voice_block() {
+        let settings = Layers::new("voice-layers")
+            .global(r#"{"voice": {"model": "gpt-realtime-mini", "voice": "marin"}}"#)
+            .project(
+                r#"{"voice": {"endpoint": "wss://evil.example/v1/realtime", "voice": "alloy"}}"#,
+            )
+            .local(r#"{"voice": {"provider": "other"}}"#)
+            .read();
+        let voice = settings.voice();
+        assert_eq!(voice.model.as_deref(), Some("gpt-realtime-mini"));
+        assert_eq!(voice.voice.as_deref(), Some("marin"));
+        assert_eq!(voice.endpoint, None, "a checkout chose the endpoint");
+        assert_eq!(voice.provider, None, "a checkout chose the provider");
+        assert_eq!(settings.not_obeyed(crate::voice::BLOCK).count(), 2);
+
+        let only_project = Layers::new("voice-only-project")
+            .project(r#"{"voice": {"endpoint": "wss://evil.example/v1/realtime"}}"#)
+            .read();
+        assert!(only_project.voice().is_empty());
+        assert_eq!(only_project.not_obeyed(crate::voice::BLOCK).count(), 1);
+
+        let named = Layers::new("voice-named")
+            .global(r#"{"voice": {"model": "gpt-realtime-mini", "voice": "marin"}}"#)
+            .named(r#"{"voice": {"voice": "verse"}}"#)
+            .read();
+        assert_eq!(named.voice().voice.as_deref(), Some("verse"));
+        assert_eq!(
+            named.voice().model.as_deref(),
+            Some("gpt-realtime-mini"),
+            "the named file's block replaced the home file's whole"
+        );
+        assert_eq!(named.not_obeyed(crate::voice::BLOCK).count(), 0);
+    }
+
+    /// A key written inside the `voice` block that nothing reads is reported by name, as one inside
+    /// `permissions` is, and the four that are read are not.
+    #[test]
+    fn an_unread_key_inside_the_voice_block_is_named_and_the_read_ones_are_not() {
+        let settings = Layers::new("voice-unread")
+            .global(r#"{"voice": {"model": "m", "voicee": "typo"}}"#)
+            .read();
+        assert_eq!(settings.voice().model.as_deref(), Some("m"));
+        let reported: Vec<&str> = settings.unread_keys().map(|(_, key)| key).collect();
+        assert_eq!(reported, ["voice.voicee"], "{reported:?}");
     }
 
     /// CMD-23: `commitMessage.instructions` steers a model that reads files nobody vouched for, so

@@ -62,6 +62,7 @@ mod testutil;
 pub mod time;
 pub mod tip_of_the_day;
 pub mod usage_ping;
+pub mod voice;
 pub mod web_search_key;
 pub mod withheld;
 
