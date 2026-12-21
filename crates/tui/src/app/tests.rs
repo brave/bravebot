@@ -2234,6 +2234,7 @@ mod pinned;
 mod popups;
 mod quarantine_off;
 mod remainder;
+mod scheduled_retirement;
 mod scrollbar;
 mod scroller;
 mod selection;

@@ -337,6 +337,7 @@ fr:memory-source-person
 fr:memory-standing-live
 fr:memory-standing-superseded
 fr:memory-verified-never
+fr:model-retirement-notice
 fr:model-retrieves
 fr:model-service-unconfigured
 fr:named-not-a-file

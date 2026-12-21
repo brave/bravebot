@@ -34868,6 +34868,69 @@ fn a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds() {
     );
 }
 
+/// BACKEND-80. A model whose configured block and id are in the shipped retirement schedule gets
+/// one notice on stderr, naming the model and the date its provider's own published schedule
+/// retires it. Nothing about the run changes for it: the reply on stdout, the model the request
+/// actually carried, and a `--json` run's own `model` field are all the one the run asked for, and
+/// the notice reaches neither.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_scheduled_retirement_is_said_on_stderr_and_changes_nothing_the_run_sends_or_reports() {
+    let gateway = a_gateway("[]", |_| a_reply_from("gpt-4o", "the reply"));
+    let scratch = Scratch::new("cli-running-scheduled-retirement").with_settings(&format!(
+        r#"{{"provider": {{"openai": {{
+            "env": ["OPENAI_API_KEY"],
+            "options": {{"baseURL": "http://127.0.0.1:{}/v1"}},
+            "models": {{"gpt-4o": {{}}}}
+        }}}}}}"#,
+        gateway.port
+    ));
+    let environment = [
+        ("SERVICES_KEY_AICHAT", "a-services-key"),
+        ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+        ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ("OPENAI_API_KEY", "a-token"),
+    ];
+
+    let output = bravebot(
+        &scratch.path,
+        &environment,
+        &["--json", "-p", "say something", "--model", "openai/gpt-4o"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("gpt-4o") && stderr.contains("2027-01-14"),
+        "the scheduled retirement was not said on stderr: {stderr}"
+    );
+    assert_eq!(
+        stdout.lines().count(),
+        1,
+        "the result is not one object on one line: {stdout}"
+    );
+    assert!(
+        stdout.contains(r#""model":"gpt-4o""#),
+        "the structured report's own model field changed: {stdout}"
+    );
+    assert!(
+        !stdout.contains("2027-01-14"),
+        "the retirement date reached the structured report: {stdout}"
+    );
+    let sent: Vec<String> = requests(&gateway);
+    assert!(
+        sent.iter().all(|body| {
+            let parsed: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+            parsed["model"] == "gpt-4o"
+        }),
+        "the request did not carry the model actually asked for: {sent:?}"
+    );
+    assert!(
+        sent.iter().all(|body| !body.contains("2027-01-14")),
+        "the retirement notice reached a request the planner reads: {sent:?}"
+    );
+}
+
 /// A file of recorded runs for `stats compare` (CLI-44): five workers take 60 minutes and 100,000
 /// tokens, twenty take 30 minutes and 150,000, and the rest each fail one condition of the issue.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]

@@ -40,6 +40,7 @@ governs:
   - crates/config/src/env_var.rs
   - crates/config/src/lib.rs
   - crates/config/src/managed.rs
+  - crates/config/src/retirement.rs
   - crates/bedrock/src/lib.rs
   - crates/agent/src/bedrock_refusals.rs
   - crates/agent/src/model_windows.rs
@@ -7557,3 +7558,56 @@ guessed project does.
 `verified-by: bravebot_config::provider::a_cloudflare_id_that_would_move_the_request_configures_nothing`
 `verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_cloudflare_host_and_a_named_credential_beats_the_default`
 `verified-by: bravebot_config::provider::a_cloudflare_entry_naming_a_key_file_does_not_read_its_default_variable`
+
+<a id="BACKEND-80"></a>
+### BACKEND-80: a shipped retirement schedule is compared once at startup, and decides nothing
+
+A release carries a reviewed table, [`bravebot_config::retirement::SCHEDULE`], of what a provider's
+own published schedule says about one of its models: the provider's id, the model id as that
+provider spells it, and the day it retires the model. At the point a turn's model is known, that
+name is looked up in the table against the provider it resolves to the same way
+[BACKEND-19](#BACKEND-19) resolves a gateway, and a Bedrock account through
+[`Config::bedrock_for`]. Where the pair is in the table, a sentence naming the model and the date
+is said once: in the terminal's transcript, before the first slot can reach the planner, and on
+stderr beside the other notices a one-shot run or a run reading lines says there. A model the aichat
+endpoint Brave runs serves, naming no configured gateway or account, is not looked up: that roster
+is Brave's own to keep current.
+
+Nothing about the table is fetched. A developer reads a provider's own published deprecation page
+and writes the row into the source before a release, the way the Responses-only list and the
+`shutdown_date` filter already in this file are read ([BACKEND-19](#BACKEND-19)). A date in the
+table is never compared with the clock: the sentence is said whatever the date is, because a date
+still ahead is the one a person has time to act on, and a release that no longer needs a row removes
+it rather than leaving it to be weighed against today. A row is kept by both the provider id and the
+model id, never by the model id alone, because a partner-operated platform such as Amazon Bedrock
+sets its own retirement schedule for what looks like the same model, which can hold a different
+date than the model's first-party API states.
+
+The lookup changes nothing about the turn. The model a turn asks for is the one a definition, the
+command line, a record or the settings picked, exactly as without this clause, and a structured
+report's own `model` field names it unchanged ([`bravebot_cli::json::Report::model`]). The sentence
+is built from the table and the resolved name alone, is given to the terminal's transcript or to
+stderr, and is never added to a system prompt, a user turn, a tool result or anything else a
+request to a model carries: nothing the schedule says is content a turn's own request could ever
+hold, so there is nothing for the planner to read.
+
+**Why.** A saved pick can serve a turn today and stop being served on a day its own provider already
+published, and the first anyone notices is otherwise an unattended run failing on that day. Fetching
+the schedule at startup would make a live service the thing deciding what a person is shown before a
+turn begins, which is the branch this repository's driver and planner may never take on untrusted
+content; a table shipped with the release and compared against the person's own configuration takes
+no network round trip and reads nothing a request could have shaped. Keying by provider as well as
+model keeps a Bedrock account's own schedule from being read off Anthropic's API, or the reverse.
+
+`verified-by: bravebot_config::retirement::two_providers_naming_the_same_model_id_keep_their_own_date`
+`verified-by: bravebot_config::retirement::a_provider_in_the_table_with_a_model_not_in_it_has_no_entry`
+`verified-by: bravebot_config::retirement::a_date_already_past_still_answers`
+`verified-by: bravebot_config::retirement::a_configured_gateway_resolves_to_its_own_id_and_key`
+`verified-by: bravebot_config::retirement::a_bare_gateway_model_resolves_the_same_as_its_qualified_spelling`
+`verified-by: bravebot_config::retirement::a_bedrock_model_resolves_under_the_bedrock_id`
+`verified-by: bravebot_config::retirement::a_model_no_gateway_or_bedrock_account_names_resolves_to_nothing`
+`verified-by: bravebot_config::retirement::a_configured_model_the_table_says_nothing_about_has_no_scheduled_retirement`
+`verified-by: bravebot_config::retirement::a_configured_model_the_table_reviewed_answers_with_its_row`
+`verified-by: bravebot_cli::running::a_scheduled_retirement_is_said_on_stderr_and_changes_nothing_the_run_sends_or_reports`
+`verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_in_the_schedule_says_so_once_at_the_top_of_the_transcript`
+`verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_not_in_the_schedule_says_nothing_about_one`

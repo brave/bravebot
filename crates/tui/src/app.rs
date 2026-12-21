@@ -2654,6 +2654,20 @@ fn say_startup_notes(
         session.note(note);
     }
     say_dropped_keys(session, settings);
+    say_scheduled_retirement(session, config);
+}
+
+/// The note said once, in the transcript, when the model a turn would ask for has a row in the
+/// shipped retirement schedule ([BACKEND-80](../../../docs/specs/backends.md#BACKEND-80)). Nothing
+/// where `config` holds no row for the model in force.
+fn say_scheduled_retirement(session: &mut Session, config: &Config) {
+    let model = session
+        .model()
+        .unwrap_or(config.default_model.as_str())
+        .to_string();
+    if let Some(row) = config.scheduled_retirement(&model) {
+        session.note(bravebot_agent::report::scheduled_retirement_notice(&row));
+    }
 }
 
 /// Put the directories the settings name to the person or open them, by how the trust map was
