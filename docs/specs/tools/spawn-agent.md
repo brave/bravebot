@@ -372,3 +372,5 @@ carries it.
 `verified-by: bravebot_core::policy::a_calls_other_models_are_checked_with_its_first_delegate`
 `verified-by: bravebot_config::lib::the_default_model_is_checked_as_it_is_sent_and_not_as_model_names_maps_it`
 `verified-by: bravebot_ui_bridge::models::the_window_judges_the_configured_model_as_written_and_not_through_model_names`
+`verified-by: bravebot_config::lib::the_advisor_setting_resolves_a_model_names_key_to_the_model_it_maps_to`
+`verified-by: bravebot_cli::running::a_model_names_key_given_to_the_model_flag_is_sent_as_the_model_it_maps_to`

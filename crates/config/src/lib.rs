@@ -7962,6 +7962,27 @@ mod tests {
         }
     }
 
+    /// AGENT-9: an `advisorModel` that is a key of `modelNames` names the model the key maps to,
+    /// and a tier word the key maps to resolves as that tier. Rejects: the setting resolved without
+    /// reading `modelNames`, which offers the key itself as the advisor.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_advisor_setting_resolves_a_model_names_key_to_the_model_it_maps_to() {
+        let bedrock = |key: &str| match key {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            other => complete_env(other),
+        };
+        for (written, expected) in [("astra", "astra-6.3"), ("best", "opus-arn")] {
+            let settings = Settings::parse(&format!(
+                r#"{{"advisorModel": "{written}", "modelNames": {{"astra": "astra-6.3", "best": "opus"}}}}"#
+            ));
+            let config = resolved(&settings, bedrock, complete_env).expect("configured");
+            assert_eq!(config.advisor().as_deref(), Some(expected), "{written}");
+        }
+    }
+
     /// The summary setting is a model name like any other, so a tier word in it means the model the
     /// same word means for the main model, and a setting that is not there leaves both side requests
     /// on the session's own model.
