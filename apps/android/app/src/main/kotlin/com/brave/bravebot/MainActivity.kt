@@ -8,10 +8,13 @@ package com.brave.bravebot
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.brave.bravebot.core.Language
 import com.brave.bravebot.core.NoActions
 import com.brave.bravebot.core.Running
@@ -20,15 +23,27 @@ import com.brave.bravebot.ui.BindingsSaid
 import com.brave.bravebot.ui.BraveTheme
 import com.brave.bravebot.ui.ChatModel
 import com.brave.bravebot.ui.ChatView
+import com.brave.bravebot.ui.PairingModel
+import com.brave.bravebot.ui.PairingView
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 /**
- * The app's one screen: the chat. This is where the pieces are wired together by hand, the
- * device's language, the model the presenter tells, and the session it is told by, so the modules
- * that draw and decide call no Android service of their own.
+ * The app's screens: pairing, and in a debug build the recorded session. This is where the pieces
+ * are wired together by hand, the device's language, the model the presenter tells, and the phone's
+ * link, so the modules that draw and decide call no Android service of their own.
  */
 class MainActivity : ComponentActivity() {
+    private var phone: Phone? = null
     private var running: Running? = null
+    private var recording by mutableStateOf<ChatModel?>(null)
+    private var pairing: PairingModel? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val localNetwork = ActivityLocalNetwork(this)
+    private val said = BindingsSaid(Language { Locale.getDefault().toLanguageTag() })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
@@ -36,29 +51,63 @@ class MainActivity : ComponentActivity() {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
         enableEdgeToEdge()
-        val model = ChatModel(BindingsSaid(Language { Locale.getDefault().toLanguageTag() }))
-        val session = startSession(model)
-        running = session
+        val phone = Phone(applicationContext).also { this.phone = it }
+        val model = PairingModel(
+            said = said,
+            read = phone::read,
+            pairWith = phone::pair,
+            security = phone.security,
+            localNetwork = localNetwork,
+            pairedAddress = phone::pairedAddress,
+            onPaired = phone::retry,
+            scope = scope,
+            link = phone.status.state,
+        )
+        pairing = model
         setContent {
             BraveTheme {
-                val state by model.state.collectAsState()
-                ChatView(state, session ?: NoActions)
+                val chat = recording
+                if (chat == null) {
+                    val state by model.state.collectAsState()
+                    PairingView(state, model::typed, model::pair) { DebugActions(openRecordedSession = ::openRecording) }
+                } else {
+                    BackHandler { closeRecording() }
+                    val state by chat.state.collectAsState()
+                    ChatView(state, running ?: NoActions)
+                }
             }
         }
     }
 
+    private fun openRecording() {
+        val chat = ChatModel(said)
+        running = startSession(chat)
+        recording = chat
+    }
+
+    private fun closeRecording() {
+        running?.close()
+        running = null
+        recording = null
+    }
+
     override fun onStart() {
         super.onStart()
+        pairing?.refresh()
         running?.setForeground(true)
+        phone?.foreground()
     }
 
     override fun onStop() {
         running?.setForeground(false)
+        phone?.background()
         super.onStop()
     }
 
     override fun onDestroy() {
+        scope.cancel()
         running?.close()
+        phone?.close()
         super.onDestroy()
     }
 }
