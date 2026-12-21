@@ -15,7 +15,7 @@ use bravebot_voice::config::{VoiceConfig, VoiceProviderKind};
 use bravebot_voice::openai::{
     OpenAiRealtime, RUN_TASK_TOOL_NAME, decode_pcm16_base64, encode_pcm16_base64,
 };
-use bravebot_voice::session::{VoiceEvent, VoiceHandle, VoiceState};
+use bravebot_voice::session::{Backoff, VoiceEvent, VoiceHandle, VoiceState};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -254,7 +254,7 @@ fn run_mock_realtime_server(
                     break;
                 }
             }
-            Ok(Some(WsMessage::Close)) | Err(_) => break,
+            Ok(Some(WsMessage::Close(_))) | Err(_) => break,
             Ok(_) => {}
         }
     }
@@ -841,6 +841,184 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
     assert!(!message.contains("ek_oversize_secret"), "{message}");
     assert!(!message.contains(PADDING), "{message}");
     server.join().unwrap();
+}
+
+/// Connect a voice session to a stand-in server that runs `serve` on the accepted WebSocket, and
+/// collect the session's events until it stops.
+fn events_until_stopped_after(
+    serve: impl FnOnce(WebSocket) + Send + 'static,
+) -> (Vec<VoiceEvent>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        read_text_frame(&mut ws);
+        serve(ws);
+    });
+    let provider = OpenAiRealtime::connect(
+        &config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        &Permissions::default(),
+        &mut NullSink,
+    )
+    .unwrap();
+    let mut handle = VoiceHandle::start_with(
+        Box::new(provider),
+        Box::new(NullAudio::default()),
+        "gpt-realtime".to_string(),
+        "alloy".to_string(),
+    );
+    let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Stopped));
+    handle.stop_and_join();
+    (events, server)
+}
+
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_error_shown(events: &[VoiceEvent]) -> String {
+    events
+        .iter()
+        .find_map(|e| match e {
+            VoiceEvent::Error(message) => Some(message.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no error was shown before the session stopped: {events:?}"))
+}
+
+/// A server that closes the connection with a status code and a reason has both shown to the
+/// person before the session stops, and the close frame is answered with the same code. The
+/// session used to end with `Stopped` alone, so a server close, a network drop and a bug read the
+/// same. An implementation that drops the code shows an error with no `1011`; one that does not
+/// answer leaves the server's read of the answer empty.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_server_close_is_shown_with_its_code_and_reason_and_is_answered() {
+    let answered = Arc::new(Mutex::new(None));
+    let seen_by_server = Arc::clone(&answered);
+    let (events, server) = events_until_stopped_after(move |mut ws| {
+        ws.send_close_with(1011, "upstream restarting");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            match ws.read() {
+                Ok(Some(WsMessage::Close(info))) => {
+                    *seen_by_server.lock().unwrap() = Some(info);
+                    return;
+                }
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
+    });
+    server.join().unwrap();
+
+    let shown = the_error_shown(&events);
+    assert!(shown.contains("1011"), "{shown}");
+    assert!(shown.contains("upstream restarting"), "{shown}");
+    assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+    let answer = answered
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("the server read the client's answer to its close");
+    assert_eq!(answer.code, Some(1011));
+}
+
+/// A connection that ends with no close frame is shown as a drop, in words that do not claim the
+/// server decided it, so a person can tell a network failure from a server's close. An
+/// implementation that treats the end of the stream as a close frame says the server closed it.
+#[test]
+fn an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close() {
+    let (events, server) = events_until_stopped_after(drop);
+    server.join().unwrap();
+
+    let shown = the_error_shown(&events);
+    assert!(shown.contains("no close message"), "{shown}");
+    assert!(!shown.contains("server closed"), "{shown}");
+    assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+}
+
+/// A dropped connection is reopened against the same endpoint, and what was said in the first
+/// session is sent into the second as conversation items, so the conversation goes on. The second
+/// connection is a new mint request and a new upgrade, both on the wire here.
+#[test]
+fn a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_new_session() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let second_session = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let received = Arc::clone(&second_session);
+    let server = thread::spawn(move || {
+        // The first session says two lines and then drops.
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_first"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        read_text_frame(&mut ws);
+        for frame in [
+            json!({"type": "conversation.item.input_audio_transcription.completed",
+                   "item_id": "i1", "transcript": "how many crates"}),
+            json!({"type": "response.output_audio_transcript.done",
+                   "response_id": "r1", "transcript": "There are 38."}),
+        ] {
+            ws.send_text(&frame.to_string()).unwrap();
+        }
+        // Let the client read both lines before the connection ends.
+        thread::sleep(Duration::from_millis(300));
+        drop(ws);
+
+        // The second session reads session.update and then the replay.
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_second"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        for _ in 0..3 {
+            received.lock().unwrap().push(read_text_frame(&mut ws));
+        }
+    });
+
+    let mut handle = VoiceHandle::start_live_backed_off(
+        config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        Permissions::default(),
+        NullSink,
+        || Ok(Box::new(NullAudio::default()) as Box<dyn AudioIO>),
+        Backoff {
+            delays: vec![Duration::from_millis(50); 2],
+            stable_after: Duration::from_secs(60),
+        },
+    );
+    let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+    server.join().unwrap();
+    handle.stop_and_join();
+
+    assert!(events.contains(&VoiceEvent::Reconnected), "{events:?}");
+    assert!(!events.contains(&VoiceEvent::Stopped), "{events:?}");
+    let frames = second_session.lock().unwrap();
+    assert_eq!(frames[0]["type"], "session.update");
+    let said: Vec<(&str, &str)> = frames[1..]
+        .iter()
+        .map(|f| {
+            (
+                f["item"]["role"].as_str().unwrap_or_default(),
+                f["item"]["content"][0]["text"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [("user", "how many crates"), ("assistant", "There are 38.")]
+    );
 }
 
 #[test]

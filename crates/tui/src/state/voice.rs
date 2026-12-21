@@ -83,7 +83,9 @@ impl VoiceUi {
             VoiceEvent::UserSaid(_)
             | VoiceEvent::RunTask { .. }
             | VoiceEvent::Error(_)
-            | VoiceEvent::AudioUnavailable(_) => {}
+            | VoiceEvent::AudioUnavailable(_)
+            | VoiceEvent::Reconnecting { .. }
+            | VoiceEvent::Reconnected => {}
         }
     }
 

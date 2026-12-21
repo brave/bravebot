@@ -398,6 +398,23 @@ pub(super) fn drain_voice_events(
                     .transcript
                     .push(Entry::failure(t!(voice_audio_unavailable, error = message)));
             }
+            VoiceEvent::Reconnecting {
+                attempt,
+                of,
+                reason,
+            } => {
+                session.transcript.push(Entry::system(t!(
+                    voice_reconnecting,
+                    attempt = attempt,
+                    of = of,
+                    reason = reason
+                )));
+            }
+            VoiceEvent::Reconnected => {
+                session
+                    .transcript
+                    .push(Entry::system(t!(voice_reconnected)));
+            }
             VoiceEvent::Stopped => {
                 stopped = true;
             }
