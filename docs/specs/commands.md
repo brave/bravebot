@@ -2630,6 +2630,7 @@ transfer resets the count.
 that sends the person to check hardware when a library is missing, leaves nothing to act on. A
 session that cannot use audio can still be used as text.
 
+`verified-by: bravebot_voice::audio_linux::a_failed_dlopen_reports_an_unavailable_library`
 `verified-by: bravebot_voice::audio::a_missing_audio_library_is_not_described_as_a_missing_microphone`
 `verified-by: bravebot_voice::audio::a_target_with_no_backend_refuses_the_open_as_unsupported`
 `verified-by: bravebot_voice::session::audio_that_cannot_be_opened_ends_the_session_as_unavailable_before_connecting`

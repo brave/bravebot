@@ -240,7 +240,7 @@ mod tests {
     /// A missing library is not reported as missing hardware: the message names the library and
     /// does not send the person to look for a microphone.
     ///
-    /// Rejects: a library failure reported as `NoInputDevice`.
+    /// Rejects: a message that hides the loader's reason or blames the microphone.
     #[test]
     fn a_missing_audio_library_is_not_described_as_a_missing_microphone() {
         let missing = AudioError::LibraryUnavailable("libasound.so.2: not found".to_string());

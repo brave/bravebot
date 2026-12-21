@@ -69,9 +69,10 @@ unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError>
 }
 
 impl AlsaFns {
-    fn load() -> Result<Self, AudioError> {
-        // SAFETY: `"libasound.so.2"` is a valid NUL-terminated static C string.
-        let handle = unsafe { libc::dlopen(c"libasound.so.2".as_ptr(), libc::RTLD_LAZY) };
+    fn load(library: &CStr) -> Result<Self, AudioError> {
+        // SAFETY: `library` is a NUL-terminated string valid for the call.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let handle = unsafe { libc::dlopen(library.as_ptr(), libc::RTLD_LAZY) };
         if handle.is_null() {
             return Err(AudioError::LibraryUnavailable(loader_reason()));
         }
@@ -384,7 +385,7 @@ fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), 
         stop,
         failure,
     } = shared;
-    let alsa = match AlsaFns::load() {
+    let alsa = match AlsaFns::load(c"libasound.so.2") {
         Ok(fns) => fns,
         Err(err) => {
             drop(ready_tx.send(Err(err)));
@@ -590,6 +591,16 @@ impl Drop for LinuxAudio {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// `/dev/null` cannot contain a library, even on a machine with ALSA installed.
+    /// A failed load must not send the person looking for a missing microphone.
+    #[test]
+    fn a_failed_dlopen_reports_an_unavailable_library() {
+        assert!(matches!(
+            AlsaFns::load(c"/dev/null/libasound.so.2"),
+            Err(AudioError::LibraryUnavailable(_))
+        ));
+    }
 
     fn errno(code: c_int) -> isize {
         -(code as isize)
