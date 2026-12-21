@@ -6,6 +6,7 @@ use crate::config::VoiceConfig;
 use crate::openai::OpenAiRealtime;
 use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
 use crate::queue::{Lane, PushError, Queue};
+use crate::reply::Replies;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::{NullSink, Sink};
 use bravebot_core::label::Label;
@@ -385,6 +386,10 @@ fn emit_state(event_tx: &Events, current: &mut VoiceState, next: VoiceState) {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loop's own state, passed on rather than bundled in a type used once"
+)]
 fn handle_provider_event(
     event: ProviderEvent,
     provider: &mut dyn VoiceProvider,
@@ -393,6 +398,7 @@ fn handle_provider_event(
     state: &mut VoiceState,
     muted: bool,
     waiting_for_task: &mut bool,
+    replies: &mut Replies,
 ) {
     match event {
         ProviderEvent::SessionReady { .. } => {
@@ -404,9 +410,20 @@ fn handle_provider_event(
             emit_state(event_tx, state, ready_state);
         }
         ProviderEvent::UserSpeechStarted => {
-            // Barge-in: immediately stop assistant playback and cancel in-flight audio.
+            // Barge-in: stop what the person hears now, and tell the provider how much of the
+            // reply that was. The speaker is read before it is cleared, so the heard duration is
+            // what it had played.
+            let barge_in = replies.barge_in(audio.pending_playback());
             audio.clear_playback();
-            if *state == VoiceState::Speaking {
+            // The truncation is queued first and the cancel after it: both go to the front of
+            // the outgoing queue, so the cancel is written first.
+            if let Some((item_id, audio_end_ms)) = barge_in.truncate {
+                drop(provider.send(ClientCommand::TruncateItem {
+                    item_id,
+                    audio_end_ms,
+                }));
+            }
+            if barge_in.cancel {
                 drop(provider.send(ClientCommand::CancelResponse));
             }
             if !*waiting_for_task {
@@ -424,16 +441,39 @@ fn handle_provider_event(
         ProviderEvent::AssistantTextDelta { delta, .. } => {
             event_tx.send(VoiceEvent::AssistantDelta(delta));
         }
-        ProviderEvent::AssistantTextDone { text, .. } => {
-            event_tx.send(VoiceEvent::AssistantSaid(text));
+        ProviderEvent::AssistantTextDone { response_id, text } => {
+            replies.text_done(&response_id, text);
         }
-        ProviderEvent::AssistantAudioDelta(samples) => {
-            audio.queue_playback(&samples);
-            if !*waiting_for_task {
-                emit_state(event_tx, state, VoiceState::Speaking);
+        ProviderEvent::ResponseCreated { response_id } => {
+            replies.created(response_id);
+        }
+        ProviderEvent::AssistantAudioDelta {
+            response_id,
+            item_id,
+            samples,
+        } => {
+            // Audio of a response that was cancelled or has finished is not played and does not
+            // change the state, so a reply the person spoke over does not start again.
+            if replies.audio(&response_id, &item_id, samples.len()) {
+                audio.queue_playback(&samples);
+                if !*waiting_for_task {
+                    emit_state(event_tx, state, VoiceState::Speaking);
+                }
             }
         }
-        ProviderEvent::AssistantAudioDone | ProviderEvent::ResponseDone => {
+        ProviderEvent::AssistantAudioDone => {
+            replies.audio_generated();
+            if !*waiting_for_task {
+                let rest = if muted {
+                    VoiceState::Muted
+                } else {
+                    VoiceState::Listening
+                };
+                emit_state(event_tx, state, rest);
+            }
+        }
+        ProviderEvent::ResponseDone { response_id } => {
+            replies.response_ended(&response_id);
             if !*waiting_for_task {
                 let rest = if muted {
                     VoiceState::Muted
@@ -481,6 +521,7 @@ fn run_voice_loop<S: Sink>(
 
     let mut muted = false;
     let mut waiting_for_task = false;
+    let mut replies = Replies::default();
     let mut mic_buf: Vec<i16> = Vec::with_capacity(MIC_CHUNK_SAMPLES * 2);
 
     loop {
@@ -561,6 +602,7 @@ fn run_voice_loop<S: Sink>(
                     &mut state,
                     muted,
                     &mut waiting_for_task,
+                    &mut replies,
                 );
             }
             Ok(None) => {}
@@ -569,6 +611,12 @@ fn run_voice_loop<S: Sink>(
                 event_tx.send(VoiceEvent::Error(err.to_string()));
                 break;
             }
+        }
+
+        // 4. Record each reply once the speaker has played it, or the part of it that was heard.
+        replies.played_out(audio.pending_playback());
+        for text in replies.take_said() {
+            event_tx.send(VoiceEvent::AssistantSaid(text));
         }
 
         if event_tx.overflowed() {
@@ -580,6 +628,11 @@ fn run_voice_loop<S: Sink>(
         }
     }
 
+    // Ending the session cuts the reply off where the speaker is.
+    replies.barge_in(audio.pending_playback());
+    for text in replies.take_said() {
+        event_tx.send(VoiceEvent::AssistantSaid(text));
+    }
     audio.clear_playback();
     provider.close();
     event_tx.finish(
@@ -689,6 +742,236 @@ mod tests {
         }));
     }
 
+    /// A speaker that has played `played` samples of what it was given and holds the rest, so a
+    /// barge-in can be tested at a known point in a reply.
+    struct PartlyPlayed {
+        played: usize,
+        queued: Arc<Mutex<Vec<i16>>>,
+        total: usize,
+    }
+
+    impl AudioIO for PartlyPlayed {
+        fn drain_mic(&mut self, _out: &mut Vec<i16>) {}
+
+        fn queue_playback(&mut self, samples: &[i16]) {
+            self.queued.lock().unwrap().extend_from_slice(samples);
+            self.total += samples.len();
+        }
+
+        fn clear_playback(&mut self) {
+            self.total = 0;
+            self.played = 0;
+        }
+
+        fn pending_playback(&self) -> usize {
+            self.total.saturating_sub(self.played)
+        }
+
+        fn set_muted(&mut self, _muted: bool) {}
+    }
+
+    /// What a session did with `incoming`, given a speaker that had played `played` samples of
+    /// what it was handed: the commands sent, the events emitted up to `until`, and the samples
+    /// queued for playback.
+    fn run_replies(
+        incoming: Vec<ProviderEvent>,
+        played: usize,
+        until: fn(&VoiceEvent) -> bool,
+    ) -> (Vec<ClientCommand>, Vec<VoiceEvent>, Vec<i16>) {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let queued = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(MockProvider {
+                incoming: incoming.into(),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(PartlyPlayed {
+                played,
+                queued: Arc::clone(&queued),
+                total: 0,
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let events = drain_until(&handle, until);
+        handle.stop_and_join();
+        let sent = sent.lock().unwrap().clone();
+        let queued = queued.lock().unwrap().clone();
+        (sent, events, queued)
+    }
+
+    fn audio(response: &str, item: &str, samples: usize) -> ProviderEvent {
+        ProviderEvent::AssistantAudioDelta {
+            response_id: response.to_string(),
+            item_id: item.to_string(),
+            samples: vec![7; samples],
+        }
+    }
+
+    fn created(response: &str) -> ProviderEvent {
+        ProviderEvent::ResponseCreated {
+            response_id: response.to_string(),
+        }
+    }
+
+    fn user_said_done() -> ProviderEvent {
+        ProviderEvent::UserTranscript {
+            item_id: "u".to_string(),
+            text: "done".to_string(),
+        }
+    }
+
+    fn is_user_said_done(event: &VoiceEvent) -> bool {
+        *event == VoiceEvent::UserSaid("done".to_string())
+    }
+
+    /// A barge-in 2400 samples into a 4800-sample reply truncates the item at 100 ms, cancels the
+    /// response, and records half of the transcript, which is the half the person heard.
+    ///
+    /// Rejects a session that sends no truncate, truncates at the length generated and not the
+    /// length played, or records the whole transcript the model generated.
+    #[test]
+    fn barge_in_truncates_the_item_at_the_heard_duration_and_records_only_what_was_heard() {
+        let (sent, events, _) = run_replies(
+            vec![
+                created("r1"),
+                audio("r1", "item_1", 4800),
+                ProviderEvent::AssistantTextDone {
+                    response_id: "r1".to_string(),
+                    text: "abcdefghijklmnopqrst".to_string(),
+                },
+                ProviderEvent::UserSpeechStarted,
+                user_said_done(),
+            ],
+            2400,
+            is_user_said_done,
+        );
+
+        assert!(sent.contains(&ClientCommand::TruncateItem {
+            item_id: "item_1".to_string(),
+            audio_end_ms: 100,
+        }));
+        assert!(sent.contains(&ClientCommand::CancelResponse));
+        let said: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                VoiceEvent::AssistantSaid(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["abcdefghij"]);
+    }
+
+    /// A reply the speaker played in full is recorded whole once it has played, and sends
+    /// nothing to the provider.
+    ///
+    /// Rejects a session that records a reply only on a barge-in, or that sends a truncate for
+    /// audio the person heard to the end.
+    #[test]
+    fn a_reply_that_played_in_full_is_recorded_whole_and_sends_nothing() {
+        let (sent, events, _) = run_replies(
+            vec![
+                created("r1"),
+                audio("r1", "item_1", 4800),
+                ProviderEvent::AssistantTextDone {
+                    response_id: "r1".to_string(),
+                    text: "all of it".to_string(),
+                },
+                ProviderEvent::AssistantAudioDone,
+                ProviderEvent::ResponseDone {
+                    response_id: "r1".to_string(),
+                },
+            ],
+            4800,
+            |e| matches!(e, VoiceEvent::AssistantSaid(_)),
+        );
+
+        assert!(events.contains(&VoiceEvent::AssistantSaid("all of it".to_string())));
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+
+    /// A cancel goes out while a response is being generated, even before any audio has played,
+    /// and not when no response is active. A truncate is not sent for a reply with no audio.
+    ///
+    /// Rejects the old rule, which keyed the cancel on the state being `Speaking`.
+    #[test]
+    fn response_cancel_is_sent_only_while_a_response_is_active() {
+        let (sent, _, _) = run_replies(
+            vec![
+                created("r1"),
+                ProviderEvent::UserSpeechStarted,
+                user_said_done(),
+            ],
+            0,
+            is_user_said_done,
+        );
+        assert_eq!(sent, [ClientCommand::CancelResponse]);
+
+        let (sent, _, _) = run_replies(
+            vec![
+                audio("r1", "item_1", 480),
+                ProviderEvent::UserSpeechStarted,
+                user_said_done(),
+            ],
+            0,
+            is_user_said_done,
+        );
+        assert!(
+            !sent.contains(&ClientCommand::CancelResponse),
+            "a cancel was sent with no response active: {sent:?}"
+        );
+
+        let (sent, _, _) = run_replies(
+            vec![
+                created("r1"),
+                audio("r1", "item_1", 480),
+                ProviderEvent::ResponseDone {
+                    response_id: "r1".to_string(),
+                },
+                ProviderEvent::UserSpeechStarted,
+                user_said_done(),
+            ],
+            0,
+            is_user_said_done,
+        );
+        assert!(
+            !sent.contains(&ClientCommand::CancelResponse),
+            "a cancel was sent for a response that had finished: {sent:?}"
+        );
+    }
+
+    /// Audio that is still in flight for a response the person spoke over is not played, and does
+    /// not set the state back to `Speaking`. The next response's audio is played.
+    ///
+    /// Rejects a session that queues every audio delta it receives.
+    #[test]
+    fn audio_in_flight_after_a_barge_in_is_dropped_and_does_not_resume_speaking() {
+        let (_, events, queued) = run_replies(
+            vec![
+                created("r1"),
+                audio("r1", "item_1", 3),
+                ProviderEvent::UserSpeechStarted,
+                audio("r1", "item_1", 5),
+                created("r2"),
+                audio("r2", "item_2", 7),
+                user_said_done(),
+            ],
+            0,
+            is_user_said_done,
+        );
+
+        assert_eq!(queued.len(), 3 + 7, "the cancelled response's audio played");
+        let speaking_after_barge_in = events
+            .iter()
+            .skip_while(|e| **e != VoiceEvent::StateChanged(VoiceState::UserSpeaking))
+            .filter(|e| **e == VoiceEvent::StateChanged(VoiceState::Speaking))
+            .count();
+        assert_eq!(
+            speaking_after_barge_in, 1,
+            "only the next response's audio sets Speaking again"
+        );
+    }
+
     #[test]
     fn barge_in_cancels_assistant_response_and_clears_playback() {
         let sent = Arc::new(Mutex::new(Vec::new()));
@@ -697,7 +980,12 @@ mod tests {
                 ProviderEvent::SessionReady {
                     session_id: "sess_2".to_string(),
                 },
-                ProviderEvent::AssistantAudioDelta(vec![100, 200, 300]),
+                created("r1"),
+                ProviderEvent::AssistantAudioDelta {
+                    response_id: "r1".to_string(),
+                    item_id: "i1".to_string(),
+                    samples: vec![100, 200, 300],
+                },
                 ProviderEvent::UserSpeechStarted,
             ]),
             sent: Arc::clone(&sent),

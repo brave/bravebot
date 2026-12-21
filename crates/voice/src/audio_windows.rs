@@ -5,7 +5,7 @@ use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, MAX_PLAYBACK_SAMPLE
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -91,28 +91,48 @@ fn pcm16_format() -> WaveFormatEx {
 pub(crate) struct WindowsAudio {
     capture: Arc<Mutex<VecDeque<i16>>>,
     playback: Arc<Mutex<VecDeque<i16>>>,
+    /// Samples of real audio in the output buffers the device holds. Updated by the worker.
+    device_pending: Arc<AtomicUsize>,
+    /// Set by `clear_playback`; the worker calls `waveOutReset` when it sees it.
+    flush: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+}
+
+/// The state the winmm worker thread shares with [`WindowsAudio`].
+struct Shared {
+    capture: Arc<Mutex<VecDeque<i16>>>,
+    playback: Arc<Mutex<VecDeque<i16>>>,
+    device_pending: Arc<AtomicUsize>,
+    flush: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
 }
 
 impl WindowsAudio {
     pub(crate) fn open() -> Result<Self, AudioError> {
         let capture = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
         let playback = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
+        let device_pending = Arc::new(AtomicUsize::new(0));
+        let flush = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
 
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), AudioError>>();
-        let cap = Arc::clone(&capture);
-        let play = Arc::clone(&playback);
-        let muted_flag = Arc::clone(&muted);
-        let stop_flag = Arc::clone(&stop);
+        let shared = Shared {
+            capture: Arc::clone(&capture),
+            playback: Arc::clone(&playback),
+            device_pending: Arc::clone(&device_pending),
+            flush: Arc::clone(&flush),
+            muted: Arc::clone(&muted),
+            stop: Arc::clone(&stop),
+        };
 
         let worker = thread::Builder::new()
             .name("bravebot-audio-win".to_string())
             .spawn(move || {
-                run_winmm_loop(cap, play, muted_flag, stop_flag, ready_tx);
+                run_winmm_loop(&shared, &ready_tx);
             })
             .map_err(|err| AudioError::Stream(err.to_string()))?;
 
@@ -123,6 +143,8 @@ impl WindowsAudio {
         Ok(Self {
             capture,
             playback,
+            device_pending,
+            flush,
             muted,
             stop,
             worker: Some(worker),
@@ -130,13 +152,15 @@ impl WindowsAudio {
     }
 }
 
-fn run_winmm_loop(
-    capture: Arc<Mutex<VecDeque<i16>>>,
-    playback: Arc<Mutex<VecDeque<i16>>>,
-    muted: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    ready_tx: std::sync::mpsc::Sender<Result<(), AudioError>>,
-) {
+fn run_winmm_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), AudioError>>) {
+    let Shared {
+        capture,
+        playback,
+        device_pending,
+        flush,
+        muted,
+        stop,
+    } = shared;
     let fmt = pcm16_format();
     let hdr_size = size_of::<WaveHdr>() as u32;
     let mut hwi: HWaveIn = std::ptr::null_mut();
@@ -190,6 +214,7 @@ fn run_winmm_loop(
         })
         .collect();
 
+    let mut out_real = vec![0_usize; NUM_BUFFERS];
     for hdr in &mut in_hdrs {
         unsafe {
             let _ = waveInPrepareHeader(hwi, hdr, hdr_size);
@@ -209,6 +234,17 @@ fn run_winmm_loop(
 
     while !stop.load(Ordering::Relaxed) {
         let mut did_work = false;
+        if flush.swap(false, Ordering::AcqRel) {
+            // Barge-in: `waveOutReset` stops playback and returns every queued buffer as done,
+            // so the loop below refills each from the (cleared) software queue and nothing
+            // already handed to the device keeps playing.
+            // SAFETY: `hwo` is an open wave-out device handle owned by this thread.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            unsafe {
+                let _ = waveOutReset(hwo);
+            }
+            out_real.fill(0);
+        }
         for (idx, hdr) in in_hdrs.iter_mut().enumerate() {
             if (hdr.dw_flags & WHDR_DONE) != 0 {
                 did_work = true;
@@ -234,18 +270,33 @@ fn run_winmm_loop(
         for (idx, hdr) in out_hdrs.iter_mut().enumerate() {
             if (hdr.dw_flags & WHDR_DONE) != 0 {
                 did_work = true;
+                let mut real = 0;
                 if let Ok(mut q) = playback.lock() {
                     for slot in &mut out_bufs[idx] {
-                        *slot = q.pop_front().unwrap_or(0);
+                        if let Some(sample) = q.pop_front() {
+                            *slot = sample;
+                            real += 1;
+                        } else {
+                            *slot = 0;
+                        }
                     }
                 } else {
                     out_bufs[idx].fill(0);
                 }
+                out_real[idx] = real;
                 unsafe {
                     let _ = waveOutWrite(hwo, hdr, hdr_size);
                 }
             }
         }
+        // What the device has still to play: the real samples of every buffer not yet done.
+        let held: usize = out_hdrs
+            .iter()
+            .zip(&out_real)
+            .filter(|(hdr, _)| (hdr.dw_flags & WHDR_DONE) == 0)
+            .map(|(_, real)| *real)
+            .sum();
+        device_pending.store(held, Ordering::Release);
 
         if !did_work {
             thread::sleep(Duration::from_millis(5));
@@ -292,6 +343,13 @@ impl AudioIO for WindowsAudio {
         if let Ok(mut q) = self.playback.lock() {
             q.clear();
         }
+        self.device_pending.store(0, Ordering::Release);
+        self.flush.store(true, Ordering::Release);
+    }
+
+    fn pending_playback(&self) -> usize {
+        let queued = self.playback.lock().map_or(0, |q| q.len());
+        queued + self.device_pending.load(Ordering::Acquire)
     }
 
     fn set_muted(&mut self, muted: bool) {

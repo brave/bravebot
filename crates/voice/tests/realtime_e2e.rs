@@ -45,6 +45,11 @@ impl AudioIO for SharedAudio {
         *self.clears.lock().unwrap() += 1;
     }
 
+    /// This speaker plays what it is given at once, so nothing is ever pending.
+    fn pending_playback(&self) -> usize {
+        0
+    }
+
     fn set_muted(&mut self, muted: bool) {
         if muted {
             self.mic_queue.lock().unwrap().clear();
@@ -197,7 +202,17 @@ fn run_mock_realtime_server(
     .unwrap();
     ws.send_text(
         &json!({
+            "type": "response.created",
+            "response": { "id": "resp_1" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    ws.send_text(
+        &json!({
             "type": "response.output_audio.delta",
+            "response_id": "resp_1",
+            "item_id": "item_audio_1",
             "delta": assistant_b64
         })
         .to_string(),
