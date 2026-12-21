@@ -2636,11 +2636,12 @@ fn the_recorded_session_reads_completely_and_each_of_its_questions_can_be_answer
             .and_then(|screen| screen.card)
             .expect("the question is a card");
         kinds.push(match &card.body {
-            crate::ffi::CardBody::Write { .. } => "write",
-            crate::ffi::CardBody::Run { .. } => "run",
-            crate::ffi::CardBody::Fetch { .. } => "fetch",
-            crate::ffi::CardBody::Ask { .. } => "ask",
-            other => panic!("a card this recording does not ask: {other:?}"),
+            crate::ffi::CardBody::Write { .. } => "write".to_owned(),
+            crate::ffi::CardBody::Run { .. } => "run".to_owned(),
+            crate::ffi::CardBody::Fetch { .. } => "fetch".to_owned(),
+            crate::ffi::CardBody::Ask { .. } => "ask".to_owned(),
+            // A card the recording does not ask fails the comparison below, naming it.
+            other => format!("{other:?}"),
         });
         assert_eq!(card.request, Some(request));
         assert!(
@@ -2668,7 +2669,7 @@ fn the_recorded_session_reads_completely_and_each_of_its_questions_can_be_answer
         }
         queue.run_all();
     }
-    assert_eq!(kinds, ["write", "run", "fetch", "ask"]);
+    assert_eq!(kinds, ["write", "run", "fetch", "ask"].map(str::to_owned));
     assert!(
         host.advance(),
         "the reply plays once the questions are answered"
