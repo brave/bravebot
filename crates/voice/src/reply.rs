@@ -278,7 +278,7 @@ mod tests {
     }
 
     /// A reply is recorded only once the model has finished it and the speaker has played it all.
-    /// Rejects recording at the transcript, which is when the old code did, while audio is queued.
+    /// Rejects recording the transcript when it arrives, while its audio is still queued.
     #[test]
     fn a_transcript_waits_for_the_audio_to_play() {
         let mut replies = Replies::default();

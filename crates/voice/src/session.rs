@@ -893,7 +893,8 @@ mod tests {
     /// A cancel goes out while a response is being generated, even before any audio has played,
     /// and not when no response is active. A truncate is not sent for a reply with no audio.
     ///
-    /// Rejects the old rule, which keyed the cancel on the state being `Speaking`.
+    /// Rejects sending the cancel based on the state being `Speaking` rather than on a response
+    /// being active.
     #[test]
     fn response_cancel_is_sent_only_while_a_response_is_active() {
         let (sent, _, _) = run_replies(
