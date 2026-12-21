@@ -815,7 +815,7 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: VOICE_COMMAND,
-            argument: "[on | off | mute | status | provider | model | voice | voices]",
+            argument: "[<option> [<value>]]",
             description: t!(command_voice),
             mid_turn: MidTurn::Runs,
         },
