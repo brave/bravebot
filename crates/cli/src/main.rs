@@ -1491,7 +1491,27 @@ fn prepare_the_run(
     // goes to stderr beside the rest of what this run says about itself (SERVERS-4). Held until the
     // run ends, since dropping one stops its server.
     let reached = reach_the_servers(&settings, workspace.root(), skip_permissions);
-    task = task.with_mcp(reached.session());
+    let mcp_session = reached.session();
+    task = task.with_mcp(mcp_session.clone());
+    // `-p`'s line is the argument of the command the person typed, so it is theirs as well as a
+    // line typed at a terminal's box is (CMD-26). Read from the task's own field rather than a
+    // second copy, so this reads the same text the turn is given. A line piped on stdin is not
+    // read here: `piped` never reaches `Task::prompt`, and a line this program composed to carry a
+    // goal on is not read either, since `-p` sends only the one line it was given.
+    task = match mcp_session
+        .as_ref()
+        .and_then(|servers| servers.prompt_request(&task.prompt))
+    {
+        None => task,
+        Some(Ok(request)) => task.with_mcp_prompt(Some(request)),
+        Some(Err(why)) => {
+            return Err(stopped_before_the_turn(
+                as_json,
+                Ending::Argument,
+                bravebot_agent::mcp::unparsed_prompt(&why),
+            ));
+        }
+    };
     // After the flags line, on stderr beside the progress lines, so a pipe of the reply is
     // unaffected. Said for a continued run too: the value is the one its record holds. A run with
     // quarantine on says nothing.

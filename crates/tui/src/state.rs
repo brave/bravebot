@@ -2703,7 +2703,6 @@ impl Session {
     /// arguments parse, and one with a row of the list highlighted are left for the arms that
     /// follow.
     pub fn refuse_unparsable_server_prompt(&mut self) -> bool {
-        use bravebot_agent::mcp::Unparsed;
         if self.shell || self.completion != 0 {
             return false;
         }
@@ -2714,13 +2713,7 @@ impl Session {
         let Some(Err(why)) = servers.prompt_request(&line) else {
             return false;
         };
-        self.note(match why {
-            Unparsed::NotAPair(word) => t!(mcp_prompt_not_a_pair, word = word),
-            Unparsed::BadName(word) => t!(mcp_prompt_bad_name, word = word),
-            Unparsed::Twice(name) => t!(mcp_prompt_twice, name = name),
-            Unparsed::Quote(name) => t!(mcp_prompt_quote, name = name),
-            Unparsed::Ambiguous(word) => t!(mcp_prompt_ambiguous, word = word),
-        });
+        self.note(bravebot_agent::mcp::unparsed_prompt(&why));
         true
     }
 

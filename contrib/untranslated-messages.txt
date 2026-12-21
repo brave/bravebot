@@ -64,6 +64,8 @@ fr:cli-disable-quarantine-not-for-a-command
 fr:cli-disable-quarantine-not-with-resume
 fr:cli-disable-quarantine-pinned
 fr:cli-option-dangerously-disable-quarantine
+fr:cli-plain-mcp-prompts-heading
+fr:cli-plain-mcp-prompts-none
 fr:cli-usage-acp
 fr:cli-usage-schedule
 fr:cli-usage-skill-eval
