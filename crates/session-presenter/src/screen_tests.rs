@@ -1306,6 +1306,18 @@ fn a_yes_waits_until_its_card_is_read_to_the_end_and_a_no_never_waits() {
         &context(&all),
     )
     .card;
+    // The agent's questions have no reading to wait for, and their yes waits for an answer.
+    assert!(
+        matches!(card, Some(card) if !card.answers.yes_enabled && card.answers.enabled && !card.answers.after_reading)
+    );
+    let mut answering = Local::new();
+    answering.choose(1, 1, 0, 1, false);
+    let card = screens::chat(
+        &view(Status::Waiting, Some(&asked), &rows),
+        &answering,
+        &context(&all),
+    )
+    .card;
     assert!(matches!(card, Some(card) if card.answers.yes_enabled && !card.answers.after_reading));
 }
 

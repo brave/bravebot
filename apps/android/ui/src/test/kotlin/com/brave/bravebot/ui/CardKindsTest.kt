@@ -269,26 +269,23 @@ class CardKindsTest {
     }
 
     /**
-     * The presenter opens the controls of the agent's questions whether or not a question has an
-     * answer, and says in the card whether one has, so the send follows the card: declining needs
-     * no answer, and sending nothing would leave the question on screen after a button offered it.
+     * The presenter holds the send of the agent's questions shut until some question has an answer
+     * and says so in the card's answers, so the card shows the yes as it is given.
      */
     @Test
-    fun theSendOpensOnlyOnceSomeQuestionHasAnAnswer() {
-        val none = cardOf(card(CardBody.Ask(listOf(prompt()), false), afterReading = false), said)
-        assertFalse(none.answers.yesEnabled)
-        assertTrue(none.answers.enabled)
-        assertNull(none.answers.scrollHint)
-        val answered = cardOf(
+    fun theSendOfTheQuestionsFollowsThePresenter() {
+        val shut = cardOf(
+            card(CardBody.Ask(listOf(prompt()), false), afterReading = false, yesEnabled = false),
+            said,
+        )
+        assertFalse(shut.answers.yesEnabled)
+        assertTrue(shut.answers.enabled)
+        assertNull(shut.answers.scrollHint)
+        val open = cardOf(
             card(CardBody.Ask(listOf(prompt(answer = PromptAnswer.Chosen(listOf(0uL)))), true), afterReading = false),
             said,
         )
-        assertTrue(answered.answers.yesEnabled)
-        val held = cardOf(
-            card(CardBody.Ask(listOf(prompt()), true), afterReading = false, yesEnabled = false),
-            said,
-        )
-        assertFalse(held.answers.yesEnabled)
+        assertTrue(open.answers.yesEnabled)
     }
 
     /** The startup question has no request, says what a yes keeps, and what each answer means. */

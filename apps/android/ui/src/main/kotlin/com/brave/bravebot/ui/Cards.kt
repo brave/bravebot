@@ -319,9 +319,7 @@ fun cardOf(card: ScreenCard, said: Said): CardState {
             offered = offered,
             enabled = card.answers.enabled,
             afterReading = card.answers.afterReading,
-            // The agent's questions are sent only once some question has an answer, which the presenter
-            // says in the card and not in the control, since declining needs none.
-            yesEnabled = card.answers.yesEnabled && ((body as? CardBody.Ask)?.answered ?: true),
+            yesEnabled = card.answers.yesEnabled,
             approve = if (offered && yes != null) said.label(yes).runs() else null,
             reject = said.label(no).runs(),
             scrollHint = if (offered && card.answers.enabled && card.answers.afterReading && !card.answers.yesEnabled) {

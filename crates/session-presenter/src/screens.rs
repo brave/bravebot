@@ -510,6 +510,9 @@ fn card(view: &View<'_>, local: &Local, context: &Context<'_>) -> Option<Card> {
     // An answer the platform gave up may still be held by the client, which refuses another to the
     // question until its reply or its deadline, so the card is pending until then.
     let enabled = enabled && !local.answer_given_up(pending.request);
+    // The agent's questions are sent once some question has an answer; declining needs none, so
+    // only the yes waits for it.
+    let answered = !matches!(&body, CardBody::Ask(ask) if !ask.answered);
     Some(Card {
         row: Some(pending.row),
         request: Some(pending.request),
@@ -518,7 +521,10 @@ fn card(view: &View<'_>, local: &Local, context: &Context<'_>) -> Option<Card> {
             offered,
             enabled: offered && enabled,
             after_reading,
-            yes_enabled: offered && enabled && (!after_reading || local.has_read(pending.request)),
+            yes_enabled: offered
+                && enabled
+                && answered
+                && (!after_reading || local.has_read(pending.request)),
         },
     })
 }

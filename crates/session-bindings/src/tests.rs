@@ -1075,6 +1075,8 @@ fn an_answer_the_client_will_not_send_says_why_and_sends_nothing() {
         screens,
         connection: _connection,
     } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    // The yes of the agent's questions is open once a question has an answer.
+    presenter.choose(7, 0, 0);
     now(presenter.decide(7, true)).expect("answered");
     assert!(screens.last().is_some_and(|screen| matches!(
         &screen.composer.note,
@@ -2652,7 +2654,12 @@ fn the_recorded_session_reads_completely_and_each_of_its_questions_can_be_answer
         if matches!(card.body, crate::ffi::CardBody::Ask { .. }) {
             // The agent's questions are answered by choosing, and wait for no reading.
             assert!(!card.answers.after_reading, "{:?}", card.answers);
+            // The send waits until some question has an answer.
+            assert!(!card.answers.yes_enabled, "{:?}", card.answers);
             presenter.choose(request, 0, 1);
+            assert!(screens.last().is_some_and(
+                |screen| matches!(&screen.card, Some(card) if card.answers.yes_enabled)
+            ));
             now(presenter.send_answers(request)).expect("answered");
         } else {
             // The yes works once the card has been read to its end, which the platform measures.
