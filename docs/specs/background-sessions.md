@@ -27,8 +27,9 @@ A session that keeps running after the terminal that started it closes: how a pe
 what owns its process, what is recorded about it, how it is listed, how a terminal reattaches, how
 a person sends it its next prompt, and what it does when it needs an answer.
 
-The roster, `bravebot sessions`, `bravebot sessions stop`, `bravebot --bg`, `bravebot attach` and
-`bravebot reply` are built, and the session a background process runs is the session in lines. A
+The roster, `bravebot sessions`, `bravebot sessions stop`, `bravebot sessions rm`, `bravebot --bg`,
+`bravebot attach` and `bravebot reply` are built, and the session a background process runs is the
+session in lines. A
 clause that is built whole names its tests. A clause with a part still to build reads
 `verified-by: none` until all of it lands, and the part not built is the checkout ([BG-14](#BG-14)).
 The supervisor and the restart of a process that ends between turns ([BG-11](#BG-11),
@@ -886,6 +887,32 @@ session is named and placed the same way in both front ends.
 `verified-by: bravebot_ui_bridge::background::an_empty_or_absent_background_roster_lists_no_sessions`
 `verified-by: bravebot_session::listing::a_control_character_in_a_roster_row_is_pictured`
 `verified-by: by-construction (the bridge sends the groups with their headings, order, counts and state words, which the tests above hold, and the desktop renderer is not a crate this workspace compiles, so ui/scripts/background-list.test.mjs holds that it reads the sessions in the order sent and the copied line; ui/scripts/drive-background-sessions.mjs drives the section in a real window against a mocked background.list: the headings and counts, a row's id, name, time and state, the 28-column cut, the selected row's directory and prompt, the selected row moving under its new heading, the copy button as its only action writing bravebot attach and the short id, every row and the copy button sending the bridge nothing but background.list so no row control starts, replies to or stops a session, no reads while the list is hidden, and no section while the roster is empty)`
+
+<a id="BG-18"></a>
+### BG-18: `sessions rm` drops a stopped or interrupted session's roster entry, and refuses a running one
+
+`bravebot sessions rm <id>` removes the entry `<id>` names from the roster: the whole of its
+directory under `~/.bravebot/jobs/` (BG-4), nothing else. It is refused, naming the session and the
+command to use instead, while a process holds the entry's lock, which is the session reading
+`working`, `needs input` or `idle` (BG-6), and nothing is removed. A `stopped` or `interrupted`
+entry, where nothing holds the lock, is removed either way: what decides is whether a process is
+running and not which of the two dead words the state happens to read as. An id that names no
+entry, and one `rm` just removed, are both told there is no such session.
+
+The record a session resumes from is kept apart from the roster (BG-4, [sessions.md](sessions.md)),
+so removal never reaches it: `--resume` and `bravebot sessions import` go on finding and reading
+what they did before `rm`, from a process this id no longer starts in the background. A checkout a
+session made for itself ([BG-14](#BG-14), not built) is not removed by this either, since nothing
+here is a file tool and nothing reads what a checkout holds.
+
+**Why.** A roster with no way to remove an entry only grows. Refusing a running session keeps that
+decision with `stop`, which already asks it of the process, and limits `rm` to telling the roster
+to forget a directory nothing is using, so it cannot be made to kill running work to make room in
+a list.
+
+`verified-by: bravebot_session::jobs::a_live_entry_refuses_removal_and_a_dead_one_is_removed_whole`
+`verified-by: bravebot_session::jobs::an_interrupted_entry_is_removed_the_same_as_a_stopped_one`
+`verified-by: bravebot_cli::running::sessions_rm_refuses_a_running_session_and_removes_a_stopped_one`
 
 ## What this changes in other specs
 

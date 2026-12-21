@@ -849,6 +849,32 @@ impl Roster {
         })
     }
 
+    /// Remove the roster entry for `id`, for a session that is not running (BG-18).
+    ///
+    /// What decides is whether a process holds the entry's lock, the same fact [`Seen::state`]
+    /// reads `stopped` and `interrupted` from (BG-6): either way nothing is running, so removal is
+    /// not kept to the word `stopped` alone. A running session is refused and nothing of it is
+    /// touched, so the person stopping it is a decision `bravebot sessions stop` makes and this
+    /// call never does by removing a directory a live process still writes to.
+    ///
+    /// The record a session resumes from is kept where `sessions.md` describes it and not in the
+    /// roster (BG-4), so removing the entry never touches it: `--resume` goes on finding and
+    /// reading what it did before. An id that never named an entry, and one this call just
+    /// removed, both read `Missing`.
+    pub fn remove(&self, id: &str) -> std::io::Result<Removed> {
+        let Some(seen) = self.get(id) else {
+            return Ok(Removed::Missing);
+        };
+        if seen.live {
+            return Ok(Removed::Running);
+        }
+        let Some(directory) = self.directory_of(id) else {
+            return Ok(Removed::Missing);
+        };
+        std::fs::remove_dir_all(&directory)?;
+        Ok(Removed::Removed)
+    }
+
     /// Signal the process group `pid` leads and wait for the lock of `id` to be released.
     /// `false` where `pid` names no group.
     fn end_process(&self, id: &str, pid: u32, grace: std::time::Duration) -> std::io::Result<bool> {
@@ -914,6 +940,17 @@ pub enum Stopped {
     Stopped,
     /// Nothing was running; the entry reads as stopped.
     AlreadyNotRunning,
+}
+
+/// What removing an entry did (BG-18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removed {
+    /// There was no such entry.
+    Missing,
+    /// The session is running; nothing was removed.
+    Running,
+    /// The directory is gone.
+    Removed,
 }
 
 /// Make this process the leader of a session and process group of its own, with no terminal.
@@ -1635,6 +1672,54 @@ mod tests {
         assert!(roster.claim(A).expect("claim").is_some());
     }
 
+    /// BG-18: a live entry refuses removal and keeps its directory; once nothing holds the lock,
+    /// removing it drops the directory whole, and removing it again, or an id that never was one,
+    /// reports there is no such entry.
+    ///
+    /// Rejects an implementation that removes a running entry (the regression the issue is about),
+    /// and one that leaves files behind under the directory once it reports `Removed`.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_live_entry_refuses_removal_and_a_dead_one_is_removed_whole() {
+        let (_dir, roster) = roster();
+        roster.publish(&job(A)).expect("published");
+        let lease = roster.claim(A).expect("claim").expect("free");
+
+        assert_eq!(roster.remove(A).expect("checked"), Removed::Running);
+        assert!(roster.get(A).is_some(), "a running entry was removed");
+
+        drop(lease);
+        assert_eq!(roster.remove(A).expect("removed"), Removed::Removed);
+        assert!(roster.get(A).is_none(), "the entry was not removed");
+        assert!(
+            !roster.root.join(A).exists(),
+            "the directory was left behind"
+        );
+
+        assert_eq!(roster.remove(A).expect("checked"), Removed::Missing);
+        assert_eq!(roster.remove(B).expect("checked"), Removed::Missing);
+    }
+
+    /// BG-18: an entry whose process ended mid-turn, which reads `interrupted` rather than
+    /// `stopped` (BG-6), is removed the same way as one that was stopped on purpose: what decides
+    /// is whether a process holds the lock, not which of the two dead words the state happens to
+    /// read as.
+    ///
+    /// Rejects an implementation that refuses removal of anything but a `job.state` of exactly
+    /// `Stopped`.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_interrupted_entry_is_removed_the_same_as_a_stopped_one() {
+        let (_dir, roster) = roster();
+        let mut working = job(A);
+        working.is(State::Working, None);
+        roster.publish(&working).expect("published");
+        assert_eq!(roster.get(A).expect("entry").state(), State::Interrupted);
+
+        assert_eq!(roster.remove(A).expect("removed"), Removed::Removed);
+        assert!(roster.get(A).is_none());
+    }
+
     /// An id from a command line names a directory, so it cannot name another one.
     #[test]
     fn an_id_that_is_a_path_names_nothing() {
@@ -1657,6 +1742,7 @@ mod tests {
                     .is_err(),
                 "{id:?}"
             );
+            assert!(matches!(roster.remove(id), Ok(Removed::Missing)), "{id:?}");
         }
     }
 
