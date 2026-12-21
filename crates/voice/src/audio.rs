@@ -50,7 +50,15 @@ pub trait AudioIO: Send {
     fn queue_playback(&mut self, samples: &[i16]);
 
     /// Immediately discard queued playback audio (used on barge-in when the user interrupts).
+    ///
+    /// Discards what the device holds as well as the software queue, so nothing already handed to
+    /// the device keeps playing.
     fn clear_playback(&mut self);
+
+    /// How many samples handed to [`AudioIO::queue_playback`] the speaker has not played yet: the
+    /// software queue and what the device still holds. A barge-in reads it before clearing to
+    /// learn how much of the reply the person heard.
+    fn pending_playback(&self) -> usize;
 
     /// Mute or unmute microphone capture.
     fn set_muted(&mut self, muted: bool);
@@ -222,18 +230,24 @@ impl AudioIO for NativeAudio {
         self.inner.clear_playback();
     }
 
+    fn pending_playback(&self) -> usize {
+        self.inner.pending_playback()
+    }
+
     fn set_muted(&mut self, muted: bool) {
         self.inner.set_muted(muted);
     }
 }
 
-/// Headless in-memory [`AudioIO`] implementation for unit and integration tests.
+/// Headless in-memory [`AudioIO`] implementation for unit and integration tests. Its speaker
+/// plays nothing, so every sample queued since the last clear is still pending.
 #[derive(Debug, Default)]
 pub struct NullAudio {
     pub mic_queue: VecDeque<i16>,
     pub played: Vec<i16>,
     pub clear_count: usize,
     pub muted: bool,
+    pub pending: usize,
 }
 
 impl AudioIO for NullAudio {
@@ -247,10 +261,16 @@ impl AudioIO for NullAudio {
 
     fn queue_playback(&mut self, samples: &[i16]) {
         self.played.extend_from_slice(samples);
+        self.pending += samples.len();
     }
 
     fn clear_playback(&mut self) {
         self.clear_count += 1;
+        self.pending = 0;
+    }
+
+    fn pending_playback(&self) -> usize {
+        self.pending
     }
 
     fn set_muted(&mut self, muted: bool) {
@@ -293,7 +313,9 @@ mod tests {
 
         audio.queue_playback(&[1, 2, 3]);
         assert_eq!(audio.played, vec![1, 2, 3]);
+        assert_eq!(audio.pending_playback(), 3);
         audio.clear_playback();
         assert_eq!(audio.clear_count, 1);
+        assert_eq!(audio.pending_playback(), 0);
     }
 }

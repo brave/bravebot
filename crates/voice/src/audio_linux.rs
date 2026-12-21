@@ -8,7 +8,7 @@ use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, MAX_PLAYBACK_SAMPLE
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -31,6 +31,8 @@ type FnSetParams =
 type FnReadi = unsafe extern "C" fn(*mut SndPcmT, *mut c_void, SndPcmUframesT) -> SndPcmSframesT;
 type FnWritei = unsafe extern "C" fn(*mut SndPcmT, *const c_void, SndPcmUframesT) -> SndPcmSframesT;
 type FnPrepare = unsafe extern "C" fn(*mut SndPcmT) -> c_int;
+type FnDrop = unsafe extern "C" fn(*mut SndPcmT) -> c_int;
+type FnDelay = unsafe extern "C" fn(*mut SndPcmT, *mut SndPcmSframesT) -> c_int;
 type FnClose = unsafe extern "C" fn(*mut SndPcmT) -> c_int;
 
 struct AlsaFns {
@@ -40,6 +42,8 @@ struct AlsaFns {
     readi: FnReadi,
     writei: FnWritei,
     prepare: FnPrepare,
+    drop_pending: FnDrop,
+    delay: FnDelay,
     close: FnClose,
 }
 
@@ -74,6 +78,12 @@ impl AlsaFns {
         // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let prepare = unsafe { load_sym(handle, c"snd_pcm_prepare") }?;
         // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let drop_pending = unsafe { load_sym(handle, c"snd_pcm_drop") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let delay = unsafe { load_sym(handle, c"snd_pcm_delay") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let close = unsafe { load_sym(handle, c"snd_pcm_close") }?;
         Ok(Self {
             handle,
@@ -82,6 +92,8 @@ impl AlsaFns {
             readi,
             writei,
             prepare,
+            drop_pending,
+            delay,
             close,
         })
     }
@@ -101,28 +113,49 @@ impl Drop for AlsaFns {
 pub(crate) struct LinuxAudio {
     capture: Arc<Mutex<VecDeque<i16>>>,
     playback: Arc<Mutex<VecDeque<i16>>>,
+    /// Samples the worker holds past the software queue: its current chunk and what the device
+    /// has buffered. Updated by the worker on every pass.
+    device_pending: Arc<AtomicUsize>,
+    /// Set by `clear_playback`; the worker drops the device's buffered audio when it sees it.
+    flush: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+}
+
+/// The state the ALSA worker thread shares with [`LinuxAudio`].
+struct Shared {
+    capture: Arc<Mutex<VecDeque<i16>>>,
+    playback: Arc<Mutex<VecDeque<i16>>>,
+    device_pending: Arc<AtomicUsize>,
+    flush: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
 }
 
 impl LinuxAudio {
     pub(crate) fn open() -> Result<Self, AudioError> {
         let capture = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
         let playback = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
+        let device_pending = Arc::new(AtomicUsize::new(0));
+        let flush = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
 
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), AudioError>>();
-        let cap = Arc::clone(&capture);
-        let play = Arc::clone(&playback);
-        let muted_flag = Arc::clone(&muted);
-        let stop_flag = Arc::clone(&stop);
+        let shared = Shared {
+            capture: Arc::clone(&capture),
+            playback: Arc::clone(&playback),
+            device_pending: Arc::clone(&device_pending),
+            flush: Arc::clone(&flush),
+            muted: Arc::clone(&muted),
+            stop: Arc::clone(&stop),
+        };
 
         let worker = thread::Builder::new()
             .name("bravebot-audio-alsa".to_string())
             .spawn(move || {
-                run_alsa_loop(&cap, &play, &muted_flag, &stop_flag, &ready_tx);
+                run_alsa_loop(&shared, &ready_tx);
             })
             .map_err(|err| AudioError::Stream(err.to_string()))?;
 
@@ -133,6 +166,8 @@ impl LinuxAudio {
         Ok(Self {
             capture,
             playback,
+            device_pending,
+            flush,
             muted,
             stop,
             worker: Some(worker),
@@ -213,13 +248,19 @@ fn open_alsa_streams(alsa: &AlsaFns) -> Result<(*mut SndPcmT, *mut SndPcmT), Aud
     Ok((cap_pcm, play_pcm))
 }
 
-fn run_alsa_loop(
-    capture: &Arc<Mutex<VecDeque<i16>>>,
-    playback: &Arc<Mutex<VecDeque<i16>>>,
-    muted: &Arc<AtomicBool>,
-    stop: &Arc<AtomicBool>,
-    ready_tx: &std::sync::mpsc::Sender<Result<(), AudioError>>,
-) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop over one capture and playback pair"
+)]
+fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), AudioError>>) {
+    let Shared {
+        capture,
+        playback,
+        device_pending,
+        flush,
+        muted,
+        stop,
+    } = shared;
     let alsa = match AlsaFns::load() {
         Ok(fns) => fns,
         Err(err) => {
@@ -243,6 +284,24 @@ fn run_alsa_loop(
 
     while !stop.load(Ordering::Relaxed) {
         let mut did_work = false;
+        if flush.swap(false, Ordering::AcqRel) {
+            // Barge-in: drop what the device holds and the chunk being written, so nothing handed
+            // to the device keeps playing.
+            out_buf.clear();
+            out_offset = 0;
+            // SAFETY: `play_pcm` is an open ALSA playback stream; `snd_pcm_drop` stops it at once
+            // and discards its frames.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            unsafe {
+                let _ = (alsa.drop_pending)(play_pcm);
+            }
+            // SAFETY: `play_pcm` is the same open stream, and `snd_pcm_prepare` makes it ready for
+            // the next write.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            unsafe {
+                let _ = (alsa.prepare)(play_pcm);
+            }
+        }
         // SAFETY: `cap_pcm` is open and `in_buf` has capacity for `CHUNK_SAMPLES` mono `i16` frames.
         let read_n = unsafe {
             (alsa.readi)(
@@ -307,6 +366,20 @@ fn run_alsa_loop(
             // and let the loop sleep instead of spinning or dropping samples.
         }
 
+        let mut delayed: SndPcmSframesT = 0;
+        // SAFETY: `play_pcm` is an open ALSA playback stream and `delayed` is a valid out-pointer.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let delay_err = unsafe { (alsa.delay)(play_pcm, &mut delayed) };
+        let in_device = if delay_err < 0 {
+            0
+        } else {
+            usize::try_from(delayed).unwrap_or(0)
+        };
+        device_pending.store(
+            out_buf.len().saturating_sub(out_offset) + in_device,
+            Ordering::Release,
+        );
+
         if !did_work {
             thread::sleep(Duration::from_millis(5));
         }
@@ -348,6 +421,13 @@ impl AudioIO for LinuxAudio {
         if let Ok(mut q) = self.playback.lock() {
             q.clear();
         }
+        self.device_pending.store(0, Ordering::Release);
+        self.flush.store(true, Ordering::Release);
+    }
+
+    fn pending_playback(&self) -> usize {
+        let queued = self.playback.lock().map_or(0, |q| q.len());
+        queued + self.device_pending.load(Ordering::Acquire)
     }
 
     fn set_muted(&mut self, muted: bool) {

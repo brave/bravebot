@@ -58,9 +58,11 @@ impl Lane for ClientCommand {
         matches!(self, Self::SendAudio(_))
     }
 
-    /// A barge-in cancel is sent before microphone audio that a slow network has not taken yet.
+    /// A barge-in cancel and the truncation that goes with it are sent before microphone audio
+    /// that a slow network has not taken yet. Each goes to the front, so the session queues the
+    /// truncation first and the cancel last, and the cancel is written first.
     fn urgent(&self) -> bool {
-        matches!(self, Self::CancelResponse)
+        matches!(self, Self::CancelResponse | Self::TruncateItem { .. })
     }
 }
 
@@ -75,7 +77,8 @@ impl Lane for Incoming {
         matches!(
             self,
             Self::Event(
-                ProviderEvent::AssistantAudioDelta(_) | ProviderEvent::AssistantTextDelta { .. }
+                ProviderEvent::AssistantAudioDelta { .. }
+                    | ProviderEvent::AssistantTextDelta { .. }
             )
         )
     }
@@ -484,6 +487,15 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
         ClientCommand::CommitAudio => vec![json!({ "type": "input_audio_buffer.commit" })],
         ClientCommand::ClearAudio => vec![json!({ "type": "input_audio_buffer.clear" })],
         ClientCommand::CancelResponse => vec![json!({ "type": "response.cancel" })],
+        ClientCommand::TruncateItem {
+            item_id,
+            audio_end_ms,
+        } => vec![json!({
+            "type": "conversation.item.truncate",
+            "item_id": item_id,
+            "content_index": 0,
+            "audio_end_ms": audio_end_ms
+        })],
         ClientCommand::SendToolResult { call_id, output } => vec![
             json!({
                 "type": "conversation.item.create",
@@ -502,6 +514,15 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
 
 fn field_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The id of the response a lifecycle event names: `response.id`, or a top-level `response_id`.
+fn response_id_of(value: &Value) -> String {
+    value
+        .pointer("/response/id")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| field_str(value, "response_id"))
+        .to_string()
 }
 
 fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
@@ -580,11 +601,24 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 return Ok(None);
             };
             let samples = decode_pcm16_base64(b64)?;
-            Ok((!samples.is_empty()).then_some(ProviderEvent::AssistantAudioDelta(samples)))
+            Ok(
+                (!samples.is_empty()).then(|| ProviderEvent::AssistantAudioDelta {
+                    response_id: field_str(&value, "response_id").to_string(),
+                    item_id: field_str(&value, "item_id").to_string(),
+                    samples,
+                }),
+            )
         }
         "response.output_audio.done" => Ok(Some(ProviderEvent::AssistantAudioDone)),
         "response.function_call_arguments.done" => Ok(parse_function_call_done(&value)),
-        "response.done" => Ok(Some(ProviderEvent::ResponseDone)),
+        "response.created" => Ok(Some(ProviderEvent::ResponseCreated {
+            response_id: response_id_of(&value),
+        })),
+        // A cancelled response ends with `response.done` and a status of `cancelled`. A server
+        // that reports the cancellation as an event of its own ends it the same way.
+        "response.done" | "response.cancelled" => Ok(Some(ProviderEvent::ResponseDone {
+            response_id: response_id_of(&value),
+        })),
         "error" => {
             let message = value
                 .pointer("/error/message")
@@ -845,7 +879,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             audio,
-            Some(ProviderEvent::AssistantAudioDelta(vec![10, -20, 30]))
+            Some(ProviderEvent::AssistantAudioDelta {
+                response_id: String::new(),
+                item_id: String::new(),
+                samples: vec![10, -20, 30],
+            })
         );
 
         let call = parse_server_event(
@@ -876,6 +914,36 @@ mod tests {
             audio += 1;
         }
         assert_eq!(audio, OUTGOING_BOUND - 1, "the oldest audio made room");
+    }
+
+    /// On a barge-in the session queues the truncate and then the cancel. Both go ahead of
+    /// microphone audio still waiting for the network, the cancel is written first, and neither
+    /// is dropped when the queue is full of audio. Rejects a truncate queued behind that audio,
+    /// which leaves the server's item holding speech the person did not hear until the audio is
+    /// sent.
+    #[test]
+    fn a_barge_in_cancel_and_truncate_are_written_before_waiting_microphone_audio() {
+        let queue = Queue::new(OUTGOING_BOUND);
+        for _ in 0..OUTGOING_BOUND {
+            queue.push(ClientCommand::SendAudio(vec![1; 4])).unwrap();
+        }
+        let truncate = ClientCommand::TruncateItem {
+            item_id: "item_1".to_string(),
+            audio_end_ms: 100,
+        };
+        queue.push(truncate.clone()).unwrap();
+        queue.push(ClientCommand::CancelResponse).unwrap();
+        assert_eq!(queue.pop(), Some(ClientCommand::CancelResponse));
+        assert_eq!(queue.pop(), Some(truncate));
+        let mut audio = 0;
+        while let Some(command) = queue.pop() {
+            assert!(
+                matches!(command, ClientCommand::SendAudio(_)),
+                "{command:?}"
+            );
+            audio += 1;
+        }
+        assert_eq!(audio, OUTGOING_BOUND - 2, "the oldest audio made room");
     }
 
     /// A write that times out closes the socket before its error is queued, so the reader thread
@@ -934,6 +1002,64 @@ mod tests {
         assert!(
             matches!(&outcome, Some(VoiceError::Protocol(msg)) if msg.contains("timed out")),
             "expected the write timeout, got {outcome:?}"
+        );
+    }
+
+    /// The truncate names the item and the heard duration, and the content part the audio is in.
+    /// Rejects a payload with a wrong type, a missing `content_index` (the API refuses it), or the
+    /// duration under another key.
+    #[test]
+    fn encodes_a_truncate_with_the_item_and_the_heard_milliseconds() {
+        let payloads = encode_client_command(ClientCommand::TruncateItem {
+            item_id: "item_9".to_string(),
+            audio_end_ms: 1250,
+        });
+        assert_eq!(
+            payloads,
+            [json!({
+                "type": "conversation.item.truncate",
+                "item_id": "item_9",
+                "content_index": 0,
+                "audio_end_ms": 1250
+            })]
+        );
+    }
+
+    /// The response lifecycle and the ids on audio are read from the events the API sends.
+    /// Rejects a parser that ignores `response.created` or `response.cancelled`, which leaves no
+    /// way to know whether a response is active, or that drops the ids a truncate needs.
+    #[test]
+    fn parses_the_response_lifecycle_and_the_ids_on_audio() {
+        assert_eq!(
+            parse_server_event(r#"{"type":"response.created","response":{"id":"resp_7"}}"#)
+                .unwrap(),
+            Some(ProviderEvent::ResponseCreated {
+                response_id: "resp_7".to_string()
+            })
+        );
+        for raw in [
+            r#"{"type":"response.done","response":{"id":"resp_7","status":"cancelled"}}"#,
+            r#"{"type":"response.cancelled","response_id":"resp_7"}"#,
+        ] {
+            assert_eq!(
+                parse_server_event(raw).unwrap(),
+                Some(ProviderEvent::ResponseDone {
+                    response_id: "resp_7".to_string()
+                }),
+                "{raw}"
+            );
+        }
+        let b64 = encode_pcm16_base64(&[1, 2]);
+        assert_eq!(
+            parse_server_event(&format!(
+                r#"{{"type":"response.output_audio.delta","response_id":"resp_7","item_id":"item_3","delta":"{b64}"}}"#
+            ))
+            .unwrap(),
+            Some(ProviderEvent::AssistantAudioDelta {
+                response_id: "resp_7".to_string(),
+                item_id: "item_3".to_string(),
+                samples: vec![1, 2],
+            })
         );
     }
 

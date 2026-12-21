@@ -15,8 +15,11 @@ pub enum ClientCommand {
     CommitAudio,
     /// Clear buffered input audio.
     ClearAudio,
-    /// Cancel any in-flight assistant audio response (barge-in).
+    /// Cancel the active assistant response (barge-in). Sent only while a response is active.
     CancelResponse,
+    /// Tell the provider how much of an assistant audio item the person heard, so the
+    /// conversation it keeps holds the audio they heard and not the audio generated (barge-in).
+    TruncateItem { item_id: String, audio_end_ms: u64 },
     /// Return the result of a delegated `run_task` call so the voice model can speak it.
     SendToolResult { call_id: String, output: String },
 }
@@ -36,14 +39,20 @@ pub enum ProviderEvent {
     AssistantTextDelta { response_id: String, delta: String },
     /// Completed transcript of what the assistant said aloud.
     AssistantTextDone { response_id: String, text: String },
-    /// 24 kHz mono PCM16 audio chunk for playback.
-    AssistantAudioDelta(Vec<i16>),
+    /// A model response started. Its audio and text carry this id until it is done or cancelled.
+    ResponseCreated { response_id: String },
+    /// 24 kHz mono PCM16 audio chunk of one conversation item of a response, for playback.
+    AssistantAudioDelta {
+        response_id: String,
+        item_id: String,
+        samples: Vec<i16>,
+    },
     /// Assistant finished sending audio for the current response.
     AssistantAudioDone,
     /// The voice model requested that bravebot's planner run a task.
     TaskRequested { call_id: String, task: String },
-    /// The current model response finished completely.
-    ResponseDone,
+    /// A model response ended: it finished, or it was cancelled.
+    ResponseDone { response_id: String },
     /// A protocol or server-reported error.
     Error(String),
 }
