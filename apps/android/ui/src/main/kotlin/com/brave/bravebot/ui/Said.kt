@@ -21,6 +21,7 @@ import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
 import uniffi.bravebot_session_bindings.WayOut
 import uniffi.bravebot_session_bindings.addedLineMessage
+import uniffi.bravebot_session_bindings.ambientEntryMessage
 import uniffi.bravebot_session_bindings.approvalStateMessage
 import uniffi.bravebot_session_bindings.askedKindMessage
 import uniffi.bravebot_session_bindings.attachedMessage
@@ -38,7 +39,10 @@ import uniffi.bravebot_session_bindings.labelMessage
 import uniffi.bravebot_session_bindings.linkMessage
 import uniffi.bravebot_session_bindings.notHereMessage
 import uniffi.bravebot_session_bindings.omittedMessage
+import uniffi.bravebot_session_bindings.ownAnswerMessage
 import uniffi.bravebot_session_bindings.previewMessage
+import uniffi.bravebot_session_bindings.programsMessage
+import uniffi.bravebot_session_bindings.questionsMessage
 import uniffi.bravebot_session_bindings.reachMessage
 import uniffi.bravebot_session_bindings.readyInMessage
 import uniffi.bravebot_session_bindings.remarkMessage
@@ -110,6 +114,14 @@ interface Said {
     fun keptLine(text: List<Segment>): Text
 
     fun elided(count: ULong): Text
+
+    fun programs(count: ULong): Text
+
+    fun questions(count: ULong): Text
+
+    fun ownAnswer(header: List<Segment>): Text
+
+    fun ambientEntry(authority: List<Segment>, named: List<Segment>): Text
 }
 
 /** [Said] from the bindings, in the language [language] names each time it is asked. */
@@ -171,4 +183,12 @@ class BindingsSaid(private val language: Language) : Said {
     override fun keptLine(text: List<Segment>) = keptLineMessage(tag, text)
 
     override fun elided(count: ULong) = elidedMessage(tag, count)
+
+    override fun programs(count: ULong) = programsMessage(tag, count)
+
+    override fun questions(count: ULong) = questionsMessage(tag, count)
+
+    override fun ownAnswer(header: List<Segment>) = ownAnswerMessage(tag, header)
+
+    override fun ambientEntry(authority: List<Segment>, named: List<Segment>) = ambientEntryMessage(tag, authority, named)
 }

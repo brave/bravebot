@@ -81,6 +81,14 @@ class FakeSaid : Said {
     override fun keptLine(text: List<Segment>) = said("kept:", text)
 
     override fun elided(count: ULong) = said("elided:$count")
+
+    override fun programs(count: ULong) = said("programs:$count")
+
+    override fun questions(count: ULong) = said("questions:$count")
+
+    override fun ownAnswer(header: List<Segment>) = said("own:", header)
+
+    override fun ambientEntry(authority: List<Segment>, named: List<Segment>) = said("ambient:", authority, named)
 }
 
 /** Content that came from outside, unmarked. */

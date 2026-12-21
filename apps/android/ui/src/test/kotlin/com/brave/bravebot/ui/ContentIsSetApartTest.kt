@@ -8,26 +8,34 @@ package com.brave.bravebot.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.bravebot_session_bindings.AmbientCard
 import uniffi.bravebot_session_bindings.ApprovalState
 import uniffi.bravebot_session_bindings.AskedKind
 import uniffi.bravebot_session_bindings.CallState
 import uniffi.bravebot_session_bindings.CardAnswers as BoundAnswers
 import uniffi.bravebot_session_bindings.CardBody
 import uniffi.bravebot_session_bindings.ChangeLine
+import uniffi.bravebot_session_bindings.ChoiceCard
 import uniffi.bravebot_session_bindings.Confidentiality
 import uniffi.bravebot_session_bindings.FetchCard
 import uniffi.bravebot_session_bindings.Integrity
 import uniffi.bravebot_session_bindings.Intent
 import uniffi.bravebot_session_bindings.LabelAxes
+import uniffi.bravebot_session_bindings.PromptAnswer
+import uniffi.bravebot_session_bindings.PromptCard
 import uniffi.bravebot_session_bindings.PromptShown
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RemarkCard
 import uniffi.bravebot_session_bindings.RowKind
+import uniffi.bravebot_session_bindings.RunCard
+import uniffi.bravebot_session_bindings.RunConfinement
 import uniffi.bravebot_session_bindings.ScreenCall
 import uniffi.bravebot_session_bindings.ScreenCard
 import uniffi.bravebot_session_bindings.ScreenRow
 import uniffi.bravebot_session_bindings.ScreenRowBody
 import uniffi.bravebot_session_bindings.Segment
+import uniffi.bravebot_session_bindings.StageCard
+import uniffi.bravebot_session_bindings.TrustCard
 import uniffi.bravebot_session_bindings.WriteCard
 
 private val said = FakeSaid()
@@ -64,6 +72,8 @@ private fun assertSetApart(what: String, lines: List<Line>, slots: Int) {
     val loose = plain.filter { it in DIRECTION_CONTROLS && it != '\u2068' && it != '\u2069' }
     assertEquals("$what: the app adds no direction control but its isolates", "", loose)
 }
+
+private fun card(body: CardBody) = ScreenCard(1uL, 3uL, body, BoundAnswers(true, true, false, true))
 
 private fun row(body: ScreenRowBody) = ScreenRow(7uL, 1uL, body)
 
@@ -150,12 +160,57 @@ class ContentIsSetApartTest {
         }
     }
 
-    /** A card this screen cannot draw says why, and draws none of its content. */
+    /** A command holds the most content of any card, and each piece is set apart. */
     @Test
-    fun aFetchCardIsNamedAndDrawsNoneOfItsContent() {
-        val fetch = FetchCard(hostile, hostile, hostile, hostile, emptyList(), false, false)
-        val state = cardOf(ScreenCard(4uL, 1uL, CardBody.Fetch(fetch), BoundAnswers(false, true, false, false)), said)
-        assertSetApart("fetch card", state.lines, 0)
-        assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:CANCEL_THE_TURN"), state.lines.map { it.runs.plain() })
+    fun contentOfACommandCardIsSetApartMarkedAndNotReadAsMarkup() {
+        val run = RunCard(
+            summary = hostile,
+            line = hostile,
+            plan = hostile,
+            stages = listOf(StageCard(hostile, hostile, hostile)),
+            directory = hostile,
+            writes = listOf(hostile),
+            protected = true,
+            stdin = hostile,
+            releasesPrivate = true,
+            privateValue = true,
+            requestedScopes = listOf(hostile),
+            ambient = listOf(AmbientCard(hostile, hostile)),
+            confinement = RunConfinement.Confined(hostile, listOf(hostile), listOf(hostile)),
+            unconfined = hostile,
+        )
+        assertSetApart("run card", cardOf(card(CardBody.Run(run)), said).lines, 16)
+        val open = run.copy(confinement = RunConfinement.NotConfined(hostile))
+        assertSetApart("unconfined run card", cardOf(card(CardBody.Run(open)), said).lines, 14)
+    }
+
+    @Test
+    fun contentOfAFetchCardIsSetApartMarkedAndNotReadAsMarkup() {
+        val fetch = FetchCard(hostile, hostile, hostile, hostile, listOf(AmbientCard(hostile, hostile)), true, true)
+        assertSetApart("fetch card", cardOf(card(CardBody.Fetch(fetch)), said).lines, 6)
+    }
+
+    @Test
+    fun contentOfTheTrustCardIsSetApartMarkedAndNotReadAsMarkup() {
+        val trust = TrustCard(hostile, hostile, hostile)
+        assertSetApart("trust card", cardOf(card(CardBody.Trust(trust)).copy(request = null), said).lines, 3)
+    }
+
+    /** The agent's questions and choices are content too, drawn in their own parts of the card. */
+    @Test
+    fun contentOfTheAgentsQuestionsIsSetApartMarkedAndNotReadAsMarkup() {
+        val prompt = PromptCard(
+            hostile,
+            hostile,
+            false,
+            hostile,
+            true,
+            listOf(ChoiceCard(0uL, hostile, hostile)),
+            PromptAnswer.Unanswered,
+        )
+        val state = cardOf(card(CardBody.Ask(listOf(prompt), false)), said)
+        val shown = state.prompts.single()
+        val parts = listOf(shown.header, shown.question, shown.place!!, shown.choices.single().label, shown.choices.single().detail!!, shown.fieldLabel)
+        assertSetApart("ask card", parts.map { Line(Style.Body, it) }, 6)
     }
 }
