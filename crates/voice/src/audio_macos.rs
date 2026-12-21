@@ -112,10 +112,17 @@ struct SharedState {
 }
 
 /// Take `count` samples out of `in_flight`, never below zero.
+// A compare-and-swap loop: `fetch_update` is deprecated for `try_update` in current Rust, which
+// the minimum supported version does not have.
 fn release_in_flight(in_flight: &AtomicUsize, count: usize) {
-    let _ = in_flight.fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-        Some(held.saturating_sub(count))
-    });
+    let mut held = in_flight.load(Ordering::Acquire);
+    loop {
+        let left = held.saturating_sub(count);
+        match in_flight.compare_exchange_weak(held, left, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return,
+            Err(seen) => held = seen,
+        }
+    }
 }
 
 unsafe extern "C" fn input_callback(
