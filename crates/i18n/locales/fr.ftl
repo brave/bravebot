@@ -3259,6 +3259,7 @@ voice-stopped = Mode vocal arrêté.
 voice-status-active = Mode vocal : { $state } (modèle : { $model }, voix : { $voice }, muet : { $muted })
 voice-status-off = Mode vocal : désactivé (lancez /voice ou appuyez sur F7 pour l'activer).
 voice-error = Erreur vocale : { $error }
+voice-audio-unavailable = Le mode vocal a besoin d'un microphone et d'un haut-parleur en état de marche : { $error }. Le mode vocal est désactivé et cette session continue en texte ; saisissez un message, ou lancez /voice pour réessayer.
 voice-muted-yes = oui
 voice-muted-no = non
 command-redraw = Redessiner tout l'écran, pour un terminal qui a été effacé ou réinitialisé

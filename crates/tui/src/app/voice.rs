@@ -393,6 +393,11 @@ pub(super) fn drain_voice_events(
                     .transcript
                     .push(Entry::failure(t!(voice_error, error = message)));
             }
+            VoiceEvent::AudioUnavailable(message) => {
+                session
+                    .transcript
+                    .push(Entry::failure(t!(voice_audio_unavailable, error = message)));
+            }
             VoiceEvent::Stopped => {
                 stopped = true;
             }
@@ -836,6 +841,48 @@ mod tests {
             Decision::Ruled(Ruling::Deny),
             "the connection was not given the session's deny rule"
         );
+    }
+
+    /// A machine whose audio cannot be opened shows the person why, says voice is off and the
+    /// session goes on as text, and leaves no voice handle or indicator behind.
+    ///
+    /// Rejects: an open failure that stops voice with a bare error, leaving the person to guess
+    /// that typing still works, and one that leaves the voice indicator or the handle behind.
+    #[test]
+    fn a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so() {
+        let mut session = test_session();
+        begin_voice(&mut session, voice_config_for(9), |config, rules, trail| {
+            VoiceHandle::start_live_with(config, rules, trail, || {
+                Err(bravebot_voice::AudioError::NoInputDevice)
+            })
+        });
+
+        let mut needs_draw = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.voice_handle().is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "the voice session did not end within ten seconds"
+            );
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let shown = session
+            .transcript
+            .iter()
+            .find(|e| e.speaker == Speaker::Failure)
+            .map(|e| e.text.clone());
+        assert!(shown.is_some(), "the failure was not shown");
+        let shown = shown.unwrap_or_default();
+        assert!(
+            shown.contains("no default microphone device found"),
+            "{shown}"
+        );
+        assert!(shown.contains("continues as text"), "{shown}");
+        assert!(!session.voice_active());
+        assert!(session.voice_handle().is_none());
+        assert!(session.voice().indicator().is_none());
     }
 
     /// A voice config for a plain WebSocket endpoint on `port` of this machine.

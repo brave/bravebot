@@ -80,7 +80,10 @@ impl VoiceUi {
             VoiceEvent::Stopped => {
                 self.reset();
             }
-            VoiceEvent::UserSaid(_) | VoiceEvent::RunTask { .. } | VoiceEvent::Error(_) => {}
+            VoiceEvent::UserSaid(_)
+            | VoiceEvent::RunTask { .. }
+            | VoiceEvent::Error(_)
+            | VoiceEvent::AudioUnavailable(_) => {}
         }
     }
 

@@ -2020,6 +2020,25 @@ model is needed to read it out.
 
 ## Known costs
 
+- **Voice audio uses the system default devices and the operating system's own format
+  conversion (CMD-38).** The voice session opens the default microphone and speaker at 24 kHz mono
+  PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. No
+  device can be chosen by name, and a change of the default device while voice runs is not followed:
+  a device that disappears ends the session on Linux, and on macOS and Windows the session
+  keeps running on a stream that no longer delivers audio. The conversion functions this crate once
+  held were removed because no backend called them.
+- **The Windows and macOS backends do not report a device lost after the open (CMD-38).** winmm
+  results of `waveInPrepareHeader`, `waveInAddBuffer`, `waveOutPrepareHeader` and `waveOutWrite` are
+  dropped, so a failed call sounds like silence. macOS does not ask for microphone permission or check
+  it, so with it denied the indicator reads "listening" and the microphone delivers silence. Both
+  backends are being rewritten for another defect in
+  [#5370](https://github.com/brave/bravebot/issues/5370), and the change to them waits for that.
+- **CoreAudio callbacks take a `Mutex` and can allocate on the audio thread (CMD-38).** A callback
+  that waits on the lock held by the session thread can drop audio.
+- **Playback has no jitter buffer and no pre-roll, and a reply longer than 30 seconds loses its
+  start (CMD-38).** Network jitter is audible as gaps. The oldest samples are dropped past the cap
+  so memory stays bounded.
+
 - **A confirmed voice task's reply goes to the voice model, and the program does not read it
   (CMD-36).** The planner's answer to a task can hold what the planner read from files, the web or
   command output. After the person confirmed the task, up to 2000 characters of that answer go to a
@@ -2593,3 +2612,33 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
 `verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`
+
+<a id="CMD-38"></a>
+### CMD-38: audio that cannot be opened, or stops working, ends voice with a message that says the session continues as text
+
+Voice needs a microphone and a speaker. When the audio library cannot be loaded, no device can be
+opened at 24 kHz mono, the target has no audio backend, or an open device is lost, the voice session
+ends with an audio failure that is not the connection error and is not described as a missing
+microphone when the library is what is missing. The terminal interface shows the audio layer's
+description of what failed, says voice is off and that the session continues as text, and leaves no
+voice indicator or handle behind, so typing a message and `/voice on` both still work. The audio is
+opened before the provider is dialed, so a machine with no audio makes no connection.
+
+On Linux an ALSA error the stream comes back from (an overrun or underrun, a suspend, a signal) is
+recovered with `snd_pcm_recover`, a full device buffer is retried, and a device that is gone, an error
+with no recovery, or ten recoveries in a row that fail end the stream and the session. A successful
+transfer resets the count.
+
+**Why.** Voice that fails by showing "listening" while capturing nothing, or by stopping with an error
+that sends the person to check hardware when a library is missing, leaves nothing to act on. A
+session that cannot use audio can still be used as text.
+
+`verified-by: bravebot_voice::audio::a_missing_audio_library_is_not_described_as_a_missing_microphone`
+`verified-by: bravebot_voice::audio::a_target_with_no_backend_refuses_the_open_as_unsupported`
+`verified-by: bravebot_voice::session::audio_that_cannot_be_opened_ends_the_session_as_unavailable_before_connecting`
+`verified-by: bravebot_voice::session::a_device_lost_mid_session_ends_the_session_and_closes_the_provider`
+`verified-by: bravebot_voice::audio_linux::a_device_that_is_gone_is_lost_at_once_without_asking_alsa_to_recover`
+`verified-by: bravebot_voice::audio_linux::an_overrun_a_suspend_and_a_signal_are_recovered_with_the_reported_error`
+`verified-by: bravebot_voice::audio_linux::a_recovery_that_keeps_failing_ends_the_stream_on_the_tenth_failure`
+`verified-by: bravebot_voice::audio_linux::frames_between_failures_reset_the_count`
+`verified-by: bravebot_tui::app::voice::a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so`

@@ -4747,6 +4747,7 @@ voice-stopped = Voice mode stopped.
 voice-status-active = Voice mode: { $state } (model: { $model }, voice: { $voice }, muted: { $muted })
 voice-status-off = Voice mode: off (run /voice or press F7 to start).
 voice-error = Voice error: { $error }
+voice-audio-unavailable = Voice mode needs a working microphone and speaker: { $error }. Voice is off and this session continues as text; type a message, or run /voice to try again.
 voice-muted-yes = yes
 voice-muted-no = no
 voice-summary-shortened = [The rest of the reply was cut to keep it short.]

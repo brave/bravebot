@@ -113,8 +113,15 @@ pub enum VoiceEvent {
     UserSaid(String),
     AssistantDelta(String),
     AssistantSaid(String),
-    RunTask { call_id: String, task: String },
+    RunTask {
+        call_id: String,
+        task: String,
+    },
     Error(String),
+    /// The microphone or speaker could not be opened, or stopped working. The session ends with
+    /// this, then `StateChanged(Off)` and `Stopped`, and the caller carries on without voice, as
+    /// a text session. Holds the audio layer's own description of what failed.
+    AudioUnavailable(String),
     Stopped,
 }
 
@@ -168,9 +175,9 @@ impl Events {
     }
 
     /// The closing events, queued past the bound so the UI always sees the session end.
-    fn finish(&self, error: Option<String>) {
-        if let Some(message) = error {
-            self.queue.push_final(VoiceEvent::Error(message));
+    fn finish(&self, closing: Option<VoiceEvent>) {
+        if let Some(event) = closing {
+            self.queue.push_final(event);
         }
         self.queue
             .push_final(VoiceEvent::StateChanged(VoiceState::Off));
@@ -214,7 +221,8 @@ impl VoiceHandle {
     ///
     /// Returns immediately in [`VoiceState::Connecting`] so the caller's event loop never blocks
     /// on audio-device setup, DNS, TCP connect, or the TLS/WebSocket handshake. Connection and
-    /// audio failures are delivered as [`VoiceEvent::Error`] followed by [`VoiceEvent::Stopped`].
+    /// connection failures are delivered as [`VoiceEvent::Error`] and audio failures as
+    /// [`VoiceEvent::AudioUnavailable`], each followed by [`VoiceEvent::Stopped`].
     ///
     /// The connection is made under `permissions`, the session's rules, and its gate decisions, and
     /// those of the voice loop after it, go to `sink`, the session's trace (NET-14).
@@ -253,7 +261,7 @@ impl VoiceHandle {
                 let audio = match open_audio() {
                     Ok(audio) => audio,
                     Err(err) => {
-                        event_tx.finish(Some(err.to_string()));
+                        event_tx.finish(Some(VoiceEvent::AudioUnavailable(err.to_string())));
                         return;
                     }
                 };
@@ -264,7 +272,7 @@ impl VoiceHandle {
                 let provider = match connect_provider(&config, &permissions, &mut sink) {
                     Ok(provider) => provider,
                     Err(err) => {
-                        event_tx.finish(Some(err.to_string()));
+                        event_tx.finish(Some(VoiceEvent::Error(err.to_string())));
                         return;
                     }
                 };
@@ -536,6 +544,7 @@ fn run_voice_loop<S: Sink>(
     let mut waiting_for_task = false;
     let mut replies = Replies::default();
     let mut mic_buf: Vec<i16> = Vec::with_capacity(MIC_CHUNK_SAMPLES * 2);
+    let mut audio_lost: Option<VoiceEvent> = None;
 
     loop {
         // 1. Drain UI commands.
@@ -574,6 +583,13 @@ fn run_voice_loop<S: Sink>(
             }
         }
         if should_stop {
+            break;
+        }
+
+        // A device that was removed, or kept failing, captures and plays nothing, which the
+        // reads below cannot tell from silence.
+        if let Some(err) = audio.failure() {
+            audio_lost = Some(VoiceEvent::AudioUnavailable(err.to_string()));
             break;
         }
 
@@ -648,11 +664,11 @@ fn run_voice_loop<S: Sink>(
     }
     audio.clear_playback();
     provider.close();
-    event_tx.finish(
-        event_tx
-            .overflowed()
-            .then(|| "the interface did not keep up with voice events".to_string()),
-    );
+    event_tx.finish(audio_lost.or_else(|| {
+        event_tx.overflowed().then(|| {
+            VoiceEvent::Error("the interface did not keep up with voice events".to_string())
+        })
+    }));
 }
 
 #[cfg(test)]
@@ -1125,6 +1141,127 @@ mod tests {
         assert_eq!(
             release_task_result::<NullSink>(None, "secret planner reply".to_string()),
             TASK_RESULT_WITHHELD
+        );
+    }
+
+    /// An audio device that reports its failure once it has been asked `after` times.
+    struct FailingAudio {
+        asked: usize,
+        after: usize,
+        error: AudioError,
+    }
+
+    impl AudioIO for FailingAudio {
+        fn drain_mic(&mut self, _out: &mut Vec<i16>) {}
+
+        fn queue_playback(&mut self, _samples: &[i16]) {}
+
+        fn clear_playback(&mut self) {}
+
+        fn set_muted(&mut self, _muted: bool) {}
+
+        fn failure(&mut self) -> Option<AudioError> {
+            self.asked += 1;
+            (self.asked > self.after).then(|| self.error.clone())
+        }
+    }
+
+    fn every_event_until_stopped(handle: &VoiceHandle) -> Vec<VoiceEvent> {
+        drain_until(handle, |e| matches!(e, VoiceEvent::Stopped))
+    }
+
+    /// A machine whose audio cannot be opened ends the voice session with the audio layer's
+    /// description of why, as an audio failure and not as a connection error, and dials nothing:
+    /// the endpoint is a port nothing listens on, so a start that reached it would add a
+    /// connection error ahead of `Stopped`.
+    ///
+    /// Rejects: an open failure reported as `Error`, which the person reads as a network problem,
+    /// and a start that connects to the provider before the audio is known to work.
+    #[test]
+    fn audio_that_cannot_be_opened_ends_the_session_as_unavailable_before_connecting() {
+        let config = VoiceConfig {
+            provider: crate::config::VoiceProviderKind::OpenAiRealtime,
+            endpoint: "ws://127.0.0.1:9/realtime".to_string(),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: bravebot_config::Secret::new("sk-unused"),
+            instructions: "x".to_string(),
+        };
+        let mut handle =
+            VoiceHandle::start_live_with(config, Permissions::default(), NullSink, || {
+                Err(AudioError::LibraryUnavailable(
+                    "libasound.so.2: cannot open shared object file".to_string(),
+                ))
+            });
+
+        let events = every_event_until_stopped(&handle);
+
+        assert_eq!(
+            events,
+            [
+                VoiceEvent::StateChanged(VoiceState::Connecting),
+                VoiceEvent::AudioUnavailable(
+                    "the system audio library could not be loaded: libasound.so.2: cannot open shared object file"
+                        .to_string()
+                ),
+                VoiceEvent::StateChanged(VoiceState::Off),
+                VoiceEvent::Stopped,
+            ]
+        );
+        handle.stop_and_join();
+    }
+
+    /// A device that is lost while the session runs ends it with the device's failure, after the
+    /// session has been listening, and the provider is closed.
+    ///
+    /// Rejects: a loop that never asks the device, which goes on sending silence to the model with
+    /// the screen still showing "listening".
+    #[test]
+    fn a_device_lost_mid_session_ends_the_session_and_closes_the_provider() {
+        struct Closing(Arc<AtomicBool>);
+        impl VoiceProvider for Closing {
+            fn send(&mut self, _cmd: ClientCommand) -> Result<(), VoiceError> {
+                Ok(())
+            }
+
+            fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+                Ok(None)
+            }
+
+            fn close(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let closed = Arc::new(AtomicBool::new(false));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(Closing(Arc::clone(&closed))),
+            Box::new(FailingAudio {
+                asked: 0,
+                after: 3,
+                error: AudioError::DeviceLost("ALSA capture failed: No such device".to_string()),
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+
+        let events = every_event_until_stopped(&handle);
+        handle.stop_and_join();
+
+        assert!(
+            events.contains(&VoiceEvent::AudioUnavailable(
+                "the audio device stopped working: ALSA capture failed: No such device".to_string()
+            )),
+            "{events:?}"
+        );
+        assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+        assert!(
+            !events.iter().any(|e| matches!(e, VoiceEvent::Error(_))),
+            "{events:?}"
+        );
+        assert!(
+            closed.load(Ordering::SeqCst),
+            "the provider connection was left open"
         );
     }
 
