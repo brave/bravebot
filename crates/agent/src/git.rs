@@ -2926,6 +2926,7 @@ mod tests {
 
     /// A listing or a diff that exactly fills the answer is whole; the entry after it is what
     /// makes it cut. A planner told a whole answer was cut narrows a question that needed none.
+    /// A diff is checked both where its bytes run out first and where its lines do.
     #[test]
     fn a_listing_or_a_diff_that_fills_the_answer_says_it_was_cut_only_when_more_was_left() {
         let repo = Repo::new("fills");
@@ -2985,6 +2986,34 @@ mod tests {
                 "an empty file added is more than its index line"
             );
             assert_eq!(answer.shown.len(), whole, "a file left out was shown");
+        }
+
+        // A diff of short lines fills its lines long before its bytes. One added file whose patch
+        // is exactly the answer's lines is whole, and a second file after it is what makes it cut.
+        let header = 6; // diff, new file mode, index, ---, +++ and @@ lines
+        let fills = repo.blob(&"a\n".repeat(MAX_LINES - header));
+        let more = repo.blob("b\n");
+        for cut in [false, true] {
+            let mut entries = vec![("100644", "a-lines", fills)];
+            if cut {
+                entries.push(("100644", "b-more", more));
+            }
+            let commit = repo.commit(repo.tree(&entries), &[nothing], T1 + DAY, "lines");
+            repo.point("refs/heads/main", commit);
+            let answer = repo
+                .ask(Query::Diff, Some("HEAD~1..HEAD"), None)
+                .expect("answered");
+            assert!(
+                answer.text.len() < MAX_ANSWER_BYTES,
+                "the lines must run out before the bytes"
+            );
+            assert_eq!(
+                (answer.text.lines().count(), answer.cut),
+                (MAX_LINES, cut),
+                "{cut}"
+            );
+            assert!(!answer.text.contains("b-more"), "{cut}");
+            assert_eq!(answer.shown, ["a-lines"], "a file left out was shown");
         }
     }
 
