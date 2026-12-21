@@ -124,6 +124,45 @@ impl Out<'_> {
         }
         true
     }
+
+    /// Where the answer stands before one file's patch, for [`Out::settle`].
+    pub(super) fn mark(&self) -> Mark {
+        Mark {
+            body: self.text.body.len(),
+            around: self.text.around.len(),
+            lines: self.text.lines,
+            shortened: self.text.shortened,
+            shown: self.shown.len(),
+            printed: self.printed.len(),
+        }
+    }
+
+    /// After one file's patch: where the answer's bytes ran out inside it and an earlier file is
+    /// already in the answer, take the patch back whole, so the answer ends at a file the planner
+    /// has all of and the path of the file left out is not recorded as shown. A patch that is the
+    /// answer's first stays as far as its whole lines fit, since no later page would hold it
+    /// either.
+    pub(super) fn settle(&mut self, mark: &Mark) {
+        if !self.text.over() || mark.shown == 0 {
+            return;
+        }
+        self.text.body.truncate(mark.body);
+        self.text.around.truncate(mark.around);
+        self.text.lines = mark.lines;
+        self.text.shortened = mark.shortened;
+        self.shown.truncate(mark.shown);
+        self.printed.truncate(mark.printed);
+    }
+}
+
+/// What [`Out::mark`] records.
+pub(super) struct Mark {
+    body: usize,
+    around: usize,
+    lines: usize,
+    shortened: bool,
+    shown: usize,
+    printed: usize,
 }
 
 #[derive(Default)]
@@ -136,14 +175,30 @@ pub(super) struct Text {
     pub(super) cut: bool,
     /// Whether a line was shortened at [`MAX_LINE_CHARS`].
     pub(super) shortened: bool,
+    /// The most bytes the body holds, for a question held to any.
+    most: Option<usize>,
+    /// Whether a line was refused because the body would then hold more than `most`.
+    over: bool,
 }
 
 impl Text {
+    /// Hold the body to `most` bytes from here on, each line added whole or not at all.
+    pub(super) fn hold_to(&mut self, most: usize) {
+        self.most = Some(most);
+    }
+
     /// Add a line, shortened past [`MAX_LINE_CHARS`], and say how many of its bytes were shown;
     /// `None` once the answer is full. `content` marks a line of a file's contents.
     pub(super) fn add(&mut self, line: &str, content: bool) -> Option<usize> {
-        if self.lines >= MAX_LINES {
+        if self.lines >= MAX_LINES || self.over {
             self.cut = true;
+            return None;
+        }
+        if let Some(most) = self.most
+            && within(self.body.len(), Self::bytes_of(line), most).is_none()
+        {
+            self.cut = true;
+            self.over = true;
             return None;
         }
         let (end, shortened) = Self::end_of(line);
@@ -170,7 +225,12 @@ impl Text {
     }
 
     pub(super) fn full(&self) -> bool {
-        self.lines >= MAX_LINES
+        self.lines >= MAX_LINES || self.over
+    }
+
+    /// Whether a line was refused for the bytes the body may hold, so nothing more is added.
+    pub(super) fn over(&self) -> bool {
+        self.over
     }
 
     /// Where [`Text::add`] stops a line, at a char boundary past [`MAX_LINE_CHARS`], and whether

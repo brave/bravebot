@@ -1280,7 +1280,8 @@ arrives at all.
   buys them is on this list:
 
   - **Set the answer's line and byte counts.** Within the caps `read_git` keeps: 2,000 lines, 2,000
-    characters a line, 20,000 bytes a page of a log with messages, 1 MiB a blob, 4 MiB a side of a
+    characters a line, 20,000 bytes a page of a log with messages, 20,000 bytes a diff or a show of a
+    commit, tag or file, 1 MiB a blob, 4 MiB a side of a
     diff, and the count cap. The planner is shown both numbers for
     any quarantined content ([LABEL-3](#LABEL-3)), and an attacker who owns a file already sets
     them for a read of it.

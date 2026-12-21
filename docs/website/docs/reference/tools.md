@@ -465,7 +465,7 @@ that is shown as far as its whole lines fit and marked as cut, and the next `ski
 with its message and diff, a tag with its message and then its commit, or a file or directory at a
 revision. A file is printed from `offset` for at most `limit` lines, and one that stopped with lines
 left names the `offset` that prints the next of them. `offset` and `limit` given to any other
-question are refused. `diff` compares two commits. Two edits far apart in a file show as two hunks, and a one-line change in a file of up to 4 MiB prints its hunk at the line numbers the file has. A side past 4 MiB is described by its size and named with `read_file` on the working copy and `run`, and a file past 1 MiB that a `search` would read is described by its size and named with the `search` tool on the working copy and `run`, each only where the session holds it. Where a stretch of a file cannot be lined up, the answer says which line ranges differ and gives the lines removed and added as upper limits. A merge is shown without a diff and says which diff to ask for.
+question are refused. `diff` compares two commits. A `diff`, a `show` of a commit or a tag, and a `show` of a file stop at 20,000 bytes: a diff ends at the last file it holds whole and says it was cut, so a `path` or a range narrows it, and a file's lines end at a whole line with the `offset` of the next. Two edits far apart in a file show as two hunks, and a one-line change in a file of up to 4 MiB prints its hunk at the line numbers the file has. A side past 4 MiB is described by its size and named with `read_file` on the working copy and `run`, and a file past 1 MiB that a `search` would read is described by its size and named with the `search` tool on the working copy and `run`, each only where the session holds it. Where a stretch of a file cannot be lined up, the answer says which line ranges differ and gives the lines removed and added as upper limits. A merge is shown without a diff and says which diff to ask for.
 `tags` lists tags newest version first, as `git tag --sort=-v:refname` does, and given a revision
 only those it reaches, as `--merged` does. `search` prints the lines `pattern` matches in the files
 at a revision, as `git grep -n` does. Both page with `skip` as a log does.
@@ -512,7 +512,7 @@ configuration file, `core.worktree`, or a `.git` that is a file, is declined wit
 A revision that names a ref under `worktrees/` or `main-worktree/`, which lives in another
 worktree's directory, is declined the same way.
 So is a status over a split or sparse index, a bare repository, or ignore and attributes files
-named outside the repository. An answer cut by the count, by 2,000 lines, or by the search
+named outside the repository. An answer cut by the count, by 2,000 lines, by 20,000 bytes, or by the search
 deadline says it was cut.
 
 ## `lsp`
