@@ -82,11 +82,11 @@
 /apps/android/gradlew.bat @chrislacy
 /apps/android/gradle/wrapper/ @chrislacy
 /apps/android/app/shared.keystore @chrislacy
-/contrib/android-rust.py @bbondy
-/contrib/check-android-apk.py @bbondy
-/contrib/check-android-deps.py @bbondy
-/contrib/check-android-device.py @bbondy
-/contrib/check-android-modules.py @bbondy
+/contrib/android-rust.py @chrislacy
+/contrib/check-android-apk.py @chrislacy
+/contrib/check-android-deps.py @chrislacy
+/contrib/check-android-device.py @chrislacy
+/contrib/check-android-modules.py @chrislacy
 /contrib/measure-mutants.py @bbondy
 /contrib/check-stale-issue-marks.py @bbondy
 /ui/scripts/check-windows-install.mjs @bbondy
