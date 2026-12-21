@@ -18,7 +18,8 @@ The rule is in [CLAUDE.md](../../../.claude/CLAUDE.md): **in a session with quar
 driver and the planner never have untrusted content in their context.** Quarantine is on for every
 session unless the person turned it off in their own home settings before the session started, or
 typed `--dangerously-disable-quarantine` to start it
-([QUARANTINE-1](../../../docs/specs/quarantine-off.md#QUARANTINE-1)). The driver is
+([QUARANTINE-1](../../../docs/specs/quarantine-off.md#QUARANTINE-1) and
+[QUARANTINE-7](../../../docs/specs/quarantine-off.md#QUARANTINE-7)). The driver is
 `bravebot-core` and `bravebot-agent` both. The planner is the model. This skill answers one
 question about that: **does the guarantee hold in the sessions that keep quarantine on?** A path
 that lets anything but the person turn quarantine off is a violation. A session the person started
