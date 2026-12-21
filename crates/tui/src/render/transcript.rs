@@ -15,6 +15,7 @@ use crate::logo;
 use crate::markdown;
 use crate::select::{Mark, View, Window, fingerprint_after};
 use crate::state::{Bar, Entry, Hit, Laid, Session, Space, Speaker, Target, Tone, TopOfView};
+use crate::syntax;
 use crate::table;
 use crate::text_links::{Found, Marks};
 use crate::theme::{self, Palette};
@@ -38,8 +39,10 @@ use super::{
 /// address cut that way is not one anybody can see the whole of.
 ///
 /// A fenced block is drawn as a block of its own (VIEW-38): a header row where its opening fence
-/// was, then each line as it was written, in the ink of inline code. Nothing in one is read as
-/// markdown, a table or a number, so it is drawn before any of those is tried.
+/// was, then each line as it was written, tokenized by the word the fence named
+/// ([`crate::syntax::fenced`]) and falling back to the ink of inline code for a word that names
+/// no grammar there. Nothing in one is read as markdown, a table or a number, so it is drawn
+/// before any of those is tried.
 pub(super) fn assistant_lines(text: &str, width: u16, marks: Marks) -> Vec<Line<'static>> {
     assistant_laid(text, width, marks, false).0
 }
@@ -147,11 +150,9 @@ pub(super) fn assistant_laid(
             for (offset, line) in body.into_iter().enumerate() {
                 // A tab is laid out as width here, since the screen would draw none of it.
                 let words = printable(&line.replace('\t', "    "));
-                lines.push(Line::from(vec![
-                    lead(at + 1 + offset),
-                    Span::raw("  "),
-                    Span::styled(words, ink),
-                ]));
+                let mut spans = vec![lead(at + 1 + offset), Span::raw("  ")];
+                spans.extend(syntax::fenced(&block.info, &words, ink));
+                lines.push(Line::from(spans));
             }
             at = block.end(source.len());
             continue;
@@ -3245,13 +3246,16 @@ mod tests {
     }
 
     /// VIEW-38: a fenced block is a header where the opening fence was and then its lines as they
-    /// were written, in the ink of inline code, and the closing fence is not drawn. Markers inside
-    /// it are characters and a tab is laid out as width.
+    /// were written, in the ink of inline code where the word the fence named is not one the
+    /// tokenizer knows, and the closing fence is not drawn. Markers inside it are characters and
+    /// a tab is laid out as width. The fence names a word on purpose that
+    /// [`crate::syntax`] has no grammar for, so this stays a test of the block's layout and not
+    /// of tokenizing, which has its own test below.
     #[test]
     fn a_fenced_block_is_drawn_under_a_header_with_its_lines_as_written() {
         let _held = crate::theme::exclusive();
         let rows = reply_rows(
-            "Run it:\n\n```sh\ncargo test *x* a_b_c **y**\n\techo \"$HOME\" `z`\n\n```\nDone.",
+            "Run it:\n\n```plaintext\ncargo test *x* a_b_c **y**\n\techo \"$HOME\" `z`\n\n```\nDone.",
             60,
             true,
         );
@@ -3261,7 +3265,7 @@ mod tests {
             [
                 "\u{23fa} Run it:",
                 "  ",
-                "  sh",
+                "  plaintext",
                 "    cargo test *x* a_b_c **y**",
                 "        echo \"$HOME\" `z`",
                 "    ",
@@ -3272,6 +3276,38 @@ mod tests {
         assert_eq!(rows[3].1, Some(ink));
         assert_eq!(rows[4].1, Some(ink));
         assert_eq!(rows[2].1, Some(dim()));
+    }
+
+    /// VIEW-38: a fence naming a language the tokenizer knows colours a string inside the block
+    /// differently from the identifiers beside it, with the bytes drawn unchanged. Rejects an
+    /// implementation that colours the whole block one ink regardless of its language, and one
+    /// that drops or reorders a character while colouring it.
+    #[test]
+    fn a_fenced_blocks_recognised_language_colours_its_tokens() {
+        let _held = crate::theme::exclusive();
+        let lines = assistant_lines("```sh\necho \"$HOME\"\n```", 60, Marks::references(false));
+        let row = &lines[1];
+        let text: String = row.spans.iter().map(|span| span.content.as_ref()).collect();
+        assert_eq!(
+            text, "    echo \"$HOME\"",
+            "a byte changed while colouring it"
+        );
+        let string_span = row
+            .spans
+            .iter()
+            .find(|span| span.content == "\"$HOME\"")
+            .expect("the quoted word kept its own span");
+        assert_eq!(string_span.style.fg, Some(crate::theme::syntax_string()));
+        let echo_span = row
+            .spans
+            .iter()
+            .find(|span| span.content.trim() == "echo")
+            .expect("the plain word kept its own span");
+        assert_eq!(
+            echo_span.style.fg,
+            Some(markdown::code()),
+            "the plain word lost the block's ordinary ink"
+        );
     }
 
     /// VIEW-38: a block with no closing fence, which is what a reply still arriving is, is drawn the

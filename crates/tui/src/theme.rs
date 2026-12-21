@@ -79,6 +79,29 @@ pub const NOTE_ON_DARK: Rgb = (0x7F, 0xC4, 0xD4);
 /// The same ink on a light background, deeper for the reason brand primary is.
 pub const NOTE_ON_LIGHT: Rgb = (0x2E, 0x7D, 0x8C);
 
+/// A keyword of a fenced block or a write's hunk, coloured by the tokenizer in
+/// [`crate::syntax`], on a dark terminal background.
+///
+/// A shade of its own rather than a reuse of accent or primary: both already carry a meaning on
+/// this same screen (shell mode against ordinary mode, a directory against a file, the line being
+/// typed), and a token this program coloured for an unrelated reason would read as that meaning.
+pub const SYNTAX_KEYWORD_ON_DARK: Rgb = (0x4F, 0xA8, 0xE0);
+
+/// The same ink on a light background, deeper for the reason brand primary is.
+pub const SYNTAX_KEYWORD_ON_LIGHT: Rgb = (0x1D, 0x5E, 0x8C);
+
+/// A string literal of a fenced block or a write's hunk, on a dark terminal background.
+pub const SYNTAX_STRING_ON_DARK: Rgb = (0x8D, 0xC3, 0x6B);
+
+/// The same ink on a light background, deeper for the reason brand primary is.
+pub const SYNTAX_STRING_ON_LIGHT: Rgb = (0x4B, 0x80, 0x2E);
+
+/// A numeric literal of a fenced block or a write's hunk, on a dark terminal background.
+pub const SYNTAX_NUMBER_ON_DARK: Rgb = (0xD9, 0xA6, 0x66);
+
+/// The same ink on a light background, deeper for the reason brand primary is.
+pub const SYNTAX_NUMBER_ON_LIGHT: Rgb = (0x8A, 0x5E, 0x1E);
+
 /// The name of the default theme: follow the terminal, mix only the inks that have to be a shade.
 pub const BRAVE: &str = "brave";
 
@@ -113,6 +136,12 @@ pub struct Palette {
     pub accent: Color,
     pub note: Color,
     pub primary: Color,
+    /// A keyword a fenced block or a write's hunk is tokenized into, by [`crate::syntax`].
+    pub syntax_keyword: Color,
+    /// A string literal a fenced block or a write's hunk is tokenized into.
+    pub syntax_string: Color,
+    /// A numeric literal a fenced block or a write's hunk is tokenized into.
+    pub syntax_number: Color,
     /// Whether the session frame fills with [`Self::background`] before chrome is drawn.
     pub paints_background: bool,
 }
@@ -285,6 +314,32 @@ pub fn note() -> Color {
     with_palette(|p| p.note)
 }
 
+/// A keyword of a fenced block or a write's hunk, where the tokenizer in [`crate::syntax`]
+/// recognised one.
+pub fn syntax_keyword() -> Color {
+    with_palette(|p| p.syntax_keyword)
+}
+
+/// A string literal of a fenced block or a write's hunk.
+pub fn syntax_string() -> Color {
+    with_palette(|p| p.syntax_string)
+}
+
+/// A numeric literal of a fenced block or a write's hunk.
+pub fn syntax_number() -> Color {
+    with_palette(|p| p.syntax_number)
+}
+
+/// A comment of a fenced block or a write's hunk.
+///
+/// Shares the muted ink rather than taking a fourth mixed shade of its own: a comment is text to
+/// read past rather than text to act on, which is exactly what muted already draws, everywhere
+/// else this interface draws it. [`markdown::code`](crate::markdown::code) reuses a role the same
+/// way, for inline code.
+pub fn syntax_comment() -> Color {
+    muted()
+}
+
 /// Brand primary, given the theme in force.
 ///
 /// Under `brave`, named Cyan is a slot the terminal repaints, and it was the same slot on a light
@@ -374,6 +429,9 @@ pub(crate) fn plain_palette() -> Palette {
         accent: Color::Reset,
         note: Color::Reset,
         primary: Color::Reset,
+        syntax_keyword: Color::Reset,
+        syntax_string: Color::Reset,
+        syntax_number: Color::Reset,
         paints_background: false,
     }
 }
@@ -390,6 +448,9 @@ pub fn brave_palette(light: bool) -> Palette {
         accent: accent_on(light),
         note: note_on(light),
         primary: brand_primary_on(light),
+        syntax_keyword: syntax_keyword_on(light),
+        syntax_string: syntax_string_on(light),
+        syntax_number: syntax_number_on(light),
         paints_background: false,
     }
 }
@@ -415,6 +476,30 @@ fn accent_on(light: bool) -> Color {
         ACCENT_ON_LIGHT
     } else {
         ACCENT_ON_DARK
+    })
+}
+
+fn syntax_keyword_on(light: bool) -> Color {
+    rgb(if light {
+        SYNTAX_KEYWORD_ON_LIGHT
+    } else {
+        SYNTAX_KEYWORD_ON_DARK
+    })
+}
+
+fn syntax_string_on(light: bool) -> Color {
+    rgb(if light {
+        SYNTAX_STRING_ON_LIGHT
+    } else {
+        SYNTAX_STRING_ON_DARK
+    })
+}
+
+fn syntax_number_on(light: bool) -> Color {
+    rgb(if light {
+        SYNTAX_NUMBER_ON_LIGHT
+    } else {
+        SYNTAX_NUMBER_ON_DARK
     })
 }
 
@@ -831,6 +916,10 @@ fn named(
     note: Rgb,
     primary: Rgb,
 ) -> Theme {
+    // A named scheme already gives every role its own shade, so a token class borrows the role
+    // its colour already belongs to by convention rather than taking a tenth hand-picked value
+    // per scheme: accent for a keyword, ok for a string, running for a number. None of the three
+    // is `note`, so VIEW-8's distinctness holds here as it does for `brave`.
     Theme::builtin(
         name,
         Palette {
@@ -843,6 +932,9 @@ fn named(
             accent: rgb(accent),
             note: rgb(note),
             primary: rgb(primary),
+            syntax_keyword: rgb(accent),
+            syntax_string: rgb(ok),
+            syntax_number: rgb(running),
             paints_background: true,
         },
     )
@@ -901,6 +993,9 @@ struct UserThemeFile {
     accent: Option<ColourValue>,
     note: Option<ColourValue>,
     primary: Option<ColourValue>,
+    syntax_keyword: Option<ColourValue>,
+    syntax_string: Option<ColourValue>,
+    syntax_number: Option<ColourValue>,
 }
 
 /// One ink in a theme file: a single value, or one value for each terminal background.
@@ -949,6 +1044,9 @@ pub fn parse_user_theme(name: &str, contents: &str) -> Option<Theme> {
     let accent = resolve(file.accent.as_ref(), base.accent)?;
     let note = resolve(file.note.as_ref(), base.note)?;
     let primary = resolve(file.primary.as_ref(), base.primary)?;
+    let syntax_keyword = resolve(file.syntax_keyword.as_ref(), base.syntax_keyword)?;
+    let syntax_string = resolve(file.syntax_string.as_ref(), base.syntax_string)?;
+    let syntax_number = resolve(file.syntax_number.as_ref(), base.syntax_number)?;
     let paints_background = !matches!(background, Color::Reset);
     let adapts = [
         &file.background,
@@ -960,6 +1058,9 @@ pub fn parse_user_theme(name: &str, contents: &str) -> Option<Theme> {
         &file.accent,
         &file.note,
         &file.primary,
+        &file.syntax_keyword,
+        &file.syntax_string,
+        &file.syntax_number,
     ]
     .iter()
     .any(|ink| matches!(ink, Some(ColourValue::Both { .. })));
@@ -977,6 +1078,9 @@ pub fn parse_user_theme(name: &str, contents: &str) -> Option<Theme> {
             accent,
             note,
             primary,
+            syntax_keyword,
+            syntax_string,
+            syntax_number,
             paints_background,
         },
     })
@@ -1196,6 +1300,9 @@ mod tests {
             drawn.accent,
             drawn.note,
             drawn.primary,
+            drawn.syntax_keyword,
+            drawn.syntax_string,
+            drawn.syntax_number,
         ] {
             assert_eq!(ink, Color::Reset, "an ink was chosen: {drawn:?}");
         }
@@ -1378,6 +1485,49 @@ mod tests {
     #[test]
     fn a_light_background_takes_the_deeper_brand_primary() {
         assert_eq!(brand_primary_on(true), Color::Rgb(0x43, 0x4F, 0xCF));
+    }
+
+    /// The three syntax roles are mixed shades under `brave`, like a note or an aside, and not
+    /// one of the sixteen names a terminal repaints: a token coloured for its own reason must not
+    /// read as whatever meaning the terminal's own scheme put behind that slot.
+    #[test]
+    fn syntax_roles_are_shades_and_not_slots_a_terminal_repaints() {
+        let _held = exclusive();
+        apply_brave();
+        for (name, ink) in [
+            ("keyword", syntax_keyword()),
+            ("string", syntax_string()),
+            ("number", syntax_number()),
+        ] {
+            assert!(
+                matches!(ink, Color::Rgb(..)),
+                "a syntax {name} took a named colour, which the terminal chooses: {ink:?}"
+            );
+        }
+    }
+
+    /// The syntax roles follow the sensed background, as muted, accent, note and primary do: the
+    /// shade picked for a dark page washes out on a light one.
+    #[test]
+    fn a_light_background_takes_the_deeper_syntax_roles() {
+        assert_eq!(syntax_keyword_on(false), rgb(SYNTAX_KEYWORD_ON_DARK));
+        assert_eq!(syntax_keyword_on(true), rgb(SYNTAX_KEYWORD_ON_LIGHT));
+        assert_eq!(syntax_string_on(false), rgb(SYNTAX_STRING_ON_DARK));
+        assert_eq!(syntax_string_on(true), rgb(SYNTAX_STRING_ON_LIGHT));
+        assert_eq!(syntax_number_on(false), rgb(SYNTAX_NUMBER_ON_DARK));
+        assert_eq!(syntax_number_on(true), rgb(SYNTAX_NUMBER_ON_LIGHT));
+    }
+
+    /// A named scheme gives every role its own shade already, so the three syntax roles take the
+    /// role already closest in convention rather than a tenth hand-picked value: accent for a
+    /// keyword, ok for a string, running for a number.
+    #[test]
+    fn a_named_schemes_syntax_roles_borrow_its_accent_ok_and_running() {
+        let theme = find("dracula").expect("a builtin theme");
+        let palette = &theme.palette;
+        assert_eq!(palette.syntax_keyword, palette.accent);
+        assert_eq!(palette.syntax_string, palette.ok);
+        assert_eq!(palette.syntax_number, palette.running);
     }
 
     /// A row filled with brand primary is the one place the palette's text ink is wrong: it was
@@ -1633,6 +1783,35 @@ mod tests {
         assert_eq!(theme.palette.fail, Color::Red);
     }
 
+    /// VIEW-16: the three syntax roles are an ink like any other, so a pair composes with `defs`
+    /// and resolves by the sensed background exactly as the nine roles that came before them do,
+    /// and a key a file leaves out inherits `brave`'s own mixed shade rather than `none`.
+    #[test]
+    fn a_user_theme_sets_its_syntax_roles_and_they_pair_by_background() {
+        let _held = exclusive();
+        let file = concat!(
+            "{",
+            "\"syntax_keyword\": \"#112233\",",
+            "\"syntax_string\": { \"dark\": \"#223344\", \"light\": \"#334455\" }",
+            "}"
+        );
+
+        let _background = Background::sensed_as_light(false);
+        let theme = parse_user_theme("mine", file).expect("valid");
+        assert_eq!(theme.palette.syntax_keyword, Color::Rgb(0x11, 0x22, 0x33));
+        assert_eq!(theme.palette.syntax_string, Color::Rgb(0x22, 0x33, 0x44));
+        assert_eq!(
+            theme.palette.syntax_number,
+            brave_palette(false).syntax_number,
+            "a key the file left out took brave's own shade rather than none"
+        );
+        assert!(theme.adapts, "a pair did not mark the theme as adapting");
+
+        let _background = Background::sensed_as_light(true);
+        let on_light = parse_user_theme("mine", file).expect("valid");
+        assert_eq!(on_light.palette.syntax_string, Color::Rgb(0x33, 0x44, 0x55));
+    }
+
     #[test]
     fn defs_are_resolved_once() {
         let theme = parse_user_theme(
@@ -1735,7 +1914,7 @@ mod tests {
 
     /// VIEW-8: the ink a note is drawn in belongs to no other meaning, on either background. The
     /// render test only compares a note with the running ink, so a note ink that the palette shares
-    /// with the background, text, muted, accent, ok, fail or primary ink would pass it.
+    /// with the background, text, muted, accent, ok, fail, primary or a syntax role would pass it.
     #[test]
     fn the_note_ink_is_shared_with_no_other_ink_of_the_brave_palette() {
         for light in [false, true] {
@@ -1749,6 +1928,9 @@ mod tests {
                 ("running", palette.running),
                 ("accent", palette.accent),
                 ("primary", palette.primary),
+                ("syntax_keyword", palette.syntax_keyword),
+                ("syntax_string", palette.syntax_string),
+                ("syntax_number", palette.syntax_number),
             ] {
                 assert_ne!(
                     palette.note, other,

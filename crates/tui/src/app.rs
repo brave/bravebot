@@ -1722,6 +1722,7 @@ pub fn run(
     // about its background on the way in, and that question happens inside the takeover.
     crate::theme::sense_no_color();
     crate::indicator::sense_no_motion();
+    crate::syntax::sense();
     crate::blocks::sense();
     crate::depth::sense();
 

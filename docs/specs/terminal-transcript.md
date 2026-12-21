@@ -26,6 +26,7 @@ governs:
   - crates/tui/src/state/queue.rs
   - crates/tui/src/state/entry.rs
   - crates/tui/src/state/scroller.rs
+  - crates/tui/src/syntax.rs
   - crates/tui/src/theme.rs
   - crates/tui/src/theme_prompt.rs
   - crates/tui/src/list_picker.rs
@@ -1394,27 +1395,48 @@ line closes runs to the end of the reply. A fence of backticks cannot hold a bac
 line that opens with a code span is prose. The block is drawn as a header row where the opening
 fence was, saying what the fence named and cut to the room there is, with the word `copy` at its
 right where the mouse is reported and a click on it copies the block ([MOUSE-27](mouse.md#MOUSE-27);
-`/copy block` does it from the keyboard, [CMD-11](commands.md#CMD-11)), and then each of its lines in
-the ink of inline code under the margin of the reply and two columns further in, with the indent of
-the fence taken off, a tab drawn as four spaces and nothing else changed. The closing fence is not
-drawn. What is inside is not read as markdown, a table, a heading or a number, so a marker in it is
-the character it is and a `#12` in it is not linked ([VIEW-32](#VIEW-32)). A reply still arriving
-draws a block as the finished reply does, closed or not, but for the word `copy`, which comes with the
-end of the round and takes the room at the right of the header, so no row of the screen moves when the
-round ends and the name the fence gave is cut to what the word leaves.
+`/copy block` does it from the keyboard, [CMD-11](commands.md#CMD-11)), and then each of its lines
+under the margin of the reply and two columns further in, with the indent of the fence taken off, a
+tab drawn as four spaces and nothing else changed. The closing fence is not drawn. What is inside is
+not read as markdown, a table, a heading or a number, so a marker in it is the character it is and a
+`#12` in it is not linked ([VIEW-32](#VIEW-32)). A reply still arriving draws a block as the finished
+reply does, closed or not, but for the word `copy`, which comes with the end of the round and takes
+the room at the right of the header, so no row of the screen moves when the round ends and the name
+the fence gave is cut to what the word leaves.
+
+A line's words are tokenized by the word the fence named (`syntax::fenced` in
+`crates/tui/src/syntax.rs`), case
+insensitively and against a closed table of languages. A keyword, a string literal and a numeric
+literal each take their own ink; everything else, and every line of a fence whose word names no
+language in the table, draws in the ink of inline code, which is what every line of every block drew
+before tokenizing existed. `NO_SYNTAX_HIGHLIGHT` in the environment turns tokenizing off on its own,
+the way `NO_MOTION` turns off the spinner without silencing every other colour, and under `NO_COLOR`
+([VIEW-20](#VIEW-20)) all four inks are the terminal's own, like every other role. A line longer than
+the tokenizer's bound draws in the ink of inline code rather than being scanned.
 
 **Why.** A reply is drawn from its lines one at a time, and a line read as prose changes what it
 says. Read as prose, a `*` or `_` in a command makes words italic and vanishes, a `#` makes a comment
 a heading, and a pipe makes a row of code a table. The code a reply asks a person to run has to read
 as it will be run.
 
-The words are a reply's, released for the screen like the rest of it, and the block is drawn after
-no decision about them: the fences are found from the characters that open and close them and
-nothing a block holds is read to decide how it is drawn.
+The words are a reply's, released for the screen like the rest of it, and the block's shape is
+drawn after no decision about them: the fences are found from the characters that open and close
+them, and nothing a block holds is read to decide whether it is a block, a table or a heading, or to
+change a character of it. The ink a word draws in is the one choice that is made from what a block
+holds, and it decides nothing else: a token's class picks one of a closed set of inks, the colour
+never reaches a model, a file or an effect, and the bytes a person is shown are the bytes the fence
+held, in the order it held them, whichever ink each one drew in.
 
 `verified-by: bravebot_tui::render::transcript::a_fenced_block_is_drawn_under_a_header_with_its_lines_as_written`
 `verified-by: bravebot_tui::render::transcript::an_unclosed_block_is_drawn_as_it_will_be_closed_and_a_number_in_one_is_not_a_link`
 `verified-by: bravebot_tui::render::transcript::what_a_block_holds_is_never_a_table_a_heading_or_a_fence`
+`verified-by: bravebot_tui::render::transcript::a_fenced_blocks_recognised_language_colours_its_tokens`
+`verified-by: bravebot_tui::syntax::an_unknown_language_draws_the_whole_line_plain`
+`verified-by: bravebot_tui::syntax::a_known_language_colours_its_keyword_string_and_number`
+`verified-by: bravebot_tui::syntax::tokenizing_never_changes_the_bytes_drawn`
+`verified-by: bravebot_tui::syntax::a_line_past_the_bound_draws_unstyled`
+`verified-by: bravebot_tui::syntax::the_off_switch_leaves_every_span_in_the_callers_style`
+`verified-by: bravebot_tui::theme::syntax_roles_are_shades_and_not_slots_a_terminal_repaints`
 `verified-by: bravebot_tui::markdown::a_fence_closes_on_the_same_character_at_least_as_long`
 `verified-by: bravebot_tui::markdown::a_block_that_is_never_closed_runs_to_the_end_and_a_close_has_nothing_after_it`
 `verified-by: bravebot_tui::markdown::a_line_that_opens_with_a_code_span_is_not_a_fence`
@@ -1760,6 +1782,42 @@ who has used one has used both.
 `verified-by: bravebot_tui::sidebar_prompt::the_sidebar_checklist_has_no_scope_and_ignores_tab`
 `verified-by: bravebot_tui::app::tests::view::tab_in_an_open_effort_picker_switches_the_scope_at_rest_and_under_a_turn`
 `verified-by: bravebot_tui::app::tests::view::the_effort_picker_opened_at_rest_records_by_the_scope_tab_left_it_in`
+
+<a id="VIEW-47"></a>
+### VIEW-47: an added or a removed line of a write's hunk is tokenized by the file's extension, and its sign keeps the ink that already told the hunk apart
+
+Where a write's target names a file, an added or a removed line's body is tokenized by the file's
+extension exactly as a fenced block's is by its fence's word ([VIEW-38](#VIEW-38),
+`syntax::by_extension`), with the sign that opens the line (`+` or `-`) kept in one span of
+its own, in the same ink the whole line drew in before tokenizing existed: the finished colour for an
+addition, the failed colour for a removal. A kept line and the count a condensed hunk elides are never
+tokenized, whatever the extension: both are the quiet half of a hunk, there to be skimmed past rather
+than read, and giving them the same token colours an added or a removed line gets would work against
+that. A write nobody vouched for is not tokenized either, on either kind of line, matching the plain
+hunks the desktop window already draws for one: every row of a quarantined hunk keeps the margin bar
+of [VIEW-3](#VIEW-3), and the token colours this clause would otherwise add must never be able to
+stand for that bar, since a colour can be imitated by the content beside it the way a caption can.
+Leaving a quarantined hunk in the one ink it already drew in, rather than adding a second colour next
+to the bar, is how that holds without asking a reader to tell a decorative colour from the actual
+mark.
+
+The extension is read from the write's own target, the same string the call's line already shows the
+person, and chooses only which closed table of keywords a line's words are compared against: nothing
+it chooses reaches a model, a file or an effect, and an extension the table does not know, or none at
+all, draws every line in the ink it drew in before this clause, unstyled by anything here.
+`NO_SYNTAX_HIGHLIGHT` and `NO_COLOR` apply to a hunk's tokens exactly as [VIEW-38](#VIEW-38) says they
+apply to a fenced block's.
+
+**Why.** A hunk is the thing a person most has to read closely to decide whether a write is right, and
+a long one in one flat colour makes that reading slower than it has to be, the same reason a reply's
+code benefits from it. The sign is read first and fastest, which is what a glance at a diff is for, so
+it keeps the one ink that already carried that meaning rather than taking on the meaning of whatever
+token happens to open the line.
+
+`verified-by: bravebot_tui::render::tests::a_writes_hunks_are_tokenized_by_extension_and_the_sign_keeps_its_ink`
+`verified-by: bravebot_tui::render::tests::kept_and_elided_lines_are_never_tokenized`
+`verified-by: bravebot_tui::render::tests::a_quarantined_writes_hunks_are_not_tokenized`
+`verified-by: bravebot_tui::syntax::an_extension_resolves_case_insensitively_and_an_unknown_one_is_plain`
 
 ## Known costs
 
