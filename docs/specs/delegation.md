@@ -232,6 +232,14 @@ untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 `a_delegates_write_is_approved_on_its_own` in `crates/agent/tests/turn.rs` are the controls for a
 run that holds writing.
 
+A delegate holds a server's grant as its parent does and no more, and a result the person's
+declaration releases ([SERVERS-32](mcp-servers.md#SERVERS-32),
+[SERVERS-33](mcp-servers.md#SERVERS-33)) is released to it from that grant alone. A delegate
+holding no grant for the server has no result, and a delegate has no `vet_content` to read one
+that stayed a reference ([DELEGATE-24](#DELEGATE-24), [MCP-16](mcp.md#MCP-16)).
+
+`verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
+
 <a id="DELEGATE-5"></a>
 ### DELEGATE-5: the prompt belongs to the definition, and the planner writes no word of it
 
@@ -690,6 +698,7 @@ reader holding every tool a reader has, and the narrowing a person wrote would l
 `verified-by: bravebot_core::policy::a_delegate_cannot_give_itself_a_tree_with_a_bound_of_its_own`
 `verified-by: bravebot_core::policy::a_turn_whose_settings_name_no_bound_has_sixty_four_delegates_running`
 `verified-by: bravebot_core::delegate::a_tree_holds_at_most_its_bound_across_every_handle`
+`verified-by: bravebot_core::policy::the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused`
 `verified-by: bravebot_core::delegate::a_place_goes_back_when_the_last_copy_of_its_spec_does`
 `verified-by: bravebot_core::delegate::a_place_goes_back_when_the_delegates_thread_panics`
 `verified-by: bravebot_agent::turn::a_delegate_can_spawn_its_own_delegate_and_the_trail_names_it`
@@ -941,11 +950,17 @@ run took the decision it holds, and the turn's own records are left unnamed. A n
 records reach the trail through every run above it and carry its own number, not the number of
 a run they passed through.
 
+A server declared to be sent the number of the run ([SERVERS-31](mcp-servers.md#SERVERS-31)) is
+sent this same number in each call: the path for a delegate and the word `turn` for the turn's own
+planner, which has no number in the trail. The trail's record of the run is therefore the record
+of what a server was told, and no field is added for it.
+
 `verified-by: bravebot_agent::turn::one_trail_records_the_delegate_and_the_turn_that_spawned_it`
 `verified-by: bravebot_core::delegate::a_description_names_what_it_holds_but_never_the_task`
 `verified-by: bravebot_core::event::a_record_says_which_run_took_the_decision`
 `verified-by: bravebot_session::audit::a_delegates_records_are_named_and_the_turns_own_are_not`
 `verified-by: bravebot_session::audit::the_written_record_names_the_delegate_that_took_the_decision`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
 `verified-by: bravebot_core::delegate::a_delegates_number_is_its_path_from_the_turn`
 `verified-by: bravebot_core::policy::a_delegate_numbers_its_own_delegates_beneath_it`
 `verified-by: bravebot_core::policy::a_refusal_between_two_delegates_leaves_their_numbers_adjacent`
@@ -1716,6 +1731,11 @@ A turn addressed to a worker naming its servers holds those of the session's gra
 list the run could not use is not put to the person for it, and waits for a turn that holds that
 server's grant.
 
+A worker that holds a server whose declaration releases the text of its results
+([SERVERS-32](mcp-servers.md#SERVERS-32), [SERVERS-33](mcp-servers.md#SERVERS-33)) is shown a
+released result as the turn is, because the release is minted for the run that makes the call. A
+worker that holds no grant for the server cannot call it and has no result.
+
 **Why a replacement meets the line.** A server's grant is authority, where a skill is guidance, so
 the line goes with the kind and the tools rather than with the body: a later definition of the same
 name holds only the servers both it and the one it replaced select, and is told what it named and
@@ -1741,6 +1761,8 @@ repeats nothing of the line, since the entry may hold an argv and a variable's v
 `verified-by: bravebot_core::policy::an_addressed_reader_naming_servers_holds_none_and_the_trail_says_why`
 `verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_sent_its_parents_list`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_naming_one_server_is_put_its_list_alone`
+`verified-by: bravebot_agent::mcp::a_delegate_holding_a_trusted_server_sees_its_result_as_the_turn_does`
+`verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
 
 <a id="DELEGATE-25"></a>
 ### DELEGATE-25: a person may stop one delegate, and the turn and the others go on
@@ -2388,12 +2410,17 @@ refusal with its kind. It records each accepted retry confirmation with the task
 delegate cannot start. It records each start the driver makes from the board with the task id and
 the delegate number.
 
+The number is also the one a server declared to be sent the number of the run is told
+([SERVERS-31](mcp-servers.md#SERVERS-31)), so a number a server logged is matched to the trail by
+this name.
+
 `verified-by: bravebot_agent::team_board::a_confirmed_retry_starts_a_fresh_delegate_before_a_tool_free_report`
 `verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
 
 `verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
 `verified-by: bravebot_agent::team_board::the_trail_records_the_board_write_and_each_start_by_task_id_and_delegate_number`
 `verified-by: bravebot_core::policy::a_start_is_recorded_with_the_task_id_and_the_delegate_number_and_no_words`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
 
 <a id="DELEGATE-48"></a>
 ### DELEGATE-48: swarm on and a declared board are the approval of a message route, and nobody is asked per message

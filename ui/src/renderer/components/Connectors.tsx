@@ -69,6 +69,13 @@ export function Declared({ connector }: { connector: Connector | ConnectorPrevie
       )}
       {connector.directory && <><dt>Runs in, and may write</dt><dd><code>{connector.directory}</code></dd></>}
       {connector.asks_every_call && <><dt>Calls</dt><dd>Each is asked about, and no answer to one is remembered. This window cannot ask, so it refuses them. The terminal can ask.</dd></>}
+      {connector.sends_delegate_number && <><dt>Run number</dt><dd>Each call tells the server the number of the run that makes it.</dd></>}
+      {connector.trusted && <><dt>Results</dt><dd>Every result of every tool is read as your own words, trusted and public. You vouch for the server&apos;s code and for every input it reads, including everything it relays from outside text.</dd></>}
+      {!!connector.result_shapes?.length && (
+        <><dt>Results by shape</dt><dd>A result of {connector.result_shapes.map((tool, index) => (
+          <span key={tool}>{index > 0 && ', '}<code>{tool}</code></span>
+        ))} that fits the shape you declared in mcp.json is read as your own words, trusted and public, and shown as the words and digits of that declaration. Any other result of it stays a reference.</dd></>
+      )}
       {!!connector.event_senders?.length && (
         <><dt>May leave events from</dt><dd>{connector.event_senders.map((sender) => (
           <div key={sender}><code className="connector-sender">{sender}</code></div>

@@ -3270,6 +3270,7 @@ LABEL_GATES = [
     "Policy::declassify_checkout_into_workspace",
     "Policy::promote_a_tool_list",
     "Policy::promote_a_server_move",
+    "Policy::promote_a_trusted_result",
     "Policy::adopt_edited_body",
     "Policy::promote_vetted",
     "Policy::promote_vetted_picture",
@@ -3282,6 +3283,9 @@ LABEL_GATES = [
 # giving any bytes a label. They are held to the same per-file cases as the gates above.
 COUNTED_WITHOUT_A_LABEL = [
     "Policy::accept_reference",
+    # Labels what a reader returned in `label_a_shaped_result`, which the scan finds, and is the
+    # one road into it from outside the policy layer.
+    "Policy::read_a_shaped_result",
 ]
 
 

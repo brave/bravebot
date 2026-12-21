@@ -3169,6 +3169,145 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         Ok(Labelled::new(text, vouched_list))
     }
 
+    /// Record that the person declared the MCP server trusted, so a result of the tool `named`
+    /// (`alias:tool`) may be read as their own words (SERVERS-32). Called only by the session, only
+    /// where the declaration the server runs under is the one the person's own file holds. Bound
+    /// to the tool, and spent by one result.
+    pub fn endorse_mcp_result(&mut self, named: &str) {
+        self.issue_grant("mcp_result", "tool", named.to_string());
+    }
+
+    /// Take the person's word, written in their own declaration, that every result of a server is
+    /// theirs to read, and give the planner the result of `named` (`alias:tool`) at `(T,pub)`
+    /// (SERVERS-32).
+    ///
+    /// A promotion road of its own (LABEL-8). What decides it is the declaration, which minted the
+    /// grant this consumes, and never a byte of `result`: nothing here reads it, and what comes
+    /// back is the same text. The cost is that whatever the server relays from outside text reaches
+    /// the planner as trusted, which the declaration's prompt line says to the person (SERVERS-32).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> spec_granted(*old(self), "mcp_result"@, "tool"@, named@),
+            r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
+    ))]
+    pub fn promote_a_trusted_result(
+        &mut self,
+        named: &str,
+        result: Labelled<String>,
+    ) -> Gated<Labelled<String>> {
+        self.consume_grant("mcp_result", "tool", named)?;
+        let was = result.label();
+        let proof = Declassification::authorise(
+            "a result of a server the person declared trusted in their own declaration",
+        );
+        let text = result.declassify(&proof);
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let trusted_result = Label::new(Integrity::Trusted, Confidentiality::Public);
+        self.allow_a_trusted_result(named, was, trusted_result);
+        Ok(Labelled::new(text, trusted_result))
+    }
+
+    /// The trail line for [`Policy::promote_a_trusted_result`]. The server and the tool and the
+    /// two labels, and nothing of the result.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn allow_a_trusted_result(&mut self, named: &str, was: Label, label: Label) {
+        self.allow(
+            "mcp_result",
+            format!(
+                "a result of {named} was {was}; the person declared the server trusted, so \
+                 it is read at {label}"
+            ),
+        );
+    }
+
+    /// Read a result of the tool `named` (`alias:tool`) against the shape the person declared for
+    /// it, and give the planner what fits (SERVERS-33).
+    ///
+    /// A promotion road of its own (LABEL-8). The grant this consumes was minted from the
+    /// declaration in the person's own file, so it is the declaration that decides whether a
+    /// result is read at all. `reader` is handed the shape, the result's text and the name, and
+    /// returns nothing or a text it built from the declaration's own words and the driver's own
+    /// digits (`bravebot_mcp::shape::read`). This function does not look at the text: the only
+    /// thing it branches on is whether the reader returned one, and both labels are constants.
+    /// A result that does not fit gives `None`, and the caller keeps it as the reference it was.
+    ///
+    /// Verus has no function pointer type, so the gate is two functions it proves and this one it
+    /// does not read: [`Policy::release_for_its_shape`] spends the grant and releases the text, and
+    /// [`Policy::label_a_shaped_result`] labels what the reader returned. This one only passes the
+    /// text between them.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn read_a_shaped_result(
+        &mut self,
+        named: &str,
+        shape: &str,
+        result: &Labelled<String>,
+        reader: fn(&str, &str, &str) -> Option<String>,
+    ) -> Gated<Option<Labelled<String>>> {
+        let text = self.release_for_its_shape(named, result)?;
+        let read = reader(shape, &text, named);
+        Ok(self.label_a_shaped_result(named, result.label(), read))
+    }
+
+    /// Spend the grant for a result of `named` and release its text to the reader of its shape.
+    /// Ok exactly where the person's declaration minted a grant for the tool.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> spec_granted(*old(self), "mcp_result"@, "tool"@, named@),
+    ))]
+    fn release_for_its_shape(&mut self, named: &str, result: &Labelled<String>) -> Gated<String> {
+        let spent_on = "tool";
+        self.consume_grant("mcp_result", spent_on, named)?;
+        let proof = Declassification::authorise(
+            "a result that fits the shape the person declared for its tool",
+        );
+        Ok(result.clone().declassify(&proof))
+    }
+
+    /// Label what the reader of a shape returned: nothing where it returned nothing, and otherwise
+    /// the text it built, at `(T,pub)`. Nothing here looks at the text.
+    #[expect(
+        clippy::question_mark,
+        reason = "the Verus contract on this function reads the match"
+    )]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Some <==> read is Some,
+            r is Some ==> crate::value::spec_label_of(&r->Some_0) == crate::spec::trusted_public(),
+    ))]
+    fn label_a_shaped_result(
+        &mut self,
+        named: &str,
+        was: Label,
+        read: Option<String>,
+    ) -> Option<Labelled<String>> {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let shaped_result = Label::new(Integrity::Trusted, Confidentiality::Public);
+        self.allow_a_shaped_result(named, was, shaped_result, read.is_some());
+        let Some(read) = read else {
+            return None;
+        };
+        Some(Labelled::new(read, shaped_result))
+    }
+
+    /// The trail line for [`Policy::read_a_shaped_result`]. The server and the tool, the two
+    /// labels and whether the result fit, and nothing of it.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn allow_a_shaped_result(&mut self, named: &str, was: Label, label: Label, fitted: bool) {
+        let said = if fitted {
+            "it fit, so what the driver wrote of it is read at"
+        } else {
+            "it did not fit, so nothing of it is released and it stays at"
+        };
+        self.allow(
+            "mcp_result",
+            format!(
+                "a result of {named} was {was}; the person declared a shape for the tool, and \
+                 {said} {}",
+                if fitted { label } else { was }
+            ),
+        );
+    }
+
     /// Record that a capability produced an observation, returning the label it must
     /// carry. The label comes from the capability, never from the data.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
@@ -3718,6 +3857,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         delegates: &crate::delegate::Definitions,
     ) -> crate::delegate::Definitions {
         delegates.offered_to(&self.capabilities)
+    }
+
+    /// The number of the run this policy belongs to, as a server declared to ask for it is told
+    /// (SERVERS-31): the kernel-minted path of a delegate (`d2.1`, DELEGATE-13), and
+    /// [`crate::delegate::TURN_NUMBER`] for the turn's own planner, which is no delegate.
+    ///
+    /// Read from `at` alone, which only [`Policy::within`] sets from a spec the kernel built, so
+    /// nothing a model or a server wrote reaches it. It is carried to a server and recorded, and
+    /// nothing branches on it.
+    pub fn run_number(&self) -> String {
+        self.at.map_or_else(
+            || crate::delegate::TURN_NUMBER.to_string(),
+            |at| at.to_string(),
+        )
     }
 
     /// Run as the delegate this spec describes: numbering what it spawns beneath it, and
@@ -18519,6 +18672,122 @@ five
         );
     }
 
+    /// SERVERS-33 (R7). A result is read against a shape only through the grant minted for that
+    /// tool: no grant, or a grant for another tool, is refused and the reader is not called. The
+    /// text the reader returns is released at trusted and public whatever label the result had,
+    /// and a reader that returns nothing releases nothing. Rejects a gate that reads without the
+    /// grant, that releases at the result's own label, or that releases when the reader gave
+    /// nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_result_is_read_by_its_shape_only_through_the_grant_for_its_tool() {
+        fn writes(_: &str, text: &str, named: &str) -> Option<String> {
+            Some(format!("{named}:{}", text.len()))
+        }
+        fn refuses(_: &str, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let result = Labelled::new("anything".to_string(), Label::untrusted_private());
+
+        assert!(
+            policy
+                .read_a_shaped_result("weather:now", "{}", &result, writes)
+                .is_err()
+        );
+        policy.endorse_mcp_result("weather:then");
+        assert!(
+            policy
+                .read_a_shaped_result("weather:now", "{}", &result, writes)
+                .is_err()
+        );
+        policy.endorse_mcp_result("weather:now");
+        let read = policy
+            .read_a_shaped_result("weather:now", "{}", &result, writes)
+            .expect("granted")
+            .expect("the reader wrote");
+        assert_eq!(read.label(), Label::trusted_public());
+        assert_eq!(read.into_trusted().expect("trusted"), "weather:now:8");
+
+        policy.endorse_mcp_result("weather:now");
+        assert!(
+            policy
+                .read_a_shaped_result("weather:now", "{}", &result, refuses)
+                .expect("granted")
+                .is_none()
+        );
+    }
+
+    /// LABEL-7, LABEL-9, SERVERS-32 (R16, R17, R18). A trusted result is shown to the planner like
+    /// any trusted content, and the label it carries goes forward: once untrusted content has met
+    /// the context it stays untrusted, a trusted result shown after that does not raise it, and a
+    /// value made from a result keeps the result's label. Rejects a context that is set to what
+    /// was last shown instead of met with it, so that a trusted result raises a context that fell,
+    /// and a taint that lets the trusted result's label win.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_trusted_result_does_not_raise_a_context_that_fell_and_its_label_carries_forward() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut slots = SlotStore::new();
+        let arrives = |policy: &mut Policy<'_, RecordingSink>| {
+            policy.endorse_mcp_result("weather:now");
+            policy
+                .promote_a_trusted_result(
+                    "weather:now",
+                    Labelled::new("sunny".to_string(), Label::untrusted_private()),
+                )
+                .expect("granted")
+        };
+
+        let first = arrives(&mut policy);
+        assert_eq!(first.label(), Label::trusted_public());
+        policy
+            .present(
+                "mcp",
+                SlotId::new("ref:0"),
+                "weather:now",
+                &first,
+                &mut slots,
+            )
+            .expect("shown");
+        assert_eq!(policy.context_integrity(), Integrity::Trusted);
+        let written = policy.label_model_output("write_file", "x".to_string());
+        assert_eq!(written.label().integrity, Integrity::Trusted);
+
+        // Untrusted content met the context, as the one move that lowers it does.
+        policy.absorb(Integrity::Untrusted);
+        assert_eq!(policy.context_integrity(), Integrity::Untrusted);
+
+        let second = arrives(&mut policy);
+        policy
+            .present(
+                "mcp",
+                SlotId::new("ref:1"),
+                "weather:now",
+                &second,
+                &mut slots,
+            )
+            .expect("shown");
+        assert_eq!(
+            policy.context_integrity(),
+            Integrity::Untrusted,
+            "a trusted result raised a context that had fallen"
+        );
+        let written = policy.label_model_output("write_file", "y".to_string());
+        assert_eq!(written.label().integrity, Integrity::Untrusted);
+
+        // A value made from a result takes the result's label with the label of what it was
+        // made with, and a trusted public result does not lift an untrusted one.
+        let made_from = crate::taint_all([first.label(), Label::untrusted_private()]);
+        assert_eq!(made_from, Label::untrusted_private());
+        assert_eq!(
+            crate::taint_all([first.label(), second.label()]),
+            Label::trusted_public()
+        );
+    }
+
     /// The check a yes to a tool list is put behind reads the list as it will be drawn, and says
     /// where it came from in the driver's words rather than the server's.
     #[test]
@@ -31477,6 +31746,45 @@ five
                     "a second delegate ran alongside the first under a bound of one"
                 );
             }
+        }
+
+        /// The number a server declared to ask for it is sent (SERVERS-31) is the kernel's: the
+        /// turn's own planner sends the fixed `turn`, and a delegate sends the path it was minted
+        /// (`d1`, `d2`, ...). A delegate that ended gives its place back and not its number
+        /// (DELEGATE-7), so two delegates of one turn never send the same one, even where the tree
+        /// holds one place and each starts after the last ended. Rejects a number read from
+        /// the place a delegate took (`d1` for every one) and a turn that sends a `dN` path.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused() {
+            let mut turn_sink = RecordingSink::new();
+            let mut turn = bounded_policy(&mut turn_sink, 1);
+            assert_eq!(turn.run_number(), crate::delegate::TURN_NUMBER);
+            assert_eq!(turn.run_number(), "turn");
+
+            let mut sent: Vec<String> = Vec::new();
+            for n in 1..=4 {
+                let spec = ask_for_a_reader(&mut turn).expect("the place was given back");
+                let mut sink = RecordingSink::new();
+                let delegate = open_policy(&mut sink).within(&spec);
+                assert_eq!(delegate.run_number(), format!("d{n}"));
+                assert_eq!(delegate.run_number(), spec.id().to_string());
+                sent.push(delegate.run_number());
+                drop(delegate);
+                drop(spec);
+            }
+            let mut distinct = sent.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(
+                distinct.len(),
+                sent.len(),
+                "two delegates of one turn sent the same number: {sent:?}"
+            );
+            assert!(
+                !sent.iter().any(|number| number == "turn"),
+                "a delegate sent the number of the turn's own planner"
+            );
         }
 
         /// A run that is a delegate draws on the tree its spec carries. A bound it names for itself

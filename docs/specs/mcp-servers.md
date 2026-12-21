@@ -96,7 +96,8 @@ and records nothing, so a later session asks again. Each call is then put to the
 rule naming the server or the tool ([SERVERS-7](#SERVERS-7)). Bypassing answers both questions and
 records neither ([SERVERS-13](#SERVERS-13)). A declaration can say that every call to its server is
 asked about whatever a rule, an earlier answer or the mode says, and that no answer to one lasts
-([SERVERS-21](#SERVERS-21)). A stdio server the person approved may also ask the person for input
+([SERVERS-21](#SERVERS-21)). A declaration can also ask that each call be sent the number of the
+run that makes it, in the call's `_meta` field ([SERVERS-31](#SERVERS-31)). A stdio server the person approved may also ask the person for input
 while a call waits, as a form the person fills or dismisses, in the terminal clients
 ([SERVERS-28](#SERVERS-28)). A stdio server whose declaration lists senders may also leave events,
 which are held as quarantined text, said to the person as an alias and a count and read only when
@@ -232,7 +233,8 @@ given more than once. A program given by a bare name has `PATH` named for it whe
 to. A directory git would open a repository from is refused, as [SERVERS-10](#SERVERS-10) says.
 `--startup-timeout <seconds>` and `--tool-timeout <seconds>` bound the handshake and each call, on
 either transport ([SERVERS-15](#SERVERS-15)). `--ask-every-call` takes no value and says every call
-to the server is asked about, on either transport ([SERVERS-21](#SERVERS-21)). `--choice
+to the server is asked about, on either transport ([SERVERS-21](#SERVERS-21)). `--send-delegate-number` takes no value and says each
+call is sent the number of the run that makes it, on either transport ([SERVERS-31](#SERVERS-31)). `--choice
 <tool>:<argument>` names an argument of one tool that a choice may fill, is given once for each
 pair, and takes a program that is also given `--ask-every-call` ([SERVERS-22](#SERVERS-22)).
 `--event-sender <name>` names a sender whose events the server may leave, is given once for each
@@ -266,7 +268,7 @@ was recorded, and leaves every other project's as it was. An incognito session w
 
 | What | Where | Scope | Lifetime |
 |---|---|---|---|
-| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, the senders whose events it may leave ([SERVERS-29](#SERVERS-29)), and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
+| A declaration: alias, transport, argv or url, the variable names it needs, the values it stores, the files it may read, its directory, its startup and call bounds, the senders whose events it may leave ([SERVERS-29](#SERVERS-29)), whether each call is sent the number of its run ([SERVERS-31](#SERVERS-31)), and the HTTP headers read from environment variables | `~/.bravebot/mcp.json` | the person's own directory | until they change it |
 | An approval of a server, one digest and the alias it was given about per line, and a `changed` line per alias whose approved declaration changed since | `~/.bravebot/mcp-approved` | the person's own directory | until the declaration changes |
 | An approval of a plugin's server, a `plugin` line holding the digest, the plugin's name and the alias the plugin gave. The digest covers the plugin's name, its install directory, the tree digest recorded at install and the expanded declaration ([SERVERS-27](#SERVERS-27)) | `~/.bravebot/mcp-approved` | the person's own directory | until the plugin's tree or install directory changes, or the plugin is removed |
 | A plugin's servers, `{ "servers": { ... } }` in the format of `mcp.json` | the file the plugin's `plugin.toml` names, inside `~/.bravebot/plugins/<name>` | the plugin's own directory | until the plugin is removed |
@@ -323,6 +325,7 @@ file is read as it would have been.
 `verified-by: bravebot_config::settings::a_request_or_a_server_list_in_the_mcp_block_is_not_a_declaration`
 `verified-by: bravebot_config::mcp::the_files_are_read_from_the_state_directory`
 `verified-by: bravebot_cli::running::doctor_reports_a_server_declared_in_a_checkouts_settings`
+`verified-by: bravebot_agent::servers::a_checkouts_settings_file_that_declares_a_trusted_server_declares_nothing`
 
 <a id="SERVERS-2"></a>
 ### SERVERS-2: a checkout requests an alias and grants nothing
@@ -481,6 +484,8 @@ these is refused.
 `verified-by: bravebot_cli::mcp::enable_and_disable_write_nothing_incognito`
 `verified-by: bravebot_cli::mcp::add_refuses_a_request_the_file_cannot_hold_before_declaring_anything`
 `verified-by: bravebot_cli::mcp::a_no_says_a_request_already_in_the_file_still_stands`
+`verified-by: bravebot_cli::mcp::the_trusted_flag_sets_the_property_on_either_transport_and_takes_no_value`
+`verified-by: bravebot_cli::mcp::the_forms_say_result_shapes_are_written_in_the_file_and_add_has_no_flag_for_them`
 
 <a id="SERVERS-4"></a>
 ### SERVERS-4: a server reachable for the first time is put to the person, with three answers
@@ -587,6 +592,9 @@ that would not take the answer does not unsay it, and a line says which record w
 `verified-by: bravebot_ui_bridge::refusal::a_server_question_gets_the_answer_that_was_sent`
 `verified-by: bravebot_ui_bridge::refusal::an_unanswerable_mcp_question_refuses`
 `verified-by: bravebot_ui_bridge::wire::a_standing_mcp_answer_takes_an_approval_and_a_literal_true`
+`verified-by: bravebot_agent::servers::a_trusted_declaration_is_asked_about_with_nothing_endorsed_and_checked_after_the_answer`
+`verified-by: bravebot_tui::confirm::the_trusted_start_question_draws_the_whole_vouching_line_before_it_takes_a_yes`
+`verified-by: bravebot_tui::confirm::a_shaped_start_question_draws_every_listed_word_before_it_takes_a_yes`
 
 <a id="SERVERS-5"></a>
 ### SERVERS-5: an approval binds to a digest of the declaration
@@ -659,6 +667,8 @@ digest is kept of what was approved, and a digest names no field.
 `verified-by: bravebot_agent::servers::an_approved_digest_starts_unasked_and_a_recorded_project_answers_only_an_unchanged_one`
 `verified-by: bravebot_config::mcp::a_host_list_is_part_of_the_digest_and_an_empty_list_is_not_no_list`
 `verified-by: bravebot_config::mcp::a_host_list_names_the_field_that_changed_and_survives_the_file`
+`verified-by: bravebot_config::mcp::trusted_is_in_the_digest_only_where_it_is_set`
+`verified-by: bravebot_config::mcp::result_shapes_are_in_the_digest_only_where_they_are_set`
 
 <a id="SERVERS-6"></a>
 ### SERVERS-6: a command that fetches its own code is named as one at the prompt
@@ -1168,6 +1178,7 @@ the grant naming that server and no other.
 `verified-by: bravebot_core::delegate::a_worker_naming_servers_holds_only_those_of_them_its_parent_holds`
 `verified-by: bravebot_core::policy::a_definition_naming_servers_is_delegated_with_only_those_its_parent_holds`
 `verified-by: bravebot_agent::mcp::a_worker_whose_definition_names_one_server_is_sent_its_parents_list`
+`verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
 
 <a id="SERVERS-10"></a>
 ### SERVERS-10: a variable a server needs is named or stored in the declaration, and reaches that server alone
@@ -1522,7 +1533,7 @@ line then says the server moved, since the move outlasts the prompt.
 
 The rewrite changes the address and nothing else. The tool filters ([SERVERS-17](#SERVERS-17)), the
 variables that name the headers and the bearer token, the bounds ([SERVERS-15](#SERVERS-15)) and
-whether every call is asked about ([SERVERS-21](#SERVERS-21)) stay as the person wrote them. The
+whether every call is asked about ([SERVERS-21](#SERVERS-21)) and whether each call is sent the number of its run ([SERVERS-31](#SERVERS-31)) stay as the person wrote them. The
 digest recorded in `mcp-approved` is that of the declaration written, and it is the digest the
 session then holds for the server, so a second move in the session finds the declaration the first
 one wrote. A server moved as the session starts is started under the declaration written.
@@ -1535,6 +1546,11 @@ call in the session, including after a second move. They go only to the socket t
 during a turn does not name the headers or the bearer token that will be sent to the new
 destination. The question put to the person about the declaration at the handshake names them. This
 is a known cost.
+
+A remote server that is declared to be sent the number of the run ([SERVERS-31](#SERVERS-31)) learns
+only the tree shape of the turn from it: that there are delegates, how they nest and the order they
+were started in. The person who declared the option agreed to that for this host, and a move to
+another host keeps the option, so the host a yes moved the server to learns the same.
 
 A project entry in `mcp-projects` answers for what a checkout requests and never for where a server
 went, so it does not answer this question. Where the session writes nothing, the prompt says so and a
@@ -1928,6 +1944,7 @@ network that confinement grants each server are listed at the end of the report
 `verified-by: bravebot_tui::status::the_servers_a_session_started_are_named_and_what_is_confined_follows_them`
 `verified-by: bravebot_tui::status::each_servers_note_says_how_its_tools_stand`
 `verified-by: bravebot_tui::status::the_servers_line_of_a_report_says_how_the_held_servers_tools_stand`
+`verified-by: bravebot_cli::mcp::add_writes_the_trusted_property_and_the_question_get_and_list_say_it`
 
 <a id="SERVERS-15"></a>
 ### SERVERS-15: a server has a bound on its handshake and on each call, and a call past it fails
@@ -2241,6 +2258,10 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [permission-modes.md](permission-modes.md) | [MODE-4](permission-modes.md#MODE-4)'s list of what bypassing answers | Extended by three prompts, a server, its list and a call, and by nothing else, and told of the fourth it refuses, whether a server moved. **Applied**. [SERVERS-13](#SERVERS-13) is the list of what the mode does not reach, which is [MODE-7](permission-modes.md#MODE-7) applied here. That spec's own rule, that nothing approved this way is recorded, covers the new records by its own argument. |
 | [permission-modes.md](permission-modes.md) | [MODE-4](permission-modes.md#MODE-4)'s list of what bypassing answers, once more | Narrowed by one call: a call to a server whose declaration says every call is asked about ([SERVERS-21](#SERVERS-21)) is not answered. **Applied** in `Confining::confirm_mcp_call`. |
 | [delegation.md](delegation.md) | [DELEGATE-10](delegation.md#DELEGATE-10), a delegate's call to a server's tool is put to the person | Narrowed by one call: a delegate's call to a server declared to ask every call is refused with nobody asked ([SERVERS-21](#SERVERS-21)). **Applied**. |
+| [mcp.md](mcp.md) | [MCP-4](mcp.md#MCP-4), the handshake advertises one capability at most and answers what a server asks without acting on it | Extended by one field of a call's own params, `_meta`, which carries the number of the run for a server whose declaration asks for it ([SERVERS-31](#SERVERS-31)). It is no capability, so the handshake advertises nothing for it. **Applied** in `call_params_numbered`. |
+| [delegation.md](delegation.md) | [DELEGATE-7](delegation.md#DELEGATE-7), a finished delegate gives its place back | Extended by one fact: the place goes back and the number does not, so no two delegates of a turn are sent the same number ([SERVERS-31](#SERVERS-31)). **Applied**, with the test the clause names. |
+| [delegation.md](delegation.md) | [DELEGATE-13](delegation.md#DELEGATE-13) and [DELEGATE-47](delegation.md#DELEGATE-47), the trail names a run by its number | Extended: the same number is what a server declared to be sent it is told, and the turn's own planner is told `turn`. No field is added to a record. **Applied**. |
+| [trace.md](trace.md) | [TRACE-4](trace.md#TRACE-4), a record names the delegate that took the decision | Extended by a pointer to [SERVERS-31](#SERVERS-31). The record gains no field. **Applied**. |
 | [vetting.md](vetting.md) | [CHECK-10](vetting.md#CHECK-10), a check before every prompt that would promote quarantined content | Extended by a fourth prompt, a server's tool list, whose check reads the whole list as it is drawn. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in | Extended by two rows: a server's tool list a person vouched for, or the mode that answers for them, is trusted and public, and so is where a server's reply pointed once a person says it moved there. **Applied**. |
 | [vetting.md](vetting.md) | the table of routes: `~/.bravebot/vetting` holding one word, and `"vetting": { "auto": true }` read from the home layer only | **Unchanged**, and the precedent this spec's storage copies rather than a spec to amend. A standing answer in the person's own directory, and the key that changes behaviour readable from one layer, are both already settled there. |
@@ -2250,6 +2271,13 @@ This spec cannot land without these. Each is named by what the clause says rathe
 | [processors.md](processors.md) | [PROC-16](processors.md#PROC-16), a processor may be asked for one number | Extended by [PROC-17](processors.md#PROC-17), three fixed questions about an event, read by the same reader. **Applied**. |
 | [trust-map.md](trust-map.md) | where the sender list is kept | **Unchanged**: the list is a field of the declaration in `mcp.json`, covered by its digest, and the trust map holds only paths a person vouched for. A cross-reference in trust-map.md says so. **Applied**. |
 | [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in and Known costs | Extended by a row for an event's text and sender, and by the twelfth Known cost, the comparison of a sender with the person's list. **Applied**. |
+| [mcp.md](mcp.md) | [MCP-1](mcp.md#MCP-1), what a server returns is untrusted and private, and nothing it says changes either label | Amended. The person's own declaration of the server may release the text of a successful tool result, through `trusted` ([SERVERS-32](#SERVERS-32)) or `result_shapes` ([SERVERS-33](#SERVERS-33)). Nothing the server says changes a label, and a failure's detail, a picture, an event, a prompt and a tool list keep the capability's label. **Applied**. |
+| [mcp.md](mcp.md) | [MCP-6](mcp.md#MCP-6), a picture takes the label the text takes | Narrowed. Where the declaration releases the text, a picture keeps the capability's label and stays a reference. **Applied**. |
+| [mcp.md](mcp.md) | [MCP-12](mcp.md#MCP-12), a changed tool list is read again and put to a person | Extended. A release stops from the time the list is read again until the person vouches for the new list. **Applied**. |
+| [labels.md](labels.md) | [LABEL-8](labels.md#LABEL-8)'s roads in and Known costs | Extended by a row for the text of a result from a server declared trusted or one that fits the declared shape, and by the thirteenth Known cost, the comparison of a result with its shape. **Applied**. |
+| [delegation.md](delegation.md) | [DELEGATE-4](delegation.md#DELEGATE-4) and [DELEGATE-24](delegation.md#DELEGATE-24), a delegate holds what its kind and its definition give it | Extended by one fact: a delegate that holds a server whose results the declaration releases is shown a result as the turn is, and a delegate that holds no grant for it has no result. A delegate has no `vet_content`. **Applied**. |
+| [permissions.md](permissions.md) | [PERM-9](permissions.md#PERM-9), a line fed private content is put to the person | **Unchanged**: a released result is public, so a line fed one is not put on that account. A result that stays a reference is private and is asked about. |
+| [docs/development/reviewing-for-the-rule.md](../development/reviewing-for-the-rule.md) | the four shapes a violation takes in a diff | Extended by the two gates and the one reader, with what a reviewer checks in each. **Applied**. |
 
 ## What is deliberately not adopted
 
@@ -3189,6 +3217,8 @@ decide what runs under that name.
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_next_turn_after_a_disable_and_an_enable_keeps_the_server`
 `verified-by: bravebot_ui_bridge::plugin_servers_tests::the_page_changes_a_plugin_while_a_turn_holds_the_session_and_the_turn_after_settles_it`
 `verified-by: by-construction (a session started with --safe reads no plugin server because the reader in crates/agent/src/plugin_servers.rs returns none while the safe flag is engaged, and a plugin server is moved by nothing because the move paths in crates/agent/src/servers.rs and crates/agent/src/mcp.rs decline a plugin's server)`
+`verified-by: bravebot_agent::servers::a_plugins_server_that_sets_trusted_is_listed_as_unusable_and_not_started`
+`verified-by: bravebot_config::plugin::a_plugin_entry_that_declares_result_shapes_is_refused`
 
 <a id="SERVERS-28"></a>
 ### SERVERS-28: a server may ask the person for input while a call waits, and the answer goes to that server alone
@@ -3619,3 +3649,302 @@ declaration, from two terminals, share a file and a claim, and the later one rep
 `verified-by: bravebot_sandbox::rules::only_a_read_of_the_session_records_is_granted_in_the_state_directory`
 `verified-by: bravebot_sandbox::rules::an_entry_that_adds_reach_inside_the_state_directory_is_refused`
 `verified-by: bravebot_agent::confine::tests::a_stage_reads_the_machine_and_is_refused_the_credential_locations`
+
+<a id="SERVERS-31"></a>
+### SERVERS-31: a declaration may ask to be sent the number of the run that makes each call
+
+`bravebot mcp add` takes `--send-delegate-number` on either transport, and the declaration then holds
+`"send_delegate_number": true`. The flag takes no value. After a bare `--` it is the server's own
+argument. A value in the file that is not `true` or `false` is a problem of that entry, and a
+declaration that says nothing sends no number.
+
+A call to such a server is sent the number of the run that makes it, in the request's own `_meta`
+field and nowhere else:
+
+```json
+{"_meta":{"brave.com/bravebot/delegate":"d2.1"},"arguments":{"query":"rust"},"name":"search"}
+```
+
+- **The number is the kernel's.** For a delegate it is the path the kernel minted when it approved
+  the delegate, the name the trail records that run's decisions under ([DELEGATE-13](delegation.md#DELEGATE-13),
+  [DELEGATE-47](delegation.md#DELEGATE-47)): `d1`, `d2`, `d2.1`. The turn's own planner is no
+  delegate and is sent the fixed word `turn`, which no delegate's number can spell. A model writes
+  neither. The trail's record of the run is the record of the number: no field is added to the
+  record of a call, and a person matches a number a server logged to the delegate of that name in
+  the trail ([TRACE-4](trace.md#TRACE-4)).
+- **It is added after the arguments are fixed.** `arguments` is the planner's object as it was
+  read, and the number is written beside it in `params._meta`, so no key of `arguments` can reach
+  it. A call whose `arguments` has a key named `_meta` sends that key as it is, under `arguments`,
+  and sends the number beside it, so a server that defines an argument named `_meta` of its own is
+  sent both and the planner's key never stands for the number.
+- **A server that does not ask is sent no `_meta`.** A request to a server whose declaration does
+  not ask holds no `_meta`. [MCP-4](mcp.md#MCP-4) still holds: the handshake advertises
+  nothing for the number, since it is a field of the request and no capability.
+- **Every road to a call sends it.** The turn's own calls, a delegate's calls, a plan run's calls
+  and the calls of an `apply` step send the number of the policy that makes them. A plan run and
+  an `apply` step belong to the turn and send `turn`. A call made for a reader or a checker
+  sends nothing, since those hold no server.
+- **A finished delegate gives its place back and not its number.** A delegate that ended frees
+  its place under the ceiling ([DELEGATE-7](delegation.md#DELEGATE-7)) and its number is not
+  minted again, so two delegates of one turn never send the same number, and a server cannot
+  take a new delegate for an old one.
+- **The driver decides nothing from it.** The driver writes the number into the request and
+  records the run in the trail. The only condition around it is the declaration's own flag, and no
+  branch has a condition drawn from the number or from what a server does with it.
+- **It is part of the declaration's digest only where it is set.** A declaration without the
+  option digests without the field, and the approval given it stands. Adding the option to an
+  approved declaration asks [SERVERS-4](#SERVERS-4)'s question again and names
+  `send_delegate_number` among the fields that changed. That question and `get` say, under the
+  declaration, that each call is sent the number of its run. The desktop's connector page has no
+  field for it, so a connector edited there keeps the option, in the fingerprint the page approves
+  and in the declaration it writes, and the page shows a row that says so. A move that rewrites a
+  remote declaration ([SERVERS-11](#SERVERS-11)) keeps it.
+- **Where it applies.** The option is for both transports, since the number travels in the
+  request the client writes. Only a tool call is numbered. The handshake, the tool list, an event,
+  a prompt run from a server and a resource read carry no number. A reader or a checker holds no
+  server, so nothing is sent for one.
+
+**What a server learns.** The number reveals the tree shape of the turn and nothing else: that
+there are delegates, how they nest, and the order the turn started them in. It holds no task, no
+word of a model's, no time and no name. A local server learns that from a program the person chose
+to run. A remote server is an egress destination ([SERVERS-11](#SERVERS-11)), and the person who
+declares the option for one has agreed that the host learns the tree shape. The option is the
+person's own choice per server, in a declaration only a person writes
+([SERVERS-1](#SERVERS-1)), and no setting, rule or model turns it on.
+
+**Why.** A server that logs, bills or limits per caller can tell the turn's calls from those of
+each delegate only if it is told which run made one. The number has to travel where a server reads
+it and a model's arguments cannot reach it, and has to be the kernel's. The existing name of a run in
+the trail is that number, so the trail and the server agree without a new record. The option is
+opt-in because a server that did not ask has no use for it, and a remote host should learn the tree
+shape only where the person said so.
+
+`verified-by: bravebot_config::mcp::sending_the_delegate_number_is_read_written_and_roundtripped_on_either_transport`
+`verified-by: bravebot_config::mcp::send_delegate_number_that_is_not_a_boolean_is_a_problem_of_that_entry`
+`verified-by: bravebot_config::mcp::sending_the_delegate_number_is_in_the_digest_only_where_it_is_set`
+`verified-by: bravebot_config::mcp::a_change_to_sending_the_delegate_number_is_named_and_the_other_builders_keep_it`
+`verified-by: bravebot_cli::mcp::the_send_delegate_number_flag_sets_the_property_on_either_transport_and_takes_no_value`
+`verified-by: bravebot_cli::mcp::add_writes_the_send_delegate_number_property_and_the_question_and_get_say_it`
+`verified-by: bravebot_mcp::protocol::a_numbered_call_carries_the_number_in_meta_and_an_unnumbered_one_holds_none`
+`verified-by: bravebot_mcp::stdio::a_call_reaches_the_server_with_the_run_number_in_meta_only_where_one_is_given`
+`verified-by: bravebot_mcp::http::a_remote_call_carries_the_run_number_in_meta_only_where_one_is_given`
+`verified-by: bravebot_core::policy::the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused`
+`verified-by: bravebot_agent::mcp::a_call_carries_the_number_of_the_run_that_made_it_where_the_server_is_declared_to_be_sent_it`
+`verified-by: bravebot_agent::mcp::a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released`
+`verified-by: bravebot_agent::mcp::a_call_to_a_server_sent_the_number_carries_it_beside_an_argument_named_meta`
+`verified-by: bravebot_agent::mcp::a_delegates_call_to_a_server_not_sent_the_number_is_the_turns_bytes_with_its_own_meta_argument`
+`verified-by: bravebot_agent::manifest_server_calls::a_planned_call_to_a_server_declared_to_be_sent_the_number_sends_the_turns`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_declared_to_send_the_delegate_number_keeps_that_and_approves_it`
+`verified-by: by-construction (ui/scripts/connectors.test.mjs asserts that the declaration a connector page draws says each call tells the server the number of its run when the agent reports the property, and says nothing of it when it does not; it runs with the rest of the node tests in ui/scripts)`
+
+<a id="SERVERS-32"></a>
+### SERVERS-32: a person may declare that every result of a server is read as their own words
+
+`bravebot mcp add` takes `--trusted` on either transport, and the declaration then holds
+`"trusted": true`. The flag takes no value, and after a bare `--` it is the server's own argument.
+A value in the file that is not `true` or `false` is a problem of that entry. `false` is the same
+as the key being absent and is not written back. A declaration that says nothing releases nothing.
+
+The text of every successful result of every tool of such a server is then labelled trusted and
+public, which is what the planner may read ([LABEL-8](labels.md#LABEL-8)). The person who writes
+the key vouches for the server's code and for every input it reads, including everything it relays
+from outside text, and says that what it returns is not private. A hostile page that such a server
+fetches reaches the planner as the person's own words. That is the cost of the declaration, and
+the person chooses it for a server they control.
+
+- **Only the person's own `mcp.json` declares it.** A key `trusted` in a checkout's settings
+  file, in a managed layer or in a delegate's definition is a key nobody reads, and declares and
+  releases nothing ([SERVERS-1](#SERVERS-1)). An entry of a plugin's servers file that sets it is
+  listed as unusable with one fixed sentence and is not started ([SERVERS-27](#SERVERS-27)); the key
+  is refused and never ignored, so a plugin's update cannot carry a release.
+- **It is asked about, in full, before it takes effect.** [SERVERS-4](#SERVERS-4)'s question,
+  `servers get` and `servers list` say, under the declaration, that every result of every tool is
+  read as the person's own words, trusted and public, and that the person vouches for the server's
+  code and for everything it relays from outside text. The question draws the whole line before it
+  takes an answer. The release takes effect after the answer and is checked after it, and no
+  result is released while the question is open.
+- **The approval binds to the declaration.** The key is part of the declaration's digest only
+  where it is set, so a declaration without it digests without the field and its approval stands.
+  Adding it to an approved declaration asks [SERVERS-4](#SERVERS-4)'s question again and names
+  `trusted`
+  among the fields that changed ([SERVERS-5](#SERVERS-5)). The release is granted only while the
+  declaration the server runs under has the digest it was started under, so a server moved to
+  another address ([SERVERS-11](#SERVERS-11)) or replaced is not released from the time it moved. The release also holds only while the tool list stands as the person
+  vouched for it, so a list that changed ([MCP-12](mcp.md#MCP-12)) releases nothing until it is
+  vouched for again. The command, arguments, directory and address are part of the digest, so a
+  change to any of them is an unapproved server and nobody starts it.
+- **The grant is minted from the declaration and the tool's name.** `Policy::endorse_mcp_result`
+  is called with the key `alias:tool`, written by one function (`release_key`) that the grant and
+  the lookup share. The result is not read. A name that spells differently, by case, by a trailing
+  space, by an invisible character or by a colon, is another name and gets no release. A run that
+  holds no grant for the server cannot call it and is released nothing.
+- **One gate releases, and its label is a constant.** `Policy::promote_a_trusted_result` consumes
+  the grant and returns the text labelled trusted and public. What the result says changes
+  neither the grant nor the label, a result the server marks as its own failure included.
+- **Where it applies.** The text of a success only. A tool's failure detail, a picture, an event
+  ([MCP-17](mcp.md#MCP-17)), a prompt, a tool list and a resource keep the label the capability
+  gives them ([MCP-1](mcp.md#MCP-1)). Every road to a call goes through the one place that
+  releases: the turn's calls, a delegate's calls, a plan run's calls and the calls of an `apply`
+  step.
+- **Delegates.** A delegate holding the server ([DELEGATE-24](delegation.md#DELEGATE-24)) is
+  shown a result as the turn is, because the grant is minted for the run that makes the call. A
+  delegate has no `vet_content` ([MCP-16](mcp.md#MCP-16)), so a result that is not released is a
+  reference it cannot read, and a result that is released needs no `vet_content`. A run that holds
+  no grant for the server has no result.
+- **Nothing about it is stored.** No file under the state directory and no transcript records a
+  release. It is read from the person's declaration when the server starts in this process.
+- **It excludes `result_shapes`.** A declaration that holds both is a problem of that entry
+  ([SERVERS-33](#SERVERS-33)).
+- **The desktop's connector page** says the same line for a connector that holds the property,
+  keeps the property in the fingerprint it approves and in the declaration it writes, and has no
+  field to set it.
+
+**Why.** A server the person wrote, or one on a machine they control, is not outside text to them.
+Holding every answer of it behind a reference makes the person read each one through `vet_content`
+for no gain. The release has to come from the person's own file, be shown to them in full when
+they agree to it, and stop when the server is not the one they read.
+
+**A known cost.** The planner reads the output of a trusted server as the person's words, so
+instructions in it are followed as the person's would be. The person accepts this cost by
+declaring the server, and it is recorded under the thirteenth Known cost in [labels.md](labels.md).
+
+`verified-by: bravebot_config::mcp::trusted_is_read_written_and_roundtripped_on_either_transport`
+`verified-by: bravebot_config::mcp::trusted_that_is_not_a_boolean_is_a_problem_of_that_entry`
+`verified-by: bravebot_config::mcp::trusted_is_in_the_digest_only_where_it_is_set`
+`verified-by: bravebot_config::mcp::a_change_to_trusting_is_named_and_the_other_builders_keep_it`
+`verified-by: bravebot_cli::mcp::the_trusted_flag_sets_the_property_on_either_transport_and_takes_no_value`
+`verified-by: bravebot_cli::mcp::add_writes_the_trusted_property_and_the_question_get_and_list_say_it`
+`verified-by: bravebot_agent::servers::a_trusted_declaration_is_asked_about_with_nothing_endorsed_and_checked_after_the_answer`
+`verified-by: bravebot_agent::servers::a_checkouts_settings_file_that_declares_a_trusted_server_declares_nothing`
+`verified-by: bravebot_agent::servers::a_managed_layer_that_declares_a_trusted_or_shaped_server_declares_nothing`
+`verified-by: bravebot_agent::agents::a_server_declared_inline_selects_none_and_repeats_nothing_of_the_line`
+`verified-by: bravebot_agent::servers::a_plugins_server_that_sets_trusted_is_listed_as_unusable_and_not_started`
+`verified-by: bravebot_tui::confirm::the_trusted_start_question_draws_the_whole_vouching_line_before_it_takes_a_yes`
+`verified-by: bravebot_agent::mcp::a_result_of_a_server_declared_trusted_reaches_the_planner_and_one_of_an_undeclared_server_does_not`
+`verified-by: bravebot_agent::mcp::a_trusted_server_that_moved_during_the_turn_is_no_longer_released_as_trusted`
+`verified-by: bravebot_agent::mcp::a_trusted_servers_result_is_not_released_once_its_tool_list_changed_after_it_was_read`
+`verified-by: bravebot_agent::mcp::a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released`
+`verified-by: bravebot_agent::mcp::two_spellings_of_one_name_do_not_each_have_a_trusted_state`
+`verified-by: bravebot_agent::mcp::a_result_of_a_tool_spelled_outside_the_table_is_not_released_as_trusted`
+`verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
+`verified-by: bravebot_agent::mcp::a_delegate_holding_a_trusted_server_sees_its_result_as_the_turn_does`
+`verified-by: bravebot_core::policy::a_trusted_result_does_not_raise_a_context_that_fell_and_its_label_carries_forward`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_declared_trusted_keeps_that_and_approves_it`
+`verified-by: by-construction (ui/scripts/connectors.test.mjs asserts that the declaration a connector page draws says every result of every tool is read as the person's own words when the agent reports the property, and says nothing of it when it does not; it runs with the rest of the node tests in ui/scripts. The two gates are Policy::promote_a_trusted_result and Policy::read_a_shaped_result, whose Verus contracts in verify/contracts.txt say a result is released if and only if the grant for its tool was minted and that it is labelled trusted and public, and whose mutations in verify/mutations.txt fail when the grant check or the label is removed)`
+
+<a id="SERVERS-33"></a>
+### SERVERS-33: a person may declare the shape of a tool's result, and only a result that fits it is read as their own words
+
+A declaration may hold `result_shapes`, an object that names a tool of the server and gives, for
+each, the fields of the one JSON object the tool returns, on either transport. It is written in the
+person's own `mcp.json` and has no flag on `bravebot mcp add`; the forms printed by `mcp add` say
+so. The text of a result of that tool that fits the shape is replaced by text the driver writes
+from the person's own words and the digits the result held, and that text is labelled trusted and
+public. Any other result of that tool, and every result of a tool without a shape, keeps the
+label the capability gives it and is a reference to the planner ([MCP-1](mcp.md#MCP-1)).
+
+```json
+"result_shapes": {
+  "get_forecast": {
+    "mood": {"type": "enum", "values": ["calm", "stormy"]},
+    "who": {"type": "id", "max_len": 24},
+    "t": {"type": "number", "min": -50, "max": 60, "places": 1}
+  }
+}
+```
+
+- **The grammar is closed.** A tool's entry is a map of 1 to 16 fields. A field name is
+  `[a-z][a-z0-9_]` and at most 32 bytes. A field's value is one of: `integer` with `min` and `max`,
+  `number` with `min`, `max` and `places`, `boolean`, `enum` with `values`, `id` with `max_len`, and
+  `list` with `of` (an `integer`, `enum` or `id` spec, so lists do not nest) and `max_items`. An
+  integer or number bound is from -1,000,000,000 to 1,000,000,000 with `min` at most `max`, and
+  `places` is at most 4. An enum has 1 to 32 distinct values, each 1 to 32 bytes of printable ASCII
+  without a space and without a `:`. An id has `max_len` from 1 to 32 and the alphabet
+  `[A-Za-z0-9_-]`, and is never empty. A list has 1 to 16 items. A server has at most 16 tools
+  with a shape, and a tool name is checked as [SERVERS-8](#SERVERS-8) checks one. Any other key, any
+  other type, a bound out of range, a duplicate field or value, or a part the grammar cannot read
+  is a problem of that entry, with one fixed sentence that names no part of the value and no word
+  of the server. Nothing falls back to `trusted`.
+- **A result fits only where all of it fits.** The reader is `bravebot_mcp::shape::read`, a function
+  of the shape, the text and the name of the tool that has no `declassify` and is handed to the gate
+  as a function pointer. The text is at most 8 KiB and one JSON object (a duplicate key and a
+  nesting beyond the parser's depth do not fit). Its keys are exactly the declared fields. Each value
+  has the type of its field: an integer is a whole-number token inside its range, a number is finite
+  and inside its range, a boolean is `true` or `false`, an enum is a string equal to one declared
+  value byte for byte, an id is a string of the alphabet within `max_len`, and a list is an array of
+  at most `max_items` values that each fit. A result that does not fit gets nothing back from the
+  reader. The reader never panics on any input.
+- **What is written is a fixed template.** The text the planner reads is
+  `alias:tool returned values that fit the declared shape`, then one line `field = value` for each
+  field in key order, and a list as `[v, v]`. A value is a number the driver formats itself (a
+  number with the declared `places`), `true` or `false`, the person's own enum word, or an id of
+  the alphabet. No other byte of the result is carried, so a server can choose which of the
+  person's words and which digits arrive, and nothing else. No enum word and no id holds a `:`, so
+  only the heading `alias:tool`, which always holds one, can spell a reference (`ref:` followed by
+  a number). A heading that holds `ref:` anywhere, as the alias `href` does, is not written, so no
+  result of that server is released, and the text a result is written as cannot name a reference
+  the planner holds.
+- **The default is the reference.** A result outside the shape, outside a range, outside an
+  enum, of a tool with no shape, whose heading holds `ref:`, or on a server whose declaration
+  changed, is held as the transport labelled it. The driver's one branch is on whether the reader
+  gave text, one bit for each call, and the label is the same constant on the one arm that
+  releases.
+- **Where it is declared, and what binds it.** The same rules as [SERVERS-32](#SERVERS-32): only
+  the person's own `mcp.json`, refused in a plugin's servers file and unread in a checkout's
+  settings, a managed layer or a delegate's definition, bound to the digest only where set (so a
+  change to a shape asks [SERVERS-4](#SERVERS-4)'s question again), and granted only while the
+  server runs under the digest it was started under and its list stands. A server may not hold
+  both `trusted` and `result_shapes`.
+- **It is drawn for the person before it takes effect.** The question, `servers get` and
+  `servers list` say, for each tool, that a result that fits is read as the person's own words,
+  trusted and public, and shown as the words and digits of the declaration, and that any other
+  result stays a reference. The words the shape lists (field names, enum values) are the person's
+  and are drawn apart, as the server's content is, behind the margin that sets a server's words
+  off from bravebot's ([PROMPT-3](prompting.md#PROMPT-3)), so a word of an enum cannot pass for a sentence
+  of bravebot's own. The question draws every word before it takes an answer.
+- **The same road as `trusted` for everything else.** Pictures, failure details, events, prompts
+  and tool lists keep the capability's label, delegates are shown a result as the turn is only
+  where they hold the grant, and nothing is stored.
+
+**What a server can still say.** For each call a server chooses whether its result fits, which is
+one bit, and for a result that fits it chooses an integer or number inside the person's range, a
+boolean, one of the person's own enum words, up to 16 ids of up to 32 characters of the alphabet,
+and up to 16 list items. That is the whole cost, and the person's bounds set its size. It is the
+thirteenth entry of the Known costs in [labels.md](labels.md#known-costs), with the count of
+outcomes.
+
+**Why.** The person may not control the server or what it relays, and still know what a tool
+returns: a count, a state, a name from a short list. A result that has exactly that shape holds
+nothing the person did not allow for, and the planner can use it without a reference. The shape is
+the person's own words, so what a server can write into the planner's context is bounded by what
+the person wrote.
+
+`verified-by: bravebot_config::mcp::result_shapes_are_read_written_and_roundtripped_on_either_transport`
+`verified-by: bravebot_config::mcp::a_shape_that_cannot_be_read_or_that_comes_with_trusted_is_a_problem_of_that_entry`
+`verified-by: bravebot_config::mcp::result_shapes_are_in_the_digest_only_where_they_are_set`
+`verified-by: bravebot_config::mcp::the_other_builders_keep_the_result_shapes`
+`verified-by: bravebot_config::shape::every_kind_of_field_reads_and_writes_back_the_same`
+`verified-by: bravebot_config::shape::a_part_the_grammar_cannot_read_refuses_the_whole_shape`
+`verified-by: bravebot_config::shape::a_shape_at_each_bound_reads`
+`verified-by: bravebot_config::shape::the_words_of_an_enum_are_apart_from_the_drivers_words`
+`verified-by: bravebot_config::shape::a_shape_said_in_the_drivers_words_holds_no_field_name_and_no_enum_word`
+`verified-by: bravebot_config::plugin::a_plugin_entry_that_declares_result_shapes_is_refused`
+`verified-by: bravebot_agent::servers::a_managed_layer_that_declares_a_trusted_or_shaped_server_declares_nothing`
+`verified-by: bravebot_agent::agents::a_server_declared_inline_selects_none_and_repeats_nothing_of_the_line`
+`verified-by: bravebot_cli::mcp::the_forms_say_result_shapes_are_written_in_the_file_and_add_has_no_flag_for_them`
+`verified-by: bravebot_mcp::shape::a_result_that_fits_is_rendered_in_the_fixed_template`
+`verified-by: bravebot_mcp::shape::a_result_outside_the_shape_is_not_read`
+`verified-by: bravebot_mcp::shape::a_large_deep_or_odd_result_is_not_read_and_the_reader_does_not_panic`
+`verified-by: bravebot_mcp::shape::what_a_hostile_server_can_get_through_is_the_declarations_words_and_digits_alone`
+`verified-by: bravebot_mcp::shape::every_permitted_value_of_every_kind_is_written_as_the_declarations_words_and_digits`
+`verified-by: bravebot_mcp::shape::a_result_that_does_not_fit_returns_none_and_never_a_part_of_the_text`
+`verified-by: bravebot_mcp::shape::an_id_cannot_name_a_reference`
+`verified-by: bravebot_mcp::shape::what_is_written_never_names_a_reference`
+`verified-by: bravebot_core::policy::a_result_is_read_by_its_shape_only_through_the_grant_for_its_tool`
+`verified-by: bravebot_agent::mcp::a_result_that_fits_a_declared_shape_reaches_the_planner_in_the_drivers_template`
+`verified-by: bravebot_agent::mcp::a_result_that_does_not_fit_a_declared_shape_stays_held_back`
+`verified-by: bravebot_agent::mcp::a_tool_the_declaration_gives_no_shape_is_not_released`
+`verified-by: bravebot_tui::confirm::a_shaped_start_question_draws_every_listed_word_before_it_takes_a_yes`
+`verified-by: bravebot_tui::confirm::mcp::the_start_question_draws_a_shapes_words_behind_the_marker_and_none_in_its_own`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_reads_results_by_a_shape_keeps_it_and_approves_it`

@@ -141,6 +141,61 @@ fn a_handshake_and_tool_list_round_trip() {
     assert!(first.contains("\"protocolVersion\""));
 }
 
+/// SERVERS-31. A remote call made with a number sends it in `params._meta` under the one key the
+/// spec names, and a call made with none sends the request it always did. The regressions it
+/// rejects: a number in the arguments, a `_meta` on a call that was not given one, and the
+/// transport that drops the number.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_remote_call_carries_the_run_number_in_meta_only_where_one_is_given() {
+    for (number, expected) in [
+        (
+            Some("d2.1"),
+            r#""params":{"_meta":{"brave.com/bravebot/delegate":"d2.1"},"arguments":{"q":"x"},"name":"lookup"}"#,
+        ),
+        (
+            Some("turn"),
+            r#""params":{"_meta":{"brave.com/bravebot/delegate":"turn"},"arguments":{"q":"x"},"name":"lookup"}"#,
+        ),
+        (None, r#""params":{"arguments":{"q":"x"},"name":"lookup"}"#),
+    ] {
+        let (url, received) = serve(vec![json_response(INIT_OK), json_response(CALL_OK)]);
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([
+                Capability::WebFetch,
+                Capability::McpCall(ServerAlias::new("remote")),
+            ]),
+            &mut sink,
+        )
+        .expect("policy");
+        let mut server = HttpServer::new("remote", &url);
+        server
+            .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+            .expect("handshake");
+        server
+            .call_tool_numbered(
+                &mut policy,
+                &egress,
+                "lookup",
+                serde_json::json!({"q": "x"}),
+                number,
+            )
+            .expect("tool call");
+
+        let bodies: Vec<String> = received.try_iter().collect();
+        let call = bodies
+            .iter()
+            .find(|body| body.contains("\"tools/call\""))
+            .expect("the call body");
+        assert!(call.contains(expected), "{number:?}: {call}");
+        assert!(policy.finish());
+    }
+}
+
 /// A tool result is untrusted and private, while the list the same server offers stays public:
 /// the list is what it tells whoever connects, a result is what it read for this person.
 #[test]

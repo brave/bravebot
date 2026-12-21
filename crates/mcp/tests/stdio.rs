@@ -78,6 +78,24 @@ while IFS= read -r line; do
 done
 "#;
 
+/// A server whose tool answers with the request it received, its double quotes turned to single.
+const ECHOING_REQUEST_SERVER: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}\n' "$id"
+      ;;
+    *'"tools/call"'*)
+      seen=$(printf '%s' "$line" | tr '"' "'")
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$seen"
+      ;;
+    *'"notifications/initialized"'*)
+      ;;
+  esac
+done
+"#;
+
 /// A server whose list comes in two pages, the second asked for with the cursor the first named.
 const PAGED_SERVER: &str = r#"#!/bin/sh
 while IFS= read -r line; do
@@ -2243,6 +2261,56 @@ fn the_handshake_a_server_receives_names_elicitation_only_when_the_caller_opted_
 
         let output = server
             .call_tool(&mut policy, "handshake", serde_json::json!({}))
+            .expect("called");
+
+        let seen = text_of(&mut policy, output);
+        assert!(seen.contains(expected), "{name}: {seen}");
+        std::fs::remove_file(&script).ok();
+    }
+}
+
+/// SERVERS-31. A call made with a number reaches the server with `params._meta` holding it under
+/// the one key the spec names, and a call made with none reaches it as it always did. The
+/// regressions it rejects: a number in the arguments, a `_meta` on a call given no number, and the
+/// transport that drops the number.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_reaches_the_server_with_the_run_number_in_meta_only_where_one_is_given() {
+    let _spawning = one_at_a_time();
+    let Some(sandbox) = sandbox_or_skip() else {
+        return;
+    };
+    for (name, number, expected) in [
+        (
+            "delegate",
+            Some("d2.1"),
+            "'params':{'_meta':{'brave.com/bravebot/delegate':'d2.1'},'arguments':{'q':'x'},'name':'echo'}",
+        ),
+        (
+            "turn",
+            Some("turn"),
+            "'params':{'_meta':{'brave.com/bravebot/delegate':'turn'},'arguments':{'q':'x'},'name':'echo'}",
+        ),
+        (
+            "none",
+            None,
+            "'params':{'arguments':{'q':'x'},'name':'echo'}",
+        ),
+    ] {
+        let script = fake_server(&format!("numbered-{name}"), ECHOING_REQUEST_SERVER);
+        let mut server = launched(sandbox.as_ref(), &script);
+        server.initialize("bravebot", "0.1.0").expect("handshake");
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for_fake(&mut sink);
+
+        let output = server
+            .call_tool_numbered_asking(
+                &mut policy,
+                "echo",
+                serde_json::json!({"q": "x"}),
+                number,
+                None,
+            )
             .expect("called");
 
         let seen = text_of(&mut policy, output);

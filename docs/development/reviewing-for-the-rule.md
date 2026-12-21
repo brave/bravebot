@@ -77,7 +77,7 @@ data, so it is used everywhere legitimately, and only a reader can say which is 
 that count and `make check-spec` fails until somebody records it, which puts the question in front
 of a reviewer without answering it.
 
-Twelve places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
+Thirteen places do branch on untrusted bytes, deliberately. Three are in the kernel, the fourth is
 the search in `bravebot-agent`, the fifth is the wording of the `lsp` diagnostics sentence from
 the counts a server computed, in `crates/agent/src/lsp.rs`, the sixth is `read_git`, also in
 `bravebot-agent`, the seventh is the text-or-binary sniff and decoding of a read of an unvouched
@@ -87,9 +87,11 @@ in `crates/mcp/src/protocol.rs`, the ninth is the read of a processor's answer f
 for an `apply` step's rows, in `crates/choice/src/number.rs` and `rows.rs`, the tenth is the trigger
 listener's reading of a request's framing, path, signature and body length, in
 `crates/cli/src/trigger.rs`, the eleventh is the device listener's reading of a connection
-before it is a device, in `crates/listener/`, and the twelfth is the comparison of the sender of a
-server's event with the senders the person listed, in `StdioServer` in `crates/mcp/src/stdio.rs`.
-All twelve are named under
+before it is a device, in `crates/listener/`, the twelfth is the comparison of the sender of a
+server's event with the senders the person listed, in `StdioServer` in `crates/mcp/src/stdio.rs`,
+and the thirteenth is the read of a tool's result against the shape the person declared for it, in
+`crates/mcp/src/shape.rs`.
+All thirteen are named under
 Known costs in [specs/labels.md](../specs/labels.md), because an unlisted exception is
 indistinguishable from a violation. A further one that mints a witness of its own moves a pinned count and so cannot arrive
 quietly. One added inside a function that already holds a counted `declassify` moves nothing: the
@@ -179,6 +181,18 @@ sentence the driver writes from a sender or a text, a different wake-up for any 
 a count that holds a sender is a violation of shape 1. The label of the held event is never chosen
 from the sender.
 
+The thirteenth is `bravebot_mcp::shape::read` in `crates/mcp/src/shape.rs`, which is not the driver:
+it holds no `declassify` and no `Labelled::new`. It is handed a tool's result text for the width of
+one call by `Policy::read_a_shaped_result`, parses it as one JSON object, and compares each key and
+value with the shape the person declared for that tool. It returns nothing, or a text it writes
+from a fixed template, the person's own field names and enum words and the driver's own formatting
+of numbers. The only characters of the result in the output are those of an id, looked up in a
+fixed alphabet. The policy layer branches on one bit, whether the reader returned a text, and
+labels that text `(T,pub)` on the declaration. A comparison of any byte of a result in
+`bravebot-core` or `bravebot-agent`, a path where the output keeps text of the result outside an id,
+or a label chosen from the result is a violation of shape 1. A server declared trusted is not this
+entry: nothing is compared, and the whole text is released on the declaration alone.
+
 The eleventh is the device listener in `crates/listener/`, which is not the driver and holds no
 `declassify`. It decides from the key a connection showed, its first line, and a proof and a code:
 `public_key_hash` reads the one place a P-256 key is in a certificate, `first_line` and `begin_of`
@@ -190,7 +204,7 @@ request asks to read or to control as its method says, and every other line asks
 branch on any other byte of a connection, or a way from that service to a session before the scope
 check and the destination policy exist, is a violation of shape 1.
 
-A count that comes from file-type metadata is not one of the twelve. A listing or a search tells the
+A count that comes from file-type metadata is not one of the thirteen. A listing or a search tells the
 planner how many symbolic links its walk did not enter. The walk reads each directory entry's file
 type, which is not file content, and counts the links. The planner is given a number with no name
 and nothing to branch on, and nothing in the driver branches on it: the count is released beside
@@ -244,7 +258,7 @@ sentence, or chose which directories to cut or how to word the sentence from a n
 violation of shape 1 or 3 and is not covered by this paragraph.
 
 A listing's walk is also stopped by a clock and does not open a subdirectory a pattern cannot match
-beneath, and neither is one of the twelve. `Workspace::list` gives the walk a deadline,
+beneath, and neither is one of the thirteen. `Workspace::list` gives the walk a deadline,
 `search.maxSeconds` from the time of the call (LIST-4), and `walk_filtered` asks it before each file
 and each subdirectory. That compares the time with the deadline and no name, decides where the walk
 stops and never which names it keeps, and is recorded as one flag released inside the existing
@@ -264,7 +278,7 @@ the entry's spelling by `resolve` in `bravebot-sandbox`, which already decides f
 whether the entry is refused. It is a branch on bytes a checkout wrote whose result reaches the
 planner. It is one of six sentences the driver wrote, it carries no byte of the entry, and it
 changes no effect, so it is recorded under Known costs in
-[specs/labels.md](../specs/labels.md) and is not counted among the twelve. A sentence that put any part of the
+[specs/labels.md](../specs/labels.md) and is not counted among the thirteen. A sentence that put any part of the
 spelling in it, a reason outside the closed set, or a choice made from the spelling for another
 purpose is a violation of shape 1.
 
@@ -468,7 +482,7 @@ built from them. It counts a withheld verdict and a request that was denied or f
 reads the text of neither.
 
 The quiet-run `silent` bit ([SCHEDULE-9](../specs/schedule.md#SCHEDULE-9),
-[CLI-12](../specs/cli.md#CLI-12)) is not one of the twelve either. Only when `Task::check_quiet_marker`
+[CLI-12](../specs/cli.md#CLI-12)) is not one of the thirteen either. Only when `Task::check_quiet_marker`
 is enabled for a `--quiet` scheduled firing (`BRAVEBOT_SCHEDULE_ENTRY` beside
 `BRAVEBOT_SCHEDULE_QUIET=1`), `is_silent_answer` in `crates/agent/src/turn/result.rs` checks
 `answer.label().is_trusted()` while the policy is open and reads only a trusted `Outcome::answer`
@@ -485,7 +499,7 @@ A provider-stated cost (`usage.cost` and `usage.currency`, [BACKEND-31](../specs
 and the currency is absent or `USD`. That is a branch on bytes a service wrote, in a crate that is not
 the driver and holds no `declassify`. It decides only whether the number is kept. No limit, budget,
 stop, route or label reads it, so it is recorded under Known costs in
-[specs/labels.md](../specs/labels.md) and is not counted among the twelve. A change that lets a
+[specs/labels.md](../specs/labels.md) and is not counted among the thirteen. A change that lets a
 limit, a gate or a label depend on the stated cost, or that keeps a word from the reply, is a
 violation of shape 1.
 
@@ -494,7 +508,7 @@ the body is cut or over 16 KiB, is not a JSON object, or holds no non-empty stri
 `client_secret.value`). That is a branch on bytes a service wrote, in a crate that is not the driver.
 It decides only whether the voice session starts, the refusal names no text of the reply, and the
 secret is carried unchanged into the upgrade request's `Authorization` header. It is recorded under
-Known costs in [specs/labels.md](../specs/labels.md) and is not counted among the twelve. A change
+Known costs in [specs/labels.md](../specs/labels.md) and is not counted among the thirteen. A change
 that reads another field of the reply, or lets the value choose the host, is a violation of shape 1.
 
 ## The inverse mistake: inventing a violation

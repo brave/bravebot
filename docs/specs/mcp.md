@@ -32,8 +32,17 @@ that needs its parts labelled separately stays native rather than moving behind 
 A tool result is content from outside, so it is labelled untrusted and quarantined like anything
 else nobody vouched for. It is labelled private too, so a line fed one is put to the person as a
 line fed a file is ([PERM-9](permissions.md#PERM-9)). Nothing a server says about itself changes
-either label, a result it marks as its own failure included. A picture the result carries takes
-the label its text takes ([MCP-6](#MCP-6)). What a session fetched with a tool of what a person
+either label, a result it marks as its own failure included. The one thing that changes them is
+the person's own declaration of the server, in their own `mcp.json`: `trusted`
+([SERVERS-32](mcp-servers.md#SERVERS-32)) releases the text of every successful result of the
+server, and `result_shapes` ([SERVERS-33](mcp-servers.md#SERVERS-33)) releases the text of a result
+that fits the shape the person wrote for that tool, as text the driver writes from the person's
+own words and digits. Both read the declaration and nothing in the result, and both release the
+text of a successful tool result only. The transport still labels every result untrusted and
+private, and the release is a gate of the policy that runs after it. A failure's detail, a picture
+the result carries, an event, a prompt, a tool list and a resource keep the label the capability
+gives them. A picture the result carries takes the label its text takes before any release
+([MCP-6](#MCP-6)). What a session fetched with a tool of what a person
 held out in a browser is a tool's result, and holding it out gives its bytes no label
 ([BROWSER-39](browser.md#BROWSER-39)). The words a server describes its tools with stay public
 ([SERVERS-8](mcp-servers.md#SERVERS-8)). A number carried into an argument from a choice
@@ -145,6 +154,11 @@ carry no content. A number field's default is offered to the person only where t
 server wrote is the number that was parsed: a whole number written with a point at or past 2^53 is
 rounded by the parse, so none is offered for it and the person types the value.
 
+A call to a server whose declaration asks for it ([SERVERS-31](mcp-servers.md#SERVERS-31)) also
+carries the number of the run that makes it, in the `_meta` field of the call's own params. That is
+a field of the request and no capability. A call to a server whose declaration does not ask
+carries no `_meta`, and the handshake advertises no capability for the number.
+
 `verified-by: bravebot_mcp::protocol::initialize_advertises_no_capabilities`
 `verified-by: bravebot_mcp::protocol::initialize_advertises_elicitation_only_when_the_caller_opts_in`
 `verified-by: bravebot_mcp::stdio::a_calls_total_time_in_forms_is_capped`
@@ -228,7 +242,9 @@ result. A result that failed carries its text only, and the messages of a prompt
 ([MCP-11](#MCP-11)).
 
 A picture is held in a slot of its own beside the text's, and takes the label the text takes
-([MCP-1](#MCP-1)). It is quarantined whatever that label is, so the planner is given a reference
+([MCP-1](#MCP-1)). It keeps that label where the person's declaration releases the text of the
+result ([SERVERS-32](mcp-servers.md#SERVERS-32), [SERVERS-33](mcp-servers.md#SERVERS-33)): the
+release covers the text only. It is quarantined whatever that label is, so the planner is given a reference
 that names its type and size, which is the byte count of the `data:` URI it is held as. A processor
 is given it as a picture, the planner is shown it only after `vet_content`
 ([VET-4](tools/vet-content.md#VET-4)), and `write_file` writes it as the file it encodes
@@ -467,6 +483,11 @@ about the list before it ([SERVERS-8](mcp-servers.md#SERVERS-8)). A list that ca
 none of the server's tools. A server that did not declare it is not read as having announced a
 change, whatever it writes.
 
+A server whose declaration releases its results ([SERVERS-32](mcp-servers.md#SERVERS-32),
+[SERVERS-33](mcp-servers.md#SERVERS-33)) has none of them released from the time the list is read
+again until the person has vouched for the new list, since the release stands only while the list
+is the one the person vouched for.
+
 The notice's parameters are not read. The one bit taken from it is that the method was named, which
 only ever brings forward a question the person would be asked about a new server anyway. An event
 notification ([MCP-17](#MCP-17)) is a different method and is not this notice.
@@ -485,6 +506,7 @@ holding the declaration's filters as a local one is, so a list read again for it
 them.
 
 `verified-by: bravebot_mcp::stdio::a_tool_list_change_the_server_announced_is_found_once_and_the_list_read_again`
+`verified-by: bravebot_agent::mcp::a_trusted_servers_result_is_not_released_once_its_tool_list_changed_after_it_was_read`
 `verified-by: bravebot_agent::mcp::a_tool_list_that_cannot_be_read_again_offers_none_of_the_servers_tools`
 `verified-by: bravebot_mcp::stdio::a_notice_from_a_server_that_did_not_declare_it_is_ignored`
 `verified-by: bravebot_mcp::protocol::a_server_declares_tool_list_changes_in_its_handshake`
@@ -620,6 +642,12 @@ Whether the reply is released in the result, and what the result holds where it 
 [VET-6](tools/vet-content.md#VET-6)'s. A reply the server marked as a failure ([MCP-5](#MCP-5)) is
 released the same way, and a picture is not ([VET-4](tools/vet-content.md#VET-4)).
 
+A server whose declaration releases the text of its results ([SERVERS-32](mcp-servers.md#SERVERS-32),
+[SERVERS-33](mcp-servers.md#SERVERS-33)) is released on the person's declaration and not on `read`.
+`read` is neither needed nor looked at for such a result. A delegate has no `vet_content` and no
+`read`, so a result of such a server that is not released stays a reference the delegate cannot
+read, and one that is released is shown to it as it is to the turn.
+
 **Why.** A name the planner writes for the driver must not be mistaken for an argument of the
 server, and an argument the server defined must not be taken from it. The manifest path
 (`crates/agent/src/server_calls.rs`) presents no reply to the planner, so it takes no `read`.
@@ -666,7 +694,10 @@ holds no `declassify` and is not the driver. That is the twelfth entry of the Kn
 counts alone.
 
 An event is held as two `Labelled` strings, the sender and the text, both under the label the
-capability gives a result ([MCP-1](#MCP-1)): untrusted and private. The sender is the server's word
+capability gives a result ([MCP-1](#MCP-1)): untrusted and private. A declaration that releases the
+text of a server's tool results ([SERVERS-32](mcp-servers.md#SERVERS-32),
+[SERVERS-33](mcp-servers.md#SERVERS-33)) does not release an event: it covers the text of a tool's
+result and nothing else. The sender is the server's word
 and is carried beside the text. It is in no label and in no sentence this process writes. The agent
 keeps each event's text in a quarantined slot of its own and the sender beside it, in memory only.
 Nothing is written to the session's record or to the state directory, and what is held is lost when

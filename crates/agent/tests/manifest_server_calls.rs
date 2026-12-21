@@ -575,6 +575,8 @@ struct Ran {
     chat: Vec<String>,
     /// The `tools/call` requests the MCP server received, as the arguments each carried, in order.
     called: Vec<(String, Value)>,
+    /// The `params._meta` each of those requests carried, `null` where it carried none.
+    meta: Vec<Value>,
     /// The trail the run left.
     events: Vec<bravebot_core::event::Event>,
     /// Every file the run left under the workspace it ran in, relative and sorted.
@@ -659,10 +661,13 @@ fn walk_against(walk: Walk<'_>, endpoint: &str, chat: &mpsc::Receiver<String>) -
         TrustStore::new("/work"),
         &cancel,
     );
-    let called = mcp
+    let requests: Vec<Value> = mcp
         .try_iter()
         .filter_map(|body| serde_json::from_str::<Value>(&body).ok())
         .filter(|request| request.get("method").and_then(Value::as_str) == Some("tools/call"))
+        .collect();
+    let called = requests
+        .iter()
         .map(|request| {
             (
                 request["params"]["name"].as_str().unwrap_or("").to_string(),
@@ -670,12 +675,17 @@ fn walk_against(walk: Walk<'_>, endpoint: &str, chat: &mpsc::Receiver<String>) -
             )
         })
         .collect();
+    let meta = requests
+        .iter()
+        .map(|request| request["params"]["_meta"].clone())
+        .collect();
     Ran {
         outcome,
         asked: confirmer,
         reporter,
         chat: chat.try_iter().collect(),
         called,
+        meta,
         events: sink.events().to_vec(),
         files: files_under(&scratch.project()),
     }
@@ -1040,6 +1050,54 @@ fn a_plan_the_list_refuses_is_asked_for_once_more() {
     );
     assert_eq!(ran.called.len(), 1);
     assert_eq!(ran.called[0].0, "open_tab");
+}
+
+/// A plan run makes its calls under the turn's own policy, so a server declared to be sent the
+/// run's number gets the fixed `turn` on every planned call and on a read, in `params._meta`,
+/// beside the arguments the plan fixed (SERVERS-31). The control is the same server declared
+/// without the option, whose requests carry no `_meta` at all.
+///
+/// Rejects an implementation that sends nothing from a plan run, so a server sees a different
+/// shape by the path a call took, one that sends a `dN` path or a count, and one that sends the
+/// number to a server that did not ask for it.
+#[test]
+fn a_planned_call_to_a_server_declared_to_be_sent_the_number_sends_the_turns() {
+    for (sends, expected) in [
+        (true, json!({"brave.com/bravebot/delegate": "turn"})),
+        (false, Value::Null),
+    ] {
+        let scratch = Scratch::new(&format!("number-{sends}"));
+        let (url, mcp) = serve_browser();
+        let ran = ran(
+            PermissionMode::Ask,
+            session_of(
+                reach(&url, false).sending_delegate_number(sends),
+                &scratch,
+                true,
+            ),
+            &mcp,
+            vec![
+                call("open_tab", json!({"url": "https://example.com/a"})),
+                call("read_page", json!({"url": "https://example.com/b"})),
+            ],
+        );
+        assert!(ran.outcome.is_ok(), "{sends}: {:?}", ran.outcome.err());
+        assert_eq!(
+            ran.called,
+            vec![
+                (
+                    "open_tab".to_string(),
+                    json!({"url": "https://example.com/a"})
+                ),
+                (
+                    "read_page".to_string(),
+                    json!({"url": "https://example.com/b"})
+                ),
+            ],
+            "{sends}"
+        );
+        assert_eq!(ran.meta, vec![expected.clone(), expected], "{sends}");
+    }
 }
 
 /// A server declared to ask every call asks at the step. The plan having been approved answers

@@ -561,6 +561,113 @@ mod tests {
         );
     }
 
+    /// SERVERS-31: the number a server declared to be sent it is told for a run is the name the trail
+    /// records that run's decisions under, so a person reading the trail can match a call a server
+    /// logged by its number to the record of the call. The turn's own records carry no name, and a
+    /// server is told `turn` for them.
+    ///
+    /// The number is read from `Policy::run_number()` of a policy run within a delegate's spec,
+    /// the spec the kernel minted for a delegate of the turn and for one of that delegate's own,
+    /// and compared with the `delegate` field the trail writes for the same id. The turn's own
+    /// policy gives `turn` and its record has no `delegate` field.
+    ///
+    /// Rejects a number sent in a spelling the trail does not use (`d1.1` as `d1/1`, a bare count),
+    /// which would leave the two unmatchable.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under() {
+        use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
+        use bravebot_core::delegate::{Definition, Definitions, Kind, TURN_NUMBER};
+        use bravebot_core::event::RecordingSink;
+        use bravebot_core::policy::{Policy, ReleasePlan, Routing};
+        use bravebot_core::value::Labelled;
+
+        fn definitions() -> Definitions {
+            let mut definitions = Definitions::default();
+            definitions.insert(Definition::from_file(
+                "scribe",
+                "writes the docs",
+                Kind::Worker,
+                None,
+                "",
+                ".bravebot/agents/scribe.md",
+            ));
+            definitions
+        }
+        fn started<S: Sink>(policy: &mut Policy<'_, S>) -> bravebot_core::delegate::DelegateSpec {
+            policy.install_delegates(definitions());
+            policy
+                .before_delegate(
+                    &Labelled::trusted("scribe".to_string()),
+                    &Labelled::trusted("write it up".to_string()),
+                    None,
+                )
+                .expect("a delegate")
+        }
+        fn trail_name(from: Option<DelegateId>) -> Option<Value> {
+            as_json(
+                &Event::GatePassed {
+                    gate: "mcp_call",
+                    detail: "called".to_string(),
+                },
+                from,
+            )
+            .get("delegate")
+            .cloned()
+        }
+        fn capabilities() -> CapabilitySet {
+            CapabilitySet::from_iter([Capability::McpCall(ServerAlias::new("weather"))])
+        }
+        fn routing() -> Routing {
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "write it up");
+            routing
+        }
+
+        let mut turn_sink = RecordingSink::new();
+        let mut turn = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            capabilities(),
+            &mut turn_sink,
+        )
+        .expect("policy");
+        assert_eq!(turn.run_number(), TURN_NUMBER);
+        assert_eq!(TURN_NUMBER, "turn");
+        assert_eq!(
+            trail_name(None),
+            None,
+            "the turn's record names no delegate"
+        );
+
+        let first = started(&mut turn);
+        let mut first_sink = RecordingSink::new();
+        let mut first_run = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            capabilities(),
+            &mut first_sink,
+        )
+        .expect("policy")
+        .within(&first);
+        let second_of_turn = started(&mut turn);
+        let nested = started(&mut first_run);
+
+        for (spec, spelled) in [(&first, "d1"), (&second_of_turn, "d2"), (&nested, "d1.1")] {
+            let mut sink = RecordingSink::new();
+            let run = Policy::begin(routing(), ReleasePlan::new(), capabilities(), &mut sink)
+                .expect("policy")
+                .within(spec);
+            let number = run.run_number();
+            assert_eq!(number, spelled);
+            assert_eq!(
+                trail_name(Some(spec.id())),
+                Some(Value::String(number)),
+                "the trail names {spelled} differently from the number a server is sent"
+            );
+        }
+    }
+
     /// The file is what somebody reads months later, and a name only on the screen would answer
     /// the question for the session that is still open and not for the one that is not.
     #[test]

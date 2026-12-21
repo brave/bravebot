@@ -292,12 +292,16 @@ has no legend beside it. Each event keeps the time it happened, and an event a d
 took keeps the number of that run ([DELEGATE-13](delegation.md#DELEGATE-13)). The turn's own
 records carry no such field.
 
+That number is the one a server declared to be sent the number of the run is told for that run
+([SERVERS-31](mcp-servers.md#SERVERS-31)), and a call's record gains no field for it.
+
 **Why.** The compact form suits a terminal, where the reader has the legend in front of them. A
 file has a different reader.
 
 `verified-by: bravebot_tui::sessions::the_audit_keeps_the_time_each_event_happened`
 `verified-by: bravebot_session::audit::the_written_record_names_the_delegate_that_took_the_decision`
 `verified-by: bravebot_ui_bridge::audit::the_trail_the_front_end_keeps_names_the_delegate_that_took_the_decision`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
 
 A **gate** is a check that has to pass before anything consequential happens: content reaching the
 model, a file being written, a program being run, a request leaving the process. Each one decides a
