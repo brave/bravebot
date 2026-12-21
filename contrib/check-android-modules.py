@@ -18,6 +18,18 @@ The app is split so that the code that calls Android is kept out of the code tha
   reach out: a link, markup or an image that is fetched ([LAYER-5](docs/specs/layering.md#LAYER-5)),
   neither asks for the INTERNET permission in a manifest, and the app ships no library that loads
   an image or makes a request from content.
+- The same two modules hold none of the listed uses of what keeps content after it is drawn: a file
+  written, shared preferences, a database, work handed to WorkManager, a content provider, a
+  notification, the clipboard, a classic view, a log line, or state the system saves and restores.
+  The one use of saved state allowed is the activity's `super.onCreate(null)`, which drops it. The
+  release app ships no library by the name of one that stores data or writes crash reports. The
+  manifest that has an `<application>` element turns backup off and names a data extraction rules
+  file.
+
+  This reads the source text of those two modules, so it is a tripwire for the listed uses and not a
+  runtime proof. It does not read `:session` or `:core`, the contents of the data extraction rules
+  file, or what a shipped library does that its name does not show. It does not show what the Rust
+  library writes, what native code puts in the process log, or content put in an exception message.
 
     check-android-modules.py
     check-android-modules.py --selftest
@@ -51,8 +63,57 @@ REACHING_LIBRARIES = re.compile(
     r"^(io\.coil-kt|com\.github\.bumptech|com\.squareup\.(okhttp|okhttp3|retrofit2?|picasso)|io\.ktor)[.:]",
     re.M,
 )
+# Libraries that keep what they are given or write crash reports. Some set themselves up through
+# the manifest merge and need no source line, and some keep data outside the sources of the two
+# modules, so the lockfile is read for their names.
+PERSISTING_LIBRARIES = re.compile(
+    r"^(io\.sentry|ch\.acra|com\.bugsnag|com\.google\.firebase:firebase-crashlytics|org\.acra"
+    r"|androidx\.(room|datastore|work))[.:]",
+    re.M,
+)
+# What would keep content after the screen that drew it is gone: a file written, preferences, a
+# database, a log line, or state the system saves and restores.
+PERSISTING = re.compile(
+    # a file written
+    # the app's own folders, which every file it writes lies under, and the atomic writer
+    r"(\bfilesDir\b|\bcacheDir\b|\bnoBackupFilesDir\b|\bcodeCacheDir\b|\bexternalCacheDir\b|\bdataDir\b"
+    r"|\bgetDir\(|\bgetExternalFilesDir\b|\bAtomicFile\b|\bstartWrite\b|\btryWrite\b"
+    r"|\bopenFileOutput\b|\bFileOutputStream\b|\bFileWriter\b|\bwriteText\b|\bwriteBytes\b"
+    r"|\bappendText\b|\bappendBytes\b|\bPrintWriter\b|\bprintWriter\b|\bbufferedWriter\b"
+    r"|\bcreateTempFile\b|\boutputStream\b|\.writer\(|\bFiles\.(?:write\w*|newOutputStream|newBufferedWriter|copy)\b"
+    r"|\bopenOutputStream\b|\bRandomAccessFile\b|\bObjectOutputStream\b|\bOutputStreamWriter\b"
+    r"|\bBufferedWriter\b|\.writeLines\(|\.appendLines\(|\.copyTo\(|\bPrintStream\b|\bFileChannel\b|\bFiles\.newByteChannel\b|\bopenFileDescriptor\b|\w*OutputStream\b"
+    # preferences and databases
+    r"|\bSharedPreferences\b|\bgetSharedPreferences\b|\bPreferenceManager\b"
+    r"|\bgetPreferences\b|\bopenOrCreateDatabase\b|\bSQLiteDatabase\b|\bSQLiteOpenHelper\b|\bandroidx\.room\b|\bDataStore\b|\bandroidx\.datastore\b"
+    # work, content providers, notifications and the clipboard, which hand content to the system
+    r"|\bWorkManager\b|\bworkDataOf\b|\bsetInputData\b|\bandroidx\.work\b"
+    r"|\bContentValues\b|\b[cC]ontentResolver\b|\bNotification\w*\b|\w*Clipboard\w*\b|\bClipData\b"
+    # a classic view, which saves its own state, and a log line
+    r"|\bAndroidView\b|\bsetContentView\b|\b\w*(?:EditText|TextView)\b|\bLayoutInflater\b|\bR\.layout\b|\bShareCompat\b|\bACTION_SEND\b|\bEXTRA_TEXT\b|\bimport android\.util\.\*|\bandroid\.util\.Log\b|\bLog\b|\bprintln\b|\bprint\(|\bSystem\.out\b|\bSystem\.err\b"
+    r"|\bprintStackTrace\b|\bTimber\b|\bjava\.util\.logging\b|\bLogger\b"
+    # state the system saves and restores, which includes what Compose saves by itself, such as
+    # the text of a field made with rememberTextFieldState
+    r"|\bonSaveInstanceState\b|\bonRestoreInstanceState\b|\w*[Ss]aveable\w*|\w*SavedState\w*"
+    r"|\bsavedStateRegistry\b|\brememberTextFieldState\b|\brememberNavController\b"
+    r"|\bmapSaver\b|\blistSaver\b|\bautoSaver\b|\bPersistableBundle\b|\bBundle\b|\bsavedInstanceState\b"
+    r"|\brememberSerializable\b|\brememberNavBackStack\b|\bandroidx\.savedstate\b"
+    r"|\bsuper\.onCreate(?=\((?!\s*\)|\s*null\s*\))))"
+)
+# The one use of saved state that is allowed: the activity names the parameter and passes null to
+# its parent, so nothing the system saved is restored. The call is `super.onCreate(null)`, which
+# PERSISTING does not match. Any other argument to it, and any other mention of a Bundle or of the
+# parameter, is matched, so a state read under another name or by another callback is reported.
+DROPS_SAVED_STATE = re.compile(r"override fun onCreate\(savedInstanceState: Bundle\?\)\s*\{")
+# The `<application>` element of a manifest, and its switch for backup, which is on unless it is
+# set to false.
+APPLICATION_ELEMENT = re.compile(r"<application\b[^>]*>")
+ALLOW_BACKUP_OFF = re.compile(r'android:allowBackup\s*=\s*"false"')
+# For an app that targets Android 12 or later, allowBackup=false stops the cloud backup and the
+# rules file is what governs the transfer to another device. The file is not read here.
+EXTRACTION_RULES = re.compile(r'android:dataExtractionRules\s*=\s*"@xml/\w+"')
 # The tests may name what the app must not use, to say it is not there.
-TESTS = re.compile(r"/src/(test|androidTest)\w*/")
+TESTS = re.compile(r"/src/(test|androidTest)(Debug|Release)?/")
 
 def code_lines(text):
     """The lines of `text` to read: every one that is not blank. Nothing is skipped, not a comment
@@ -108,15 +169,29 @@ def problems(settings_text, builds, sources, lockfile=""):
             seen = next((hit for hit in map(REACHING_OUT.search, code_lines(text)) if hit), None)
             if seen:
                 found.append(f"{path} uses {seen.group(1)}, which lets content reach out or be read as markup")
+            kept = next((hit for hit in (PERSISTING.search(line) for line in code_lines(text)
+                                          if not (DROPS_SAVED_STATE.fullmatch(line) or line == "import android.os.Bundle")) if hit), None)
+            if kept:
+                found.append(f"{path} uses {kept.group(1)}, which keeps content or writes it to a log")
     for module, files in sources.items():
         for path, text in sorted(files.items()):
+            if module in CONTENT_SURFACE and "/res/layout" in path and not TESTS.search(path):
+                found.append(f"{path} is a classic layout, whose views save their own state")
             if path.endswith("AndroidManifest.xml") and "android.permission.INTERNET" in text:
                 found.append(f"{path} asks for the INTERNET permission, and the app makes no connection of its own yet")
+            if module in CONTENT_SURFACE and path.endswith("AndroidManifest.xml") and not TESTS.search(path):
+                for application in APPLICATION_ELEMENT.findall(text):
+                    if not ALLOW_BACKUP_OFF.search(application):
+                        found.append(f"{path} does not set android:allowBackup to false, and Android backs the app's files up by default")
+                    if not EXTRACTION_RULES.search(application):
+                        found.append(f"{path} names no android:dataExtractionRules file, which governs the transfer of the app's files to another device")
     if lockfile is None:
         found.append("apps/android/app/gradle.lockfile is missing, so the libraries the release app ships were not checked")
     for line in (lockfile or "").splitlines():
         if "releaseRuntimeClasspath" in line and REACHING_LIBRARIES.search(line):
             found.append(f"the release app ships {line.split('=')[0]}, which loads an image or makes a request")
+        if "releaseRuntimeClasspath" in line and PERSISTING_LIBRARIES.search(line):
+            found.append(f"the release app ships {line.split('=')[0]}, which keeps what it is given or writes crash reports")
     return found
 
 
@@ -129,7 +204,7 @@ def read(android=ANDROID):
         if build.exists():
             builds[name] = build.read_text(encoding="utf-8")
         sources[name] = {str(path.relative_to(android)): path.read_text(encoding="utf-8")
-                         for pattern in ("*.kt", "*.java", "AndroidManifest.xml")
+                         for pattern in ("*.kt", "*.java", "AndroidManifest.xml", "res/layout*/*.xml")
                          for path in directory.rglob(pattern)
                          if path.relative_to(directory).parts[0] != "build"}
     lockfile = android / "app" / "gradle.lockfile"
@@ -266,6 +341,341 @@ def selftest():
          ["the release app ships io.coil-kt:coil:2.0.0, which loads an image or makes a request"]),
         ("an image loader only a test uses",
          problems(settings, builds, clean, "io.coil-kt:coil:2.0.0=debugAndroidTestRuntimeClasspath\n"), []),
+        ('a file opened for output in the app',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val out = openFileOutput("x", 0)\n'}}),
+         ['app/A.kt uses openFileOutput, which keeps content or writes it to a log']),
+        ('a file output stream',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'FileOutputStream(file).use { it.write(1) }\n'}}),
+         ['ui/A.kt uses FileOutputStream, which keeps content or writes it to a log']),
+        ('a file writer',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val w = FileWriter(file)\n'}}),
+         ['ui/A.kt uses FileWriter, which keeps content or writes it to a log']),
+        ('text written to a file',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'file.writeText(row)\n'}}),
+         ['ui/A.kt uses writeText, which keeps content or writes it to a log']),
+        ('bytes written to a file',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'file.writeBytes(bytes)\n'}}),
+         ['ui/A.kt uses writeBytes, which keeps content or writes it to a log']),
+        ('text appended to a file',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'file.appendText(row)\n'}}),
+         ['ui/A.kt uses appendText, which keeps content or writes it to a log']),
+        ('a print writer',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'PrintWriter(file).println(row)\n'}}),
+         ['ui/A.kt uses PrintWriter, which keeps content or writes it to a log']),
+        ('a temporary file',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val f = File.createTempFile("a", "b")\n'}}),
+         ['app/A.kt uses createTempFile, which keeps content or writes it to a log']),
+        ('shared preferences by type',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val p: SharedPreferences = x\n'}}),
+         ['ui/A.kt uses SharedPreferences, which keeps content or writes it to a log']),
+        ('shared preferences by call',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'getSharedPreferences("x", 0)\n'}}),
+         ['app/A.kt uses getSharedPreferences, which keeps content or writes it to a log']),
+        ('the preference manager',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'PreferenceManager.getDefaultSharedPreferences(this)\n'}}),
+         ['app/A.kt uses PreferenceManager, which keeps content or writes it to a log']),
+        ('a sqlite database',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val db: SQLiteDatabase = helper.writableDatabase\n'}}),
+         ['ui/A.kt uses SQLiteDatabase, which keeps content or writes it to a log']),
+        ('a sqlite helper',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'class H : SQLiteOpenHelper(c, "n", null, 1)\n'}}),
+         ['app/A.kt uses SQLiteOpenHelper, which keeps content or writes it to a log']),
+        ('room',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'import androidx.room.Dao\n'}}),
+         ['ui/A.kt uses androidx.room, which keeps content or writes it to a log']),
+        ('a data store',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val s = context.dataStore\nval d: DataStore<Preferences>\n'}}),
+         ['app/A.kt uses DataStore, which keeps content or writes it to a log']),
+        ('the android log by import',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'import android.util.Log\n'}}),
+         ['ui/A.kt uses android.util.Log, which keeps content or writes it to a log']),
+        ('a log call',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'Log.d("tag", row)\n'}}),
+         ['ui/A.kt uses Log, which keeps content or writes it to a log']),
+        ('println',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'println(row)\n'}}),
+         ['ui/A.kt uses println, which keeps content or writes it to a log']),
+        ('standard output',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'System.out.write(1)\n'}}),
+         ['app/A.kt uses System.out, which keeps content or writes it to a log']),
+        ('standard error',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'System.err.write(1)\n'}}),
+         ['app/A.kt uses System.err, which keeps content or writes it to a log']),
+        ('a stack trace printed',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'e.printStackTrace()\n'}}),
+         ['app/A.kt uses printStackTrace, which keeps content or writes it to a log']),
+        ('timber',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'Timber.d(row)\n'}}),
+         ['ui/A.kt uses Timber, which keeps content or writes it to a log']),
+        ('a java logger',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val l = Logger.getLogger("x")\n'}}),
+         ['ui/A.kt uses Logger, which keeps content or writes it to a log']),
+        ('state the system saves',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'override fun onSaveInstanceState(out: Bundle) {\n'}}),
+         ['app/A.kt uses onSaveInstanceState, which keeps content or writes it to a log']),
+        ('state the system restores',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'override fun onRestoreInstanceState(b: Bundle) {\n'}}),
+         ['app/A.kt uses onRestoreInstanceState, which keeps content or writes it to a log']),
+        ('saved state in Compose',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'var text by rememberSaveable { mutableStateOf("") }\n'}}),
+         ['ui/A.kt uses rememberSaveable, which keeps content or writes it to a log']),
+        ('a saved state handle',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'class M(val h: SavedStateHandle)\n'}}),
+         ['ui/A.kt uses SavedStateHandle, which keeps content or writes it to a log']),
+        ('the saved state passed on',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n'}}),
+         ['app/A.kt uses super.onCreate, which keeps content or writes it to a log']),
+        ('the saved state passed on under another name',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(restored)\n'}}),
+         ['app/A.kt uses super.onCreate, which keeps content or writes it to a log']),
+        ('work handed to WorkManager',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'WorkManager.getInstance(c).enqueue(r)\n'}}),
+         ['app/A.kt uses WorkManager, which keeps content or writes it to a log']),
+        ('content put in a content provider',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val v = ContentValues()\n'}}),
+         ['app/A.kt uses ContentValues, which keeps content or writes it to a log']),
+        ('content posted in a notification',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'NotificationCompat.Builder(c, id)\n'}}),
+         ['app/A.kt uses NotificationCompat, which keeps content or writes it to a log']),
+        ('content put on the clipboard',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'LocalClipboardManager.current.setText(t)\n'}}),
+         ['ui/A.kt uses LocalClipboardManager, which keeps content or writes it to a log']),
+        ('a classic view in a composable',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'AndroidView(factory = { EditText(it) })\n'}}),
+         ['ui/A.kt uses AndroidView, which keeps content or writes it to a log']),
+        ('a log through a star import',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'import android.util.*\n'}}),
+         ['ui/A.kt uses import android.util.*, which keeps content or writes it to a log']),
+        ('a log method reference',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val w = Log::w\n'}}),
+         ['ui/A.kt uses Log, which keeps content or writes it to a log']),
+        ('a main source under a folder that only starts like a test one',
+         problems(settings, builds, {**clean, ':ui': {'ui/src/testing/A.kt': 'println(x)\n'}}),
+         ['ui/src/testing/A.kt uses println, which keeps content or writes it to a log']),
+        ('a source of the test source set of a build type',
+         problems(settings, builds, {**clean, ':ui': {'ui/src/testDebug/A.kt': 'println(x)\n'}}),
+         []),
+        ('the Bundle import alone',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'import android.os.Bundle\n'}}),
+         []),
+        ('the Bundle import under another name',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'import android.os.Bundle as B\n'}}),
+         ['app/A.kt uses Bundle, which keeps content or writes it to a log']),
+        ('the release app ships a crash reporter',
+         problems(settings, builds, clean, "io.sentry:sentry-android:7.0.0=releaseRuntimeClasspath\n"),
+         ['the release app ships io.sentry:sentry-android:7.0.0, which keeps what it is given or writes crash reports']),
+        ('the release app ships a database library',
+         problems(settings, builds, clean, "androidx.room:room-runtime:2.6.0=releaseRuntimeClasspath\n"),
+         ['the release app ships androidx.room:room-runtime:2.6.0, which keeps what it is given or writes crash reports']),
+        ('a draft saved by serialization',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'var d by rememberSerializable { mutableStateOf("") }\n'}}),
+         ['ui/A.kt uses rememberSerializable, which keeps content or writes it to a log']),
+        ('a back stack Compose saves',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val s = rememberNavBackStack(Home)\n'}}),
+         ['ui/A.kt uses rememberNavBackStack, which keeps content or writes it to a log']),
+        ('the saved state package imported',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'import androidx.savedstate.compose.x\n'}}),
+         ['ui/A.kt uses androidx.savedstate, which keeps content or writes it to a log']),
+        ('work data set on a request',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'b.setInputData(d)\n'}}),
+         ['app/A.kt uses setInputData, which keeps content or writes it to a log']),
+        ('work data built',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val d = workDataOf("r" to t)\n'}}),
+         ['app/A.kt uses workDataOf, which keeps content or writes it to a log']),
+        ('the work package imported',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'import androidx.work.Data\n'}}),
+         ['app/A.kt uses androidx.work, which keeps content or writes it to a log']),
+        ('clip data put on the clipboard',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val c = ClipData.newPlainText("l", t)\n'}}),
+         ['ui/A.kt uses ClipData, which keeps content or writes it to a log']),
+        ('a log call split across two lines',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'Log\n    .d("t", m)\n'}}),
+         ['ui/A.kt uses Log, which keeps content or writes it to a log']),
+        ('the release app ships a work library',
+         problems(settings, builds, clean, "androidx.work:work-runtime:2.9.0=releaseRuntimeClasspath\n"),
+         ['the release app ships androidx.work:work-runtime:2.9.0, which keeps what it is given or writes crash reports']),
+        ('the release app ships a data store library',
+         problems(settings, builds, clean, "androidx.datastore:datastore:1.1.0=releaseRuntimeClasspath\n"),
+         ['the release app ships androidx.datastore:datastore:1.1.0, which keeps what it is given or writes crash reports']),
+        ('a storage library only a debug classpath has',
+         problems(settings, builds, clean, "androidx.room:room-runtime:2.6.0=debugRuntimeClasspath\n"),
+         []),
+        ('the platform atomic writer',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val f = AtomicFile(target)\n'}}),
+         ['app/A.kt uses AtomicFile, which keeps content or writes it to a log']),
+        ('a file made under the files folder',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val f = File(filesDir, "pending")\n'}}),
+         ['app/A.kt uses filesDir, which keeps content or writes it to a log']),
+        ('a file made under the cache folder',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val f = File(context.cacheDir, "x")\n'}}),
+         ['ui/A.kt uses cacheDir, which keeps content or writes it to a log']),
+        ('the no backup folder',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val d = noBackupFilesDir\n'}}),
+         ['app/A.kt uses noBackupFilesDir, which keeps content or writes it to a log']),
+        ('a folder made by name',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val d = getDir("x", 0)\n'}}),
+         ['app/A.kt uses getDir(, which keeps content or writes it to a log']),
+        ('a classic view in code',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'setContentView(EditText(this))\n'}}),
+         ['app/A.kt uses setContentView, which keeps content or writes it to a log']),
+        ('an edit text on its own',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val e = EditText(c)\n'}}),
+         ['ui/A.kt uses EditText, which keeps content or writes it to a log']),
+        ('a layout inflated',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val v = LayoutInflater.from(c)\n'}}),
+         ['ui/A.kt uses LayoutInflater, which keeps content or writes it to a log']),
+        ('a share intent',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'ShareCompat.IntentBuilder(a)\n'}}),
+         ['app/A.kt uses ShareCompat, which keeps content or writes it to a log']),
+        ('text put in a send intent',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'i.putExtra(Intent.EXTRA_TEXT, t)\n'}}),
+         ['app/A.kt uses EXTRA_TEXT, which keeps content or writes it to a log']),
+        ('a classic layout file',
+         problems(settings, builds, {**clean, ':app': {'app/src/main/res/layout/main.xml': '<EditText/>\n'}}),
+         ['app/src/main/res/layout/main.xml uses EditText, which keeps content or writes it to a log',
+          'app/src/main/res/layout/main.xml is a classic layout, whose views save their own state']),
+        ('a java source writes a file',
+         problems(settings, builds, {**clean, ':ui': {'ui/src/main/java/W.java': 'new FileOutputStream(f);\n'}}),
+         ['ui/src/main/java/W.java uses FileOutputStream, which keeps content or writes it to a log']),
+        ('a word in a comment is reported',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': '// never Log.d the row\n'}}),
+         ['ui/A.kt uses Log, which keeps content or writes it to a log']),
+        ("the saved state read after being dropped",
+         problems(settings, builds, {**clean, ":app": {"app/A.kt": "val old = savedInstanceState?.getString(\"k\")\n"}}),
+         ["app/A.kt uses savedInstanceState, which keeps content or writes it to a log"]),
+        ('text saved by the field state helper',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val t = rememberTextFieldState("")\n'}}),
+         ['ui/A.kt uses rememberTextFieldState, which keeps content or writes it to a log']),
+        ('a saveable state holder',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val h = rememberSaveableStateHolder()\n'}}),
+         ['ui/A.kt uses rememberSaveableStateHolder, which keeps content or writes it to a log']),
+        ('a handle made from the saved state',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val h = createSavedStateHandle()\n'}}),
+         ['app/A.kt uses createSavedStateHandle, which keeps content or writes it to a log']),
+        ('the saved state registry',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'val r = savedStateRegistry\n'}}),
+         ['app/A.kt uses savedStateRegistry, which keeps content or writes it to a log']),
+        ('a navigation controller',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val c = rememberNavController()\n'}}),
+         ['ui/A.kt uses rememberNavController, which keeps content or writes it to a log']),
+        ('a saver',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'val s = mapSaver(save = { it }, restore = { it })\n'}}),
+         ['ui/A.kt uses mapSaver, which keeps content or writes it to a log']),
+        ('a persistable bundle',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'fun f(b: PersistableBundle?) {}\n'}}),
+         ['app/A.kt uses PersistableBundle, which keeps content or writes it to a log']),
+        ('the saved state under another parameter name',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'override fun onCreate(state: Bundle?) {\n    super.onCreate(null)\n    draft = state?.getString("d")\n'}}),
+         ['app/A.kt uses Bundle, which keeps content or writes it to a log']),
+        ('a kotlin output stream',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'File(dir, "d").outputStream().use { it.write(1) }\n'}}),
+         ['ui/A.kt uses outputStream, which keeps content or writes it to a log']),
+        ('a kotlin writer',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'File(dir, "d").writer().use { it.write(row) }\n'}}),
+         ['ui/A.kt uses .writer(, which keeps content or writes it to a log']),
+        ('a nio write',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'Files.write(path, bytes)\n'}}),
+         ['ui/A.kt uses Files.write, which keeps content or writes it to a log']),
+        ('an output stream from a resolver',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'contentResolver.openOutputStream(uri)\n'}}),
+         ['app/A.kt uses contentResolver, which keeps content or writes it to a log']),
+        ('a random access file',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'RandomAccessFile(f, "rw")\n'}}),
+         ['ui/A.kt uses RandomAccessFile, which keeps content or writes it to a log']),
+        ('an object output stream',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'ObjectOutputStream(s).writeObject(row)\n'}}),
+         ['ui/A.kt uses ObjectOutputStream, which keeps content or writes it to a log']),
+        ('an output stream writer',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'OutputStreamWriter(s)\n'}}),
+         ['ui/A.kt uses OutputStreamWriter, which keeps content or writes it to a log']),
+        ('a buffered writer',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'BufferedWriter(w)\n'}}),
+         ['ui/A.kt uses BufferedWriter, which keeps content or writes it to a log']),
+        ('bytes appended to a file',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'file.appendBytes(b)\n'}}),
+         ['ui/A.kt uses appendBytes, which keeps content or writes it to a log']),
+        ('a kotlin print writer',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'file.printWriter().use { }\n'}}),
+         ['ui/A.kt uses printWriter, which keeps content or writes it to a log']),
+        ('a kotlin buffered writer',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'file.bufferedWriter().use { }\n'}}),
+         ['ui/A.kt uses bufferedWriter, which keeps content or writes it to a log']),
+        ('the data store package',
+         problems(settings, builds, {**clean, ':app': {'app/A.kt': 'import androidx.datastore.preferences.core.edit\n'}}),
+         ['app/A.kt uses androidx.datastore, which keeps content or writes it to a log']),
+        ('java logging',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'import java.util.logging.Level\n'}}),
+         ['ui/A.kt uses java.util.logging, which keeps content or writes it to a log']),
+        ('print',
+         problems(settings, builds, {**clean, ':ui': {'ui/A.kt': 'print(row)\n'}}),
+         ['ui/A.kt uses print(, which keeps content or writes it to a log']),
+        ("a nio write of a string",
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": "Files.writeString(path, row)\n"}}),
+         ["ui/A.kt uses Files.writeString, which keeps content or writes it to a log"]),
+        ("a nio copy",
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": "Files.copy(source, target)\n"}}),
+         ["ui/A.kt uses Files.copy, which keeps content or writes it to a log"]),
+        ("lines written to a path",
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": "path.writeLines(rows)\n"}}),
+         ["ui/A.kt uses .writeLines(, which keeps content or writes it to a log"]),
+        ("a print stream",
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": "val s = PrintStream(file)\n"}}),
+         ["ui/A.kt uses PrintStream, which keeps content or writes it to a log"]),
+        ('preferences of the activity',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'getPreferences(MODE_PRIVATE).edit().putString("d", row).apply()\n'}}),
+         ['ui/A.kt uses getPreferences, which keeps content or writes it to a log']),
+        ('a database opened by the context',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'openOrCreateDatabase("c", 0, null)\n'}}),
+         ['ui/A.kt uses openOrCreateDatabase, which keeps content or writes it to a log']),
+        ('lines appended to a path',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'path.appendLines(rows)\n'}}),
+         ['ui/A.kt uses .appendLines(, which keeps content or writes it to a log']),
+        ('a file copied',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'tmp.copyTo(File(dir, "d"))\n'}}),
+         ['ui/A.kt uses .copyTo(, which keeps content or writes it to a log']),
+        ('a file channel',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'FileChannel.open(path, WRITE)\n'}}),
+         ['ui/A.kt uses FileChannel, which keeps content or writes it to a log']),
+        ('a byte channel',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'Files.newByteChannel(path, WRITE)\n'}}),
+         ['ui/A.kt uses Files.newByteChannel, which keeps content or writes it to a log']),
+        ('a file descriptor opened for writing',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'contentResolver.openFileDescriptor(uri, "w")\n'}}),
+         ['ui/A.kt uses contentResolver, which keeps content or writes it to a log']),
+        ('an auto close output stream',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'ParcelFileDescriptor.AutoCloseOutputStream(fd)\n'}}),
+         ['ui/A.kt uses AutoCloseOutputStream, which keeps content or writes it to a log']),
+        ('a bundle read by another callback',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'override fun onPostCreate(state: Bundle?) { draft = state?.getString("d") }\n'}}),
+         ['ui/A.kt uses Bundle, which keeps content or writes it to a log']),
+        ('a bundle under a wrapped parameter list',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'override fun onCreate(\n    state: android.os.Bundle?,\n) {\n'}}),
+         ['ui/A.kt uses Bundle, which keeps content or writes it to a log']),
+        ('an in memory output stream',
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": 'val b = ByteArrayOutputStream()\n'}}),
+         ['ui/A.kt uses ByteArrayOutputStream, which keeps content or writes it to a log']),
+        ("the activity drops the saved state",
+         problems(settings, builds, {**clean, ":app": {"app/A.kt": "    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(null)\n    }\n"}}), []),
+        ("a parent called with no state",
+         problems(settings, builds, {**clean, ":app": {"app/A.kt": "super.onCreate()\n"}}), []),
+        ("clean code that draws and lays out",
+         problems(settings, builds, {**clean, ":ui": {"ui/A.kt": "val logo = Logo()\nTextField(value = text, onValueChange = { text = it })\nval s = remember { mutableStateOf(1) }\n"}}), []),
+        ("a test may write a file and log",
+         problems(settings, builds, {**clean, ":ui": {"ui/src/test/kotlin/A.kt": "File.createTempFile(\"a\", \"b\").writeText(\"x\")\nLog.i(\"t\", \"m\")\n",
+                                                       "ui/src/androidTest/kotlin/B.kt": "println(1)\n"}}), []),
+        ("a manifest that turns backup off",
+         problems(settings, builds, {**clean, ":app": {"app/src/main/AndroidManifest.xml": '<manifest>\n<application\n    android:allowBackup="false"\n    android:dataExtractionRules="@xml/rules"\n    android:label="x">\n</application></manifest>'}}), []),
+        ("a manifest that leaves backup on",
+         problems(settings, builds, {**clean, ":app": {"app/src/main/AndroidManifest.xml": '<manifest><application android:allowBackup="true" android:dataExtractionRules="@xml/rules"></application></manifest>'}}),
+         ["app/src/main/AndroidManifest.xml does not set android:allowBackup to false, and Android backs the app's files up by default"]),
+        ("a manifest that does not say",
+         problems(settings, builds, {**clean, ":app": {"app/src/main/AndroidManifest.xml": '<manifest><application android:label="x" android:dataExtractionRules="@xml/rules"></application></manifest>'}}),
+         ["app/src/main/AndroidManifest.xml does not set android:allowBackup to false, and Android backs the app's files up by default"]),
+        ("a manifest that names no extraction rules",
+         problems(settings, builds, {**clean, ":app": {"app/src/main/AndroidManifest.xml": '<manifest><application android:allowBackup="false"></application></manifest>'}}),
+         ["app/src/main/AndroidManifest.xml names no android:dataExtractionRules file, which governs the transfer of the app's files to another device"]),
+        ("a library manifest with no application element",
+         problems(settings, builds, {**clean, ":ui": {"ui/src/main/AndroidManifest.xml": '<manifest package="x"></manifest>'}}), []),
         ("a module with no build file",
          problems('include(":app", ":core", ":session", ":ui")', builds, clean),
          [":ui is included and has no build file"]),
@@ -312,7 +722,8 @@ def main():
         print(f"check-android-modules: {line}", file=sys.stderr)
     if found:
         return 1
-    print("check-android-modules: the modules keep to the shape: :core is plain Kotlin and nothing depends on :app")
+    print("check-android-modules: the modules keep to the shape: :core is plain Kotlin, nothing depends on :app, "
+          "and the sources of :ui and :app use none of the listed APIs that write a file, a log or saved state")
     return 0
 
 

@@ -85,7 +85,7 @@ help:
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
 	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
-	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types) and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
+	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types), check that the :ui and :app sources use none of the listed APIs that keep content, and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
 	@echo "  make check-android-deps    Check the libraries the Android app ships against advisories and the licence list"
 	@echo "  make check-android-device  Install the debug and the release build on the one attached device or emulator, or SERIAL=..., and check the debug window can be screenshotted and the release one cannot, and run the Compose tests on it"
 	@echo "  make check-all             All local checks, including Linux, UI and the security scan"

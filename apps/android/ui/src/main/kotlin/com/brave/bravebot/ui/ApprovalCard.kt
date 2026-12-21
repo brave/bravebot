@@ -17,8 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -141,7 +141,8 @@ private fun PromptView(card: CardState, prompt: PromptState, place: Int, actions
             ChoiceView(choice, prompt.multiple, enabled) { card.choose(actions, place, choice) }
         }
         RunsText(prompt.typePrompt, Type.meta, roles.inkTertiary)
-        val typed = rememberTextFieldState(prompt.typed)
+        // A plain remember: the Compose helper that makes a text field state saves the text for the system.
+        val typed = remember { TextFieldState(prompt.typed) }
         val taken = prompt.taken
         // Taking a choice drops what was typed, so the field does not keep words that are not sent.
         LaunchedEffect(taken) { if (taken && typed.text.isNotEmpty()) typed.clearText() }
