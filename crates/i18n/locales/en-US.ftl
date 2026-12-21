@@ -78,6 +78,7 @@ cli-usage-trigger-serve = Listen on 127.0.0.1 for signed deliveries and start th
 cli-usage-bg = Start a session that keeps running after the terminal closes
 cli-usage-attach = Join a background session's terminal
 cli-usage-reply = Send a prompt to an idle background session
+cli-usage-logs = Print what a running background session kept of what it wrote, without attaching
 
 cli-keys-heading = Interactive keys:
 cli-key-send = Send
@@ -7153,6 +7154,9 @@ reply-not-sent = { $name } did not take the prompt.
 reply-not-answered = { $name } did not answer the prompt in time.
 reply-unreachable = Could not reach { $name }: { $problem }
 reply-stopping = { $name } is stopping after an hour idle. Reply again to start it.
+logs-usage = logs takes a session's id
+logs-not-running = { $name } is not running, and nothing it wrote is kept to print.
+logs-not-answered = { $name } did not answer the logs request in time.
 bg-restart-needs-a-terminal = { $name } is stopped, and only a terminal can start it again.
 bg-interrupted-needs-a-terminal = { $name } was interrupted, and only a terminal can start it again.
 bg-interrupted-not-repeated = { $name } was interrupted in the middle of a turn. Starting it again does not repeat that turn.

@@ -21294,6 +21294,117 @@ fn a_stopped_session_with_one_turn(home: &ShortHome, gateway: &Gateway) -> PathB
     home.0.join("work")
 }
 
+/// BG-18: `logs` on a stopped session says so and starts nothing, unlike `attach` and `reply`,
+/// which would start it again.
+///
+/// The fault this rejects is `logs` sharing the restart path `attach` and `reply` take: the
+/// session's socket would then reappear and the roster would read `idle` rather than `stopped`,
+/// which is what this test reads back to tell the two apart.
+#[cfg(unix)]
+#[test]
+fn logs_on_a_stopped_session_starts_nothing_and_says_so() {
+    use std::os::unix::net::UnixStream;
+
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    a_stopped_session_with_one_turn(&home, &gateway);
+    let socket = home
+        .0
+        .join(".bravebot/jobs")
+        .join(SESSION_ID)
+        .join("attach.sock");
+    // A stop with no supervisor running leaves the socket's file behind (BG-3, BG-11), so the file
+    // existing says nothing; nobody listens on it, which is what a connection attempt shows.
+    assert!(
+        UnixStream::connect(&socket).is_err(),
+        "something was already listening before logs ran"
+    );
+
+    let output = bravebot(&home.0, &[], &["logs", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(!output.status.success(), "{out}{err}");
+    assert!(
+        out.is_empty(),
+        "logs printed something of a stopped session: {out}"
+    );
+    assert!(err.contains("is not running"), "{err}");
+    assert!(!err.contains("all done"), "{err}");
+
+    assert!(
+        UnixStream::connect(&socket).is_err(),
+        "logs on a stopped session started a process that is now listening"
+    );
+    let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
+    assert!(listed.contains("stopped"), "{listed}");
+    assert!(!listed.contains("idle"), "{listed}");
+}
+
+/// BG-18: `logs` on a running session prints what it kept and exits, without taking the single
+/// attachment slot a terminal holds (BG-9): an `attach` already in place is still the one holding
+/// it once `logs` has read the backlog and left.
+///
+/// The fault this rejects is `logs` registering as an attachment the way `attach` does, which
+/// would either refuse the existing attachment's slot to `logs` (reported as `attach_taken`
+/// rather than the backlog) or leave the slot free for a second real `attach` to take once `logs`
+/// disconnects, which the raw `attach` probe below would then see as `ok` instead of `attached`.
+#[cfg(unix)]
+#[test]
+fn bravebot_logs_prints_what_a_running_session_kept_without_attaching() {
+    use std::os::unix::net::UnixStream;
+
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, socket) = a_started_host(&home, &gateway, "{}");
+
+    let mut terminal = UnixStream::connect(&socket).expect("attach");
+    terminal
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("timeout");
+    writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut seen = BufReader::new(terminal.try_clone().expect("clone"));
+    shown_until(&mut seen, "trust this directory?");
+    loop {
+        writeln!(terminal, "n").expect("answer the question");
+        let shown = shown_until_any(&mut seen, &["all done", "Not sent"]);
+        if shown.contains("all done") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the first prompt reached the gateway");
+
+    // The terminal above is still attached when `logs` reads the backlog.
+    let output = bravebot(&home.0, &[], &["logs", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{out}{err}");
+    assert!(out.contains("all done"), "{out}");
+    assert!(!out.contains("Attached to"), "{out}");
+
+    let mut probe = UnixStream::connect(&socket).expect("a second connection");
+    probe
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("timeout");
+    writeln!(probe, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut probe_answer = String::new();
+    BufReader::new(&mut probe)
+        .read_line(&mut probe_answer)
+        .expect("an answer");
+    assert_eq!(
+        probe_answer.trim(),
+        "attached",
+        "the slot was free after logs read the backlog, so something else took it"
+    );
+
+    drop(seen);
+    drop(terminal);
+    drop(probe);
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
 /// BG-1, BG-9, BG-10: the process that starts a stopped session again reads the earlier conversation
 /// back from the record, does not put the startup question a second time, and takes the next
 /// prompt with the earlier turn in the request.

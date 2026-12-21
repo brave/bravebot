@@ -1,9 +1,12 @@
-//! `bravebot sessions`, `--bg`, `attach` and `reply`: the sessions that keep running after the
-//! terminal closes (BG-1, BG-2, BG-5, BG-9, BG-10, BG-11, BG-16).
+//! `bravebot sessions`, `--bg`, `attach`, `reply` and `logs`: the sessions that keep running after
+//! the terminal closes (BG-1, BG-2, BG-5, BG-9, BG-10, BG-11, BG-16, BG-18).
 //!
-//! Everything drawn here is a thing the person typed, a fact about a process, or a word from a
+//! Everything *decided* here is a thing the person typed, a fact about a process, or a word from a
 //! fixed set. The roster has no field for anything else (BG-4), so there is nothing in it to
-//! draw that a model or a tool wrote.
+//! decide from that a model or a tool wrote. `logs` is the one place that *carries* content past
+//! that line without deciding anything from it: what a session wrote is read off its socket and
+//! given to standard output, with its control characters pictured when that is a terminal, and
+//! never read back as a word to act on (BG-18).
 
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
@@ -997,6 +1000,148 @@ fn send(_roster: &Roster, _seen: &Seen, _text: &str) -> ExitCode {
     fail(Ending::Failed, t!(bg_unsupported))
 }
 
+/// `bravebot logs <id>`: what a running session kept of what it wrote, without attaching to it,
+/// starting it or sending it anything (BG-18).
+///
+/// Only two things decide what happens: the id the person typed, which names one roster entry or
+/// none, and `seen.live`, a fact the process itself reports. Neither is a byte the session wrote.
+/// A `stopped` or `interrupted` entry (`live` is false for both, BG-6) is answered in this process
+/// and nothing is started to ask it again, unlike `attach` and `reply` (BG-9, BG-10).
+pub(crate) fn logs(args: &[String]) -> ExitCode {
+    let [typed] = args else {
+        return fail(Ending::Argument, t!(logs_usage));
+    };
+    let Some(roster) = Roster::readable() else {
+        return fail(Ending::Failed, t!(sessions_no_home));
+    };
+    let seen = match roster.find(typed) {
+        Ok(seen) => seen,
+        Err(Lookup::Missing) => {
+            return fail(Ending::Argument, t!(sessions_missing, id = shown(typed)));
+        }
+        Err(Lookup::Ambiguous) => {
+            return fail(Ending::Argument, t!(sessions_ambiguous, id = shown(typed)));
+        }
+    };
+    if !seen.live {
+        return fail(
+            Ending::Failed,
+            t!(logs_not_running, name = shown(&seen.job.name)),
+        );
+    }
+    print_logs(&roster, &seen)
+}
+
+/// How long a session has to answer `logs`, from before the secret is sent until the connection
+/// closes with everything it kept (BG-18). It is the wait `attach` and `reply` allow for their
+/// first answer.
+#[cfg(unix)]
+const LOGS_ANSWER_WITHIN: std::time::Duration = ATTACH_ANSWER_WITHIN;
+
+#[cfg(unix)]
+fn print_logs(roster: &Roster, seen: &Seen) -> ExitCode {
+    let name = shown(&seen.job.name);
+    let Some(stream) = roster
+        .socket_of(&seen.job.id)
+        .and_then(|socket| crate::host::reach(&socket).ok())
+    else {
+        return fail(Ending::Failed, t!(logs_not_running, name = name));
+    };
+    let Some(token) = roster.attach_token(&seen.job.id) else {
+        return fail(Ending::Failed, t!(logs_not_running, name = name));
+    };
+    match logs_over(stream, &token, &name, LOGS_ANSWER_WITHIN) {
+        Ok(bytes) => {
+            write_logs(
+                &bytes,
+                std::io::stdout().is_terminal(),
+                &mut std::io::stdout().lock(),
+            );
+            ExitCode::SUCCESS
+        }
+        Err(told) => fail(Ending::Failed, told),
+    }
+}
+
+/// Ask `stream` for what a session kept and return it, or say why it could not be read (BG-18).
+///
+/// The acknowledgement and every byte that follows have to be whole within `answer_within` of
+/// before the secret is sent, one deadline for the whole exchange, as the first line of an attach
+/// or a reply is read under one deadline (BG-9, BG-10). A session that closes before acknowledging
+/// is read as not running: the only other reason to close this early, a secret that did not match,
+/// never reaches this function, because the socket is connected and the token read from the
+/// roster first ([`print_logs`]).
+#[cfg(unix)]
+fn logs_over<S: std::io::Read + Write + crate::host::Waits>(
+    mut stream: S,
+    token: &str,
+    name: &str,
+    answer_within: std::time::Duration,
+) -> Result<Vec<u8>, String> {
+    use crate::host::Heard;
+    let now = std::time::Instant::now();
+    let deadline = now.checked_add(answer_within).unwrap_or(now);
+    if writeln!(stream, "{token}\nlogs").is_err() {
+        return Err(t!(logs_not_running, name = name.to_string()).to_string());
+    }
+    let mut from = std::io::BufReader::new(stream);
+    match crate::host::line_before(&mut from, deadline) {
+        Ok(Heard::Line(line)) if line == "ok" => {}
+        Ok(Heard::Line(_) | Heard::Closed) => {
+            return Err(t!(logs_not_running, name = name.to_string()).to_string());
+        }
+        Ok(Heard::TimedOut) => {
+            return Err(t!(logs_not_answered, name = name.to_string()).to_string());
+        }
+        Err(problem) => {
+            return Err(t!(
+                attach_unreachable,
+                name = name.to_string(),
+                problem = problem
+            )
+            .to_string());
+        }
+    }
+    match crate::host::bytes_before(&mut from, deadline) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(t!(logs_not_answered, name = name.to_string()).to_string()),
+        Err(problem) => Err(t!(
+            attach_unreachable,
+            name = name.to_string(),
+            problem = problem
+        )
+        .to_string()),
+    }
+}
+
+/// Write what a session kept to `out`: pictured, with its line breaks kept, where `pictured` is
+/// true, so nothing a session wrote can move the cursor or recolour the terminal it is read on
+/// (BG-16); the exact bytes otherwise, so a script that pipes or redirects `logs` gets back what
+/// the session wrote and not a copy of it (CLI-5). `pictured` is read from the stream `out` stands
+/// for, never from `bytes`, which is read nowhere in this function: it is only ever carried from
+/// one side to the other.
+#[cfg(unix)]
+fn write_logs(bytes: &[u8], pictured: bool, out: &mut impl Write) {
+    if pictured {
+        let text = String::from_utf8_lossy(bytes);
+        let _ = write!(out, "{}", pictured_lines(&text));
+    } else {
+        let _ = out.write_all(bytes);
+    }
+    let _ = out.flush();
+}
+
+/// `text` with every control character pictured and each line break kept (BG-16).
+#[cfg(unix)]
+fn pictured_lines(text: &str) -> String {
+    text.split('\n').map(shown).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(not(unix))]
+fn print_logs(_roster: &Roster, _seen: &Seen) -> ExitCode {
+    fail(Ending::Failed, t!(bg_unsupported))
+}
+
 /// Text the person typed, as it can be drawn: control characters pictured, and a tab a space, so
 /// nothing typed can move the cursor, recolour the line or start another one.
 fn shown(typed: &str) -> String {
@@ -1069,6 +1214,18 @@ fn state_in_words(task: &Task) -> String {
 mod tests {
     use super::*;
     use bravebot_session::jobs::Held;
+
+    /// BG-18: `logs` with no id or with more than one word is refused by its shape alone, before
+    /// anything is read from the roster, as the usage of `attach` and `reply` is.
+    #[test]
+    fn logs_is_refused_without_exactly_one_id() {
+        for args in [Vec::new(), vec!["one".to_string(), "two".to_string()]] {
+            assert_eq!(
+                format!("{:?}", logs(&args)),
+                format!("{:?}", Ending::Argument.code())
+            );
+        }
+    }
 
     /// BG-8: the person attached is told the mode in words, one for each mode a background
     /// session can run in, and never the mode a session cannot be in.
@@ -2634,6 +2791,205 @@ mod the_reply_answer {
             b"secret\nreply\nhello\n"
         );
         assert_eq!(told, Ok(sent()));
+    }
+}
+
+/// BG-18: `logs_over` reads an acknowledgement and then the bytes a session kept, under one
+/// deadline for the whole exchange, and never writes anything after the request.
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+mod the_logs_answer {
+    use super::*;
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// How long a test waits for `logs_over` to end before it fails. A call that is never bounded
+    /// fails the test here and does not hang it.
+    const WATCHDOG: Duration = Duration::from_secs(10);
+
+    fn logs_over_on_a_thread(
+        stream: UnixStream,
+        answer_within: Duration,
+    ) -> Option<(Result<Vec<u8>, String>, Instant)> {
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let told = logs_over(stream, "secret", "build", answer_within);
+            done.send((told, Instant::now())).ok();
+        });
+        ended.recv_timeout(WATCHDOG).ok()
+    }
+
+    fn not_answered() -> String {
+        t!(logs_not_answered, name = "build".to_string()).to_string()
+    }
+
+    fn not_running() -> String {
+        t!(logs_not_running, name = "build".to_string()).to_string()
+    }
+
+    /// BG-18: a session that takes the request and never answers fails `logs` at the deadline with
+    /// the sentence that says it did not answer, and not with `logs_not_running`, which the open
+    /// connection contradicts.
+    ///
+    /// It rejects a read with no bound (the test would not end) and reporting the silence as the
+    /// session not running.
+    #[test]
+    fn a_session_that_never_answers_the_logs_request_fails_at_the_deadline_and_says_so() {
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        session
+            .set_read_timeout(Some(WATCHDOG))
+            .expect("a bound on the read");
+        let started = Instant::now();
+        let heard = logs_over_on_a_thread(client, Duration::from_millis(300));
+        let (told, ended) = heard.expect("logs ended with no answer from the peer");
+        let mut asked = [0u8; 12];
+        session.read_exact(&mut asked).expect("the request");
+        drop(session);
+        let told = told.expect_err("no answer is a failed logs request");
+        let took = ended.duration_since(started);
+        assert_eq!(&asked, b"secret\nlogs\n");
+        assert_eq!(told, not_answered());
+        assert_ne!(told, not_running());
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// BG-18: a session that closes without acknowledging is read as not running, whatever it sent
+    /// before closing, and not as having kept nothing. The wrong implementation this rejects is one
+    /// that reads whatever bytes arrived before the close as the backlog: closed-and-empty would
+    /// then read the same as a session that opened, acknowledged and genuinely kept nothing.
+    #[test]
+    fn a_session_that_closes_without_acknowledging_is_not_running() {
+        let (client, session) = UnixStream::pair().expect("a pair");
+        drop(session);
+        assert_eq!(
+            logs_over(client, "secret", "build", LONG),
+            Err(not_running())
+        );
+
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        let host = std::thread::spawn(move || {
+            let mut asked = [0u8; 12];
+            session.read_exact(&mut asked).expect("the request");
+            // Closes without the "ok" acknowledgement, as a secret that did not match would.
+        });
+        let told = logs_over(client, "secret", "build", LONG);
+        host.join().expect("the host ended");
+        assert_eq!(told, Err(not_running()));
+    }
+
+    /// BG-18: a session that acknowledges and then has nothing kept closes right after the
+    /// acknowledgement, and that is read as an empty answer, not as a failure. Read beside the
+    /// test above, the two together are what tells an empty backlog apart from a connection that
+    /// was never accepted.
+    #[test]
+    fn a_session_that_acknowledges_and_kept_nothing_answers_with_nothing() {
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        let host = std::thread::spawn(move || {
+            let mut asked = [0u8; 12];
+            session.read_exact(&mut asked).expect("the request");
+            std::io::Write::write_all(&mut session, b"ok\n").expect("the acknowledgement");
+        });
+        let told = logs_over(client, "secret", "build", LONG);
+        host.join().expect("the host ended");
+        assert_eq!(told, Ok(Vec::new()));
+    }
+
+    /// BG-18: a session that acknowledges and then sends what it kept gives the whole of it, and
+    /// the request it reads is `logs`, never a line that could be taken for a reply or an attach.
+    #[test]
+    fn a_session_that_kept_something_gives_the_whole_of_it() {
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        let host = std::thread::spawn(move || {
+            let mut asked = [0u8; 12];
+            session.read_exact(&mut asked).expect("the request");
+            std::io::Write::write_all(&mut session, b"ok\nall done\n").expect("the answer");
+            asked.to_vec()
+        });
+        let told = logs_over(client, "secret", "build", LONG);
+        let asked = host.join().expect("the host ended");
+        assert_eq!(asked, b"secret\nlogs\n");
+        assert_eq!(told, Ok(b"all done\n".to_vec()));
+    }
+
+    /// BG-18: a session that acknowledges and then trickles the rest without ever closing fails at
+    /// the deadline, so a late or silent peer cannot hold the request open forever.
+    #[test]
+    fn a_session_that_trickles_the_backlog_without_closing_fails_at_the_deadline() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (client, mut session) = UnixStream::pair().expect("a pair");
+        let stop = Arc::new(AtomicBool::new(false));
+        let trickle = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut asked = [0u8; 12];
+                session.read_exact(&mut asked).expect("the request");
+                std::io::Write::write_all(&mut session, b"ok\n").expect("the acknowledgement");
+                for _ in 0..100 {
+                    if stop.load(Ordering::Relaxed)
+                        || std::io::Write::write_all(&mut session, b"o").is_err()
+                    {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                session
+            })
+        };
+        let started = Instant::now();
+        let heard = logs_over_on_a_thread(client, Duration::from_millis(300));
+        stop.store(true, Ordering::Relaxed);
+        let session = trickle.join().expect("the writer ended");
+        drop(session);
+        let (told, ended) = heard.expect("logs ended while bytes kept arriving");
+        let took = ended.duration_since(started);
+        assert_eq!(told, Err(not_answered()));
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(
+            took < Duration::from_millis(1500),
+            "the deadline restarted with the bytes: {took:?}"
+        );
+    }
+}
+
+/// BG-18: what `write_logs` sends to standard output is decided by a fact about the stream, never
+/// by a byte of what a session wrote.
+#[cfg(test)]
+mod the_logs_written_to_standard_output {
+    use super::*;
+
+    /// BG-16, CLI-5: bytes a session wrote are pictured, with their line breaks kept, when they are
+    /// written to a terminal, so a control character in them cannot move the cursor or recolour the
+    /// screen it is read on.
+    #[test]
+    fn control_characters_are_pictured_on_a_terminal() {
+        let mut out = Vec::new();
+        write_logs(b"a\x1b[2Jb\nc\td", true, &mut out);
+        let shown = String::from_utf8(out).expect("pictured text is text");
+        assert!(!shown.contains('\x1b'), "{shown}");
+        assert!(!shown.contains('\t'), "{shown}");
+        assert!(shown.contains('\n'), "the line break was not kept: {shown}");
+        assert!(
+            shown.contains('a')
+                && shown.contains('b')
+                && shown.contains('c')
+                && shown.contains('d')
+        );
+    }
+
+    /// BG-16, CLI-5: written to a pipe or a file, a script reading `bravebot logs` gets back the
+    /// exact bytes a session wrote, not a copy of them with the control characters replaced.
+    #[test]
+    fn a_pipe_or_a_file_gets_the_exact_bytes() {
+        let kept = b"a\x1b[2Jb\nc\td".to_vec();
+        let mut out = Vec::new();
+        write_logs(&kept, false, &mut out);
+        assert_eq!(out, kept);
     }
 }
 
