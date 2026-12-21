@@ -2575,9 +2575,8 @@ start, fails in front of the person and not in the middle of a connection. One p
 session update and the parser means a reply in the other version is not mistaken for this one.
 
 **Not built:** a second provider. `VoiceProviderKind` and the dispatch in `start_live` are where one is
-added, with its own credential resolution, since the key resolved today is OpenAI's. The decision is not
-to add one in the change that made the provider a setting: each provider has its own session shape, event
-names and credential, and one that is added without a way to run it against the real service would be
+added, with its own credential resolution, since the key resolved today is OpenAI's. Each provider has its own session shape, event
+names and credential, and one added without a way to run it against the real service would be
 untested wire code. The transcription model stays the provider's default and has no setting.
 
 `verified-by: bravebot_voice::config::a_session_choice_beats_the_environment_which_beats_the_file_key_by_key`
@@ -2589,6 +2588,7 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_tui::app::voice::a_voice_choice_is_kept_when_the_provider_has_it_and_refused_with_the_list_when_not`
 `verified-by: bravebot_tui::app::voice::the_lists_keep_nothing_and_a_model_is_kept_as_typed`
 `verified-by: bravebot_tui::app::voice::an_unknown_provider_is_refused_and_not_kept`
+`verified-by: bravebot_tui::app::voice::a_bad_provider_in_force_refuses_voice_model_and_listing_words`
 `verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
 `verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`

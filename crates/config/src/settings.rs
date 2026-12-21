@@ -3528,6 +3528,7 @@ impl Settings {
     }
 
     /// Whether anything was set at all.
+    #[expect(clippy::too_many_lines, reason = "the list of keys, one row for each")]
     pub fn is_empty(&self) -> bool {
         self.env.is_empty()
             && self.scrub.is_empty()

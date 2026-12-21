@@ -66,6 +66,26 @@ impl VoiceProviderKind {
             .find(|kind| kind.to_string().eq_ignore_ascii_case(word.trim()))
     }
 
+    /// The provider a person's word names, or the refusal that lists the providers there are.
+    pub fn named(word: &str) -> Result<Self, VoiceConfigError> {
+        Self::parse(word).ok_or_else(|| VoiceConfigError::UnknownProvider {
+            name: word.to_string(),
+        })
+    }
+
+    /// The voice of this provider a person's word names, compared without regard to case and the
+    /// edges and returned as the provider spells it, or the refusal that lists the voices it has.
+    pub fn voice_named(self, word: &str) -> Result<&'static str, VoiceConfigError> {
+        self.voices()
+            .iter()
+            .copied()
+            .find(|known| known.eq_ignore_ascii_case(word.trim()))
+            .ok_or_else(|| VoiceConfigError::UnknownVoice {
+                voice: word.to_string(),
+                provider: self,
+            })
+    }
+
     /// The voices this provider speaks with, which `/voice voices` lists and a configured voice is
     /// checked against.
     pub const fn voices(self) -> &'static [&'static str] {
@@ -218,9 +238,7 @@ pub fn provider_in(
         .or_else(|| settings.provider.clone());
     match named {
         None => Ok(VoiceProviderKind::OpenAiRealtime),
-        Some(name) => {
-            VoiceProviderKind::parse(&name).ok_or(VoiceConfigError::UnknownProvider { name })
-        }
+        Some(name) => VoiceProviderKind::named(&name),
     }
 }
 
@@ -254,12 +272,7 @@ pub fn resolve_voice_config_in(
         .unwrap_or_else(|| provider.default_model().to_string());
     let voice = pick(&chosen.voice, "BRAVEBOT_VOICE_NAME", &settings.voice)
         .unwrap_or_else(|| provider.default_voice().to_string());
-    let voice = provider
-        .voices()
-        .iter()
-        .find(|known| known.eq_ignore_ascii_case(voice.trim()))
-        .map(|known| (*known).to_string())
-        .ok_or(VoiceConfigError::UnknownVoice { voice, provider })?;
+    let voice = provider.voice_named(&voice)?.to_string();
 
     let api_key = resolve_openai_key(config, &lookup, &endpoint)?;
 

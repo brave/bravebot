@@ -187,38 +187,21 @@ fn choose_or_list(
             voices = provider.voices().join(", ")
         ),
         (_, true) => t!(voice_choice_needs_value, setting = word),
-        (VOICE_PROVIDER, false) => match bravebot_voice::VoiceProviderKind::parse(value) {
-            Some(kind) => {
+        (VOICE_PROVIDER, false) => match bravebot_voice::VoiceProviderKind::named(value) {
+            Ok(kind) => {
                 let name = kind.to_string();
                 session.choose_voice(|chosen| chosen.provider = Some(name.clone()));
                 t!(voice_choice_set, setting = word, value = name)
             }
-            None => {
-                let err = bravebot_voice::VoiceConfigError::UnknownProvider {
-                    name: value.to_string(),
-                };
-                t!(voice_choice_refused, error = err)
-            }
+            Err(err) => t!(voice_choice_refused, error = err),
         },
-        (VOICE_VOICE, false) => {
-            match provider
-                .voices()
-                .iter()
-                .find(|known| known.eq_ignore_ascii_case(value))
-            {
-                Some(known) => {
-                    session.choose_voice(|chosen| chosen.voice = Some((*known).to_string()));
-                    t!(voice_choice_set, setting = word, value = *known)
-                }
-                None => {
-                    let err = bravebot_voice::VoiceConfigError::UnknownVoice {
-                        voice: value.to_string(),
-                        provider,
-                    };
-                    t!(voice_choice_refused, error = err)
-                }
+        (VOICE_VOICE, false) => match provider.voice_named(value) {
+            Ok(known) => {
+                session.choose_voice(|chosen| chosen.voice = Some(known.to_string()));
+                t!(voice_choice_set, setting = word, value = known)
             }
-        }
+            Err(err) => t!(voice_choice_refused, error = err),
+        },
         _ => {
             session.choose_voice(|chosen| chosen.model = Some(value.to_string()));
             t!(voice_choice_set, setting = word, value = value)
@@ -1151,6 +1134,37 @@ mod tests {
             session.voice_chosen().provider.as_deref(),
             Some("openai-realtime")
         );
+    }
+
+    /// A provider the file or the environment names that the build cannot speak refuses every word
+    /// that would be checked against it, and keeps nothing. The regression it rejects is a refusal
+    /// that falls through to OpenAI, so `/voice voice` accepts names the next start refuses.
+    #[test]
+    fn a_bad_provider_in_force_refuses_voice_model_and_listing_words() {
+        let file = bravebot_config::voice::VoiceSettings {
+            provider: Some("gemini-live".to_string()),
+            ..Default::default()
+        };
+        for (word, value) in [
+            (VOICE_VOICE, "marin"),
+            (VOICE_MODEL, "gpt-realtime-mini"),
+            (VOICE_VOICES, ""),
+        ] {
+            let mut session = test_session();
+            choose_or_list(&mut session, &file, &|_| None, word, value);
+            assert!(session.voice_chosen().is_empty(), "{word} kept a choice");
+            assert!(
+                session
+                    .transcript
+                    .iter()
+                    .any(|e| e.speaker == Speaker::Failure && e.text.contains("gemini-live")),
+                "{word} did not refuse naming the provider"
+            );
+            assert!(
+                !system_lines(&session).iter().any(|l| l.contains("cedar")),
+                "{word} listed OpenAI voices under a provider that is refused"
+            );
+        }
     }
 
     /// A voice chosen in the session reaches the next start: the refusal for a missing key names the
