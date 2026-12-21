@@ -190,6 +190,10 @@ pub struct Output {
     /// never a name, beside the reference for the reason `incomplete` is: a notice written into a
     /// quarantined body reaches nobody who could act on it.
     pub links: usize,
+    /// How many lines of a search result were cut to the length a line is kept at, and carry the
+    /// marker. A number and never a line, beside the reference for the reason `incomplete` is:
+    /// a notice written into a quarantined body reaches nobody who could act on it (SEARCH-16).
+    pub shortened: usize,
     /// The driver's sentence for a listing whose `pattern` selected no file, written beside the
     /// reference for the reason `incomplete` is. Fixed words, and the advice about unsupported
     /// syntax decided from the pattern the planner typed: no name out of the tree is in it.
@@ -2056,6 +2060,8 @@ struct Produced {
     timed_out: bool,
     /// How many symbolic links the walk behind this result did not enter, as [`Output::links`].
     links: usize,
+    /// How many lines of a search were cut, as [`Output::shortened`].
+    shortened: usize,
     /// The sentence for a pattern that selected no file, as [`Output::unmatched`].
     unmatched: Option<String>,
     /// Where a further call resumes, or that this page fell past the end of the matches.
@@ -2242,6 +2248,7 @@ impl Produced {
             incomplete: false,
             timed_out: false,
             links: 0,
+            shortened: 0,
             unmatched: None,
             paging: None,
             whole: None,
@@ -2512,6 +2519,12 @@ impl Produced {
     /// How many symbolic links the walk did not enter, whoever ends up being allowed to read it.
     fn linked(mut self, links: usize) -> Self {
         self.links = links;
+        self
+    }
+
+    /// How many lines of a search were cut, whoever ends up being allowed to read it.
+    fn shortened(mut self, shortened: usize) -> Self {
+        self.shortened = shortened;
         self
     }
 
@@ -3059,6 +3072,32 @@ pub(crate) fn search_links_clause(links: usize) -> String {
         tally(links, "symbolic link was", "symbolic links were"),
         if links == 1 { "it" } else { "them" }
     )
+}
+
+/// What a search says about the lines of its result that were cut to the length a line is kept at
+/// (SEARCH-16), without the punctuation that sets it off: a number and no line. `search` writes it
+/// in parentheses after its matches, and the reference of a quarantined result carries it as a
+/// sentence of its own.
+///
+/// `read_file` is named only where the turn's list holds it (TOOL-6), and what it shows is said to
+/// be up to its own cap, since a line over that cap is cut there too.
+pub(crate) fn search_shortened_clause(shortened: usize, read_file_offered: bool) -> String {
+    let cut = format!(
+        "{} cut to {} bytes and end{} with \"{}\"",
+        tally(shortened, "line was", "lines were"),
+        crate::workspace::MAX_MATCH_LINE,
+        if shortened == 1 { "s" } else { "" },
+        crate::workspace::LINE_CUT_MARKER.trim_start(),
+    );
+    if read_file_offered {
+        format!(
+            "{cut}; read_file at the line number shows more of {}, up to {} characters a line",
+            if shortened == 1 { "it" } else { "each" },
+            crate::workspace::MAX_LINE
+        )
+    } else {
+        cut
+    }
 }
 
 /// What a `repo_map` note says about the symbolic links its walk did not enter (MAP-6). A map was
@@ -4208,6 +4247,7 @@ fn output_of(
         incomplete: produced.incomplete,
         timed_out: produced.timed_out,
         links: produced.links,
+        shortened: produced.shortened,
         unmatched: produced.unmatched,
         paging: produced.paging,
         whole: produced.whole,
@@ -4984,6 +5024,16 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
         .and_then(Value::as_u64)
         .unwrap_or(u64::MAX)
         .min(usize::MAX as u64) as usize;
+    // From where in each line to read, so a line past the character cap is read in pieces. A
+    // number the planner chose, as `offset` is, and no part of what any file holds.
+    let column = usize::try_from(
+        arguments
+            .get("column")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .max(1),
+    )
+    .unwrap_or(usize::MAX);
 
     // The trust question, put where it bites rather than only at startup. A file is quarantined
     // because nobody vouched for it, and that is the user's decision to make: they are shown the
@@ -5320,15 +5370,19 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     // the read applies it, so a spelling or a limit that comes to the same lines is the same read.
     let (first_line, line_limit) = crate::workspace::window_of(offset, limit);
     let window_key = workspace.window_key(&proposed_path);
+    // A window is lines from their start, so a read from a later column is neither answered with
+    // the notice nor recorded as one: its lines are pieces of lines the planner may hold whole.
     let earlier = tools
         .reads
         .token_of(&window_key, first_line, line_limit)
+        .filter(|_| column == 1)
         .map(str::to_string);
     let shown_token;
     let page = match workspace.read_page_unless_unchanged(
         policy,
         &path,
         offset,
+        column,
         limit,
         earlier.as_deref(),
     ) {
@@ -5440,7 +5494,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     let glimpsed = policy.render_in_place("read_file", &page, |p| p.lines.join("\n"));
     priced(Produced {
         glimpsed: Some(glimpsed),
-        window: Some(crate::conversation::ReadWindow {
+        window: (column == 1).then_some(crate::conversation::ReadWindow {
             file: window_key,
             offset: first_line,
             limit: line_limit,
@@ -6655,8 +6709,17 @@ fn render_page(page: &Page, token: ChangeToken, edit_offered: bool) -> String {
     if let Some(next) = page.next_line() {
         notes.push(format!("continue with offset {next}"));
     }
+    if page.first_column > 1 {
+        notes.push(format!("each line from character {}", page.first_column));
+    }
     if page.long_lines > 0 {
-        notes.push(format!("{} long line(s) were shortened", page.long_lines));
+        // A line cut at the cap goes on at the character after it, the same one for every line the
+        // page shortened, so the note names it and no line is counted by hand.
+        notes.push(format!(
+            "{} long line(s) were shortened; column {} reads each from where it was cut",
+            page.long_lines,
+            page.first_column.saturating_add(crate::workspace::MAX_LINE)
+        ));
     }
     // A reading of the file and not its bytes, said so the planner does not take an edit of it to
     // be possible: a read that is written back is of the file's own text only (READ-3).
@@ -8641,31 +8704,64 @@ fn cell_request(arguments: &Value) -> Result<Option<CellRequest>, String> {
 
 /// The passages an `edit_file` call carries: the `edits` array, or the single `old_text` and
 /// `new_text` pair, never both.
-fn edit_pairs(arguments: &Value) -> Result<Vec<EditPair>, &'static str> {
+///
+/// A refusal for an entry of `edits` names it as `edit N of M`, as a refusal of a passage does
+/// (EDIT-6), and is made of the entry's number and the names of its keys, so none of the text the
+/// planner gave is repeated.
+fn edit_pairs(arguments: &Value) -> Result<Vec<EditPair>, String> {
     let Some(edits) = arguments.get("edits") else {
         let Some(old_text) = argument(arguments, "old_text") else {
-            return Err("error: 'old_text' is required and must be a string, or give 'edits'");
+            return Err(
+                "error: 'old_text' is required and must be a string, or give 'edits'".into(),
+            );
         };
         let Some(new_text) = argument(arguments, "new_text") else {
-            return Err("error: 'new_text' is required and must be a string");
+            return Err("error: 'new_text' is required and must be a string".into());
         };
         return Ok(vec![(old_text, new_text)]);
     };
     if arguments.get("old_text").is_some() || arguments.get("new_text").is_some() {
-        return Err("error: give either 'edits' or 'old_text' and 'new_text', not both");
+        return Err("error: give either 'edits' or 'old_text' and 'new_text', not both".into());
     }
     let Some(edits) = edits.as_array().filter(|edits| !edits.is_empty()) else {
-        return Err("error: 'edits' must be a non-empty array of old_text and new_text pairs");
+        return Err(
+            "error: 'edits' must be a non-empty array of old_text and new_text pairs".into(),
+        );
     };
     edits
         .iter()
-        .map(|pair| {
+        .enumerate()
+        .map(|(at, pair)| {
             let old_text = argument(pair, "old_text");
             let new_text = argument(pair, "new_text");
-            old_text.zip(new_text)
+            old_text.zip(new_text).ok_or_else(|| {
+                format!(
+                    "error: edit {} of {}: {}; each entry of 'edits' needs 'old_text' and \
+                     'new_text' strings. No edit in this call was applied",
+                    at + 1,
+                    edits.len(),
+                    entry_fault(pair)
+                )
+            })
         })
-        .collect::<Option<Vec<_>>>()
-        .ok_or("error: every entry of 'edits' needs 'old_text' and 'new_text' strings")
+        .collect()
+}
+
+/// What is wrong with an `edits` entry that is not a pair of strings, said of its keys alone.
+fn entry_fault(entry: &Value) -> String {
+    if !entry.is_object() {
+        return "the entry is not an object".into();
+    }
+    let fault = |key: &str| match entry.get(key) {
+        Some(Value::String(_)) => None,
+        Some(_) => Some(format!("'{key}' is not a string")),
+        None => Some(format!("'{key}' is missing")),
+    };
+    [fault("old_text"), fault("new_text")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 /// What `edit_file` says of `cell` on a file that is not a `.ipynb` (EDIT-8). Fixed text, said
@@ -13786,7 +13882,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             );
             return Produced::problem(format!(
                 "error: {}{looked_in}",
-                refused.said(tools.beside.holds(Named::EditFile), expansions)
+                refused.said(
+                    tools.beside.holds(Named::EditFile),
+                    tools.beside.holds(Named::WriteFile),
+                    expansions
+                )
             ));
         }
         Err(crate::cmdline::Stopped::Rule(denial)) => return refused_by_a_rule(&denial),
@@ -17717,9 +17817,16 @@ fn match_lines(found: &crate::workspace::Matches) -> String {
     } else {
         None
     };
-    let row = |path: &str, line: usize, separator: char, text: &str| match header {
-        Some(_) => format!("{line}{separator}{text}"),
-        None => format!("{path}{separator}{line}{separator}{text}"),
+    let row = |path: &str, line: usize, separator: char, text: &str, cut: bool| {
+        let marker = if cut {
+            crate::workspace::LINE_CUT_MARKER
+        } else {
+            ""
+        };
+        match header {
+            Some(_) => format!("{line}{separator}{text}{marker}"),
+            None => format!("{path}{separator}{line}{separator}{text}{marker}"),
+        }
     };
     if found.context.is_empty() {
         return header
@@ -17729,7 +17836,7 @@ fn match_lines(found: &crate::workspace::Matches) -> String {
                 found
                     .matches
                     .iter()
-                    .map(|m| row(&m.path, m.line, ':', &m.text)),
+                    .map(|m| row(&m.path, m.line, ':', &m.text, m.cut)),
             )
             .collect::<Vec<_>>()
             .join("\n");
@@ -17738,13 +17845,20 @@ fn match_lines(found: &crate::workspace::Matches) -> String {
     let mut rows: Vec<(&str, usize, String)> = found
         .matches
         .iter()
-        .map(|m| (m.path.as_str(), m.line, row(&m.path, m.line, ':', &m.text)))
-        .chain(
-            found
-                .context
-                .iter()
-                .map(|c| (c.path.as_str(), c.line, row(&c.path, c.line, '-', &c.text))),
-        )
+        .map(|m| {
+            (
+                m.path.as_str(),
+                m.line,
+                row(&m.path, m.line, ':', &m.text, m.cut),
+            )
+        })
+        .chain(found.context.iter().map(|c| {
+            (
+                c.path.as_str(),
+                c.line,
+                row(&c.path, c.line, '-', &c.text, c.cut),
+            )
+        }))
         .collect();
     rows.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     let mut out = Vec::with_capacity(rows.len() + 1);
@@ -17920,7 +18034,7 @@ fn search<S: Sink>(
             // only the cap on matches can be asked past, and that is the point of saying it. The
             // offset itself is the caller's own argument plus the cap, and the count of matches is
             // no more than the line count the reference already carries.
-            let (incomplete, paging, links) = {
+            let (incomplete, paging, links, shortened) = {
                 let shaped = policy.render_in_place("search", &found, |found| {
                     (
                         found.truncated
@@ -17931,11 +18045,12 @@ fn search<S: Sink>(
                             || found.tallies_truncated,
                         found.paging(),
                         found.links,
+                        found.lines_shortened(),
                     )
                 });
                 let proof = policy.authorise_display_release(
-                    "whether a search hit a cap, where it continues, and how many symbolic links \
-                     it did not enter",
+                    "whether a search hit a cap, where it continues, how many symbolic links \
+                     it did not enter, and how many lines it cut to the length a line is kept at",
                 );
                 shaped.declassify(&proof)
             };
@@ -17951,6 +18066,7 @@ fn search<S: Sink>(
             });
             let had_include = include.is_some();
 
+            let read_file_offered = policy.reading_files_is_offered();
             let rendered = policy.render_in_place("search", &found, |found| {
                 let mut body = if found.is_empty() {
                     // The three ways a search comes back empty, which used to print the same
@@ -18009,6 +18125,15 @@ fn search<S: Sink>(
                     // number and without names, and with every result: an empty answer would
                     // otherwise read as covering them, and a partial one as the whole.
                     body.push_str(&format!("\n\n({})", search_links_clause(found.links)));
+                }
+                let cut_lines = found.lines_shortened();
+                if cut_lines > 0 {
+                    // Said with every result that holds a cut line, so a row that ends early is
+                    // not read as the whole line (SEARCH-16).
+                    body.push_str(&format!(
+                        "\n\n({})",
+                        search_shortened_clause(cut_lines, read_file_offered)
+                    ));
                 }
                 if found.timed_out {
                     body.push_str(&search_time_note(found.searched));
@@ -18089,6 +18214,7 @@ fn search<S: Sink>(
                     .of_content()
                     .capped(incomplete)
                     .linked(links)
+                    .shortened(shortened)
                     .paging(paging)
             }
         }

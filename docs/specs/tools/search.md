@@ -442,7 +442,8 @@ whether or not the planner may read the result.
 
 A match is printed as `path:line:text` and a context line as `path-line-text`, with the text
 following the separator byte for byte, as `grep -n` and `grep -C` print them. A line that starts
-with one space shows that one space, as `read_file` shows it. Groups of context that are not
+with one space shows that one space, as `read_file` shows it. A row of a line that was cut ends with
+the marker [SEARCH-16](#SEARCH-16) gives. Groups of context that are not
 adjacent in the file are divided by a `--` line.
 
 A search whose `directory` named one file ([SEARCH-11](#SEARCH-11)) prints that path once, on a line
@@ -501,7 +502,8 @@ walk from above would skip its directory ([SEARCH-7](#SEARCH-7)), as a directory
 ### SEARCH-14: a search result is held to a size in characters beside the caps in lines
 
 The lines of one result, matches and context together, come to at most 16,000 characters. Each line
-counts its path, the line number, its separators, its text and the newline after it, and a `--`
+counts its path, the line number, its separators, its text, the marker after a line that was cut
+([SEARCH-16](#SEARCH-16)) and the newline after it, and a `--`
 line between groups of context counts as well. In a result of a search that named one file
 ([SEARCH-10](#SEARCH-10)) the path is counted once, for the line that names it, and not in front of
 each row, since it is not written there. The first line is always kept, so a search that found
@@ -522,7 +524,7 @@ not apply to them ([SEARCH-12](#SEARCH-12)).
 The size is decided from the lengths of lines the workspace already holds. The driver carries the
 result and the two booleans that say it was cut, and does not branch on what the lines say.
 
-**Why.** The caps on matches (200), on context lines (1,000) and on a line (500 characters) count
+**Why.** The caps on matches (200), on context lines (1,000) and on a line (500 bytes) count
 lines and not their total length, and together they allow results of several hundred thousand
 characters. A turn sends every result again with each later request until the conversation is
 compacted, so a search over a common identifier with context cost the planner that result on every
@@ -539,6 +541,7 @@ result over it.
 `verified-by: bravebot_agent::workspace::a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues_it`
 `verified-by: bravebot_agent::workspace::context_past_the_character_budget_is_cut_without_dropping_a_match`
 `verified-by: bravebot_agent::workspace::a_one_file_result_is_counted_without_the_path_in_front_of_each_row`
+`verified-by: bravebot_agent::workspace::the_marker_of_a_cut_line_counts_against_the_character_budget`
 `verified-by: bravebot_agent::turn::a_released_search_over_the_character_budget_says_so_and_keeps_to_it`
 `verified-by: bravebot_agent::turn::a_search_that_reached_the_character_budget_is_released_at_the_default_release_size`
 `verified-by: bravebot_agent::turn::a_search_over_the_character_budget_kept_back_after_asking_to_read_says_it_is_incomplete`
@@ -561,7 +564,8 @@ apply, since no line is returned: a `count` totals every match the walk read, so
 probe to learn how many there are. The file cap and the time cap of [SEARCH-3](#SEARCH-3) do. A
 walk that stopped at either says the files and counts are a lower bound, whether or not the planner
 may read the result. The listing has a cap of its own, and one that cut it short makes the search
-incomplete; the total of a `count` is whole past it.
+incomplete; the total of a `count` is whole past it. No line is written, so neither has the marker
+or the count of cut lines of [SEARCH-16](#SEARCH-16).
 
 **Why.** A survey asks which files mention something, or how many places do. With only lines the
 planner pays context for text it does not need and still reaches the match cap before it can say
@@ -576,6 +580,7 @@ and not left to be inferred.
 `verified-by: bravebot_agent::turn::a_search_output_off_the_list_is_refused`
 `verified-by: bravebot_agent::turn::a_quarantined_capped_files_result_still_says_it_is_incomplete`
 `verified-by: bravebot_agent::workspace::a_files_or_count_result_is_not_cut_by_an_offset_or_context`
+`verified-by: bravebot_agent::workspace::a_files_or_count_result_counts_no_cut_line`
 
 <a id="SEARCH-13"></a>
 ### SEARCH-13: a search says how many symbolic links it did not enter, as a number
@@ -624,3 +629,53 @@ for the same reason [read-file.md](read-file.md) gives.
 `verified-by: bravebot_agent::turn::a_quarantined_search_of_a_respelled_directory_does_not_name_the_disk_spelling`
 `verified-by: bravebot_agent::turn::a_search_refused_after_a_respelling_keeps_the_respelling_note`
 `verified-by: bravebot_agent::turn::a_deny_rule_on_the_spelling_opened_refuses_the_search`
+
+<a id="SEARCH-16"></a>
+### SEARCH-16: a search marks each line it cut and says how many, as a number
+
+A match row and a context row keep at most 500 bytes of their line, cut at a character boundary.
+The workspace records, for each, whether it cut anything, from the length of the line and nothing
+it says: a line of exactly 500 bytes is whole and one of 501 is cut, whatever the pattern matched.
+A row of a cut line ends with ` … (line truncated)`, the marker `read_file` writes after a line it cut
+([READ-2](read-file.md#READ-2)), in the rows of a search of a directory, in the `line:text` rows of
+a search that named one file ([SEARCH-10](#SEARCH-10)). A whole
+line has no marker.
+
+A result that holds a cut line also says, as a sentence of its own after the matches, how many lines
+it cut to 500 bytes, that they end with the marker, and that `read_file` at the line number shows
+more of each, up to its own cap of 2,000 characters a line. A line over that cap is cut by
+`read_file` too and is marked there, so the sentence does not say the whole line can be read; the
+read names the `column` that reads the rest of it ([READ-2](read-file.md#READ-2)). The
+sentence names `read_file` only where the turn's list holds it, and without it ends after the
+marker ([TOOL-6](tool-surface.md#TOOL-6)). A result with no cut line has neither the marker nor the
+sentence.
+
+The count is of the lines in the result: a match an offset passed over or the size dropped
+([SEARCH-14](#SEARCH-14)) is not in it, and the marker counts toward that size. `output` `files` and
+`count` write no line, so they have no marker and no sentence ([SEARCH-12](#SEARCH-12)).
+
+The count is a number and never a line. It is decided by the workspace from lengths, carried by the
+driver, which writes a fixed sentence from it and does not branch on a line's text, and it is
+released the way the cap and the symbolic link count are ([SEARCH-3](#SEARCH-3),
+[SEARCH-13](#SEARCH-13)): where the result is quarantined the sentence is written beside the
+reference, since a sentence in a body nobody is shown reaches nobody. [labels.md](../labels.md)
+lists what an attacker who owns a searched file gains from it.
+
+**Why.** A row cut at 500 bytes with no sign reads as the whole line. `read_file` returns the same
+line whole up to 2,000 characters, so a planner cannot tell the search row is short without another
+call, and one that quotes or edits from the row works from a part of the line. The marker is the one
+`read_file` already uses, so a cut line looks the same in both tools. The sentence is beside the
+reference for the reason [SEARCH-3](#SEARCH-3) gives about every other notice a search writes.
+
+`verified-by: bravebot_agent::workspace::a_long_match_line_is_truncated_without_panicking`
+`verified-by: bravebot_agent::workspace::a_search_flags_the_match_and_context_lines_it_cut`
+`verified-by: bravebot_agent::workspace::a_line_of_exactly_the_cap_is_not_flagged_and_one_byte_over_is`
+`verified-by: bravebot_agent::workspace::the_count_of_cut_lines_leaves_out_what_an_offset_or_the_budget_removed`
+`verified-by: bravebot_agent::workspace::a_files_or_count_result_counts_no_cut_line`
+`verified-by: bravebot_agent::workspace::the_marker_of_a_cut_line_counts_against_the_character_budget`
+`verified-by: bravebot_agent::turn::a_search_marks_the_lines_it_cut_and_says_how_many`
+`verified-by: bravebot_agent::turn::a_search_with_nothing_cut_or_no_lines_written_says_nothing_of_cut_lines`
+`verified-by: bravebot_agent::turn::a_cut_line_sentence_names_read_file_only_for_a_turn_offered_it`
+`verified-by: bravebot_agent::turn::a_quarantined_search_still_says_how_many_lines_it_cut`
+`verified-by: bravebot_agent::turn::a_glimpsed_search_does_not_carry_the_count_of_cut_lines`
+`verified-by: bravebot_agent::turn::sentences::lines_cut_are_counted_beside_the_reference_and_none_cut_means_no_note`

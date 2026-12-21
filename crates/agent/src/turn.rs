@@ -6242,6 +6242,13 @@ where
                         // sentence, said beside the cap's where both cut it.
                         let timed_out = sentences::listing_timed_out_note(output.timed_out, "\n\n");
                         let linked = sentences::links_note(&output.tool, output.links);
+                        // The lines a search cut, as a count. Said beside the reference because a
+                        // sentence in the body reaches nobody who may not read it (SEARCH-16).
+                        let shortened = sentences::shortened_note(
+                            &output.tool,
+                            output.shortened,
+                            policy.reading_files_is_offered(),
+                        );
                         // A listing that asked to read and was kept back is one reference, so the
                         // pattern's sentence the per-entry arm carries goes here (LIST-7). Only a
                         // quarantined listing sets it, from the pattern the planner typed.
@@ -6327,7 +6334,7 @@ where
                         );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{unmatched}{left_out}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };

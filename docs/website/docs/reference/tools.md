@@ -22,7 +22,7 @@ full from its next request.
 
 | Tool | Routing | Content | Asks you? |
 |---|---|---|---|
-| [`read_file`](#read_file) | `path`, `path_ref`, `offset`, `limit` | none | only to trust a quarantined file |
+| [`read_file`](#read_file) | `path`, `path_ref`, `offset`, `column`, `limit` | none | only to trust a quarantined file |
 | [`list_files`](#list_files) | `directory`, `pattern`, `depth`, `read` | none | no |
 | [`search`](#search) | `pattern`, `directory`, `include`, `offset`, `case_sensitive`, `context`, `output`, `read` | none | no |
 | [`repo_map`](#repo_map) | `directory`, `budget` | none | no |
@@ -126,6 +126,7 @@ Reads a text file from the workspace and returns its lines.
 | `path` | workspace-relative path |
 | `path_ref` | a reference to a file whose name the planner was not shown, e.g. `ref:2` |
 | `offset` | 1-based line to start at |
+| `column` | 1-based character each line starts at, to read the rest of a line that was cut at 2,000 characters; defaults to 1 |
 | `limit` | maximum lines to return, capped so one read cannot fill the conversation |
 | `output_of` | in a `.ipynb` notebook, the number of a code cell, from 1 as a read shows them, to get that cell's saved outputs as a reference instead of the cells |
 
@@ -150,7 +151,7 @@ the directory they are given. `write_file` is not respelled, because a name that
 may be a new file rather than a miss, and neither is `repo_map`.
 
 Long files come back one page at a time, at most 2,000 lines and 100,000 characters, with each line
-shortened to 2,000 characters. A page of long lines ends at the last whole line that fits under the
+shortened to 2,000 characters. A line that was cut says which `column` reads the rest of it. A page of long lines ends at the last whole line that fits under the
 character cap. The result says so and gives the offset to continue from. A
 file that is not text is reported as binary, a picture being the exception. A UTF-16 or UTF-32
 file that begins with a byte order mark is shown decoded, and so is a file with a few bytes that
@@ -399,8 +400,16 @@ names one file, the path is printed once above the rows and each row is `line:te
 Those lines are not matches: they count toward neither the match cap nor the offset. A separate cap
 bounds how many are
 returned, and a search that reached it says it is incomplete. The lines of one result, matches and
-context together, are also held to 20,000 characters. A result that reached that says so, and a
+context together, are also held to 16,000 characters. A result that reached that says so, and a
 match it left out is reached by the offset it names.
+
+A matching or context line is kept to its first 500 bytes. A row of a line that was cut ends with
+` … (line truncated)`, the marker [`read_file`](#read_file) writes after a line it cut, and the result
+says how many lines it cut and that `read_file` at the line number shows more of each, up to
+2,000 characters a line. A line over that is cut by `read_file` too, which says the `column` that reads the rest of it. The sentence names `read_file`
+only where the session is offered it, and is said beside the reference where the result is
+quarantined. A result with no cut line says nothing of it, and neither do `output: files` and
+`output: count`, which write no line.
 
 ### Files and counts
 

@@ -42,7 +42,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 
 | Tool | Routing arguments | Content arguments | Result |
 |---|---|---|---|
-| [`read_file`](read-file.md) | `path`, `path_ref`, `offset`, `limit` | none | the lines, or a reference |
+| [`read_file`](read-file.md) | `path`, `path_ref`, `offset`, `column`, `limit` | none | the lines, or a reference |
 | [`list_files`](list-files.md) | `directory`, `pattern`, `depth`, `read` | none | the paths, or a reference per entry |
 | [`search`](search.md) | `pattern`, `directory`, `include`, `offset`, `case_sensitive`, `context`, `output`, `read` | none | matching lines, files or counts, or a reference |
 | [`repo_map`](repo-map.md) | `directory`, `budget` | none | the map text, from files a person vouched for |
@@ -317,9 +317,12 @@ background and remind a later turn of a kept job name `job_output` only where th
 and keep the sentence not to start the job again. The note on a file past the size cap that
 `read_git` shows, in a file, a diff or a show of a commit, names `read_file` and `run`, in a search
 names `search` and `run`, the note on a line a show of a file shortened names `run`, and the heading
-over the files it could not compare names `run`, each only where the list holds them. The refusal of an empty `old_text` names
+over the files it could not compare names `run`, each only where the list holds them. The sentence a
+`search` writes about the lines it cut names `read_file` only where the list holds it, and ends
+after the marker without it ([SEARCH-16](search.md#SEARCH-16)). The refusal of an empty `old_text` names
 `write_file`, the refusal of an untrusted file by `edit_file` names `write_file`, `run` and
 `read_file` ([EDIT-2](edit-file.md#EDIT-2)), the refusal of an editor names `edit_file`, the
+refusal of a line of more than 8,192 bytes names `write_file` and `edit_file`, the
 refusal of `read_output` for a
 reference no program printed names `vet_content`, the refusals of `vet_content` and the empty-`reads`
 error of `spawn_processor` name `spawn_processor` and `write_file`, the refusal of `lsp` for a server
@@ -448,6 +451,8 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_output_description_names_vet_content_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::the_descriptions_of_the_processor_and_read_output_follow_the_tools_a_turn_is_offered`
 `verified-by: bravebot_agent::turn::a_delegate_is_not_told_to_use_a_tool_it_is_not_offered`
+`verified-by: bravebot_agent::turn::a_cut_line_sentence_names_read_file_only_for_a_turn_offered_it`
+`verified-by: bravebot_agent::turn::sentences::lines_cut_are_counted_beside_the_reference_and_none_cut_means_no_note`
 `verified-by: bravebot_agent::turn::the_refusal_to_edit_an_untrusted_file_names_only_the_tools_the_turn_is_offered`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_fetch_description_names_only_the_tools_the_list_holds`
@@ -497,6 +502,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_stopped_answer_names_only_the_arguments_its_question_takes`
 `verified-by: bravebot_agent::replace::the_empty_pattern_refusal_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::cmdline::the_refusal_of_an_editor_names_edit_file_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_long_line_says_its_length_and_to_use_a_file`
 `verified-by: bravebot_agent::confine::tests::no_sentence_names_request_path_where_the_list_lacks_it`
 `verified-by: bravebot_agent::confine::tests::the_profile_line_names_request_path_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::a_quarantined_run_result_names_no_tool_the_definition_was_not_offered`

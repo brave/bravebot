@@ -168,6 +168,20 @@ pub(super) fn links_note(tool: &str, links: usize) -> String {
     }
 }
 
+/// What a result says about the lines of a search that were cut to the length a line is kept at,
+/// written beside the reference for the reason `capped_note` is: the body that would carry it
+/// reaches nobody. A number and never a line, from the count the workspace kept while it cut them
+/// (SEARCH-16). `read_file` is named only where the turn's list holds it (TOOL-6).
+pub(super) fn shortened_note(tool: &str, shortened: usize, read_file_offered: bool) -> String {
+    if shortened == 0 || tool != "search" {
+        return String::new();
+    }
+    format!(
+        "\n\n{}.",
+        crate::tools::search_shortened_clause(shortened, read_file_offered)
+    )
+}
+
 /// What a result says about a call that used another spelling of the name it was given. Fixed
 /// words and no name: the file's or directory's own name is not the planner's to be told
 /// (LABEL-3), and the planner typed the other.
@@ -764,6 +778,30 @@ mod tests {
             links_note("search", 2),
             "\n\n2 symbolic links were not entered, so files behind them were not searched."
         );
+    }
+
+    #[test]
+    fn lines_cut_are_counted_beside_the_reference_and_none_cut_means_no_note() {
+        assert_eq!(shortened_note("search", 0, true), "");
+        // Only a search cuts lines this way.
+        assert_eq!(shortened_note("read_file", 3, true), "");
+        assert_eq!(
+            shortened_note("search", 1, true),
+            "\n\n1 line was cut to 500 bytes and ends with \"… (line truncated)\"; read_file at the \
+             line number shows more of it, up to 2000 characters a line."
+        );
+        assert_eq!(
+            shortened_note("search", 2, true),
+            "\n\n2 lines were cut to 500 bytes and end with \"… (line truncated)\"; read_file at the \
+             line number shows more of each, up to 2000 characters a line."
+        );
+        // A turn whose list holds no `read_file` is not sent to it.
+        let without = shortened_note("search", 2, false);
+        assert_eq!(
+            without,
+            "\n\n2 lines were cut to 500 bytes and end with \"… (line truncated)\"."
+        );
+        assert!(!without.contains("read_file"));
     }
 
     #[test]

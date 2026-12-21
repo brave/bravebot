@@ -265,7 +265,10 @@ instead of a top-level `old_text` and `new_text` and never beside them. The pair
 the text read once, each to the text the pair before it left, so a later pair may match text an
 earlier one wrote. `replace_all` applies to every pair. [EDIT-1](#EDIT-1) holds for each pair, and a
 call whose pairs together leave the file as it was is refused as unchanged. A refusal names the
-pair, as `edit 2 of 3`, and no pair is applied: the file is edited in full or not at all. Where the
+pair, as `edit 2 of 3`, and no pair is applied: the file is edited in full or not at all. A pair
+that is not an object, or that lacks a string `old_text` or `new_text`, is refused the same way,
+and the refusal says which key is missing and which is not a string. It is made of the pair's
+number and the key names, and repeats none of the text given. Where the
 named pair's refusal is a missing passage, [EDIT-1](#EDIT-1)'s excerpt is drawn from the text the
 pairs before it left, which is what the named pair was actually compared against, and not the file
 as `path` first read it. The already-present statement is drawn from the file as `path` first read
@@ -288,6 +291,8 @@ routing value a person approves alone ([TOOL-2](tool-surface.md)).
 `verified-by: bravebot_agent::turn::a_malformed_edits_argument_is_refused_without_asking_or_writing`
 `verified-by: bravebot_agent::turn::a_missing_passage_among_several_is_not_told_an_earlier_pairs_text_already_landed`
 `verified-by: bravebot_agent::replace::not_found_hint_does_not_call_a_still_failing_pair_already_present`
+`verified-by: bravebot_agent::turn::a_malformed_edits_entry_is_named_by_number_and_field`
+`verified-by: bravebot_agent::turn::a_malformed_edits_entry_refusal_repeats_none_of_the_text_given`
 
 <a id="EDIT-7"></a>
 ### EDIT-7: the result says what a running language server found wrong
