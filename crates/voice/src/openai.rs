@@ -868,6 +868,36 @@ mod tests {
         assert_eq!(audio, OUTGOING_BOUND - 1, "the oldest audio made room");
     }
 
+    /// On a barge-in the session queues the truncate and then the cancel. Both go ahead of
+    /// microphone audio still waiting for the network, the cancel is written first, and neither
+    /// is dropped when the queue is full of audio. Rejects a truncate queued behind that audio,
+    /// which leaves the server's item holding speech the person did not hear until the audio is
+    /// sent.
+    #[test]
+    fn a_barge_in_cancel_and_truncate_are_written_before_waiting_microphone_audio() {
+        let queue = Queue::new(OUTGOING_BOUND);
+        for _ in 0..OUTGOING_BOUND {
+            queue.push(ClientCommand::SendAudio(vec![1; 4])).unwrap();
+        }
+        let truncate = ClientCommand::TruncateItem {
+            item_id: "item_1".to_string(),
+            audio_end_ms: 100,
+        };
+        queue.push(truncate.clone()).unwrap();
+        queue.push(ClientCommand::CancelResponse).unwrap();
+        assert_eq!(queue.pop(), Some(ClientCommand::CancelResponse));
+        assert_eq!(queue.pop(), Some(truncate));
+        let mut audio = 0;
+        while let Some(command) = queue.pop() {
+            assert!(
+                matches!(command, ClientCommand::SendAudio(_)),
+                "{command:?}"
+            );
+            audio += 1;
+        }
+        assert_eq!(audio, OUTGOING_BOUND - 2, "the oldest audio made room");
+    }
+
     /// A write that times out closes the socket before its error is queued, so the reader thread
     /// can see the close first. `poll` still returns the write's error and not a plain close,
     /// which the session loop would end on without telling the person why.
