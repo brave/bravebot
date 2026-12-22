@@ -1,16 +1,18 @@
 //! `bravebot sessions`, `--bg`, `attach`, `reply` and `logs`: the sessions that keep running after
-//! the terminal closes (BG-1, BG-2, BG-5, BG-9, BG-10, BG-11, BG-16, BG-18).
+//! the terminal closes (BG-1, BG-2, BG-5, BG-9, BG-10, BG-11, BG-16, BG-19).
 //!
 //! Everything *decided* here is a thing the person typed, a fact about a process, or a word from a
 //! fixed set. The roster has no field for anything else (BG-4), so there is nothing in it to
 //! decide from that a model or a tool wrote. `logs` is the one place that *carries* content past
 //! that line without deciding anything from it: what a session wrote is read off its socket and
 //! given to standard output, with its control characters pictured when that is a terminal, and
-//! never read back as a word to act on (BG-18).
+//! never read back as a word to act on (BG-19).
 
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
-use bravebot_session::jobs::{Lookup, Mode, Roster, STOP_GRACE, Seen, StartError, State, Stopped};
+use bravebot_session::jobs::{
+    Lookup, Mode, Removed, Roster, STOP_GRACE, Seen, StartError, State, Stopped,
+};
 use bravebot_session::listing::{Reader, Task};
 use bravebot_tui::sessions_view::{Choice, Row};
 use std::io::{IsTerminal, Write};
@@ -44,6 +46,7 @@ pub(crate) fn sessions(args: &[String]) -> ExitCode {
     }
     match args {
         [word, id] if word == "stop" => stop(id),
+        [word, id] if word == "rm" => rm(id),
         [word, rest @ ..] if word == "import" => crate::session_import::command(rest),
         [word, rest @ ..] if word == "search" => crate::session_search::command(rest),
         [word, rest @ ..] if word == "list" => crate::sessions_list::command(rest),
@@ -330,6 +333,39 @@ fn stop(typed: &str) -> ExitCode {
         }
         Ok(Stopped::Missing) => fail(Ending::Argument, t!(sessions_missing, id = shown(typed))),
         Err(err) => fail(Ending::Failed, t!(sessions_stop_failed, problem = err)),
+    }
+}
+
+/// `bravebot sessions rm <id>`: drop a session's roster entry, leaving its record where
+/// `--resume` still finds it (BG-18).
+fn rm(typed: &str) -> ExitCode {
+    let Some(roster) = Roster::writable() else {
+        return fail(Ending::Failed, t!(sessions_no_home));
+    };
+    let seen = match roster.find(typed) {
+        Ok(seen) => seen,
+        Err(Lookup::Missing) => {
+            return fail(Ending::Argument, t!(sessions_missing, id = shown(typed)));
+        }
+        Err(Lookup::Ambiguous) => {
+            return fail(Ending::Argument, t!(sessions_ambiguous, id = shown(typed)));
+        }
+    };
+    match roster.remove(&seen.job.id) {
+        Ok(Removed::Removed) => {
+            println!("{}", t!(sessions_removed, name = shown(&seen.job.name)));
+            ExitCode::SUCCESS
+        }
+        Ok(Removed::Running) => fail(
+            Ending::Failed,
+            t!(
+                sessions_remove_running,
+                name = shown(&seen.job.name),
+                id = short_id(&seen.job.id)
+            ),
+        ),
+        Ok(Removed::Missing) => fail(Ending::Argument, t!(sessions_missing, id = shown(typed))),
+        Err(err) => fail(Ending::Failed, t!(sessions_remove_failed, problem = err)),
     }
 }
 
@@ -1001,7 +1037,7 @@ fn send(_roster: &Roster, _seen: &Seen, _text: &str) -> ExitCode {
 }
 
 /// `bravebot logs <id>`: what a running session kept of what it wrote, without attaching to it,
-/// starting it or sending it anything (BG-18).
+/// starting it or sending it anything (BG-19).
 ///
 /// Only two things decide what happens: the id the person typed, which names one roster entry or
 /// none, and `seen.live`, a fact the process itself reports. Neither is a byte the session wrote.
@@ -1033,7 +1069,7 @@ pub(crate) fn logs(args: &[String]) -> ExitCode {
 }
 
 /// How long a session has to answer `logs`, from before the secret is sent until the connection
-/// closes with everything it kept (BG-18). It is the wait `attach` and `reply` allow for their
+/// closes with everything it kept (BG-19). It is the wait `attach` and `reply` allow for their
 /// first answer.
 #[cfg(unix)]
 const LOGS_ANSWER_WITHIN: std::time::Duration = ATTACH_ANSWER_WITHIN;
@@ -1063,7 +1099,7 @@ fn print_logs(roster: &Roster, seen: &Seen) -> ExitCode {
     }
 }
 
-/// Ask `stream` for what a session kept and return it, or say why it could not be read (BG-18).
+/// Ask `stream` for what a session kept and return it, or say why it could not be read (BG-19).
 ///
 /// The acknowledgement and every byte that follows have to be whole within `answer_within` of
 /// before the secret is sent, one deadline for the whole exchange, as the first line of an attach
@@ -1218,7 +1254,7 @@ mod tests {
     use super::*;
     use bravebot_session::jobs::Held;
 
-    /// BG-18: `logs` with no id or with more than one word is refused by its shape alone, before
+    /// BG-19: `logs` with no id or with more than one word is refused by its shape alone, before
     /// anything is read from the roster, as the usage of `attach` and `reply` is.
     #[test]
     fn logs_is_refused_without_exactly_one_id() {
@@ -2797,7 +2833,7 @@ mod the_reply_answer {
     }
 }
 
-/// BG-18: `logs_over` reads an acknowledgement and then the bytes a session kept, under one
+/// BG-19: `logs_over` reads an acknowledgement and then the bytes a session kept, under one
 /// deadline for the whole exchange, and never writes anything after the request.
 #[cfg(all(test, unix))]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -2833,7 +2869,7 @@ mod the_logs_answer {
         t!(logs_not_running, name = "build".to_string()).to_string()
     }
 
-    /// BG-18: a session that takes the request and never answers fails `logs` at the deadline with
+    /// BG-19: a session that takes the request and never answers fails `logs` at the deadline with
     /// the sentence that says it did not answer, and not with `logs_not_running`, which the open
     /// connection contradicts.
     ///
@@ -2860,7 +2896,7 @@ mod the_logs_answer {
         assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
-    /// BG-18: a session that closes without acknowledging is read as not running, whatever it sent
+    /// BG-19: a session that closes without acknowledging is read as not running, whatever it sent
     /// before closing, and not as having kept nothing. The wrong implementation this rejects is one
     /// that reads whatever bytes arrived before the close as the backlog: closed-and-empty would
     /// then read the same as a session that opened, acknowledged and genuinely kept nothing.
@@ -2884,7 +2920,7 @@ mod the_logs_answer {
         assert_eq!(told, Err(not_running()));
     }
 
-    /// BG-18: a session that acknowledges and then has nothing kept closes right after the
+    /// BG-19: a session that acknowledges and then has nothing kept closes right after the
     /// acknowledgement, and that is read as an empty answer, not as a failure. Read beside the
     /// test above, the two together are what tells an empty backlog apart from a connection that
     /// was never accepted.
@@ -2901,7 +2937,7 @@ mod the_logs_answer {
         assert_eq!(told, Ok(Vec::new()));
     }
 
-    /// BG-18: a session that acknowledges and then sends what it kept gives the whole of it, and
+    /// BG-19: a session that acknowledges and then sends what it kept gives the whole of it, and
     /// the request it reads is `logs`, never a line that could be taken for a reply or an attach.
     #[test]
     fn a_session_that_kept_something_gives_the_whole_of_it() {
@@ -2918,7 +2954,7 @@ mod the_logs_answer {
         assert_eq!(told, Ok(b"all done\n".to_vec()));
     }
 
-    /// BG-18: a session that acknowledges and then trickles the rest without ever closing fails at
+    /// BG-19: a session that acknowledges and then trickles the rest without ever closing fails at
     /// the deadline, so a late or silent peer cannot hold the request open forever.
     #[test]
     fn a_session_that_trickles_the_backlog_without_closing_fails_at_the_deadline() {
@@ -2960,7 +2996,7 @@ mod the_logs_answer {
     }
 }
 
-/// BG-18: what `write_logs` sends to standard output is decided by a fact about the stream, never
+/// BG-19: what `write_logs` sends to standard output is decided by a fact about the stream, never
 /// by a byte of what a session wrote.
 #[cfg(all(test, unix))]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]

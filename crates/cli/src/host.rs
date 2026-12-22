@@ -1,5 +1,5 @@
 //! The process behind a background session, and the socket a terminal reaches it by (BG-1, BG-7,
-//! BG-9, BG-10, BG-18).
+//! BG-9, BG-10, BG-19).
 //!
 //! The session in it is the session in lines ([`crate::plain`]) with its streams swapped: its
 //! prompts and its answers are read from a queue, and what it would write to a terminal is kept
@@ -309,7 +309,7 @@ impl Shared {
         }
     }
 
-    /// What is kept for a late terminal, for `logs` to print (BG-18).
+    /// What is kept for a late terminal, for `logs` to print (BG-19).
     ///
     /// Reads the backlog and nothing else of `inner`: no attachment slot is taken, nobody is told
     /// a terminal left, and the idle clock is not touched, so a reader like this starts nothing,
@@ -752,7 +752,7 @@ pub(crate) fn last_line_before<S: Read + Waits>(
 }
 
 /// Every byte a stream sends before it closes, which has to happen by `deadline`, however the
-/// bytes arrive (BG-18). Built the way [`line_before`] is, but for an answer with no line to look
+/// bytes arrive (BG-19). Built the way [`line_before`] is, but for an answer with no line to look
 /// for: the close, not a newline, is what ends it, so `None` is the one outcome a caller reads as
 /// a failure and `Some` carries whatever had arrived, closed or not, when that happened.
 ///
@@ -1090,7 +1090,7 @@ mod socket {
     /// One client: it sends the secret of the session, and then says `reply` and sends a line, says
     /// `message` and sends three (the sender's id, the word its label was sent as and the text on
     /// one line), says `attach` and talks until it goes, or says `logs` and is given `ok` followed
-    /// by what is kept, with the connection closed after (BG-18). A `logs` client is never read
+    /// by what is kept, with the connection closed after (BG-19). A `logs` client is never read
     /// again: no line of its own, however it sends it, is taken as a reply, a message or an attach.
     ///
     /// A client whose first line is not the secret is closed without an answer, before anything it
@@ -1183,7 +1183,7 @@ mod socket {
             }
             Some("logs") => {
                 // Only the backlog is read, and the connection ends right after: nothing further
-                // this client sends is read as a line, a reply or an attach (BG-18).
+                // this client sends is read as a line, a reply or an attach (BG-19).
                 #[expect(
                     clippy::let_underscore_must_use,
                     reason = "the connection ends right after, win or lose, and there is nothing left to report a write failing to"

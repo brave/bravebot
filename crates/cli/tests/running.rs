@@ -20369,6 +20369,75 @@ fn sessions_stop_marks_a_dead_entry_stopped_and_refuses_an_unknown_id() {
     assert!(said(&output).1.contains("sessions takes"));
 }
 
+/// BG-18: `sessions rm` refuses a running session, naming the stop command to use, and leaves its
+/// directory in place; once nothing is running it, the entry is removed whole, a repeat reports
+/// there is no such session, and an id that never named one is the same usage failure `stop` gives.
+/// The record `--resume` and `sessions import` read is kept under `.bravebot/sessions/`, which `rm`
+/// never touches (BG-4).
+///
+/// Rejects an implementation that removes a running entry's directory and one that reports success
+/// without removing it, and one that deletes the session record along with the roster entry.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
+    const RECORD_ID: &str = "fix-the-build";
+    const RECORD_BODY: &str =
+        r#"{"id":"fix-the-build","title":"work","directory":"/work/project","updated":1700000000}"#;
+    let home = Scratch::new("sessions-rm")
+        .with_file(
+            &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
+            &a_roster_entry_saying_working("fix the build"),
+        )
+        .with_file(
+            &format!(".bravebot/sessions/-work-project/{RECORD_ID}.json"),
+            RECORD_BODY,
+        );
+    let jobs = home.path.join(".bravebot").join("jobs");
+    let record = home
+        .path
+        .join(".bravebot/sessions/-work-project")
+        .join(format!("{RECORD_ID}.json"));
+    let roster = bravebot_session::jobs::Roster::at(jobs.clone());
+    let lease = roster
+        .claim(SESSION_ID)
+        .expect("claim")
+        .expect("nothing else holds it yet");
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(err.contains("is running"), "{err}");
+    assert!(err.contains("bravebot sessions stop 3f2a9c1e"), "{err}");
+    assert!(
+        jobs.join(SESSION_ID).is_dir(),
+        "a running entry was removed"
+    );
+
+    drop(lease);
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{err}");
+    assert!(out.contains("Removed"), "{out}");
+    assert!(
+        !jobs.join(SESSION_ID).exists(),
+        "the roster entry was left behind"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the session record is still readable"),
+        RECORD_BODY,
+        "sessions rm touched the session record"
+    );
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "ffffffff"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
+}
+
 /// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the
 /// named session is written once and a second run leaves it alone, and opencode's, which this build
 /// cannot read, is refused by name without touching the state directory.
@@ -21350,7 +21419,7 @@ fn a_stopped_session_with_one_turn(home: &ShortHome, gateway: &Gateway) -> PathB
     home.0.join("work")
 }
 
-/// BG-18: `logs` on a stopped session says so and starts nothing, unlike `attach` and `reply`,
+/// BG-19: `logs` on a stopped session says so and starts nothing, unlike `attach` and `reply`,
 /// which would start it again.
 ///
 /// The fault this rejects is `logs` sharing the restart path `attach` and `reply` take: the
@@ -21395,7 +21464,7 @@ fn logs_on_a_stopped_session_starts_nothing_and_says_so() {
     assert!(!listed.contains("idle"), "{listed}");
 }
 
-/// BG-18: `logs` on a running session prints what it kept and exits, without taking the single
+/// BG-19: `logs` on a running session prints what it kept and exits, without taking the single
 /// attachment slot a terminal holds (BG-9): an `attach` already in place is still the one holding
 /// it once `logs` has read the backlog and left.
 ///

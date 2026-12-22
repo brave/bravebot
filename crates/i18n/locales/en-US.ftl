@@ -6768,7 +6768,7 @@ doctor-direnv-missing = not found on PATH; see https://direnv.net/ or run `brew 
 
 status-undecided = not decided
 
-sessions-usage = sessions takes --json and --cwd and a directory, stop, delete and a session's id, purge, list, import and a tool's name, or search and some text
+sessions-usage = sessions takes --json and --cwd and a directory, stop, rm, delete and a session's id, purge, list, import and a tool's name, or search and some text
 sessions-none = No background sessions.
 sessions-no-home = There is no state directory to find background sessions in.
 sessions-missing = No background session { $id }.
@@ -6776,6 +6776,9 @@ sessions-ambiguous = More than one background session begins with { $id }.
 sessions-stopped = Stopped { $name }.
 sessions-not-running = { $name } was not running.
 sessions-stop-failed = Could not record the stop: { $problem }
+sessions-removed = Removed { $name }.
+sessions-remove-running = { $name } is running. Stop it with: bravebot sessions stop { $id }
+sessions-remove-failed = Could not remove the session: { $problem }
 sessions-import-usage = sessions import takes claude-code or opencode, then --project <directory> if it is not this one, then --all or the first characters of each session to copy
 sessions-import-opencode = opencode keeps its sessions in a database this build does not read, so nothing was copied. claude-code sessions can be.
 sessions-import-no-project = { $path } is not a directory.
