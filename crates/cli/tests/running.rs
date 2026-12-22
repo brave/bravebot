@@ -20359,6 +20359,7 @@ fn sessions_stop_marks_a_dead_entry_stopped_and_refuses_an_unknown_id() {
 /// Rejects an implementation that removes a running entry's directory and one that reports success
 /// without removing it, and one that deletes the session record along with the roster entry.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
     const RECORD_ID: &str = "fix-the-build";
     const RECORD_BODY: &str =
