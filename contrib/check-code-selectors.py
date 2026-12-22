@@ -73,6 +73,11 @@ every checked start removes is in crates/sandbox/src/programs.rs. This script fa
    list nor the generic list, a `fails`, `not checked` or `kept` row naming a variable that is in
    one of them, a `fails` or `not checked` row that cites no issue, and a `kept` row with no reason.
    A row that says a variable fails is therefore stale once a change lists it.
+13. A file with a production start that is in neither CREDENTIALED nor NOT_CREDENTIALED, a file in
+   both, a NOT_CREDENTIALED entry with no reason, and a NOT_CREDENTIALED entry for a file that has
+   no production start. CREDENTIALED was written by hand, so a start added to a file outside it
+   carried a credential with no row until a reviewer noticed. Now each file with a production start
+   has been decided one way or the other, in the change that adds the start.
 
 It cannot tell that a list is complete, or that a `Kept` call is right. A variable the program
 reads that is not listed is found by reading the program, which PATH-008 in
@@ -149,6 +154,7 @@ SOURCES = [
     "crates/agent/src/usability.rs",
     "crates/bedrock/src/credentials.rs",
     "crates/cli/src/push_identity.rs",
+    "crates/sandbox/src/openshell.rs",
     "crates/schedule/src/schedule.rs",
     "crates/tui/src/opener.rs",
     "crates/tui/src/powershell.rs",
@@ -194,8 +200,33 @@ CREDENTIALED = [
     "crates/agent/src/plugin_git.rs",
     "crates/agent/src/usability.rs",
     "crates/connector/src/lib.rs",
+    "crates/sandbox/src/openshell.rs",
 ]
 STATES = ["removed", "kept", "fails", "not checked"]
+
+# The files with a production start that is not in CREDENTIALED, each with why its starts carry no
+# credential to a destination a variable could choose. A file with a production start is in this
+# table or in CREDENTIALED, and a start added to a file in neither fails the check, so the question
+# of whether it needs a row is answered in the change that adds it. A reason is a claim the script
+# cannot check, as a row of the register is.
+NOT_CREDENTIALED = {
+    "crates/agent/src/exec.rs": "a `run` stage the person's line chose, started in the confinement chosen for it",
+    "crates/agent/src/hooks.rs": "a hook command the person wrote, started without this agent's credentials",
+    "crates/agent/src/shell.rs": "the person's own shell, for a line typed at the `!` prompt",
+    "crates/cli/src/bug_report.rs": "this program's own executable, started again to print `doctor`",
+    "crates/cli/src/reopen.rs": "this program's own executable, started again to continue the person's session",
+    "crates/cli/src/trigger.rs": "this program's own executable, started again for a trigger the person set",
+    "crates/lsp/src/server.rs": "a language server the person approved, which runs the project's own interpreter (LSP-5)",
+    "crates/sandbox/src/linux.rs": "the program a confinement is built around, which is the stage's own",
+    "crates/schedule/src/schedule.rs": "`systemctl --user`, `crontab` and `launchctl` talk to the local service manager and start without this agent's credentials, this program's own executable, and the program a person named to deliver a trigger",
+    "crates/session/src/jobs.rs": "a `run` command in the background, which the person's line chose",
+    "crates/tui/src/editor.rs": "the person's own editor",
+    "crates/tui/src/mcp_command.rs": "this program's own executable, started again for an MCP command",
+    "crates/tui/src/opener.rs": "the browser opener, which hands an address to the system and starts without this agent's credentials",
+    "crates/tui/src/powershell.rs": "clipboard and sleep-inhibit programs, which are given text or nothing and send no request",
+    "crates/ui-bridge/src/bin/bravebot-host.rs": "a client the person named, started with the environment they set",
+    "crates/ui-bridge/src/readiness.rs": "`socketfilterfw` and `tailscale status`, which the host's readiness check runs to read a state",
+}
 
 
 def listed_in_spec(spec, label):
@@ -302,6 +333,65 @@ def destination_complaints(files, spec, credentialed=None):
                 f"{path} is a credentialed start and has no row in the register after "
                 f"{REGISTER_MARKER} in {SPEC}."
             )
+    return complaints
+
+
+def production_starts(label, text):
+    """How many `programs::start` or `start_against` calls in `text` are outside a test.
+
+    The count is read the way `call_complaints` reads calls: a call in a comment is not one, a bare
+    `start(` counts only in a file that imports it from `programs`, and a call in a file under
+    `tests/` or after a test attribute is test code.
+    """
+    positions = [found.end() - 1 for found in CALL.finditer(text)]
+    if BARE_IMPORT.search(text):
+        positions += [
+            found.end() - 1
+            for found in BARE_CALL.finditer(text)
+            if not text[: found.start()].rstrip().endswith("fn")
+        ]
+    return sum(
+        1
+        for position in set(positions)
+        if not text[:position].rsplit("\n", 1)[-1].lstrip().startswith("//")
+        and not in_test_code(label, text, position)
+    )
+
+
+def classification_complaints(files, credentialed=None, not_credentialed=None):
+    """Every file with a production start that has not been decided, and every stale decision.
+
+    A start with the person's access to a credential needs a row in the register, and CREDENTIALED
+    is what asks for it. A list written by hand has no way to find a start it does not name, so a
+    file with a production start is also held to be in CREDENTIALED or in NOT_CREDENTIALED with a
+    reason, and an entry in the second that has no start, or no reason, or is in both, is reported.
+    """
+    credentialed = CREDENTIALED if credentialed is None else credentialed
+    not_credentialed = NOT_CREDENTIALED if not_credentialed is None else not_credentialed
+    started = sorted(
+        label
+        for label, text in files.items()
+        if label != PROGRAMS and production_starts(label, text)
+    )
+    complaints = []
+    for label in started:
+        if label not in credentialed and label not in not_credentialed:
+            complaints.append(
+                f"{label} has a start of a program and is in neither CREDENTIALED nor "
+                "NOT_CREDENTIALED in check-code-selectors.py. If the program is started with the "
+                f"person's access to a credential, add the file to CREDENTIALED and a row to the "
+                f"register in {SPEC}. Otherwise add it to NOT_CREDENTIALED with the reason."
+            )
+    for label, reason in not_credentialed.items():
+        if label in credentialed:
+            complaints.append(f"{label} is in both CREDENTIALED and NOT_CREDENTIALED.")
+        elif label not in started:
+            complaints.append(
+                f"{label} is in NOT_CREDENTIALED and has no start of a program outside a test. "
+                "Remove the entry."
+            )
+        if not reason.strip():
+            complaints.append(f"{label} is in NOT_CREDENTIALED with no reason.")
     return complaints
 
 
@@ -1813,6 +1903,80 @@ def selftest():
         len(got) == 1 and "A_DATA_PATH" in got[0],
         got,
     )
+    # The completeness of CREDENTIALED: a file with a production start has been decided.
+    started_files = {
+        PROGRAMS: COVERED,
+        "crates/agent/src/a.rs": CALLER,
+        "crates/agent/src/b.rs": CALLER,
+    }
+    decided = classification_complaints(
+        started_files,
+        credentialed=["crates/agent/src/a.rs"],
+        not_credentialed={"crates/agent/src/b.rs": "the person's own program"},
+    )
+    case("classification: every file with a start decided passes", decided == [], decided)
+    got = classification_complaints(
+        started_files, credentialed=["crates/agent/src/a.rs"], not_credentialed={}
+    )
+    case(
+        "classification: a file with a start in neither list fails once",
+        len(got) == 1 and "b.rs" in got[0] and "neither" in got[0],
+        got,
+    )
+    got = classification_complaints(
+        started_files,
+        credentialed=["crates/agent/src/a.rs", "crates/agent/src/b.rs"],
+        not_credentialed={"crates/agent/src/b.rs": "x"},
+    )
+    case("classification: a file in both lists fails once", len(got) == 1 and "both" in got[0], got)
+    got = classification_complaints(
+        started_files,
+        credentialed=["crates/agent/src/a.rs"],
+        not_credentialed={"crates/agent/src/b.rs": " "},
+    )
+    case("classification: an entry with no reason fails once", len(got) == 1 and "no reason" in got[0], got)
+    got = classification_complaints(
+        started_files,
+        credentialed=["crates/agent/src/a.rs"],
+        not_credentialed={"crates/agent/src/b.rs": "x", "crates/agent/src/gone.rs": "x"},
+    )
+    case(
+        "classification: an entry for a file with no start fails once",
+        len(got) == 1 and "gone.rs" in got[0],
+        got,
+    )
+    test_only = "#[cfg(test)]\nmod tests {\n" + CALLER + "}\n"
+    got = classification_complaints(
+        {PROGRAMS: COVERED, "crates/agent/src/t.rs": test_only},
+        credentialed=[],
+        not_credentialed={},
+    )
+    case("classification: a start only in a test module needs no decision", got == [], got)
+    got = classification_complaints(
+        {PROGRAMS: COVERED, "crates/agent/tests/t.rs": CALLER}, credentialed=[], not_credentialed={}
+    )
+    case("classification: a start in a tests/ file needs no decision", got == [], got)
+    got = classification_complaints(
+        {PROGRAMS: COVERED, "crates/agent/src/c.rs": CALLER_AGAINST},
+        credentialed=[],
+        not_credentialed={},
+    )
+    case(
+        "classification: a start_against call is a start",
+        len(got) == 1 and "c.rs" in got[0],
+        got,
+    )
+    got = classification_complaints(
+        {PROGRAMS: COVERED, "crates/agent/src/d.rs": "// programs::start(x)\nfn f() {}\n"},
+        credentialed=[],
+        not_credentialed={},
+    )
+    case("classification: a call named in a comment is not a start", got == [], got)
+    case(
+        "classification: the lists in this script decide each other's files only once",
+        not set(CREDENTIALED) & set(NOT_CREDENTIALED),
+        sorted(set(CREDENTIALED) & set(NOT_CREDENTIALED)),
+    )
     broke = [(claim, got) for claim, held, got in checks if not held]
     for claim, got in broke:
         print(f"selftest: {claim}, got {got!r}", file=sys.stderr)
@@ -1836,6 +2000,7 @@ def main():
     spec = (ROOT / SPEC).read_text(encoding="utf-8")
     complaints = verdict(files, spec=spec)
     complaints += destination_complaints(files, spec)
+    complaints += classification_complaints(files)
     application_texts = []
     for label in (APPLICATION, APPLICATION_TEST):
         if (ROOT / label).exists():
