@@ -17,11 +17,100 @@ use crate::state::{Entry, Session};
 use bravebot_config::Config;
 use bravebot_i18n::t;
 use bravebot_voice::{VoiceEvent, VoiceHandle};
+use std::time::{Duration, Instant};
 
 /// A delegated task requested by the voice model for bravebot's planner to execute.
 pub(super) struct DelegatedVoiceTask {
     pub(super) call_id: String,
     pub(super) task: String,
+    /// The conversation tail the voice session heard before the task, oldest first.
+    pub(super) said: Vec<bravebot_voice::Said>,
+    /// Whether earlier lines than `said` were left out.
+    pub(super) said_cut: bool,
+}
+
+impl DelegatedVoiceTask {
+    /// The text the person is asked about and the planner receives: the voice model's task, then
+    /// the tail of the conversation under a heading that says it came from audio.
+    pub(super) fn prompt(&self) -> String {
+        crate::state::voice_task_prompt(&self.task, &self.said, self.said_cut)
+    }
+}
+
+/// How long a voice task runs between two spoken status sentences.
+const PROGRESS_EVERY: Duration = Duration::from_secs(20);
+
+/// When the next status sentence of the running voice task is due.
+pub(super) struct TaskProgress {
+    next: Instant,
+}
+
+impl TaskProgress {
+    pub(super) fn begin(now: Instant) -> Self {
+        Self {
+            next: now + PROGRESS_EVERY,
+        }
+    }
+}
+
+/// Serve the voice session during a turn, once per frame: drain its events so a person speaking
+/// while a task runs is heard now and not after the turn, answer a `run_task` call with the driver's
+/// sentence that the program is busy, carry out a `cancel_task` call against the turn a voice task
+/// began, and have the voice model say how long the task has run.
+///
+/// Nothing here reads a word the voice model wrote: the sentences are the program's, and a cancel is
+/// decided from the call and the session's own state.
+pub(super) fn serve_voice_during_a_turn(
+    session: &mut Session,
+    cancel: &bravebot_core::cancel::Cancel,
+    progress: &mut TaskProgress,
+    now: Instant,
+) {
+    if session.voice_handle().is_none() {
+        return;
+    }
+    let mut needs_draw = false;
+    // Said while working, so a stop does not count a spoken line as the turn having done something.
+    let delegated = session.answer_while_working(|s| drain_voice_events(s, &mut needs_draw));
+    if let Some(task) = delegated
+        && let Some(handle) = session.voice_handle()
+    {
+        handle.complete_task(task.call_id, t!(voice_task_busy).to_string());
+    }
+    for call_id in session.take_voice_cancels() {
+        let sentence = if session.voice_task_running() {
+            super::stop_what_is_running(session, cancel);
+            t!(voice_task_cancel_asked)
+        } else {
+            t!(voice_task_none_running)
+        };
+        if let Some(handle) = session.voice_handle() {
+            handle.answer_call(call_id, sentence.to_string());
+        }
+    }
+    if now >= progress.next {
+        progress.next = now + PROGRESS_EVERY;
+        let elapsed = crate::indicator::format_elapsed(session.elapsed());
+        session.say_to_voice_about_the_task(t!(voice_task_progress, elapsed = elapsed).to_string());
+    }
+}
+
+/// Answer the `cancel_task` calls that arrive while no turn runs. A task still held to be asked
+/// about is dropped and its call answered with the driver's sentence, so the voice session leaves
+/// its waiting state. With no task held there is nothing to cancel.
+fn answer_voice_cancels_at_rest(session: &mut Session, pending: &mut Option<DelegatedVoiceTask>) {
+    for call_id in session.take_voice_cancels() {
+        let Some(handle) = session.voice_handle() else {
+            continue;
+        };
+        if let Some(held) = pending.take() {
+            let sentence = t!(voice_task_cancelled_before_start).to_string();
+            handle.complete_task(held.call_id, sentence.clone());
+            handle.answer_call(call_id, sentence);
+        } else {
+            handle.answer_call(call_id, t!(voice_task_none_running).to_string());
+        }
+    }
 }
 
 /// What to do with a delegated voice task once the person has answered the question about it.
@@ -38,7 +127,7 @@ pub(super) fn settle_voice_task(
 ) -> Option<(String, String)> {
     match crate::confirm::verdict(answer) {
         crate::confirm::Verdict::Run => {
-            let prompt = session.start_voice_task(delegated.task);
+            let prompt = session.start_voice_task(delegated.prompt());
             Some((delegated.call_id, prompt))
         }
         crate::confirm::Verdict::Decline => {
@@ -63,6 +152,7 @@ pub(super) fn voice_task_to_ask(
     if let Some(drained) = drain_voice_events(session, needs_draw) {
         hold_voice_task(session, pending, drained);
     }
+    answer_voice_cancels_at_rest(session, pending);
     ready_voice_task(session, pending)
 }
 
@@ -385,8 +475,21 @@ pub(super) fn drain_voice_events(
             VoiceEvent::AssistantSaid(text) => {
                 session.record_voice_assistant(&text);
             }
-            VoiceEvent::RunTask { call_id, task } => {
-                delegated = Some(DelegatedVoiceTask { call_id, task });
+            VoiceEvent::RunTask {
+                call_id,
+                task,
+                said,
+                said_cut,
+            } => {
+                delegated = Some(DelegatedVoiceTask {
+                    call_id,
+                    task,
+                    said,
+                    said_cut,
+                });
+            }
+            VoiceEvent::CancelTask { call_id } => {
+                session.voice_cancel_asked(call_id);
             }
             VoiceEvent::Error(message) => {
                 session
@@ -817,6 +920,8 @@ mod tests {
         let second = DelegatedVoiceTask {
             call_id: "call_2".to_string(),
             task: "second".to_string(),
+            said: Vec::new(),
+            said_cut: false,
         };
         let turns_before = session.turns;
 
@@ -997,6 +1102,254 @@ mod tests {
         let accepted = begin_voice_against_a_stand_in(&mut session);
 
         assert!(accepted >= 1, "the endpoint was not dialed");
+    }
+
+    /// A `cancel_task` call made while the box is waiting to ask about a task drops the held task
+    /// and answers both calls with the driver's sentence, so no turn starts and the voice session
+    /// leaves its waiting state. With nothing held the call is answered that nothing is running.
+    ///
+    /// Rejects a cancel that leaves the held task to be asked about, and one that leaves its call, or
+    /// the cancel's own call, unanswered.
+    #[test]
+    fn a_cancel_while_a_task_is_held_drops_it_and_answers_both_calls() {
+        let (mut session, drained, sent) = a_session_asked_for("run the tests");
+        let mut pending = Some(drained);
+        session.voice_cancel_asked("call_c".to_string());
+        let turns_before = session.turns;
+
+        answer_voice_cancels_at_rest(&mut session, &mut pending);
+
+        assert!(pending.is_none(), "the held task was kept");
+        assert_eq!(session.turns, turns_before);
+        let mut results = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while results.len() < 2 && Instant::now() < deadline {
+            results = tool_results_now(&sent);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let said = t!(voice_task_cancelled_before_start).to_string();
+        assert!(
+            results.contains(&("call_1".to_string(), said.clone())),
+            "{results:?}"
+        );
+        assert!(
+            results.contains(&("call_c".to_string(), said)),
+            "{results:?}"
+        );
+
+        session.voice_cancel_asked("call_d".to_string());
+        answer_voice_cancels_at_rest(&mut session, &mut pending);
+        let none = t!(voice_task_none_running).to_string();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while !tool_results_now(&sent).contains(&("call_d".to_string(), none.clone()))
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(tool_results_now(&sent).contains(&("call_d".to_string(), none)));
+        stop_voice(&mut session);
+    }
+
+    /// During a voice task's turn a `cancel_task` call stops the turn and is answered, and while the
+    /// turn is a typed prompt's it stops nothing and is answered that nothing is running.
+    ///
+    /// Rejects a cancel that stops a turn the person typed, and one that leaves the running task
+    /// going.
+    #[test]
+    fn a_cancel_stops_the_turn_of_a_voice_task_and_no_other() {
+        let (mut session, delegated, sent) = a_session_asked_for("read Cargo.toml");
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let mut progress = TaskProgress::begin(Instant::now());
+
+        session.paste("read the readme");
+        assert!(session.submit().is_some());
+        assert!(!session.voice_task_running());
+        session.voice_cancel_asked("call_a".to_string());
+        serve_voice_during_a_turn(&mut session, &cancel, &mut progress, Instant::now());
+        assert!(!cancel.is_cancelled(), "a typed prompt's turn was stopped");
+
+        settle_voice_task(&mut session, delegated, crate::confirm::Answer::Approve);
+        assert!(session.voice_task_running());
+        session.voice_cancel_asked("call_b".to_string());
+        serve_voice_during_a_turn(&mut session, &cancel, &mut progress, Instant::now());
+        assert!(
+            cancel.is_cancelled(),
+            "the voice task's turn was not stopped"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while tool_results_now(&sent).len() < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let results = tool_results_now(&sent);
+        assert!(
+            results.contains(&(
+                "call_a".to_string(),
+                t!(voice_task_none_running).to_string()
+            )),
+            "{results:?}"
+        );
+        assert!(
+            results.contains(&(
+                "call_b".to_string(),
+                t!(voice_task_cancel_asked).to_string()
+            )),
+            "{results:?}"
+        );
+        stop_voice(&mut session);
+    }
+
+    /// A second `run_task` call while a task runs is answered that bravebot is busy and starts no
+    /// turn, so a voice model that repeats itself does not leave a call unanswered.
+    ///
+    /// Rejects a mid-turn pump that drops the call, or one that queues it to run unasked.
+    #[test]
+    fn a_task_asked_for_while_one_runs_is_answered_busy_and_starts_nothing() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        let sent: Sent = Sent::default();
+        let requested = |call_id: &str, task: &str| ProviderEvent::TaskRequested {
+            call_id: call_id.to_string(),
+            task: task.to_string(),
+        };
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(RecordingProvider {
+                events: VecDeque::from([
+                    requested("call_1", "first"),
+                    requested("call_2", "second"),
+                ]),
+                sent: sent.clone(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        let mut needs_draw = false;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let first = loop {
+            if let Some(first) = drain_voice_events(&mut session, &mut needs_draw) {
+                break first;
+            }
+            assert!(Instant::now() < deadline, "the first task was not drained");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        settle_voice_task(&mut session, first, crate::confirm::Answer::Approve);
+        let turns = session.turns;
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let mut progress = TaskProgress::begin(Instant::now());
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let busy = ("call_2".to_string(), t!(voice_task_busy).to_string());
+        while !tool_results_now(&sent).contains(&busy) && Instant::now() < deadline {
+            serve_voice_during_a_turn(&mut session, &cancel, &mut progress, Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(
+            tool_results_now(&sent).contains(&busy),
+            "{:?}",
+            tool_results_now(&sent)
+        );
+        assert_eq!(session.turns, turns, "the second task started a turn");
+        assert!(!cancel.is_cancelled());
+        stop_voice(&mut session);
+    }
+
+    /// The planner receives the voice model's task and then the tail of the conversation under a
+    /// heading that says it was transcribed and not typed; the person's lines are labelled apart
+    /// from the voice model's; a cut tail says so; and no tail leaves the task alone.
+    ///
+    /// Rejects a prompt that is the task alone when words were heard, one that drops the heading,
+    /// and one that does not say earlier words were left out.
+    #[test]
+    fn the_planner_prompt_is_the_task_then_the_labelled_tail() {
+        let said = vec![
+            bravebot_voice::Said {
+                by_person: true,
+                text: "delete the logs please".to_string(),
+            },
+            bravebot_voice::Said {
+                by_person: false,
+                text: "Sure, I will do that.".to_string(),
+            },
+        ];
+        let prompt = crate::state::voice_task_prompt("remove the log files", &said, true);
+        assert!(prompt.starts_with("remove the log files\n\n"), "{prompt}");
+        assert!(
+            prompt.contains(&t!(voice_task_said_heading).to_string()),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(&format!(
+                "{} delete the logs please",
+                t!(voice_task_said_by_person)
+            )),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(&format!(
+                "{} Sure, I will do that.",
+                t!(voice_task_said_by_model)
+            )),
+            "{prompt}"
+        );
+        assert!(
+            prompt.ends_with(&t!(voice_task_said_cut).to_string()),
+            "{prompt}"
+        );
+        assert_eq!(
+            crate::state::voice_task_prompt("remove the log files", &[], false),
+            "remove the log files"
+        );
+    }
+
+    /// A confirmed task starts the planner's turn on the prompt with the tail, not on the voice
+    /// model's paraphrase alone.
+    ///
+    /// Rejects `settle_voice_task` starting the turn on `task` alone.
+    #[test]
+    fn a_confirmed_voice_task_starts_the_turn_on_the_task_and_the_tail() {
+        let mut session = test_session();
+        let delegated = DelegatedVoiceTask {
+            call_id: "call_1".to_string(),
+            task: "tidy up".to_string(),
+            said: vec![bravebot_voice::Said {
+                by_person: true,
+                text: "remove the old build output".to_string(),
+            }],
+            said_cut: false,
+        };
+        let started = settle_voice_task(&mut session, delegated, crate::confirm::Answer::Approve);
+        let (_, prompt) = started.unwrap();
+        assert!(prompt.starts_with("tidy up"), "{prompt}");
+        assert!(prompt.contains("remove the old build output"), "{prompt}");
+        assert_eq!(
+            session.transcript.last().map(|entry| entry.text.clone()),
+            Some(prompt)
+        );
+    }
+
+    /// What the voice session records while a task runs is not the task's reply, and neither is the
+    /// reply to a prompt that ran after it: the summary is the first reply of the task's own turn.
+    ///
+    /// Rejects a summary that returns the last assistant entry, which is a spoken line or the reply
+    /// to a queued typed prompt.
+    #[test]
+    fn the_summary_is_the_task_turns_own_reply_and_not_a_spoken_line_or_a_later_turn() {
+        let mut session = test_session();
+        let before = session.transcript.len();
+        session
+            .transcript
+            .push(Entry::assistant("Working on it.".to_string(), Vec::new()).from_voice());
+        session
+            .transcript
+            .push(Entry::assistant("Found 3 files.".to_string(), Vec::new()));
+        session.transcript.push(Entry::user("and now this"));
+        session.transcript.push(Entry::assistant(
+            "Reply to the typed prompt.".to_string(),
+            Vec::new(),
+        ));
+        assert_eq!(session.voice_task_summary_since(before), "Found 3 files.");
     }
 
     #[test]

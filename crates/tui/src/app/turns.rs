@@ -722,6 +722,7 @@ pub(super) fn run_turn_animated(
         cancel: &cancel,
         answer_tx: &answer_tx,
     };
+    let mut voice_progress = voice::TaskProgress::begin(Instant::now());
 
     // Redraw until the turn finishes, answering approvals and watching for a cancel on the way.
     //
@@ -738,6 +739,9 @@ pub(super) fn run_turn_animated(
         // The rows of a model picker opened during the turn, taken as they arrive.
         settle_picking_during_a_turn(session);
         settle_aside_beside_a_turn(session, &cancel);
+        // The voice session is served every frame of a turn, so a person speaking while a voice
+        // task runs is heard now, and a `cancel_task` call stops the task.
+        voice::serve_voice_during_a_turn(session, &cancel, &mut voice_progress, Instant::now());
         redraw(terminal, session)?;
 
         // Input is polled here rather than in the outer loop, which is blocked for the duration
@@ -803,6 +807,12 @@ pub(super) fn run_turn_animated(
             ) else {
                 return;
             };
+            // A question held on the person at the keyboard is said to the voice model before it
+            // is drawn, so a person using voice only is told one is waiting on the screen. The
+            // sentence is the program's and holds nothing of the question.
+            if title_state_during(&message) == crate::title::State::Waiting {
+                session.say_to_voice_about_the_task(t!(voice_task_approval_pending).to_string());
+            }
             answer_in_a_turn(terminal, session, &replying, message);
         };
         let carrying_on =

@@ -82,6 +82,7 @@ impl VoiceUi {
             }
             VoiceEvent::UserSaid(_)
             | VoiceEvent::RunTask { .. }
+            | VoiceEvent::CancelTask { .. }
             | VoiceEvent::Error(_)
             | VoiceEvent::AudioUnavailable(_)
             | VoiceEvent::Reconnecting { .. }
@@ -152,14 +153,43 @@ impl Session {
     /// Begin a turn for a task delegated by the voice model's `run_task` tool.
     ///
     /// Calls `begin_turn` so status, turn counter, transcript entry, and rewind bookkeeping match
-    /// every other turn submitted through `Held::submit`.
+    /// every other turn submitted through `Held::submit`. The turn is marked as a voice task's, so
+    /// `cancel_task` reaches it and a stop of it does not put the voice model's words in the box.
     pub fn start_voice_task(&mut self, task: String) -> String {
-        self.begin_turn(
+        let prompt = self.begin_turn(
             task,
             (Vec::new(), Vec::new()),
             Vec::new(),
             super::NamesFrom::nothing(),
-        )
+        );
+        self.voice_turn = true;
+        prompt
+    }
+
+    /// Whether the turn running now is one a voice model's task began.
+    pub fn voice_task_running(&self) -> bool {
+        self.voice_turn && self.a_turn_is_running()
+    }
+
+    /// Have the voice model tell the person `sentence`, a sentence the program wrote, while a voice
+    /// task runs. Nothing is sent for any other turn.
+    pub fn say_to_voice_about_the_task(&self, sentence: String) {
+        if self.voice_task_running()
+            && let Some(handle) = self.voice_handle()
+        {
+            handle.announce(sentence);
+        }
+    }
+
+    /// Remember a `cancel_task` call the voice model made, to be answered by whoever knows whether
+    /// a task is running or waiting to be asked about.
+    pub fn voice_cancel_asked(&mut self, call_id: String) {
+        self.voice_cancels.push(call_id);
+    }
+
+    /// The `cancel_task` calls not yet answered, oldest first.
+    pub fn take_voice_cancels(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.voice_cancels)
     }
 
     /// The choices the person made in this session with `/voice provider`, `/voice model` and
@@ -207,7 +237,7 @@ impl Session {
         if trimmed.is_empty() {
             return;
         }
-        self.transcript.push(Entry::user(trimmed));
+        self.transcript.push(Entry::user(trimmed).from_voice());
         self.scroll = 0;
     }
 
@@ -218,19 +248,24 @@ impl Session {
             return;
         }
         self.transcript
-            .push(Entry::assistant(trimmed.to_string(), Vec::new()));
+            .push(Entry::assistant(trimmed.to_string(), Vec::new()).from_voice());
         self.scroll = 0;
     }
 
-    /// Extract a concise summary of the latest turn outcome added after `since_len` transcript
-    /// entries, to hand back to the voice model after a delegated `run_task` completes.
+    /// Extract a concise summary of the outcome of the turn a voice task began, from the entries
+    /// added after `since_len` transcript entries, to hand back to the voice model after a
+    /// delegated `run_task` completes.
+    ///
+    /// The first reply, failure or stop the turn itself wrote is the one taken. Lines the voice
+    /// session recorded while the task ran are skipped, and so is anything a later turn wrote, such
+    /// as the reply to a typed prompt that was queued behind the task.
     ///
     /// The text of the entry is the planner's reply, which can hold content it read from files,
     /// the web or command output. At most [`VOICE_SUMMARY_MAX_CHARS`] characters of it are
     /// returned, followed by the catalog's notice when there was more.
     pub fn voice_task_summary_since(&self, since_len: usize) -> String {
         let slice = self.transcript.get(since_len..).unwrap_or(&[]);
-        for entry in slice.iter().rev() {
+        for entry in slice.iter().filter(|entry| !entry.by_voice) {
             match entry.speaker {
                 Speaker::Assistant if !entry.text.trim().is_empty() => {
                     return capped_for_voice(entry.text.trim());
@@ -249,6 +284,33 @@ impl Session {
         }
         "The task finished.".to_string()
     }
+}
+
+/// The prompt the planner receives for a task the voice model handed over: the task as the voice
+/// model wrote it, then the bounded tail of the conversation as the session heard it, under a
+/// heading that says the words came from audio and were not typed.
+///
+/// The task alone is returned where nothing was heard. The tail is counted in characters by the
+/// voice session and each line is attributed to the person or to the voice model by the event it
+/// came from, so nothing here reads a word.
+pub fn voice_task_prompt(task: &str, said: &[bravebot_voice::Said], said_cut: bool) -> String {
+    if said.is_empty() {
+        return task.to_string();
+    }
+    let mut prompt = format!("{task}\n\n{}", t!(voice_task_said_heading));
+    for line in said {
+        let who = if line.by_person {
+            t!(voice_task_said_by_person)
+        } else {
+            t!(voice_task_said_by_model)
+        };
+        prompt.push_str(&format!("\n{who} {}", line.text));
+    }
+    if said_cut {
+        prompt.push('\n');
+        prompt.push_str(t!(voice_task_said_cut));
+    }
+    prompt
 }
 
 /// Most characters of the planner's reply handed to the voice model.

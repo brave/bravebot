@@ -3160,7 +3160,7 @@ fn event_loop(
                 drawn_at = Instant::now();
             }
             let answer =
-                crate::confirm::ask_voice_task(terminal, session.wheel_rows(), &delegated.task);
+                crate::confirm::ask_voice_task(terminal, session.wheel_rows(), &delegated.prompt());
             // The turn starts only after a yes, and a declined task is answered with the driver's
             // own sentence so the voice session leaves the delegated state.
             let before = session.transcript.len();

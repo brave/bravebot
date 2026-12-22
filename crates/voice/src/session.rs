@@ -3,6 +3,7 @@
 
 use crate::audio::{AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
 use crate::config::{VoiceConfig, VoiceProviderKind};
+use crate::heard::{Due, Said, Talk};
 use crate::openai::OpenAiRealtime;
 use crate::provider::{
     ClientCommand, ContextItem, ContextRole, ProviderEvent, VoiceError, VoiceProvider,
@@ -182,9 +183,17 @@ pub enum VoiceEvent {
     UserSaid(String),
     AssistantDelta(String),
     AssistantSaid(String),
+    /// The voice model handed the planner a task. `said` is the tail of the conversation as the
+    /// session heard it, bounded in characters, and `said_cut` says earlier lines were dropped.
     RunTask {
         call_id: String,
         task: String,
+        said: Vec<Said>,
+        said_cut: bool,
+    },
+    /// The voice model asked to stop the running task.
+    CancelTask {
+        call_id: String,
     },
     Error(String),
     /// The microphone or speaker could not be opened, or stopped working. The session ends with
@@ -213,7 +222,17 @@ impl Lane for VoiceEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceCommand {
     SetMuted(bool),
-    TaskCompleted { call_id: String, summary: String },
+    TaskCompleted {
+        call_id: String,
+        summary: String,
+    },
+    /// Answer a tool call with a sentence the program wrote, leaving the waiting state alone.
+    Answer {
+        call_id: String,
+        output: String,
+    },
+    /// Have the voice model say a status sentence the program wrote.
+    Announce(String),
     Stop,
 }
 
@@ -519,6 +538,18 @@ impl VoiceHandle {
         );
     }
 
+    /// Answer a tool call other than the completion of the task, such as `cancel_task`, with a
+    /// sentence the program wrote. The voice session stays in its waiting state.
+    pub fn answer_call(&self, call_id: String, output: String) {
+        drop(self.commands.push(VoiceCommand::Answer { call_id, output }));
+    }
+
+    /// Have the voice model tell the person a status sentence the program wrote. It is said when no
+    /// response is being generated and the person is not speaking.
+    pub fn announce(&self, text: String) {
+        drop(self.commands.push(VoiceCommand::Announce(text)));
+    }
+
     /// Signal the voice session to stop without blocking the caller's thread.
     ///
     /// Detaches the worker handle so stopping while connecting never stalls a UI event loop; the
@@ -566,6 +597,7 @@ fn handle_provider_event(
     muted: bool,
     waiting_for_task: &mut bool,
     replies: &mut Replies,
+    talk: &mut Talk,
 ) {
     match event {
         ProviderEvent::SessionReady { .. } => {
@@ -577,6 +609,7 @@ fn handle_provider_event(
             emit_state(event_tx, state, ready_state);
         }
         ProviderEvent::UserSpeechStarted => {
+            talk.person_speaking = true;
             // Barge-in: stop what the person hears now, and tell the provider how much of the
             // reply that was. The speaker is read before it is cleared, so the heard duration is
             // what it had played.
@@ -598,11 +631,13 @@ fn handle_provider_event(
             }
         }
         ProviderEvent::UserSpeechStopped => {
+            talk.person_speaking = false;
             if !*waiting_for_task {
                 emit_state(event_tx, state, VoiceState::Thinking);
             }
         }
         ProviderEvent::UserTranscript { text, .. } => {
+            talk.heard.push(true, &text);
             event_tx.send(VoiceEvent::UserSaid(text));
         }
         ProviderEvent::AssistantTextDelta { delta, .. } => {
@@ -653,7 +688,15 @@ fn handle_provider_event(
         ProviderEvent::TaskRequested { call_id, task } => {
             *waiting_for_task = true;
             emit_state(event_tx, state, VoiceState::DelegatedTask);
-            event_tx.send(VoiceEvent::RunTask { call_id, task });
+            event_tx.send(VoiceEvent::RunTask {
+                call_id,
+                task,
+                said: talk.heard.tail(),
+                said_cut: talk.heard.cut(),
+            });
+        }
+        ProviderEvent::CancelRequested { call_id } => {
+            event_tx.send(VoiceEvent::CancelTask { call_id });
         }
         ProviderEvent::Error(message) => {
             event_tx.send(VoiceEvent::Error(message));
@@ -702,6 +745,9 @@ fn wait_out(
             Some(VoiceCommand::TaskCompleted { .. }) => {
                 event_tx.send(VoiceEvent::Error(TASK_RESULT_LOST.to_string()));
             }
+            // An answer to a call of the lost session has no call to answer, and a status
+            // sentence is said again at the next interval once the connection is back.
+            Some(VoiceCommand::Answer { .. } | VoiceCommand::Announce(_)) => {}
             None => {
                 if Instant::now() >= until {
                     return false;
@@ -814,6 +860,7 @@ fn run_voice_loop<S: Sink>(
     let mut muted = false;
     let mut waiting_for_task = false;
     let mut replies = Replies::default();
+    let mut talk = Talk::default();
     let mut mic_buf: Vec<i16> = Vec::with_capacity(MIC_CHUNK_SAMPLES * 2);
     let mut audio_lost: Option<VoiceEvent> = None;
     let mut history: Vec<ContextItem> = Vec::new();
@@ -859,14 +906,12 @@ fn run_voice_loop<S: Sink>(
                     waiting_for_task = false;
                     emit_state(event_tx, &mut state, VoiceState::Thinking);
                     let output = release_task_result(policy.as_mut(), summary);
-                    if let Err(err) =
-                        provider.send(ClientCommand::SendToolResult { call_id, output })
-                    {
-                        event_tx.send(VoiceEvent::Error(err.to_string()));
-                        should_stop = true;
-                        break;
-                    }
+                    talk.announcements.push_result(call_id, output);
                 }
+                Some(VoiceCommand::Answer { call_id, output }) => {
+                    talk.announcements.push_result(call_id, output);
+                }
+                Some(VoiceCommand::Announce(text)) => talk.announcements.push(text),
                 None => break,
             }
         }
@@ -881,9 +926,15 @@ fn run_voice_loop<S: Sink>(
             break;
         }
 
-        // 2. Capture and forward microphone audio (unless muted or a delegated task is running).
+        // 2. Capture and forward microphone audio unless muted. It is forwarded while a delegated
+        // task runs, so the person can steer or cancel it by voice.
         let mut did_work = false;
-        if !muted && !waiting_for_task {
+        if muted {
+            // Discard any residual captured audio while muted.
+            mic_buf.clear();
+            let mut discard = Vec::new();
+            audio.drain_mic(&mut discard);
+        } else {
             audio.drain_mic(&mut mic_buf);
             if !mic_buf.is_empty() {
                 did_work = true;
@@ -900,11 +951,6 @@ fn run_voice_loop<S: Sink>(
                     break;
                 }
             }
-        } else {
-            // Discard any residual captured audio while muted/delegating.
-            mic_buf.clear();
-            let mut discard = Vec::new();
-            audio.drain_mic(&mut discard);
         }
 
         // 3. Poll provider events.
@@ -924,6 +970,7 @@ fn run_voice_loop<S: Sink>(
                     muted,
                     &mut waiting_for_task,
                     &mut replies,
+                    &mut talk,
                 );
                 None
             }
@@ -970,9 +1017,30 @@ fn run_voice_loop<S: Sink>(
             }
         }
 
+        // Answers to tool calls and status sentences go when no response is being generated: the
+        // API refuses a response asked for while another is active.
+        if let Some(due) = talk.announcements.take_due(
+            replies.is_active(),
+            talk.person_speaking,
+            std::time::Instant::now(),
+        ) {
+            did_work = true;
+            let command = match due {
+                Due::Result { call_id, output } => {
+                    ClientCommand::SendToolResult { call_id, output }
+                }
+                Due::Say(text) => ClientCommand::Announce(text),
+            };
+            if let Err(err) = provider.send(command) {
+                event_tx.send(VoiceEvent::Error(err.to_string()));
+                break;
+            }
+        }
+
         // 4. Record each reply once the speaker has played it, or the part of it that was heard.
         replies.played_out(audio.pending_playback());
         for text in replies.take_said() {
+            talk.heard.push(false, &text);
             event_tx.send(VoiceEvent::AssistantSaid(text));
         }
 
@@ -1086,6 +1154,11 @@ mod tests {
         assert!(events.contains(&VoiceEvent::RunTask {
             call_id: "call_1".to_string(),
             task: "list the crates in this workspace".to_string(),
+            said: vec![Said {
+                by_person: true,
+                text: "list the crates".to_string(),
+            }],
+            said_cut: false,
         }));
 
         // Complete the delegated task and verify the result is sent back to the voice provider.
@@ -1334,6 +1407,145 @@ mod tests {
         );
     }
 
+    /// Microphone audio of a person speaking while a delegated task runs goes to the provider, so
+    /// the person can steer or cancel the task by voice, and a muted microphone sends none.
+    ///
+    /// Rejects a loop that discards microphone audio while a task is running.
+    #[test]
+    fn microphone_audio_is_forwarded_while_a_task_runs_and_not_while_muted() {
+        struct Mic(Arc<Mutex<Vec<i16>>>);
+        impl AudioIO for Mic {
+            fn drain_mic(&mut self, out: &mut Vec<i16>) {
+                out.append(&mut self.0.lock().unwrap());
+            }
+            fn queue_playback(&mut self, _samples: &[i16]) {}
+            fn clear_playback(&mut self) {}
+            fn pending_playback(&self) -> usize {
+                0
+            }
+            fn set_muted(&mut self, _muted: bool) {}
+        }
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mic = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([ProviderEvent::TaskRequested {
+                    call_id: "call_1".to_string(),
+                    task: "list the crates".to_string(),
+                }]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(Mic(Arc::clone(&mic))),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
+        mic.lock().unwrap().extend([5_i16; 64]);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, ClientCommand::SendAudio(_)))
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            sent.lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(samples) if samples.len() == 64)),
+            "audio was discarded while the task ran"
+        );
+
+        handle.set_muted(true);
+        thread::sleep(Duration::from_millis(50));
+        let before = sent.lock().unwrap().len();
+        mic.lock().unwrap().extend([5_i16; 64]);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(sent.lock().unwrap().len(), before, "muted audio was sent");
+        handle.stop_and_join();
+    }
+
+    /// A `cancel_task` call reaches the UI as an event, and an announcement the UI asks for is sent
+    /// to the provider as one, after the task is requested.
+    ///
+    /// Rejects a loop that drops the cancel call, or that never sends a status sentence.
+    #[test]
+    fn a_cancel_call_is_surfaced_and_a_status_sentence_is_sent() {
+        let (sent, events, _) = run_replies(
+            vec![
+                ProviderEvent::CancelRequested {
+                    call_id: "call_c".to_string(),
+                },
+                user_said_done(),
+            ],
+            0,
+            is_user_said_done,
+        );
+        assert!(events.contains(&VoiceEvent::CancelTask {
+            call_id: "call_c".to_string()
+        }));
+        assert!(sent.is_empty(), "{sent:?}");
+
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(MockProvider {
+                incoming: VecDeque::new(),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        handle.announce("The task is still running.".to_string());
+        handle.answer_call("call_c".to_string(), "Stopped.".to_string());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sent.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        handle.stop_and_join();
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            sent[0],
+            ClientCommand::SendToolResult {
+                call_id: "call_c".to_string(),
+                output: "Stopped.".to_string()
+            }
+        );
+        assert_eq!(
+            sent[1],
+            ClientCommand::Announce("The task is still running.".to_string())
+        );
+    }
+
+    /// A status sentence is held while a response is being generated and sent after it ends.
+    ///
+    /// Rejects a loop that asks for a response while another is active, which the API refuses.
+    #[test]
+    fn a_status_sentence_waits_for_the_active_response_to_end() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([created("r1")]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        thread::sleep(Duration::from_millis(50));
+        handle.announce("Working.".to_string());
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            sent.lock().unwrap().is_empty(),
+            "announced during a response"
+        );
+        handle.stop_and_join();
+    }
+
+    /// A barge-in cancels the reply and clears playback.
     #[test]
     fn barge_in_cancels_assistant_response_and_clears_playback() {
         let sent = Arc::new(Mutex::new(Vec::new()));
