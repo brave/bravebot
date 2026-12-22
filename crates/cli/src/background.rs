@@ -7,7 +7,9 @@
 
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
-use bravebot_session::jobs::{Lookup, Mode, Roster, STOP_GRACE, Seen, StartError, State, Stopped};
+use bravebot_session::jobs::{
+    Lookup, Mode, Removed, Roster, STOP_GRACE, Seen, StartError, State, Stopped,
+};
 use bravebot_session::listing::{Reader, Task};
 use bravebot_tui::sessions_view::{Choice, Row};
 use std::io::{IsTerminal, Write};
@@ -41,6 +43,7 @@ pub(crate) fn sessions(args: &[String]) -> ExitCode {
     }
     match args {
         [word, id] if word == "stop" => stop(id),
+        [word, id] if word == "rm" => rm(id),
         [word, rest @ ..] if word == "import" => crate::session_import::command(rest),
         [word, rest @ ..] if word == "search" => crate::session_search::command(rest),
         [word, rest @ ..] if word == "list" => crate::sessions_list::command(rest),
@@ -327,6 +330,39 @@ fn stop(typed: &str) -> ExitCode {
         }
         Ok(Stopped::Missing) => fail(Ending::Argument, t!(sessions_missing, id = shown(typed))),
         Err(err) => fail(Ending::Failed, t!(sessions_stop_failed, problem = err)),
+    }
+}
+
+/// `bravebot sessions rm <id>`: drop a session's roster entry, leaving its record where
+/// `--resume` still finds it (BG-18).
+fn rm(typed: &str) -> ExitCode {
+    let Some(roster) = Roster::writable() else {
+        return fail(Ending::Failed, t!(sessions_no_home));
+    };
+    let seen = match roster.find(typed) {
+        Ok(seen) => seen,
+        Err(Lookup::Missing) => {
+            return fail(Ending::Argument, t!(sessions_missing, id = shown(typed)));
+        }
+        Err(Lookup::Ambiguous) => {
+            return fail(Ending::Argument, t!(sessions_ambiguous, id = shown(typed)));
+        }
+    };
+    match roster.remove(&seen.job.id) {
+        Ok(Removed::Removed) => {
+            println!("{}", t!(sessions_removed, name = shown(&seen.job.name)));
+            ExitCode::SUCCESS
+        }
+        Ok(Removed::Running) => fail(
+            Ending::Failed,
+            t!(
+                sessions_remove_running,
+                name = shown(&seen.job.name),
+                id = short_id(&seen.job.id)
+            ),
+        ),
+        Ok(Removed::Missing) => fail(Ending::Argument, t!(sessions_missing, id = shown(typed))),
+        Err(err) => fail(Ending::Failed, t!(sessions_remove_failed, problem = err)),
     }
 }
 
