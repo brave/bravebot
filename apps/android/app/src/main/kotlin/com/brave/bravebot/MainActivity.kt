@@ -19,6 +19,7 @@ import com.brave.bravebot.core.Language
 import com.brave.bravebot.core.NoActions
 import com.brave.bravebot.core.Running
 import com.brave.bravebot.core.WindowPolicy
+import com.brave.bravebot.ui.BindingsPairingRules
 import com.brave.bravebot.ui.BindingsSaid
 import com.brave.bravebot.ui.BraveTheme
 import com.brave.bravebot.ui.ChatModel
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
         val phone = Phone(applicationContext).also { this.phone = it }
         val model = PairingModel(
             said = said,
+            rules = BindingsPairingRules,
             read = phone::read,
             pairWith = phone::pair,
             security = phone.security,
@@ -69,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 val chat = recording
                 if (chat == null) {
                     val state by model.state.collectAsState()
-                    PairingView(state, model::typed, model::pair) { DebugActions(openRecordedSession = ::openRecording) }
+                    PairingView(state, model::typed, model::pair, model::replace, model::keep) { DebugActions(openRecordedSession = ::openRecording) }
                 } else {
                     BackHandler { closeRecording() }
                     val state by chat.state.collectAsState()

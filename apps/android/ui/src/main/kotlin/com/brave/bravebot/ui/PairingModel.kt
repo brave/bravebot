@@ -15,24 +15,39 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.bravebot_session_bindings.LinkState
+import uniffi.bravebot_session_bindings.PairingEnding
+import uniffi.bravebot_session_bindings.PairingInput
 import uniffi.bravebot_session_bindings.PairingNote
+import uniffi.bravebot_session_bindings.PairingProgress
+import uniffi.bravebot_session_bindings.PairingScreen
+import uniffi.bravebot_session_bindings.PairingStep
+import uniffi.bravebot_session_bindings.PairingTone
+import uniffi.bravebot_session_bindings.pairingConfirm
+import uniffi.bravebot_session_bindings.pairingScreen
+import uniffi.bravebot_session_bindings.pairingTap
 
-/** Where a pairing is. */
-sealed interface Progress {
-    /** Nothing is under way. */
-    data object Idle : Progress
+/** The pairing screen's rules, which the presenter holds: what to draw, and what a tap and a yes do. */
+interface PairingRules {
+    fun screen(input: PairingInput): PairingScreen
 
-    /** A pairing is under way, with the code to type on the host once the phone has it. */
-    data class Pairing(val code: String?) : Progress
+    fun tap(input: PairingInput): PairingStep
 
-    /** The last pairing ended like this. */
-    data class Ended(val result: PairingResult) : Progress
+    fun confirm(input: PairingInput): PairingStep
 }
 
-/** Everything the pairing screen depends on, before any word is chosen. */
-data class PairingInput(
+/** [PairingRules] from the bindings, which are the presenter's. */
+object BindingsPairingRules : PairingRules {
+    override fun screen(input: PairingInput) = pairingScreen(input)
+
+    override fun tap(input: PairingInput) = pairingTap(input)
+
+    override fun confirm(input: PairingInput) = pairingConfirm(input)
+}
+
+/** What the platform knows of the screen, besides what the rules take. */
+data class PairingFacts(
     val text: String,
-    val progress: Progress,
+    val progress: PairingProgress,
     val hasSecureLock: Boolean,
     val link: LinkState,
     /** The address of the host the phone is paired with, if it is. */
@@ -45,9 +60,10 @@ data class HostShown(val addressLabel: List<Run>, val addresses: String, val key
 /** The six digits to type on the host. */
 data class CodeShown(val label: List<Run>, val digits: String)
 
-enum class NoteTone { Plain, Good, Bad }
+data class NoteShown(val words: List<Run>, val tone: PairingTone)
 
-data class NoteShown(val words: List<Run>, val tone: NoteTone)
+/** The question asked before a pairing the phone holds is replaced, and its two answers. */
+data class QuestionShown(val ask: List<Run>, val confirm: List<Run>, val cancel: List<Run>)
 
 /** The phone's link to the host it is paired with. */
 data class ConnectedShown(val status: List<Run>, val addressLabel: List<Run>, val address: String)
@@ -63,65 +79,72 @@ data class PairingState(
     val canPair: Boolean,
     val waiting: List<Run>?,
     val code: CodeShown?,
+    val question: QuestionShown?,
     val connected: ConnectedShown?,
 )
 
-/** The words of each way a pairing ends. */
-fun noteOf(result: PairingResult): PairingNote = when (result) {
-    is PairingResult.Paired -> PairingNote.PAIRED
-    PairingResult.Refused -> PairingNote.REFUSED
-    PairingResult.KeyDiffers -> PairingNote.KEY_DIFFERS
-    PairingResult.NoSecureLock -> PairingNote.NO_SECURE_LOCK
-    PairingResult.InvitationUnreadable -> PairingNote.INVITATION_UNREADABLE
-    PairingResult.NoRoute -> PairingNote.NO_ROUTE
-    PairingResult.LocalNetworkDenied -> PairingNote.LOCAL_NETWORK_DENIED
-    PairingResult.KeyUnavailable -> PairingNote.KEY_UNAVAILABLE
-    PairingResult.Failed -> PairingNote.FAILED
+/** How a pairing ended, as the presenter names it. */
+fun endingOf(result: PairingResult): PairingEnding = when (result) {
+    is PairingResult.Paired -> PairingEnding.PAIRED
+    PairingResult.Refused -> PairingEnding.REFUSED
+    PairingResult.KeyDiffers -> PairingEnding.KEY_DIFFERS
+    PairingResult.NoSecureLock -> PairingEnding.NO_SECURE_LOCK
+    PairingResult.InvitationUnreadable -> PairingEnding.INVITATION_UNREADABLE
+    PairingResult.NoRoute -> PairingEnding.NO_ROUTE
+    PairingResult.LocalNetworkDenied -> PairingEnding.LOCAL_NETWORK_DENIED
+    PairingResult.KeyUnavailable -> PairingEnding.KEY_UNAVAILABLE
+    PairingResult.Failed -> PairingEnding.FAILED
 }
 
+/** What the rules take for [facts] and the invitation [summary] it reads as, if it does. */
+fun inputOf(facts: PairingFacts, summary: InvitationSummary?) = PairingInput(
+    typed = facts.text.isNotBlank(),
+    readable = summary != null,
+    progress = facts.progress,
+    secureLock = facts.hasSecureLock,
+    paired = facts.pairedAddress != null,
+)
+
 /**
- * What to draw for [input], with the words [said] gives and the invitation [read]. A phone with no
- * secure lock screen is told so and cannot pair, whether or not it holds a pairing, and a pairing
- * in progress cannot be started again.
+ * What to draw for [facts]: the screen the [rules] give, with each message said by [said] and the
+ * host's address and key hash start from [summary], as the core said them. This chooses nothing.
  */
-fun pairingState(input: PairingInput, said: Said, read: (String) -> InvitationSummary?): PairingState {
+fun pairingState(facts: PairingFacts, summary: InvitationSummary?, said: Said, rules: PairingRules): PairingState {
     fun words(note: PairingNote) = said.pairing(note).runs()
-    val summary = if (input.text.isBlank()) null else read(input.text)
-    val pairing = input.progress is Progress.Pairing
-    val note = when {
-        !input.hasSecureLock -> NoteShown(words(PairingNote.NO_SECURE_LOCK), NoteTone.Bad)
-        input.progress is Progress.Ended ->
-            NoteShown(words(noteOf(input.progress.result)), if (input.progress.result is PairingResult.Paired) NoteTone.Good else NoteTone.Bad)
-        input.text.isNotBlank() && summary == null && !pairing -> NoteShown(words(PairingNote.INVITATION_UNREADABLE), NoteTone.Bad)
-        else -> null
-    }
-    val code = (input.progress as? Progress.Pairing)?.code?.let { CodeShown(words(PairingNote.CODE_INSTRUCTION), it) }
+    val screen = rules.screen(inputOf(facts, summary))
     return PairingState(
-        text = input.text,
+        text = facts.text,
         invitationLabel = words(PairingNote.INVITATION_LABEL),
         hint = words(PairingNote.INVITATION_HINT),
-        host = summary?.let {
-            HostShown(words(PairingNote.HOST_ADDRESS), it.addressTexts.joinToString(", "), words(PairingNote.HOST_KEY), it.hostKeyStart)
+        host = if (screen.host && summary != null) {
+            HostShown(words(PairingNote.HOST_ADDRESS), summary.addressTexts.joinToString(", "), words(PairingNote.HOST_KEY), summary.hostKeyStart)
+        } else {
+            null
         },
-        note = note,
+        note = screen.line?.let { NoteShown(words(it.note), it.tone) },
         pairLabel = words(PairingNote.PAIR),
-        canPair = summary != null && !pairing && input.hasSecureLock,
-        waiting = if (pairing) words(PairingNote.WAITING) else null,
-        code = code,
-        connected = input.pairedAddress?.takeIf { input.hasSecureLock }?.let {
-            ConnectedShown(said.link(input.link).runs(), words(PairingNote.HOST_ADDRESS), it)
+        canPair = screen.canPair,
+        waiting = if (screen.waiting) words(PairingNote.WAITING) else null,
+        code = screen.code?.let { CodeShown(words(PairingNote.CODE_INSTRUCTION), it) },
+        question = screen.question?.let { QuestionShown(words(it.ask), words(it.confirm), words(it.cancel)) },
+        connected = if (screen.connected) {
+            facts.pairedAddress?.let { ConnectedShown(said.link(facts.link).runs(), words(PairingNote.HOST_ADDRESS), it) }
+        } else {
+            null
         },
     )
 }
 
 /**
- * The pairing screen's state and what the person can do on it. It reads the invitation as it is
- * typed, shows the host's address and the start of its key hash before anything is opened, asks for
- * the local network permission where the platform wants it, and pairs only on the person's tap.
- * [pairWith] does the pairing, calling its second argument with the code once the phone has it.
+ * The pairing screen's state and what the person can do on it. The rules are the presenter's: this
+ * holds only what is the platform's, which is the field's text, the permission request, and the
+ * pairing itself, which [pairWith] does, calling its second argument with the code once the phone
+ * has it. A pairing starts only on the step the rules give, so a held pairing is replaced only after
+ * the person says yes.
  */
 class PairingModel(
     private val said: Said,
+    private val rules: PairingRules,
     private val read: (String) -> InvitationSummary?,
     private val pairWith: suspend (String, (String) -> Unit) -> PairingResult,
     private val security: DeviceSecurity,
@@ -131,8 +154,8 @@ class PairingModel(
     private val scope: CoroutineScope,
     link: StateFlow<LinkState>,
 ) {
-    private val input = MutableStateFlow(
-        PairingInput("", Progress.Idle, security.hasSecureLock(), link.value, pairedAddress()),
+    private val facts = MutableStateFlow(
+        PairingFacts("", PairingProgress.Idle, security.hasSecureLock(), link.value, pairedAddress()),
     )
     private val shown = MutableStateFlow(render())
 
@@ -143,7 +166,7 @@ class PairingModel(
         scope.launch {
             link.collect { state ->
                 synchronized(this@PairingModel) {
-                    input.update { it.copy(link = state, pairedAddress = pairedAddress()) }
+                    facts.update { it.copy(link = state, pairedAddress = pairedAddress()) }
                     shown.value = render()
                 }
             }
@@ -152,8 +175,9 @@ class PairingModel(
 
     fun typed(text: String) {
         synchronized(this) {
-            if (input.value.progress is Progress.Pairing) return
-            input.update { it.copy(text = text, progress = Progress.Idle) }
+            if (facts.value.progress is PairingProgress.Pairing) return
+            // Typing after a question was asked is not an answer to it: the question goes.
+            facts.update { it.copy(text = text, progress = PairingProgress.Idle) }
             shown.value = render()
         }
     }
@@ -162,35 +186,55 @@ class PairingModel(
     fun refresh() {
         val locked = security.hasSecureLock()
         synchronized(this) {
-            input.update {
+            facts.update {
                 // An answer that the phone had no secure lock is stale once it has one.
-                val stale = locked && (it.progress as? Progress.Ended)?.result == PairingResult.NoSecureLock
-                it.copy(hasSecureLock = locked, pairedAddress = pairedAddress(), progress = if (stale) Progress.Idle else it.progress)
+                val ended = it.progress as? PairingProgress.Ended
+                val stale = locked && ended?.ending == PairingEnding.NO_SECURE_LOCK
+                it.copy(hasSecureLock = locked, pairedAddress = pairedAddress(), progress = if (stale) PairingProgress.Idle else it.progress)
             }
             shown.value = render()
         }
     }
 
-    fun pair() {
+    /** The person tapped Pair. */
+    fun pair() = step { rules.tap(inputNow()) }
+
+    /** The person said yes to replacing the pairing the phone holds. */
+    fun replace() = step { rules.confirm(inputNow()) }
+
+    /** The person said no: the pairing the phone holds stays as it was. */
+    fun keep() {
+        synchronized(this) {
+            if (facts.value.progress is PairingProgress.Confirming) {
+                facts.update { it.copy(progress = PairingProgress.Idle) }
+                shown.value = render()
+            }
+        }
+    }
+
+    private fun step(choose: () -> PairingStep) {
         val text = synchronized(this) {
-            val now = input.value
-            if (now.progress is Progress.Pairing) return
-            if (!security.hasSecureLock()) {
-                end(PairingResult.NoSecureLock)
-                return
+            when (val step = choose()) {
+                PairingStep.Nothing -> return
+                PairingStep.Ask -> {
+                    progress(PairingProgress.Confirming)
+                    return
+                }
+                is PairingStep.End -> {
+                    progress(PairingProgress.Ended(step.ending))
+                    return
+                }
+                PairingStep.Start -> {
+                    // Marked at the tap, before the coroutine runs, so a second tap starts nothing.
+                    progress(PairingProgress.Pairing(null))
+                    facts.value.text
+                }
             }
-            if (read(now.text) == null) {
-                end(PairingResult.InvitationUnreadable)
-                return
-            }
-            // Marked at the tap, before the coroutine runs, so a second tap starts nothing.
-            progress(Progress.Pairing(null))
-            now.text
         }
         scope.launch {
             val result = try {
                 if (localNetwork.granted() || localNetwork.request()) {
-                    pairWith(text) { code -> progress(Progress.Pairing(code)) }
+                    pairWith(text) { code -> progress(PairingProgress.Pairing(code)) }
                 } else {
                     PairingResult.LocalNetworkDenied
                 }
@@ -199,7 +243,7 @@ class PairingModel(
             } catch (_: Exception) {
                 PairingResult.Failed
             }
-            end(result)
+            progress(PairingProgress.Ended(endingOf(result)))
             if (result is PairingResult.Paired) {
                 try {
                     onPaired()
@@ -210,15 +254,12 @@ class PairingModel(
         }
     }
 
-    private fun progress(progress: Progress) = synchronized(this) {
-        input.update { it.copy(progress = progress) }
+    private fun inputNow() = inputOf(facts.value.copy(hasSecureLock = security.hasSecureLock()), read(facts.value.text))
+
+    private fun progress(progress: PairingProgress) = synchronized(this) {
+        facts.update { it.copy(progress = progress, hasSecureLock = security.hasSecureLock(), pairedAddress = pairedAddress()) }
         shown.value = render()
     }
 
-    private fun end(result: PairingResult) = synchronized(this) {
-        input.update { it.copy(progress = Progress.Ended(result), hasSecureLock = security.hasSecureLock(), pairedAddress = pairedAddress()) }
-        shown.value = render()
-    }
-
-    private fun render() = pairingState(input.value, said, read)
+    private fun render() = pairingState(facts.value, facts.value.text.takeIf { it.isNotBlank() }?.let(read), said, rules)
 }

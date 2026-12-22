@@ -7,6 +7,7 @@ package com.brave.bravebot.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import uniffi.bravebot_session_bindings.PairingTone
 
 /**
  * The pairing screen: a field for the invitation the host shows, the host's address and the start of
@@ -36,6 +38,8 @@ fun PairingView(
     state: PairingState,
     onTyped: (String) -> Unit,
     onPair: () -> Unit,
+    onReplace: () -> Unit,
+    onKeep: () -> Unit,
     modifier: Modifier = Modifier,
     extra: @Composable () -> Unit = {},
 ) {
@@ -62,6 +66,13 @@ fun PairingView(
             Labelled(host.keyLabel, host.keyStart)
         }
         Button(onClick = onPair, enabled = state.canPair) { RunsText(state.pairLabel, Type.body, Color.Unspecified) }
+        state.question?.let { question ->
+            RunsText(question.ask, Type.body, roles.inkPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                Button(onClick = onReplace) { RunsText(question.confirm, Type.body, Color.Unspecified) }
+                OutlinedButton(onClick = onKeep) { RunsText(question.cancel, Type.body, roles.inkPrimary) }
+            }
+        }
         state.waiting?.let { RunsText(it, Type.body, roles.inkSecondary) }
         state.code?.let { code ->
             RunsText(code.label, Type.body, roles.inkPrimary)
@@ -69,9 +80,9 @@ fun PairingView(
         }
         state.note?.let { note ->
             val ink = when (note.tone) {
-                NoteTone.Plain -> roles.inkPrimary
-                NoteTone.Good -> roles.successInk
-                NoteTone.Bad -> roles.errorInk
+                PairingTone.PLAIN -> roles.inkPrimary
+                PairingTone.GOOD -> roles.successInk
+                PairingTone.BAD -> roles.errorInk
             }
             RunsText(note.words, Type.body, ink)
         }

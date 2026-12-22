@@ -175,6 +175,9 @@ phones!(
     PairingLocalNetworkDenied,
     PairingKeyUnavailable,
     PairingFailed,
+    PairingReplaceQuestion,
+    PairingReplaceConfirm,
+    PairingReplaceCancel,
     NotHereTitle,
     NotHereKind,
     NotHereUnreadable,
@@ -333,7 +336,7 @@ reverse!(Intent => questions::Intent { Create, Overwrite, Edit });
 reverse!(NotHereReason => screens::NotHere { Unreadable, TrustUnreadable, NotThisDevice, OnTheComputer });
 reverse!(WayOut => screens::WayOut { CancelTheTurn, NewSession, AnotherDevice });
 reverse!(PairingNote => screens::PairingNote {
-    InvitationLabel, InvitationHint, InvitationUnreadable, HostAddress, HostKey, Pair, CodeInstruction, Waiting, Paired, Refused, KeyDiffers, NoSecureLock, NoRoute, LocalNetworkDenied, KeyUnavailable, Failed
+    InvitationLabel, InvitationHint, InvitationUnreadable, HostAddress, HostKey, Pair, CodeInstruction, Waiting, Paired, Refused, KeyDiffers, NoSecureLock, NoRoute, LocalNetworkDenied, KeyUnavailable, Failed, ReplaceQuestion, ReplaceConfirm, ReplaceCancel
 });
 
 impl From<Problem> for local::Problem {

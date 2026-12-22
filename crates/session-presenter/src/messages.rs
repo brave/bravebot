@@ -237,6 +237,9 @@ specs! {
     PAIRING_LOCAL_NETWORK_DENIED = PairingLocalNetworkDenied "phone-pairing-local-network-denied" [];
     PAIRING_KEY_UNAVAILABLE = PairingKeyUnavailable "phone-pairing-key-unavailable" [];
     PAIRING_FAILED = PairingFailed "phone-pairing-failed" [];
+    PAIRING_REPLACE_QUESTION = PairingReplaceQuestion "phone-pairing-replace-question" [];
+    PAIRING_REPLACE_CONFIRM = PairingReplaceConfirm "phone-pairing-replace-confirm" [];
+    PAIRING_REPLACE_CANCEL = PairingReplaceCancel "phone-pairing-replace-cancel" [];
 
     // A card that offers no answer.
     NOT_HERE_TITLE = NotHereTitle "phone-not-here-title" [];
@@ -520,6 +523,9 @@ impl PairingNote {
             Self::LocalNetworkDenied => PAIRING_LOCAL_NETWORK_DENIED.plain(),
             Self::KeyUnavailable => PAIRING_KEY_UNAVAILABLE.plain(),
             Self::Failed => PAIRING_FAILED.plain(),
+            Self::ReplaceQuestion => PAIRING_REPLACE_QUESTION.plain(),
+            Self::ReplaceConfirm => PAIRING_REPLACE_CONFIRM.plain(),
+            Self::ReplaceCancel => PAIRING_REPLACE_CANCEL.plain(),
         }
     }
 }
@@ -994,6 +1000,9 @@ mod tests {
             PairingNote::LocalNetworkDenied,
             PairingNote::KeyUnavailable,
             PairingNote::Failed,
+            PairingNote::ReplaceQuestion,
+            PairingNote::ReplaceConfirm,
+            PairingNote::ReplaceCancel,
         ] {
             given.push(note.message());
         }
@@ -1196,6 +1205,9 @@ mod tests {
             PairingNote::LocalNetworkDenied,
             PairingNote::KeyUnavailable,
             PairingNote::Failed,
+            PairingNote::ReplaceQuestion,
+            PairingNote::ReplaceConfirm,
+            PairingNote::ReplaceCancel,
         ];
         assert_eq!(
             ids(notes.map(PairingNote::message)),
@@ -1216,6 +1228,9 @@ mod tests {
                 "phone-pairing-local-network-denied",
                 "phone-pairing-key-unavailable",
                 "phone-pairing-failed",
+                "phone-pairing-replace-question",
+                "phone-pairing-replace-confirm",
+                "phone-pairing-replace-cancel",
             ]
         );
         let asked = [

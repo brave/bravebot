@@ -2912,6 +2912,9 @@ fn every_other_message_given() -> Vec<(String, Message)> {
         PairingNote::LocalNetworkDenied,
         PairingNote::KeyUnavailable,
         PairingNote::Failed,
+        PairingNote::ReplaceQuestion,
+        PairingNote::ReplaceConfirm,
+        PairingNote::ReplaceCancel,
     ] {
         add(format!("{note:?}"), pairing_message(note));
     }
@@ -3293,4 +3296,60 @@ fn an_address_crosses_as_bytes_and_a_port() {
             Err(BindingError::Unsupported { .. })
         ));
     }
+}
+
+/// The pairing screen crosses as the presenter works it out: what to draw, and what a tap and a yes
+/// do, are the presenter's own answers for the same facts, converted and nothing more.
+#[test]
+fn the_pairing_screen_crosses_as_the_presenter_gives_it() {
+    use crate::ffi::{
+        PairingEnding, PairingInput, PairingProgress, PairingStep, PairingTone, pairing_confirm,
+        pairing_screen, pairing_tap,
+    };
+    let held = |progress| PairingInput {
+        typed: true,
+        readable: true,
+        progress,
+        secure_lock: true,
+        paired: true,
+    };
+    // A pairing the phone holds is asked about before it is replaced.
+    assert_eq!(pairing_tap(held(PairingProgress::Idle)), PairingStep::Ask);
+    let asking = pairing_screen(held(PairingProgress::Confirming));
+    let question = asking.question.expect("a question");
+    assert_eq!(question.ask, PairingNote::ReplaceQuestion);
+    assert!(!asking.can_pair && asking.connected);
+    assert_eq!(
+        pairing_confirm(held(PairingProgress::Confirming)),
+        PairingStep::Start
+    );
+    assert_eq!(
+        pairing_tap(PairingInput {
+            paired: false,
+            ..held(PairingProgress::Idle)
+        }),
+        PairingStep::Start
+    );
+    // An ending is a line in its tone, with the code and the waiting left to the progress.
+    let ended = pairing_screen(held(PairingProgress::Ended {
+        ending: PairingEnding::KeyDiffers,
+    }));
+    let line = ended.line.expect("a line");
+    assert_eq!(
+        (line.note, line.tone),
+        (PairingNote::KeyDiffers, PairingTone::Bad)
+    );
+    let waiting = pairing_screen(held(PairingProgress::Pairing {
+        code: Some("123456".into()),
+    }));
+    assert!(waiting.waiting && waiting.code.as_deref() == Some("123456"));
+    assert_eq!(
+        pairing_tap(PairingInput {
+            secure_lock: false,
+            ..held(PairingProgress::Idle)
+        }),
+        PairingStep::End {
+            ending: PairingEnding::NoSecureLock
+        }
+    );
 }

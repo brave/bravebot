@@ -308,6 +308,9 @@ pub enum PairingNote {
     LocalNetworkDenied,
     KeyUnavailable,
     Failed,
+    ReplaceQuestion,
+    ReplaceConfirm,
+    ReplaceCancel,
 }
 
 /// A card's answers.

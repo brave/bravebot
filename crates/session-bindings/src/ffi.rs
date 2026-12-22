@@ -11,6 +11,8 @@ use std::net::SocketAddr;
 
 mod messages;
 pub use messages::*;
+mod pairing_screen;
+pub use pairing_screen::*;
 mod screens;
 pub use screens::*;
 

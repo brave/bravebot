@@ -621,6 +621,9 @@ pub enum PairingNote {
     LocalNetworkDenied,
     KeyUnavailable,
     Failed,
+    ReplaceQuestion,
+    ReplaceConfirm,
+    ReplaceCancel,
 }
 
 /// What a card shows.

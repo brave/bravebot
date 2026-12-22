@@ -10,6 +10,7 @@ governs:
   - crates/session-presenter/src/lib.rs
   - crates/session-presenter/src/local.rs
   - crates/session-presenter/src/messages.rs
+  - crates/session-presenter/src/pairing.rs
   - crates/session-presenter/src/questions.rs
   - crates/session-presenter/src/rows.rs
   - crates/session-presenter/src/screens.rs
@@ -228,6 +229,25 @@ Every state a screen gives, and every word the chat screen and its cards draw be
 `verified-by: bravebot_i18n::phone::the_reference_holds_no_phone_message_nothing_names`
 `verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_says_every_message`
 `verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_reads_the_holes_the_presenter_fills`
+
+<a id="PRESENT-17"></a>
+### PRESENT-17: the pairing screen's rules are the presenter's
+
+From what the platform knows (whether something is typed and reads as an invitation, where a pairing is, whether the phone has a secure lock screen, and whether it holds a pairing) the presenter gives the screen: the one line it says and its tone, whether the host the invitation names is shown, whether Pair is pressable, whether it waits for the code and the code, the question before a pairing is replaced, and whether the link to the held host is shown. A phone with no secure lock screen is told so, cannot pair and shows no link whether or not it holds a pairing. Text that does not read as an invitation is said so and cannot be paired. A pairing under way, or a question waiting, cannot be started again. A tap on Pair with no secure lock screen or an unreadable invitation ends at once; where the phone holds a pairing it asks first, since a new pairing replaces the old one and drops the sends kept for its host ([CLIENT-13](session-client.md#CLIENT-13)), and nothing is paired until the person says yes; their yes pairs, and their no leaves the pairing as it was. Each way a pairing ends is its own message, in a tone that says whether it worked.
+
+**Why.** The platform draws and does the pairing, and its permission and its field are its own. If each app wrote which line wins, when Pair is pressable and when a held pairing is replaced, the two apps would differ in the one place a person is asked to give up a pairing.
+
+`verified-by: bravebot_session_presenter::pairing::an_empty_field_shows_no_host_and_offers_nothing`
+`verified-by: bravebot_session_presenter::pairing::a_readable_invitation_shows_the_host_and_offers_pair`
+`verified-by: bravebot_session_presenter::pairing::text_that_is_not_an_invitation_is_said_and_cannot_be_paired`
+`verified-by: bravebot_session_presenter::pairing::no_secure_lock_stops_pairing_and_hides_a_kept_link`
+`verified-by: bravebot_session_presenter::pairing::a_pairing_under_way_shows_its_code_and_cannot_be_started_again`
+`verified-by: bravebot_session_presenter::pairing::each_ending_is_its_own_words_in_the_tone_that_says_whether_it_worked`
+`verified-by: bravebot_session_presenter::pairing::a_pairing_the_phone_holds_shows_its_link`
+`verified-by: bravebot_session_presenter::pairing::a_tap_replaces_a_pairing_only_after_the_person_agrees`
+`verified-by: bravebot_session_presenter::pairing::a_yes_with_no_question_waiting_starts_nothing`
+`verified-by: bravebot_session_presenter::pairing::a_tap_with_no_secure_lock_or_no_invitation_ends_at_once`
+`verified-by: bravebot_session_presenter::pairing::a_tap_while_pairing_starts_nothing`
 
 ## Known costs
 

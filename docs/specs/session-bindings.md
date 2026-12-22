@@ -7,6 +7,7 @@ governs:
   - crates/session-bindings/src/lib.rs
   - crates/session-bindings/src/ffi.rs
   - crates/session-bindings/src/ffi/screens.rs
+  - crates/session-bindings/src/ffi/pairing_screen.rs
   - crates/session-bindings/src/objects.rs
   - crates/session-bindings/src/objects/drawer.rs
   - crates/session-bindings/src/objects/presenter.rs
@@ -162,6 +163,12 @@ An address the platform is given, for a connection to make and for each address 
 `verified-by: bravebot_session_bindings::tests::an_address_crosses_as_bytes_and_a_port`
 `verified-by: bravebot_session_bindings::tests::a_pairing_keeps_its_record_through_the_platforms_storage`
 `verified-by: bravebot_session_bindings::tests::the_platform_connects_through_the_link_and_is_told_its_states`
+<a id="BIND-12"></a>
+### BIND-12: the pairing screen crosses as the presenter works it out
+
+The platform gives the presenter what it knows about the pairing screen (whether something is typed and reads as an invitation, where the pairing is, whether the phone has a secure lock screen, and whether it holds a pairing) and is given what to draw and what a tap on Pair and a yes to the question do ([PRESENT-17](session-presenter.md#PRESENT-17)). Each value is the presenter's, converted, and the bindings choose no line, tone or step.
+
+`verified-by: bravebot_session_bindings::tests::the_pairing_screen_crosses_as_the_presenter_gives_it`
 
 ## Known costs
 
