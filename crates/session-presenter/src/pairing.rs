@@ -225,6 +225,7 @@ mod tests {
         screen.line.map(|line| (line.note, line.tone))
     }
 
+    /// An empty field has no host to show and nothing to pair with, so the screen draws neither and says nothing.
     #[test]
     fn an_empty_field_shows_no_host_and_offers_nothing() {
         let screen = screen(&Input {
@@ -235,12 +236,14 @@ mod tests {
         assert!(!screen.host && !screen.can_pair && screen.line.is_none());
     }
 
+    /// The person checks the host address and key hash start before pairing, so a readable invitation shows them and offers the pair button.
     #[test]
     fn a_readable_invitation_shows_the_host_and_offers_pair() {
         let screen = screen(&input(Progress::Idle));
         assert!(screen.host && screen.can_pair && screen.line.is_none());
     }
 
+    /// Text that does not read as an invitation must say so and must not offer to pair, or the person would tap and get a failure with no reason.
     #[test]
     fn text_that_is_not_an_invitation_is_said_and_cannot_be_paired() {
         let screen = screen(&Input {
@@ -254,6 +257,7 @@ mod tests {
         assert!(!screen.host && !screen.can_pair);
     }
 
+    /// A phone with no secure lock screen must not pair or show a kept link as usable, because the pairing key needs the lock.
     #[test]
     fn no_secure_lock_stops_pairing_and_hides_a_kept_link() {
         let screen = screen(&Input {
@@ -265,6 +269,7 @@ mod tests {
         assert!(!screen.can_pair && !screen.connected);
     }
 
+    /// While a pairing runs, the person needs the code the host shows, and a second tap must not start a second pairing.
     #[test]
     fn a_pairing_under_way_shows_its_code_and_cannot_be_started_again() {
         let waiting = screen(&input(Progress::Pairing { code: None }));
@@ -276,6 +281,7 @@ mod tests {
         assert!(!shown.can_pair);
     }
 
+    /// Each way a pairing ends is said in its own words, and only a pairing that worked is drawn as good, so a failure is never shown as a success.
     #[test]
     fn each_ending_is_its_own_words_in_the_tone_that_says_whether_it_worked() {
         let endings = [
@@ -307,6 +313,7 @@ mod tests {
         }
     }
 
+    /// A kept pairing is shown as a link only where the phone holds one, so the person is not told they are connected when they are not.
     #[test]
     fn a_pairing_the_phone_holds_shows_its_link() {
         assert!(
@@ -351,6 +358,7 @@ mod tests {
         assert_eq!(confirm_replace(&asking), Step::Start);
     }
 
+    /// A yes that arrives with no question showing, for example one left over from a dismissed question, must not replace the held pairing.
     #[test]
     fn a_yes_with_no_question_waiting_starts_nothing() {
         for progress in [
@@ -364,6 +372,7 @@ mod tests {
         }
     }
 
+    /// A tap that cannot pair ends at once with its reason, even where a pairing is held, so the person is not asked to replace a pairing for a pairing that could not start.
     #[test]
     fn a_tap_with_no_secure_lock_or_no_invitation_ends_at_once() {
         assert_eq!(
@@ -391,6 +400,7 @@ mod tests {
         assert!(screen(&asking).question.is_none());
     }
 
+    /// A second tap while a pairing runs must not start another connection to the host.
     #[test]
     fn a_tap_while_pairing_starts_nothing() {
         assert_eq!(

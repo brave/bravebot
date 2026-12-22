@@ -127,13 +127,19 @@ class PairingModelTest {
     @Test
     fun each_result_has_its_own_ending() {
         val record = PairingRecord("a", ByteArray(32), null, "k")
-        val endings = listOf(
-            PairingResult.Paired(record), PairingResult.Refused, PairingResult.KeyDiffers, PairingResult.NoSecureLock,
-            PairingResult.InvitationUnreadable, PairingResult.NoRoute, PairingResult.LocalNetworkDenied,
-            PairingResult.KeyUnavailable, PairingResult.Failed,
-        ).map(::endingOf)
-        assertEquals(PairingEnding.entries.toSet(), endings.toSet())
-        assertEquals(PairingEnding.entries.size, endings.size)
+        val expected = listOf(
+            PairingResult.Paired(record) to PairingEnding.PAIRED,
+            PairingResult.Refused to PairingEnding.REFUSED,
+            PairingResult.KeyDiffers to PairingEnding.KEY_DIFFERS,
+            PairingResult.NoSecureLock to PairingEnding.NO_SECURE_LOCK,
+            PairingResult.InvitationUnreadable to PairingEnding.INVITATION_UNREADABLE,
+            PairingResult.NoRoute to PairingEnding.NO_ROUTE,
+            PairingResult.LocalNetworkDenied to PairingEnding.LOCAL_NETWORK_DENIED,
+            PairingResult.KeyUnavailable to PairingEnding.KEY_UNAVAILABLE,
+            PairingResult.Failed to PairingEnding.FAILED,
+        )
+        for ((result, ending) in expected) assertEquals("$result", ending, endingOf(result))
+        assertEquals(PairingEnding.entries.toSet(), expected.map { it.second }.toSet())
     }
 
     private class Network(var granted: Boolean, var answer: Boolean) : LocalNetworkAccess {
@@ -225,6 +231,20 @@ class PairingModelTest {
         h.model.replace()
         assertEquals(listOf("good"), h.pairedWith)
         assertEquals(0, h.paired)
+    }
+
+    /** Typing while the question shows is not an answer: the question goes, and a later yes replaces nothing. */
+    @Test
+    fun typing_while_the_question_waits_dismisses_it() {
+        val h = Harness(address = "10.0.2.2:9")
+        h.model.typed("good")
+        h.model.pair()
+        assertEquals(PairingProgress.Confirming, h.rules.inputs.last().progress)
+        h.model.typed("other")
+        assertEquals(PairingProgress.Idle, h.rules.inputs.last().progress)
+        assertNull(h.model.state.value.question)
+        h.model.replace()
+        assertTrue(h.pairedWith.isEmpty())
     }
 
     /** A yes where no question waits, and a no where none waits, start and change nothing. */
