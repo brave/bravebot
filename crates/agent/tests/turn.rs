@@ -110773,6 +110773,125 @@ fn a_delegate_whose_model_the_managed_layer_denies_sends_nothing_and_names_the_f
     );
 }
 
+/// Runs one turn whose planner starts a delegate from a definition `model:`, with `modelNames`
+/// mapping `key` to `mapped` and the managed layer denying `an-expensive-model`. Returns the
+/// requests the stand-in server received, the reporter and the managed file.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn delegate_from_a_mapped_definition_model(
+    name: &str,
+    key: &str,
+    mapped: &str,
+) -> (
+    Vec<String>,
+    bravebot_agent::report::RecordingReporter,
+    std::path::PathBuf,
+) {
+    let scratch = Scratch::new(name);
+    let home = Scratch::new(&format!("{name}-home"));
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("mapped-reader.md"),
+        format!(
+            "---\nname: mapped-reader\ndescription: Reads on a mapped model.\nkind: reader\nmodel: {key}\n---\n\nREAD-ON-A-MAPPED-MODEL\n"
+        ),
+    )
+    .expect("write the definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-TO-MAPPED-READER",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"mapped-reader","task":"CHECK-ON-A-MAPPED-MODEL"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("delegate finished"),
+            ],
+        ),
+        ("CHECK-ON-A-MAPPED-MODEL", vec![reply_with("clear")]),
+    ]);
+    let (mut config, managed) = a_config_denying_an_expensive_model(&endpoint, &scratch);
+    config
+        .model_names
+        .insert(key.to_string(), mapped.to_string());
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-TO-MAPPED-READER").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests = received
+        .try_iter()
+        .filter(|body| {
+            body.contains("CHECK-ON-A-MAPPED-MODEL") && !body.contains("DELEGATE-TO-MAPPED-READER")
+        })
+        .collect();
+    (requests, reporter, managed)
+}
+
+/// BACKEND-48, DELEGATE-22. A definition whose `model:` is a `modelNames` key mapping to a model
+/// the managed layer denies is refused with the name it wrote and the file, and its task is never
+/// sent. Rejects: the managed lists judging the key as written instead of the model it maps to.
+#[test]
+fn a_definitions_model_names_key_mapping_to_a_denied_model_sends_nothing() {
+    let (requests, reporter, managed) = delegate_from_a_mapped_definition_model(
+        "delegate-key-to-denied",
+        "thrifty",
+        "an-expensive-model",
+    );
+
+    assert!(
+        requests.is_empty(),
+        "the delegate was requested on the denied model it maps to: {requests:?}"
+    );
+    assert!(
+        matches!(reporter.delegates_finished.as_slice(), [(_, _, true)]),
+        "the delegate was not reported as not finishing: {:?}",
+        reporter.delegates_finished
+    );
+    assert!(
+        reporter.notices.iter().any(|notice| {
+            notice.contains("mapped-reader")
+                && notice.contains("thrifty")
+                && notice.contains(&managed.display().to_string())
+        }),
+        "the refusal named neither the definition, the model nor the file: {:?}",
+        reporter.notices
+    );
+}
+
+/// BACKEND-48, DELEGATE-22. A definition whose `model:` is a `modelNames` key that the managed
+/// layer denies, mapping to a model it does not deny, runs on the mapped model: the lists name a
+/// model as a request carries it, and the request carries the mapped one. Rejects: the managed
+/// lists judging the key as written instead of the model it maps to.
+#[test]
+fn a_definitions_denied_model_names_key_mapping_to_an_allowed_model_runs_on_it() {
+    let (requests, reporter, _) = delegate_from_a_mapped_definition_model(
+        "delegate-denied-key-to-allowed",
+        "an-expensive-model",
+        "a-cheap-model",
+    );
+
+    assert!(
+        !requests.is_empty()
+            && requests
+                .iter()
+                .all(|body| body.contains(r#""model":"a-cheap-model""#)),
+        "the delegate did not run on the model its key maps to: {requests:?} {:?}",
+        reporter.notices
+    );
+}
+
 /// BACKEND-48. A definition a turn is addressed to is refused on the same ground inside the
 /// driver, where an interface that never ran `definition_named` (the one-shot run, the desktop
 /// bridge) starts it.

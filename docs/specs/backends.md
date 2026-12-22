@@ -4656,6 +4656,8 @@ models, and the goal judge.
 `verified-by: bravebot_ui_bridge::models::the_window_neither_offers_nor_requests_a_model_this_machine_refuses`
 `verified-by: bravebot_ui_bridge::models::the_window_refuses_a_model_that_searches_the_web_without_naming_a_file`
 `verified-by: bravebot_agent::turn::a_delegate_whose_model_the_managed_layer_denies_sends_nothing_and_names_the_file`
+`verified-by: bravebot_agent::turn::a_definitions_model_names_key_mapping_to_a_denied_model_sends_nothing`
+`verified-by: bravebot_agent::turn::a_definitions_denied_model_names_key_mapping_to_an_allowed_model_runs_on_it`
 `verified-by: bravebot_agent::turn::an_addressed_definition_whose_model_the_managed_layer_denies_sends_nothing_and_names_the_file`
 `verified-by: bravebot_agent::turn::a_skill_whose_model_the_managed_layer_denies_keeps_the_sessions_model_and_names_the_file`
 `verified-by: bravebot_agent::turn::a_delegate_whose_model_searches_the_web_sends_nothing_and_says_why`
