@@ -286,16 +286,21 @@ class TlsConnectorTest {
     fun a_read_that_ends_after_the_queue_is_shut_down_throws_nothing() {
         val uncaught = LinkedBlockingQueue<Throwable>()
         val loud = Executors.newCachedThreadPool { task -> Thread(task).also { it.setUncaughtExceptionHandler { _, e -> uncaught += e } } }
+        val shutDown = CountDownLatch(1)
         val address = serve { client ->
             client.startHandshake()
-            Thread.sleep(300)
+            // The host closes only once the queue has been shut down, so the end of the read is posted to a closed queue.
+            shutDown.await(10, TimeUnit.SECONDS)
             client.close()
         }
         val attempt = RecordingAttempt()
         TlsConnector({ phone }, { ByteArray(32) }, serial, loud, limits).connect(address, attempt)
         assertEquals("connected", attempt.next())
         serial.shutdown()
-        assertNull(uncaught.poll(1, TimeUnit.SECONDS))
-        loud.shutdownNow()
+        shutDown.countDown()
+        // The read task is the connect task, so it has ended when the pool has no task left.
+        loud.shutdown()
+        assertTrue("the read did not end", loud.awaitTermination(10, TimeUnit.SECONDS))
+        assertNull(uncaught.poll())
     }
 }
