@@ -481,18 +481,32 @@ pub fn creation_in_command(line: &str) -> Option<LinkKind> {
     None
 }
 
-/// What a turn has seen of the items its own commands created, from which it works out the session's
-/// links (PANEL-18).
+/// What the session has seen of the items its own commands created, from which it works out the
+/// session's links (PANEL-18).
 ///
 /// A command that created an item does not hold its number, since the number is in what the program
 /// printed and that is never read. The first later call whose arguments name an item of that kind,
-/// by a reader that says which kind it is, is taken as the one created.
+/// by a reader that says which kind it is, is taken as the one created, in the turn that created it
+/// or in a later one: a turn ends holding the kind it still awaits ([`Inferring::awaiting`]), and
+/// the next turn begins from it ([`Inferring::waiting_for`]).
 #[derive(Debug, Default)]
 pub struct Inferring {
     awaiting: Option<LinkKind>,
 }
 
 impl Inferring {
+    /// What a turn begins with: still waiting for an item of `awaiting`, which an earlier turn's
+    /// command created, or for nothing.
+    pub fn waiting_for(awaiting: Option<LinkKind>) -> Self {
+        Self { awaiting }
+    }
+
+    /// The kind of item a command created and no call has named yet, which the session keeps for
+    /// the next turn.
+    pub fn awaiting(&self) -> Option<LinkKind> {
+        self.awaiting
+    }
+
     /// Take the references a call's own arguments named, and say which link they set, where an
     /// earlier call created an item of the kind one of them names. A call that creates an item is
     /// told of with [`Inferring::created`] after this, so what its own arguments name, such as a
@@ -1146,6 +1160,39 @@ mod tests {
         let link = inferring.named(&named("gh issue view 12")).unwrap();
         assert_eq!(link.kind, LinkKind::Issue);
         assert_eq!(link.url, "https://github.com/brave/bravebot/issues/12");
+    }
+
+    /// PANEL-18. The regression it rejects: a wait that ends with the turn, so an item created in one
+    /// turn is never linked by a call in a later one, and a wait that is kept without the kind that
+    /// created it, or that outlives the call that satisfied it.
+    #[test]
+    fn a_wait_a_turn_ends_with_is_the_wait_the_next_turn_begins_with() {
+        let mut first = Inferring::default();
+        assert_eq!(first.awaiting(), None);
+        first.created(LinkKind::PullRequest);
+        assert_eq!(first.awaiting(), Some(LinkKind::PullRequest));
+
+        let mut next = Inferring::waiting_for(first.awaiting());
+        // An issue is not the pull request the earlier turn created.
+        assert!(next.named(&named("gh issue view 9")).is_none());
+        assert_eq!(next.awaiting(), Some(LinkKind::PullRequest));
+        let link = next.named(&named("gh pr view 4376")).unwrap();
+        assert_eq!(link.url, "https://github.com/brave/bravebot/pull/4376");
+        assert!(link.inferred);
+        // Taken once, and the turn that took it ends waiting for nothing.
+        assert_eq!(next.awaiting(), None);
+        assert_eq!(Inferring::waiting_for(next.awaiting()).awaiting(), None);
+    }
+
+    /// PANEL-18. The regression it rejects: a wait seeded from an earlier turn that is satisfied by a
+    /// call of the other kind, or taken more than once.
+    #[test]
+    fn the_first_item_of_the_kind_an_earlier_turn_created_is_the_link_and_only_once() {
+        let mut inferring = Inferring::waiting_for(Some(LinkKind::Issue));
+        assert!(inferring.named(&named("gh pr view 5")).is_none());
+        let link = inferring.named(&named("gh issue view 12")).unwrap();
+        assert_eq!(link.url, "https://github.com/brave/bravebot/issues/12");
+        assert!(inferring.named(&named("gh issue view 13")).is_none());
     }
 
     /// PANEL-18. The regression it rejects: an `Inferring` that holds on to a reference read before

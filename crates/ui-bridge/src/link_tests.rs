@@ -24,6 +24,7 @@ fn a_turn_that_failed_after_setting(links: Vec<LinkSet>) -> CompletedTurn {
             injected_facts: Default::default(),
             loaded_tools: Vec::new(),
             links,
+            awaited_link: None,
         },
         work: Default::default(),
     }
@@ -94,6 +95,33 @@ fn a_link_set_by_a_turn_that_failed_reaches_the_record_and_leaves_the_rewind_poi
         points,
         "setting a link made or gave up a rewind point"
     );
+}
+
+/// PANEL-18: the kind a turn ended waiting for is written to the session's record, a turn that ended
+/// waiting for nothing clears it, and a session with no record that waits for nothing opens none.
+/// The faults this rejects: never keeping it (the desktop window never links a pull request created
+/// in an earlier turn), leaving the old kind when a turn took the link, and opening a record for a
+/// session that waits for nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_kind_a_turn_ended_waiting_for_is_kept_on_the_record_and_cleared_when_taken() {
+    if !crate::bridge::test_profile::in_isolated_profile() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("a project directory");
+    let project = directory.path().to_path_buf();
+    let mut state = State::fresh(TrustStore::new(&project));
+
+    keep_the_awaited_link_of(&mut state, &project, None);
+    assert!(state.handle.is_none(), "a record was opened for no wait");
+
+    keep_the_awaited_link_of(&mut state, &project, Some(LinkKind::PullRequest));
+    let handle = state.handle.as_ref().expect("a record was opened for it");
+    assert_eq!(handle.awaited_link(), Some(LinkKind::PullRequest));
+
+    keep_the_awaited_link_of(&mut state, &project, None);
+    let handle = state.handle.as_ref().expect("the record is still there");
+    assert_eq!(handle.awaited_link(), None, "the taken wait was kept");
 }
 
 /// A turn that set no link opens no record for one.

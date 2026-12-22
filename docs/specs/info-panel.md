@@ -845,7 +845,12 @@ with status 0, makes the session wait for an item of that kind. The script is re
 so `pr-fix.py` named by a relative path or by an absolute one, which the scripts print, is the same
 step. The first later call whose arguments
 name an item of that kind by its words, with the kind stated and not assumed ([PANEL-16](#PANEL-16)),
-is the session's link of that kind, as the address of that item. A `--help` or `-h` in the same
+is the session's link of that kind, as the address of that item. The wait does not end with the
+turn: a turn that ends still waiting hands the kind back, the session record keeps it (as it keeps
+the tools loaded with `load_tool`), and the first call of any later turn, in this run or after a
+resume, that names an item of that kind sets the link. A turn that took the link ends waiting for
+nothing, and a record that already holds a link of the kind, a front end that keeps no links and an
+incognito session wait for nothing. A `--help` or `-h` in the same
 command segment is not a creation. A call is read against the creations before it and then, if it
 creates, noted, so the item a creating call names itself (a `Part of` line in its body) is not
 taken. The `pr-fix.py` steps `start`, `continue`, `ci`, `comments`, `check`, `push`, `review` and
@@ -880,6 +885,12 @@ link ([RUN-4](tools/run.md#RUN-4), [PANEL-11](#PANEL-11)).
 `verified-by: bravebot_agent::links::a_pr_fix_step_names_the_pull_request_it_works_on_and_open_names_none`
 `verified-by: bravebot_agent::links::the_first_item_of_the_created_kind_a_later_call_names_is_the_link_and_only_once`
 `verified-by: bravebot_agent::links::a_reference_named_before_any_creation_is_not_kept_for_later`
+`verified-by: bravebot_agent::links::a_wait_a_turn_ends_with_is_the_wait_the_next_turn_begins_with`
+`verified-by: bravebot_agent::links::the_first_item_of_the_kind_an_earlier_turn_created_is_the_link_and_only_once`
+`verified-by: bravebot_agent::references::a_pull_request_created_in_one_turn_is_linked_by_a_later_turns_command`
+`verified-by: bravebot_session::sessions::the_kind_a_session_awaits_survives_resume_and_is_cleared_by_a_turn_that_took_it`
+`verified-by: bravebot_session::sessions::an_old_record_and_an_unknown_word_read_as_awaiting_no_link`
+`verified-by: bravebot_ui_bridge::link_tests::the_kind_a_turn_ended_waiting_for_is_kept_on_the_record_and_cleared_when_taken`
 `verified-by: bravebot_agent::references::the_pull_request_a_clean_creation_is_followed_by_becomes_the_sessions_link`
 `verified-by: bravebot_agent::references::a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned`
 `verified-by: bravebot_agent::references::a_pull_request_opened_by_pr_fix_is_told_how_the_number_is_learned`
