@@ -2032,9 +2032,9 @@ model is needed to read it out.
   it, so with it denied the indicator reads "listening" and the microphone delivers silence.
 - **CoreAudio callbacks take a `Mutex` and can allocate on the audio thread (CMD-38).** A callback
   that waits on the lock held by the session thread can drop audio.
-- **Playback has no jitter buffer and no pre-roll, and a reply longer than 30 seconds loses its
-  start (CMD-38).** Network jitter is audible as gaps. The oldest samples are dropped past the cap
-  so memory stays bounded.
+- **A reply longer than five minutes loses its end (CMD-38).** Audio past the playback queue's cap is
+  not queued so memory stays bounded. The pre-roll is fixed at 100 ms and is not adapted to the
+  jitter of a connection.
 
 - **A confirmed voice task's reply goes to the voice model, and the program does not read it
   (CMD-36).** The planner's answer to a task can hold what the planner read from files, the web or
@@ -2626,6 +2626,12 @@ recovered with `snd_pcm_recover`, a full device buffer is retried, and a device 
 with no recovery, or ten recoveries in a row that fail end the stream and the session. A successful
 transfer resets the count.
 
+On every backend the speaker is fed from one queue. A stretch of reply audio is held back until 100 ms
+of it is queued, or until its first sample has waited 150 ms, and after the speaker has played
+everything queued or a barge-in cleared the queue the next audio is held the same way, so network
+jitter is not heard as gaps. The queue holds five minutes of audio. Audio past that is not queued, so a
+long reply keeps its start and loses its end, and a reply is never clipped at the start.
+
 **Why.** Voice that fails by showing "listening" while capturing nothing, or by stopping with an error
 that sends the person to check hardware when a library is missing, leaves nothing to act on. A
 session that cannot use audio can still be used as text.
@@ -2639,4 +2645,9 @@ session that cannot use audio can still be used as text.
 `verified-by: bravebot_voice::audio_linux::an_overrun_a_suspend_and_a_signal_are_recovered_with_the_reported_error`
 `verified-by: bravebot_voice::audio_linux::a_recovery_that_keeps_failing_ends_the_stream_on_the_tenth_failure`
 `verified-by: bravebot_voice::audio_linux::frames_between_failures_reset_the_count`
+`verified-by: bravebot_voice::playback::audio_shorter_than_the_pre_roll_waits_out_the_patience_and_is_then_played`
+`verified-by: bravebot_voice::playback::audio_that_reaches_the_pre_roll_is_played_at_once`
+`verified-by: bravebot_voice::playback::audio_after_the_queue_ran_dry_waits_for_its_pre_roll`
+`verified-by: bravebot_voice::playback::clearing_the_queue_makes_the_next_audio_wait_for_its_pre_roll`
+`verified-by: bravebot_voice::playback::a_reply_longer_than_the_queue_keeps_its_start`
 `verified-by: bravebot_tui::app::voice::a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so`

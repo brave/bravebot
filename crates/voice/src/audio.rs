@@ -16,6 +16,10 @@
 //! pretending to listen. A device that stops working after the open is reported through
 //! [`AudioIO::failure`]. Only the system default microphone and speaker are used; no device is
 //! chosen by name.
+//!
+//! Assistant audio goes through a [`crate::playback::PlaybackQueue`] that holds back the start of
+//! each stretch of audio until 100 ms of it is queued, so network jitter does not reach the
+//! speaker as gaps.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -26,8 +30,9 @@ pub const SAMPLE_RATE: u32 = 24_000;
 /// Cap on buffered captured audio (4 seconds at 24 kHz) to bound memory if the network stalls.
 pub(crate) const MAX_CAPTURE_SAMPLES: usize = (SAMPLE_RATE as usize) * 4;
 
-/// Cap on buffered playback audio (30 seconds at 24 kHz) to bound memory.
-pub(crate) const MAX_PLAYBACK_SAMPLES: usize = (SAMPLE_RATE as usize) * 30;
+/// Cap on buffered playback audio (5 minutes at 24 kHz) to bound memory. A reply that reaches it
+/// keeps its start and loses its end ([`crate::playback::PlaybackQueue`]).
+pub(crate) const MAX_PLAYBACK_SAMPLES: usize = (SAMPLE_RATE as usize) * 300;
 
 /// Errors initializing native audio devices.
 #[derive(Debug, Clone, PartialEq, Eq)]

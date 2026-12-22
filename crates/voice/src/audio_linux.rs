@@ -10,14 +10,15 @@
 //! `snd_pcm_recover`, and a device that is gone, or that does not recover, ends the stream and is
 //! reported through [`AudioIO::failure`].
 
-use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, MAX_PLAYBACK_SAMPLES, SAMPLE_RATE};
+use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE};
+use crate::playback::PlaybackQueue;
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type SndPcmT = c_void;
 type SndPcmUframesT = c_ulong;
@@ -222,7 +223,7 @@ impl Drop for AlsaFns {
 
 pub(crate) struct LinuxAudio {
     capture: Arc<Mutex<VecDeque<i16>>>,
-    playback: Arc<Mutex<VecDeque<i16>>>,
+    playback: Arc<Mutex<PlaybackQueue>>,
     /// Samples the worker holds past the software queue: its current chunk and what the device
     /// has buffered. Updated by the worker on every pass.
     device_pending: Arc<AtomicUsize>,
@@ -238,7 +239,7 @@ pub(crate) struct LinuxAudio {
 /// The state the ALSA worker thread shares with [`LinuxAudio`].
 struct Shared {
     capture: Arc<Mutex<VecDeque<i16>>>,
-    playback: Arc<Mutex<VecDeque<i16>>>,
+    playback: Arc<Mutex<PlaybackQueue>>,
     device_pending: Arc<AtomicUsize>,
     flush: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -249,7 +250,7 @@ struct Shared {
 impl LinuxAudio {
     pub(crate) fn open() -> Result<Self, AudioError> {
         let capture = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
-        let playback = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
+        let playback = Arc::new(Mutex::new(PlaybackQueue::new()));
         let device_pending = Arc::new(AtomicUsize::new(0));
         let flush = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
@@ -468,8 +469,7 @@ fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), 
             out_buf.clear();
             out_offset = 0;
             if let Ok(mut q) = playback.lock() {
-                let take = q.len().min(CHUNK_SAMPLES);
-                out_buf.extend(q.drain(..take));
+                q.take_into(&mut out_buf, CHUNK_SAMPLES, Instant::now());
             }
         }
         if out_offset < out_buf.len() {
@@ -539,17 +539,8 @@ impl AudioIO for LinuxAudio {
     }
 
     fn queue_playback(&mut self, samples: &[i16]) {
-        if samples.is_empty() {
-            return;
-        }
         if let Ok(mut q) = self.playback.lock() {
-            if q.len() + samples.len() > MAX_PLAYBACK_SAMPLES {
-                let drop_n = (q.len() + samples.len())
-                    .saturating_sub(MAX_PLAYBACK_SAMPLES)
-                    .min(q.len());
-                q.drain(..drop_n);
-            }
-            q.extend(samples);
+            q.push(samples);
         }
     }
 

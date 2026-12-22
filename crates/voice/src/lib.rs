@@ -40,6 +40,7 @@ mod audio_macos;
 mod audio_windows;
 pub mod config;
 pub mod openai;
+pub(crate) mod playback;
 pub mod provider;
 pub(crate) mod queue;
 mod reply;

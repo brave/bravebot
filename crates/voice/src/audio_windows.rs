@@ -1,14 +1,15 @@
 //! Windows native audio I/O via Win32 `winmm` (`waveInOpen` / `waveOutOpen`) natively at 24 kHz
 //! mono PCM16, with zero external crate dependencies.
 
-use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, MAX_PLAYBACK_SAMPLES, SAMPLE_RATE};
+use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE};
+use crate::playback::PlaybackQueue;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type MmResult = u32;
 type HWaveIn = *mut c_void;
@@ -90,7 +91,7 @@ fn pcm16_format() -> WaveFormatEx {
 
 pub(crate) struct WindowsAudio {
     capture: Arc<Mutex<VecDeque<i16>>>,
-    playback: Arc<Mutex<VecDeque<i16>>>,
+    playback: Arc<Mutex<PlaybackQueue>>,
     /// Samples of real audio in the output buffers the device holds. Updated by the worker.
     device_pending: Arc<AtomicUsize>,
     /// Set by `clear_playback`; the worker calls `waveOutReset` when it sees it.
@@ -103,7 +104,7 @@ pub(crate) struct WindowsAudio {
 /// The state the winmm worker thread shares with [`WindowsAudio`].
 struct Shared {
     capture: Arc<Mutex<VecDeque<i16>>>,
-    playback: Arc<Mutex<VecDeque<i16>>>,
+    playback: Arc<Mutex<PlaybackQueue>>,
     device_pending: Arc<AtomicUsize>,
     flush: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
@@ -113,7 +114,7 @@ struct Shared {
 impl WindowsAudio {
     pub(crate) fn open() -> Result<Self, AudioError> {
         let capture = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
-        let playback = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
+        let playback = Arc::new(Mutex::new(PlaybackQueue::new()));
         let device_pending = Arc::new(AtomicUsize::new(0));
         let flush = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
@@ -272,14 +273,7 @@ fn run_winmm_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(),
                 did_work = true;
                 let mut real = 0;
                 if let Ok(mut q) = playback.lock() {
-                    for slot in &mut out_bufs[idx] {
-                        if let Some(sample) = q.pop_front() {
-                            *slot = sample;
-                            real += 1;
-                        } else {
-                            *slot = 0;
-                        }
-                    }
+                    real = q.fill(&mut out_bufs[idx], Instant::now());
                 } else {
                     out_bufs[idx].fill(0);
                 }
@@ -325,17 +319,8 @@ impl AudioIO for WindowsAudio {
     }
 
     fn queue_playback(&mut self, samples: &[i16]) {
-        if samples.is_empty() {
-            return;
-        }
         if let Ok(mut q) = self.playback.lock() {
-            if q.len() + samples.len() > MAX_PLAYBACK_SAMPLES {
-                let drop_n = (q.len() + samples.len())
-                    .saturating_sub(MAX_PLAYBACK_SAMPLES)
-                    .min(q.len());
-                q.drain(..drop_n);
-            }
-            q.extend(samples);
+            q.push(samples);
         }
     }
 
