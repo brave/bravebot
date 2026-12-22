@@ -64,8 +64,8 @@ A rule is refused at this step when any of these holds. Say which one and stop.
   spec wins where it disagrees with a rule here. Find the spec with the table in that README and
   grep the clauses. If a clause already says it, point to the clause. If the behaviour is missing
   from the spec, the fix is a clause.
-- **It is about the rule the repository exists for** (untrusted content never reaches the driver or
-  the planner). That review pass is
+- **It is about the rule the repository exists for** (in a session with quarantine on, untrusted
+  content never reaches the driver or the planner). That review pass is
   [docs/development/reviewing-for-the-rule.md](../../../docs/development/reviewing-for-the-rule.md).
   Propose the change there, and do not file it as a best practice.
 - **It is not decided by reading a diff.** A preference about one person's style, or a rule nobody

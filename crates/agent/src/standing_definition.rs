@@ -180,13 +180,13 @@ pub fn model_problem(config: &Config, written: &str) -> Option<ModelProblem> {
     // The machine-level layer first: a model this machine does not request is refused whatever the
     // credentials for it are, and asking about a sign-in would send somebody to fix the wrong thing
     // (BACKEND-48).
-    if let Some((file, why)) = config.model_refused(written) {
+    let named = config.model_named(written);
+    if let Some((file, why)) = config.model_refused(&named) {
         return Some(ModelProblem::NotRequested {
             file: file.map(Path::to_path_buf),
             why,
         });
     }
-    let named = config.model_named(written);
     if let Some(id) = config.unconfigured_service(&named) {
         return Some(ModelProblem::Unconfigured { id: id.to_string() });
     }

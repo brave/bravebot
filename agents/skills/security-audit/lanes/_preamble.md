@@ -2,7 +2,16 @@
 
 This repository is predicated on one statement, and it is not a matter of degree:
 
-**Untrusted content never enters the driver's context or the planner's.**
+**In a session with quarantine on, untrusted content never enters the driver's context or the
+planner's.**
+
+Quarantine is on for every session unless the person turned it off in their own home settings
+before the session started, or typed `--dangerously-disable-quarantine` to start it
+(`docs/specs/quarantine-off.md`, QUARANTINE-1 and QUARANTINE-7). A session with quarantine off is
+the person's choice and is not a finding. Audit the code against sessions with quarantine on. A
+path where a project file, a local file, a named settings file, a managed file, a tool result,
+content or a prompt turns quarantine off, or where a session that opened with quarantine on has it
+turned off, is a violation.
 
 The planner is the model deciding what to do next. The driver is the Rust code, meaning
 `bravebot-core` and `bravebot-agent` both. The driver may **carry** untrusted content and **hand it

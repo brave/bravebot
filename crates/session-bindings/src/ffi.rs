@@ -11,6 +11,8 @@ use std::net::SocketAddr;
 
 mod messages;
 pub use messages::*;
+mod pairing_screen;
+pub use pairing_screen::*;
 mod screens;
 pub use screens::*;
 
@@ -283,6 +285,44 @@ impl TryFrom<PairingRecord> for pairing::PairingRecord {
             label: record.label,
             key_alias: record.key_alias,
         })
+    }
+}
+
+/// An address and a port as numbers: the bytes of the IP address, 4 or 16, and the port. The
+/// platform builds its address from the bytes, so it holds no grammar for an address and a name
+/// cannot reach it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostAddress {
+    pub ip: Vec<u8>,
+    pub port: u16,
+}
+
+impl From<SocketAddr> for HostAddress {
+    fn from(address: SocketAddr) -> Self {
+        HostAddress {
+            ip: match address.ip() {
+                std::net::IpAddr::V4(ip) => ip.octets().to_vec(),
+                std::net::IpAddr::V6(ip) => ip.octets().to_vec(),
+            },
+            port: address.port(),
+        }
+    }
+}
+
+impl TryFrom<HostAddress> for SocketAddr {
+    type Error = BindingError;
+
+    fn try_from(address: HostAddress) -> Result<Self, BindingError> {
+        let ip: std::net::IpAddr = match address.ip.len() {
+            4 => <[u8; 4]>::try_from(address.ip.as_slice())
+                .map_err(|_| unsupported("an address is 4 or 16 bytes"))?
+                .into(),
+            16 => <[u8; 16]>::try_from(address.ip.as_slice())
+                .map_err(|_| unsupported("an address is 4 or 16 bytes"))?
+                .into(),
+            _ => return Err(unsupported("an address is 4 or 16 bytes")),
+        };
+        Ok(SocketAddr::new(ip, address.port))
     }
 }
 
@@ -638,7 +678,7 @@ pub enum PinCheck {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PairingDetails {
     /// The address of the invitation the connection was made to.
-    pub address: String,
+    pub address: HostAddress,
     /// The value the platform took from this connection's TLS session for
     /// [`EXPORTER_LABEL`](pairing::EXPORTER_LABEL) and the context.
     pub exporter: Vec<u8>,

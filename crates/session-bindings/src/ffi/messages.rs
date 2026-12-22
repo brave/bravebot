@@ -14,7 +14,7 @@ use bravebot_session_presenter::{local, messages as said, questions, rows, scree
 
 use super::screens::{
     ApprovalState, AskedKind, CallState, ComposerControl, ComposerNote, Intent, ListStatus,
-    NotHereReason, Problem, Reach, Segment, SessionState, WayOut, runs,
+    NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut, runs,
 };
 use super::{EndReason, LinkState, NotAccepted, RowKind};
 
@@ -159,6 +159,25 @@ phones!(
     LinkWaitingLong,
     LinkNotThePairedHost,
     LinkNoLongerAccepted,
+    PairingInvitationLabel,
+    PairingInvitationHint,
+    PairingInvitationUnreadable,
+    PairingHostAddress,
+    PairingHostKey,
+    PairingPair,
+    PairingCodeInstruction,
+    PairingWaiting,
+    PairingPaired,
+    PairingRefused,
+    PairingKeyDiffers,
+    PairingNoSecureLock,
+    PairingNoRoute,
+    PairingLocalNetworkDenied,
+    PairingKeyUnavailable,
+    PairingFailed,
+    PairingReplaceQuestion,
+    PairingReplaceConfirm,
+    PairingReplaceCancel,
     NotHereTitle,
     NotHereKind,
     NotHereUnreadable,
@@ -316,6 +335,9 @@ reverse!(ListStatus => screens::ListStatus { Asking, NotKept, Empty, Listed, Fai
 reverse!(Intent => questions::Intent { Create, Overwrite, Edit });
 reverse!(NotHereReason => screens::NotHere { Unreadable, TrustUnreadable, NotThisDevice, OnTheComputer });
 reverse!(WayOut => screens::WayOut { CancelTheTurn, NewSession, AnotherDevice });
+reverse!(PairingNote => screens::PairingNote {
+    InvitationLabel, InvitationHint, InvitationUnreadable, HostAddress, HostKey, Pair, CodeInstruction, Waiting, Paired, Refused, KeyDiffers, NoSecureLock, NoRoute, LocalNetworkDenied, KeyUnavailable, Failed, ReplaceQuestion, ReplaceConfirm, ReplaceCancel
+});
 
 impl From<Problem> for local::Problem {
     fn from(problem: Problem) -> Self {
@@ -541,7 +563,7 @@ pub(crate) mod given {
     use super::{Label, Message, link_of, segments};
     use crate::ffi::screens::{
         ApprovalState, AskedKind, CallState, ComposerControl, ComposerNote, Intent, ListStatus,
-        NotHereReason, Problem, Reach, Segment, SessionState, WayOut,
+        NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut,
     };
     use crate::ffi::{EndReason, LinkState, RowKind};
     use bravebot_session_presenter::{local, messages as said, questions, rows, screens};
@@ -610,6 +632,10 @@ pub(crate) mod given {
 
     pub(crate) fn way_out_message(way: WayOut) -> Message {
         screens::WayOut::from(way).message().into()
+    }
+
+    pub(crate) fn pairing_message(note: PairingNote) -> Message {
+        screens::PairingNote::from(note).message().into()
     }
 
     pub(crate) fn intent_message(intent: Intent) -> Message {
@@ -793,6 +819,12 @@ pub fn not_here_message(locale: &str, reason: NotHereReason) -> Text {
 #[uniffi::export]
 pub fn way_out_message(locale: &str, way: WayOut) -> Text {
     say(locale, &given::way_out_message(way))
+}
+
+/// What the pairing screen says, other than the values it draws.
+#[uniffi::export]
+pub fn pairing_message(locale: &str, note: PairingNote) -> Text {
+    say(locale, &given::pairing_message(note))
 }
 
 #[uniffi::export]

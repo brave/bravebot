@@ -62,6 +62,7 @@ mod testutil;
 pub mod time;
 pub mod tip_of_the_day;
 pub mod usage_ping;
+pub mod voice;
 pub mod web_search_key;
 pub mod withheld;
 
@@ -1546,6 +1547,10 @@ pub struct Config {
     /// which only the person's own file and the file `--settings` names can state. Empty names no
     /// pool (`delegation.md` DELEGATE-63).
     pub resource_pools: std::collections::BTreeMap<String, u32>,
+    /// The names the `modelNames` setting maps to models, which only the person's own file and the
+    /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
+    /// maps to, and a `spawn_agent` call may name one (`tools/spawn-agent.md` AGENT-9).
+    pub model_names: std::collections::BTreeMap<String, String>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1993,6 +1998,7 @@ impl Config {
             .swarm_message_characters()
             .unwrap_or(DEFAULT_SWARM_MESSAGE_CHARACTERS);
         config.resource_pools = settings.resource_pools().clone();
+        config.model_names = settings.model_names().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2171,6 +2177,7 @@ impl Config {
             swarm_messages_held_unread: DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
             swarm_message_characters: DEFAULT_SWARM_MESSAGE_CHARACTERS,
             resource_pools: std::collections::BTreeMap::new(),
+            model_names: std::collections::BTreeMap::new(),
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -2749,8 +2756,35 @@ impl Config {
     /// rather than the settings key's, so a route that resolved names itself would accept a
     /// different set of them, and one that resolved none would send a word the service has never
     /// heard of and be answered by whatever it substitutes.
+    ///
+    /// A key of `modelNames` is read as the model it maps to first, and that model is then resolved
+    /// as any other name is, so a map entry may name a tier word (AGENT-9).
     pub fn model_named(&self, name: &str) -> String {
+        let name = self
+            .model_names
+            .get(name.trim())
+            .map_or(name, String::as_str);
+        self.model_unmapped(name)
+    }
+
+    /// The model a name asks for without reading `modelNames`: a tier word resolved as
+    /// [`Config::model_named`] resolves it, and any other name left as it is.
+    ///
+    /// The resolution of the `model` setting, which `modelNames` does not map (AGENT-9), and of a
+    /// name that is already the model a request carries.
+    pub fn model_unmapped(&self, name: &str) -> String {
         resolved_model(name, self.tier_account(), self.serves_aichat())
+    }
+
+    /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
+    /// before the turn: the three tier words and the keys of `modelNames` (AGENT-9). The models the
+    /// loaded definitions name are added by the caller, which holds them.
+    pub fn model_names_a_call_may_name(&self) -> Vec<String> {
+        bedrock::Tier::ALL
+            .into_iter()
+            .map(|tier| tier.alias().to_string())
+            .chain(self.model_names.keys().cloned())
+            .collect()
     }
 
     /// The model the settings in force name as the planner's advisor, resolved like `--advisor`.
@@ -2890,6 +2924,10 @@ impl Config {
     /// `{"model": "opus"}` reach the pinned account whatever the lists said. Resolving a name that is
     /// already a model leaves it as it is, so a caller holding a resolved one may ask with that.
     ///
+    /// `name` is not read through `modelNames` ([`Config::model_unmapped`]), so the default model is
+    /// checked as the request carries it (AGENT-9). A caller holding a name that the map does resolve,
+    /// a definition's `model:` or a skill's, asks with [`Config::model_named`] of it.
+    ///
     /// Asked of every route to a model rather than at the moment a request goes out, for the reason
     /// [`Config::model_named`] is shared: a name means the same model wherever it was written down,
     /// and an answer that differed per route would be an answer per route to get wrong.
@@ -2897,7 +2935,7 @@ impl Config {
         &self,
         name: &str,
     ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
-        let name = self.model_named(name);
+        let name = self.model_unmapped(name);
         // The lists answer for the service [`Config::serves`] selects. Bedrock is asked before a
         // gateway, so a bare name that both offer is matched by the Bedrock id, not by a gateway
         // alias that shares the key. On a gateway route a deny may name the asked name, the map key or
@@ -5829,6 +5867,30 @@ mod tests {
         assert!(config.resource_pools.is_empty());
     }
 
+    /// AGENT-9: a key of `modelNames` resolves to the model it maps to wherever a name is
+    /// resolved, a tier word it maps to resolves as that tier, and the names a call may name are the
+    /// tier words and the keys. Rejects: a mapped name sent as written, a map read for a model's own
+    /// spelling, and a key left out of the names a call may name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_mapped_model_name_resolves_to_its_model_and_may_be_named() {
+        let named = Settings::parse(r#"{"modelNames": {"astra": "astra-6.3", "cheap": "haiku"}}"#);
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(config.model_named("astra"), "astra-6.3");
+        assert_eq!(config.model_named(" astra "), "astra-6.3");
+        assert_eq!(config.model_named("cheap"), config.model_named("haiku"));
+        assert_eq!(config.model_named("astra-6.3"), "astra-6.3");
+        assert_eq!(
+            config.model_names_a_call_may_name(),
+            ["opus", "sonnet", "haiku", "astra", "cheap"]
+        );
+        let none = resolved(&Settings::default(), |_| None, complete_env).expect("configured");
+        assert_eq!(
+            none.model_names_a_call_may_name(),
+            ["opus", "sonnet", "haiku"]
+        );
+    }
+
     /// DELEGATE-7: the bound a settings file names on the delegates a turn may have running is what
     /// the configuration carries to the turn, and a file that names none leaves the kernel's own.
     #[test]
@@ -6850,6 +6912,40 @@ mod tests {
         }
     }
 
+    /// BACKEND-48, AGENT-9: the default model is checked against the managed lists as it is sent,
+    /// and the `model` setting is not read through `modelNames`, so a key of the map that is also
+    /// the default is not checked as the model the key maps to. Rejects: `model_refused` mapping
+    /// the default, which lets a denied default through because the model it maps to is allowed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_default_model_is_checked_as_it_is_sent_and_not_as_model_names_maps_it() {
+        let managed = managed::scratch(
+            "resolve-models-default-not-mapped",
+            r#"{"models": {"deny": ["x"]}}"#,
+        );
+        let settings = Settings::parse(r#"{"model": "x", "modelNames": {"x": "y"}}"#);
+        let config = resolved_under(
+            &managed,
+            &settings,
+            |name| match name {
+                env_var::DEFAULT_MODEL => Some("x".into()),
+                _ => None,
+            },
+            complete_env,
+        )
+        .expect("configured");
+        assert_eq!(config.default_model, "x");
+        assert_eq!(config.model_names.get("x").map(String::as_str), Some("y"));
+        assert_eq!(
+            config
+                .model_refused(&config.default_model)
+                .map(|(_, why)| why),
+            Some(ModelRefusal::Denied),
+            "the default model was checked as the model modelNames maps it to"
+        );
+        assert_eq!(config.model_refused("y"), None);
+    }
+
     #[test]
     fn a_tier_word_is_checked_as_the_model_it_names() {
         let managed = managed::scratch(
@@ -7861,6 +7957,27 @@ mod tests {
 
         for (written, expected) in [("opus", "opus-arn"), ("some-model", "some-model")] {
             let settings = Settings::parse(&format!(r#"{{"advisorModel": "{written}"}}"#));
+            let config = resolved(&settings, bedrock, complete_env).expect("configured");
+            assert_eq!(config.advisor().as_deref(), Some(expected), "{written}");
+        }
+    }
+
+    /// AGENT-9: an `advisorModel` that is a key of `modelNames` names the model the key maps to,
+    /// and a tier word the key maps to resolves as that tier. Rejects: the setting resolved without
+    /// reading `modelNames`, which offers the key itself as the advisor.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_advisor_setting_resolves_a_model_names_key_to_the_model_it_maps_to() {
+        let bedrock = |key: &str| match key {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            other => complete_env(other),
+        };
+        for (written, expected) in [("astra", "astra-6.3"), ("best", "opus-arn")] {
+            let settings = Settings::parse(&format!(
+                r#"{{"advisorModel": "{written}", "modelNames": {{"astra": "astra-6.3", "best": "opus"}}}}"#
+            ));
             let config = resolved(&settings, bedrock, complete_env).expect("configured");
             assert_eq!(config.advisor().as_deref(), Some(expected), "{written}");
         }

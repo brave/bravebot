@@ -371,8 +371,8 @@ pub(super) fn model_for_the_turn<R: Reporter + ?Sized>(
         .map(|(_, written)| (written.to_string(), config.model_named(written)));
     // The machine-level layer first, for the reason the sign-in check below is second
     // (BACKEND-48).
-    if let (Some(addressed), Some((written, _))) = (addressed, &definition_model)
-        && let Some((file, why)) = config.model_refused(written)
+    if let (Some(addressed), Some((written, resolved))) = (addressed, &definition_model)
+        && let Some((file, why)) = config.model_refused(resolved)
     {
         reporter.notice(t!(
             delegate_model_refused,

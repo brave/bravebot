@@ -15,6 +15,7 @@ import uniffi.bravebot_session_bindings.Intent
 import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.NotHereReason
+import uniffi.bravebot_session_bindings.PairingNote
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
 import uniffi.bravebot_session_bindings.Segment
@@ -39,6 +40,7 @@ import uniffi.bravebot_session_bindings.labelMessage
 import uniffi.bravebot_session_bindings.linkMessage
 import uniffi.bravebot_session_bindings.notHereMessage
 import uniffi.bravebot_session_bindings.omittedMessage
+import uniffi.bravebot_session_bindings.pairingMessage
 import uniffi.bravebot_session_bindings.ownAnswerMessage
 import uniffi.bravebot_session_bindings.previewMessage
 import uniffi.bravebot_session_bindings.programsMessage
@@ -78,6 +80,8 @@ interface Said {
     fun notHere(reason: NotHereReason): Text
 
     fun wayOut(way: WayOut): Text
+
+    fun pairing(note: PairingNote): Text
 
     fun approvalState(state: ApprovalState): Text
 
@@ -147,6 +151,8 @@ class BindingsSaid(private val language: Language) : Said {
     override fun notHere(reason: NotHereReason) = notHereMessage(tag, reason)
 
     override fun wayOut(way: WayOut) = wayOutMessage(tag, way)
+
+    override fun pairing(note: PairingNote) = pairingMessage(tag, note)
 
     override fun approvalState(state: ApprovalState) = approvalStateMessage(tag, state)
 

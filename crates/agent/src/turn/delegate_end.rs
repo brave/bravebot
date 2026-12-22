@@ -543,8 +543,10 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         let _ = started.send(());
     }
     let mut scratch_removed = false;
+    let mut ran_on = None;
     let (delegated, ran, partial, requests, blocked, work) = match working.handle.join() {
         Ok((ended, partial, requests, blocked)) => {
+            ran_on = ended.ran_on;
             // Before anything else, and on both of the ways a run can end. A person who
             // vouched for the build inside this delegate is not asked again by a delegate
             // spawned after it, and one whose run failed had the same person answer the same
@@ -626,6 +628,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         working.rounds,
         working.budget.map(|budget| (budget, tokens)),
         finish,
+        ran_on.as_ref(),
     );
 
     // After the decisions it made are taken back, so a rule that distrusts a path survives the

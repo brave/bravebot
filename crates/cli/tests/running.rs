@@ -9232,6 +9232,37 @@ fn a_run_asks_for_the_recorded_model_ignoring_a_checkouts() {
     );
 }
 
+/// AGENT-9. A key of the person's `modelNames` given to `--model` is sent as the model it maps to.
+///
+/// Rejects: `--model` resolved without reading `modelNames`, which sends `cheap` to Brave's own
+/// endpoint, a port nothing listens on, so the gateway hears nothing.
+#[test]
+fn a_model_names_key_given_to_the_model_flag_is_sent_as_the_model_it_maps_to() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch = Scratch::new("cli-running-model-flag-mapped").with_settings(
+        &settings_for(&gateway).replace(
+            r#""model": "openrouter/reasons-only""#,
+            r#""model": "openrouter/reasons-only",
+            "modelNames": {"cheap": "openrouter/astra-6.3"}"#,
+        ),
+    );
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["-p", "say something", "--model", "cheap"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    let asked = gateway.asked.try_iter().next();
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|asked| asked.contains(r#""model":"astra-6.3""#)),
+        "--model was not read through modelNames: {asked:?}\n{stdout}{stderr}"
+    );
+}
+
 /// The first chat request a finished run made to `gateway`, with the ones it made after it
 /// (retries after the gateway's server error) taken off, so that the next run's first request is
 /// the next one read.

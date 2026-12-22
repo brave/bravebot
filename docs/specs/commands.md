@@ -2020,6 +2020,22 @@ model is needed to read it out.
 
 ## Known costs
 
+- **Voice audio uses the system default devices and the operating system's own format
+  conversion (CMD-38).** The voice session opens the default microphone and speaker at 24 kHz mono
+  PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. No
+  device can be chosen by name, and a change of the default device while voice runs is not followed:
+  a device that disappears ends the session on Linux, and on macOS and Windows the session
+  keeps running on a stream that no longer delivers audio.
+- **The Windows and macOS backends do not report a device lost after the open (CMD-38).** winmm
+  results of `waveInPrepareHeader`, `waveInAddBuffer`, `waveOutPrepareHeader` and `waveOutWrite` are
+  dropped, so a failed call sounds like silence. macOS does not ask for microphone permission or check
+  it, so with it denied the indicator reads "listening" and the microphone delivers silence.
+- **CoreAudio callbacks take a `Mutex` and can allocate on the audio thread (CMD-38).** A callback
+  that waits on the lock held by the session thread can drop audio.
+- **A reply longer than five minutes loses its end (CMD-38).** Audio past the playback queue's cap is
+  not queued so memory stays bounded. The pre-roll is fixed at 100 ms and is not adapted to the
+  jitter of a connection.
+
 - **A confirmed voice task's reply goes to the voice model, and the program does not read it
   (CMD-36).** The planner's answer to a task can hold what the planner read from files, the web or
   command output. After the person confirmed the task, up to 2000 characters of that answer go to a
@@ -2545,3 +2561,93 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_voice::session::a_task_result_is_released_through_the_plan_and_the_trail_records_it`
 `verified-by: bravebot_voice::session::a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent`
 `verified-by: bravebot_voice::session::a_task_result_is_withheld_when_the_session_has_no_policy`
+
+<a id="CMD-37"></a>
+### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
+
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds four keys,
+`provider`, `endpoint`, `model` and `voice`, each a non-blank string. Each key is settled on its own,
+strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
+voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
+`BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
+default. A project or local settings file naming the block is ignored and reported
+([BACKEND-24](backends.md#BACKEND-24)).
+
+The provider named is one of those the build can speak, which is `openai-realtime`, and a name that
+is none of them is refused with the names that are, and is never replaced by the default, since the
+default would send the key to a service the person did not choose. The voice is one the provider has,
+found without regard to case and kept as the provider spells it, and a voice that is not is refused with
+the list. `/voice voices` lists them and `/voice provider` with no value lists the providers. The
+endpoint is held to the host check for the key whichever source named it, so a settings file cannot
+send a key to a host it does not belong to. A voice session starts the provider `config.provider`
+names, and the match that does so has no arm for a provider the build does not connect.
+
+The session update sent and the server events read are the GA shape of the Realtime API. An event the
+beta API named (`response.audio.delta`, `response.audio.done` and the beta transcript events) is not read.
+
+**Why.** The endpoint is where the credential goes and the model hears the microphone, so a checkout
+that arrives with a clone cannot choose them. A choice that is checked when it is made, and again at
+start, fails in front of the person and not in the middle of a connection. One protocol version in the
+session update and the parser means a reply in the other version is not mistaken for this one.
+
+**Not built:** a second provider. `VoiceProviderKind` and the dispatch in `start_live` are where one is
+added, with its own credential resolution, since the key resolved today is OpenAI's. Each provider has its own session shape, event
+names and credential, and one added without a way to run it against the real service would be
+untested wire code. The transcription model stays the provider's default and has no setting.
+
+`verified-by: bravebot_voice::config::a_session_choice_beats_the_environment_which_beats_the_file_key_by_key`
+`verified-by: bravebot_voice::config::an_endpoint_from_the_settings_file_is_refused_for_another_host`
+`verified-by: bravebot_voice::config::a_voice_the_provider_does_not_have_is_refused_with_the_list`
+`verified-by: bravebot_voice::config::an_unknown_provider_is_refused_and_a_known_one_is_chosen`
+`verified-by: bravebot_voice::openai::session_update_declares_run_task_tool`
+`verified-by: bravebot_voice::openai::beta_event_names_are_not_read_and_ga_names_are_`
+`verified-by: bravebot_tui::app::voice::a_voice_choice_is_kept_when_the_provider_has_it_and_refused_with_the_list_when_not`
+`verified-by: bravebot_tui::app::voice::the_lists_keep_nothing_and_a_model_is_kept_as_typed`
+`verified-by: bravebot_tui::app::voice::an_unknown_provider_is_refused_and_not_kept`
+`verified-by: bravebot_tui::app::voice::a_bad_provider_in_force_refuses_voice_model_and_listing_words`
+`verified-by: bravebot_tui::app::voice::a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one`
+`verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
+`verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`
+
+<a id="CMD-38"></a>
+### CMD-38: audio that cannot be opened, or stops working, ends voice with a message that says the session continues as text
+
+Voice needs a microphone and a speaker. When the audio library cannot be loaded, no device can be
+opened at 24 kHz mono, the target has no audio backend, or an open device is lost, the voice session
+ends with an audio failure that is not the connection error and is not described as a missing
+microphone when the library is what is missing. The terminal interface shows the audio layer's
+description of what failed, says voice is off and that the session continues as text, and leaves no
+voice indicator or handle behind, so typing a message and `/voice on` both still work. The audio is
+opened before the provider is dialed, so a machine with no audio makes no connection.
+
+On Linux an ALSA error the stream comes back from (an overrun or underrun, a suspend, a signal) is
+recovered with `snd_pcm_recover`, a full device buffer is retried, and a device that is gone, an error
+with no recovery, or ten recoveries in a row that fail end the stream and the session. A successful
+transfer resets the count.
+
+On every backend the speaker is fed from one queue. A stretch of reply audio is held back until 100 ms
+of it is queued, or until its first sample has waited 150 ms, and after the speaker has played
+everything queued or a barge-in cleared the queue the next audio is held the same way, so network
+jitter is not heard as gaps. The queue holds five minutes of audio. Audio past that is not queued, so a
+long reply keeps its start and loses its end, and a reply is never clipped at the start.
+
+**Why.** Voice that fails by showing "listening" while capturing nothing, or by stopping with an error
+that sends the person to check hardware when a library is missing, leaves nothing to act on. A
+session that cannot use audio can still be used as text.
+
+`verified-by: bravebot_voice::audio_linux::a_failed_dlopen_reports_an_unavailable_library`
+`verified-by: bravebot_voice::audio::a_missing_audio_library_is_not_described_as_a_missing_microphone`
+`verified-by: bravebot_voice::audio::a_target_with_no_backend_refuses_the_open_as_unsupported`
+`verified-by: bravebot_voice::session::audio_that_cannot_be_opened_ends_the_session_as_unavailable_before_connecting`
+`verified-by: bravebot_voice::session::a_device_lost_mid_session_ends_the_session_and_closes_the_provider`
+`verified-by: bravebot_voice::audio_linux::a_device_that_is_gone_is_lost_at_once_without_asking_alsa_to_recover`
+`verified-by: bravebot_voice::audio_linux::an_overrun_a_suspend_and_a_signal_are_recovered_with_the_reported_error`
+`verified-by: bravebot_voice::audio_linux::a_recovery_that_keeps_failing_ends_the_stream_on_the_tenth_failure`
+`verified-by: bravebot_voice::audio_linux::frames_between_failures_reset_the_count`
+`verified-by: bravebot_voice::playback::audio_shorter_than_the_pre_roll_waits_out_the_patience_and_is_then_played`
+`verified-by: bravebot_voice::playback::audio_that_reaches_the_pre_roll_is_played_at_once`
+`verified-by: bravebot_voice::playback::audio_after_the_queue_ran_dry_waits_for_its_pre_roll`
+`verified-by: bravebot_voice::playback::clearing_the_queue_makes_the_next_audio_wait_for_its_pre_roll`
+`verified-by: bravebot_voice::playback::a_reply_longer_than_the_queue_keeps_its_start`
+`verified-by: bravebot_tui::app::voice::a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so`

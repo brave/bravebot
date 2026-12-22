@@ -10,6 +10,7 @@ governs:
   - crates/session-presenter/src/lib.rs
   - crates/session-presenter/src/local.rs
   - crates/session-presenter/src/messages.rs
+  - crates/session-presenter/src/pairing.rs
   - crates/session-presenter/src/questions.rs
   - crates/session-presenter/src/rows.rs
   - crates/session-presenter/src/screens.rs
@@ -210,7 +211,7 @@ Each request for the list of sessions, and each pick of a session to open or a n
 <a id="PRESENT-16"></a>
 ### PRESENT-16: each state names the message that says it
 
-Every state a screen gives, and every word the chat screen and its cards draw beside one (a card's labels and buttons, a row's summary, the line above the composer, what a session or the link to the host is doing; the words listed in Known costs are the exception), is named by the id of a message in the catalogs, and by a name of the same words in camel case that the bindings join to the catalogs' own, and the values for that message's holes, and is never a word of the presenter's. A hole for words that come from the agent or from outside takes segments, so the app draws their marks; a hole for a number takes the digits, and where the message counts, the language's plural rules form the words around it. The functions that name a message choose by a match over the state with no catch-all arm, so a state added without a message does not compile. Each message the presenter names is in the reference with exactly those holes, each catalog the phone ships in says every message and reads those holes and no others, and the reference holds no message for the phone that nothing names. A state is said by the message of its own name, so two states share a message only where they say the same thing to a person. The prompts an empty session offers are messages of their own, given as a list in the order they are shown.
+Every state a screen gives, and every word the chat screen and its cards draw beside one (a card's labels and buttons, a row's summary, the line above the composer, what a session or the link to the host is doing, what the pairing screen says beside the address, the key hash and the code it draws; the words listed in Known costs are the exception), is named by the id of a message in the catalogs, and by a name of the same words in camel case that the bindings join to the catalogs' own, and the values for that message's holes, and is never a word of the presenter's. A hole for words that come from the agent or from outside takes segments, so the app draws their marks; a hole for a number takes the digits, and where the message counts, the language's plural rules form the words around it. The functions that name a message choose by a match over the state with no catch-all arm, so a state added without a message does not compile. Each message the presenter names is in the reference with exactly those holes, each catalog the phone ships in says every message and reads those holes and no others, and the reference holds no message for the phone that nothing names. A state is said by the message of its own name, so two states share a message only where they say the same thing to a person. The prompts an empty session offers are messages of their own, given as a list in the order they are shown.
 
 **Why.** An app that chose its own words would write the same rules twice, and the two would drift apart in the one place a person reads them. An id is a name and not a word, so the presenter stays free of language, and a state with no message is found by a build and not on a phone. The bindings say each message in the language of the platform ([BIND-9](session-bindings.md#BIND-9)).
 
@@ -229,9 +230,28 @@ Every state a screen gives, and every word the chat screen and its cards draw be
 `verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_says_every_message`
 `verified-by: bravebot_i18n::phone::every_catalog_the_phone_ships_in_reads_the_holes_the_presenter_fills`
 
+<a id="PRESENT-17"></a>
+### PRESENT-17: the pairing screen's rules are the presenter's
+
+From what the platform knows (whether something is typed and reads as an invitation, where a pairing is, whether the phone has a secure lock screen, and whether it holds a pairing) the presenter gives the screen: the one line it says and its tone, whether the host the invitation names is shown, whether Pair is pressable, whether it waits for the code and the code, the question before a pairing is replaced, and whether the link to the held host is shown. A phone with no secure lock screen is told so, cannot pair and shows no link whether or not it holds a pairing. Text that does not read as an invitation is said so and cannot be paired. A pairing under way, or a question waiting, cannot be started again. A tap on Pair with no secure lock screen or an unreadable invitation ends at once; where the phone holds a pairing it asks first, since a new pairing replaces the old one and drops the sends kept for its host ([CLIENT-13](session-client.md#CLIENT-13)), and nothing is paired until the person says yes; their yes pairs, and on their no the platform drops the question and the pairing stays as it was. Each way a pairing ends is its own message, in a tone that says whether it worked.
+
+**Why.** The platform draws and does the pairing, and its permission and its field are its own. If each app wrote which line wins, when Pair is pressable and when a held pairing is replaced, the two apps would differ in the one place a person is asked to give up a pairing.
+
+`verified-by: bravebot_session_presenter::pairing::an_empty_field_shows_no_host_and_offers_nothing`
+`verified-by: bravebot_session_presenter::pairing::a_readable_invitation_shows_the_host_and_offers_pair`
+`verified-by: bravebot_session_presenter::pairing::text_that_is_not_an_invitation_is_said_and_cannot_be_paired`
+`verified-by: bravebot_session_presenter::pairing::no_secure_lock_stops_pairing_and_hides_a_kept_link`
+`verified-by: bravebot_session_presenter::pairing::a_pairing_under_way_shows_its_code_and_cannot_be_started_again`
+`verified-by: bravebot_session_presenter::pairing::each_ending_is_its_own_words_in_the_tone_that_says_whether_it_worked`
+`verified-by: bravebot_session_presenter::pairing::a_pairing_the_phone_holds_shows_its_link`
+`verified-by: bravebot_session_presenter::pairing::a_tap_replaces_a_pairing_only_after_the_person_agrees`
+`verified-by: bravebot_session_presenter::pairing::a_yes_with_no_question_waiting_starts_nothing`
+`verified-by: bravebot_session_presenter::pairing::a_tap_with_no_secure_lock_or_no_invitation_ends_at_once`
+`verified-by: bravebot_session_presenter::pairing::a_tap_while_pairing_starts_nothing`
+
 ## Known costs
 
-- **Some words are still the apps' own.** The words that say a prompt was addressed to a definition, what a message between sessions keeps, the name of the client that acted last, and the connection screen's offers (try again, pair, discard) have no message yet. The presenter gives a flag or a name for each, so an app writes the words and writes them again for each language. The implementation plan lists them as not done.
+- **Some words are still the apps' own.** The words that say a prompt was addressed to a definition, what a message between sessions keeps, the name of the client that acted last, and the connection screen's offers (try again, discard) have no message yet. The presenter gives a flag or a name for each, so an app writes the words and writes them again for each language. The implementation plan lists them as not done.
 - **The shapes are stated twice.** The bridge writes each payload with its own functions and the presenter reads it with structs of its own, so the phone links no part of the bridge. A test reads every payload the bridge's functions write. The startup trust question, the end of a turn and a narration are written inside the bridge's dispatch and its turn rather than by those functions, so the test does not build them, and the presenter's own tests read them from payloads written by hand. A field renamed in one of those is found by the presenter's tests only once their payloads are changed to match.
 - **A newer host can leave a card unanswerable.** A field a newer bridge adds makes its payload unreadable to an older phone until the phone reads it, so the card is offered no answer there. That is the rule above: a card is never offered without something the person decides on.
 - **The bidirectional isolates are the apps'.** A run of right-to-left letters can reorder the text drawn around it, such as a card's own words or the mark beside it, so each app draws each run of content between a first-strong isolate and its pop where it draws it. The presenter leaves that to the apps because an isolate is part of how a platform lays out its text, and no bidirectional control is left inside a run for it to meet, because the presenter marks them.

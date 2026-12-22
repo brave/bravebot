@@ -660,6 +660,63 @@ recorded under Known costs.
 `verified-by: bravebot_voice::realtime_e2e::the_voice_connection_is_recorded_in_the_sessions_trace_with_its_host`
 `verified-by: bravebot_tui::state::voice::a_voice_connection_gets_the_sessions_rules_and_writes_to_the_sessions_trail`
 
+<a id="NET-15"></a>
+### NET-15: a voice connection that ends says why, answers a close, is kept alive, and is reopened where a new one may succeed
+
+A close frame the server sends is read for its status code and reason (RFC 6455 section 7.4). The reason is
+cut to 123 bytes and has control characters removed, so a server cannot move the cursor or set colours on
+the terminal that shows it. The frame is answered with the code it carried, and the socket is closed. A
+connection that ends with no close frame is a different outcome from a close frame and is reported as one:
+the person is told the connection ended with no close message, and is not told the server closed it.
+
+The session reports why it ended as an error before it stops, for every ending but the person's own stop:
+the close code and reason, a network failure, a server that stopped answering, or a session that reached
+its time limit. The words are the program's, built from the code and the cut reason and from nothing else
+the server sent.
+
+The writer sends a keepalive ping once nothing has been read for 15 seconds, and treats a ping that
+nothing has followed for 10 seconds as a server that is gone. Any frame read counts as a sign of life, not
+only the pong, so a server that is sending audio is never pinged. This ends a connection to a silent peer
+sooner than the 15 second mid-frame deadline, which is the only other thing that notices one.
+
+A connection that ended for a reason a new one may fix is reopened: a network failure, a drop, a silent
+server, a session that reached its time limit, and a close with a code that is not one of 1002, 1003, 1007,
+1008, 1009, 1010, 1015 or 3000 to 4999. Those codes say the request was wrong or is refused, so another
+connection would be refused the same way, and the session stops with the code shown. Each attempt waits
+1, 2, 4 and 8 seconds, and a stop typed while waiting ends the session at once and makes no further attempt.
+The attempts are counted again once a connection has stayed up for 30 seconds, so a server that accepts a
+connection and closes it at once is tried a bounded number of times. The new connection is a new mint request
+and a new upgrade, under the same rules as the first ([NET-14](#NET-14)).
+
+What the person and the voice model said is sent into the new session as conversation items: the last 40
+lines, each cut to 4000 characters, as the voice model's own transcripts of the person and of itself. A
+delegated task's result is not among them, because it passed the release gate once, to the session it was
+sent to, and a replay is not a release. A task the voice model handed over before the connection ended is
+not answered into the new session, whose model never made the call: the person is told that the result was
+not spoken. The replay asks for no reply, so the new session does not speak before the person does.
+
+`verified-by: bravebot_net::websocket::a_close_frame_reaches_the_caller_with_its_code_and_reason`
+`verified-by: bravebot_net::websocket::the_end_of_the_connection_with_no_close_frame_is_not_a_close_frame`
+`verified-by: bravebot_net::websocket::a_close_frame_is_echoed_with_its_status_code`
+`verified-by: bravebot_net::websocket::a_close_payload_is_read_without_trusting_its_length_or_characters`
+`verified-by: bravebot_net::websocket::a_silent_connection_is_pinged_and_a_recently_heard_one_is_not`
+`verified-by: bravebot_net::websocket::an_unanswered_ping_is_a_keepalive_timeout_once_the_timeout_has_passed`
+`verified-by: bravebot_net::websocket::a_peer_that_answers_pings_is_never_timed_out`
+`verified-by: bravebot_voice::openai::a_server_that_answers_no_ping_is_reported_unresponsive`
+`verified-by: bravebot_voice::openai::the_session_expired_error_is_its_own_error_and_other_codes_are_not`
+`verified-by: bravebot_voice::openai::a_replay_is_one_message_item_per_line_and_asks_for_no_reply`
+`verified-by: bravebot_voice::session::a_server_close_with_a_refusing_code_is_shown_with_its_code_and_is_not_retried`
+`verified-by: bravebot_voice::session::a_dropped_connection_is_reopened_and_the_conversation_is_replayed_into_it`
+`verified-by: bravebot_voice::session::a_task_result_for_a_replaced_session_is_not_sent_to_the_new_one`
+`verified-by: bravebot_voice::session::a_session_that_cannot_reconnect_gives_up_after_its_attempts_and_says_so`
+`verified-by: bravebot_voice::session::a_stop_while_waiting_to_reconnect_ends_the_session_without_another_attempt`
+`verified-by: bravebot_voice::session::the_attempt_count_starts_again_after_a_connection_stays_up`
+`verified-by: bravebot_voice::session::a_connection_that_drops_at_once_each_time_is_still_limited`
+`verified-by: bravebot_voice::session::only_closes_that_a_new_connection_may_fix_are_recoverable`
+`verified-by: bravebot_voice::realtime_e2e::a_server_close_is_shown_with_its_code_and_reason_and_is_answered`
+`verified-by: bravebot_voice::realtime_e2e::an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close`
+`verified-by: bravebot_voice::realtime_e2e::a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_new_session`
+
 ## Known costs
 
 - **A voice connection is not asked about, and the session's mode, hooks and capabilities do not reach

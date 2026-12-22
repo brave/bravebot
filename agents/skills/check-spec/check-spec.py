@@ -2116,11 +2116,14 @@ holds, not by a function that happens to be named after it.
 
 ## The rule that outranks every clause
 
-The driver and the planner never have untrusted content in their context. The driver is
-`bravebot-core` and `bravebot-agent` both; the planner is the model. The driver may carry
-untrusted content and hand it to an effect, but may not branch on it: no `if`, `match`,
-comparison, or early return whose condition derives from untrusted bytes. Moving such a
-branch from `bravebot-agent` into `bravebot-core` does not fix it.
+In a session with quarantine on, neither the driver nor the planner has untrusted content in
+their context. Quarantine is on for every session unless the person turned it off before the
+session started, in their own home settings or with a launch flag (docs/specs/quarantine-off.md,
+QUARANTINE-1 and QUARANTINE-7). The driver is `bravebot-core` and `bravebot-agent` both; the
+planner is the model.
+The driver may carry untrusted content and hand it to an effect, but may not branch on it: no
+`if`, `match`, comparison, or early return whose condition derives from untrusted bytes. Moving
+such a branch from `bravebot-agent` into `bravebot-core` does not fix it.
 
 A witness is not permission to inspect. A `declassify` outside `Policy::present`,
 `Policy::render_in_place` (or its two-input form `Policy::render_pair_in_place`),

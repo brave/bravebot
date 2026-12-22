@@ -19,7 +19,7 @@
 
 use crate::policy::{Capabilities, ConfinementLevel, SandboxPolicy};
 use crate::process::{self, ConfinedChild, Environment, Streams};
-use crate::programs::{CodeSelectors, Inherits, Resolved, SearchPath};
+use crate::programs::{CodeSelectors, Inherits, Judge, Names, Resolved, SearchPath, StageWritable};
 use crate::{Sandbox, SandboxError};
 use std::ffi::{OsStr, OsString};
 use std::process::Output;
@@ -54,6 +54,36 @@ const ANSWERED_WITHIN: Duration = Duration::from_secs(30);
 /// The variables the `openshell` program itself is given: it finds its gateway and its client
 /// certificates under the home directory.
 const CLI_INHERITS: &[&str] = &["HOME"];
+
+/// The one variable the start is given, listed as a variable that chooses where a request carrying
+/// a credential goes. A gateway and the client certificates sent to it are read from under `HOME`,
+/// so a `HOME` a stage may write lets the stage choose the gateway that receives the certificate.
+/// It is kept only where it is an absolute path outside every directory a stage may write
+/// ([PATH-008](../../../docs/best-practices/paths.md#PATH-008)). No other variable reaches the CLI,
+/// because [`CLI_INHERITS`] holds no other.
+const CODE_SELECTORS: [(&str, Names); 1] = [("HOME", Names::Home)];
+
+/// The start of the `openshell` program, against the given environment and the given judgment of
+/// which paths are outside the directories a stage may write.
+fn cli_command_against(
+    cli: &Resolved,
+    held: impl IntoIterator<Item = (OsString, OsString)>,
+    outside: &impl StageWritable,
+) -> std::process::Command {
+    crate::programs::start_against(
+        cli,
+        Inherits::Only(CLI_INHERITS),
+        SearchPath::Reduced,
+        CodeSelectors::Checked(&CODE_SELECTORS),
+        held,
+        outside,
+    )
+}
+
+/// The start of the `openshell` program every command of this backend goes through.
+fn cli_command(cli: &Resolved) -> std::process::Command {
+    cli_command_against(cli, std::env::vars_os(), &Judge::recorded())
+}
 
 /// The variables a caller may hand a program without this backend refusing: `PATH` and `HOME` name
 /// places on this machine, which mean nothing inside the image, so they are left out rather than
@@ -152,13 +182,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut command = crate::programs::start(
-        cli,
-        Inherits::Only(CLI_INHERITS),
-        SearchPath::Reduced,
-        // Given `HOME` alone, so no generic name reaches the CLI (SANDBOX-30, empty-list starts).
-        CodeSelectors::Checked(&[]),
-    );
+    let mut command = cli_command(cli);
     command.args(args);
     output_of(command, within)
 }
@@ -517,14 +541,7 @@ impl Sandbox for OpenShell {
             )));
         }
         self.prepare(program)?;
-        let mut command = crate::programs::start(
-            &self.cli,
-            Inherits::Only(CLI_INHERITS),
-            SearchPath::Reduced,
-            // Given `HOME` alone, so no generic name reaches the CLI (SANDBOX-30, empty-list
-            // starts).
-            CodeSelectors::Checked(&[]),
-        );
+        let mut command = cli_command(&self.cli);
         command
             .args([
                 "sandbox", "exec", "-n", &self.name, "--no-tty", "--color", "never", "--",
@@ -1016,9 +1033,37 @@ fn setup(detail: String) -> SandboxError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn resolved() -> Resolved {
         Resolved::written_in_source("/opt/homebrew/bin/openshell")
+    }
+
+    /// Whether the start takes `name` off the environment when the person's environment holds it
+    /// at `value` and only a path under `/safe` is outside the directories a stage may write.
+    fn withheld(name: &str, value: &str) -> bool {
+        let command = cli_command_against(
+            &resolved(),
+            [(OsString::from(name), OsString::from(value))],
+            &|path: &Path| path.starts_with("/safe"),
+        );
+        command
+            .get_envs()
+            .any(|(held, set)| held == OsStr::new(name) && set.is_none())
+    }
+
+    /// SANDBOX-30, PATH-008: the CLI finds its gateway and the client certificates it presents to
+    /// it under `HOME`, so a `HOME` a stage may write chooses where the certificate is sent. A
+    /// `HOME` outside those directories is the person's own and is kept.
+    ///
+    /// Rejects: a start that passes `HOME` as it finds it, which keeps a stage-writable value; a
+    /// `HOME` listed as options, which removes the person's own; and one
+    /// judged as a program, which keeps a relative value.
+    #[test]
+    fn a_home_a_stage_may_write_is_not_the_one_the_cli_reads_its_gateway_from() {
+        assert!(withheld("HOME", "/stage/home"));
+        assert!(withheld("HOME", "home"));
+        assert!(!withheld("HOME", "/safe/home"));
     }
 
     #[test]

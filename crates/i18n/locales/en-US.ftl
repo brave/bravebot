@@ -914,6 +914,8 @@ doctor-settings-processor-ignored =
     processorModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-commit-message-ignored =
     commitMessage in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-voice-ignored =
+    voice in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so no provider, endpoint, model or voice named there is used for a voice session
 doctor-settings-agent-ignored =
     agent in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-shared-skill-directories-ignored =
@@ -1051,6 +1053,11 @@ doctor-settings-swarm-message-characters-ignored =
 # --settings names can.
 doctor-settings-resource-pools-ignored =
     resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
+# Said by doctor when a checkout's settings file names modelNames, which maps the names a
+# spawn_agent call may give a delegate's model; only the person's own settings and the file
+# --settings names can.
+doctor-settings-model-names-ignored =
+    modelNames in { $path } is not obeyed: the names a delegate's model may be given are declared only by ~/.bravebot/settings.json and the file --settings names
 # Said once, when a team's board first refuses a message because the person's allowance is spent.
 swarm-allowance-spent =
     The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.
@@ -4727,10 +4734,15 @@ command-diff = List the files the session wrote and show every edit to the one h
 command-todos = Print the whole plan, every task with its status
 command-unfinished = List what this session left open, and whose move each is
 command-caffeinate = Keep the computer awake while a turn or loop is pending
-command-voice = Toggle live voice-to-voice mode (on, off, mute, status)
+command-voice = Toggle voice mode (on, off, mute, status) or set its provider, model or voice
 voice-already-active = Voice mode is already active (F8 to mute, F7 or /voice off to stop).
 voice-already-off = Voice mode is already off.
-voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | status]
+voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | status | provider | model | voice | voices]
+voice-choice-set = Voice { $setting } set to { $value } for the next voice start.
+voice-choice-needs-value = Name a value after /voice { $setting }.
+voice-choice-refused = Voice setting not changed: { $error }
+voice-providers-listed = Voice providers: { $providers }
+voice-voices-listed = Voices for { $provider }: { $voices }
 voice-off-hint = Voice mode is off. Run /voice or press F7 to start it.
 voice-muted = Voice microphone muted (F8 to unmute).
 voice-unmuted = Voice microphone unmuted.
@@ -4740,6 +4752,9 @@ voice-stopped = Voice mode stopped.
 voice-status-active = Voice mode: { $state } (model: { $model }, voice: { $voice }, muted: { $muted })
 voice-status-off = Voice mode: off (run /voice or press F7 to start).
 voice-error = Voice error: { $error }
+voice-audio-unavailable = Voice mode needs a working microphone and speaker: { $error }. Voice is off and this session continues as text; type a message, or run /voice to try again.
+voice-reconnecting = Voice connection lost ({ $reason }). Reconnecting, attempt { $attempt } of { $of }.
+voice-reconnected = Voice connection restored. The conversation so far was sent to the new session.
 voice-muted-yes = yes
 voice-muted-no = no
 voice-summary-shortened = [The rest of the reply was cut to keep it short.]
@@ -7785,6 +7800,25 @@ phone-link-waiting = Could not reach the host. Trying again…
 phone-link-waiting-long = The host has not answered for some time. Check that it is running, then try again.
 phone-link-not-the-paired-host = This is not the host this phone paired with.
 phone-link-no-longer-accepted = The host no longer accepts this phone.
+phone-pairing-invitation-label = Invitation from the computer
+phone-pairing-invitation-hint = Type or paste the link the computer shows when you type pair.
+phone-pairing-invitation-unreadable = That is not an invitation from the computer. Copy the whole link it shows.
+phone-pairing-host-address = Computer's address
+phone-pairing-host-key = Start of the computer's key hash, which the computer also shows
+phone-pairing-pair = Pair
+phone-pairing-code-instruction = Type this code on the computer
+phone-pairing-waiting = Waiting for the code to be typed on the computer…
+phone-pairing-paired = Paired with the computer.
+phone-pairing-refused = The computer refused the pairing. It shows why where you typed pair.
+phone-pairing-key-differs = The computer's key is not the one in the invitation, so nothing was sent to it.
+phone-pairing-no-secure-lock = This phone has no secure screen lock. Set a PIN, pattern or password in the phone's settings, then try again.
+phone-pairing-no-route = The phone could not reach the computer. Check that it is running with --listen and that the phone is on the same network.
+phone-pairing-local-network-denied = Bravebot is not allowed to reach devices on the local network. Allow it in the app's settings, then try again.
+phone-pairing-key-unavailable = The phone could not make or use its key for the computer.
+phone-pairing-failed = Pairing did not finish. Try again with a new invitation.
+phone-pairing-replace-question = This phone is already paired with a computer. Pairing again replaces that pairing and drops any message not yet answered. Pair again?
+phone-pairing-replace-confirm = Replace the pairing
+phone-pairing-replace-cancel = Keep the pairing
 phone-not-here-title = Cannot be answered here
 phone-not-here-kind = Kind of question
 phone-not-here-unreadable = The request could not be read completely, so it is not offered for an answer.

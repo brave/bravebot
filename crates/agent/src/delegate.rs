@@ -904,6 +904,10 @@ pub struct Ended {
     /// result for the reason the record above is: a delegate that stopped part way has still left
     /// the files it changed, and the turn that spawned it tells the person about them (TURN-4).
     pub(crate) worked: crate::turn::Worked,
+    /// The model and level the driver resolved for its requests, or `None` where it was refused
+    /// before it sent one, for the record of its end (TRACE-8). Set from the spec and the
+    /// spawning turn's values, never from anything the delegate read.
+    pub ran_on: Option<bravebot_core::delegate::RanOn>,
 }
 
 /// Settle everything a delegate needs from the run that spawned it.
@@ -1027,8 +1031,8 @@ pub fn run(
         .map(|written| (written, config.model_named(written)));
     // The machine-level layer first, as the addressed route asks it: a model this machine does not
     // request is refused whatever its credentials are, and nothing is started for it (BACKEND-48).
-    if let Some((written, _)) = &definition_model
-        && let Some((file, why)) = config.model_refused(written)
+    if let Some((written, resolved)) = &definition_model
+        && let Some((file, why)) = config.model_refused(resolved)
     {
         let said = t!(
             delegate_model_refused,
@@ -1046,6 +1050,7 @@ pub fn run(
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
+            ran_on: None,
         };
     }
     // A name qualified with a service bravebot knows and no block of that id would reach Brave's
@@ -1071,6 +1076,7 @@ pub fn run(
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
+            ran_on: None,
         };
     }
     // Refused rather than run on the turn's model, which would spend past a boundary the definition
@@ -1093,6 +1099,7 @@ pub fn run(
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
+            ran_on: None,
         };
     }
     let delegate_model = definition_model
@@ -1107,6 +1114,12 @@ pub fn run(
         .effort()
         .and_then(bravebot_aichat::protocol::Effort::named)
         .or(effort);
+    // What the end record names (TRACE-8): the values resolved above, which the spec and the
+    // spawning turn set.
+    let ran_on = bravebot_core::delegate::RanOn {
+        model: delegate_model.clone(),
+        effort: delegate_effort.map(|level| level.as_str().to_string()),
+    };
 
     // The mode is the spawning turn's, and inherited rather than chosen: a delegate is that turn's
     // own work done elsewhere, so a session that is planning must not have writes happening inside
@@ -1206,6 +1219,7 @@ pub fn run(
                 rounds,
                 took: began.elapsed(),
                 worked,
+                ran_on: Some(ran_on),
             };
         }
     };
@@ -1252,6 +1266,7 @@ pub fn run(
         rounds,
         took: began.elapsed(),
         worked,
+        ran_on: Some(ran_on),
     }
 }
 
