@@ -4485,6 +4485,31 @@ mod progress {
         )
     }
 
+    /// VIEW-47: a write whose target does not name a file is not tokenized, whatever the target
+    /// string looks like. `names_a_file` is what decides, not the shape of the target, so a call
+    /// like a directory listing whose target happens to end in `.rs` still draws plain. Rejects an
+    /// implementation that reads an extension off the target string on its own.
+    #[test]
+    fn a_writes_hunks_are_not_tokenized_where_the_target_does_not_name_a_file() {
+        let _held = theme::exclusive();
+        let activity = Activity::running("Write", "a.rs")
+            .naming_a_file(false)
+            .with_changes(vec![Change::Added("let s = \"hi\";".into())]);
+        let lines = activity_lines(&activity, None, false, 80);
+        let added = lines
+            .iter()
+            .find(|line| line.to_string().contains("+ let"))
+            .expect("the added line");
+        assert!(
+            !added
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a hunk whose target does not name a file was tokenized: {added:?}"
+        );
+        assert_eq!(added.to_string(), "     + let s = \"hi\";");
+    }
+
     /// VIEW-47: a kept or an elided line is never tokenized, extension recognised or not, since
     /// those are the quiet half of a hunk a reviewer skims past rather than reads. Rejects an
     /// implementation that tokenizes every change alike.
@@ -4517,14 +4542,30 @@ mod progress {
     #[test]
     fn a_quarantined_writes_hunks_are_not_tokenized() {
         let _held = theme::exclusive();
-        let changes = vec![Change::Added("let s = \"hi\";".into())];
+        let changes = vec![
+            Change::Added("let s = \"hi\";".into()),
+            Change::Removed("let s = \"bye\";".into()),
+        ];
         let lines = diff_lines(&changes, true, false, 80, Some("rs"));
-        let line = lines.first().expect("a line");
+        let added = lines.first().expect("the added line");
         assert!(
-            !line.spans.iter().any(|span| is_a_syntax_colour(span.style)),
-            "a quarantined hunk drew a syntax colour beside the bar: {line:?}"
+            !added
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a quarantined added hunk drew a syntax colour beside the bar: {added:?}"
         );
-        assert!(line.to_string().contains("+ let s = \"hi\";"));
+        assert!(added.to_string().contains("+ let s = \"hi\";"));
+
+        let removed = lines.get(1).expect("the removed line");
+        assert!(
+            !removed
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a quarantined removed hunk drew a syntax colour beside the bar: {removed:?}"
+        );
+        assert!(removed.to_string().contains("- let s = \"bye\";"));
     }
 
     /// Everything drawn for one call, as one string to look for things in.

@@ -65,9 +65,22 @@ struct Grammar {
     line_comment: Option<&'static str>,
     quotes: &'static [u8],
     keywords: &'static [&'static str],
+    /// Whether a word is compared against `keywords` by folding its case. Every grammar but SQL's
+    /// keeps the distinction a word's case makes: `Boolean` is Java's wrapper type and not its
+    /// `boolean` keyword, and the same holds for `Type` in Rust or `Map` in Go. SQL is the one
+    /// language here where a keyword is conventionally written in whatever case a query's author
+    /// chose.
+    case_insensitive: bool,
 }
 
 const QUOTES_CODE: &[u8] = b"\"'`";
+
+/// Rust's own quote set, with no `'`: a lifetime such as `'a` in `fn f<'a>(x: &'a str)` opens with
+/// the same byte a character literal does and never closes, so treating it as a quote reads
+/// everything from there to the next `'` or the end of the line as a string. Dropping `'` here
+/// means a character literal draws as a plain run of text rather than the string ink, which is the
+/// smaller error of the two.
+const RUST_QUOTES: &[u8] = b"\"";
 
 const RUST_KEYWORDS: &[&str] = &[
     "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
@@ -415,8 +428,9 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
         &["rust", "rs"],
         Grammar {
             line_comment: Some("//"),
-            quotes: QUOTES_CODE,
+            quotes: RUST_QUOTES,
             keywords: RUST_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -425,6 +439,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("//"),
             quotes: QUOTES_CODE,
             keywords: C_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -433,6 +448,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("//"),
             quotes: QUOTES_CODE,
             keywords: C_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -441,6 +457,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("//"),
             quotes: QUOTES_CODE,
             keywords: GO_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -449,6 +466,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("//"),
             quotes: QUOTES_CODE,
             keywords: JAVA_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -457,6 +475,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("//"),
             quotes: QUOTES_CODE,
             keywords: SCRIPT_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -465,6 +484,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("//"),
             quotes: QUOTES_CODE,
             keywords: SCRIPT_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -473,6 +493,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("//"),
             quotes: QUOTES_CODE,
             keywords: SWIFT_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -481,6 +502,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("#"),
             quotes: QUOTES_CODE,
             keywords: PYTHON_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -489,6 +511,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("#"),
             quotes: QUOTES_CODE,
             keywords: BASH_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -497,6 +520,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("--"),
             quotes: QUOTES_CODE,
             keywords: SQL_KEYWORDS,
+            case_insensitive: true,
         },
     ),
     (
@@ -505,6 +529,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: None,
             quotes: b"\"",
             keywords: JSON_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -513,6 +538,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("#"),
             quotes: QUOTES_CODE,
             keywords: YAML_KEYWORDS,
+            case_insensitive: false,
         },
     ),
     (
@@ -521,6 +547,7 @@ const GRAMMARS: &[(&[&str], Grammar)] = &[
             line_comment: Some("#"),
             quotes: QUOTES_CODE,
             keywords: TOML_KEYWORDS,
+            case_insensitive: false,
         },
     ),
 ];
@@ -620,11 +647,15 @@ fn scan(text: &str, grammar: &Grammar, base: Style) -> Vec<Span<'static>> {
         if byte.is_ascii_alphabetic() || byte == b'_' {
             let end = word_end(bytes, at);
             let word = &text[at..end];
-            if grammar
-                .keywords
-                .iter()
-                .any(|keyword| keyword.eq_ignore_ascii_case(word))
-            {
+            let is_keyword = if grammar.case_insensitive {
+                grammar
+                    .keywords
+                    .iter()
+                    .any(|keyword| keyword.eq_ignore_ascii_case(word))
+            } else {
+                grammar.keywords.contains(&word)
+            };
+            if is_keyword {
                 flush(text, plain_from, at, base, &mut out);
                 out.push(Span::styled(
                     word.to_string(),
@@ -734,6 +765,70 @@ mod tests {
             of(" x = ").fg,
             Some(Color::Blue),
             "plain text kept the base style"
+        );
+    }
+
+    /// Case folding is SQL's alone: Java's `Boolean` is its boxed type and not the `boolean`
+    /// keyword, so it has to stay in the caller's own style the way an unrecognised word does.
+    /// Rejects an implementation that folds every grammar's case the way SQL's needs to.
+    #[test]
+    fn a_capitalised_type_name_stays_plain_outside_sql() {
+        let _held = theme::exclusive();
+        let spans = fenced("java", "Boolean b = true;", base());
+        assert_eq!(
+            spans
+                .iter()
+                .find(|span| span.content.contains("Boolean"))
+                .expect("a span reading Boolean")
+                .style
+                .fg,
+            Some(Color::Blue),
+            "Boolean was coloured as the boolean keyword"
+        );
+        assert_eq!(
+            spans
+                .iter()
+                .find(|span| span.content == "true")
+                .expect("a span reading true")
+                .style
+                .fg,
+            Some(theme::syntax_keyword()),
+            "a lowercase keyword still took the keyword ink"
+        );
+    }
+
+    /// SQL alone folds a keyword's case, since a query's author is free to write one in whatever
+    /// case they chose.
+    #[test]
+    fn sql_keywords_are_recognised_whatever_case_they_are_written_in() {
+        let _held = theme::exclusive();
+        let spans = fenced("sql", "SELECT * FROM t", base());
+        assert_eq!(
+            spans
+                .iter()
+                .find(|span| span.content == "SELECT")
+                .expect("a span reading SELECT")
+                .style
+                .fg,
+            Some(theme::syntax_keyword())
+        );
+    }
+
+    /// A lifetime reads as itself and not as an unterminated string, since Rust's `'` is also how
+    /// a character literal opens: `'a` in a generic parameter or a reference never closes the way
+    /// a character does. Rejects an implementation that treats every `'` as a quote and reads the
+    /// rest of the line, or the rest of the block, as a string.
+    #[test]
+    fn a_lifetime_is_not_read_as_an_unterminated_string() {
+        let _held = theme::exclusive();
+        let line = "fn f<'a>(x: &'a str) -> &'static str {}";
+        let spans = fenced("rust", line, base());
+        assert_eq!(drawn(&spans), line);
+        assert!(
+            !spans
+                .iter()
+                .any(|span| span.style.fg == Some(theme::syntax_string())),
+            "a lifetime was coloured as a string: {spans:?}"
         );
     }
 
@@ -862,5 +957,97 @@ mod tests {
         assert_eq!(spans.len(), 1, "a span was still coloured: {spans:?}");
         assert_eq!(drawn(&spans), "let x = \"hi\";");
         assert_eq!(spans[0].style, base());
+    }
+
+    /// The variable that makes a run of this test binary the child of
+    /// `the_live_path_reads_no_syntax_highlight_from_the_environment_by_presence`. Its value says
+    /// whether the child was started with `NO_SYNTAX_HIGHLIGHT` set.
+    #[cfg(unix)]
+    const LIVE_CHILD: &str = "BRAVEBOT_TEST_NO_SYNTAX_HIGHLIGHT_LIVE_CHILD";
+
+    /// The functions the running program calls, in a process whose environment has
+    /// `NO_SYNTAX_HIGHLIGHT` set or does not: `sense` stores the answer, and `fenced` and
+    /// `by_extension` read it through [`off`].
+    ///
+    /// The static those read is one per process and every test in this binary shares it, and the
+    /// crate forbids the unsafe code that setting a variable in process takes. The test therefore
+    /// starts this binary again with the variable set on that command alone, and the child makes
+    /// the assertions. A child with the variable unset or empty is the control: the same
+    /// assertions have to say a line is tokenized. A wrong variable name, `NO_SYNTAX_HIGHLIGHT=0`
+    /// read as a switch that is off, or an answer that never reaches `fenced` or `by_extension`,
+    /// passes every test that hands the flag to [`tokenize`] as an argument and fails here.
+    #[cfg(unix)]
+    #[test]
+    fn the_live_path_reads_no_syntax_highlight_from_the_environment_by_presence() {
+        const THIS: &str = "syntax::tests::the_live_path_reads_no_syntax_highlight_from_the_environment_by_presence";
+        const CHECKED: &str = "live path checked:";
+
+        if let Ok(expectation) = std::env::var(LIVE_CHILD) {
+            let asked = expectation == "asked";
+            sense();
+            assert_eq!(off(), asked, "off() after sense()");
+
+            let fenced_spans = fenced("rust", "let x = 1;", base());
+            let by_extension_spans = by_extension("rs", "let x = 1;", base());
+            match asked {
+                true => {
+                    assert_eq!(fenced_spans.len(), 1, "a fenced line was still tokenized");
+                    assert_eq!(fenced_spans[0].style, base());
+                    assert_eq!(
+                        by_extension_spans.len(),
+                        1,
+                        "an extension line was still tokenized"
+                    );
+                    assert_eq!(by_extension_spans[0].style, base());
+                }
+                false => {
+                    assert!(
+                        fenced_spans
+                            .iter()
+                            .any(|span| span.style.fg == Some(theme::syntax_keyword())),
+                        "a fenced line was not tokenized: {fenced_spans:?}"
+                    );
+                    assert!(
+                        by_extension_spans
+                            .iter()
+                            .any(|span| span.style.fg == Some(theme::syntax_keyword())),
+                        "an extension line was not tokenized: {by_extension_spans:?}"
+                    );
+                }
+            }
+
+            println!("{CHECKED} {expectation}");
+            return;
+        }
+
+        for (value, expectation) in [
+            (Some("1"), "asked"),
+            (Some("0"), "asked"),
+            (Some(""), "declined"),
+            (None, "declined"),
+        ] {
+            // nosemgrep: rust.lang.security.current-exe.current-exe
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", THIS, "--test-threads=1", "--nocapture"])
+                .env(LIVE_CHILD, expectation)
+                .env_remove("NO_SYNTAX_HIGHLIGHT");
+            if let Some(value) = value {
+                command.env("NO_SYNTAX_HIGHLIGHT", value);
+            }
+            let what = format!("the child run with NO_SYNTAX_HIGHLIGHT {value:?}");
+            let output = crate::testutil::output_within(
+                &mut command,
+                std::time::Duration::from_secs(60),
+                &what,
+            );
+            let said = String::from_utf8_lossy(&output.stdout);
+            let failed = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{what} failed:\n{said}\n{failed}");
+            assert!(
+                said.contains(&format!("{CHECKED} {expectation}")),
+                "{what} did not reach its assertions:\n{said}\n{failed}"
+            );
+        }
     }
 }

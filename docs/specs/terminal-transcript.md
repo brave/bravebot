@@ -1404,15 +1404,13 @@ reply does, closed or not, but for the word `copy`, which comes with the end of 
 the room at the right of the header, so no row of the screen moves when the round ends and the name
 the fence gave is cut to what the word leaves.
 
-A line's words are tokenized by the word the fence named (`syntax::fenced` in
-`crates/tui/src/syntax.rs`), case
-insensitively and against a closed table of languages. A keyword, a string literal and a numeric
-literal each take their own ink; everything else, and every line of a fence whose word names no
-language in the table, draws in the ink of inline code, which is what every line of every block drew
-before tokenizing existed. `NO_SYNTAX_HIGHLIGHT` in the environment turns tokenizing off on its own,
-the way `NO_MOTION` turns off the spinner without silencing every other colour, and under `NO_COLOR`
-([VIEW-20](#VIEW-20)) all four inks are the terminal's own, like every other role. A line longer than
-the tokenizer's bound draws in the ink of inline code rather than being scanned.
+A line's words are tokenized by the word the fence named, case insensitively and against a closed
+table of languages. A keyword, a string literal and a numeric literal each take their own ink;
+everything else, and every line of a fence whose word names no language in the table, draws in the
+ink of inline code. `NO_SYNTAX_HIGHLIGHT` in the environment turns tokenizing off on its own, the
+way `NO_MOTION` turns off the spinner without turning off every other colour, and under
+`NO_COLOR` ([VIEW-20](#VIEW-20)) all four inks are the terminal's own, like every other role. A
+line longer than the tokenizer's bound draws in the ink of inline code rather than being scanned.
 
 **Why.** A reply is drawn from its lines one at a time, and a line read as prose changes what it
 says. Read as prose, a `*` or `_` in a command makes words italic and vanishes, a `#` makes a comment
@@ -1436,6 +1434,7 @@ held, in the order it held them, whichever ink each one drew in.
 `verified-by: bravebot_tui::syntax::tokenizing_never_changes_the_bytes_drawn`
 `verified-by: bravebot_tui::syntax::a_line_past_the_bound_draws_unstyled`
 `verified-by: bravebot_tui::syntax::the_off_switch_leaves_every_span_in_the_callers_style`
+`verified-by: bravebot_tui::syntax::the_live_path_reads_no_syntax_highlight_from_the_environment_by_presence`
 `verified-by: bravebot_tui::theme::syntax_roles_are_shades_and_not_slots_a_terminal_repaints`
 `verified-by: bravebot_tui::markdown::a_fence_closes_on_the_same_character_at_least_as_long`
 `verified-by: bravebot_tui::markdown::a_block_that_is_never_closed_runs_to_the_end_and_a_close_has_nothing_after_it`
@@ -1787,24 +1786,24 @@ who has used one has used both.
 ### VIEW-47: an added or a removed line of a write's hunk is tokenized by the file's extension, and its sign keeps the ink that already told the hunk apart
 
 Where a write's target names a file, an added or a removed line's body is tokenized by the file's
-extension exactly as a fenced block's is by its fence's word ([VIEW-38](#VIEW-38),
-`syntax::by_extension`), with the sign that opens the line (`+` or `-`) kept in one span of
-its own, in the same ink the whole line drew in before tokenizing existed: the finished colour for an
-addition, the failed colour for a removal. A kept line and the count a condensed hunk elides are never
-tokenized, whatever the extension: both are the quiet half of a hunk, there to be skimmed past rather
-than read, and giving them the same token colours an added or a removed line gets would work against
-that. A write nobody vouched for is not tokenized either, on either kind of line, matching the plain
-hunks the desktop window already draws for one: every row of a quarantined hunk keeps the margin bar
-of [VIEW-3](#VIEW-3), and the token colours this clause would otherwise add must never be able to
-stand for that bar, since a colour can be imitated by the content beside it the way a caption can.
-Leaving a quarantined hunk in the one ink it already drew in, rather than adding a second colour next
-to the bar, is how that holds without asking a reader to tell a decorative colour from the actual
-mark.
+extension exactly as a fenced block's is by its fence's word ([VIEW-38](#VIEW-38)), with the sign
+that opens the line (`+` or `-`) kept in one span of its own, in the same ink the whole line draws
+in: the finished colour for an addition, the failed colour for a removal. A kept line and the
+count a condensed hunk elides are never tokenized, whatever the extension: both are the quiet half
+of a hunk, there to be skimmed past rather than read, and giving them the same token colours an
+added or a removed line gets would work against that. A write nobody vouched for is not tokenized
+either, on either kind of line, matching the plain hunks the desktop window already draws for one:
+every row of a quarantined hunk keeps the margin bar of [VIEW-3](#VIEW-3), and the token colours
+this clause would otherwise add must never be able to stand for that bar, since a colour can be
+imitated by the content beside it the way a caption can. Leaving a quarantined hunk in the one ink
+it already drew in, rather than adding a second colour next to the bar, is how that holds without
+asking a reader to tell a decorative colour from the actual mark.
 
 The extension is read from the write's own target, the same string the call's line already shows the
 person, and chooses only which closed table of keywords a line's words are compared against: nothing
-it chooses reaches a model, a file or an effect, and an extension the table does not know, or none at
-all, draws every line in the ink it drew in before this clause, unstyled by anything here.
+it chooses reaches a model, a file or an effect, and an extension the table does not know, or none
+at all, draws every line in the finished or the failed colour its sign already carries, unstyled by
+anything here.
 `NO_SYNTAX_HIGHLIGHT` and `NO_COLOR` apply to a hunk's tokens exactly as [VIEW-38](#VIEW-38) says they
 apply to a fenced block's.
 
@@ -1815,6 +1814,7 @@ it keeps the one ink that already carried that meaning rather than taking on the
 token happens to open the line.
 
 `verified-by: bravebot_tui::render::tests::a_writes_hunks_are_tokenized_by_extension_and_the_sign_keeps_its_ink`
+`verified-by: bravebot_tui::render::tests::a_writes_hunks_are_not_tokenized_where_the_target_does_not_name_a_file`
 `verified-by: bravebot_tui::render::tests::kept_and_elided_lines_are_never_tokenized`
 `verified-by: bravebot_tui::render::tests::a_quarantined_writes_hunks_are_not_tokenized`
 `verified-by: bravebot_tui::syntax::an_extension_resolves_case_insensitively_and_an_unknown_one_is_plain`
