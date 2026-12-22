@@ -3,6 +3,12 @@
 //! Loading `libasound.so.2` dynamically at runtime avoids any build-time `libasound2-dev` or
 //! `pkg-config` dependency, keeping Linux cross-builds and minimal CI containers working while
 //! supporting ALSA, PipeWire-ALSA, and PulseAudio-ALSA at runtime.
+//!
+//! The streams are opened on the `default` PCM with `soft_resample` set, so ALSA converts between
+//! the device's format and 24 kHz mono PCM16. A result from `snd_pcm_readi` or `snd_pcm_writei`
+//! that is an error is read by [`judge`]: a buffer overrun, a suspend or a signal is recovered with
+//! `snd_pcm_recover`, and a device that is gone, or that does not recover, ends the stream and is
+//! reported through [`AudioIO::failure`].
 
 use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, MAX_PLAYBACK_SAMPLES, SAMPLE_RATE};
 use std::collections::VecDeque;
@@ -33,6 +39,7 @@ type FnWritei = unsafe extern "C" fn(*mut SndPcmT, *const c_void, SndPcmUframesT
 type FnPrepare = unsafe extern "C" fn(*mut SndPcmT) -> c_int;
 type FnDrop = unsafe extern "C" fn(*mut SndPcmT) -> c_int;
 type FnDelay = unsafe extern "C" fn(*mut SndPcmT, *mut SndPcmSframesT) -> c_int;
+type FnRecover = unsafe extern "C" fn(*mut SndPcmT, c_int, c_int) -> c_int;
 type FnClose = unsafe extern "C" fn(*mut SndPcmT) -> c_int;
 
 struct AlsaFns {
@@ -44,6 +51,7 @@ struct AlsaFns {
     prepare: FnPrepare,
     drop_pending: FnDrop,
     delay: FnDelay,
+    recover: FnRecover,
     close: FnClose,
 }
 
@@ -61,11 +69,12 @@ unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError>
 }
 
 impl AlsaFns {
-    fn load() -> Result<Self, AudioError> {
-        // SAFETY: `"libasound.so.2"` is a valid NUL-terminated static C string.
-        let handle = unsafe { libc::dlopen(c"libasound.so.2".as_ptr(), libc::RTLD_LAZY) };
+    fn load(library: &CStr) -> Result<Self, AudioError> {
+        // SAFETY: `library` is a NUL-terminated string valid for the call.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let handle = unsafe { libc::dlopen(library.as_ptr(), libc::RTLD_LAZY) };
         if handle.is_null() {
-            return Err(AudioError::NoInputDevice);
+            return Err(AudioError::LibraryUnavailable(loader_reason()));
         }
         // SAFETY: `handle` is non-null and each symbol matches its `Fn*` C ABI signature in `libasound.so.2`.
         let open = unsafe { load_sym(handle, c"snd_pcm_open") }?;
@@ -76,7 +85,11 @@ impl AlsaFns {
         // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         let writei = unsafe { load_sym(handle, c"snd_pcm_writei") }?;
         // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let prepare = unsafe { load_sym(handle, c"snd_pcm_prepare") }?;
+        // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let recover = unsafe { load_sym(handle, c"snd_pcm_recover") }?;
         // SAFETY: Same valid `libasound.so.2` handle and matching C ABI signature.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let drop_pending = unsafe { load_sym(handle, c"snd_pcm_drop") }?;
@@ -94,8 +107,105 @@ impl AlsaFns {
             prepare,
             drop_pending,
             delay,
+            recover,
             close,
         })
+    }
+}
+
+/// Why the last `dlopen` failed, in the loader's own words.
+fn loader_reason() -> String {
+    // SAFETY: `dlerror` returns null or a NUL-terminated string that stays valid until the next
+    // `dl*` call on this thread, and it is copied before any such call.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let message = unsafe { libc::dlerror() };
+    if message.is_null() {
+        return "dlopen of libasound.so.2 failed".to_string();
+    }
+    // SAFETY: `message` is non-null and NUL-terminated, as above.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { CStr::from_ptr(message) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// How many results in a row `snd_pcm_recover` may fail to repair before a stream counts as lost.
+const MAX_RECOVERY_FAILURES: u32 = 10;
+
+/// Consecutive recoveries that did not bring a stream back.
+#[derive(Default)]
+struct Recovery {
+    failed: u32,
+}
+
+/// What one result of `snd_pcm_readi` or `snd_pcm_writei` means for the loop.
+#[derive(Debug, PartialEq, Eq)]
+enum Judged {
+    /// This many frames were transferred.
+    Frames(usize),
+    /// Nothing moved and nothing is wrong: the device buffer is full or empty, or the stream was
+    /// recovered. The loop sleeps and asks again.
+    Idle,
+    /// The stream cannot continue.
+    Lost(AudioError),
+}
+
+/// The errors a stream comes back from.
+fn recoverable(errno: c_int) -> bool {
+    matches!(
+        errno,
+        libc::EAGAIN | libc::EPIPE | libc::ESTRPIPE | libc::EINTR
+    )
+}
+
+/// Read `result`, the frame count or negated errno a `snd_pcm_*i` call returned for `stream`.
+///
+/// `recover` is `snd_pcm_recover` for that stream, called with the negated errno when the error
+/// is one a stream comes back from: an overrun or underrun (`EPIPE`), a system suspend
+/// (`ESTRPIPE`) or a signal (`EINTR`). `EAGAIN` means the non-blocking device has no room or no
+/// data yet. Any other error, `ENODEV` when a device is unplugged among them, cannot be repaired
+/// by asking again, so it ends the stream at once, as does a recovery that fails
+/// [`MAX_RECOVERY_FAILURES`] times in a row.
+fn judge(
+    stream: &str,
+    result: isize,
+    recovery: &mut Recovery,
+    recover: impl FnOnce(c_int) -> c_int,
+) -> Judged {
+    if let Ok(count) = usize::try_from(result) {
+        if count == 0 {
+            return Judged::Idle;
+        }
+        recovery.failed = 0;
+        return Judged::Frames(count);
+    }
+    let errno = result
+        .checked_neg()
+        .and_then(|n| c_int::try_from(n).ok())
+        .unwrap_or(c_int::MAX);
+    let lost = |errno: c_int| {
+        Judged::Lost(AudioError::DeviceLost(format!(
+            "ALSA {stream} failed: {}",
+            std::io::Error::from_raw_os_error(errno)
+        )))
+    };
+    match errno {
+        libc::EAGAIN => Judged::Idle,
+        libc::EPIPE | libc::ESTRPIPE | libc::EINTR => {
+            let recovered = recover(-errno);
+            if recovered >= 0 {
+                recovery.failed = 0;
+                return Judged::Idle;
+            }
+            recovery.failed += 1;
+            let cause = recovered.checked_neg().unwrap_or(c_int::MAX);
+            if recovery.failed >= MAX_RECOVERY_FAILURES || !recoverable(cause) {
+                lost(cause)
+            } else {
+                Judged::Idle
+            }
+        }
+        other => lost(other),
     }
 }
 
@@ -120,6 +230,8 @@ pub(crate) struct LinuxAudio {
     flush: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    /// Set by the audio thread when a stream is lost, and taken by [`AudioIO::failure`].
+    failure: Arc<Mutex<Option<AudioError>>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -131,6 +243,7 @@ struct Shared {
     flush: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    failure: Arc<Mutex<Option<AudioError>>>,
 }
 
 impl LinuxAudio {
@@ -141,6 +254,7 @@ impl LinuxAudio {
         let flush = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
+        let failure = Arc::new(Mutex::new(None));
 
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), AudioError>>();
         let shared = Shared {
@@ -150,6 +264,7 @@ impl LinuxAudio {
             flush: Arc::clone(&flush),
             muted: Arc::clone(&muted),
             stop: Arc::clone(&stop),
+            failure: Arc::clone(&failure),
         };
 
         let worker = thread::Builder::new()
@@ -170,6 +285,7 @@ impl LinuxAudio {
             flush,
             muted,
             stop,
+            failure,
             worker: Some(worker),
         })
     }
@@ -248,6 +364,13 @@ fn open_alsa_streams(alsa: &AlsaFns) -> Result<(*mut SndPcmT, *mut SndPcmT), Aud
     Ok((cap_pcm, play_pcm))
 }
 
+/// Keep the first failure for [`AudioIO::failure`].
+fn record_failure(slot: &Mutex<Option<AudioError>>, error: AudioError) {
+    if let Ok(mut held) = slot.lock() {
+        held.get_or_insert(error);
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one loop over one capture and playback pair"
@@ -260,8 +383,9 @@ fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), 
         flush,
         muted,
         stop,
+        failure,
     } = shared;
-    let alsa = match AlsaFns::load() {
+    let alsa = match AlsaFns::load(c"libasound.so.2") {
         Ok(fns) => fns,
         Err(err) => {
             drop(ready_tx.send(Err(err)));
@@ -281,6 +405,8 @@ fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), 
     let mut in_buf = vec![0i16; CHUNK_SAMPLES];
     let mut out_buf: Vec<i16> = Vec::with_capacity(CHUNK_SAMPLES);
     let mut out_offset: usize = 0;
+    let mut capture_recovery = Recovery::default();
+    let mut playback_recovery = Recovery::default();
 
     while !stop.load(Ordering::Relaxed) {
         let mut did_work = false;
@@ -310,26 +436,31 @@ fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), 
                 CHUNK_SAMPLES as SndPcmUframesT,
             )
         };
-        if let Ok(count) = usize::try_from(read_n)
-            && count > 0
-        {
-            did_work = true;
-            if !muted.load(Ordering::Relaxed)
-                && let Ok(mut q) = capture.lock()
-            {
-                let slice = &in_buf[..count.min(CHUNK_SAMPLES)];
-                if q.len() + slice.len() > MAX_CAPTURE_SAMPLES {
-                    let drop_n = (q.len() + slice.len())
-                        .saturating_sub(MAX_CAPTURE_SAMPLES)
-                        .min(q.len());
-                    q.drain(..drop_n);
+        // SAFETY: `cap_pcm` is an open ALSA capture stream, recovered after an overrun or a suspend.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let judged = judge("capture", read_n, &mut capture_recovery, |err| unsafe {
+            (alsa.recover)(cap_pcm, err, 1)
+        });
+        match judged {
+            Judged::Frames(count) => {
+                did_work = true;
+                if !muted.load(Ordering::Relaxed)
+                    && let Ok(mut q) = capture.lock()
+                {
+                    let slice = &in_buf[..count.min(CHUNK_SAMPLES)];
+                    if q.len() + slice.len() > MAX_CAPTURE_SAMPLES {
+                        let drop_n = (q.len() + slice.len())
+                            .saturating_sub(MAX_CAPTURE_SAMPLES)
+                            .min(q.len());
+                        q.drain(..drop_n);
+                    }
+                    q.extend(slice);
                 }
-                q.extend(slice);
             }
-        } else if read_n == -(libc::EPIPE as isize) {
-            // SAFETY: `cap_pcm` is an open ALSA capture stream recovering from overrun.
-            unsafe {
-                let _ = (alsa.prepare)(cap_pcm);
+            Judged::Idle => {}
+            Judged::Lost(err) => {
+                record_failure(failure, err);
+                break;
             }
         }
 
@@ -351,19 +482,24 @@ fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), 
                     remaining.len() as SndPcmUframesT,
                 )
             };
-            if let Ok(count) = usize::try_from(written)
-                && count > 0
-            {
-                did_work = true;
-                out_offset = (out_offset + count).min(out_buf.len());
-            } else if written == -(libc::EPIPE as isize) {
-                // SAFETY: `play_pcm` is an open ALSA playback stream recovering from underrun.
-                unsafe {
-                    let _ = (alsa.prepare)(play_pcm);
+            // SAFETY: `play_pcm` is an open ALSA playback stream, recovered after an underrun or a suspend.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            let judged = judge("playback", written, &mut playback_recovery, |err| unsafe {
+                (alsa.recover)(play_pcm, err, 1)
+            });
+            match judged {
+                Judged::Frames(count) => {
+                    did_work = true;
+                    out_offset = (out_offset + count).min(out_buf.len());
+                }
+                // On -EAGAIN (device buffer full), keep `out_buf[out_offset..]` for the next pass
+                // and let the loop sleep instead of spinning or dropping samples.
+                Judged::Idle => {}
+                Judged::Lost(err) => {
+                    record_failure(failure, err);
+                    break;
                 }
             }
-            // On -EAGAIN (device buffer full), keep `out_buf[out_offset..]` for the next pass
-            // and let the loop sleep instead of spinning or dropping samples.
         }
 
         let mut delayed: SndPcmSframesT = 0;
@@ -436,6 +572,10 @@ impl AudioIO for LinuxAudio {
             q.clear();
         }
     }
+
+    fn failure(&mut self) -> Option<AudioError> {
+        self.failure.lock().ok().and_then(|mut held| held.take())
+    }
 }
 
 impl Drop for LinuxAudio {
@@ -444,5 +584,158 @@ impl Drop for LinuxAudio {
         if let Some(handle) = self.worker.take() {
             drop(handle.join());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// `/dev/null` cannot contain a library, even on a machine with ALSA installed.
+    /// A failed load must not send the person looking for a missing microphone.
+    #[test]
+    fn a_failed_dlopen_reports_an_unavailable_library() {
+        assert!(matches!(
+            AlsaFns::load(c"/dev/null/libasound.so.2"),
+            Err(AudioError::LibraryUnavailable(_))
+        ));
+    }
+
+    fn errno(code: c_int) -> isize {
+        -(code as isize)
+    }
+
+    /// A device that was unplugged answers `ENODEV` for ever, so asking ALSA to recover it only
+    /// repeats the answer. The stream is lost on the first result, without a recovery call, and
+    /// the message names the stream and the cause.
+    ///
+    /// Rejects: a loop that ignores errors other than `EPIPE`, which spins on its sleep and never
+    /// reports the device gone.
+    #[test]
+    fn a_device_that_is_gone_is_lost_at_once_without_asking_alsa_to_recover() {
+        let asked = Cell::new(0);
+        let mut recovery = Recovery::default();
+        let judged = judge("capture", errno(libc::ENODEV), &mut recovery, |_| {
+            asked.set(asked.get() + 1);
+            0
+        });
+        let Judged::Lost(AudioError::DeviceLost(message)) = judged else {
+            unreachable!("ENODEV was judged as {judged:?}");
+        };
+        assert!(message.contains("capture"), "{message}");
+        assert!(message.contains("No such device"), "{message}");
+        assert_eq!(asked.get(), 0);
+    }
+
+    /// An overrun, a suspend and a signal are recovered with the error that was reported, and the
+    /// loop carries on.
+    ///
+    /// Rejects: an `ESTRPIPE` that is treated as fatal, or recovered with the wrong error.
+    #[test]
+    fn an_overrun_a_suspend_and_a_signal_are_recovered_with_the_reported_error() {
+        for code in [libc::EPIPE, libc::ESTRPIPE, libc::EINTR] {
+            let seen = Cell::new(0);
+            let judged = judge("playback", errno(code), &mut Recovery::default(), |err| {
+                seen.set(err);
+                0
+            });
+            assert_eq!(judged, Judged::Idle, "errno {code}");
+            assert_eq!(seen.get(), -code, "errno {code}");
+        }
+    }
+
+    /// A full device buffer is retried on the next pass and is not recovered or counted.
+    #[test]
+    fn a_full_device_buffer_is_retried_without_a_recovery() {
+        let asked = Cell::new(false);
+        let judged = judge(
+            "playback",
+            errno(libc::EAGAIN),
+            &mut Recovery::default(),
+            |_| {
+                asked.set(true);
+                0
+            },
+        );
+        assert_eq!(judged, Judged::Idle);
+        assert!(!asked.get());
+    }
+
+    /// A recovery that keeps failing ends the stream on the tenth failure, and not before, so a
+    /// stream that cannot come back does not spin for ever and one that is slow to come back is
+    /// given a chance.
+    ///
+    /// Rejects: a loop that recovers without limit, and one that gives up on the first failure.
+    #[test]
+    fn a_recovery_that_keeps_failing_ends_the_stream_on_the_tenth_failure() {
+        let mut recovery = Recovery::default();
+        for attempt in 1..MAX_RECOVERY_FAILURES {
+            let judged = judge("capture", errno(libc::EPIPE), &mut recovery, |_| {
+                -libc::EPIPE
+            });
+            assert_eq!(judged, Judged::Idle, "failure {attempt}");
+        }
+        let judged = judge("capture", errno(libc::EPIPE), &mut recovery, |_| {
+            -libc::EPIPE
+        });
+        assert!(matches!(judged, Judged::Lost(_)), "{judged:?}");
+    }
+
+    /// A recovery that finds the device gone ends the stream without waiting for ten failures.
+    #[test]
+    fn a_recovery_that_finds_the_device_gone_ends_the_stream_at_once() {
+        let judged = judge(
+            "capture",
+            errno(libc::EPIPE),
+            &mut Recovery::default(),
+            |_| -libc::ENODEV,
+        );
+        assert!(matches!(judged, Judged::Lost(_)), "{judged:?}");
+    }
+
+    /// Frames that arrive between failures reset the count, so ten failures spread over a long
+    /// session do not end it.
+    ///
+    /// Rejects: a counter that is never reset.
+    #[test]
+    fn frames_between_failures_reset_the_count() {
+        let mut recovery = Recovery::default();
+        for _ in 0..2 {
+            for _ in 1..MAX_RECOVERY_FAILURES {
+                let judged = judge("capture", errno(libc::EPIPE), &mut recovery, |_| {
+                    -libc::EPIPE
+                });
+                assert_eq!(judged, Judged::Idle);
+            }
+            assert_eq!(
+                judge("capture", 960, &mut recovery, |_| 0),
+                Judged::Frames(960)
+            );
+        }
+    }
+
+    /// An error ALSA has no recovery for ends the stream, whichever it is.
+    #[test]
+    fn an_unrecognised_error_ends_the_stream() {
+        let judged = judge(
+            "playback",
+            errno(libc::EIO),
+            &mut Recovery::default(),
+            |_| 0,
+        );
+        assert!(matches!(judged, Judged::Lost(_)), "{judged:?}");
+    }
+
+    /// The first failure is the one kept, since a later one is a consequence of it.
+    #[test]
+    fn the_first_recorded_failure_is_the_one_reported() {
+        let slot = Mutex::new(None);
+        record_failure(&slot, AudioError::DeviceLost("first".to_string()));
+        record_failure(&slot, AudioError::DeviceLost("second".to_string()));
+        assert_eq!(
+            slot.lock().unwrap().take(),
+            Some(AudioError::DeviceLost("first".to_string()))
+        );
     }
 }
