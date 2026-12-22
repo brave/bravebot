@@ -208,9 +208,9 @@ class TlsConnectorTest {
         }
     }
 
-    /** The connector connects to the address it is given, a 16-byte one as well as a 4-byte one. */
+    /** A 16-byte address is taken as an address, so a refusal there is a refused connection and not a refused address. */
     @Test
-    fun an_ipv6_address_is_connected_to_as_given() {
+    fun a_sixteen_byte_address_is_taken_as_an_address() {
         val failure = assertThrows(OpenFailure::class.java) {
             connector().open(HostEndpoint(ByteArray(15) + 1, TestKey.closedPort()), phone) { true }
         }
@@ -284,9 +284,10 @@ class TlsConnectorTest {
         assertEquals("connected", attempt.next())
         serial.shutdown()
         shutDown.countDown()
-        // The read task is the connect task, so it has ended when the pool has no task left.
+        // Both tasks, the connect and the read, have ended when the pool has no task left.
         loud.shutdown()
         assertTrue("the read did not end", loud.awaitTermination(10, TimeUnit.SECONDS))
-        assertNull(uncaught.poll())
+        // A pool lets awaitTermination return before a dying thread hands its exception to the handler.
+        assertNull(uncaught.poll(1, TimeUnit.SECONDS))
     }
 }
