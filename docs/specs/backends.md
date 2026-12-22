@@ -3314,7 +3314,12 @@ not told to split the task, since smaller replies do not help a connection that 
 incomplete ending whose reply began and then went quiet past the gap says so. The sentence is
 chosen from the closed category name the trail records and the closed name of the cause, which the
 trail does not record ([TRACE-8](trace.md#TRACE-8)), so no word of the service's answer is carried,
-and every other category is still not named to the planner. A delegate ends transport when a request did not
+and every other category is still not named to the planner. A delegate that was stopped, or whose
+thread the driver lost, did not fail in this sense, and
+[DELEGATE-26](delegation.md#DELEGATE-26) says which fixed sentence the planner is told for it. A
+delegate the person stopped whose last request then failed is told that the person stopped it
+([DELEGATE-25](delegation.md#DELEGATE-25)), before the failure's own sentence where its category
+has one. A delegate ends transport when a request did not
 reach the service, when the connection was dropped or went silent before any of the reply's body
 arrived (including the Bedrock case below), when the time to begin a reply that was streamed ran
 out, and when a redirect chain did not end or named no location. It ends incomplete when any of the

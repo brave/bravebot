@@ -47,6 +47,32 @@ pub(super) fn finish_of<T>(
     }
 }
 
+/// Which stop ended a delegate that did not report. `Finish` records only that it stopped, which
+/// is what the trail says (TRACE-8), so the planner's sentence is chosen from what the driver holds
+/// beside it: whether the person's stop of this one delegate was honoured (DELEGATE-25).
+///
+/// A limit the person gave the run (TURN-14) is not among them. A delegate's own task carries no
+/// run limit (`Task::delegated` keeps the default `RunLimits`), and a parent that reaches its own
+/// limit waits for its delegates rather than stopping them, so no delegate ends at one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StoppedBy {
+    /// The person stopped this delegate alone.
+    Person,
+    /// The turn's own stop, which stops every delegate in it. Set by the person's stop, by a
+    /// client that cancels the turn on its own, or by the closing of a session.
+    Turn,
+}
+
+impl StoppedBy {
+    /// From the flag of the delegate's own stop, never from the error's text.
+    pub(super) fn of(stop_honoured: bool) -> Self {
+        match stop_honoured {
+            true => Self::Person,
+            false => Self::Turn,
+        }
+    }
+}
+
 /// The cause a [`Finish::Failed`] names, read back from its fixed name.
 fn cause_named(name: &str) -> Option<crate::outcome::TransportCause> {
     use crate::outcome::TransportCause;
@@ -138,18 +164,25 @@ pub(super) fn budget_sentences(
 /// The first value is read by the person and is looked up in the catalog (LOCALE-1). The second is
 /// read by the planner and stays in the source: a translation must not change what the model is
 /// told, so no `t!` is written in `cause_text`, `bound_text` or the body built from them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sentence for each way a delegate can end without answering"
+)]
 pub(super) fn unfinished_account(
     finish: &Finish,
     ran: Option<(Duration, usize)>,
     bound: usize,
     id: DelegateId,
+    stopped_by: StoppedBy,
 ) -> (String, String) {
     use crate::outcome::TransportCause;
     // The same comparison the answering arm makes, on the same two driver-held counts.
     // A delegate that spent its whole budget and then failed to answer is the common
     // way the bound is reached rather than a corner of it, and the planner told only
-    // that it did not finish retries the identical task (DELEGATE-26). Only the four
-    // categories below are named to the planner.
+    // that it did not finish retries the identical task (DELEGATE-26). Of the failures, only
+    // the four categories below are named to the planner; a stop is told as which stop it was,
+    // a lost thread as lost, and a failure after the person's stop of this delegate is told as
+    // that stop as well as the failure.
     let reached = ran.is_some_and(|(_, rounds)| rounds >= bound);
     let bound_text = match reached {
         true => format!(
@@ -223,6 +256,21 @@ pub(super) fn unfinished_account(
              on the same task may stop the same way. Split the task so that each delegate \
              makes smaller replies or writes."
         }
+        // Which stop it was, from the flags above. None of these says whether starting it again
+        // gets further, since a run that was stopped can end differently when started again.
+        Finish::Stopped { .. } => match stopped_by {
+            StoppedBy::Person => " The person stopped it before it reported.",
+            // Not said to be the person's: the turn's token is also set by a client that cancels
+            // the turn on its own and by the closing of a session.
+            StoppedBy::Turn => {
+                " The turn was stopped before it reported, which stops every delegate in it."
+            }
+        },
+        // The thread ended without handing anything back, which the driver sees when it joins
+        // it. The planner already reads the loss from the missing duration (DELEGATE-9).
+        Finish::Lost => {
+            " The driver lost its thread and has no record of how it ended or what it did."
+        }
         _ => "",
     };
     // The person's note is read from the catalog (LOCALE-1), one lookup per sentence with a name
@@ -246,8 +294,16 @@ pub(super) fn unfinished_account(
         true => t!(delegate_unfinished_at_limit, note = note, rounds = bound),
         false => note,
     };
-    let body =
-        format!("{TOOL_BUDGET_SPENT} The delegate {id} did not finish.{cause_text}{bound_text}");
+    // The person's stop of this one delegate, honoured before its last request failed: the
+    // failure's sentence alone would leave out that the person asked it to stop (DELEGATE-25).
+    // Chosen from the variant and the driver's flag, as the stop's own sentence is.
+    let person_stop = match (finish, stopped_by) {
+        (Finish::Failed { .. }, StoppedBy::Person) => " The person stopped it before it reported.",
+        _ => "",
+    };
+    let body = format!(
+        "{TOOL_BUDGET_SPENT} The delegate {id} did not finish.{person_stop}{cause_text}{bound_text}"
+    );
     (note, body)
 }
 
@@ -666,7 +722,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_checkout_clause, scratch_sentences, stuck_checkout, time_sentences,
+        StoppedBy, apply_checkout_clause, scratch_sentences, stuck_checkout, time_sentences,
         unfinished_account, whole_minutes, work_sentences,
     };
     use crate::tools::{Beside, Named};
@@ -783,7 +839,7 @@ mod tests {
         let took = Duration::from_secs(3);
         let spent = |bound| Some((took, bound));
         let note = |finish: Finish, ran, bound| {
-            unfinished_account(&finish, ran, bound, DelegateId::nth(2)).0
+            unfinished_account(&finish, ran, bound, DelegateId::nth(2), StoppedBy::Turn).0
         };
         assert_eq!(
             note(
@@ -839,6 +895,7 @@ mod tests {
                 Some((took, rounds)),
                 bound,
                 DelegateId::nth(1),
+                super::StoppedBy::Turn,
             )
             .1
         };
@@ -907,7 +964,7 @@ mod tests {
                 "the sentence leaves a refusal open as the cause: {told}"
             );
         }
-        // Every other category, a stop and a loss are told as they were.
+        // Every other category is told as it was.
         for why in [
             "refused",
             "unauthorized",
@@ -923,15 +980,121 @@ mod tests {
         ] {
             assert_eq!(body(why, 2, 9), head, "{why} was named to the planner");
         }
-        let stopped = Finish::Stopped { took, rounds: 2 };
+    }
+
+    /// DELEGATE-9, DELEGATE-25, DELEGATE-26. A delegate that was stopped is told to the planner with
+    /// which stop it was: the person's stop of that delegate, or a stop of the turn, which is not
+    /// said to be the person's. One whose thread was lost is told that the driver lost it. One the
+    /// person stopped whose last request then failed is told of the person's stop and of the
+    /// failure. Each is one fixed sentence after the head, composes with the bound sentence, and
+    /// none says a repeat will or will not get further.
+    ///
+    /// The faults this rejects: a stop told as only that the delegate did not finish, every stop
+    /// told with one sentence (the two would be equal), the turn's stop said to be the person's,
+    /// the person's own stop dropped where the run's error was a cancel or a failure, a failure
+    /// told as a stop where the person did not stop it, a lost thread told as a stop, and a stop
+    /// sentence that says the same task will not get further.
+    #[test]
+    fn the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost() {
+        let took = Duration::from_secs(3);
+        let head = format!(
+            "{} The delegate d1 did not finish.",
+            super::TOOL_BUDGET_SPENT
+        );
+        let stopped = |by, rounds| {
+            unfinished_account(
+                &Finish::Stopped { took, rounds },
+                Some((took, rounds)),
+                9,
+                DelegateId::nth(1),
+                by,
+            )
+            .1
+        };
         assert_eq!(
-            unfinished_account(&stopped, Some((took, 2)), 9, DelegateId::nth(1)).1,
-            head
+            stopped(StoppedBy::Person, 2),
+            format!("{head} The person stopped it before it reported.")
         );
         assert_eq!(
-            unfinished_account(&Finish::Lost, None, 9, DelegateId::nth(1)).1,
-            head
+            stopped(StoppedBy::Turn, 2),
+            format!(
+                "{head} The turn was stopped before it reported, which stops every delegate in it."
+            )
         );
+        // A stop at the bound says both, the stop first.
+        assert_eq!(
+            stopped(StoppedBy::Turn, 9),
+            format!(
+                "{head} The turn was stopped before it reported, which stops every delegate in \
+                 it. It had spent its limit of 9 rounds, so the same task will not get further."
+            )
+        );
+        for by in [StoppedBy::Person, StoppedBy::Turn] {
+            let told = stopped(by, 2);
+            assert!(!told.contains("will not get further"), "{told}");
+            assert!(!told.contains("The person stopped the turn"), "{told}");
+        }
+        // A lost thread is told the same whatever stop flags are passed, since it is not a stop.
+        for by in [StoppedBy::Person, StoppedBy::Turn] {
+            assert_eq!(
+                unfinished_account(&Finish::Lost, None, 9, DelegateId::nth(1), by).1,
+                format!(
+                    "{head} The driver lost its thread and has no record of how it ended or what \
+                     it did."
+                )
+            );
+        }
+        // A failure after the person stopped the delegate is told as both: the person's stop,
+        // then the failure's own sentence, then the bound. Without the person's stop it is the
+        // failure's alone.
+        let failed = |why, rounds, by| {
+            unfinished_account(
+                &Finish::Failed {
+                    took,
+                    rounds,
+                    why,
+                    cause: None,
+                },
+                Some((took, rounds)),
+                9,
+                DelegateId::nth(1),
+                by,
+            )
+            .1
+        };
+        let person = " The person stopped it before it reported.";
+        let limited = " It ended because the service asked for fewer requests (rate-limited), so \
+                       starting the same delegate again meets the same limit.";
+        assert_eq!(
+            failed("refused", 2, StoppedBy::Person),
+            format!("{head}{person}")
+        );
+        assert_eq!(failed("refused", 2, StoppedBy::Turn), head);
+        assert_eq!(
+            failed("rate-limited", 2, StoppedBy::Person),
+            format!("{head}{person}{limited}")
+        );
+        assert_eq!(
+            failed("rate-limited", 2, StoppedBy::Turn),
+            format!("{head}{limited}")
+        );
+        assert_eq!(
+            failed("rate-limited", 9, StoppedBy::Person),
+            format!(
+                "{head}{person}{limited} It had spent its limit of 9 rounds, so the same task \
+                 will not get further."
+            )
+        );
+    }
+
+    /// DELEGATE-25. Which stop it was is read from the flag of the delegate's own stop: the
+    /// person's stop of that delegate where it was honoured and the turn's stop where not.
+    ///
+    /// The faults this rejects: the flag ignored, and the flag read inverted.
+    #[test]
+    fn which_stop_it_was_follows_the_delegate_s_own_stop() {
+        assert_eq!(StoppedBy::of(false), StoppedBy::Turn);
+        assert_eq!(StoppedBy::of(true), StoppedBy::Person);
     }
 
     /// BACKEND-37, DELEGATE-26. A delegate whose request failed in transport is told to the planner
@@ -958,6 +1121,7 @@ mod tests {
                 Some((took, 2)),
                 9,
                 DelegateId::nth(1),
+                super::StoppedBy::Turn,
             )
         };
         let head = format!(
@@ -1132,7 +1296,7 @@ mod tests {
             cause,
         };
         let note = |finish: Finish, ran, bound| {
-            unfinished_account(&finish, ran, bound, DelegateId::nth(1))
+            unfinished_account(&finish, ran, bound, DelegateId::nth(1), StoppedBy::Turn)
         };
         let planner_in_english = [
             note(failed("unavailable", None, 9), Some((took, 9)), 9).1,
