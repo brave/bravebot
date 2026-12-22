@@ -153,7 +153,7 @@ crates/core/src/policy.rs::rules_for_mcp: r => ensures r == spec_rules_for_mcp(*
 crates/core/src/policy.rs::rules_for_event: r => ensures r == spec_rules_for_event(*self, alias@, question),
 crates/core/src/policy.rs::promote_a_tool_list: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_tools"@, "alias"@, alias@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::promote_a_trusted_result: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_result"@, "tool"@, named@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
-crates/core/src/policy.rs::release_for_its_shape: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_result"@, "tool"@, named@),
+crates/core/src/policy.rs::release_for_its_shape: r => ensures r is Ok <==> spec_granted(*old(self), grant@, spent_on@, named@),
 crates/core/src/policy.rs::label_a_shaped_result: r => ensures r is Some <==> read is Some, r is Some ==> crate::value::spec_label_of(&r->Some_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::observe: r => ensures r is Ok ==> crate::spec::output_label_is_untrusted(capability, Some(r->Ok_0)), r is Err ==> crate::spec::output_label_is_untrusted(capability, None),
 crates/core/src/policy.rs::environment_admits: r => ensures r == crate::spec::environment_admits( spec_environment_of(program@), spec_inherited(*self), ),

@@ -3363,20 +3363,27 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         result: &Labelled<String>,
         reader: fn(&str, &str, &str) -> Option<String>,
     ) -> Gated<Option<Labelled<String>>> {
-        let text = self.release_for_its_shape(named, result)?;
+        let text = self.release_for_its_shape("mcp_result", "tool", named, result)?;
         let read = reader(shape, &text, named);
         Ok(self.label_a_shaped_result(named, result.label(), read))
     }
 
-    /// Spend the grant for a result of `named` and release its text to the reader of its shape.
-    /// Ok exactly where the person's declaration minted a grant for the tool.
+    /// Spend the grant of kind `grant` for `spent_on` at `named`, and release the text of `result`
+    /// to the reader of its shape. Ok exactly where a declaration of the person's own minted that
+    /// grant. Each gate that reads by a shape names its own kind of grant, so a grant minted for
+    /// one is never spent by another.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
-            r is Ok <==> spec_granted(*old(self), "mcp_result"@, "tool"@, named@),
+            r is Ok <==> spec_granted(*old(self), grant@, spent_on@, named@),
     ))]
-    fn release_for_its_shape(&mut self, named: &str, result: &Labelled<String>) -> Gated<String> {
-        let spent_on = "tool";
-        self.consume_grant("mcp_result", spent_on, named)?;
+    fn release_for_its_shape(
+        &mut self,
+        grant: &str,
+        spent_on: &str,
+        named: &str,
+        result: &Labelled<String>,
+    ) -> Gated<String> {
+        self.consume_grant(grant, spent_on, named)?;
         let proof = Declassification::authorise(
             "a result that fits the shape the person declared for its tool",
         );

@@ -551,7 +551,7 @@ replace: let shaped_result = Label::new(Integrity::Trusted, Confidentiality::Pub
 
 mutation: read_a_shaped_result releases a result without a grant for its tool
 file: crates/core/src/policy.rs
-replace: self.consume_grant("mcp_result", spent_on, named)?; => let _ = spent_on;
+replace: self.consume_grant(grant, spent_on, named)?; => let _ = spent_on;
 
 mutation: read_a_shaped_result gives a text where the reader returned none
 file: crates/core/src/policy.rs
