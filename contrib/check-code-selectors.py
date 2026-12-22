@@ -75,9 +75,9 @@ every checked start removes is in crates/sandbox/src/programs.rs. This script fa
    A row that says a variable fails is therefore stale once a change lists it.
 13. A file with a production start that is in neither CREDENTIALED nor NOT_CREDENTIALED, a file in
    both, a NOT_CREDENTIALED entry with no reason, and a NOT_CREDENTIALED entry for a file that has
-   no production start. CREDENTIALED was written by hand, so a start added to a file outside it
-   carried a credential with no row until a reviewer noticed. Now each file with a production start
-   has been decided one way or the other, in the change that adds the start.
+   no production start. CREDENTIALED is written by hand and cannot find a start it does not name,
+   so each file with a production start must be in it or in NOT_CREDENTIALED, decided in the change
+   that adds the start.
 
 It cannot tell that a list is complete, or that a `Kept` call is right. A variable the program
 reads that is not listed is found by reading the program, which PATH-008 in
@@ -183,7 +183,6 @@ BARE_IMPORT = re.compile(
     re.MULTILINE,
 )
 FOURTH = re.compile(r"^(?:[\w:]*::)?CodeSelectors::(Kept|Checked\(\s*&(.*?)\s*\))$", re.DOTALL)
-FOLLOWS_TEST_ATTRIBUTE = re.compile(r"#\[cfg\(\s*(?:all\(\s*)?test\b")
 
 # The spec file and the line above the table that holds a row for each file with a production start
 # that passes no list of its own.
@@ -218,6 +217,7 @@ NOT_CREDENTIALED = {
     "crates/cli/src/trigger.rs": "this program's own executable, started again for a trigger the person set",
     "crates/lsp/src/server.rs": "a language server the person approved, which runs the project's own interpreter (LSP-5)",
     "crates/sandbox/src/linux.rs": "the program a confinement is built around, which is the stage's own",
+    "crates/sandbox/src/macos.rs": "`xcode-select -p`, which prints a directory and sends no request, and `sandbox-exec`, which confines the stage's own program",
     "crates/schedule/src/schedule.rs": "`systemctl --user`, `crontab` and `launchctl` talk to the local service manager and start without this agent's credentials, this program's own executable, and the program a person named to deliver a trigger",
     "crates/session/src/jobs.rs": "a `run` command in the background, which the person's line chose",
     "crates/tui/src/editor.rs": "the person's own editor",
@@ -341,7 +341,7 @@ def production_starts(label, text):
 
     The count is read the way `call_complaints` reads calls: a call in a comment is not one, a bare
     `start(` counts only in a file that imports it from `programs`, and a call in a file under
-    `tests/` or after a test attribute is test code.
+    `tests/` or inside the test module is test code.
     """
     positions = [found.end() - 1 for found in CALL.finditer(text)]
     if BARE_IMPORT.search(text):
@@ -812,10 +812,15 @@ def without_comments(raw):
 
 
 def in_test_code(label, text, position):
-    """Whether the call at `position` is in a test file or after a test module attribute."""
+    """Whether the call at `position` is in a test file or at or after the test module.
+
+    A `#[cfg(test)]` on an import or an item is not the test module, so a production start after
+    one is still production code. The module is found as `code_of` finds it.
+    """
     if "/tests/" in label:
         return True
-    return FOLLOWS_TEST_ATTRIBUTE.search(text, 0, position) is not None
+    found = TESTS.search(text)
+    return found is not None and position >= found.start()
 
 
 def call_complaints(label, text, spec=""):
@@ -1389,6 +1394,12 @@ def selftest():
         (
             "a Kept call with no comment fails",
             CALLER.replace("        // The person's own choice (SANDBOX-30).\n", ""),
+            1,
+        ),
+        (
+            "a Kept call with no comment after a #[cfg(test)] import fails",
+            "#[cfg(test)]\nuse crate::quote as quote;\n"
+            + CALLER.replace("        // The person's own choice (SANDBOX-30).\n", ""),
             1,
         ),
         (
@@ -1972,6 +1983,27 @@ def selftest():
         not_credentialed={},
     )
     case("classification: a call named in a comment is not a start", got == [], got)
+    after_import = "#[cfg(test)]\nuse crate::quote as quote;\n" + CALLER
+    got = classification_complaints(
+        {PROGRAMS: COVERED, "crates/agent/src/e.rs": after_import},
+        credentialed=[],
+        not_credentialed={},
+    )
+    case(
+        "classification: a start after a #[cfg(test)] import is a production start",
+        len(got) == 1 and "e.rs" in got[0],
+        got,
+    )
+    got = classification_complaints(
+        {PROGRAMS: COVERED, "crates/agent/src/f.rs": after_import + "#[cfg(test)]\nmod tests {\n}\n"},
+        credentialed=[],
+        not_credentialed={},
+    )
+    case(
+        "classification: a start between a #[cfg(test)] import and the test module is production",
+        len(got) == 1 and "f.rs" in got[0],
+        got,
+    )
     case(
         "classification: the lists in this script decide each other's files only once",
         not set(CREDENTIALED) & set(NOT_CREDENTIALED),
