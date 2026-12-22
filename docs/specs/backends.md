@@ -7565,9 +7565,11 @@ guessed project does.
 A release carries a reviewed table, [`bravebot_config::retirement::SCHEDULE`], of what a provider's
 own published schedule says about one of its models: the provider's id, the model id as that
 provider spells it, and the day it retires the model. At the point a turn's model is known, that
-name is looked up in the table against the provider it resolves to the same way
-[BACKEND-19](#BACKEND-19) resolves a gateway, and a Bedrock account through
-[`Config::bedrock_for`]. Where the pair is in the table, a sentence naming the model and the date
+name is resolved to a provider id and a model id the way [`Config::serves`] routes a request
+([BACKEND-3](#BACKEND-3)): a Bedrock account through [`Config::bedrock_for`] before a gateway
+([BACKEND-19](#BACKEND-19)), and the model id is the one the request would name on the wire
+([BACKEND-76](#BACKEND-76)), not the key a gateway's block lists the entry under. That pair is then
+looked up in the table. Where the pair is in the table, a sentence naming the model and the date
 is said once: in the terminal's transcript, before the first slot can reach the planner, and on
 stderr beside the other notices a one-shot run or a run reading lines says there. A model the aichat
 endpoint Brave runs serves, naming no configured gateway or account, is not looked up: that roster
@@ -7602,9 +7604,11 @@ model keeps a Bedrock account's own schedule from being read off Anthropic's API
 `verified-by: bravebot_config::retirement::two_providers_naming_the_same_model_id_keep_their_own_date`
 `verified-by: bravebot_config::retirement::a_provider_in_the_table_with_a_model_not_in_it_has_no_entry`
 `verified-by: bravebot_config::retirement::a_date_already_past_still_answers`
-`verified-by: bravebot_config::retirement::a_configured_gateway_resolves_to_its_own_id_and_key`
+`verified-by: bravebot_config::retirement::a_configured_gateway_resolves_to_its_own_id_and_sent_id`
+`verified-by: bravebot_config::retirement::a_configured_entry_resolves_to_its_sent_id_not_its_key`
 `verified-by: bravebot_config::retirement::a_bare_gateway_model_resolves_the_same_as_its_qualified_spelling`
 `verified-by: bravebot_config::retirement::a_bedrock_model_resolves_under_the_bedrock_id`
+`verified-by: bravebot_config::retirement::a_model_offered_by_both_bedrock_and_a_gateway_resolves_under_bedrock`
 `verified-by: bravebot_config::retirement::a_model_no_gateway_or_bedrock_account_names_resolves_to_nothing`
 `verified-by: bravebot_config::retirement::a_configured_model_the_table_says_nothing_about_has_no_scheduled_retirement`
 `verified-by: bravebot_config::retirement::a_configured_model_the_table_reviewed_answers_with_its_row`
