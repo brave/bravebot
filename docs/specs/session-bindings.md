@@ -152,6 +152,16 @@ The value pairing needs from a connection is the TLS exporter value for a label 
 **Why.** A label or a context written twice, once in Rust and once in Kotlin, makes every pairing fail with a proof the host refuses, and the failure shows nothing about which of the two changed.
 
 `verified-by: bravebot_session_bindings::tests::the_exporter_label_and_context_are_the_hosts`
+<a id="BIND-11"></a>
+### BIND-11: an address crosses as numbers, and the key hash start as the host speaks it
+
+An address the platform is given, for a connection to make and for each address of an invitation, and the address it passes back to pair, is a record of the bytes of the IP address (4 or 16) and the port, and never text. The platform builds its own address from the bytes, so it holds no rule for what an address looks like and a name cannot reach it; bytes that are not 4 or 16 are refused. An invitation also gives the start of the host's key hash, the first two groups of the hash as the host speaks it with its own function, which the person compares with what the host prints after `host key`.
+
+**Why.** The core already parsed each address, so a second parser in Kotlin or Swift is a second rule that can accept what the first refuses, such as an address that only looks numeric and is looked up as a name. The hash start is for a person to compare with another screen, so one formatting of it, the host's, keeps the two the same.
+
+`verified-by: bravebot_session_bindings::tests::an_address_crosses_as_bytes_and_a_port`
+`verified-by: bravebot_session_bindings::tests::a_pairing_keeps_its_record_through_the_platforms_storage`
+`verified-by: bravebot_session_bindings::tests::the_platform_connects_through_the_link_and_is_told_its_states`
 
 ## Known costs
 

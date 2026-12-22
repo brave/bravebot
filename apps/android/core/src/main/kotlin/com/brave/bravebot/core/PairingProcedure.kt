@@ -5,17 +5,23 @@
 
 package com.brave.bravebot.core
 
-/** What an invitation names, shown before the phone connects. */
-class InvitationSummary(val addresses: List<String>, val hostKeyHash: ByteArray) {
-    /** The start of the host's key hash, which the person compares with what the host shows. */
-    fun hostKeyStart(): String = KeyHashStart.of(hostKeyHash)
+/** An address and a port as the core parsed them: the bytes of the IP address, 4 or 16, and the port. */
+class HostEndpoint(val ip: ByteArray, val port: Int) {
+    override fun equals(other: Any?) = other is HostEndpoint && ip.contentEquals(other.ip) && port == other.port
+
+    override fun hashCode() = ip.contentHashCode() * 31 + port
 }
 
-object KeyHashStart {
-    /** The first 8 bytes of [hash] in hex, in groups of 4 bytes. */
-    fun of(hash: ByteArray): String =
-        hash.take(8).joinToString("") { "%02x".format(it) }.chunked(8).joinToString(" ")
-}
+/**
+ * What an invitation names, shown before the phone connects. [addressTexts] and [hostKeyStart] are
+ * said by the core, as the host says them, for the person to compare with what the host shows.
+ */
+class InvitationSummary(
+    val addresses: List<HostEndpoint>,
+    val addressTexts: List<String>,
+    val hostKeyHash: ByteArray,
+    val hostKeyStart: String,
+)
 
 /** How a pairing ended. */
 sealed interface PairingResult {
@@ -62,7 +68,7 @@ interface PairingProtocol {
     fun hostMatches(certificate: ByteArray, pin: ByteArray): Boolean
 
     /** Asks to pair, as the first line of the connection [opened] holds. Throws where the core refuses. */
-    fun begin(text: String, address: String, identity: PhoneIdentity, opened: OpenedLine): PairingAttempt
+    fun begin(text: String, address: HostEndpoint, identity: PhoneIdentity, opened: OpenedLine): PairingAttempt
 }
 
 /**
@@ -102,7 +108,7 @@ class PairingProcedure(
     }
 
     private suspend fun pairAt(
-        address: String,
+        address: HostEndpoint,
         text: String,
         invitation: InvitationSummary,
         identity: PhoneIdentity,

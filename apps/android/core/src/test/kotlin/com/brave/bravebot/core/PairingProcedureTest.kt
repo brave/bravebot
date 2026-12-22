@@ -13,6 +13,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+private fun ep(port: Int) = HostEndpoint(byteArrayOf(10, 0, 2, 2), port)
+
 private class FakeIdentity(override val alias: String) : PhoneIdentity {
     override val holding = KeyHolding.TrustedEnvironment
     override val publicPoint = ByteArray(65)
@@ -70,8 +72,8 @@ private class FakeOpener(private val outcomes: List<Any>) : PairingOpener {
     val lines = mutableListOf<FakeOpened>()
     val written = mutableListOf<String>()
 
-    override fun open(address: String, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): OpenedLine {
-        opened += address
+    override fun open(address: HostEndpoint, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): OpenedLine {
+        opened += "${address.ip.joinToString(".") { (it.toInt() and 255).toString() }}:${address.port}"
         when (val outcome = outcomes[opened.size - 1]) {
             is OpenFailure -> throw outcome
             else -> {
@@ -83,7 +85,7 @@ private class FakeOpener(private val outcomes: List<Any>) : PairingOpener {
 }
 
 private class FakeProtocol(
-    private val summary: InvitationSummary? = InvitationSummary(listOf("10.0.2.2:1", "10.0.2.2:2"), ByteArray(32)),
+    private val summary: InvitationSummary? = InvitationSummary(listOf(ep(1), ep(2)), listOf("10.0.2.2:1", "10.0.2.2:2"), ByteArray(32), "00000000 00000000"),
     private val matches: Boolean = true,
     private val answer: () -> PairingRecord = { PairingRecord("10.0.2.2:1", ByteArray(32), null, "key-1") },
     private val beginFails: Boolean = false,
@@ -99,9 +101,9 @@ private class FakeProtocol(
         return matches
     }
 
-    override fun begin(text: String, address: String, identity: PhoneIdentity, opened: OpenedLine): PairingAttempt {
+    override fun begin(text: String, address: HostEndpoint, identity: PhoneIdentity, opened: OpenedLine): PairingAttempt {
         if (beginFails) error("the core refused")
-        opened.line.writeLine("pair.begin for $address")
+        opened.line.writeLine("pair.begin for ${address.port}")
         return object : PairingAttempt {
             override val code = "123456"
             override val connection = object : ConnectionPort {
@@ -150,7 +152,7 @@ class PairingProcedureTest {
         val result = pair(procedure(opener, FakeProtocol()), codes)
         assertTrue(result is PairingResult.Paired)
         assertEquals(listOf("123456"), codes)
-        assertEquals(listOf("pair.begin for 10.0.2.2:1"), opener.written)
+        assertEquals(listOf("pair.begin for 1"), opener.written)
         assertEquals(listOf("key-1"), identities.keptOnly)
         assertTrue(identities.forgotten.isEmpty())
         assertTrue(opener.lines.single().closed)
@@ -212,17 +214,9 @@ class PairingProcedureTest {
     @Test
     fun the_host_is_held_to_the_hash_the_invitation_names() {
         val pin = ByteArray(32) { 7 }
-        val protocol = FakeProtocol(summary = InvitationSummary(listOf("10.0.2.2:1"), pin))
+        val protocol = FakeProtocol(summary = InvitationSummary(listOf(ep(1)), listOf("10.0.2.2:1"), pin, "07070707 07070707"))
         pair(procedure(FakeOpener(listOf(Unit)), protocol))
         assertEquals(1, protocol.checked.size)
         assertTrue(protocol.checked.single().contentEquals(pin))
-    }
-
-    /** The start of the hash shown before connecting is the first eight bytes, in hex. */
-    @Test
-    fun the_start_of_the_key_hash_is_its_first_eight_bytes() {
-        val hash = ByteArray(32) { (it + 0xA0).toByte() }
-        assertEquals("a0a1a2a3 a4a5a6a7", InvitationSummary(emptyList(), hash).hostKeyStart())
-        assertEquals("", KeyHashStart.of(ByteArray(0)))
     }
 }

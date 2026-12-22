@@ -82,5 +82,5 @@ interface OpenedLine : AutoCloseable {
 /** Opens a TLS connection for a pairing. */
 fun interface PairingOpener {
     /** Throws [OpenFailure]. [hostMatches] is asked with the host's certificate and says whether to go on. */
-    fun open(address: String, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): OpenedLine
+    fun open(address: HostEndpoint, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): OpenedLine
 }

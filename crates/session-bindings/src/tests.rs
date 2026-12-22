@@ -36,8 +36,8 @@ use crate::ffi::given::{
 };
 use crate::ffi::{
     ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
-    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, Intent, KeptSend, Label,
-    LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
+    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, HostAddress, Intent, KeptSend,
+    Label, LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
     PairingNote, PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange,
     RowKind, Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
 };
@@ -64,6 +64,14 @@ fn host_key() -> &'static Identity {
 }
 
 const ADDRESS: &str = "192.0.2.7:4711";
+
+/// [`ADDRESS`] as the platform is given it.
+fn host_address() -> HostAddress {
+    HostAddress {
+        ip: vec![192, 0, 2, 7],
+        port: 4711,
+    }
+}
 
 /// The platform's read queue: the tasks posted, which the test runs. It can be told to throw on
 /// the next post, which UniFFI makes a panic.
@@ -270,10 +278,10 @@ impl Transport for Wire {
 
 /// The platform's connector: each attempt is kept for the test to finish.
 #[derive(Default)]
-struct Platform(Mutex<Vec<(String, Arc<Attempt>)>>);
+struct Platform(Mutex<Vec<(HostAddress, Arc<Attempt>)>>);
 
 impl Connector for Platform {
-    fn connect(&self, address: String, attempt: Arc<Attempt>) {
+    fn connect(&self, address: HostAddress, attempt: Arc<Attempt>) {
         self.0
             .lock()
             .expect("the attempts")
@@ -282,7 +290,7 @@ impl Connector for Platform {
 }
 
 impl Platform {
-    fn attempt(&self) -> (String, Arc<Attempt>) {
+    fn attempt(&self) -> (HostAddress, Arc<Attempt>) {
         self.0
             .lock()
             .expect("the attempts")
@@ -379,7 +387,7 @@ fn phone_with(backoff: Backoff) -> Phone {
 fn served(phone: &Phone) -> (Arc<Wire>, Arc<Connection>) {
     phone.link.foreground();
     let (address, attempt) = phone.platform.attempt();
-    assert_eq!(address, ADDRESS);
+    assert_eq!(address, host_address());
     assert!(attempt.check_host(host_key().certificate().to_vec()));
     let wire = Wire::new(phone.storage.clone());
     let connection = attempt.connected(wire.clone()).expect("a connection");
@@ -563,14 +571,23 @@ fn a_pairing_keeps_its_record_through_the_platforms_storage() {
     let link = invitation::link(&host_key().key_hash(), &[address], &[9u8; 32]);
     let invitation = read_invitation(link).expect("an invitation");
     assert_eq!(invitation.host(), host_key().key_hash().to_vec());
-    assert_eq!(invitation.addresses(), [ADDRESS]);
+    assert_eq!(invitation.addresses(), [host_address()]);
+    assert_eq!(invitation.address_texts(), [ADDRESS]);
+    assert_eq!(
+        invitation.key_start(),
+        invitation::spoken(&host_key().key_hash())
+            .split(' ')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     let phone = Identity::generate("a-phone").expect("a key");
     let storage = Arc::new(Memory::default());
     let wire = Wire::new(storage.clone());
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -717,7 +734,7 @@ fn a_pairing_wait_given_up_leaves_the_answer_to_the_next() {
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -816,7 +833,7 @@ fn a_second_wait_for_a_pairing_while_one_is_under_way_is_refused() {
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -3250,4 +3267,30 @@ fn the_exporter_label_and_context_are_the_hosts() {
         crate::objects::exporter_context(),
         bravebot_listener::pairing::EXPORTER_CONTEXT
     );
+}
+
+/// An address crosses to the platform as its bytes and its port, for an IPv4 and an IPv6 address,
+/// and comes back the same; bytes that are not 4 or 16 are refused, so a name cannot reach it.
+#[test]
+fn an_address_crosses_as_bytes_and_a_port() {
+    for text in ["192.0.2.7:4711", "[2001:db8::1]:80"] {
+        let socket: std::net::SocketAddr = text.parse().expect("an address");
+        let crossed = HostAddress::from(socket);
+        assert_eq!(crossed.ip.len(), if socket.is_ipv4() { 4 } else { 16 });
+        assert_eq!(crossed.port, socket.port());
+        assert_eq!(std::net::SocketAddr::try_from(crossed), Ok(socket));
+    }
+    for ip in [
+        vec![],
+        vec![1, 2, 3],
+        vec![0; 5],
+        b"cafe.be".to_vec(),
+        vec![0; 17],
+    ] {
+        let bad = HostAddress { ip, port: 1 };
+        assert!(matches!(
+            std::net::SocketAddr::try_from(bad),
+            Err(BindingError::Unsupported { .. })
+        ));
+    }
 }

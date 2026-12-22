@@ -7,6 +7,7 @@ package com.brave.bravebot.session
 
 import com.brave.bravebot.core.AttemptPort
 import com.brave.bravebot.core.ConnectionPort
+import com.brave.bravebot.core.HostEndpoint
 import com.brave.bravebot.core.LinePort
 import com.brave.bravebot.core.OpenFailure
 import com.brave.bravebot.core.OpenFailureKind
@@ -18,6 +19,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.security.cert.CertificateException
 import java.util.concurrent.Executor
@@ -51,7 +53,7 @@ class TlsConnector(
     private val limits: Limits = Limits(),
 ) : PairingOpener {
     /** Connects for one attempt of the link and returns at once. */
-    fun connect(address: String, attempt: AttemptPort) {
+    fun connect(address: HostEndpoint, attempt: AttemptPort) {
         workers.execute {
             val held = try {
                 identity()
@@ -80,7 +82,7 @@ class TlsConnector(
     }
 
     /** Connects for a pairing. Blocks until the handshake completes or fails. */
-    override fun open(address: String, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): OpenedLine {
+    override fun open(address: HostEndpoint, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): OpenedLine {
         val shaken = handshake(address, identity, hostMatches)
         val value = try {
             exporter.export(shaken.socket)
@@ -93,8 +95,13 @@ class TlsConnector(
 
     private class Shaken(val socket: SSLSocket, val hostCertificate: ByteArray)
 
-    private fun handshake(address: String, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): Shaken {
-        val (host, port) = split(address)
+    private fun handshake(address: HostEndpoint, identity: PhoneIdentity, hostMatches: (ByteArray) -> Boolean): Shaken {
+        val host = try {
+            InetAddress.getByAddress(address.ip)
+        } catch (_: UnknownHostException) {
+            throw OpenFailure(OpenFailureKind.Handshake, "the address is not 4 or 16 bytes")
+        }
+        val port = address.port
         val trust = PinnedTrust(hostMatches)
         val raw = Socket()
         var tls: SSLSocket? = null
@@ -174,55 +181,14 @@ class TlsConnector(
         override fun closeConnection() = closeQuietly(socket)
     }
 
-    internal companion object {
+    private companion object {
         const val READ_SIZE = 8192
         const val MAX_DETAIL = 120
-        private const val OCTET = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
-        private val IPV4 = Regex("$OCTET(\\.$OCTET){3}")
-        private val GROUP = Regex("[0-9a-fA-F]{1,4}")
-
-        /** Whether [host] is an IPv6 address written out: hex groups, one `::` at most, 8 groups where there is none, and an IPv4 address as the last 2. */
-        fun isIpv6(host: String): Boolean {
-            if (host.count { it == ':' } < 2 || host.contains(":::")) return false
-            val pieces = host.split("::")
-            if (pieces.size > 2) return false
-            var groups = 0
-            for ((index, piece) in pieces.withIndex()) {
-                if (piece.isEmpty()) continue
-                val parts = piece.split(":")
-                for ((at, part) in parts.withIndex()) {
-                    val last = index == pieces.size - 1 && at == parts.size - 1
-                    when {
-                        GROUP.matches(part) -> groups += 1
-                        last && IPV4.matches(part) -> groups += 2
-                        else -> return false
-                    }
-                }
-            }
-            return if (pieces.size == 2) groups <= 7 else groups == 8
-        }
 
         fun closeQuietly(socket: Socket) {
             try {
                 socket.close()
             } catch (_: IOException) {
-            }
-        }
-
-        /** The address and the port of `1.2.3.4:5` or `[::1]:5`. Only a numeric address is accepted, so no name is looked up. */
-        fun split(address: String): Pair<InetAddress, Int> {
-            val colon = address.lastIndexOf(':')
-            val port = address.substring(colon + 1).toIntOrNull()
-            val host = address.substring(0, maxOf(colon, 0)).removePrefix("[").removeSuffix("]")
-            val bracketed = address.startsWith("[")
-            val numeric = if (bracketed) isIpv6(host) else IPV4.matches(host)
-            if (colon < 0 || port == null || port !in 1..65535 || !numeric) {
-                throw OpenFailure(OpenFailureKind.Handshake, "the address is not an address and a port")
-            }
-            return try {
-                InetAddress.getByName(host) to port
-            } catch (_: java.net.UnknownHostException) {
-                throw OpenFailure(OpenFailureKind.Handshake, "the address is not an address and a port")
             }
         }
 

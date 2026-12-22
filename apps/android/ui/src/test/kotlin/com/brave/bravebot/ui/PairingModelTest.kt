@@ -5,6 +5,7 @@
 
 package com.brave.bravebot.ui
 
+import com.brave.bravebot.core.HostEndpoint
 import com.brave.bravebot.core.InvitationSummary
 import com.brave.bravebot.core.LocalNetworkAccess
 import com.brave.bravebot.core.PairingRecord
@@ -27,7 +28,7 @@ import uniffi.bravebot_session_bindings.LinkState
 class PairingModelTest {
     private val said = FakeSaid()
     private val invitation = "link-1"
-    private val summary = InvitationSummary(listOf("192.168.4.35:47811"), ByteArray(32) { (it + 1).toByte() })
+    private val summary = InvitationSummary(listOf(HostEndpoint(byteArrayOf(-64, -88, 4, 35), 47811)), listOf("192.168.4.35:47811"), ByteArray(32) { (it + 1).toByte() }, "01020304 05060708")
     private fun read(text: String) = if (text == invitation) summary else null
     private fun words(state: PairingState) = state.note?.words?.plain()
 
@@ -159,7 +160,7 @@ class PairingModelTest {
         var paired = 0
         var address: String? = null
         val link = MutableStateFlow<LinkState>(LinkState.NotPaired)
-        val summary = InvitationSummary(listOf("10.0.2.2:1"), ByteArray(32))
+        val summary = InvitationSummary(listOf(HostEndpoint(byteArrayOf(10, 0, 2, 2), 1)), listOf("10.0.2.2:1"), ByteArray(32), "00000000 00000000")
         val pairedWith = mutableListOf<String>()
         val model = PairingModel(
             said = FakeSaid(),

@@ -101,7 +101,7 @@ fun pairingState(input: PairingInput, said: Said, read: (String) -> InvitationSu
         invitationLabel = words(PairingNote.INVITATION_LABEL),
         hint = words(PairingNote.INVITATION_HINT),
         host = summary?.let {
-            HostShown(words(PairingNote.HOST_ADDRESS), it.addresses.joinToString(", "), words(PairingNote.HOST_KEY), it.hostKeyStart())
+            HostShown(words(PairingNote.HOST_ADDRESS), it.addressTexts.joinToString(", "), words(PairingNote.HOST_KEY), it.hostKeyStart)
         },
         note = note,
         pairLabel = words(PairingNote.PAIR),

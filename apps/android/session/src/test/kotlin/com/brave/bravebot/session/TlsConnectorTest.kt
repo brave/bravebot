@@ -7,6 +7,7 @@ package com.brave.bravebot.session
 
 import com.brave.bravebot.core.AttemptPort
 import com.brave.bravebot.core.ConnectionPort
+import com.brave.bravebot.core.HostEndpoint
 import com.brave.bravebot.core.LinePort
 import com.brave.bravebot.core.OpenFailure
 import com.brave.bravebot.core.OpenFailureKind
@@ -81,7 +82,7 @@ class TlsConnectorTest {
     private fun <T : AutoCloseable> own(closer: T): T = closer.also { closers += it }
 
     /** Serves each TLS connection with [serve] on a thread of its own, and returns the address. */
-    private fun serve(protocols: Array<String> = arrayOf("TLSv1.3"), serve: (SSLSocket) -> Unit): String {
+    private fun serve(protocols: Array<String> = arrayOf("TLSv1.3"), serve: (SSLSocket) -> Unit): HostEndpoint {
         val server = own(TestKey.server(host, protocols))
         Thread {
             while (!server.isClosed) {
@@ -90,7 +91,7 @@ class TlsConnectorTest {
                 Thread { quietly { serve(client) } }.start()
             }
         }.start()
-        return "127.0.0.1:${server.localPort}"
+        return TestKey.loopback(server.localPort)
     }
 
     /** A host whose key matches the pin is connected to over TLS 1.3, with the phone's certificate as the client's. */
@@ -136,7 +137,7 @@ class TlsConnectorTest {
     @Test
     fun a_refused_connection_is_a_failed_attempt() {
         val attempt = RecordingAttempt()
-        connector().connect("127.0.0.1:${TestKey.closedPort()}", attempt)
+        connector().connect(TestKey.loopback(TestKey.closedPort()), attempt)
         assertTrue(attempt.next().startsWith("failed: Unreachable"))
     }
 
@@ -148,7 +149,7 @@ class TlsConnectorTest {
         Thread { held += silent.accept() }.start()
         val attempt = RecordingAttempt()
         val started = System.nanoTime()
-        connector().connect("127.0.0.1:${silent.localPort}", attempt)
+        connector().connect(TestKey.loopback(silent.localPort), attempt)
         assertTrue(attempt.next().startsWith("failed: Unreachable"))
         assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(4))
         held.forEach { it.close() }
@@ -160,7 +161,7 @@ class TlsConnectorTest {
         val closing = own(ServerSocket(0))
         Thread { quietly { closing.accept().close() } }.start()
         val attempt = RecordingAttempt()
-        connector().connect("127.0.0.1:${closing.localPort}", attempt)
+        connector().connect(TestKey.loopback(closing.localPort), attempt)
         assertTrue(attempt.next().startsWith("failed: "))
         assertTrue(attempt.certificates.isEmpty())
     }
@@ -194,16 +195,26 @@ class TlsConnectorTest {
     @Test
     fun a_missing_key_fails_the_attempt_before_anything_is_opened() {
         val attempt = RecordingAttempt()
-        connector(identity = null).connect("127.0.0.1:${TestKey.closedPort()}", attempt)
+        connector(identity = null).connect(TestKey.loopback(TestKey.closedPort()), attempt)
         assertEquals("failed: the phone's key is not held", attempt.next())
     }
 
-    /** An address that is not a number and a port is refused with no lookup. */
+    /** Bytes that are not an address are refused as a failed handshake, before anything is opened. */
     @Test
-    fun an_address_that_is_a_name_is_refused() {
-        val attempt = RecordingAttempt()
-        connector().connect("example.com:443", attempt)
-        assertTrue(attempt.next().startsWith("failed: Handshake"))
+    fun bytes_that_are_not_an_address_are_refused() {
+        for (ip in listOf(byteArrayOf(), byteArrayOf(1, 2, 3), ByteArray(5), "cafe.be".toByteArray())) {
+            val failure = assertThrows(OpenFailure::class.java) { connector().open(HostEndpoint(ip, 443), phone) { true } }
+            assertEquals(OpenFailureKind.Handshake, failure.kind)
+        }
+    }
+
+    /** The connector connects to the address it is given, a 16-byte one as well as a 4-byte one. */
+    @Test
+    fun an_ipv6_address_is_connected_to_as_given() {
+        val failure = assertThrows(OpenFailure::class.java) {
+            connector().open(HostEndpoint(ByteArray(15) + 1, TestKey.closedPort()), phone) { true }
+        }
+        assertEquals(OpenFailureKind.Unreachable, failure.kind)
     }
 
     /** A pairing connection gives the host's certificate and the exporter value, and reads what the host sends. */
@@ -242,7 +253,7 @@ class TlsConnectorTest {
     @Test
     fun a_pairing_connection_that_is_refused_fails_as_unreachable() {
         val failure = assertThrows(OpenFailure::class.java) {
-            connector().open("127.0.0.1:${TestKey.closedPort()}", phone) { true }
+            connector().open(TestKey.loopback(TestKey.closedPort()), phone) { true }
         }
         assertEquals(OpenFailureKind.Unreachable, failure.kind)
     }
@@ -252,33 +263,8 @@ class TlsConnectorTest {
     fun an_identity_that_cannot_be_read_fails_the_attempt() {
         val attempt = RecordingAttempt()
         TlsConnector({ error("the keystore refused") }, { ByteArray(32) }, serial, workers, limits)
-            .connect("127.0.0.1:${TestKey.closedPort()}", attempt)
+            .connect(TestKey.loopback(TestKey.closedPort()), attempt)
         assertTrue(attempt.next().startsWith("failed: the phone's key could not be read"))
-    }
-
-    /** Addresses that are not a number and a port, in any shape, are refused before a lookup. */
-    @Test
-    fun an_address_that_only_looks_numeric_is_refused() {
-        for (address in listOf("cafe.be:443", "1.2.3.4.5:1", "999.1.1.1:1", "010.0.0.1:1", "[cafe:be]:1", "[cafe]:1", "[1:2:3]:1", "[1::2::3]:1", "[:::::]:1", "[1:2:3:4:5:6:7:8:9]:1", "[::1::]:1", "1.2.3.4:0", "1.2.3.4", "[1.2.3.4]:1", "[::zz]:1")) {
-            val failure = assertThrows(address, OpenFailure::class.java) { connector().open(address, phone) { true } }
-            assertEquals(address, OpenFailureKind.Handshake, failure.kind)
-        }
-    }
-
-    /** A bracketed IPv6 address is read as an address, so a refusal there is a refused connection. */
-    @Test
-    fun an_ipv6_address_is_read_as_an_address() {
-        val failure = assertThrows(OpenFailure::class.java) { connector().open("[::1]:${TestKey.closedPort()}", phone) { true } }
-        assertEquals(OpenFailureKind.Unreachable, failure.kind)
-    }
-
-    /** Each way of writing an IPv6 address out is read, and each way of not is refused. */
-    @Test
-    fun ipv6_addresses_are_read_by_their_grammar() {
-        val valid = listOf("::1", "::", "1::", "fe80::1", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:1.2.3.4", "::ffff:192.168.0.1")
-        val invalid = listOf("1:2:3", "1::2::3", ":::", "1:2:3:4:5:6:7:8:9", "12345::1", "::1.2.3", "g::1", "1:2:3:4:5:6:7::8", "::1::", ":1")
-        for (host in valid) assertTrue(host, TlsConnector.isIpv6(host))
-        for (host in invalid) assertFalse(host, TlsConnector.isIpv6(host))
     }
 
     /** A connection that ends after the app has shut its queue down ends quietly on the read thread. */

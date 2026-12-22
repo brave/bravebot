@@ -7,6 +7,7 @@ package com.brave.bravebot.session
 
 import com.brave.bravebot.core.AttemptPort
 import com.brave.bravebot.core.CertificateBuilder
+import com.brave.bravebot.core.HostEndpoint
 import com.brave.bravebot.core.ConnectionPort
 import com.brave.bravebot.core.InvitationSummary
 import com.brave.bravebot.core.KeptStorage
@@ -28,6 +29,7 @@ import uniffi.bravebot_session_bindings.BindingException
 import uniffi.bravebot_session_bindings.ClientSettings
 import uniffi.bravebot_session_bindings.Connection
 import uniffi.bravebot_session_bindings.Connector
+import uniffi.bravebot_session_bindings.HostAddress
 import uniffi.bravebot_session_bindings.KeptSend
 import uniffi.bravebot_session_bindings.LinkEvent
 import uniffi.bravebot_session_bindings.LinkListener
@@ -84,9 +86,13 @@ class BindingsStorage(private val kept: KeptStorage) : Storage {
     }
 }
 
+private fun endpointOf(address: HostAddress) = HostEndpoint(address.ip, address.port.toInt())
+
+private fun addressOf(endpoint: HostEndpoint) = HostAddress(endpoint.ip, endpoint.port.toUShort())
+
 /** The core's connector over [tls]. */
 class BindingsConnector(private val tls: TlsConnector) : Connector {
-    override fun connect(address: String, attempt: Attempt) = tls.connect(address, AttemptAdapter(attempt))
+    override fun connect(address: HostAddress, attempt: Attempt) = tls.connect(endpointOf(address), AttemptAdapter(attempt))
 }
 
 private class AttemptAdapter(private val attempt: Attempt) : AttemptPort {
@@ -121,7 +127,9 @@ class BindingsPairingProtocol(
     private val label: String?,
 ) : PairingProtocol {
     override fun read(text: String): InvitationSummary? = try {
-        readInvitation(text).use { InvitationSummary(it.addresses(), it.host()) }
+        readInvitation(text).use {
+            InvitationSummary(it.addresses().map(::endpointOf), it.addressTexts(), it.host(), it.keyStart())
+        }
     } catch (_: BindingException) {
         null
     }
@@ -134,8 +142,8 @@ class BindingsPairingProtocol(
 
     override fun hostMatches(certificate: ByteArray, pin: ByteArray) = checkPin(certificate, pin) == PinCheck.MATCHES
 
-    override fun begin(text: String, address: String, identity: PhoneIdentity, opened: OpenedLine): PairingAttempt {
-        val details = PairingDetails(address, opened.exporter, identity.chain.first().encoded, opened.hostCertificate, label, identity.alias)
+    override fun begin(text: String, address: HostEndpoint, identity: PhoneIdentity, opened: OpenedLine): PairingAttempt {
+        val details = PairingDetails(addressOf(address), opened.exporter, identity.chain.first().encoded, opened.hostCertificate, label, identity.alias)
         val flow = readInvitation(text).use {
             PairingFlow.begin(it, details, TransportAdapter(opened.line), storage, queue, SETTINGS)
         }

@@ -117,6 +117,9 @@ class TestKey(override val alias: String = "test-key") : PhoneIdentity {
             return socket
         }
 
+        /** The loopback address and [port], as the core hands an address over. */
+        fun loopback(port: Int) = com.brave.bravebot.core.HostEndpoint(byteArrayOf(127, 0, 0, 1), port)
+
         /** A port nothing listens on. */
         fun closedPort(): Int = ServerSocket(0).use { it.localPort }
     }
