@@ -22,6 +22,7 @@ use crate::conversation::{self, Spelling};
 use crate::protocol::{
     CacheControl, Cached, Costs, Effort, Message, Tool, ToolCall, ToolCallFunction, Usage,
 };
+use crate::reply_text::TextBlocks;
 use bravebot_config::{CacheLifetimes, CacheTtl};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -485,21 +486,27 @@ fn empty_object() -> Value {
 /// The text and the calls in a finished reply, in the shapes the agent expects back.
 pub fn parts_of(blocks: &[ReplyBlock]) -> (String, Vec<ToolCall>) {
     let mut text = String::new();
+    let mut placed = TextBlocks::default();
     let mut calls = Vec::new();
 
     for block in blocks {
         match block {
-            ReplyBlock::Text { text: piece } => text.push_str(piece),
-            ReplyBlock::ToolUse { id, name, input } => calls.push(ToolCall {
-                id: Some(id.clone()),
-                function: ToolCallFunction {
-                    name: name.clone(),
-                    // Back to a string, which is how the rest of the agent carries arguments.
-                    arguments: Some(input.to_string()),
-                },
-                extra_content: None,
-            }),
-            ReplyBlock::Thinking {} | ReplyBlock::RedactedThinking {} | ReplyBlock::Other => {}
+            ReplyBlock::Text { text: piece } => placed.push(&mut text, piece),
+            ReplyBlock::ToolUse { id, name, input } => {
+                placed.other_block();
+                calls.push(ToolCall {
+                    id: Some(id.clone()),
+                    function: ToolCallFunction {
+                        name: name.clone(),
+                        // Back to a string, which is how the rest of the agent carries arguments.
+                        arguments: Some(input.to_string()),
+                    },
+                    extra_content: None,
+                });
+            }
+            ReplyBlock::Thinking {} | ReplyBlock::RedactedThinking {} | ReplyBlock::Other => {
+                placed.other_block();
+            }
         }
     }
 
@@ -1285,6 +1292,44 @@ mod tests {
             calls[0].function.arguments.as_deref(),
             Some(r#"{"path":"x"}"#)
         );
+    }
+
+    /// A call between two pieces of text puts them on separate paragraphs, so a sentence the model
+    /// wrote before the call does not run into the one it wrote after. Two pieces with nothing
+    /// between them are one sentence a service cut to attach a citation, and stay joined.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn text_either_side_of_a_call_is_two_paragraphs_and_text_beside_text_is_one() {
+        let reply: MessageResponse = serde_json::from_value(json!({
+            "content": [
+                {"type": "text", "text": "I will "},
+                {"type": "text", "text": "check the tests."},
+                {"type": "tool_use", "id": "toolu_1", "name": "run", "input": {}},
+                {"type": "text", "text": "The fix is signed."},
+                {"type": "thinking", "thinking": "hmm", "signature": "sig"},
+                {"type": "text", "text": "[PR](https://example.invalid/1)"}
+            ]
+        }))
+        .expect("a reply");
+        assert_eq!(
+            parts_of(&reply.content).0,
+            "I will check the tests.\n\nThe fix is signed.\n\n[PR](https://example.invalid/1)"
+        );
+    }
+
+    /// A call that opens or closes the reply has no text on its other side, so it adds no break.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_call_at_either_end_of_a_reply_adds_no_break_to_its_text() {
+        let reply: MessageResponse = serde_json::from_value(json!({
+            "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "run", "input": {}},
+                {"type": "text", "text": "done"},
+                {"type": "tool_use", "id": "toolu_2", "name": "run", "input": {}}
+            ]
+        }))
+        .expect("a reply");
+        assert_eq!(parts_of(&reply.content).0, "done");
     }
 
     /// A call that takes no arguments may arrive without the field, and is still the call the model

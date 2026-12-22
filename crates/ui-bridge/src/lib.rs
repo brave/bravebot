@@ -88,6 +88,7 @@ pub mod opener_names;
 pub mod plugins;
 mod project_questions;
 pub mod protocol;
+pub mod readiness;
 pub mod reports;
 pub mod rules;
 pub mod running;

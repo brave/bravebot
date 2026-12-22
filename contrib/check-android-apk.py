@@ -14,9 +14,11 @@ find it, and nothing in the release APK does, whether in a library, the code or 
 fails where either APK lacks the library of an ABI the app is built for, since an APK with no
 library has nothing to search. It fails where a release library is not stripped, since the release
 build packages the library the Rust build wrote and the module that strips it must be the one that
-packages it. It fails where either APK asks for the INTERNET permission, since the app makes no
-connection of its own yet and the content it draws must not be able to cause one. It reads for the
-recording's first prompt and not for the transport, whose absence is the client's compile guard.
+packages it. It fails where either APK asks for a permission other than INTERNET and the local network
+permission, which the app needs to reach the one host it was paired with. It fails where the release
+APK holds the marker of the debug-only option to keep a key the platform holds in software, or the
+debug APK lacks it, so the check could not tell. It reads for the recording's first prompt and not for
+the transport, whose absence is the client's compile guard.
 
     check-android-apk.py --debug DEBUG.apk --release RELEASE.apk
 
@@ -36,6 +38,11 @@ LIBRARY = "libbravebot_session_bindings.so"
 ABIS = ("arm64-v8a", "x86_64")
 # What the recording's first prompt says, which only the recording holds.
 MARKER = b"Summarise the release notes page into notes.md"
+# What only the debug-only option to keep a key held in software holds (SoftwareKeys.MARKER).
+SOFTWARE_KEYS_MARKER = b"bravebot-debug-software-keys"
+# The permissions the app asks for: one host reached over the network, and the permission Android 17
+# and later ask the person for before an app reaches a host on the local network.
+ALLOWED_PERMISSIONS = ("android.permission.INTERNET", "android.permission.ACCESS_LOCAL_NETWORK")
 
 
 def contents(apk):
@@ -75,7 +82,7 @@ def has_symbol_table(library):
     return False
 
 
-def problems(debug, release, marker=MARKER):
+def problems(debug, release, marker=MARKER, software=SOFTWARE_KEYS_MARKER):
     """What is wrong with the two builds, one line each: `debug` and `release` are the files of
     each APK."""
     found = []
@@ -91,6 +98,12 @@ def problems(debug, release, marker=MARKER):
     for name, content in sorted(release.items()):
         if marker in content:
             found.append(f"the release APK's {name} holds the recorded session")
+    if not any(software in content for content in debug.values()):
+        found.append("the debug APK does not hold the marker of the software key option, so this check could "
+                     "not tell if the release one did")
+    for name, content in sorted(release.items()):
+        if software in content:
+            found.append(f"the release APK's {name} holds the option to keep a key held in software")
     for abi in ABIS:
         name = f"lib/{abi}/{LIBRARY}"
         if name in release and has_symbol_table(release[name]):
@@ -139,11 +152,13 @@ def selftest():
     stripped = elf([".text", ".shstrtab"])
     complete = {f"lib/{abi}/{LIBRARY}": stripped + MARKER for abi in ABIS}
     bare = {f"lib/{abi}/{LIBRARY}": stripped for abi in ABIS}
+    # A debug APK as it should be: the recording, and the marker of the software key option.
+    debug_ok = {**complete, "classes.dex": SOFTWARE_KEYS_MARKER}
     cases = (
-        ("debug with the recording, release without", problems(complete, bare), []),
-        ("release with the recording", problems(complete, complete),
+        ("debug with the recording, release without", problems(debug_ok, bare), []),
+        ("release with the recording", problems(debug_ok, complete),
          [f"the release APK's lib/{abi}/{LIBRARY} holds the recorded session" for abi in ABIS]),
-        ("debug without the recording", problems(bare, bare),
+        ("debug without the recording", problems({**bare, "classes.dex": SOFTWARE_KEYS_MARKER}, bare),
          [f"the debug APK's lib/{abi}/{LIBRARY} does not hold the recording, so this check could "
           "not tell if the release one did" for abi in ABIS]),
         ("a stripped library", has_symbol_table(elf([".text", ".shstrtab"])), False),
@@ -163,46 +178,66 @@ def selftest():
         ("a name with no end is not shown stripped",
          has_symbol_table(elf([".text", ".shstrtab"], names_size=len(b"\0.text\0.shstrtab\0") - 1)), True),
         ("a release library that is not stripped",
-         problems(complete, {**bare, f"lib/{ABIS[0]}/{LIBRARY}": elf([".text", ".symtab", ".shstrtab"])}),
+         problems(debug_ok, {**bare, f"lib/{ABIS[0]}/{LIBRARY}": elf([".text", ".symtab", ".shstrtab"])}),
          [f"the release APK's lib/{ABIS[0]}/{LIBRARY} is not stripped, so it carries its symbols"]),
-        ("no libraries in release", problems(complete, {}),
+        ("no libraries in release", problems(debug_ok, {}),
          [f"the release APK has no {LIBRARY} for {abi}" for abi in ABIS]),
         ("the recording in an asset of the release APK",
-         problems(complete, {**bare, "assets/recording.json": MARKER}),
+         problems(debug_ok, {**bare, "assets/recording.json": MARKER}),
          ["the release APK's assets/recording.json holds the recorded session"]),
         ("the recording in the code of the release APK",
-         problems(complete, {**bare, "classes.dex": b"..." + MARKER}),
+         problems(debug_ok, {**bare, "classes.dex": b"..." + MARKER}),
          ["the release APK's classes.dex holds the recorded session"]),
     )
     for claim, got, expected in cases:
         if got != expected:
             failures.append(f"{claim}: expected {expected!r}, got {got!r}")
+    software = (
+        ("the software key option in the release APK", problems(debug_ok, {**bare, "classes.dex": b"x" + SOFTWARE_KEYS_MARKER}),
+         ["the release APK's classes.dex holds the option to keep a key held in software"]),
+        ("the software key option in a library of the release APK", problems(debug_ok, {**bare, "assets/x": SOFTWARE_KEYS_MARKER}),
+         ["the release APK's assets/x holds the option to keep a key held in software"]),
+        ("a debug APK without the marker", problems(complete, bare),
+         ["the debug APK does not hold the marker of the software key option, so this check could not tell if the release one did"]),
+    )
+    for claim, got, expected in software:
+        if got != expected:
+            failures.append(f"{claim}: expected {expected!r}, got {got!r}")
     permissions = (
-        ("an app with no permission of its own", "package: x\nuses-permission: name='x.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n", False),
-        ("an app that asks for the internet", "package: x\nuses-permission: name='android.permission.INTERNET'\n", True),
-        ("a permission it only declares in a name", "package: x\npermission: android.permission.INTERNET.x\n", False),
+        ("an app with no permission of its own", "package: x\nuses-permission: name='x.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'\n", []),
+        ("an app that asks for the internet and the local network",
+         "package: x\nuses-permission: name='android.permission.INTERNET'\nuses-permission: name='android.permission.ACCESS_LOCAL_NETWORK'\n", []),
+        ("an app that asks for the camera", "package: x\nuses-permission: name='android.permission.CAMERA'\n", ["android.permission.CAMERA"]),
+        ("an app that asks for storage and the internet",
+         "package: x\nuses-permission: name='android.permission.INTERNET'\nuses-permission-sdk-23: name='android.permission.READ_EXTERNAL_STORAGE'\n",
+         ["android.permission.READ_EXTERNAL_STORAGE"]),
+        ("a permission it only declares in a name", "package: x\npermission: android.permission.CAMERA.x\n", []),
     )
     for claim, dumped, expected in permissions:
-        if asks_for_internet(dumped) != expected:
-            failures.append(f"{claim}: expected {expected!r}")
+        if unexpected_permissions(dumped) != expected:
+            failures.append(f"{claim}: expected {expected!r}, got {unexpected_permissions(dumped)!r}")
     if MARKER.decode() not in RECORDING.read_text(encoding="utf-8"):
         failures.append("the recording no longer holds the marker this check searches for")
     for failure in failures:
         print(f"selftest: {failure}", file=sys.stderr)
     if failures:
         return 1
-    print(f"selftest: {len(cases) + 1} checks passed")
+    print(f"selftest: {len(cases) + len(software) + len(permissions) + 1} checks passed")
     return 0
 
 
-def asks_for_internet(permissions):
-    """Whether the output of `aapt2 dump permissions` holds the INTERNET permission, which lets an
-    app make a connection of its own. The app makes none yet, and content it draws must not be able
-    to cause one (LAYER-5)."""
-    return any(
-        line.strip().startswith("uses-permission") and "android.permission.INTERNET" in line
-        for line in permissions.splitlines()
-    )
+def unexpected_permissions(permissions):
+    """The permissions the output of `aapt2 dump permissions` asks for that the app has no reason
+    to: the app reaches the one host it was paired with and nothing else (LAYER-5). A permission its
+    own build adds for receivers it declares is not one it asks for."""
+    found = []
+    for line in permissions.splitlines():
+        line = line.strip()
+        if line.startswith("uses-permission"):
+            name = line.split("name='", 1)[-1].split("'", 1)[0]
+            if name not in ALLOWED_PERMISSIONS and not name.endswith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"):
+                found.append(name)
+    return found
 
 
 def aapt2():
@@ -235,13 +270,14 @@ def main():
                               text=True, check=False)
         if read.returncode != 0 or not read.stdout.strip():
             found.append(f"aapt2 could not read the permissions of the {build} APK: {read.stderr.strip()[:120]}")
-        elif asks_for_internet(read.stdout):
-            found.append(f"the {build} APK asks for the INTERNET permission, and the app makes no connection of its own yet")
+        else:
+            for name in unexpected_permissions(read.stdout):
+                found.append(f"the {build} APK asks for {name}, which the app has no use for")
     for line in found:
         print(f"check-android-apk: {line}", file=sys.stderr)
     if found:
         return 1
-    print("check-android-apk: the release APK holds no recorded session")
+    print("check-android-apk: the release APK holds no recorded session and no option to keep a software key")
     return 0
 
 

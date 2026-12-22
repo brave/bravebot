@@ -2312,7 +2312,7 @@ reads that fact as each turn starts and this sentence reads it when the result i
 sentence is the same words for exit 1 and exit 2.
 A result whose steps all
 exited zero carries no such sentence, and neither does one whose only step that did not exit zero is
-one [RUN-13](tools/run.md#RUN-13) counts as closed: a step ended by `SIGPIPE` behind a step that exited 0. The sentence is composed from the same two decisions the
+one [RUN-13](tools/run.md#RUN-13) counts as closed (a step ended by `SIGPIPE` behind a step that exited 0) or as handled (a step on the left of a `||` whose right side then ended well). The sentence is composed from the same two decisions the
 policy is ([SANDBOX-18](#SANDBOX-18)), so the two cannot name different lists.
 
 A line refused before its program started, because the program could not be confined or could not
@@ -4594,7 +4594,7 @@ none to add to.
   both cases. Whether it is added is decided by the conditions that chose those
   sentences, not by reading the account.
 - **Accepted after a failure.** The driver accepts the request only while a line has run in the
-  foreground with the sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed is not a failure here), or a line whose program the platform could not confine
+  foreground with the sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed or as handled is not a failure here), or a line whose program the platform could not confine
   ([SANDBOX-17](#SANDBOX-17)) was refused, in the foreground or the background, and each such
   failure earns one request: accepting one spends it, so a request the person declines, or a plan
   the policy then refuses, leaves it. Where that refusal is a closed `run.network` the platform
@@ -4651,6 +4651,7 @@ refuse the path.
 `verified-by: bravebot_agent::tools::tests::confinement::a_request_for_no_sandbox_the_person_did_not_accept_leaves_the_earned_one`
 `verified-by: bravebot_agent::tools::tests::confinement::a_redirection_out_of_the_workspace_is_accepted_with_no_failure_counted`
 `verified-by: bravebot_agent::turn::a_line_stopped_at_its_deadline_earns_no_request_for_no_sandbox`
+`verified-by: bravebot_agent::turn::a_failure_the_line_handled_with_or_earns_no_request_for_no_sandbox`
 `verified-by: bravebot_agent::turn::a_request_for_no_sandbox_after_a_failed_background_line_is_told_a_foreground_line_must_fail`
 `verified-by: bravebot_agent::turn::a_failed_signing_job_names_the_unconfined_line_only_where_it_is_accepted`
 `verified-by: bravebot_agent::confine::tests::a_failed_background_line_naming_unconfined_is_told_to_fail_in_the_foreground_first`
@@ -5536,6 +5537,8 @@ file. A new spawn that looks a name up through
   | `OPENSSL_CONF` | a file | configuration of the OpenSSL Python loads, which can load a provider module |
   | `APPDATA` | a directory | on Windows, where the CLI reads its configuration directory (`%APPDATA%\gcloud`) when `CLOUDSDK_CONFIG` is not set, and an `external_account` credential file there names an executable the CLI runs |
   | `COMSPEC` | a file | on Windows, the shell the CLI starts, which a planted executable replaces |
+  | `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` | a file | the certificate authority file the CLI trusts for the HTTPS requests that carry the person's credential. It runs nothing |
+  | `SSL_CERT_DIR` | a directory | a directory of certificate authorities the CLI trusts for those requests |
 
   The Windows names were run with the real Google Cloud CLI 594.0.1 (`bin\gcloud.cmd`, bundled
   Python) on Windows 10.0.26300. `gcloud info` reported the configuration directory as
@@ -5659,9 +5662,13 @@ file. A new spawn that looks a name up through
   the host that receives the SSO bearer token, account and role. A person's own files below `HOME`
   are the person's to arrange, as `~/.aws/config` is, and the start does not narrow them.
 
-  The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_CA_BUNDLE`,
-  `AWS_WEB_IDENTITY_TOKEN_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) name data the CLI
-  parses and does not run. Whether a stage-writable `AWS_CA_BUNDLE` or `SSL_CERT_*` file matters needs a second route that sends a request elsewhere, and is not checked here. This list was read from the CLI's own topic pages, the strings of the
+  The rest of the variables the CLI documents (`AWS_PROFILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`) name
+  data the CLI parses and does not run, and none names where a request goes. `AWS_CA_BUNDLE`,
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` name the certificate authorities the CLI trusts for the HTTPS
+  requests that carry the SSO bearer token and the signed credentials. They run nothing and are
+  listed for the destination rule: `AWS_CA_BUNDLE` and `SSL_CERT_FILE` as files and `SSL_CERT_DIR` as
+  a directory, each kept only when it names an existing file or a directory outside every directory
+  a stage may write. This list was read from the CLI's own topic pages, the strings of the
   executable and its bundled `libcrypto`, and the runs above, and cannot show that no other variable
   selects code ([PATH-008](../best-practices/paths.md#PATH-008)). `gcloud` is a Python program
   started without `-E` or `-I`, which is why its list holds the `PYTHON*` variables. The AWS list
@@ -5764,6 +5771,8 @@ file. A new spawn that looks a name up through
   | `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `SSH_SK_PROVIDER`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER` | options | as in the table above, for the `ssh` that `git` starts |
   | `GIT_TEMPLATE_DIR` | a directory | a directory whose `hooks` are copied into a repository `git init` makes |
   | `XDG_CONFIG_HOME` | a directory | the directory holding the `git/config` `git` reads, which can name a program |
+  | `GIT_SSL_CAINFO`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE` | a file | the certificate authority file `git` trusts for the HTTPS request that carries the person's credential. It runs nothing, and is listed as the second kind of variable below |
+  | `GIT_SSL_CAPATH`, `SSL_CERT_DIR` | a directory | a directory of certificate authorities `git` trusts for that request, listed as the second kind of variable below |
   | `HOME` | the account's directory | the directory holding `.gitconfig`, which `git` reads after `XDG_CONFIG_HOME`. A `url.<base>.insteadOf` entry in it changes the host the fetch is made to, so the host that receives the person's credential is the one the file names. Run with git 2.53.0: a `.gitconfig` under a planted `HOME` turned `https://github.com/brave/bravebot.git` into `https://planted.example/brave/bravebot.git` for `git ls-remote --get-url`. It is judged as `HOME` is for a shim and passes outside every directory a stage may write |
 
   The generic table also applies to the four `OPENSSL_` names in this start, for the `ssh` that
@@ -5771,7 +5780,7 @@ file. A new spawn that looks a name up through
   the start removes each one only when its value fails the check, so a directory value the program
   may be left to run stays.
 
-  `GIT_SSL_*` name a certificate or a key and no program, so they are left as set. The start removes
+  The start removes
   `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
   `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_COMMON_DIR` by name, so each step works in the
   directories it names itself, and sets `GIT_TERMINAL_PROMPT=0`. The tests in
@@ -5854,9 +5863,9 @@ file. A new spawn that looks a name up through
   |---|---|---|---|
   | `crates/sandbox/src/macos.rs` | `xcode-select -p`, which `DEVELOPER_DIR` redirects | `DEVELOPER_DIR`, which is in the generic table and is also removed at the call | the binary's strings on macOS 26.6 hold no other upper-case variable name |
   | `crates/schedule/src/schedule.rs` | `crontab -l` and `crontab -`, `launchctl load` and `unload` | `crontab` names `EDITOR` and `VISUAL` for `crontab -e`, which no start runs. `launchctl` names `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, `DYLD_VERSIONED_LIBRARY_PATH` and `DYLD_VERSIONED_FRAMEWORK_PATH` (all in the generic table) and `DYLD_IMAGE_SUFFIX` (not in it). `systemctl --user` is not an empty-list start. Its four starts (`--user daemon-reload` twice, `--user enable --now` and `--user disable --now`, each through `succeeds`, which sends stdin, stdout and stderr to `/dev/null`) are given `SYSTEMCTL_CODE_SELECTORS`: `DBUS_SESSION_BUS_ADDRESS` (`Names::Options`) and `SYSTEMD_UNIT_PATH` (`Names::Directories`). The bullet on `systemd-inhibit` and `systemctl --user` under "What a checked start does not cover" has the basis and the Linux run of `systemctl`. None of the four passes `edit`, `-H` or `-M` | the strings of the macOS binaries for `crontab` and `launchctl`. `DYLD_IMAGE_SUFFIX` is not in the generic table and was not shown to change what `launchctl` loads |
-  | `crates/sandbox/src/openshell.rs` | the `openshell` CLI, for each `sandbox` subcommand and for `sandbox exec` | none. The start passes `Inherits::Only(["HOME"])`, so no other variable reaches the CLI | the start's own argument. A changed `HOME` is not checked |
   | `crates/tui/src/powershell.rs` | `xclip` and `xsel`, the clipboard tools that are not `powershell`, `osascript`, `systemd-inhibit` or `wl-copy`, with `pbcopy`, `clip` and `/usr/bin/caffeinate`, which are started through the same function | `xclip` 0.13 and `xsel` 1.2.1 read no variable of their own that selects code, and the libraries they use read names that select a socket, a credential file or data only (`DISPLAY`, `XAUTHORITY`, `XENVIRONMENT`, `XLOCALEDIR`, `XCOMPOSEFILE`). On macOS `pbcopy` and `caffeinate` hold no upper-case variable name in their strings. `systemd-inhibit` and `wl-copy` have lists of their own and are not empty-list starts. `xclip` was run on Linux under Xvfb and `xsel` was not | `xclip.c`, `xclib.c` of xclip 0.13, `xsel.c` of xsel 1.2.1, libX11 1.8.7, libxcb 1.16 and libXau 1.0.11, read for `getenv`, `exec*`, `dlopen` and `popen`; the strings of the macOS binaries for the other two |
   | `crates/agent/src/usability.rs` | the stored-login `gh auth token` | `GH_TOKEN` and the three other token names, which the start removes. Other variables `gh` reads were not looked for in the program | the call's own removals |
+  | `crates/ui-bridge/src/readiness.rs` | `socketfilterfw` with `--getglobalstate`, `--getblockall`, `--getappblocked` and `--listapps`, and `tailscale status --json`, which the host's readiness check runs to read a state ([HOST-17](local-host.md#HOST-17)) | none. Neither program was read for a variable of its own, and the start passes the generic table | the start's own arguments: it runs from the root of the filesystem with the generic code-selecting variables removed, and reads only the program's output. No variable was planted |
 
   The unconfined `make`, `cargo`, `npm`, `go` and `python3` starts of `doctor --sandbox-check` are
   not in this table, because they pass a list of their own.
@@ -5879,7 +5888,8 @@ file. A new spawn that looks a name up through
   row in the same diff. The check does not read a program, so a row that says removed is a claim
   about the list and not that the program reads no other variable of its kind
   ([PATH-008](../best-practices/paths.md#PATH-008)). A start that carries a credential is added to
-  `CREDENTIALED` in `contrib/check-code-selectors.py` in the change that adds the start.
+  `CREDENTIALED` in `contrib/check-code-selectors.py` in the change that adds the start, or to
+  `NOT_CREDENTIALED` there with the reason it carries none.
 
   <!-- credential-destination-rows -->
 
@@ -5889,21 +5899,26 @@ file. A new spawn that looks a name up through
   | `crates/bedrock/src/credentials.rs` | `AWS_DATA_PATH` | removed | [#5224](https://github.com/brave/bravebot/issues/5224): a service model in a directory it names chooses the host that receives the SSO token |
   | `crates/bedrock/src/credentials.rs` | the customer-model root `~/.aws/models`, a path the CLI reads with no variable | kept | [#5319](https://github.com/brave/bravebot/issues/5319): a known cost, since only a link the person made into a directory a stage may write lets a stage choose the host |
   | `crates/bedrock/src/credentials.rs` | `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>` | kept | a URL in the person's environment, which names no path a stage writes |
-  | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
+  | `crates/bedrock/src/credentials.rs` | `AWS_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): the CLI trusts the certificate authority they name for the HTTPS requests that carry the SSO bearer token and the signed credentials, so each is listed as a file (`AWS_CA_BUNDLE`, `SSL_CERT_FILE`) or a directory (`SSL_CERT_DIR`) and removed when its value is inside a directory a stage may write. No run showed a planted authority changing the address of a request, and the row records the removal as what the rule asks for and not as a demonstrated redirect |
   | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, `APPDATA` | removed | listed for the code they name ([BACKEND-65](backends.md#BACKEND-65)). Whether the files in them also move a request was not reviewed |
-  | `crates/agent/src/gcloud.rs` | the variables that move the API definition or the endpoint of a request | not checked | [#5225](https://github.com/brave/bravebot/issues/5225) |
+  | `crates/agent/src/gcloud.rs` | `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): the CLI trusts the certificate authority they name for the HTTPS requests that carry the access token, so each is listed as a file or, for `SSL_CERT_DIR`, a directory and removed when its value is inside a directory a stage may write. No run showed a planted authority changing the address of a request |
+  | `crates/agent/src/gcloud.rs` | `CLOUDSDK_API_ENDPOINT_OVERRIDES_<API>`, `CLOUDSDK_CORE_*` proxy properties | kept | a URL or a host in the person's environment, which names no path a stage writes. A property in the person's own `~/.config/gcloud` is the person's, and `CLOUDSDK_CONFIG` naming a directory a stage may write is removed above |
   | `crates/cli/src/push_identity.rs` | `HOME` | kept | the `git` of the start reads `~/.gitconfig` for `remote.origin.url`, which names the host of the `ssh` greeting. The working directory's own `.git/config` sets the same value, a stage may write that file, and the start does not judge it, so removing a stage-writable `HOME` would not stop a stage choosing the host. The value is the host the person is shown, and the greeting sends a public key and a signature, not a token |
   | `crates/cli/src/push_identity.rs` | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | kept | `ssh` reads none of them: run with OpenSSH 10.2 and all five set, with `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` naming a listening loopback port, the connection went to the host and port given and the proxy port received none. `ssh` takes its configuration from the account's passwd entry and not from `HOME`: a `Host` block in `$HOME/.ssh/config` under a planted `HOME` changed nothing in `ssh -G`. The `git` of the start runs `config --get` and opens no connection |
   | `crates/cli/src/push_identity.rs` | `SSH_AUTH_SOCK` | kept | it is kept so the person's keys are found. `ssh` takes the address it connects to from its arguments, and the socket is asked only for the keys it lists and for a signature. Run with OpenSSH 10.2 and a local `sshd` that accepts one key, with `SSH_AUTH_SOCK` naming a socket that answers as an agent: with the variable set, `ssh -T -i <key> -o IdentitiesOnly=yes` asked the socket for its identities and then for one signature over the session data, which holds the user name and no token, and a second `sshd` that the address did not name received no connection. A socket that refuses the signature made the authentication fail, so a stage that creates the socket can make the greeting read as not recognised, and the connection did not go elsewhere |
   | `crates/agent/src/plugin_git.rs` | `HOME` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): a `url.<base>.insteadOf` entry in `~/.gitconfig` changes the host a fetch is made to, so the host that receives the person's credential is the one the file names |
   | `crates/agent/src/plugin_git.rs` | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | kept | a proxy URL in the person's environment, which names no path a stage writes. `http.proxy` in the person's own git configuration is the same kind of setting |
-  | `crates/agent/src/plugin_git.rs` | `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | not checked | [#5225](https://github.com/brave/bravebot/issues/5225): a certificate a stage wrote only matters with a second route that redirects the request, which has not been looked for |
+  | `crates/agent/src/plugin_git.rs` | `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE`, `SSL_CERT_DIR` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): `git` trusts the certificate authority they name for the HTTPS request that carries the person's credential, so each is listed as a file (`GIT_SSL_CAINFO`, `GIT_PROXY_SSL_CAINFO`, `SSL_CERT_FILE`) or a directory (`GIT_SSL_CAPATH`, `SSL_CERT_DIR`) and removed when its value is inside a directory a stage may write. A planted certificate authority does not change the address of a request (run with git 2.53.0, `GIT_SSL_CAINFO` naming it did not move the connection), but the rule asks for the removal and not for that argument. The run did not show `GIT_SSL_CAPATH`, `GIT_PROXY_SSL_CAINFO` or `SSL_CERT_DIR` taking effect |
   | `crates/agent/src/usability.rs` | `GH_HOST`, `HTTPS_PROXY` | kept | `gh auth token` opens no connection: run with `gh` 2.74.0, a stored token for a host written to `hosts.yml` and `GH_HOST` and `HTTPS_PROXY` naming a listening loopback port, it printed the token and the port received none. The token is written to the null device |
   | `crates/connector/src/lib.rs` | none | kept | the authority is started with the names [CONNECTOR-2](connectors.md#CONNECTOR-2) lists and no others |
+  | `crates/sandbox/src/openshell.rs` | `HOME` | removed | [#5225](https://github.com/brave/bravebot/issues/5225): the `openshell` CLI finds its gateway and the client certificates it presents to it under `HOME`, so `HOME` is listed (`Names::Home`) and removed when its value is not an absolute path outside every directory a stage may write. It is the only variable the start passes (`Inherits::Only`). Which file under `HOME` names the gateway was not read from the program, and no run planted one |
 
   A start that is in no row has not been reviewed for the variables that choose a destination.
-  [#5225](https://github.com/brave/bravebot/issues/5225) tracks the rows that are not checked and
-  stays open until each is closed.
+  `make check-code-selectors` fails a file with a production start that is in neither `CREDENTIALED`
+  nor `NOT_CREDENTIALED` in `contrib/check-code-selectors.py`, so the decision that a start carries
+  no credential is written, with its reason, in the change that adds the start. A reason in
+  `NOT_CREDENTIALED` is a claim the script cannot check. No row in the register is `fails` or
+  `not checked`.
 - **The stage's grants are not narrowed.** Withholding `PATH` directories from the write grants
   would stop `pip install` in an activated environment, which is what the grants are for.
 
@@ -8149,6 +8164,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_bedrock::credentials::an_openssl_directory_a_stage_may_write_is_not_the_one_the_cli_is_told_to_load_from`
 `verified-by: bravebot_bedrock::credentials::an_aws_model_directory_a_stage_may_write_is_not_one_the_cli_is_told_to_read`
 `verified-by: bravebot_bedrock::credentials::a_browser_a_stage_may_write_is_not_the_one_the_sign_in_opens`
+`verified-by: bravebot_bedrock::credentials::a_certificate_path_a_stage_may_write_is_not_the_one_the_cli_trusts`
 `verified-by: bravebot_bedrock::credentials::an_aws_value_that_selects_no_code_is_left_as_set`
 `verified-by: bravebot_bedrock::credentials::the_cli_is_handed_the_files_outside_a_stage_and_none_inside_one`
 `verified-by: bravebot_bedrock::credentials::the_installed_cli_runs_a_credential_process_outside_a_stage_and_not_one_inside`
@@ -8167,6 +8183,7 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_agent::gcloud::a_credential_or_certificate_file_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_a_stage_may_write_is_not_the_one_gcloud_is_told_to_read`
 `verified-by: bravebot_agent::gcloud::an_openssl_configuration_outside_every_directory_a_stage_may_write_still_reaches_gcloud`
+`verified-by: bravebot_agent::gcloud::a_certificate_path_a_stage_may_write_is_not_the_one_gcloud_trusts`
 `verified-by: bravebot_cli::terminal_size::a_failed_size_query_starts_no_tput`
 `verified-by: bravebot_cli::tmux_start::a_term_naming_tmux_starts_no_tmux`
 `verified-by: bravebot_cli::tmux_start::a_term_program_naming_tmux_starts_no_tmux`
@@ -8206,7 +8223,8 @@ shown by running the program, or not entirely:
 `verified-by: bravebot_cli::push_identity::an_openssl_configuration_or_module_directory_outside_every_directory_a_stage_may_write_still_reaches_the_start`
 `verified-by: bravebot_agent::plugin_git::the_openssl_names_apply_to_the_ssh_git_starts`
 `verified-by: bravebot_agent::plugin_git::the_variables_that_name_a_program_for_git_or_ssh_are_removed`
-`verified-by: bravebot_agent::plugin_git::the_generic_selectors_apply_and_a_certificate_variable_is_left_alone`
+`verified-by: bravebot_agent::plugin_git::the_generic_selectors_apply`
+`verified-by: bravebot_agent::plugin_git::a_certificate_path_a_stage_may_write_is_not_passed_to_the_credentialed_fetch`
 `verified-by: bravebot_agent::plugin_git::this_agents_credentials_and_the_repository_variables_are_not_passed`
 `verified-by: bravebot_agent::plugin_git::a_git_found_only_where_a_stage_may_write_reads_as_not_installed`
 `verified-by: bravebot_agent::plugin_git::a_home_a_stage_may_write_is_not_the_one_git_reads_its_configuration_from`
@@ -8496,7 +8514,7 @@ shown by running the program, or not entirely:
 `verified-by: by-construction (make check, make check-linux and make check-windows run clippy over every target, so a start with no mark fails them; make check-security fails a clippy.toml that no longer lists std::process::Command::new, a second clippy configuration inside a crate, which clippy reads in place of the root one, and a mark with no reason, and its selftest pins each)`
 `verified-by: by-construction (make check-security runs agents/skills/security-audit/security-audit.py over the merged tree, and it fails a program lookup, in any spelling, in a file that LOOKUPS_LISTED does not list or beyond the count it gives, a PATH walk of a file's own that WALKS_LISTED does not list or count, and a call in main before the record that PRE_RECORD_CALLS does not allow, so a lookup placed before the working directory and its checkout are recorded is found; agents/skills/security-audit/selftest.py pins each with a case that fails without it)`
 
-`verified-by: by-construction (make check-code-selectors runs contrib/check-code-selectors.py, which fails a start in its CREDENTIALED list with no row in the register after the credential-destination-rows marker, a row for a file that is not in the list, a state that is not removed, kept, fails or not checked, a removed row naming a variable no CODE_SELECTORS list holds, a kept, fails or not checked row naming a variable a list removes, a fails or not checked row citing no issue and a kept row giving no reason; its selftest pins each with a case that fails without it)`
+`verified-by: by-construction (make check-code-selectors runs contrib/check-code-selectors.py, which fails a start in its CREDENTIALED list with no row in the register after the credential-destination-rows marker, a row for a file that is not in the list, a state that is not removed, kept, fails or not checked, a removed row naming a variable no CODE_SELECTORS list holds, a kept, fails or not checked row naming a variable a list removes, a fails or not checked row citing no issue and a kept row giving no reason, and a file with a production start that is in neither CREDENTIALED nor NOT_CREDENTIALED, a file in both, and a NOT_CREDENTIALED entry with no reason or no production start; its selftest pins each with a case that fails without it)`
 
 <a id="SANDBOX-31"></a>
 ### SANDBOX-31: on macOS a confined process looks up a fixed list of Mach services and no others

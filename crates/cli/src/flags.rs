@@ -14,6 +14,8 @@ pub(crate) const INCOGNITO: &str = "--incognito";
 pub(crate) const SAFE: &str = "--safe";
 /// `--vet`, which turns auto-vetting on for this run.
 pub(crate) const VET: &str = "--vet";
+/// `--dangerously-disable-quarantine`, which starts one new session with quarantine off (QUARANTINE-7).
+pub(crate) const DISABLE_QUARANTINE: &str = "--dangerously-disable-quarantine";
 /// `--dangerously-skip-permissions`, which answers every question the permission modes ask.
 pub(crate) const SKIP_PERMISSIONS: &str = "--dangerously-skip-permissions";
 /// `--dangerously-bypass-approvals-and-sandbox`, which is `--dangerously-skip-permissions` with
@@ -177,6 +179,51 @@ pub(crate) fn interactive_out_of_place(args: &[String]) -> Option<String> {
         cli_interactive_not_with_another_start,
         flag = first.as_str()
     ))
+}
+
+/// Why [`DISABLE_QUARANTINE`] cannot go with this line, or `None` where it can (QUARANTINE-7).
+///
+/// `args` are what is left once every flag is taken, so the first is the command. The flag is for a
+/// session that is new, so it is refused rather than ignored beside a command that starts none, for
+/// the reason CLI-13 gives about a settings file, and beside every way of carrying on a session that
+/// exists, which keeps the value it started with (QUARANTINE-2). A task flag that leads may carry
+/// `--resume` or `--continue` after it, and that is a resume too. The managed file pinning
+/// quarantine on is the last, and names the file.
+pub(crate) fn disable_quarantine_refusal(args: &[String], managed: &Managed) -> Option<String> {
+    let first = args.first().map(String::as_str);
+    if let Some(command) = first.and_then(starts_neither_a_session_nor_a_task) {
+        return Some(t!(
+            cli_disable_quarantine_not_for_a_command,
+            flag = DISABLE_QUARANTINE,
+            command = command
+        ));
+    }
+    let resumes = |arg: &str| matches!(arg, "--resume" | "-r" | "--continue" | "-c");
+    let carries_on = match first {
+        Some("--fork" | "-f" | "--from-pr") => first,
+        Some(lead) if resumes(lead) => first,
+        Some(lead) if TASK_FLAGS.contains(&lead) => {
+            args.iter().map(String::as_str).find(|arg| resumes(arg))
+        }
+        _ => None,
+    };
+    if let Some(way) = carries_on {
+        return Some(t!(
+            cli_disable_quarantine_not_with_resume,
+            flag = DISABLE_QUARANTINE,
+            way = way
+        ));
+    }
+    if managed.quarantine_on() {
+        return Some(t!(
+            cli_disable_quarantine_pinned,
+            flag = DISABLE_QUARANTINE,
+            path = managed
+                .path()
+                .map_or_else(String::new, crate::progress::printable_path)
+        ));
+    }
+    None
 }
 
 /// Take `--agent <name>` out of the arguments, answering with the definition it named.
@@ -542,6 +589,8 @@ pub(crate) fn nameable_tools() -> Vec<String> {
         .collect();
     names.push("advisor".to_string());
     names.push("message_session".to_string());
+    names.push("work_items".to_string());
+    names.push("wait_for_message".to_string());
     names.push("propose_plan".to_string());
     names.push("remember".to_string());
     names.push("propose_rule".to_string());
@@ -710,6 +759,77 @@ mod tests {
         assert!(starts_neither_a_session_nor_a_task(word).is_none());
         for taken in [ACCEPT_EDITS, SKIP_PERMISSIONS, AUTO] {
             assert_ne!(taken, word);
+        }
+    }
+
+    /// QUARANTINE-7: the flag is refused beside every way of carrying on a session that exists, so
+    /// a resume never reads it (QUARANTINE-2), and beside a command that starts no session. Rejects:
+    /// a flag taken and ignored beside them, and a refusal that leaves out the flag or the way.
+    #[test]
+    fn the_disable_quarantine_flag_is_refused_beside_a_resume_and_a_command_that_starts_no_session()
+    {
+        let open = Managed::default();
+        for (typed, named) in [
+            (&["--resume", "abc"][..], "--resume"),
+            (&["-r", "abc"][..], "-r"),
+            (&["--continue"][..], "--continue"),
+            (&["-c", "more"][..], "-c"),
+            (&["--fork"][..], "--fork"),
+            (&["--from-pr", "1"][..], "--from-pr"),
+            (&["-p", "task", "--continue"][..], "--continue"),
+            (&["--model", "m", "-r", "abc"][..], "-r"),
+            (&["acp"][..], "acp"),
+            (&["doctor"][..], "doctor"),
+            (&["sessions", "ls"][..], "sessions"),
+        ] {
+            let said = disable_quarantine_refusal(&words(typed), &open);
+            assert!(said.is_some(), "{typed:?} was not refused");
+            let said = said.unwrap_or_default();
+            assert!(said.contains(DISABLE_QUARANTINE), "{said:?}");
+            assert!(said.contains(named), "{said:?} does not name {named}");
+        }
+        for typed in [
+            &[][..],
+            &["-p", "task"][..],
+            &["--plain"][..],
+            &["-i"][..],
+            &["fix the bug"][..],
+            &["--model", "m", "-p", "resume the work"][..],
+        ] {
+            assert_eq!(
+                disable_quarantine_refusal(&words(typed), &open),
+                None,
+                "{typed:?}"
+            );
+        }
+    }
+
+    /// QUARANTINE-7: where the managed file pins quarantine on the flag is refused, naming the flag
+    /// and the file, and a managed file that does not pin it, or says `false`, refuses nothing.
+    /// Rejects: a flag silently ignored under the pin, and one refused under a file that pins nothing.
+    #[test]
+    fn the_disable_quarantine_flag_is_refused_under_a_managed_pin_naming_the_file() {
+        let pinned =
+            crate::test_support::pin_file("quarantine-pin", r#"{"quarantine": {"enabled": true}}"#);
+        let said = disable_quarantine_refusal(&words(&["-p", "task"]), &pinned);
+        assert!(said.is_some(), "the pin did not refuse the flag");
+        let said = said.unwrap_or_default();
+        assert!(said.contains(DISABLE_QUARANTINE), "{said:?}");
+        let file = pinned.path().map(|path| path.display().to_string());
+        assert!(
+            file.is_some_and(|file| said.contains(&file)),
+            "{said:?} does not name the managed file"
+        );
+        for text in [
+            r#"{"quarantine": {"enabled": false}}"#,
+            r#"{"sandbox": {"mode": "strict"}}"#,
+        ] {
+            let other = crate::test_support::pin_file("quarantine-no-pin", text);
+            assert_eq!(
+                disable_quarantine_refusal(&words(&["-p", "task"]), &other),
+                None,
+                "{text}"
+            );
         }
     }
 

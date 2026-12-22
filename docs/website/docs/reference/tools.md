@@ -22,7 +22,7 @@ full from its next request.
 
 | Tool | Routing | Content | Asks you? |
 |---|---|---|---|
-| [`read_file`](#read_file) | `path`, `path_ref`, `offset`, `limit` | none | only to trust a quarantined file |
+| [`read_file`](#read_file) | `path`, `path_ref`, `offset`, `column`, `limit` | none | only to trust a quarantined file |
 | [`list_files`](#list_files) | `directory`, `pattern`, `depth`, `read` | none | no |
 | [`search`](#search) | `pattern`, `directory`, `include`, `offset`, `case_sensitive`, `context`, `output`, `read` | none | no |
 | [`repo_map`](#repo_map) | `directory`, `budget` | none | no |
@@ -126,6 +126,7 @@ Reads a text file from the workspace and returns its lines.
 | `path` | workspace-relative path |
 | `path_ref` | a reference to a file whose name the planner was not shown, e.g. `ref:2` |
 | `offset` | 1-based line to start at |
+| `column` | 1-based character each line starts at, to read the rest of a line that was cut at 2,000 characters; defaults to 1 |
 | `limit` | maximum lines to return, capped so one read cannot fill the conversation |
 | `output_of` | in a `.ipynb` notebook, the number of a code cell, from 1 as a read shows them, to get that cell's saved outputs as a reference instead of the cells |
 
@@ -150,7 +151,7 @@ the directory they are given. `write_file` is not respelled, because a name that
 may be a new file rather than a miss, and neither is `repo_map`.
 
 Long files come back one page at a time, at most 2,000 lines and 100,000 characters, with each line
-shortened to 2,000 characters. A page of long lines ends at the last whole line that fits under the
+shortened to 2,000 characters. A line that was cut says which `column` reads the rest of it. A page of long lines ends at the last whole line that fits under the
 character cap. The result says so and gives the offset to continue from. A
 file that is not text is reported as binary, a picture being the exception. A UTF-16 or UTF-32
 file that begins with a byte order mark is shown decoded, and so is a file with a few bytes that
@@ -263,8 +264,9 @@ asked and the mode does not answer the offer, as in a one-shot run that is not i
 delegate is told that `read_file` has nothing to add. A file labelled
 trusted is one its label lets the planner read, which is usually a file you vouched for, and
 `read_file` shows its lines when the planner names its reference
-as `path_ref`. A picture or a PDF still comes back as a reference, as
-[above](#read_file), and so does a file that is no longer trusted when it is read. A run that is
+as `path_ref`. A picture or a PDF is attached to the next message, as
+[above](#read_file), and a file that is no longer trusted when it is read comes back as a
+reference. A run that is
 not offered `read_file` is not told to use it.
 
 A walk does not enter a fixed list of directories, at any depth, and its result does not say that it
@@ -398,8 +400,16 @@ names one file, the path is printed once above the rows and each row is `line:te
 Those lines are not matches: they count toward neither the match cap nor the offset. A separate cap
 bounds how many are
 returned, and a search that reached it says it is incomplete. The lines of one result, matches and
-context together, are also held to 20,000 characters. A result that reached that says so, and a
+context together, are also held to 16,000 characters. A result that reached that says so, and a
 match it left out is reached by the offset it names.
+
+A matching or context line is kept to its first 500 bytes. A row of a line that was cut ends with
+` … (line truncated)`, the marker [`read_file`](#read_file) writes after a line it cut, and the result
+says how many lines it cut and that `read_file` at the line number shows more of each, up to
+2,000 characters a line. A line over that is cut by `read_file` too, which says the `column` that reads the rest of it. The sentence names `read_file`
+only where the session is offered it, and is said beside the reference where the result is
+quarantined. A result with no cut line says nothing of it, and neither do `output: files` and
+`output: count`, which write no line.
 
 ### Files and counts
 
@@ -455,7 +465,7 @@ that is shown as far as its whole lines fit and marked as cut, and the next `ski
 with its message and diff, a tag with its message and then its commit, or a file or directory at a
 revision. A file is printed from `offset` for at most `limit` lines, and one that stopped with lines
 left names the `offset` that prints the next of them. `offset` and `limit` given to any other
-question are refused. `diff` compares two commits. Two edits far apart in a file show as two hunks, and a one-line change in a file of up to 4 MiB prints its hunk at the line numbers the file has. A side past 4 MiB is described by its size and named with `read_file` on the working copy and `run`, and a file past 1 MiB that a `search` would read is described by its size and named with the `search` tool on the working copy and `run`, each only where the session holds it. Where a stretch of a file cannot be lined up, the answer says which line ranges differ and gives the lines removed and added as upper limits. A merge is shown without a diff and says which diff to ask for.
+question are refused. `diff` compares two commits. A `diff`, a `show` of a commit or a tag, and a `show` of a file stop at 20,000 bytes: a diff ends at the last file it holds whole and says it was cut, so a `path` or a range narrows it, and a file's lines end at a whole line with the `offset` of the next. Two edits far apart in a file show as two hunks, and a one-line change in a file of up to 4 MiB prints its hunk at the line numbers the file has. A side past 4 MiB is described by its size and named with `read_file` on the working copy and `run`, and a file past 1 MiB that a `search` would read is described by its size and named with the `search` tool on the working copy and `run`, each only where the session holds it. Where a stretch of a file cannot be lined up, the answer says which line ranges differ and gives the lines removed and added as upper limits. A merge is shown without a diff and says which diff to ask for.
 `tags` lists tags newest version first, as `git tag --sort=-v:refname` does, and given a revision
 only those it reaches, as `--merged` does. `search` prints the lines `pattern` matches in the files
 at a revision, as `git grep -n` does. Both page with `skip` as a log does.
@@ -502,7 +512,7 @@ configuration file, `core.worktree`, or a `.git` that is a file, is declined wit
 A revision that names a ref under `worktrees/` or `main-worktree/`, which lives in another
 worktree's directory, is declined the same way.
 So is a status over a split or sparse index, a bare repository, or ignore and attributes files
-named outside the repository. An answer cut by the count, by 2,000 lines, or by the search
+named outside the repository. An answer cut by the count, by 2,000 lines, by 20,000 bytes, or by the search
 deadline says it was cut.
 
 ## `lsp`
@@ -1133,12 +1143,12 @@ of capabilities, and gets back one report.
 | `worker` | reading, running programs, asking a language server, writing files, and calling the [MCP servers](../customize/mcp-servers.md) its parent may | finishing a sub-task |
 
 The call answers as soon as the delegate has been approved, so the planner has its round back while
-the work goes on behind it, and what the delegate says arrives on its own later. Several delegates
+the work goes on, and what the delegate says arrives later. Several delegates
 can be going at once, each numbered in the order the turn started them, and every report says whose
 work it describes.
 
 When the planner ends a round with delegates still working, by default the turn asks it again as soon
-as the first one ends, or as soon as you send a line, and puts the reports that have come in in front of it. The
+as the first one ends, or as soon as you send a line, and puts the reports in front of it. The
 other delegates keep working. If the planner has nothing to do with a report it ends its round again
 naming what is outstanding, and the turn waits for the next delegate to end. The turn does not end
 until the last delegate has.
@@ -1187,7 +1197,7 @@ what it is doing.
 **`each` fans one task out**, so the shared half is written once and only the differing part (one
 path per entry, say) is repeated. Every delegate it starts is one like any other: it is approved on
 its own, takes its own number, and holds its own copy of what you vouched for, so a fan-out is
-several runs rather than one run several times. A call naming more than eight, or naming none, is
+several runs. A call naming more than eight, or naming none, is
 refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
 unless [`maxRunningDelegates`](../customize/configuration.md#maxrunningdelegates) says otherwise)
 part-way starts the ones that fit and says how many did not start, and why.
@@ -1251,7 +1261,8 @@ to you, replaces nothing on your screen, and reaches no host.
 A call to one of those tools is refused before anything runs or anyone is asked. What it could not
 settle goes in the report, and the planner asks.
 
-A delegate can call this tool itself, down to three levels below the turn. One at the bottom
+A delegate can call this tool itself, down to three levels below the turn (or
+[`maxDelegateDepth`](../customize/configuration.md#maxdelegatedepth) levels). One at the bottom
 cannot, and nor can one whose [definition](../customize/agents.md) names its tools and
 leaves this one out. A call from either is refused. Every delegate in the tree counts against the
 turn's one ceiling, and each is approved and narrowed by the run that started it.
@@ -1264,6 +1275,26 @@ The confirmation for a write shows the path and the diff, as it always does, but
 a delegate rather than the turn is asking. With several running, reading only the prompt means
 approving a change whose reason is one of the tasks you did not read.
 :::
+
+## A delegate's model and effort
+
+A [`spawn_agent`](#spawn_agent) call's `model` names the model each delegate runs on, and `effort`
+the level it runs at, in place of its [definition's](../customize/agents.md). A delegate runs on
+what the call names, else its definition's, else the turn's, and nothing picks a model from the
+task. A string applies to every delegate of the call. A list must be as long as `each` and gives
+each delegate its own value, in the order of `each`. `inherit`, as the string or as an element, in
+any case, names no value for its delegate, so it keeps its definition's or the turn's: in
+`"effort": ["inherit", "high"]` the first delegate keeps its definition's level and the second runs
+at `high`.
+
+The names a call may give are `opus`, `sonnet`, `haiku`, the keys of
+[`modelNames`](../customize/configuration.md#modelnames) in your own settings, and each model a
+loaded definition names. Any other name is refused, the refusal lists the names, and nothing starts.
+The levels are `low`, `medium`, `high`, `xhigh` and `max`, and any other word is refused the same
+way. The values are read only while the run has met no untrusted content, and a value taken from
+private content is refused. The audit trail's record of a delegate's start names the model and
+effort the call or its definition chose, where either chose one. The record of its end names the
+model and effort it ran on.
 
 ## `load_skill`
 
@@ -1317,7 +1348,7 @@ the query rather than widening it. See [Skills](../customize/skills.md).
 ## `load_tool`
 
 Loads a tool the turn holds back, so that its full definition is sent from the planner's next
-request to the end of the turn.
+request for the rest of the session.
 
 | Parameter | |
 |---|---|
@@ -1335,6 +1366,13 @@ the planner is told the listed names are the only ones. A load asks nobody. A ca
 tool before it is loaded is refused with the sentence to load it first, and runs nothing and asks
 nobody. A loaded tool is still asked about as it would have been.
 
+A tool stays loaded in the turns after the one that loaded it, so the planner does not load it
+again. Each later turn sends it from its first request, after `load_tool` and in the order the
+tools were loaded. A tool the later turn would not offer, such as a server tool whose server was
+removed, is not sent and is refused as before. `/clear` and a new session start with nothing
+loaded, a resumed session keeps what it had loaded, and a delegate that builds its own tool list is
+not given the tools you loaded.
+
 A name in a [definition's](../customize/agents.md) `tools:` line or in `--tools` is sent in full,
 so a turn whose list such a line settled holds nothing back. A tick of a self-paced loop is sent
 [`schedule_next`](#schedule_next) in full, and a turn in plan mode is sent
@@ -1350,7 +1388,8 @@ those results name it directly.
 
 The tool list is the front of what the model provider caches, so the request after a load writes
 the cache from the end of the list it had before. A loaded definition is added after every tool
-already sent, so the rest of that cached text is unchanged.
+already sent, so the rest of that cached text is unchanged. A later turn sends the tools loaded
+earlier in the same order, so its first request reads the same cached list.
 
 ## `ask_user`
 
@@ -1528,8 +1567,12 @@ turn, what that turn looks at, and that it does not set the wait itself. In a on
 again unchanged.
 
 The wait is held between a second and an hour **before** it is reported back, so the number the
-planner is told is the number it is getting. A call missing the delay (unless it sets `stop`) or the verdict is refused rather
-than filled in, since the count of quiet ticks you are shown is built from the verdict. `reason`
+planner is told is the number it is getting. The description and the confirmation also say how long
+a wait can be before the next run writes the whole conversation to the prompt cache again: 270
+seconds with [`promptCacheTtl`](../customize/configuration.md#promptcachettl) unset or `5m`, and
+3570 with `1h`. A wait over that is kept as asked, since a long wait can be the right one, and the
+confirmation says what it costs. A call missing the delay (unless it sets `stop`) or the verdict is
+refused rather than filled in, since the count of quiet ticks you are shown is built from the verdict. `reason`
 reaches your screen and stops there.
 
 ## `watch_file`
@@ -1686,7 +1729,10 @@ second call for the same kind replaces the first, and the link is written to the
 drawn in the info panel. A call from a context that has met something untrusted is refused, and a
 delegate is not offered the tool. The tool is offered only in the terminal interface and the desktop
 app, which keep the link. It is not offered by `bravebot -p`, the plain loop or a goal run, and an
-[incognito](../using/incognito.md) session, which saves nothing, is not offered it either.
+[incognito](../using/incognito.md) session, which saves nothing, is not offered it either. Its
+description also says that an item the planner creates with a command is not recorded by this tool:
+the session takes its link from the next command that names the number, and the creating `run`'s
+result says so ([`run`](run-tool.md#a-creation-that-no-session-link-follows)).
 
 ---
 
@@ -1719,6 +1765,28 @@ The target is a name, so a name that no session has, that two sessions have, tha
 or that belongs to a session no process is running is refused, and so is a text over the limit. A
 refusal does not ask you. A turn may put at most ten messages to one session, counting the ones you
 declined. A session that has met content nobody vouched for sends nothing at all.
+
+A delegate of a team board with `swarm` on has its own `message_session`, for the other tasks of the
+board. Besides `target`, it takes `to`: a list of up to 16 task ids, or `*` for every other task of
+its routes whose delegate has not ended. Each task is checked on its own, one refusal stops none of
+the others, and the answer says which were accepted and which refused. Accepted means the message is
+held for that task, not that it was read: a delegate that ends first never reads it. The sender the
+receiver sees is always the one bravebot started, whatever the text says.
+
+On a shared-goal board (`goal`, `peer_count` and `kind` given to `team_board`) the planner may also
+give `groups`: a list of up to 8 groups, each with a `name` of at most 32 characters, written as a
+task id is, and `members`, 2 to 32 distinct ids among `peer-1` to `peer-N`. A delegate that is a
+member sends to a group with `group` in place of `target` and `to`; the text goes to the other
+members whose delegate has not ended. A delegate that is not a member, and a name that is no group,
+get the same refusal and nothing is sent. `groups` is refused on the `tasks` form. A group decides
+who may send to whom and nothing else: it does not isolate files, so peers working in one checkout
+can still read and write each other's files.
+
+The delegates of a shared-goal board are also offered `wait_for_message`, with one parameter,
+`timeout_seconds`, a whole number from 1 to 120 (30 when left out); a number outside that is refused.
+It waits for a message to the delegate's task and answers `message`, `timeout` or `cancelled`. It
+takes nothing out of the inbox: a message that ends the wait reaches the delegate once, with its
+next request, and a stop ends the wait at once and leaves held messages held.
 
 ---
 

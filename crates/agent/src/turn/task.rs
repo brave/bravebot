@@ -217,6 +217,14 @@ pub struct Task {
     /// Supplied by the session, which holds it across turns and resume. Empty by default, which is
     /// a caller that keeps nothing between turns: every turn then injects afresh.
     pub injected_facts: std::collections::BTreeSet<String>,
+    /// The tools the planner loaded with `load_tool` earlier in this session, in the order it
+    /// loaded them, which the turn offers from its first request (TOOL-8).
+    ///
+    /// Names only select among the tools the turn holds back: a name the turn does not hold back
+    /// is ignored. A delegate that inherited its parent's list is sent it as it was, so it ignores
+    /// them all. Supplied by the session, which holds them across turns. Empty by default, which
+    /// is a caller that keeps nothing between turns.
+    pub loaded_tools: Vec<String>,
     /// The user's instruction. The only trusted input.
     pub prompt: String,
     /// Why this prompt exists, where nobody typed it.
@@ -228,6 +236,10 @@ pub struct Task {
     /// Whether the driver wrote this prompt and no person typed it, which the view of the request
     /// says of it. Set only by a caller that composed the line itself.
     pub driver_wrote_the_prompt: bool,
+    /// Whether the prompt is a task a voice model handed over from microphone audio and the person
+    /// confirmed with a key. Such a prompt is also written by the driver for `@path` purposes, so
+    /// a spoken name vouches for no file, and is recorded and labelled as the voice model's words.
+    pub from_a_voice_task: bool,
     /// Whether a question put to this run reaches nobody, as in a one-shot run (ASK-7). Set only by
     /// a caller that knows, from how it was started, that it has no one to ask; the system prompt
     /// then tells the planner to say in its reply what the person can do on another run (TURN-16).
@@ -419,6 +431,10 @@ pub struct Task {
     /// The owner and repository a bare issue or pull request number in a command is read as
     /// belonging to: the session's own `/pr` or `/issue` link, where it has one (PANEL-16).
     pub default_repository: Option<(String, String)>,
+    /// Which of the session's links its record holds, as two booleans and never an address. A
+    /// creation is told how the session learns its number only where the record holds no link of
+    /// that kind (PANEL-18). Supplied per turn by the front end, and empty where it keeps none.
+    pub held_links: crate::links::HeldLinks,
     /// The model to request, when the user has chosen one.
     ///
     /// `None` means the configured default applies. Supplied per turn rather than read here for
@@ -646,6 +662,14 @@ pub struct Task {
     /// and a settings key, and which of them won is the caller's business.
     /// `bravebot_core::vetting::auto` is the rule they resolve it with.
     pub auto_vetting: bool,
+    /// Whether the session was started with quarantine off, so that nothing is held from the
+    /// planner: no vetting, no processor tools, no trust boundary on what it reads.
+    ///
+    /// `false` by default, which is every caller that says nothing. The caller reads it once from
+    /// the session's own record (`Handle::quarantine_off`), which was set at the start from the home
+    /// settings and is never read again. A delegate takes its parent's value from the parent's
+    /// policy and reads no setting.
+    pub quarantine_off: bool,
     /// What the context of each delegate this turn starts has met before its first round.
     ///
     /// `Trusted`, since a delegate begins from an empty conversation and a run whose own context
@@ -799,10 +823,12 @@ impl Task {
             // A line somebody typed until a caller says what composed it.
             composed: None,
             driver_wrote_the_prompt: false,
+            from_a_voice_task: false,
             nobody_answers: false,
             open_loops: None,
             shows_open_loops: false,
             injected_facts: std::collections::BTreeSet::new(),
+            loaded_tools: Vec::new(),
             files: Vec::new(),
             attachments: Vec::new(),
             dropped_text: Vec::new(),
@@ -836,6 +862,7 @@ impl Task {
             inherited: None,
             front_end: None,
             default_repository: None,
+            held_links: crate::links::HeldLinks::default(),
             model: None,
             effort: None,
             variant: None,
@@ -874,6 +901,7 @@ impl Task {
             began_in: None,
             // Asking too: nobody has said a check's word may stand in for an answer.
             auto_vetting: false,
+            quarantine_off: false,
             delegates_have_met: bravebot_core::label::Integrity::Trusted,
             // Nothing said about either destination, which is a caller that read no settings
             // file. Empty is a value the block can carry and this is not it.
@@ -953,6 +981,17 @@ impl Task {
         self
     }
 
+    /// Say that this prompt is a task a voice model handed over from microphone audio, which the
+    /// person confirmed with a key before the turn.
+    ///
+    /// Only a caller that asked the person first may say so. The prompt is not the person's typing,
+    /// so no `@path` in it vouches for a file, and it is recorded and shown to the planner as a
+    /// voice model's words and not as a sentence the program wrote.
+    pub fn from_a_voice_task(mut self) -> Self {
+        self.from_a_voice_task = true;
+        self.written_by_the_driver()
+    }
+
     /// Say that the caller shows the open loops, and tell the planner of `loops` at the start of
     /// the turn where there is something to say (OPEN-3, OPEN-4).
     pub fn with_open_loops(mut self, loops: Option<Loops>) -> Self {
@@ -1026,6 +1065,13 @@ impl Task {
     /// Name the kept facts the session has already injected (RECALL-9).
     pub fn with_injected_facts(mut self, injected: std::collections::BTreeSet<String>) -> Self {
         self.injected_facts = injected;
+        self
+    }
+
+    /// Name the tools the session has loaded with `load_tool`, in the order they were loaded
+    /// (TOOL-8).
+    pub fn with_loaded_tools(mut self, loaded: Vec<String>) -> Self {
+        self.loaded_tools = loaded;
         self
     }
 
@@ -1144,6 +1190,13 @@ impl Task {
     /// the session has a link that names one (PANEL-16).
     pub fn with_default_repository(mut self, owner: &str, repo: &str) -> Self {
         self.default_repository = Some((owner.to_string(), repo.to_string()));
+        self
+    }
+
+    /// Say which links the session's record holds, so a creation is told how the session learns its
+    /// number only where the record has no link of that kind (PANEL-18).
+    pub fn with_held_links(mut self, held: crate::links::HeldLinks) -> Self {
+        self.held_links = held;
         self
     }
 
@@ -1446,6 +1499,16 @@ impl Task {
     /// reason nothing here reads `$HOME`.
     pub fn with_auto_vetting(mut self, auto: bool) -> Self {
         self.auto_vetting = auto;
+        self
+    }
+
+    /// Say whether the session was started with quarantine off.
+    ///
+    /// The caller passes the session's stored value (`Handle::quarantine_off`, or
+    /// `Record::quarantine_off` on a resume). Nothing here reads a file or a setting. A delegate's
+    /// task gets the parent's value from the parent's policy and is not given this by a caller.
+    pub fn with_quarantine_off(mut self, off: bool) -> Self {
+        self.quarantine_off = off;
         self
     }
 

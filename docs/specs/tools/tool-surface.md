@@ -9,10 +9,12 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 268
+      - crates/agent/src/tools.rs: 273
       - crates/agent/src/tools/image_generate.rs: 31
-      - crates/agent/src/tools/message.rs: 22
-      - crates/agent/src/tools/team_board.rs: 8
+      - crates/agent/src/tools/message.rs: 32
+      - crates/agent/src/tools/team_board.rs: 11
+      - crates/agent/src/tools/wait_for_message.rs: 2
+      - crates/agent/src/tools/work_items.rs: 11
       - crates/agent/src/tools/link.rs: 6
       - crates/agent/src/tools/recall.rs: 29
       - crates/agent/src/tools/web_search.rs: 8
@@ -40,7 +42,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 
 | Tool | Routing arguments | Content arguments | Result |
 |---|---|---|---|
-| [`read_file`](read-file.md) | `path`, `path_ref`, `offset`, `limit` | none | the lines, or a reference |
+| [`read_file`](read-file.md) | `path`, `path_ref`, `offset`, `column`, `limit` | none | the lines, or a reference |
 | [`list_files`](list-files.md) | `directory`, `pattern`, `depth`, `read` | none | the paths, or a reference per entry |
 | [`search`](search.md) | `pattern`, `directory`, `include`, `offset`, `case_sensitive`, `context`, `output`, `read` | none | matching lines, files or counts, or a reference |
 | [`repo_map`](repo-map.md) | `directory`, `budget` | none | the map text, from files a person vouched for |
@@ -61,13 +63,15 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`image_generate`](image-generate.md) | `path`, `output_format`, `frame_count`, `frame_duration_ms` | `prompt` | the path, byte count, and model |
 | [`load_skill`](load-skill.md) | `name` | none | the skill's text |
 | [`search_skills`](search-skills.md) | `query` | none | matching skills' names and descriptions, or a count of further matches |
-| [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request |
+| [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request for the rest of the session |
 | [`todo_write`](todo-write.md) | none | `todos` | confirmation |
-| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies` | the task count and the ids that start at once |
+| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `peer_count`, `open_work`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal` | the task count and the ids that start at once |
+| [`work_items`](team-board.md#TEAMBOARD-9) (offered only to the delegates of a shared-goal board with `open_work`) | `action`, `item` | `title`, `description` | the list, or whether the change was made |
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |
 | [`advisor`](advisor.md) | none | `question` | the advisor's reply |
-| [`message_session`](../session-messages.md#MSG-1) | `target` | `text` | confirmation that the message is queued in the other session's process |
+| [`message_session`](../session-messages.md#MSG-1) | `target`, `to`, `group` (a delegate of a team board only, [DELEGATE-56](../delegation.md#DELEGATE-56), [DELEGATE-57](../delegation.md#DELEGATE-57)) | `text` | confirmation that the message is queued in the other session's process |
+| [`wait_for_message`](team-board.md#TEAMBOARD-10) (offered only to the delegates of a shared-goal board, [DELEGATE-57](../delegation.md#DELEGATE-57)) | `timeout_seconds` | none | `message`, `timeout` or `cancelled` |
 | [`ask_user`](ask-user.md) | `questions` | none | what the user answered |
 | [`request_path`](request-path.md) | `path`, `write` | none | what the person answered |
 | [`propose_plan`](../permission-modes.md#MODE-14) | `plan` | none | what the person answered, and whether plan mode ended |
@@ -313,9 +317,12 @@ background and remind a later turn of a kept job name `job_output` only where th
 and keep the sentence not to start the job again. The note on a file past the size cap that
 `read_git` shows, in a file, a diff or a show of a commit, names `read_file` and `run`, in a search
 names `search` and `run`, the note on a line a show of a file shortened names `run`, and the heading
-over the files it could not compare names `run`, each only where the list holds them. The refusal of an empty `old_text` names
+over the files it could not compare names `run`, each only where the list holds them. The sentence a
+`search` writes about the lines it cut names `read_file` only where the list holds it, and ends
+after the marker without it ([SEARCH-16](search.md#SEARCH-16)). The refusal of an empty `old_text` names
 `write_file`, the refusal of an untrusted file by `edit_file` names `write_file`, `run` and
 `read_file` ([EDIT-2](edit-file.md#EDIT-2)), the refusal of an editor names `edit_file`, the
+refusal of a line of more than 8,192 bytes names `write_file` and `edit_file`, the
 refusal of `read_output` for a
 reference no program printed names `vet_content`, the refusals of `vet_content` and the empty-`reads`
 error of `spawn_processor` name `spawn_processor` and `write_file`, the refusal of `lsp` for a server
@@ -444,6 +451,8 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_output_description_names_vet_content_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::the_descriptions_of_the_processor_and_read_output_follow_the_tools_a_turn_is_offered`
 `verified-by: bravebot_agent::turn::a_delegate_is_not_told_to_use_a_tool_it_is_not_offered`
+`verified-by: bravebot_agent::turn::a_cut_line_sentence_names_read_file_only_for_a_turn_offered_it`
+`verified-by: bravebot_agent::turn::sentences::lines_cut_are_counted_beside_the_reference_and_none_cut_means_no_note`
 `verified-by: bravebot_agent::turn::the_refusal_to_edit_an_untrusted_file_names_only_the_tools_the_turn_is_offered`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_fetch_description_names_only_the_tools_the_list_holds`
@@ -493,6 +502,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_stopped_answer_names_only_the_arguments_its_question_takes`
 `verified-by: bravebot_agent::replace::the_empty_pattern_refusal_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::cmdline::the_refusal_of_an_editor_names_edit_file_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_long_line_says_its_length_and_to_use_a_file`
 `verified-by: bravebot_agent::confine::tests::no_sentence_names_request_path_where_the_list_lacks_it`
 `verified-by: bravebot_agent::confine::tests::the_profile_line_names_request_path_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::turn::a_quarantined_run_result_names_no_tool_the_definition_was_not_offered`
@@ -549,9 +559,20 @@ server's tools are offered by name, against their `alias:tool` ([SERVERS-16](../
 A name one character out, in another case, or a prefix of one loads nothing
 ([LOAD-2](load-skill.md#LOAD-2)), and the planner is told that the listed names are the only ones. A
 load asks nobody. It offers the tool's definition as it was written when the turn started
-([TOOL-6](#TOOL-6)), from the next request to the end of the turn, appended after every tool
-already offered, so the list in front of it is sent unchanged. From the next request a result whose
-situation is the loaded tool's names the tool itself and does not send the planner to `load_tool`.
+([TOOL-6](#TOOL-6)), from the next request for the rest of the session, appended after every tool
+already offered, so the list in front of it is sent unchanged. The planner is told so in the load's
+answer and in `load_tool`'s description, and does not load the tool again. The turn hands back the
+names it loaded, in the order it loaded them, and a client passes them to each later turn of the
+session. Such a turn offers a name it was passed from its first request, after `load_tool` and in that
+order, only where it holds the tool back and would offer it by name; any other name is ignored, so it
+is neither offered nor an error, and a call to it is refused as an unknown name is. A delegate's turn
+is not passed them: a delegate with its own list loads for itself, and one that inherited its
+parent's list is sent it as it was. A delegate with its own list is told in the load's answer and in
+`load_tool`'s description that a load lasts until it finishes its task, since its loads are not handed
+back to the session's record. A session's loads end with the session: `/clear` and a new
+session start with none, and a resumed session keeps the names its record holds. From the first
+request a result whose situation is a loaded tool's names the tool itself and does not send the
+planner to `load_tool`.
 A loaded tool takes `why` and lists it as required, as
 every tool does ([TOOL-5](#TOOL-5)). A call to a held-back tool that is not loaded is refused
 ([TOOL-3](#TOOL-3)).
@@ -567,10 +588,33 @@ is read to decide it.
 
 **Known cost.** The tool list is the front of the cached prefix, so the request after a load writes
 the cache from the first byte past the tools it held before. Appending the loaded definition keeps
-the earlier list identical, so only that one request pays the write.
+the earlier list identical, so only that one request pays the write. A later turn of the session
+sends the loaded tools after `load_tool` from its first request, so its list is the previous turn's
+last list and it writes no more of the cache for them.
 
 `verified-by: bravebot_agent::deferred_tools::a_turns_first_request_offers_the_core_list_in_full_and_the_rest_by_name`
 `verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_offered_from_the_next_request_to_the_end_of_the_turn_and_asks_why`
+`verified-by: bravebot_agent::deferred_tools::a_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next`
+`verified-by: bravebot_agent::deferred_tools::a_retained_name_the_turn_does_not_hold_back_offers_nothing`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_is_not_loaded_where_the_server_is_offered_in_full`
+`verified-by: bravebot_agent::mcp::a_retained_name_the_server_does_not_list_offers_nothing`
+`verified-by: bravebot_agent::mcp::a_retained_server_tool_named_twice_is_offered_and_handed_back_once`
+`verified-by: bravebot_agent::deferred_tools::a_delegate_sends_the_list_of_a_turn_that_offered_the_tools_the_session_loaded`
+`verified-by: bravebot_agent::deferred_tools::a_delegate_with_its_own_list_is_not_given_the_tools_the_session_loaded`
+`verified-by: bravebot_agent::deferred_tools::a_loaded_tool_is_named_directly_in_a_later_result`
+`verified-by: bravebot_agent::deferred_tools::the_description_and_the_answer_of_a_load_say_it_lasts_for_the_session`
+`verified-by: bravebot_agent::deferred_tools::a_delegate_is_not_told_its_load_lasts_for_the_session`
+
+`verified-by: bravebot_cli::running::a_tool_loaded_in_one_round_of_a_goal_run_is_offered_from_the_first_request_of_each_later_round`
+`verified-by: bravebot_cli::running::a_tool_loaded_on_one_line_is_offered_from_the_first_request_of_each_later_line`
+`verified-by: bravebot_cli::running::a_tool_loaded_on_one_plain_line_is_offered_from_the_first_request_of_the_next`
+`verified-by: bravebot_cli::running::a_continued_run_offers_the_tool_the_session_loaded_from_its_first_request`
+`verified-by: bravebot_session::sessions::the_loaded_tools_survive_resume_in_order`
+`verified-by: bravebot_session::sessions::an_old_record_reads_with_no_loaded_tools`
+`verified-by: bravebot_tui::app::tests::instructions::clearing_empties_the_loaded_tools`
+`verified-by: bravebot_tui::app::tests::instructions::a_turn_is_begun_with_the_tools_the_record_holds_as_loaded`
+`verified-by: bravebot_tui::app::tests::instructions::a_tool_the_planner_loads_in_a_turn_is_held_by_the_record_afterwards`
+`verified-by: bravebot_ui_bridge::goal_tests::a_tool_loaded_in_one_desktop_turn_is_offered_in_full_from_the_first_request_of_the_next`
 `verified-by: bravebot_agent::deferred_tools::a_load_leaves_the_tools_offered_before_it_unchanged`
 `verified-by: bravebot_agent::deferred_tools::a_name_close_to_a_held_back_tool_loads_nothing`
 `verified-by: bravebot_agent::deferred_tools::a_call_to_a_held_back_tool_is_refused_runs_nothing_and_asks_nobody`

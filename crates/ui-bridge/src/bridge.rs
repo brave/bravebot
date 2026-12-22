@@ -544,9 +544,27 @@ impl Bridge {
                 let directory = request.optional_string("directory").map(PathBuf::from);
                 let config =
                     crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
-                Ok(crate::models::list(&config, &self.emitter, request.id))
+                let mut listed = crate::models::list(&config, &self.emitter, request.id);
+                crate::models::report_pick(
+                    &mut listed,
+                    &config,
+                    &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
+                );
+                Ok(listed)
             }
             "models.startOn" => self.models_to_start_on(request),
+            "model.set" => {
+                let directory = request.optional_string("directory").map(PathBuf::from);
+                let config =
+                    crate::settings::config(directory.as_deref(), self.settings.as_deref())?;
+                crate::models::record(
+                    request,
+                    &config,
+                    &crate::settings::layers(directory.as_deref(), self.settings.as_deref()),
+                    directory.as_deref(),
+                )
+            }
             "session.list" => self.list(request),
             "background.list" => Ok(crate::background::list(
                 &mut self.background_reader,
@@ -882,9 +900,11 @@ impl Bridge {
     /// decides it.
     ///
     /// The model in force is the `model` the window picked for the conversation, else the session's
-    /// recorded one, else the configured default. Either of the first two is a model named, which is
-    /// never asked about. Where the model in force is served, or no sign-in is stored, the answer is
-    /// `{asks: false}` and no account is asked for its listing.
+    /// recorded one, else the one a turn naming none is asked on ([`Self::model_in_force`]): the pick
+    /// recorded with `/model` where it is in force, and otherwise the configured default. Either of
+    /// the first two is a model named, which is never asked about, except that a session's is not
+    /// where it is the configured default. Where the model in force is served, or no sign-in is
+    /// stored, the answer is `{asks: false}` and no account is asked for its listing.
     fn models_to_start_on(&self, request: &Request) -> Result<Value, Failure> {
         let open = self
             .open
@@ -892,6 +912,11 @@ impl Bridge {
             .ok_or_else(Failure::no_such_session)?;
         let picked = crate::models::selection(request.params.get("model"))?;
         let config = crate::settings::config(Some(&open.project), self.settings.as_deref())?;
+        let in_force = picked
+            .clone()
+            .or_else(|| open.model.clone())
+            .or_else(|| self.model_in_force(&open.project).0)
+            .unwrap_or_else(|| config.default_model.clone());
         // A session records the model its turn ran on, which is the default where nothing was
         // picked; that is no model named, so a default the session ran on still asks.
         let named = picked.or_else(|| {
@@ -899,8 +924,7 @@ impl Bridge {
                 .clone()
                 .filter(|model| model != &config.default_model)
         });
-        let in_force = named.as_deref().unwrap_or(&config.default_model);
-        let serving = crate::models::serving(&config, in_force);
+        let serving = crate::models::serving(&config, &in_force);
         Ok(
             match bravebot_agent::backend::accounts_to_ask(&serving, named.as_deref()) {
                 Some(accounts) => crate::models::to_start_on(&config, accounts),
@@ -1293,17 +1317,18 @@ impl Bridge {
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
-        // The definition's own model is what its turns ask for, so it goes before the session's.
+        // The definition's own model is what its turns ask for, so it goes before the rest. Then
+        // the model the window's chat is on, which its next turn sends, so a pick made for that chat
+        // alone, or a pick recorded elsewhere since it opened, does not part the two; then the
+        // session's, and a session that names none reports the model a turn would be asked on
+        // (BACKEND-11).
         let model = open
             .standing
             .model()
             .map(str::to_string)
+            .or_else(|| request.optional_string("model"))
             .or_else(|| open.model.clone())
-            .or_else(|| {
-                crate::settings::config(Some(&open.project), self.settings.as_deref())
-                    .ok()
-                    .map(|config| config.default_model)
-            });
+            .or_else(|| self.model_in_force(&open.project).0);
         let mut status = json!({
             "project": open.project.display().to_string(),
             "folders": open
@@ -1482,6 +1507,35 @@ impl Bridge {
         ))
     }
 
+    /// Whether a NEW session in `project` opens with quarantine off: the home layer's setting of
+    /// the day, which no project file can turn on. A resumed or forked session never calls this:
+    /// it takes the value stored with its record.
+    fn quarantine_off_for_a_new_session(&self, project: &std::path::Path) -> bool {
+        bravebot_session::store::quarantine_off_for(
+            false,
+            false,
+            crate::settings::quarantine_off(&crate::settings::layers(
+                Some(project),
+                self.settings.as_deref(),
+            )),
+        )
+    }
+
+    /// The model a turn naming none would be asked on in `directory`, and the sentence saying a
+    /// recorded pick was set aside where it was: the pick recorded with `/model` (the one recorded
+    /// for `directory` with `/model project` where it has one) where the settings
+    /// do not outrank it and something serves it, and otherwise the configured model
+    /// ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). No model where the configuration
+    /// does not load.
+    fn model_in_force(&self, directory: &Path) -> (Option<String>, Option<String>) {
+        let Ok(config) = crate::settings::config(Some(directory), self.settings.as_deref()) else {
+            return (None, None);
+        };
+        let settings = crate::settings::layers(Some(directory), self.settings.as_deref());
+        let (model, set_aside) = crate::models::in_force(&config, &settings, Some(directory));
+        (model.or(Some(config.default_model)), set_aside)
+    }
+
     /// Everything a front-end needs to draw a session it did not watch happen.
     fn recount(
         &self,
@@ -1499,9 +1553,11 @@ impl Bridge {
 
         let todos = todos_json(&record.todo_rows());
 
+        let (model, set_aside) = self.model_in_force(directory);
         json!({
             "session": handle,
-            "model": crate::settings::config(Some(directory), self.settings.as_deref()).ok().map(|config| config.default_model),
+            "model": model,
+            "modelSetAside": set_aside,
             "record": {
                 "id": record.id,
                 "directory": record.directory,
@@ -1548,6 +1604,10 @@ impl Bridge {
                 crate::FRONT,
             ),
             "autoVetting": auto_vetting,
+            // Whether this session runs with quarantine off, as stored with its record: a front end
+            // shows the notice when it is true (the desktop window does not yet). Never read from
+            // today's setting for a resume.
+            "quarantineOff": record.quarantine_off,
             "permissionMode": self.permission_mode_of(handle),
             "bypassReachable": self.bypass_reachable(handle),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(directory, None)),
@@ -1636,6 +1696,10 @@ impl Bridge {
         state.spend_limit = self.spend_limit(&directory);
         state.directories = additional;
         state.handed_off_from = handed_off_from;
+        // A new session: the home setting of the day, stored with the record the first turn
+        // writes, and given to every turn's task.
+        let quarantine_off = self.quarantine_off_for_a_new_session(&directory);
+        state.quarantine_off = quarantine_off;
         let handle =
             self.mint(self.opened_new(&directory, state, opening.answered, opening.keeping));
 
@@ -1646,13 +1710,16 @@ impl Bridge {
         // A kept yes answered the trust question, and the person who gave it is here (TRUST-23).
         self.settle_questions(&handle, bravebot_agent::opening::Whence::Asked);
 
+        let (model, set_aside) = self.model_in_force(&directory);
         let mut made = json!({
             "session": handle,
             "settingsRules": rules,
-            "model": crate::settings::config(Some(&directory), self.settings.as_deref()).ok().map(|config| config.default_model),
+            "model": model,
+            "modelSetAside": set_aside,
             "directory": directory.display().to_string(),
             "branch": branch,
             "autoVetting": auto_vetting,
+            "quarantineOff": quarantine_off,
             "scratch": self.scratch_report(&handle),
             "permissionMode": self.permission_mode_of(&handle),
             "bypassReachable": self.bypass_reachable(&handle),
@@ -1852,6 +1919,11 @@ impl Bridge {
         let rules = rules_json(&opening.trust);
 
         let mut begun = self.begin_unique(&project)?;
+        // A fork carries on the session it was cut from: the parent's stored value, never today's
+        // setting.
+        let quarantine_off =
+            bravebot_session::store::quarantine_off_for(true, parent.quarantine_off(), false);
+        begun = begun.with_quarantine_off(quarantine_off);
         begun.inherit_rewind_warnings(&parent);
         // The fork's record names the service that answered the parent until a turn of its own
         // replaces it, as the record a terminal fork copies does (SESSION-11).
@@ -1879,6 +1951,7 @@ impl Bridge {
                     );
                     // The map is the parent's, so what the mode answered in it is still the mode's.
                     forked.answered_by_mode = by_mode;
+                    forked.quarantine_off = quarantine_off;
                     forked.work = work;
                     forked.written = written;
                     forked.agent = agent;
@@ -1950,6 +2023,7 @@ impl Bridge {
             "todos": todos_json(&todos),
             "trust": { "known": known, "rules": if known { Value::from(rules) } else { Value::Null } },
             "autoVetting": auto_vetting,
+            "quarantineOff": quarantine_off,
             "permissionMode": self.permission_mode_of(&child),
             "bypassReachable": self.bypass_reachable(&child),
             "sandboxMode": wire::sandbox_mode_name(self.sandbox_mode_in(&project, None)),
@@ -6606,6 +6680,20 @@ fn work(work: Work) {
         .with_spend_limit(state.spend_limit.clone(), state.tokens)
         // This front end writes the links `set_link` records to the session record (SETLINK-2).
         .keeping_links(true)
+        .with_held_links(
+            state
+                .handle
+                .as_ref()
+                .map(|stored| bravebot_agent::links::HeldLinks {
+                    issue: stored
+                        .link(bravebot_session::sessions::Link::Issue)
+                        .is_some(),
+                    pull_request: stored
+                        .link(bravebot_session::sessions::Link::PullRequest)
+                        .is_some(),
+                })
+                .unwrap_or_default(),
+        )
         .in_front_end(front_end)
         .with_model(model)
         .with_effort(effort)
@@ -6619,6 +6707,9 @@ fn work(work: Work) {
         .with_sandbox_mode(sandbox)
         .asking_about_unconfined(asks_about_unconfined)
         .with_auto_vetting(auto_vetting)
+        // The session's own value, settled when it opened (a new session's home setting, or the
+        // stored value of a resumed or forked one), never read from the settings here.
+        .with_quarantine_off(state.quarantine_off)
         .with_permission_mode(permission_mode.clone())
         // The rules the session opened under, and not the files as they are now (PERM-12).
         .with_permissions(state.answers.rules.permissions.clone())
@@ -6645,6 +6736,7 @@ fn work(work: Work) {
     // (RECALL-9). A session with no record yet has had none.
     if let Some(stored) = state.handle.as_ref() {
         task = task.with_injected_facts(stored.injected_facts().clone());
+        task = task.with_loaded_tools(stored.loaded_tools().to_vec());
     }
     for file in &files {
         task = task.with_file(file);
@@ -6750,6 +6842,11 @@ fn work(work: Work) {
             .handle_or_begin(&project)
             .set_injected_facts(injected_facts);
     }
+    keep_the_loaded_tools_of(
+        &mut state,
+        &project,
+        completed.decisions.loaded_tools.clone(),
+    );
     keep_the_links_of(&mut state, &project, &mut completed);
     state.answers.adopt(completed.decisions);
     let outcome = completed.outcome;
@@ -7401,7 +7498,8 @@ impl bravebot_agent::servers::Asker for FollowingTheMode<'_> {
 /// are `null` otherwise. `chosen` is the model that was asked for, which decides one category below.
 ///
 /// `failureMessage` is the agent's own failure line for a request that did not get through, for a
-/// reply that went quiet past the gap, and for a reply that reached its output limit, from the one
+/// reply that went quiet past the gap, for a reply that reached its output limit, and for a
+/// configured gateway's 404, from the one
 /// function the terminal's line is made by ([`bravebot_session::sessions::failure_words`]), so the
 /// window says the cause, the figure, the setting and the next step in the same words and keeps no
 /// table of them (BACKEND-37). It is joined into one sentence, as the card says a failure, and is
@@ -7494,13 +7592,15 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
 }
 
 /// Whether the window is sent the agent's line for a failure, chosen by its closed category and
-/// cause: a request that did not get through, a reply that went quiet past the gap, and a reply
-/// that reached its output limit.
+/// cause: a request that did not get through, a reply that went quiet past the gap, a reply
+/// that reached its output limit, and a configured gateway's 404, which has no endpoint for the
+/// model and account.
 fn says_the_agents_line(diagnosis: bravebot_agent::Diagnosis) -> bool {
     matches!(
         diagnosis.category,
         bravebot_agent::Category::Transport | bravebot_agent::Category::TooLong
     ) || bravebot_session::sessions::went_quiet_past_the_gap(diagnosis)
+        || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis)
 }
 
 /// The terminal's words as the window draws them, and the words they write between backticks. The
@@ -7536,6 +7636,20 @@ fn keep_the_links_of(
     let links = std::mem::take(&mut completed.decisions.links);
     if !links.is_empty() {
         state.handle_or_begin(project).apply_links(&links);
+    }
+}
+
+/// Keep the tools loaded on this session on its record, so the next turn offers them from its first
+/// request (TOOL-8). The list is what the session holds after the turn, so an empty one clears the
+/// names a record already holds, which the turn dropped because the server no longer offers them. A
+/// session that has no record and loaded none opens none.
+fn keep_the_loaded_tools_of(state: &mut State, project: &Path, loaded: Vec<String>) {
+    if loaded.is_empty() {
+        if let Some(stored) = state.handle.as_mut() {
+            stored.set_loaded_tools(loaded);
+        }
+    } else {
+        state.handle_or_begin(project).set_loaded_tools(loaded);
     }
 }
 
@@ -7654,9 +7768,10 @@ pub(crate) fn save(
 ) -> usize {
     let named = state.named.take();
     let handed_off_from = state.handed_off_from.take();
-    let handle = state
-        .handle
-        .get_or_insert_with(|| crate::running::begin_named(named, handed_off_from, project));
+    let quarantine_off = state.quarantine_off;
+    let handle = state.handle.get_or_insert_with(|| {
+        crate::running::begin_named(named, handed_off_from, project, quarantine_off)
+    });
     // A name given while a turn held the state, or before there was a record. Applied before the
     // rewind points are read below, so the record keeps none of them, the running turn's included
     // (SESSION-19).

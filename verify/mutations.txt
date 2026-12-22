@@ -49,6 +49,10 @@ mutation: Policy::read_trusted_content hands over content without asking whether
 file: crates/core/src/policy.rs
 replace: self.refuse_untrusted("trusted-read", tool, value.label())?; => let _ = self.refuse_untrusted("trusted-read", tool, value.label());
 
+mutation: Policy::promote_trusted_picture attaches a picture whose label is not trusted
+file: crates/core/src/policy.rs
+replace: self.refuse_untrusted("read_file", what, label)?; => let _ = self.refuse_untrusted("read_file", what, label);
+
 mutation: code_end scans past the most parameters a colour code has
 file: crates/core/src/colour_codes.rs
 replace: while taken < room && taken <= most { => while taken < room {
@@ -533,6 +537,26 @@ mutation: promote_a_server_move declares a move at a label other than (T,pub)
 file: crates/core/src/policy.rs
 replace: let approved_move = Label::new(Integrity::Trusted, Confidentiality::Public); => let approved_move = Label::new(Integrity::Untrusted, Confidentiality::Public);
 
+mutation: promote_a_trusted_result reads a trusted server's result at a label other than (T,pub)
+file: crates/core/src/policy.rs
+replace: let trusted_result = Label::new(Integrity::Trusted, Confidentiality::Public); => let trusted_result = Label::new(Integrity::Trusted, Confidentiality::Private);
+
+mutation: promote_a_trusted_result releases a result without a grant for its tool
+file: crates/core/src/policy.rs
+replace: self.consume_grant("mcp_result", "tool", named)?; => let _ = named;
+
+mutation: read_a_shaped_result reads a result that fits its shape at a label other than (T,pub)
+file: crates/core/src/policy.rs
+replace: let shaped_result = Label::new(Integrity::Trusted, Confidentiality::Public); => let shaped_result = Label::new(Integrity::Trusted, Confidentiality::Private);
+
+mutation: read_a_shaped_result releases a result without a grant for its tool
+file: crates/core/src/policy.rs
+replace: self.consume_grant("mcp_result", spent_on, named)?; => let _ = spent_on;
+
+mutation: read_a_shaped_result gives a text where the reader returned none
+file: crates/core/src/policy.rs
+replace: let Some(read) = read else { => let Some(read) = Some(String::new()) else {
+
 mutation: adopt_edited_body adopts a body that was not trusted
 file: crates/core/src/policy.rs
 replace: let editable = was.is_trusted() && was.is_public(); => let editable = was.is_public();
@@ -576,6 +600,22 @@ replace: let trusted = label.integrity == Integrity::Trusted; => let trusted = t
 mutation: shown_to_the_planner shows a picture
 file: crates/core/src/policy.rs
 replace: trusted && !picture => trusted
+
+mutation: shown_in_session shows untrusted content in a session that did not turn quarantine off
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => (off && !picture) || by_label || true
+
+mutation: shown_in_session shows a picture in a session that turned quarantine off
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => off || by_label
+
+mutation: shown_in_session shows trusted content only in a session that turned quarantine off, so a session that did not shows nothing
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => (off && !picture) || (by_label && off)
+
+mutation: shown_in_session holds a session that turned quarantine off to the label, so untrusted content it was to be shown is a reference
+file: crates/core/src/policy.rs
+replace: (off && !picture) || by_label => by_label
 
 mutation: Context::absorb lets a trusted observation restore integrity already lost
 file: crates/core/src/policy.rs
@@ -1385,3 +1425,23 @@ replace: && names_a_drive_from(bytes, 4); => && false;
 mutation: is_network_path lets the native form of a share through, as a name on this machine
 file: crates/sandbox-rules/src/network_text.rs
 replace: && !names_a_drive_from(bytes, 4) => && false
+
+mutation: private_delegate_choice lets a call's private model through
+file: crates/core/src/policy.rs
+replace: let model_is_private = !label.is_public(); => let model_is_private = label.is_public();
+
+mutation: private_delegate_choice lets a call's private effort through
+file: crates/core/src/policy.rs
+replace: let effort_is_private = !label.is_public(); => let effort_is_private = false;
+
+mutation: private_delegate_choice lets a private model named for another delegate of the call through
+file: crates/core/src/policy.rs
+replace: let listed_is_private = !label.is_public(); => let listed_is_private = false;
+
+mutation: private_delegate_choice lets a private effort named for another delegate of the call through
+file: crates/core/src/policy.rs
+replace: let listed_effort_is_private = !label.is_public(); => let listed_effort_is_private = false;
+
+mutation: private_delegate_choice names a private label the call did not give
+file: crates/core/src/policy.rs
+replace: return Some(PrivateChoice::Model(label)); => return Some(PrivateChoice::Model(crate::label::Label { integrity: crate::label::Integrity::Untrusted, confidentiality: crate::label::Confidentiality::Private }));

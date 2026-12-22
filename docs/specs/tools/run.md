@@ -941,8 +941,10 @@ one of them back: the removal is applied again after the line's own assignments,
 the planner's and not the person's own.
 
 Those credentials are the signing key, its key id, the crash report submission URL
-(`BACKTRACE_SUBMIT_URL`, whose path holds the project's submission token) and a Bedrock API key
-(`AWS_BEARER_TOKEN_BEDROCK`, [BACKEND-77](../backends.md#BACKEND-77)), every variable the `env` of a gateway in
+(`BACKTRACE_SUBMIT_URL`, whose path holds the project's submission token), a Bedrock API key
+(`AWS_BEARER_TOKEN_BEDROCK`, [BACKEND-77](../backends.md#BACKEND-77)) and the passphrase that opens
+an encrypted client key for a mutual-TLS handshake (`BRAVEBOT_CLIENT_KEY_PASSPHRASE`,
+[NET-11](../network-egress.md#NET-11)), every variable the `env` of a gateway in
 force names as a place its bearer token may live, and every variable `webSearch.env` names as a place
 the Brave Search key may live. The gateways in force are the managed layer's where
 it states any, otherwise the person's own provider blocks and the Vertex AI service the environment
@@ -959,8 +961,8 @@ read ([BACKEND-24](../backends.md#BACKEND-24)).
 `BRAVEBOT_SUBPROCESS_ENV_SCRUB=0` restores every variable, gateway variables included.
 
 **The planner is told what is removed.** The description of `run`, on a turn that offers it, names
-the credentials this agent holds, the signing key, its key id and the crash report submission URL,
-and says that the variables the
+the credentials this agent holds, the signing key, its key id, the crash report submission URL, the
+Bedrock API key and the client-key passphrase, and says that the variables the
 person's settings name as a gateway's token, as a search key or to be withheld are removed as well,
 without listing them. It says that a program reporting one of them unset, or failing for want of one, says nothing
 about whether the person has set it. Nothing is said where the filtering is switched off. The build
@@ -979,7 +981,7 @@ person's setup, and a planner that cannot tell the removal from a gap reports it
 instructs the person to configure what their shell already holds. Every build, test and check that
 needs a removed variable then fails for a reason nothing in the planner's context explains.
 
-**Why only the fixed names are listed.** The three names are the same for everyone and fixed in
+**Why only the fixed names are listed.** The five names are the same for everyone and fixed in
 the source. The other names are strings from a settings file: an entry in a provider's `env` is
 free-form and can be a key pasted into the wrong field, and `run.scrubEnv` is a string the person
 chose. Listing them would send a person's mistake to the model provider with every
@@ -1086,8 +1088,27 @@ ended by any other signal, is still a failed stage. Each pipeline of a line join
 `||` is judged on its own steps. The decision is read from the exit codes and signals and the
 steps' places, never from what a step printed.
 
+The steps of the left side of a `||` that did not exit zero are handled when the right side then ran
+and ended well: the line went on after them on purpose, as `printenv NAME || true` does. The
+sentence says the run exited 0 and names those steps, as in `It exited 0. step 1 exited 1 and the
+line went on after ||.`, and no confinement sentence follows. A step handled that way is still a
+step that exited non-zero, so the link, the written-file and failed-command records read it as
+failed. A left side of `;` or `&&` is never handled, a right side that also failed leaves both sides
+named as failures (`false || false`), and a failure later in the line is named as one beside the
+handled step (`false || true ; false`). The layout is recorded by the driver as it runs the parts of
+the line, from which parts ran and how they ended. In a chain such as `a || b || c` the left side
+of each `||` is every part before it, so a `c` that ended well handles a failed `a` and a failed
+`b`. A step closed by the next step of its pipeline stays closed inside a handled pipeline, and is
+not named. A `background: true` line is one pipeline with no join, so a job has no handled step.
+
 On a turn that confines the programs `run` starts, a result with a step that did not exit zero
 adds the sentence [SANDBOX-19](../sandboxing.md#SANDBOX-19) describes, after this one.
+
+A failed stage the compiler started Python with `-P` for ([CMDLINE-18](command-line.md#CMDLINE-18))
+adds a sentence saying so, between the account of the failure and the confinement sentence. It is
+chosen from the plan's marks and the stage's exit code, so it is said for any non-zero exit of that
+stage and never from what the stage printed. A job reported at the end of a turn, at a later look, or
+by `job_output` is told the same way as a run in the foreground.
 
 **Why.** A program's own bytes do not say whether it did what it was asked. A test run prints much
 the same lines whether it passed or failed, a command that fails silently prints nothing at all,
@@ -1109,12 +1130,22 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::exec::a_stage_ended_by_sigpipe_behind_head_counts_as_closed_and_the_run_succeeded`
 `verified-by: bravebot_agent::exec::only_sigpipe_with_a_later_stage_that_exited_zero_is_forgiven`
 `verified-by: bravebot_agent::exec::a_background_stage_ended_by_sigpipe_behind_head_is_closed`
+`verified-by: bravebot_agent::exec::only_the_failed_left_side_of_an_or_that_went_on_well_is_marked_handled`
+`verified-by: bravebot_agent::exec::a_chain_of_ors_marks_every_failed_part_before_the_one_that_ended_well`
+`verified-by: bravebot_agent::exec::a_closed_stage_inside_a_handled_pipeline_keeps_its_closed_mark`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_closed_step_in_a_handled_pipeline_is_not_named_beside_the_failed_one`
+`verified-by: bravebot_agent::tools::tests::arguments::a_background_line_joined_with_or_is_refused_so_no_job_has_a_handled_step`
+`verified-by: bravebot_agent::turn::a_failure_the_line_went_on_after_with_or_is_told_as_handled_and_another_is_not`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_step_the_line_went_on_after_with_or_is_told_as_handled_without_confinement`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_failure_beside_a_handled_step_is_still_told_as_a_failure`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is`
 `verified-by: bravebot_agent::turn::the_process_listing_sentence_follows_the_account_of_the_ending_whether_or_not_the_output_is_shown`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::each_failed_step_is_named_by_its_place_and_how_it_ended`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::a_signal_with_no_name_is_told_by_its_number_alone`
 `verified-by: bravebot_agent::turn::a_job_output_call_names_the_signal_that_ended_a_finished_job`
 `verified-by: bravebot_agent::exec::a_substitution_ended_by_a_signal_is_refused_naming_the_signal`
+`verified-by: bravebot_agent::turn::a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_failed_background_python_is_told_the_driver_started_it_with_p`
 
 <a id="RUN-14"></a>
 ### RUN-14: a quarantined result says what would lift the quarantine
@@ -1499,7 +1530,9 @@ bounds would move whenever that decision was made. Both of the wait's numbers ar
 planner, in the tool's description and in the refusal, so they are pinned to what a caller is told
 rather than to each other. A foreground `run` deadline of five minutes or more has the same cost
 after it, so the description of `deadline_seconds` says so and points at `background: true` with
-shorter waits. The deadline itself is not changed by the lifetime.
+shorter waits. The deadline itself is not changed by the lifetime. The wait `schedule_next` sets
+is not bounded by it: that tool quotes the lifetime less the same 30 seconds and what a longer wait
+costs ([SCHED-7](schedule-next.md#SCHED-7)).
 
 **The window is named, to the planner and not only on a screen.** A wait that ends early because
 output arrived is otherwise indistinguishable from one that sat out its bound, so the answer says how
@@ -2330,6 +2363,10 @@ asked to read, where the mode or a check answers, is told in the sentence [RUN-2
 is not told twice. Where a person answers, `read` changes nothing, and the cost is said as for a call
 that did not ask. The driver decides this from the size the slot
 states and from nothing the output holds: a size at or below the cap, or none stated, adds nothing.
+
+**With quarantine off the cap bounds output whatever its label.** The planner is shown such output, so a foreground result, a `job_output` look and the account of a finished job are each cut to the cap and the whole is kept behind a reference, as for output nobody needs to vouch for ([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)). The driver decides this from the label and the session's setting alone.
+
+`verified-by: bravebot_agent::turn::with_quarantine_off_unvouched_output_is_cut_to_the_cap_where_the_planner_is_shown_it`
 
 `verified-by: bravebot_config::settings::a_settings_file_names_what_a_commands_output_may_spend`
 `verified-by: bravebot_config::settings::a_cap_of_zero_or_of_nonsense_leaves_the_built_in_one`

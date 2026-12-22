@@ -8,7 +8,9 @@ description: Planner and driver roles, labels, quarantine references, processors
 
 > **Untrusted content never enters the driver's context or the planner's.**
 
-Everything else on this page follows from that rule.
+Everything else on this page follows from that rule. It holds in every session unless you turned
+quarantine off in your own `~/.bravebot/settings.json` before the session started
+([quarantine](customize/configuration.md#quarantine)).
 
 The **planner** is the model deciding what to do next. The **driver** is the Rust code around it.
 Both are held to the same rule, because moving a decision from one into the other does not remove
@@ -18,7 +20,7 @@ it.
 
 | | What it is | What it may do with untrusted content |
 |---|---|---|
-| **Planner** | the model | never sees it: it is handed a reference instead |
+| **Planner** | the model | never sees it, with quarantine on: it is handed a reference instead |
 | **Driver** | the program | may **carry** it and hand it to an effect, never **read** it |
 | **Policy layer** | the gates inside the driver | the only code allowed to read untrusted bytes, and only at a gate |
 | **Processor** | an isolated model call with no tools | reads it, rewrites it, and can nominate one numbered element of a call you allow, for an argument you declared |
@@ -56,7 +58,7 @@ trail](security/audit-trail.md) instead.
 
 ## Quarantine and references
 
-Untrusted content is never placed in a message to the model. It goes into a write-once slot and the
+With quarantine on, untrusted content is never placed in a message to the model. It goes into a write-once slot and the
 planner is given a **reference** instead:
 
 ```
@@ -90,7 +92,7 @@ no tools, no memory and no conversation.
 | Reads | exactly the references it was given, and nothing else |
 | Writes | at most one new reference, and nothing else |
 
-A processor's answer is quarantined like anything else, and the planner never sees it either. The
+A processor's answer is quarantined like anything else, and with quarantine on the planner never sees it either. The
 output's label is computed **before** the processor runs, by taint over the inputs, so nothing it
 writes has any say in how what it writes is labelled.
 
@@ -151,7 +153,8 @@ first, the reports are waited for and put in front of it, and it answers again k
 back.
 
 **A delegate can start delegates of its own**, so one handed a task that needs five files read can
-hand them out rather than read them one after another. The tree stops three levels below the turn,
+hand them out rather than read them one after another. The tree stops three levels below the turn, or at the number of levels the
+[`maxDelegateDepth`](customize/configuration.md#maxdelegatedepth) setting names,
 and one turn has at most 64 delegates running at once across every level and branch, a figure the
 [`maxRunningDelegates`](customize/configuration.md#maxrunningdelegates) setting changes. A delegate that has
 finished gives its place back. Each is numbered by its
@@ -160,7 +163,7 @@ narrowed exactly as the first is, so a nested delegate holds nothing the delegat
 
 **A run whose own context has already met something untrusted cannot delegate at all**, because the
 task it would compose is a function of those bytes. A delegate is not trusted more than its parent.
-It holds capabilities and holds no untrusted content (what it may not read is quarantined and it is
+With quarantine on, it holds capabilities and holds no untrusted content (what it may not read is quarantined and it is
 handed a reference, exactly as its parent would be), so there is no point in the run where untrusted
 bytes and a capability are in the same context.
 

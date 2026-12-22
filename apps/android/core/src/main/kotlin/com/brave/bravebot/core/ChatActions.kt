@@ -21,6 +21,21 @@ interface ChatActions {
 
     /** Answers the question of `request`: yes to approve it, no to reject it. */
     suspend fun decide(request: ULong, approve: Boolean)
+
+    /** Takes or drops choice `index` of question `prompt` of the agent's questions of `request`. */
+    fun choose(request: ULong, prompt: ULong, index: ULong)
+
+    /** Says the person's typed answer to question `prompt` of the agent's questions of `request` is now `text`. */
+    fun typeAnswer(request: ULong, prompt: ULong, text: String)
+
+    /** Sends the answers the card shows to the agent's questions of `request`. */
+    suspend fun sendAnswers(request: ULong)
+
+    /** Declines the agent's questions of `request`, which answers none of them. */
+    suspend fun decline(request: ULong)
+
+    /** Answers the question a session opens with, whether to trust its directory. */
+    suspend fun trust(trusted: Boolean)
 }
 
 /** The session the application holds open, and the life of its connection. */
@@ -38,4 +53,14 @@ object NoActions : ChatActions {
     override fun readToEnd(request: ULong) = Unit
 
     override suspend fun decide(request: ULong, approve: Boolean) = Unit
+
+    override fun choose(request: ULong, prompt: ULong, index: ULong) = Unit
+
+    override fun typeAnswer(request: ULong, prompt: ULong, text: String) = Unit
+
+    override suspend fun sendAnswers(request: ULong) = Unit
+
+    override suspend fun decline(request: ULong) = Unit
+
+    override suspend fun trust(trusted: Boolean) = Unit
 }

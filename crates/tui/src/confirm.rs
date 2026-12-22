@@ -29,6 +29,7 @@ mod pinned;
 mod plugin;
 mod run;
 mod vet;
+mod voice;
 mod write;
 
 #[cfg(test)]
@@ -63,6 +64,7 @@ pub use run::{RunAnswer, ask_run};
 pub use vet::{VetAnswer, ask_output, ask_vet, ask_vouch};
 #[cfg(test)]
 use vet::{draw_output, draw_vet, draw_vouch, output_answer_for, vet_answer_for};
+pub use voice::{Verdict, ask_voice_task, verdict};
 pub use write::{Asked, WriteAnswer, ask, ask_editing};
 #[cfg(test)]
 use write::{draw, write_answer_for};
@@ -1784,7 +1786,27 @@ mod tests {
     /// The MCP server start question with a declaration far taller than the box. It is asked
     /// through `servers::Asker`, not a `Reply`, so [`oversized`] cannot hold it.
     fn oversized_start() -> Case {
+        oversized_start_declared(false)
+    }
+
+    /// [`oversized_start`], with the declaration trusted or not.
+    fn oversized_start_declared(trusted: bool) -> Case {
+        oversized_start_shaped(trusted, "")
+    }
+
+    /// [`oversized_start_declared`], whose declaration also declares `result_shapes` read from
+    /// the JSON text (none where empty), with the shape drawn apart from the driver's words as
+    /// the terminal draws it. Every word of an enum is among the text that decides the question.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn oversized_start_shaped(trusted: bool, shapes: &str) -> Case {
         use bravebot_config::mcp::{Declaration, Timeouts};
+        let shapes = match shapes.is_empty() {
+            true => Default::default(),
+            false => serde_json::from_str(shapes)
+                .ok()
+                .and_then(|value| bravebot_config::shape::ResultShapes::parse(&value).ok())
+                .expect("a shape"),
+        };
         let reads = numbered('r', 40);
         let declaration = Declaration::Stdio {
             argv: vec!["/opt/tool/serve".into()],
@@ -1802,10 +1824,16 @@ mod tests {
             apply_arguments: Default::default(),
             covered_tools: Default::default(),
             event_senders: Vec::new(),
+            send_delegate_number: false,
+            trusted,
+            result_shapes: shapes,
         };
         let mut deciding = vec!["/opt/tool/serve".to_string()];
         deciding.extend(reads);
-        let lines = bravebot_agent::servers::Question {
+        if trusted {
+            deciding.extend(sentence_ends(t!(mcp_declaration_trusted)));
+        }
+        let (lines, words) = bravebot_agent::servers::Question {
             alias: "files",
             file: ".mcp.json",
             declaration: &declaration,
@@ -1813,16 +1841,69 @@ mod tests {
             changed: false,
             plugin: None,
         }
-        .lines();
+        .lines_apart();
+        // The last row of the shape is the last word, so it is drawn only by the last page.
+        deciding.extend(
+            words
+                .iter()
+                .filter_map(|row| row.rsplit(": ").next().map(str::to_string)),
+        );
         Case {
             draw: pinned(move |frame, scroll, memory| {
-                mcp::draw_start(frame, "files", &lines, scroll, &mut memory.seen)
+                mcp::draw_start(frame, "files", (&lines, &words), scroll, &mut memory.seen)
             }),
             answer: Box::new(|key, looked| approves(start_answer_for(key, looked.pinned()))),
             approving: vec!['1', '2'],
             refusing: '3',
             grants: Vec::new(),
             deciding,
+        }
+    }
+
+    /// R13, SERVERS-32, PROMPT-4: the question about a trusted declaration draws the whole of the
+    /// line that says the person vouches for the server's inputs, the first words and the last, and
+    /// takes neither `1` nor `2` before both have been drawn, a row or a page at a time, at both
+    /// sizes. The line sits below forty reads, so a question that cut the declaration at the box,
+    /// or drew the line cut short, would take a yes with the end of the sentence (what the person
+    /// vouches for) undrawn.
+    #[test]
+    fn the_trusted_start_question_draws_the_whole_vouching_line_before_it_takes_a_yes() {
+        let case = oversized_start_declared(true);
+        assert!(
+            case.deciding.len() > 41,
+            "the vouching line is not among the deciding text"
+        );
+        for size in [(80, 24), (60, 15)] {
+            scroll_through("trusted start", &case, size, |_| 1);
+            scroll_through("trusted start", &case, size, Looked::page);
+        }
+    }
+
+    /// R15, R31, SERVERS-33, PROMPT-4: the question about a declaration with a result shape draws
+    /// every word the shape lists for an enum, the last of them too, and takes neither `1` nor `2`
+    /// before all have been drawn, a row or a page at a time, at both sizes. The words sit under
+    /// forty reads and the digest, so a question that cut the declaration at the box, or left the
+    /// words out for the sentence that names the shape, would take a yes with the words (what the
+    /// person lets be read as their own) undrawn. A drawer that wrote an enum's words into the
+    /// driver's sentence, as `describe` does, is not rejected by this test but by
+    /// `the_start_question_draws_a_shapes_words_behind_the_marker_and_none_in_its_own`.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_shaped_start_question_draws_every_listed_word_before_it_takes_a_yes() {
+        let words: Vec<String> = (0..32).map(|nth| format!("word{nth:02}")).collect();
+        let shapes = format!(
+            r#"{{"get": {{"mood": {{"type":"enum","values":{}}}}}}}"#,
+            serde_json::to_string(&words).expect("json")
+        );
+        let case = oversized_start_shaped(false, &shapes);
+        assert!(
+            case.deciding.iter().any(|row| row.ends_with("word31")),
+            "the last word is not among the deciding text: {:?}",
+            case.deciding
+        );
+        for size in [(80, 24), (60, 15)] {
+            scroll_through("shaped start", &case, size, |_| 1);
+            scroll_through("shaped start", &case, size, Looked::page);
         }
     }
 

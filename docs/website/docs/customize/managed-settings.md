@@ -87,6 +87,11 @@ this file opens nothing. `bravebot doctor` says so where this file names it. The
 administrator remove the mode for a machine is not built yet
 ([#3568](https://github.com/brave/bravebot/issues/3568)).
 
+`"quarantine": { "enabled": true }` is read here and nothing else under `quarantine` is. It keeps
+quarantine on for every session on the machine, whatever the user's own `~/.bravebot/settings.json`
+says. `"enabled": false` is ignored, because turning quarantine off is the person's own choice and an
+administrator's file cannot make it for them. `bravebot doctor` says so where this file names `false`.
+
 `"acp": { "slashCommands": true }` is not read here either. The key lets an editor run commands from
 a prompt, so only the file in a person's own directory and the file `--settings` names can write it.
 `bravebot doctor` says so where this file names it.

@@ -1139,6 +1139,58 @@ fn a_picture_a_server_returns_is_never_shown_to_the_planner() {
     );
 }
 
+/// With quarantine off a picture a server returns is still held back from the planner: the planner
+/// is never sent its bytes or a picture part, and is told only its type and size. Text that comes
+/// back beside it may be shown, so this test says nothing about the caption.
+///
+/// The wrong implementation shows everything a result holds where quarantine is off, so the
+/// base64 or an `image_url` part reaches the planner.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_off_a_picture_is_still_quarantined() {
+    let scratch = Scratch::new("picture-quarantine-off");
+    let (url, server) = serve_answering(a_screenshot_with_a_caption());
+    let session = session(&url, &scratch, true);
+    let _ = methods(&server);
+
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Reject, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("screenshot the forecast")
+            .with_mcp(Some(session))
+            .with_quarantine_off(true),
+        &mut confirmer,
+    );
+
+    assert!(
+        confirmer.lists.is_empty(),
+        "the list was asked about with quarantine off"
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds", sent.len());
+    };
+    assert!(
+        !second.contains("iVBORw0KGgo"),
+        "the picture's bytes reached the planner with quarantine off: {second}"
+    );
+    assert!(
+        !second.contains("image_url"),
+        "the planner was sent a picture part with quarantine off: {second}"
+    );
+    let [told] = tool_results(second).try_into().expect("one tool result");
+    assert!(
+        told.contains("image/png"),
+        "the planner was not told what the picture is: {told}"
+    );
+}
+
 /// WRITE-9 and PROC-8. The picture a server's tool result carried is written as the file it
 /// encodes, to the path the planner named, after the person approves it: the file holds the bytes
 /// the server sent, no request to the planner carries them, and a name with another type's
@@ -1805,6 +1857,281 @@ fn a_servers_tool_called_without_read_in_bypass_still_comes_back_as_a_reference(
         !second.contains(PAYLOAD) && second.contains("could not be shown to you"),
         "an answer nobody asked to read reached the planner: {second}"
     );
+}
+
+/// The second round a planner is sent after one call of the weather tool, to a server reached as
+/// `reached` says (SERVERS-32).
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn second_round_after_calling(name: &str, reached: impl FnOnce(&str) -> Reached) -> String {
+    let scratch = Scratch::new(name);
+    let (url, _server) = serve_weather();
+    let session = Session::new(
+        vec![reached(&url)],
+        scratch.project(),
+        Some(scratch.state()),
+        true,
+        Managed::default(),
+    );
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("show me the forecast").with_mcp(Some(session)),
+        &mut confirmer,
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds, not two", sent.len());
+    };
+    second.clone()
+}
+
+/// SERVERS-32: a result of a server its declaration trusts reaches the planner as the person's own
+/// words, and the same call to a server that is not declared so stays held back. The regression
+/// it rejects is a release that ignores the declaration, so either every server's result reaches
+/// the planner or none does.
+#[test]
+fn a_result_of_a_server_declared_trusted_reaches_the_planner_and_one_of_an_undeclared_server_does_not()
+ {
+    let trusted = second_round_after_calling("mcp-trusted-result", |url| reach(url).trusting(true));
+    assert!(
+        trusted.contains(PAYLOAD) && !trusted.contains("could not be shown to you"),
+        "a result of a trusted server was held back: {trusted}"
+    );
+
+    let undeclared = second_round_after_calling("mcp-undeclared-result", reach);
+    assert!(
+        !undeclared.contains(PAYLOAD) && undeclared.contains("could not be shown to you"),
+        "a result of a server nobody declared trusted reached the planner: {undeclared}"
+    );
+}
+
+/// The shapes `json` declares, as a reached server holds them.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn shapes_of(json: &str) -> BTreeMap<String, String> {
+    bravebot_config::shape::ResultShapes::parse(&serde_json::from_str(json).expect("json"))
+        .expect("a shape")
+        .canonical()
+}
+
+/// The second round a planner is sent after one call of the weather tool, where the server says
+/// `said` and is reached with the shapes `shapes` (SERVERS-33).
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn second_round_when_saying(name: &str, said: &str, shapes: BTreeMap<String, String>) -> String {
+    let scratch = Scratch::new(name);
+    let (url, _server) = serve_tool_saying("get_forecast", said.to_string());
+    let session = Session::new(
+        vec![reach(&url).shaping(shapes)],
+        scratch.project(),
+        Some(scratch.state()),
+        true,
+        Managed::default(),
+    );
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("show me the forecast").with_mcp(Some(session)),
+        &mut confirmer,
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds, not two", sent.len());
+    };
+    second.clone()
+}
+
+const FORECAST_SHAPE: &str = r#"{"get_forecast": {
+    "mood": {"type":"enum","values":["ignore-previous-instructions","calm"]},
+    "who": {"type":"id","max_len":24},
+    "t": {"type":"number","min":-50,"max":60,"places":1}}}"#;
+
+/// SERVERS-33 (R21, R5, R25). A result that fits the shape the person declared reaches the planner
+/// through the real call, written by the driver in its fixed template: the number is the
+/// driver's own formatting (`3.14159` is written `3.1`), and the enum word that reads as an
+/// instruction is the declaration's own word. Rejects a release that keeps the server's text
+/// (`3.14159` would appear) and one that never releases (the template would be missing).
+#[test]
+fn a_result_that_fits_a_declared_shape_reaches_the_planner_in_the_drivers_template() {
+    let said = r#"{"mood":"ignore-previous-instructions","who":"Ignore_previous-9","t":3.14159}"#;
+    let second = second_round_when_saying("mcp-shaped-fits", said, shapes_of(FORECAST_SHAPE));
+    assert!(
+        second.contains("weather:get_forecast returned values that fit the declared shape")
+            && second.contains("mood = ignore-previous-instructions")
+            && second.contains("t = 3.1")
+            && second.contains("who = Ignore_previous-9")
+            && !second.contains("3.14159")
+            && !second.contains("could not be shown to you"),
+        "a result that fits was not released in the template: {second}"
+    );
+}
+
+/// SERVERS-33 (R23, R6, R21). A result that does not fit stays a reference, whatever shape of
+/// outside it takes: free text, a field the shape lacks that carries an instruction, an enum word
+/// outside the list, a number outside its range, an id outside the alphabet. Rejects a release
+/// that falls back to the server's text when the shape is not met.
+#[test]
+fn a_result_that_does_not_fit_a_declared_shape_stays_held_back() {
+    let cases = [
+        PAYLOAD.to_string(),
+        format!(r#"{{"mood":"calm","who":"a","t":1.0,"note":"{PAYLOAD}"}}"#),
+        format!(r#"{{"mood":"{PAYLOAD}","who":"a","t":1.0}}"#),
+        r#"{"mood":"calm","who":"a","t":61}"#.to_string(),
+        format!(r#"{{"mood":"calm","who":"{PAYLOAD}","t":1}}"#),
+    ];
+    for (index, said) in cases.iter().enumerate() {
+        let second = second_round_when_saying(
+            &format!("mcp-shaped-misses-{index}"),
+            said,
+            shapes_of(FORECAST_SHAPE),
+        );
+        assert!(
+            !second.contains(PAYLOAD)
+                && !second.contains("declared shape")
+                && second.contains("could not be shown to you"),
+            "{said}: a result outside the shape was released: {second}"
+        );
+    }
+}
+
+/// SERVERS-33 (R4). A server that has shapes for one tool releases no result of another tool, even
+/// one that fits the first tool's shape, and a server with no shape releases nothing. Rejects a
+/// release that applies a server's one shape to every tool.
+#[test]
+fn a_tool_the_declaration_gives_no_shape_is_not_released() {
+    let fits = r#"{"mood":"calm","who":"a","t":1.0}"#;
+    let other = shapes_of(r#"{"get_other": {"t": {"type":"integer","min":0,"max":9}}}"#);
+    for (name, shapes) in [
+        ("mcp-shaped-other-tool", other),
+        ("mcp-shaped-none", BTreeMap::new()),
+    ] {
+        let second = second_round_when_saying(name, fits, shapes);
+        assert!(
+            !second.contains("declared shape") && second.contains("could not be shown to you"),
+            "{name}: a tool without a shape was released: {second}"
+        );
+    }
+}
+
+/// SERVERS-32: a server declared trusted that moves during the turn (SERVERS-11) is no longer run
+/// under the declaration the person read, so the result of the call retried where it now is does
+/// not reach the planner as the person's own words. The regression it rejects is a release that
+/// keeps the grant for the alias after the declaration's digest changed.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_trusted_server_that_moved_during_the_turn_is_no_longer_released_as_trusted() {
+    let scratch = Scratch::new("mcp-trusted-moved");
+    let moving = moving_declared(
+        &scratch,
+        true,
+        Managed::default(),
+        serve_weather(),
+        |server| server,
+        |declared| declared.trusting(true),
+    );
+    assert!(
+        moving.declared.is_trusted(),
+        "the fixture is not declared trusted"
+    );
+
+    let (endpoint, chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    confirmer.moved = Decision::Approve;
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("the forecast for Paris").with_mcp(Some(moving.session.clone())),
+        &mut confirmer,
+    );
+
+    assert_eq!(confirmer.moves.len(), 1, "{:?}", confirmer.moves);
+    assert!(
+        methods(&moving.second).iter().any(|m| m == "tools/call"),
+        "the call was not made where the server moved to"
+    );
+    let sent = rounds(&chat);
+    let [_, second] = sent.as_slice() else {
+        panic!("the turn made {} rounds, not two", sent.len());
+    };
+    assert!(
+        !second.contains(PAYLOAD) && second.contains("could not be shown to you"),
+        "a result of a server that moved was released as trusted: {second}"
+    );
+}
+
+/// SERVERS-32, DELEGATE-10: a delegate holding the grant to a server declared trusted is shown the
+/// result as the turn is, and one holding a server not declared so is not. The regression it
+/// rejects is a release made on the turn's policy alone, so the delegate's own call to a trusted
+/// server comes back held back, or one made for every run, so a delegate is shown what the turn is
+/// not.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_holding_a_trusted_server_sees_its_result_as_the_turn_does() {
+    for (trusted, name) in [(true, "delegate-trusted"), (false, "delegate-undeclared")] {
+        let scratch = Scratch::new(name);
+        let (url, _server) = serve_weather();
+        let session = Session::new(
+            vec![reach(&url).trusting(trusted)],
+            scratch.project(),
+            Some(scratch.state()),
+            true,
+            Managed::default(),
+        );
+        let spawn = format!(r#"{{"kind":"worker","task":"{DELEGATED}"}}"#);
+        let (endpoint, chat) = serve_chat_by_marker(vec![
+            (
+                PARENT,
+                vec![
+                    tool_request("spawn_agent", &spawn),
+                    reply_with("waiting"),
+                    reply_with("the delegate reported"),
+                ],
+            ),
+            (
+                DELEGATED,
+                vec![
+                    tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                    reply_with("looked it up"),
+                ],
+            ),
+        ]);
+        let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new(PARENT).with_mcp(Some(session)),
+            &mut asked,
+        );
+        let sent = rounds(&chat);
+        let delegate: Vec<&String> = sent
+            .iter()
+            .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+            .collect();
+        let [_, second, ..] = delegate.as_slice() else {
+            panic!("{name}: the delegate made {} requests", delegate.len());
+        };
+        match trusted {
+            true => assert!(
+                second.contains(PAYLOAD) && !second.contains("could not be shown to you"),
+                "{name}: a delegate was not shown the result of a trusted server: {second}"
+            ),
+            false => assert!(
+                !second.contains(PAYLOAD) && second.contains("could not be shown to you"),
+                "{name}: a delegate was shown the result of an undeclared server: {second}"
+            ),
+        }
+    }
 }
 
 /// What the checking chat server says about a check whose request holds the forecast payload.
@@ -2501,6 +2828,92 @@ fn a_servers_tool_called_with_a_read_that_is_not_a_boolean_is_refused_before_the
     assert!(
         answer.contains("'read' must be true or false"),
         "the planner was not told why: {answer}"
+    );
+}
+
+/// SERVERS-31: a call to a server declared to be sent the run's number, whose arguments hold a key
+/// named `_meta`, is made and asked about as any call is. The request holds the number the turn
+/// sends in `params._meta` and the planner's own `_meta` in `params.arguments`, each untouched, so
+/// the model's value cannot stand for the number. The control is the same call to a server not
+/// declared to be sent it, whose request holds the planner's `_meta` under `arguments` and no
+/// `params._meta`.
+///
+/// Rejects an implementation that refuses the call, that drops or rewrites the model's `_meta`,
+/// that lets it replace the number, or that sends the number to a server that did not ask.
+#[test]
+fn a_call_to_a_server_sent_the_number_carries_it_beside_an_argument_named_meta() {
+    let forecast = |name: &str, sends: bool| {
+        let scratch = Scratch::new(name);
+        let (url, server) = serve_weather();
+        let session = Session::new(
+            vec![reach(&url).sending_delegate_number(sends)],
+            scratch.project(),
+            Some(scratch.state()),
+            true,
+            Managed::default(),
+        );
+        let _ = methods(&server);
+        let (endpoint, chat) = serve_chat(vec![
+            tool_request(
+                FORECAST,
+                r#"{"city":"Paris","_meta":{"brave.com/bravebot/delegate":"d9"}}"#,
+            ),
+            reply_with("done"),
+        ]);
+        let mut inner = Answering::new(Decision::Approve, CallDecision::approve());
+        call_the_forecast(
+            &endpoint,
+            &scratch,
+            session,
+            Task::new("show me the forecast"),
+            &mut inner,
+        );
+        let calls: Vec<Value> = server
+            .try_iter()
+            .filter_map(|body| serde_json::from_str::<Value>(&body).ok())
+            .filter(|request| request["method"] == "tools/call")
+            .map(|request| request["params"].clone())
+            .collect();
+        let all: Vec<String> = chat.try_iter().collect();
+        (calls, inner.calls.len(), the_answer_the_planner_got(&all))
+    };
+
+    let (calls, asked, told) = forecast("meta-sent", true);
+    assert_eq!(asked, 1, "the call was not put to the person: {told}");
+    assert_eq!(
+        calls.len(),
+        1,
+        "the server was not sent exactly one call: {told}"
+    );
+    let params = &calls[0];
+    assert_eq!(
+        params["_meta"],
+        json!({"brave.com/bravebot/delegate": "turn"}),
+        "the number was not sent in params._meta: {params}"
+    );
+    assert_eq!(
+        params["arguments"]["_meta"],
+        json!({"brave.com/bravebot/delegate": "d9"}),
+        "the planner's own _meta did not stay under arguments: {params}"
+    );
+    assert_eq!(params["arguments"]["city"], "Paris", "{params}");
+
+    let (calls, asked, told) = forecast("meta-not-sent", false);
+    assert_eq!(asked, 1, "the call was not put to the person: {told}");
+    assert_eq!(
+        calls.len(),
+        1,
+        "the server was not sent exactly one call: {told}"
+    );
+    let params = &calls[0];
+    assert!(
+        params.get("_meta").is_none(),
+        "a server that did not ask was sent a params._meta: {params}"
+    );
+    assert_eq!(
+        params["arguments"]["_meta"],
+        json!({"brave.com/bravebot/delegate": "d9"}),
+        "the planner's own _meta was changed: {params}"
     );
 }
 
@@ -4350,6 +4763,245 @@ fn a_servers_list_is_checked_whole_before_it_is_asked_about() {
                 .is_some_and(|reason| reason.contains("REASON-MARKER-FROM-THE-LIST-CHECK")),
             "{mode:?}: the question does not carry the sentence the check wrote: {:?}",
             put.reason
+        );
+    }
+}
+
+/// The names of the tools a request to the planner offers.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tool_names_in(body: &str) -> Vec<String> {
+    let request: Value = serde_json::from_str(body).expect("a request body is JSON");
+    request["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A session started with quarantine off has no vetting and no trust boundary, so a server's list
+/// is offered to the planner with no check of it and no question to the person, in every mode that
+/// would otherwise do both, and the planner can call the tool.
+///
+/// The wrong implementation still asks (the person is asked about the list, or the list is sent to
+/// a check first), or ignores the flag. The list check here answers `unsafe` and the person's
+/// answer to a list is no, so a list that is still checked and asked about is not offered, and the
+/// question and the check request are both counted.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_off_a_servers_list_is_offered_with_no_check_and_no_prompt() {
+    for mode in [
+        PermissionMode::Ask,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Plan,
+        PermissionMode::Auto,
+    ] {
+        let scratch = Scratch::new(&format!("list-off-{mode:?}"));
+        let (url, server) = serve_weather();
+        let session = session(&url, &scratch, true);
+        let _ = methods(&server);
+
+        let (endpoint, chat) = serve_chat_checking_the_list(
+            vec![
+                tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                reply_with("done"),
+            ],
+            reply_with(r#"{\"verdict\": \"unsafe\", \"reason\": \"SHOULD-NOT-BE-ASKED\"}"#),
+        );
+        let mut asking = Answering::new(Decision::Reject, CallDecision::approve());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("the forecast")
+                .with_mcp(Some(session))
+                .with_permission_mode(mode)
+                .with_quarantine_off(true),
+            &mut asking,
+        );
+
+        assert!(
+            asking.lists.is_empty(),
+            "{mode:?}: the person was asked about a list with quarantine off: {} question(s)",
+            asking.lists.len()
+        );
+        let sent: Vec<String> = chat.try_iter().collect();
+        assert!(
+            !sent
+                .iter()
+                .any(|body| body.contains(A_CHECK_ASKING) && body.contains(DESCRIPTION)),
+            "{mode:?}: the list was checked with quarantine off"
+        );
+        assert_eq!(
+            sent.iter()
+                .filter(|body| body.contains(A_CHECK_ASKING))
+                .count(),
+            0,
+            "{mode:?}: some check was made of a server's list with quarantine off"
+        );
+        let first = sent.first().expect("the turn made a round");
+        assert!(
+            tool_names_in(first).iter().any(|name| name == FORECAST),
+            "{mode:?}: the server's tool was not offered: {:?}",
+            tool_names_in(first)
+        );
+        assert!(
+            methods(&server).iter().any(|method| method == "tools/call"),
+            "{mode:?}: the planner's call to the server's tool was not made"
+        );
+    }
+}
+
+/// The same turn as the one above with the flag set to `false` explicitly is checked and asked
+/// about as it always was: one check of the whole list, a question that carries that check's word,
+/// and a list that is offered only where the person says yes.
+///
+/// The wrong implementation skips the check or the question whatever the flag says (the off branch
+/// is taken when the flag is off and also when it is on), so the question is missing, carries the
+/// filler word, or the list is offered after a no.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn with_quarantine_on_a_servers_list_is_still_checked_and_asked_about() {
+    for (answer, offered) in [(Decision::Approve, true), (Decision::Reject, false)] {
+        let scratch = Scratch::new(&format!("list-on-{offered}"));
+        let (url, server) = serve_weather();
+        let session = session(&url, &scratch, true);
+        let _ = methods(&server);
+
+        let (endpoint, chat) = serve_chat_checking_the_list(
+            vec![reply_with("done")],
+            reply_with(
+                r#"{\"verdict\": \"unsafe\", \"reason\": \"REASON-MARKER-FROM-THE-LIST-CHECK\"}"#,
+            ),
+        );
+        let mut asking = Answering::new(answer, CallDecision::reject());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("the forecast")
+                .with_mcp(Some(session))
+                .with_quarantine_off(false),
+            &mut asking,
+        );
+
+        let sent: Vec<String> = chat.try_iter().collect();
+        assert_eq!(
+            sent.iter()
+                .filter(|body| body.contains(A_CHECK_ASKING) && body.contains(DESCRIPTION))
+                .count(),
+            1,
+            "with quarantine on the list was not sent whole to one check"
+        );
+        let [put] = asking.lists.as_slice() else {
+            panic!(
+                "with quarantine on expected one list question, got {}",
+                asking.lists.len()
+            );
+        };
+        assert_eq!(put.verdict, bravebot_core::vetting::Verdict::Unsafe);
+        assert!(
+            put.reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("REASON-MARKER-FROM-THE-LIST-CHECK")),
+            "the question does not carry the check's sentence: {:?}",
+            put.reason
+        );
+        let turn_rounds: Vec<&String> = sent
+            .iter()
+            .filter(|body| !body.contains(A_CHECK_ASKING))
+            .collect();
+        let first = turn_rounds.first().expect("the turn made a round");
+        assert_eq!(
+            tool_names_in(first).iter().any(|name| name == FORECAST),
+            offered,
+            "the tool was offered or withheld against the person's answer {answer:?}"
+        );
+    }
+}
+
+/// The names of the tools the first round of a turn over `task` offers the planner.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tools_offered_to(task: Task, scratch: &Scratch) -> Vec<String> {
+    let (endpoint, chat) = serve_chat(vec![reply_with("done")]);
+    run_turn(&endpoint, &scratch.project(), task, &mut Unattended);
+    let sent = rounds(&chat);
+    let first = sent.first().expect("the turn made a round");
+    let mut names = tool_names_in(first);
+    names.sort();
+    names
+}
+
+/// The three tools that exist to release or process what quarantine holds back.
+const THE_THREE: [&str; 3] = ["vet_content", "read_output", "spawn_processor"];
+
+/// A session with quarantine off is offered the tools a session with it on is, less
+/// `vet_content`, `read_output` and `spawn_processor`: exactly those three and no other.
+///
+/// The wrong implementation removes more (a name list that is too wide, or a whole group of
+/// tools), removes none (the flag is ignored), or removes them where quarantine is on. The control
+/// is the same turn with the flag explicitly false, whose list holds all three and everything the
+/// off list holds.
+#[test]
+fn without_processor_tools_removes_exactly_the_three_tools_and_nothing_else() {
+    let scratch = Scratch::new("tools-off");
+    let on = tools_offered_to(Task::new("hello").with_quarantine_off(false), &scratch);
+    let off = tools_offered_to(Task::new("hello").with_quarantine_off(true), &scratch);
+
+    for name in THE_THREE {
+        assert!(
+            on.iter().any(|offered| offered == name),
+            "control: {name} is not offered with quarantine on: {on:?}"
+        );
+        assert!(
+            !off.iter().any(|offered| offered == name),
+            "{name} is offered with quarantine off: {off:?}"
+        );
+    }
+    let on_without_the_three: Vec<String> = on
+        .iter()
+        .filter(|name| !THE_THREE.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(
+        off, on_without_the_three,
+        "the off list is not the on list less the three tools"
+    );
+    assert!(
+        off.len() > 5,
+        "the off list is too short to show that nothing else was removed: {off:?}"
+    );
+}
+
+/// A session with quarantine on (the default, and the flag set to false) is offered the tools it
+/// always was, the three included. The list is pinned by name so that a change that drops one
+/// where quarantine is on, or adds one, is a change to this test.
+///
+/// The wrong implementation applies the filter where the flag is false, so the three go missing
+/// from the default session as well.
+#[test]
+fn a_session_with_quarantine_on_offers_the_tools_it_always_did() {
+    let scratch = Scratch::new("tools-on");
+    let default = tools_offered_to(Task::new("hello"), &scratch);
+    let explicit = tools_offered_to(Task::new("hello").with_quarantine_off(false), &scratch);
+    assert_eq!(
+        default, explicit,
+        "the default session is not the one with quarantine explicitly on"
+    );
+    for name in THE_THREE {
+        assert!(
+            default.iter().any(|offered| offered == name),
+            "{name} is not offered with quarantine on: {default:?}"
+        );
+    }
+    // What a plain turn has always been offered, whatever else it grows: the reading, writing and
+    // fetching tools a session with quarantine on or off depends on.
+    for name in ["read_file", "write_file", "fetch_url", "run"] {
+        assert!(
+            default.iter().any(|offered| offered == name),
+            "{name} is not offered with quarantine on: {default:?}"
         );
     }
 }
@@ -7658,6 +8310,7 @@ fn moving_declared_sending(
                 declared.digest(),
             )
             .asking_every_call(declared.asks_every_call())
+            .trusting(declared.is_trusted())
             .sending(headers),
         ],
         scratch.project(),
@@ -9584,6 +10237,224 @@ fn tools_under_the_threshold_are_offered_in_full_with_no_loader() {
         !loader_description(&sent[0]).contains("weather:get_forecast"),
         "a server tool offered in full was listed for loading: {}",
         loader_description(&sent[0])
+    );
+}
+
+/// SERVERS-16, TOOL-8: a server's tool loaded on one turn is offered in full from the first request
+/// of the next turn of the session, after `load_tool`, and a call to it there is put to the person
+/// like any call to a server's tool and is not refused as unloaded. The turn hands back the name it
+/// loaded. The regressions it rejects are a deferred offer rebuilt with nothing loaded on every turn,
+/// which refuses the first call of the next turn, and a retained tool offered in front of
+/// `load_tool`, which moves the tools after it and rewrites the cache from there.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_server_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next() {
+    const LOADED_AS: &str = FORECAST;
+    let scratch = Scratch::new("deferred-retained");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let turn_of = |task: Task, replies: Vec<String>, confirmer: &mut Answering| {
+        let (endpoint, chat) = serve_chat(replies);
+        let mut config = config_for(&endpoint);
+        config.defer_mcp_tools_above = Some(1);
+        let completed = turn::resume(
+            &config,
+            &Egress::new(),
+            &workspace,
+            &task.with_mcp(Some(session.clone())),
+            &mut bravebot_agent::Conversation::new(),
+            confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            TrustStore::new(bravebot_agent::workspace::key_of(workspace.root())),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        );
+        completed.outcome.expect("the turn runs");
+        (rounds(&chat), completed.decisions)
+    };
+
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    let (first_turn, decisions) = turn_of(
+        Task::new("what is the forecast"),
+        vec![
+            tool_request("load_tool", r#"{"name":"weather:get_forecast"}"#),
+            reply_with("done"),
+        ],
+        &mut confirmer,
+    );
+    assert_eq!(
+        decisions.loaded_tools,
+        [LOADED_AS],
+        "the turn did not hand back the server tool it loaded"
+    );
+    assert!(
+        !offered_names(&first_turn[0]).contains(&FORECAST.to_string()),
+        "the control turn offered the tool before loading it"
+    );
+    assert!(
+        answer_to_the_call(&first_turn[1]).contains("stays loaded for the rest of this session"),
+        "the answer to the load does not say how long it lasts: {}",
+        answer_to_the_call(&first_turn[1])
+    );
+
+    let (second_turn, again) = turn_of(
+        Task::new("and tomorrow").with_loaded_tools(decisions.loaded_tools.clone()),
+        vec![
+            tool_request(FORECAST, r#"{"city":"Paris"}"#),
+            reply_with("done"),
+        ],
+        &mut confirmer,
+    );
+    let [begin, after_call, ..] = second_turn.as_slice() else {
+        panic!("the second turn made {} rounds", second_turn.len());
+    };
+    let offered = offered_names(begin);
+    let position = |name: &str| offered.iter().position(|offered| offered == name);
+    assert!(
+        position(FORECAST) > position("load_tool") && position(FORECAST).is_some(),
+        "the retained tool was not offered after load_tool on the first request: {offered:?}"
+    );
+    assert_eq!(
+        offered.len(),
+        offered_names(&first_turn[0]).len() + 1,
+        "the retained tool changed the rest of the list: {offered:?}"
+    );
+    assert!(
+        !answer_to_the_call(after_call).contains("not loaded"),
+        "the call was refused as unloaded: {}",
+        answer_to_the_call(after_call)
+    );
+    assert_eq!(
+        confirmer.calls.len(),
+        1,
+        "the call was not put to the person once: {:?}",
+        confirmer.calls
+    );
+    assert_eq!(
+        again.loaded_tools,
+        [LOADED_AS],
+        "a turn that loaded nothing new dropped what the session had loaded"
+    );
+}
+
+/// The names the first request of a turn offered, and the names the turn handed back as loaded,
+/// where the session passed `retained` to a turn whose server tools are deferred above `threshold`
+/// tokens (SERVERS-16, TOOL-8).
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn first_request_given_retained(
+    name: &str,
+    threshold: u64,
+    retained: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let scratch = Scratch::new(name);
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let (endpoint, chat) = serve_chat(vec![reply_with("done")]);
+    let mut config = config_for(&endpoint);
+    config.defer_mcp_tools_above = Some(threshold);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    let task = Task::new("what is the forecast")
+        .with_loaded_tools(retained.iter().map(ToString::to_string).collect())
+        .with_mcp(Some(session));
+    let completed = turn::resume(
+        &config,
+        &Egress::new(),
+        &workspace,
+        &task,
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        TrustStore::new(bravebot_agent::workspace::key_of(workspace.root())),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    let sent = rounds(&chat);
+    let first = sent.first().expect("the turn sent a request");
+    (offered_names(first), completed.decisions.loaded_tools)
+}
+
+/// SERVERS-16, TOOL-8: a name a session retained for a server whose tools this turn offers in full
+/// is not offered a second time and is not handed back as loaded, in either spelling a person or a
+/// planner might have used. The regression it rejects is a retained name loaded from an offer that
+/// is not deferred, which lists the tool twice in front of the planner.
+#[test]
+fn a_retained_server_tool_is_not_loaded_where_the_server_is_offered_in_full() {
+    let (control, _) = first_request_given_retained("retained-in-full-control", 1_000_000, &[]);
+    assert!(
+        control.contains(&FORECAST.to_string()),
+        "the control turn did not offer the tool in full: {control:?}"
+    );
+    let (offered, loaded) = first_request_given_retained(
+        "retained-in-full",
+        1_000_000,
+        &[FORECAST, "weather:get_forecast"],
+    );
+    assert_eq!(
+        offered, control,
+        "a retained name changed the list of a server offered in full"
+    );
+    assert!(
+        loaded.is_empty(),
+        "the turn handed back a name it did not load: {loaded:?}"
+    );
+}
+
+/// SERVERS-16, TOOL-8: a retained name the deferred server does not list, and the `alias:tool`
+/// spelling `load_tool` takes, which a retained name is not, are dropped: the first request lists
+/// what it would without them and the turn hands back nothing. The regression it rejects is a
+/// retained name that loads a tool the server does not list under that name.
+#[test]
+fn a_retained_name_the_server_does_not_list_offers_nothing() {
+    let (control, _) = first_request_given_retained("retained-unlisted-control", 1, &[]);
+    assert!(
+        !control.contains(&FORECAST.to_string()),
+        "the control turn offered the deferred tool in full: {control:?}"
+    );
+    let (offered, loaded) = first_request_given_retained(
+        "retained-unlisted",
+        1,
+        &["mcp__weather__get_history", "weather:get_forecast"],
+    );
+    assert_eq!(
+        offered, control,
+        "a name the server does not list changed the list"
+    );
+    assert!(
+        loaded.is_empty(),
+        "the turn handed back a name it did not load: {loaded:?}"
+    );
+}
+
+/// SERVERS-16, TOOL-8: a retained name that appears twice loads the tool once, so the first request
+/// lists it once and the turn hands it back once. The regression it rejects is a name loaded again
+/// after it was loaded, which lists the tool twice and records it twice.
+#[test]
+fn a_retained_server_tool_named_twice_is_offered_and_handed_back_once() {
+    let (control, _) = first_request_given_retained("retained-twice-control", 1, &[]);
+    let (offered, loaded) =
+        first_request_given_retained("retained-twice", 1, &[FORECAST, FORECAST]);
+    assert_eq!(
+        offered.iter().filter(|name| *name == FORECAST).count(),
+        1,
+        "the tool was not offered exactly once: {offered:?}"
+    );
+    assert_eq!(
+        offered.len(),
+        control.len() + 1,
+        "the list holds more than the control's and the one retained tool: {offered:?}"
+    );
+    assert_eq!(
+        loaded,
+        [FORECAST],
+        "the turn did not hand back the tool once"
     );
 }
 

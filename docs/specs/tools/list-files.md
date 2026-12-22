@@ -102,8 +102,8 @@ The sentence names read_file and never `vet_content` ([TOOL-6](tool-surface.md#T
 no mode, since a person and the bypass mode both answer the offer. For files labelled
 trusted it says that the label lets the planner read them, which is not always a person's vouch,
 and that read_file shows the file when the entry's reference is named as `path_ref`,
-and that a picture or a PDF still comes back as a reference ([READ-5](read-file.md#READ-5)), as
-does a file that is no longer trusted when it is read ([READ-1](read-file.md#READ-1)). That
+and that a picture or a PDF is attached to the next message ([READ-5](read-file.md#READ-5)), while
+a file that is no longer trusted when it is read comes back as a reference ([READ-1](read-file.md#READ-1)). That
 sentence names read_file only where the run is offered it. The driver does not work out which
 entries are pictures, because that would mean reading the names. Where no file is labelled
 trusted, one sentence covers every file and names no label.

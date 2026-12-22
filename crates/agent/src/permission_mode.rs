@@ -470,12 +470,21 @@ impl LiveMode {
 
     /// Write what has not been written yet to the trail: the opening mode, once, then each change
     /// in the order it was made (TRACE-12).
-    pub(crate) fn record_into<S: Sink>(&self, policy: &mut Policy<'_, S>) {
+    ///
+    /// A session that has quarantine off (`quarantine_off`, which the caller took from the
+    /// session's own record) writes one more entry beside the opening one, in a fixed phrase
+    /// (QUARANTINE-6). It rides on the opening, which is taken once, so a later turn does not
+    /// repeat it. Not written in an incognito session, which keeps no trail (INCOG-4). The callers
+    /// that write for a delegate do not call this at all.
+    pub(crate) fn record_into<S: Sink>(&self, policy: &mut Policy<'_, S>, quarantine_off: bool) {
         let (opening, changes) = {
             let mut log = self.locked();
             (log.opening.take(), std::mem::take(&mut log.changes))
         };
         if let Some((mode, cause)) = opening {
+            if quarantine_off && !bravebot_core::incognito::engaged() {
+                policy.record_quarantine_off();
+            }
             policy.record_permission_mode_opened(mode.name(), cause.phrase());
         }
         for change in changes {

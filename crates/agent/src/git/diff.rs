@@ -11,7 +11,9 @@ use crate::diff::{Change, Diff};
 use super::objects::{Entry, Side};
 use super::out::{Out, escaped, in_scope, is_binary, join};
 use super::revision::{Spec, spec};
-use super::{ABBREV, Declined, MAX_DIFF_BLOB, Printed, Repository, Request, TREE_DEPTH};
+use super::{
+    ABBREV, Declined, MAX_ANSWER_BYTES, MAX_DIFF_BLOB, Printed, Repository, Request, TREE_DEPTH,
+};
 
 /// Unchanged lines a hunk keeps either side of a change, as `git diff` does.
 const CONTEXT: usize = 3;
@@ -24,6 +26,7 @@ impl Repository {
         filter: Option<&str>,
     ) -> Result<(), Declined> {
         let text = request.revision.ok_or(Declined::DiffNeedsTwo)?;
+        out.text.hold_to(MAX_ANSWER_BYTES);
         let (old, new) = match spec(text)? {
             Spec::Pair(a, b) | Spec::Range(a, b) => {
                 (self.commit_of(a, out)?, self.commit_of(b, out)?)
@@ -103,6 +106,9 @@ impl Repository {
                 if !out.room() {
                     return Ok(());
                 }
+                // A file goes in whole or waits for a narrower question, so the answer ends at
+                // a file the planner has all of.
+                let mark = out.mark();
                 match (side(a), side(b)) {
                     (Some(x), Some(y)) if family(x.0) != family(y.0) => {
                         self.patch(out, &path, Some(x), None)?;
@@ -110,6 +116,7 @@ impl Repository {
                     }
                     (x, y) => self.patch(out, &path, x, y)?,
                 }
+                out.settle(&mark);
             }
         }
         Ok(())
@@ -194,6 +201,10 @@ impl Repository {
                 ));
                 return Ok(());
             }
+        }
+        // The lines above did not fit, so what follows would not either.
+        if out.text.over() {
+            return Ok(());
         }
         let read = |side: Side| -> Result<Vec<u8>, Declined> {
             match side {

@@ -1060,3 +1060,125 @@ fn a_yes_to_a_plugin_hook_in_a_private_session_is_not_written_down() {
         "nothing ran the hook: only the gate was exercised"
     );
 }
+
+/// PANEL-18, INCOG-5: a private session keeps no link, so a creation in one is not followed by the
+/// sentence that says how the session learns the number. The session's flag decides it, and the
+/// words of the command and its exit status do not.
+///
+/// The regression it rejects: a sentence built from the command's kind and the front end's
+/// `keeping_links` alone, which promises a link in a session where `set_link` is withheld and
+/// nothing writes a record. The run is checked to have exited 0 in the same request, so a command
+/// that never ran does not pass for one that was told nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_creation_in_a_private_session_is_not_told_how_the_number_is_learned() {
+    let scratch = Scratch::new("creation-sentence");
+    assert!(
+        bravebot_core::incognito::engaged(),
+        "the fixture is meant to run as an incognito session"
+    );
+    let work = scratch.home.join("work");
+    std::fs::create_dir_all(&work).expect("create the working directory");
+    let stub = work.join("gh");
+    std::fs::write(&stub, "#!/bin/sh\nexit 0\n").expect("write the stub");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+            .expect("make the stub executable");
+    }
+    let workspace = bravebot_agent::Workspace::new(&work).expect("workspace");
+    let (endpoint, received) = mock_model::serve_sequence(vec![
+        mock_model::tool_request(
+            "run",
+            r#"{"command":"./gh pr create --title x","directory":"."}"#,
+        ),
+        mock_model::reply_with("done"),
+    ]);
+    let completed = bravebot_agent::turn::resume(
+        &mock_model::config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &bravebot_agent::turn::Task::new("open the pull request")
+            .keeping_links(true)
+            .with_default_repository("brave", "bravebot"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut mock_model::answers::Answers::new(bravebot_agent::RunDecision::approve_always()),
+        &mut bravebot_agent::IgnoreReports,
+        &mut bravebot_core::event::RecordingSink::new(),
+        mock_model::trust_of(&workspace, false),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let last = received.try_iter().last().expect("a request after the run");
+    assert!(
+        last.contains("It exited 0."),
+        "the command did not run, so nothing was tested: {last}"
+    );
+    assert!(
+        !last.contains("link is not read from the address this command printed"),
+        "a private session was told how the session learns a link it does not keep: {last}"
+    );
+}
+
+/// QUARANTINE-6, INCOG-4: an incognito session that has quarantine off still shows the notice and
+/// writes no trail, so the entry the first turn of an ordinary session writes is not written. The
+/// fault it rejects is the entry written without asking whether the session is incognito; the
+/// fixture would then hold it in the sink the turn was given.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn no_trail_entry_for_incognito() {
+    let scratch = Scratch::new("quarantine-off-trail");
+    assert!(
+        bravebot_core::incognito::engaged(),
+        "the fixture is meant to run as an incognito session"
+    );
+    let work = scratch.home.join("work");
+    std::fs::create_dir_all(&work).expect("create the working directory");
+    let workspace = bravebot_agent::Workspace::new(&work).expect("workspace");
+    let (endpoint, _received) = mock_model::serve_sequence(vec![mock_model::reply_with("done")]);
+    let config = mock_model::config_for(&endpoint);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut sink = bravebot_core::event::RecordingSink::new();
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &bravebot_agent::turn::Task::new("what is 2 + 2?")
+            .with_home(Some(scratch.home.clone()))
+            .with_quarantine_off(true),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let events = sink.events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            bravebot_core::event::Event::GatePassed {
+                gate: "permission_mode_opened",
+                ..
+            }
+        )),
+        "the turn wrote no opening mode, so it did not reach the place the entry is written: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            bravebot_core::event::Event::GatePassed {
+                gate: "quarantine_off",
+                ..
+            }
+        )),
+        "an incognito session wrote the quarantine entry: {events:?}"
+    );
+}

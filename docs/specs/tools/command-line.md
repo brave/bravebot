@@ -167,9 +167,11 @@ Refused, as a compile error with the offending span named:
 | `if`, `while`, `for`, `case`, `function` | control flow is a program |
 | `!` | history expansion is text the user typed reaching a line the planner wrote |
 | `(` or `)` written onto the end of an argument | grouping is syntax, so an argument holding a parenthesis has to be quoted, and the refusal says so |
-| a program that cannot be found after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument, such as `--format=%h\|%an` | the character ends the command and the text after it is looked up as a program; the refusal names the separator and says to quote the whole argument where the character is meant as text. After a space the separator is a pipeline or a sequence the writer meant, and the refusal is the plain one |
+| a program that cannot be found, or is a pattern or brace expression, after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument, such as `--format=%h\|%an` or `--format=%h\|%G?` | the character ends the command and the text after it is looked up as a program; the refusal names the separator and says to quote the whole argument where the character is meant as text. After a space the separator is a pipeline or a sequence the writer meant, and the refusal is the plain one |
 | a redirection whose target is a pattern or brace expression, including a `<` or `>` written inside an argument such as `--format=%an <%ae>%G?` | a destination worked out from what is on disk is a destination that moves when the tree does; the refusal names the operator it read and says to quote the whole argument where the character is meant as text |
+| a redirection operator followed by the end of the line, a `\|`, `\|\|`, `;`, `&&` or `)`, including a `<` or `>` written inside an argument such as `--format=%h\|%an <%ae>\|%s` | the operator has no file to name; the refusal names the operator it read and says to quote the whole argument where the character is meant as text |
 | a glob in program position | a program worked out from what is on disk is a program that changes when the tree does |
+| a line of more than 8,192 bytes | no prompt shows a line that long; the refusal gives no offset and no quoted text, says how many bytes the line was and the cap, and says to put the script or text in a file and run the file, naming `write_file` and `edit_file` only where the turn's list of tools holds them |
 
 **A refusal returns an error and runs nothing.** There is no degraded mode, no "fall back to
 `sh -c`", no "run the prefix that did compile". A compiler that can be made to give up and hand the
@@ -206,6 +208,9 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::a_dollar_that_opens_an_expansion_is_still_refused`
 `verified-by: bravebot_agent::cmdline::a_refused_special_parameter_or_quoted_text_is_named_whole`
 `verified-by: bravebot_agent::cmdline::the_exit_status_refusal_says_the_run_result_reports_each_steps_status`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_a_long_line_says_its_length_and_to_use_a_file`
+`verified-by: bravebot_agent::cmdline::a_refusal_of_a_span_with_no_text_prints_no_empty_quoted_token`
+`verified-by: bravebot_agent::turn::a_line_over_the_cap_is_refused_with_its_length_and_the_way_to_a_file`
 `verified-by: bravebot_agent::cmdline::the_special_parameter_refusal_says_no_parameters_are_kept_and_single_quotes_pass_the_text`
 `verified-by: bravebot_agent::cmdline::the_dollar_quote_refusal_says_escapes_are_not_read_and_a_newline_comes_from_a_file`
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_names_the_special_parameters_and_the_dollar_quote_as_refused`
@@ -227,6 +232,7 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::a_parenthesis_not_written_onto_an_argument_keeps_the_general_refusal`
 `verified-by: bravebot_agent::cmdline::a_program_not_found_after_a_separator_written_onto_an_argument_says_to_quote_it`
 `verified-by: bravebot_agent::cmdline::a_redirection_target_that_is_not_one_path_names_its_operator_and_says_to_quote`
+`verified-by: bravebot_agent::cmdline::a_redirection_with_no_target_names_its_operator_and_says_to_quote`
 `verified-by: bravebot_agent::cmdline::a_pattern_in_program_position_is_refused`
 `verified-by: bravebot_agent::cmdline::quoting_makes_a_refused_construct_ordinary_text`
 `verified-by: bravebot_agent::cmdline::a_line_that_half_compiles_yields_nothing`
@@ -1455,11 +1461,15 @@ after it, and that the `directory` argument is how a line runs elsewhere. It mus
 nothing for the steps after it, and that a program is run under a limit or a mask by writing the
 whole line as `sh -c '... ulimit ...'`, which is approved as one line.
 
+It must state that a line holds at most 8,192 bytes and that a file is the way to hold more. The
+sentence names no tool, so it holds for every list of tools.
+
 **Why a clause about wording.** A tool's description is the only instruction the planner reliably
 reads, and an instruction to reach for the structured tools instead measurably steers a session
 into the expensive path. Wording that changes behaviour is behaviour.
 
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_tells_the_planner_to_filter_at_the_source`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_states_the_line_cap_and_says_to_run_a_file`
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_does_not_send_the_planner_to_the_other_tools_instead`
 `verified-by: bravebot_agent::tools::tests::the_tool_table::only_run_takes_a_command_line`
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_says_cd_moves_nothing_and_directory_is_how_a_line_runs_elsewhere`
@@ -1546,6 +1556,21 @@ and it is not offered the keys that remember a line, because what it will run de
 nobody was shown. (Under bypass no prompt is drawn at all; this is what holds for the same plan if
 it reaches one.)
 
+**The planner is told which mode accepts the form, and where.** In bypass the `run` description
+says that `NAME=$VAR cmd` and `NAME="$(cmd)" cmd` are accepted when the `NAME=value` is written
+directly in front of the program, and refused anywhere else, including after `env`, where the word
+is an argument and not an assignment. In every other mode it says that the two forms are refused.
+The sentence says "this mode" and names none. The mode is read when each request is built, as for
+the `read_output` sentence ([RUN-14](run.md#RUN-14)), so a mode changed while a turn runs is what
+the next request says, and a request carries one such sentence.
+
+In bypass the refusal of a `$VAR`, a `$(…)` or a backtick outside the prefix, such as
+`env NAME="$(cmd)" prog` or `prog NAME=$VAR`, ends with the same position and the same remark about
+`env`. In every other mode it is the refusal of [CMDLINE-2](#CMDLINE-2) with nothing added. Which
+sentence is added depends on the mode and on the reason of the refusal alone; the line is not looked
+at. The compiler, the description and the refusal all read the mode through `Expansions::of`, so
+they cannot disagree about which mode accepts the forms.
+
 `verified-by: bravebot_agent::cmdline::a_variable_is_refused`
 `verified-by: bravebot_agent::cmdline::an_assignment_in_front_of_the_program_is_environment`
 `verified-by: bravebot_agent::cmdline::bypass_expansions_are_refused_outside_bypass_mode`
@@ -1600,6 +1625,11 @@ it reaches one.)
 `verified-by: bravebot_core::command::an_expansion_is_drawn_from_its_source`
 `verified-by: bravebot_core::command::a_step_with_an_expansion_draws_it_in_front_of_its_program`
 `verified-by: bravebot_core::command::the_steps_of_a_plan_list_a_substituted_command_before_the_step_using_it`
+`verified-by: bravebot_agent::cmdline::the_refusal_of_an_expansion_names_the_assignment_form_only_where_the_mode_accepts_it`
+`verified-by: bravebot_agent::cmdline::only_bypass_accepts_an_expansion_in_the_assignment_prefix`
+`verified-by: bravebot_agent::turn::a_refused_expansion_names_the_accepted_form_in_bypass_and_in_no_other_mode`
+`verified-by: bravebot_agent::turn::the_run_description_says_which_modes_accept_an_assignment_expansion`
+`verified-by: bravebot_agent::turn::the_run_description_follows_a_mode_changed_between_requests`
 `verified-by: bravebot_core::command::two_plans_differing_only_in_an_expansion_never_encode_alike`
 `verified-by: bravebot_agent::cmdline::a_plan_holding_a_substituted_command_is_still_paired_with_the_operands_of_the_line`
 `verified-by: bravebot_agent::confirm::a_summary_counts_the_command_inside_a_substitution`
@@ -1651,6 +1681,16 @@ so a rule for `python3 build.py` still covers the line. The text the planner is 
 vector that runs. A step records that the first argument was inserted by the compiler
 (`Step::hardened`), set from the name and the line's own words only.
 
+A step that exited non-zero with `Step::hardened` set adds one sentence to how the run ended
+([RUN-13](run.md#RUN-13)), in the foreground and for a background job: bravebot started python
+with `-P`, so the script directory is not on the module path, and if the failure is an import
+error the planner sets `PYTHONPATH` to that directory or runs with `env PYTHONPATH=.`. It is said
+for every non-zero exit of such a step, whether the step failed on an import or not, because only
+what the step printed could tell the two apart and the driver does not branch on what a step
+printed ([LABEL-4](../labels.md#LABEL-4)). The sentence is worded as a condition so that it stays
+true after an exit that was not an import error. A step that exited 0, one a signal ended, and a
+step the compiler did not harden do not add it.
+
 A line that needs a sibling module of its script, or of the working directory, names it with an
 explicit module path (`PYTHONPATH=. python3 ...` is an assignment and is asked about as
 [RUN-8](run.md#RUN-8) says, `env PYTHONPATH=. python3 ...` shows the assignment in the argv) or
@@ -1675,6 +1715,12 @@ and installed packages may rely on.
 `verified-by: bravebot_agent::cmdline::a_python_line_that_already_isolates_its_path_is_not_changed`
 `verified-by: bravebot_agent::cmdline::a_link_is_hardened_by_the_file_it_leads_to`
 `verified-by: bravebot_agent::cmdline::the_marks_of_a_hardened_step_stay_with_their_arguments`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_failed_hardened_step_is_told_the_driver_started_python_with_p`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::the_hardened_python_sentence_needs_the_failed_step_to_be_the_hardened_one`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::the_hardened_python_sentence_comes_before_the_confinement_sentence`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_hardened_step_closed_by_the_next_does_not_earn_the_sentence`
+`verified-by: bravebot_agent::tools::tests::job_looks::a_failed_background_python_is_told_the_driver_started_it_with_p`
+`verified-by: bravebot_agent::turn::a_failed_python_the_driver_started_with_p_is_told_so_and_a_failed_other_line_is_not`
 `verified-by: bravebot_agent::cmdline::the_rules_are_asked_about_the_words_the_line_wrote`
 `verified-by: bravebot_agent::cmdline::the_vector_that_is_shown_and_told_is_the_hardened_one`
 `verified-by: bravebot_core::command::a_hardened_step_hides_its_inserted_option_from_the_rules_and_not_from_its_key`

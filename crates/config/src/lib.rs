@@ -56,11 +56,13 @@ mod sandbox_filesystem;
 pub mod sandbox_network;
 pub mod scrub;
 mod settings;
+pub mod shape;
 #[cfg(test)]
 mod testutil;
 pub mod time;
 pub mod tip_of_the_day;
 pub mod usage_ping;
+pub mod voice;
 pub mod web_search_key;
 pub mod withheld;
 
@@ -81,10 +83,14 @@ pub use sandbox_filesystem::{
     settled_sandbox_filesystem,
 };
 pub use settings::{
-    Attribution, DEFAULT_RETENTION_DAYS, Narrowing, NotADocument, PermissionLists, Reference,
-    ReferenceFault, Retention, RuleSources, RunDeadlines, Settings, check_document,
-    local_settings_file, lock, locked, name_a_settings_file, named_settings_file,
-    processor_model_named, project_settings_file, user_settings_file,
+    Attribution, DEFAULT_MAX_DELEGATE_DEPTH, DEFAULT_MAX_DELEGATE_ROUNDS, DEFAULT_RETENTION_DAYS,
+    DEFAULT_SWARM_MESSAGE_CHARACTERS, DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
+    DEFAULT_SWARM_MESSAGES_PER_TASK, MOST_MAX_DELEGATE_DEPTH, MOST_MAX_DELEGATE_ROUNDS,
+    MOST_SWARM_MESSAGE_CHARACTERS, MOST_SWARM_MESSAGES_HELD_UNREAD, MOST_SWARM_MESSAGES_PER_TASK,
+    Narrowing, NotADocument, PermissionLists, Reference, ReferenceFault, Retention, RuleSources,
+    RunDeadlines, Settings, check_document, disable_quarantine, local_settings_file, lock, locked,
+    name_a_settings_file, named_settings_file, processor_model_named, project_settings_file,
+    quarantine_disabled, user_settings_file,
 };
 
 pub mod bedrock;
@@ -1519,6 +1525,32 @@ pub struct Config {
     /// setting, which only the person's own file and the file `--settings` names can state. `None`
     /// leaves the board with the bounds of `delegation.md` DELEGATE-46 alone (DELEGATE-54).
     pub swarm_message_allowance: Option<u64>,
+    /// How deep a tree of delegates may go, from the `maxDelegateDepth` setting, which only the
+    /// person's own file and the file `--settings` names can state. The default is
+    /// [`DEFAULT_MAX_DELEGATE_DEPTH`] and a number above [`MOST_MAX_DELEGATE_DEPTH`] states nothing.
+    pub max_delegate_depth: u32,
+    /// How many rounds one delegate may take, from the `maxDelegateRounds` setting, read as
+    /// `max_delegate_depth` is. The default is [`DEFAULT_MAX_DELEGATE_ROUNDS`].
+    pub max_delegate_rounds: u32,
+    /// How many messages one task may send to one other task in one run, from the
+    /// `swarmMessagesPerTask` setting, read as `max_delegate_depth` is. The default is
+    /// [`DEFAULT_SWARM_MESSAGES_PER_TASK`].
+    pub swarm_messages_per_task: u32,
+    /// How many unread messages a board holds for one delegate, from the `swarmMessagesHeldUnread`
+    /// setting, read as `max_delegate_depth` is. The default is
+    /// [`DEFAULT_SWARM_MESSAGES_HELD_UNREAD`].
+    pub swarm_messages_held_unread: u32,
+    /// How many characters one swarm message may hold, from the `swarmMessageCharacters` setting,
+    /// read as `max_delegate_depth` is. The default is [`DEFAULT_SWARM_MESSAGE_CHARACTERS`].
+    pub swarm_message_characters: u32,
+    /// The pools of slots that tasks of a swarm's boards share, from the `resourcePools` setting,
+    /// which only the person's own file and the file `--settings` names can state. Empty names no
+    /// pool (`delegation.md` DELEGATE-63).
+    pub resource_pools: std::collections::BTreeMap<String, u32>,
+    /// The names the `modelNames` setting maps to models, which only the person's own file and the
+    /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
+    /// maps to, and a `spawn_agent` call may name one (`tools/spawn-agent.md` AGENT-9).
+    pub model_names: std::collections::BTreeMap<String, String>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1950,6 +1982,23 @@ impl Config {
         config.max_running_delegates = settings.max_running_delegates();
         config.swarm = settings.swarm();
         config.swarm_message_allowance = settings.swarm_message_allowance();
+        config.max_delegate_depth = settings
+            .max_delegate_depth()
+            .unwrap_or(DEFAULT_MAX_DELEGATE_DEPTH);
+        config.max_delegate_rounds = settings
+            .max_delegate_rounds()
+            .unwrap_or(DEFAULT_MAX_DELEGATE_ROUNDS);
+        config.swarm_messages_per_task = settings
+            .swarm_messages_per_task()
+            .unwrap_or(DEFAULT_SWARM_MESSAGES_PER_TASK);
+        config.swarm_messages_held_unread = settings
+            .swarm_messages_held_unread()
+            .unwrap_or(DEFAULT_SWARM_MESSAGES_HELD_UNREAD);
+        config.swarm_message_characters = settings
+            .swarm_message_characters()
+            .unwrap_or(DEFAULT_SWARM_MESSAGE_CHARACTERS);
+        config.resource_pools = settings.resource_pools().clone();
+        config.model_names = settings.model_names().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2122,6 +2171,13 @@ impl Config {
             max_running_delegates: None,
             swarm: false,
             swarm_message_allowance: None,
+            max_delegate_depth: DEFAULT_MAX_DELEGATE_DEPTH,
+            max_delegate_rounds: DEFAULT_MAX_DELEGATE_ROUNDS,
+            swarm_messages_per_task: DEFAULT_SWARM_MESSAGES_PER_TASK,
+            swarm_messages_held_unread: DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
+            swarm_message_characters: DEFAULT_SWARM_MESSAGE_CHARACTERS,
+            resource_pools: std::collections::BTreeMap::new(),
+            model_names: std::collections::BTreeMap::new(),
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -2700,8 +2756,35 @@ impl Config {
     /// rather than the settings key's, so a route that resolved names itself would accept a
     /// different set of them, and one that resolved none would send a word the service has never
     /// heard of and be answered by whatever it substitutes.
+    ///
+    /// A key of `modelNames` is read as the model it maps to first, and that model is then resolved
+    /// as any other name is, so a map entry may name a tier word (AGENT-9).
     pub fn model_named(&self, name: &str) -> String {
+        let name = self
+            .model_names
+            .get(name.trim())
+            .map_or(name, String::as_str);
+        self.model_unmapped(name)
+    }
+
+    /// The model a name asks for without reading `modelNames`: a tier word resolved as
+    /// [`Config::model_named`] resolves it, and any other name left as it is.
+    ///
+    /// The resolution of the `model` setting, which `modelNames` does not map (AGENT-9), and of a
+    /// name that is already the model a request carries.
+    pub fn model_unmapped(&self, name: &str) -> String {
         resolved_model(name, self.tier_account(), self.serves_aichat())
+    }
+
+    /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
+    /// before the turn: the three tier words and the keys of `modelNames` (AGENT-9). The models the
+    /// loaded definitions name are added by the caller, which holds them.
+    pub fn model_names_a_call_may_name(&self) -> Vec<String> {
+        bedrock::Tier::ALL
+            .into_iter()
+            .map(|tier| tier.alias().to_string())
+            .chain(self.model_names.keys().cloned())
+            .collect()
     }
 
     /// The model the settings in force name as the planner's advisor, resolved like `--advisor`.
@@ -2841,6 +2924,10 @@ impl Config {
     /// `{"model": "opus"}` reach the pinned account whatever the lists said. Resolving a name that is
     /// already a model leaves it as it is, so a caller holding a resolved one may ask with that.
     ///
+    /// `name` is not read through `modelNames` ([`Config::model_unmapped`]), so the default model is
+    /// checked as the request carries it (AGENT-9). A caller holding a name that the map does resolve,
+    /// a definition's `model:` or a skill's, asks with [`Config::model_named`] of it.
+    ///
     /// Asked of every route to a model rather than at the moment a request goes out, for the reason
     /// [`Config::model_named`] is shared: a name means the same model wherever it was written down,
     /// and an answer that differed per route would be an answer per route to get wrong.
@@ -2848,7 +2935,7 @@ impl Config {
         &self,
         name: &str,
     ) -> Option<(Option<&std::path::Path>, managed::ModelRefusal)> {
-        let name = self.model_named(name);
+        let name = self.model_unmapped(name);
         // The lists answer for the service [`Config::serves`] selects. Bedrock is asked before a
         // gateway, so a bare name that both offer is matched by the Bedrock id, not by a gateway
         // alias that shares the key. On a gateway route a deny may name the asked name, the map key or
@@ -5761,6 +5848,49 @@ mod tests {
         assert!(!config.swarm);
     }
 
+    /// DELEGATE-63: the `resourcePools` setting reaches the configuration as pool names with whole
+    /// positive counts, only from the person's own file, and an entry with any other count is
+    /// dropped.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn resource_pools_reach_the_configuration_as_positive_counts() {
+        let named = Settings::parse(
+            r#"{"resourcePools": {"build": 2, "simulator": 1, "zero": 0, "word": "3", "half": 1.5}}"#,
+        );
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(
+            config.resource_pools.into_iter().collect::<Vec<_>>(),
+            [("build".to_string(), 2), ("simulator".to_string(), 1)]
+        );
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(config.resource_pools.is_empty());
+    }
+
+    /// AGENT-9: a key of `modelNames` resolves to the model it maps to wherever a name is
+    /// resolved, a tier word it maps to resolves as that tier, and the names a call may name are the
+    /// tier words and the keys. Rejects: a mapped name sent as written, a map read for a model's own
+    /// spelling, and a key left out of the names a call may name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_mapped_model_name_resolves_to_its_model_and_may_be_named() {
+        let named = Settings::parse(r#"{"modelNames": {"astra": "astra-6.3", "cheap": "haiku"}}"#);
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(config.model_named("astra"), "astra-6.3");
+        assert_eq!(config.model_named(" astra "), "astra-6.3");
+        assert_eq!(config.model_named("cheap"), config.model_named("haiku"));
+        assert_eq!(config.model_named("astra-6.3"), "astra-6.3");
+        assert_eq!(
+            config.model_names_a_call_may_name(),
+            ["opus", "sonnet", "haiku", "astra", "cheap"]
+        );
+        let none = resolved(&Settings::default(), |_| None, complete_env).expect("configured");
+        assert_eq!(
+            none.model_names_a_call_may_name(),
+            ["opus", "sonnet", "haiku"]
+        );
+    }
+
     /// DELEGATE-7: the bound a settings file names on the delegates a turn may have running is what
     /// the configuration carries to the turn, and a file that names none leaves the kernel's own.
     #[test]
@@ -5772,6 +5902,45 @@ mod tests {
         let silent = Settings::parse("{}");
         let config = resolved(&silent, |_| None, complete_env).expect("configured");
         assert_eq!(config.max_running_delegates, None);
+    }
+
+    /// DELEGATE-bounds: the five bounds reach the configuration as the person's file states them
+    /// and as the built-in defaults where it states none, above its maximum or not a whole count.
+    ///
+    /// Rejects: a default that moved, a field not filled from the settings, and an above-maximum
+    /// number carried through.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_delegation_bounds_reach_the_configuration_with_their_defaults() {
+        let silent = Settings::parse("{}");
+        let config = resolved(&silent, |_| None, complete_env).expect("configured");
+        assert_eq!(config.max_delegate_depth, 3);
+        assert_eq!(config.max_delegate_rounds, 200);
+        assert_eq!(config.swarm_messages_per_task, 10);
+        assert_eq!(config.swarm_messages_held_unread, 8);
+        assert_eq!(config.swarm_message_characters, 4000);
+
+        let named = Settings::parse(
+            r#"{"maxDelegateDepth": 5, "maxDelegateRounds": 50, "swarmMessagesPerTask": 20,
+                "swarmMessagesHeldUnread": 16, "swarmMessageCharacters": 8000}"#,
+        );
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(config.max_delegate_depth, 5);
+        assert_eq!(config.max_delegate_rounds, 50);
+        assert_eq!(config.swarm_messages_per_task, 20);
+        assert_eq!(config.swarm_messages_held_unread, 16);
+        assert_eq!(config.swarm_message_characters, 8000);
+
+        let past = Settings::parse(
+            r#"{"maxDelegateDepth": 9, "maxDelegateRounds": 201, "swarmMessagesPerTask": 101,
+                "swarmMessagesHeldUnread": 65, "swarmMessageCharacters": 16001}"#,
+        );
+        let config = resolved(&past, |_| None, complete_env).expect("configured");
+        assert_eq!(config.max_delegate_depth, 3);
+        assert_eq!(config.max_delegate_rounds, 200);
+        assert_eq!(config.swarm_messages_per_task, 10);
+        assert_eq!(config.swarm_messages_held_unread, 8);
+        assert_eq!(config.swarm_message_characters, 4000);
     }
 
     /// A tier has no block to state a ceiling in, so the variable is the only thing that can raise
@@ -6741,6 +6910,40 @@ mod tests {
             let config = resolved_under(&managed, &settings, |_| None, complete_env).unwrap();
             assert_eq!(config.fallback().as_deref(), used, "{named}");
         }
+    }
+
+    /// BACKEND-48, AGENT-9: the default model is checked against the managed lists as it is sent,
+    /// and the `model` setting is not read through `modelNames`, so a key of the map that is also
+    /// the default is not checked as the model the key maps to. Rejects: `model_refused` mapping
+    /// the default, which lets a denied default through because the model it maps to is allowed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_default_model_is_checked_as_it_is_sent_and_not_as_model_names_maps_it() {
+        let managed = managed::scratch(
+            "resolve-models-default-not-mapped",
+            r#"{"models": {"deny": ["x"]}}"#,
+        );
+        let settings = Settings::parse(r#"{"model": "x", "modelNames": {"x": "y"}}"#);
+        let config = resolved_under(
+            &managed,
+            &settings,
+            |name| match name {
+                env_var::DEFAULT_MODEL => Some("x".into()),
+                _ => None,
+            },
+            complete_env,
+        )
+        .expect("configured");
+        assert_eq!(config.default_model, "x");
+        assert_eq!(config.model_names.get("x").map(String::as_str), Some("y"));
+        assert_eq!(
+            config
+                .model_refused(&config.default_model)
+                .map(|(_, why)| why),
+            Some(ModelRefusal::Denied),
+            "the default model was checked as the model modelNames maps it to"
+        );
+        assert_eq!(config.model_refused("y"), None);
     }
 
     #[test]
@@ -7754,6 +7957,27 @@ mod tests {
 
         for (written, expected) in [("opus", "opus-arn"), ("some-model", "some-model")] {
             let settings = Settings::parse(&format!(r#"{{"advisorModel": "{written}"}}"#));
+            let config = resolved(&settings, bedrock, complete_env).expect("configured");
+            assert_eq!(config.advisor().as_deref(), Some(expected), "{written}");
+        }
+    }
+
+    /// AGENT-9: an `advisorModel` that is a key of `modelNames` names the model the key maps to,
+    /// and a tier word the key maps to resolves as that tier. Rejects: the setting resolved without
+    /// reading `modelNames`, which offers the key itself as the advisor.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_advisor_setting_resolves_a_model_names_key_to_the_model_it_maps_to() {
+        let bedrock = |key: &str| match key {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            other => complete_env(other),
+        };
+        for (written, expected) in [("astra", "astra-6.3"), ("best", "opus-arn")] {
+            let settings = Settings::parse(&format!(
+                r#"{{"advisorModel": "{written}", "modelNames": {{"astra": "astra-6.3", "best": "opus"}}}}"#
+            ));
             let config = resolved(&settings, bedrock, complete_env).expect("configured");
             assert_eq!(config.advisor().as_deref(), Some(expected), "{written}");
         }

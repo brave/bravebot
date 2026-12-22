@@ -591,6 +591,49 @@ fn the_start_message_says_when_the_planner_is_asked_again_from_the_calls_count()
     }
 }
 
+/// DELEGATE-25 and AGENT-3. The planner is told, in the description of `spawn_agent` and in the
+/// result of a call that started delegates, that it cannot stop one and that a person can stop just
+/// that one with `x` in its view. A planner not told the route has no way to know it exists, and
+/// the only stop it can name is ending the session, which ends every delegate (#5409).
+///
+/// The sentence is the driver's own and the same for every delegate, so it carries no content.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_is_told_a_person_can_stop_one_delegate() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let described = &tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate")
+        .function
+        .description;
+    for said in [
+        "You cannot stop a delegate.",
+        "A person can stop just one with x in its view",
+        "do not suggest ending the session",
+    ] {
+        assert!(
+            described.contains(said),
+            "the description did not say {said:?}: {described}"
+        );
+    }
+    assert!(
+        !described.contains("Ctrl-C"),
+        "the description named a key that ends the whole turn: {described}"
+    );
+    assert_eq!(
+        described.matches("You cannot stop a delegate.").count(),
+        1,
+        "the sentence was said more than once: {described}"
+    );
+}
+
 /// DELEGATE-17 and AGENT-3. The planner is offered `wake_after` as a whole number of at least
 /// one, with a description saying what it does and when to use it. A field the turn reads and
 /// the schema leaves out is one no planner writes.
@@ -735,6 +778,504 @@ fn a_budget_that_is_not_a_count_of_tokens_is_refused() {
             .err()
             .unwrap_or_else(|| panic!("{malformed} was taken for a budget"));
         assert!(refused.contains("must be a count of tokens"), "{refused}");
+    }
+}
+
+/// AGENT-9. The planner is offered `model` and `effort`, neither required, each as one string or
+/// a list of strings, and `effort`'s string form lists the five levels the driver sends. A list's
+/// elements are checked by the driver, which refuses a word naming no level. Rejects: a schema
+/// without the fields, which no planner writes, a schema offering only the string form, so that no
+/// planner writes a list, an effort list written out by hand that drifts from `Effort::ALL`, and a
+/// list form that takes any word unchecked.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_planner_is_offered_a_model_and_an_effort_for_its_delegates() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let properties = &spawn.function.parameters["properties"];
+    let levels = json!(
+        bravebot_aichat::protocol::Effort::ALL
+            .iter()
+            .map(|level| level.as_str())
+            .chain(["inherit"])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(properties["model"]["anyOf"][0]["type"], json!("string"));
+    assert_eq!(properties["model"]["anyOf"][1]["type"], json!("array"));
+    assert_eq!(
+        properties["model"]["anyOf"][1]["items"]["type"],
+        json!("string")
+    );
+    assert_eq!(properties["effort"]["anyOf"][0]["type"], json!("string"));
+    assert_eq!(properties["effort"]["anyOf"][0]["enum"], levels);
+    assert_eq!(properties["effort"]["anyOf"][1]["type"], json!("array"));
+    assert_eq!(
+        properties["effort"]["anyOf"][1]["items"]["type"],
+        json!("string")
+    );
+    // The list form names the levels once, on the string form; the driver checks each element
+    // (`an_effort_that_names_no_level_is_refused_before_anything_starts`).
+    let refused = effort_asked(&json!({"effort": ["low", "turbo"]}), 2)
+        .err()
+        .unwrap_or_else(|| panic!("a list naming no level was taken"));
+    assert!(
+        refused.contains("low, medium, high, xhigh, max"),
+        "{refused}"
+    );
+    for field in ["model", "effort"] {
+        let described = properties[field]["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{field} has no description"));
+        assert!(
+            described.contains("every delegate of the call")
+                && described.contains("a list as long as each"),
+            "{described}"
+        );
+    }
+    let required = spawn.function.parameters["required"]
+        .as_array()
+        .expect("a list");
+    assert!(!required.contains(&json!("model")) && !required.contains(&json!("effort")));
+}
+
+/// AGENT-9. A call's `model` or `effort` string is one value per delegate, labelled as the
+/// planner's argument, and anything but a non-empty string is refused with a sentence naming the
+/// field. Rejects: a parser that hands the kernel a value labelled trusted, one that gives only
+/// the first delegate of a fan-out the value, and one that reads a malformed field as left out.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_model_or_effort_that_is_not_a_name_is_refused() {
+    assert!(matches!(model_asked(&json!({"task": "t"}), 2), Ok(None)));
+    assert!(matches!(
+        effort_asked(&json!({"effort": null}), 2),
+        Ok(None)
+    ));
+
+    let models = model_asked(&json!({"model": "opus"}), 3)
+        .expect("a name")
+        .expect("named");
+    assert_eq!(models.len(), 3, "a value for each delegate of the call");
+    for model in &models {
+        assert_eq!(
+            model.as_ref().map(|model| model.label()),
+            Some(bravebot_core::label::Label::untrusted_public()),
+            "labelled other than as a planner's argument"
+        );
+    }
+
+    for malformed in [
+        json!(""),
+        json!(" "),
+        json!(5),
+        json!(true),
+        json!({"a": 1}),
+    ] {
+        let refused = model_asked(&json!({ "model": malformed }), 1)
+            .err()
+            .unwrap_or_else(|| panic!("{malformed} was taken for a model"));
+        assert!(refused.starts_with("error: 'model'"), "{refused}");
+        let refused = effort_asked(&json!({ "effort": malformed }), 1)
+            .err()
+            .unwrap_or_else(|| panic!("{malformed} was taken for a level"));
+        assert!(
+            refused.starts_with("error: 'effort' must be one of low, medium, high"),
+            "{refused}"
+        );
+    }
+}
+
+/// AGENT-9. A call's effort word that names none of the five levels, as the string or
+/// as one element of a list, is refused before any delegate starts, and the refusal names the
+/// levels. A level in another case is taken. Rejects: a parser that labels any non-empty word and
+/// leaves it to resolution, which would start the delegate at the turn's level without saying so.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_effort_that_names_no_level_is_refused_before_anything_starts() {
+    for unknown in [json!("extreme"), json!(["low", "turbo"])] {
+        let refused = effort_asked(&json!({ "effort": unknown }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{unknown} was taken for a level"));
+        assert!(
+            refused.contains("low, medium, high, xhigh, max"),
+            "the refusal does not name the levels: {refused}"
+        );
+        let started = delegates_ran_on(&json!({
+            "kind": "migrator", "task": "t", "each": ["a", "b"], "effort": unknown
+        }));
+        assert!(started.is_empty(), "{unknown} started {started:?}");
+    }
+    let taken = effort_asked(&json!({"effort": [" High", "inherit"]}), 2)
+        .expect("a level and inherit")
+        .expect("named");
+    assert_eq!(
+        taken.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [true, false]
+    );
+    // The level's own word reaches the spec, and so the start record, however the planner spelled
+    // it, so the start and end records name it alike (DELEGATE-13, TRACE-8). Rejects: labelling the
+    // planner's spelling, which the start record would show as `effort  High`.
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "t", "each": ["a", "b"], "effort": [" High", " HIGH\n"]
+        })),
+        ran(&[(Some("haiku"), Some("high")), (Some("haiku"), Some("high"))]),
+        "a level spelled otherwise reaches the spec as the level's word"
+    );
+}
+
+/// AGENT-9. One call's `model` and `effort` reach every delegate it fans out over, in
+/// the spec each delegate is seeded with. Rejects: `spawn_agent` ignoring the fields, and passing
+/// them to the first delegate of the call only.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn every_delegate_of_a_call_runs_on_the_model_and_effort_it_named() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-model-and-effort");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    policy.install_model_names(tier_words());
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(
+            &mut policy,
+            tools,
+            &mut crate::report::IgnoreReports,
+            &json!({
+                "kind": "reader",
+                "task": "x",
+                "each": ["a", "b"],
+                "model": "opus",
+                "effort": "xhigh"
+            }),
+        )
+    });
+    let ran: Vec<(Option<String>, Option<String>)> = produced
+        .delegate
+        .iter()
+        .map(|(_, seeded)| {
+            (
+                seeded.spec.model().map(str::to_string),
+                seeded.spec.effort().map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ran,
+        vec![
+            (Some("opus".to_string()), Some("xhigh".to_string())),
+            (Some("opus".to_string()), Some("xhigh".to_string())),
+        ]
+    );
+}
+
+/// AGENT-9. A call whose `model` and `effort` are lists as long as `each`
+/// starts each delegate on its own entry's model and level, in the order of `each`. Rejects: a
+/// parser that gives every delegate the first element, one that reverses or drops the order, and
+/// one that refuses a list.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn one_call_runs_each_delegate_on_its_own_model_and_effort() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-model-and-effort-each");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    policy.install_model_names(tier_words());
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(
+            &mut policy,
+            tools,
+            &mut crate::report::IgnoreReports,
+            &json!({
+                "kind": "reader",
+                "task": "x",
+                "each": ["a", "b", "c"],
+                "model": ["opus", "sonnet", "haiku"],
+                "effort": ["low", "high", "max"]
+            }),
+        )
+    });
+    let ran: Vec<(Option<String>, Option<String>)> = produced
+        .delegate
+        .iter()
+        .map(|(_, seeded)| {
+            (
+                seeded.spec.model().map(str::to_string),
+                seeded.spec.effort().map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ran,
+        vec![
+            (Some("opus".to_string()), Some("low".to_string())),
+            (Some("sonnet".to_string()), Some("high".to_string())),
+            (Some("haiku".to_string()), Some("max".to_string())),
+        ]
+    );
+}
+
+/// What each delegate of one `spawn_agent` call runs on, from a fresh policy holding a `migrator`
+/// definition that names `haiku` at `low`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn delegates_ran_on(arguments: &Value) -> Vec<(Option<String>, Option<String>)> {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-model-over-definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut definitions = Definitions::default();
+    definitions.insert(
+        Definition::from_file(
+            "migrator",
+            "a staged refactor",
+            Kind::Reader,
+            None,
+            "",
+            ".bravebot/agents/migrator.md",
+        )
+        .with_model("haiku")
+        .with_effort("low"),
+    );
+    policy.install_delegates(definitions);
+    // What the turn installs from the person's settings (AGENT-9).
+    policy.install_model_names(tier_words());
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(
+            &mut policy,
+            tools,
+            &mut crate::report::IgnoreReports,
+            arguments,
+        )
+    });
+    produced
+        .delegate
+        .iter()
+        .map(|(_, seeded)| {
+            (
+                seeded.spec.model().map(str::to_string),
+                seeded.spec.effort().map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+fn tier_words() -> Vec<String> {
+    ["opus", "sonnet", "haiku"].map(str::to_string).to_vec()
+}
+
+fn ran(pairs: &[(Option<&str>, Option<&str>)]) -> Vec<(Option<String>, Option<String>)> {
+    pairs
+        .iter()
+        .map(|(model, effort)| (model.map(str::to_string), effort.map(str::to_string)))
+        .collect()
+}
+
+/// AGENT-9, DELEGATE-22, DELEGATE-27. A call's model and effort replace a
+/// definition's, and a call naming none, or naming `inherit` as the string or as one element of a
+/// list, leaves that delegate on its definition's value, or the turn's where the definition names
+/// none. Rejects: a definition's value winning over the call's, `inherit` sent as a model or a
+/// level, `inherit` clearing a definition's value, and one element's `inherit` spilling onto the
+/// next element's value.
+#[test]
+fn a_calls_model_and_effort_replace_a_definitions_and_inherit_keeps_it() {
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x", "each": ["a", "b"],
+            "model": "opus", "effort": "xhigh"
+        })),
+        ran(&[(Some("opus"), Some("xhigh")), (Some("opus"), Some("xhigh"))]),
+        "the call's values replace the definition's"
+    );
+    assert_eq!(
+        delegates_ran_on(&json!({"kind": "migrator", "task": "x"})),
+        ran(&[(Some("haiku"), Some("low"))]),
+        "a call naming none leaves the definition's"
+    );
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x", "model": "inherit", "effort": " Inherit "
+        })),
+        ran(&[(Some("haiku"), Some("low"))]),
+        "inherit as the string leaves the definition's"
+    );
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x", "each": ["a", "b", "c"],
+            "model": ["opus", "inherit", "sonnet"],
+            "effort": ["inherit", "high", "INHERIT"]
+        })),
+        ran(&[
+            (Some("opus"), Some("low")),
+            (Some("haiku"), Some("high")),
+            (Some("sonnet"), Some("low")),
+        ]),
+        "inherit as an element leaves that delegate alone"
+    );
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "reader", "task": "x", "each": ["a", "b"],
+            "model": "inherit", "effort": ["inherit", "max"]
+        })),
+        ran(&[(None, None), (None, Some("max"))]),
+        "with no definition, inherit leaves the turn's"
+    );
+}
+
+/// AGENT-9. A list of models or levels is one labelled value per delegate, and a list
+/// whose length is not the number of delegates, or one holding anything but a non-empty string,
+/// is refused with a sentence naming the field and the count it needs. Rejects: a parser that
+/// pads a short list or cuts a long one, one that skips a bad element, and one that labels an
+/// element other than as the planner's argument.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_list_of_models_or_efforts_must_name_one_for_each_delegate() {
+    let models = model_asked(&json!({"model": ["opus", "sonnet"]}), 2)
+        .expect("a list")
+        .expect("named");
+    assert_eq!(
+        models
+            .iter()
+            .map(|model| model.as_ref().map(|model| model.label()))
+            .collect::<Vec<_>>(),
+        vec![Some(bravebot_core::label::Label::untrusted_public()); 2],
+        "labelled other than as a planner's argument"
+    );
+
+    for wrong in [
+        json!([]),
+        json!(["opus"]),
+        json!(["opus", "sonnet", "haiku"]),
+    ] {
+        let refused = model_asked(&json!({ "model": wrong }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{wrong} was taken for two models"));
+        assert!(
+            refused.starts_with("error: 'model'") && refused.contains("a list of 2 names"),
+            "{refused}"
+        );
+        let refused = effort_asked(&json!({ "effort": wrong }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{wrong} was taken for two levels"));
+        assert!(
+            refused.starts_with("error: 'effort'") && refused.contains("a list of 2 of them"),
+            "{refused}"
+        );
+    }
+
+    for bad in [
+        json!(""),
+        json!(" "),
+        json!(5),
+        json!(null),
+        json!(["opus"]),
+    ] {
+        let refused = model_asked(&json!({ "model": ["opus", bad] }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{bad} was taken for a model"));
+        assert!(refused.starts_with("error: 'model'"), "{refused}");
+        let refused = effort_asked(&json!({ "effort": ["low", bad] }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{bad} was taken for a level"));
+        assert!(refused.starts_with("error: 'effort'"), "{refused}");
+    }
+}
+
+/// AGENT-9. One call whose list of models names one a call may not name after one it may, or
+/// whose list of levels names a word that is no level after one that is, starts no delegate and
+/// is answered with the refusal. Rejects: a gate that starts the delegates before the bad element
+/// and refuses only the rest.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_list_with_one_name_a_call_may_not_give_starts_no_delegate() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    for (arguments, refusal) in [
+        (
+            json!({"kind": "reader", "task": "x", "each": ["a", "b"], "model": ["opus", "gpt-9"]}),
+            "refused: there is no model called 'gpt-9' that a call may name; the names are opus",
+        ),
+        (
+            json!({"kind": "reader", "task": "x", "each": ["a", "b"], "effort": ["high", "bogus"]}),
+            "error: 'effort' must be one of",
+        ),
+    ] {
+        let scratch = Scratch::new("delegate-mixed-list");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "fan a task out");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .expect("policy");
+        policy.install_model_names(tier_words());
+        let mut reporter = crate::report::RecordingReporter::default();
+        let produced = with_tools(&workspace, |tools| {
+            spawn_agent(&mut policy, tools, &mut reporter, &arguments)
+        });
+        let proof = policy.authorise_display_release("test inspects the tool result");
+        let told = produced.text.clone().declassify(&proof);
+        assert!(produced.failed, "{arguments}: {told}");
+        assert!(told.starts_with(refusal), "{arguments}: {told}");
+        assert_eq!(
+            produced.delegate.len(),
+            0,
+            "{arguments}: a delegate started"
+        );
+        assert!(reporter.delegated.is_empty(), "{arguments}: one was shown");
     }
 }
 

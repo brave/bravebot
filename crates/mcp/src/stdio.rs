@@ -13,9 +13,9 @@
 use crate::protocol::{
     ELICITATION_CREATE, ElicitationHandler, ElicitationReply, ElicitationRequest, HeldEvent,
     Incoming, Listing, MAX_EVENT_BYTES, MAX_HELD_EVENTS, PromptListing, PromptResult, RpcId,
-    RpcNotification, RpcReply, RpcRequest, RpcResponse, ToolOutput, ToolResult, call_params,
-    classify, declares_prompts, declares_tools_list_changed, event_params, get_prompt_params,
-    initialize_params, paged, paged_prompts,
+    RpcNotification, RpcReply, RpcRequest, RpcResponse, ToolOutput, ToolResult,
+    call_params_numbered, classify, declares_prompts, declares_tools_list_changed, event_params,
+    get_prompt_params, initialize_params, paged, paged_prompts, tolerant_decode,
 };
 use crate::{McpError, McpResult, log_step, malformed, named};
 use bravebot_core::event::{NullSink, Sink};
@@ -735,7 +735,7 @@ impl StdioServer {
                 continue;
             }
 
-            let response: RpcResponse = match serde_json::from_str(&line) {
+            let response: RpcResponse = match tolerant_decode(&line) {
                 Ok(r) => r,
                 // Not JSON-RPC we understand; ignore rather than fail the call.
                 Err(_) => continue,
@@ -881,13 +881,31 @@ impl StdioServer {
         arguments: Value,
         handler: Option<&mut dyn ElicitationHandler<S>>,
     ) -> McpResult<ToolOutput> {
+        self.call_tool_numbered_asking(policy, tool, arguments, None, handler)
+    }
+
+    /// [`Self::call_tool_asking`], with the number of the run that makes the call sent in the
+    /// request's `_meta` where `number` is given, for a server whose declaration asks for it
+    /// (SERVERS-31). With none the request is the one `call_tool_asking` sends.
+    pub fn call_tool_numbered_asking<S: Sink>(
+        &mut self,
+        policy: &mut Policy<'_, S>,
+        tool: &str,
+        arguments: Value,
+        number: Option<&str>,
+        handler: Option<&mut dyn ElicitationHandler<S>>,
+    ) -> McpResult<ToolOutput> {
         policy
             .before_capability(self.capability())
             .map_err(McpError::Denied)?;
 
         let asking = handler.map(|handler| (&mut *policy, handler));
         let result = self
-            .send_request_asking("tools/call", Some(call_params(tool, arguments)), asking)
+            .send_request_asking(
+                "tools/call",
+                Some(call_params_numbered(tool, arguments, number)),
+                asking,
+            )
             .map_err(|error| named(error, tool))?;
 
         let parsed: ToolResult =

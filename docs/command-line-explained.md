@@ -77,7 +77,7 @@ You'll see this notation everywhere in the code. That's all it means.
 
 ## 3. The one rule that matters
 
-> **The planner never sees untrusted text.**
+> **With quarantine on, the planner never sees untrusted text.**
 
 The "planner" is the model that decides what to do next, the thing with the tools. If untrusted
 text gets into its context, it can be steered, and then everything downstream is compromised.
@@ -96,7 +96,7 @@ what it says.
 
 This is the clever part. The planner can *move a reference around* without reading it:
 
-- Pass `ref:3` to `write_file` → the bytes get written, planner never saw them.
+- Pass `ref:3` to `write_file` → the bytes get written, and with quarantine on the planner never saw them.
 - Pass `ref:3` to a **processor** (a separate, disposable model with no tools and no memory)
   and say "fix the bug in this." The processor reads it, produces new content, and that comes
   back as `ref:7`. Also unread. Write `ref:7` to the file.
@@ -303,6 +303,10 @@ looked up when the step is started and goes into that one process's environment.
 settings or the agent's own credentials withhold is refused, an unset one is refused naming only
 its name, and a failing `other` is reported by its source text and exit status without what it
 printed. The spec for this is `CMDLINE-17` in `docs/specs/tools/command-line.md`.
+
+The form works only directly in front of the program. `env NAME="$(other)" cmd` is refused,
+because after `env` the word is an argument. The refusal in bypass mode says so, and so does the
+`run` tool's description, which is worded for the mode of the request.
 
 Globs are different, and worth understanding. We expand them **before** the prompt, against the
 actual working tree. So the human doesn't see `src/**/*.ts`: they see the twelve files it

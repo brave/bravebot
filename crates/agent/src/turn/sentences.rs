@@ -130,6 +130,26 @@ pub(super) fn listing_timed_out_note(timed_out: bool, leading: &str) -> String {
     )
 }
 
+/// What a result says after a `run` whose own words created an issue or a pull request and that
+/// exited with status 0, in a session whose record holds no link of that kind (PANEL-18).
+///
+/// The session does not read the number from what the program printed, so the planner is told how
+/// it learns it: from the next command it writes that names the number. Built from the kind the
+/// command's words created and from whether a link of that kind is held, and from nothing a program
+/// printed. Empty where no creation was seen or a link of that kind is held.
+pub(super) fn creation_note(created: Option<crate::links::LinkKind>, held: bool) -> String {
+    use crate::links::LinkKind;
+    let (item, example) = match (created, held) {
+        (Some(LinkKind::PullRequest), false) => ("pull request", "gh pr view <number>"),
+        (Some(LinkKind::Issue), false) => ("issue", "gh issue view <number>"),
+        _ => return String::new(),
+    };
+    format!(
+        "The session's {item} link is not read from the address this command printed. A later \
+         command that names the number, such as `{example}`, sets it.\n\n"
+    )
+}
+
 /// What a result says about the symbolic links its walk did not enter, written beside the reference
 /// for the reason `capped_note` is: the body that would carry it reaches nobody. A number and never a
 /// name, from the count the walk kept while it read file types.
@@ -146,6 +166,20 @@ pub(super) fn links_note(tool: &str, links: usize) -> String {
         ),
         _ => format!("\n\n{}.", crate::tools::search_links_clause(links)),
     }
+}
+
+/// What a result says about the lines of a search that were cut to the length a line is kept at,
+/// written beside the reference for the reason `capped_note` is: the body that would carry it
+/// reaches nobody. A number and never a line, from the count the workspace kept while it cut them
+/// (SEARCH-16). `read_file` is named only where the turn's list holds it (TOOL-6).
+pub(super) fn shortened_note(tool: &str, shortened: usize, read_file_offered: bool) -> String {
+    if shortened == 0 || tool != "search" {
+        return String::new();
+    }
+    format!(
+        "\n\n{}.",
+        crate::tools::search_shortened_clause(shortened, read_file_offered)
+    )
 }
 
 /// What a result says about a call that used another spelling of the name it was given. Fixed
@@ -562,6 +596,22 @@ mod tests {
     const DELEGATE: &str = " A delegate is quarantined exactly as you are, so delegating this run does not make what it printed readable.";
 
     #[test]
+    fn the_creation_sentence_follows_the_kind_and_whether_a_link_is_held() {
+        use crate::links::LinkKind;
+        let pull_request = creation_note(Some(LinkKind::PullRequest), false);
+        let issue = creation_note(Some(LinkKind::Issue), false);
+        assert!(pull_request.starts_with("The session's pull request link is not read"));
+        assert!(pull_request.contains("`gh pr view <number>`"));
+        assert!(pull_request.ends_with("\n\n"));
+        assert!(issue.starts_with("The session's issue link is not read"));
+        assert!(issue.contains("`gh issue view <number>`"));
+        assert_ne!(pull_request, issue);
+        assert_eq!(creation_note(Some(LinkKind::PullRequest), true), "");
+        assert_eq!(creation_note(Some(LinkKind::Issue), true), "");
+        assert_eq!(creation_note(None, false), "");
+    }
+
+    #[test]
     fn a_cut_short_result_with_an_offset_names_the_offset() {
         assert_eq!(
             capped_note("search", true, Some(Paging::Continue(40))),
@@ -728,6 +778,30 @@ mod tests {
             links_note("search", 2),
             "\n\n2 symbolic links were not entered, so files behind them were not searched."
         );
+    }
+
+    #[test]
+    fn lines_cut_are_counted_beside_the_reference_and_none_cut_means_no_note() {
+        assert_eq!(shortened_note("search", 0, true), "");
+        // Only a search cuts lines this way.
+        assert_eq!(shortened_note("read_file", 3, true), "");
+        assert_eq!(
+            shortened_note("search", 1, true),
+            "\n\n1 line was cut to 500 bytes and ends with \"… (line truncated)\"; read_file at the \
+             line number shows more of it, up to 2000 characters a line."
+        );
+        assert_eq!(
+            shortened_note("search", 2, true),
+            "\n\n2 lines were cut to 500 bytes and end with \"… (line truncated)\"; read_file at the \
+             line number shows more of each, up to 2000 characters a line."
+        );
+        // A turn whose list holds no `read_file` is not sent to it.
+        let without = shortened_note("search", 2, false);
+        assert_eq!(
+            without,
+            "\n\n2 lines were cut to 500 bytes and end with \"… (line truncated)\"."
+        );
+        assert!(!without.contains("read_file"));
     }
 
     #[test]

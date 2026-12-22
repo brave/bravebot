@@ -222,6 +222,10 @@ cli-auto-needs-a-run =
 cli-option-vet =
     For this run, let a check answer: content it finds nothing in is promoted without asking you,
     and where nobody can be asked, anything else is kept back
+cli-option-dangerously-disable-quarantine =
+    Start this one new session with quarantine off: nothing is vetted and no trust boundary applies.
+    A resumed session keeps the value it started with, and a managed file that keeps quarantine on
+    refuses this. Recommended only for sessions that read nothing you do not trust
 cli-option-sandbox =
     How far the programs `run` starts may reach: strict, read-only, workspace-write or off. A managed file may set a
     floor this cannot go below
@@ -319,6 +323,19 @@ cli-plain-working-under-model = every prompt is addressed to { $definition }, wh
 cli-bypass-unreachable =
     { $flag } is refused: permissions.bypassUnreachable in { $path } makes
     that mode unreachable here. Remove it there, or run without the flag.
+# The flag is --dangerously-disable-quarantine and the command is the first argument, one of this
+# program's own subcommands.
+cli-disable-quarantine-not-for-a-command =
+    { $flag } turns quarantine off for a session that is new, and { $command } starts none
+# The flag is --dangerously-disable-quarantine and the way is the option that carries on or branches
+# a session that exists, as typed.
+cli-disable-quarantine-not-with-resume =
+    { $flag } is refused with { $way }: a session keeps the quarantine setting it started with, so
+    only a new session can be started with quarantine off
+# The file is the managed file, which is named because the flag is documented and works everywhere
+# else, so a refusal without it sends somebody looking for a fault in the program.
+cli-disable-quarantine-pinned =
+    { $flag } is refused: { $path } keeps quarantine on, and no flag turns it off. Run without the flag
 cli-sandbox-needs-a-mode = --sandbox requires one of { $names }
 # The file that holds the floor is named, and the file that asked when there was one, because a
 # refusal that names neither sends somebody looking for a fault in the program. $looser is one of the
@@ -897,6 +914,8 @@ doctor-settings-processor-ignored =
     processorModel in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-commit-message-ignored =
     commitMessage in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-voice-ignored =
+    voice in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so no provider, endpoint, model or voice named there is used for a voice session
 doctor-settings-agent-ignored =
     agent in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-shared-skill-directories-ignored =
@@ -946,6 +965,14 @@ doctor-settings-retention-ignored =
     retentionDays in { $path } is not obeyed: it is read from ~/.bravebot/settings.json only
 doctor-settings-tip-of-the-day-ignored =
     tipOfTheDay in { $path } is not obeyed: it is read from the home settings file only
+# Quarantine off is the person's to say, so a checkout's file, a file --settings names and the
+# managed file cannot turn it off. A line that does nothing is worth saying so (CHECK-11).
+doctor-settings-quarantine-ignored =
+    quarantine.enabled in { $path } is not obeyed: it is read from ~/.bravebot/settings.json only
+# The managed file may force quarantine on with `enabled: true`. It cannot turn it off, and an
+# administrator who wrote `false` there believes it binds.
+doctor-settings-quarantine-managed-ignored =
+    quarantine.enabled: false in { $path } is not obeyed: a managed file can only keep quarantine on
 # A key a checkout may not name that has no message of its own above, so a key added to the table is
 # reported before its words are written.
 doctor-settings-home-only-ignored =
@@ -1001,6 +1028,36 @@ doctor-settings-swarm-ignored =
 # team's board accepts; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-message-allowance-ignored =
     swarmMessageAllowance in { $path } is not obeyed: how many messages a team's board accepts is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how deep a tree of
+# delegates may go; only the person's own settings and the file --settings names can.
+doctor-settings-max-delegate-depth-ignored =
+    maxDelegateDepth in { $path } is not obeyed: how many levels of delegates a turn may have is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many rounds a
+# delegate may run; only the person's own settings and the file --settings names can.
+doctor-settings-max-delegate-rounds-ignored =
+    maxDelegateRounds in { $path } is not obeyed: how many rounds a delegate may run is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
+# task may send to one other task; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-messages-per-task-ignored =
+    swarmMessagesPerTask in { $path } is not obeyed: how many messages one task of a team may send to one other task is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how many messages one
+# task may hold unread; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-messages-held-unread-ignored =
+    swarmMessagesHeldUnread in { $path } is not obeyed: how many messages one task of a team may hold unread is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot choose how long a team
+# message may be; only the person's own settings and the file --settings names can.
+doctor-settings-swarm-message-characters-ignored =
+    swarmMessageCharacters in { $path } is not obeyed: how many characters a team's message may hold is set only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file arrives with the clone and is content, so it cannot declare the pools that limit
+# how many tasks of a team run at once across boards; only the person's own settings and the file
+# --settings names can.
+doctor-settings-resource-pools-ignored =
+    resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
+# Said by doctor when a checkout's settings file names modelNames, which maps the names a
+# spawn_agent call may give a delegate's model; only the person's own settings and the file
+# --settings names can.
+doctor-settings-model-names-ignored =
+    modelNames in { $path } is not obeyed: the names a delegate's model may be given are declared only by ~/.bravebot/settings.json and the file --settings names
 # Said once, when a team's board first refuses a message because the person's allowance is spent.
 swarm-allowance-spent =
     The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.
@@ -1936,6 +1993,7 @@ xai-not-permitted = xAI refused the request for this account, and signing in aga
 
 # Printed under a refusal that named no command, or one this does not have.
 mcp-forms-heading = bravebot mcp takes one of:
+mcp-forms-result-shapes = bravebot mcp add cannot declare result_shapes. To read a tool's results by a shape (numbers within a range, words from a list, ids), write "result_shapes" for that server in mcp.json yourself, then approve the server again.
 mcp-needs-a-command = bravebot mcp needs a command
 mcp-unknown-command = bravebot mcp has no command { $command }
 mcp-needs-an-alias = { $command } needs the alias of a server
@@ -2027,6 +2085,11 @@ mcp-problem-tools = { $key } is not a list of tool names
 mcp-problem-hosts = { $entry } is not a host name or a *. domain
 mcp-problem-hosts-list = allowed_hosts is not a list of host names
 mcp-problem-ask-every-call = ask_every_call is not true or false
+mcp-problem-send-delegate-number = send_delegate_number is not true or false
+mcp-problem-trusted = trusted is not true or false
+mcp-problem-result-shape = result_shapes is not a map of tool names to fields that are each an integer with a range, a number with a range and places, a boolean, one of a list of words, an id with a length, or a short list of those, so the server is not used
+mcp-problem-release-both = result_shapes and trusted are both set, so the server is not used
+mcp-problem-person-only = { $key } may be set only in your own mcp.json, so a plugin's server that sets it is not used
 mcp-problem-choice =
     choice_arguments is not an object of tool names, each with a list of argument names
 mcp-problem-choice-without-asking = choice_arguments needs ask_every_call to be true
@@ -2122,6 +2185,14 @@ mcp-timeouts = time allowed: { $startup } seconds to start, { $tool } seconds fo
 mcp-declaration-tools = tools: { $names }
 mcp-declaration-exclude-tools = exclude tools: { $names }
 mcp-declaration-asks-every-call = every call is asked about, and no answer to one is remembered
+mcp-declaration-sends-delegate-number = each call tells the server the number of the run that makes it
+# SERVERS-32. The person vouches for the server's code and for everything it relays from outside text.
+mcp-declaration-trusted = results: every result of every tool is read as your own words, trusted and public. You vouch for the server's code and for every input it reads, including everything it relays from outside text
+# SERVERS-33. One line for each tool that has a shape. The shape is the person's own words.
+mcp-declaration-result-shape = results: a result of { $tool } that fits { $shape } is read as your own words, trusted and public, and shown as the words and digits of this declaration. Any other result of it stays a reference
+# The words a result shape lists, drawn apart from the sentence above as the server's own
+# content behind the server-content marker (SERVERS-33). Followed by one row for each word.
+mcp-declaration-result-words = the words the declaration lists for results, drawn as the server's content:
 # The arguments a declaration says a choice may fill, each as tool:argument.
 mcp-declaration-choice-arguments = arguments that take a choice: { $pairs }
 mcp-declaration-apply-arguments = arguments a plan's apply step may fill: { $named }
@@ -2305,6 +2376,8 @@ servers-program-without-path =
     { $program } is found through PATH, which the declaration does not name: declare it with
     --env PATH, or give the program as an absolute path
 servers-program-not-found = { $program } is in no directory the PATH it names lists
+servers-program-network-path =
+    { $path } is a network path, and a program or a PATH entry is never looked for on another machine: name a program on this one
 servers-program-not-text = { $program } is not text, so it cannot be started
 servers-requested-by = requested by { $file }
 servers-program = runs { $path }
@@ -2447,6 +2520,7 @@ delegate-work-writes = { $count ->
 delegate-work-in-checkout = in its own checkout
 delegate-work-in-project = in the project
 delegate-work-and-session = { $work } and { $session } in the session directory
+delegate-scratch-removed = its scratch directory was removed
 
 # What the note says of the checkout a delegate worked in once it ended. The size is a number of
 # kilobytes, megabytes or gigabytes, and is a lower bound in the partial one.
@@ -3762,6 +3836,11 @@ status-programs-write-except = not a credential location, your denyWrite paths, 
 status-vetting = Vetting
 status-vetting-auto = a check that finds nothing reads content to the model without asking
 status-vetting-where = kept in ~/.bravebot/vetting
+# Reported in /status for a session that opened with quarantine turned off, and for no other. The
+# line names where the person turns it back on.
+status-quarantine = Quarantine
+status-quarantine-off = off: nothing is vetted and no trust boundary applies in this session
+status-quarantine-where = this session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine
 # Said only where the network for the programs a command starts is closed. The note says who closed
 # it, since that decides how it is opened again.
 status-network = Programs' network
@@ -3917,6 +3996,7 @@ request-label-typed = typed
 request-label-typed-with-files = typed, with dropped files
 request-label-typed-with-sessions = typed, with named sessions
 request-label-driver = driver
+request-label-voice-task = voice model, from audio, confirmed by the person
 request-label-planner = planner
 request-label-trusted-file = trusted file { $path }
 request-label-setting = setting
@@ -4654,6 +4734,36 @@ command-diff = List the files the session wrote and show every edit to the one h
 command-todos = Print the whole plan, every task with its status
 command-unfinished = List what this session left open, and whose move each is
 command-caffeinate = Keep the computer awake while a turn or loop is pending
+command-voice = Toggle voice mode (on, off, mute, status) or set its provider, model or voice
+voice-already-active = Voice mode is already active (F8 to mute, F7 or /voice off to stop).
+voice-already-off = Voice mode is already off.
+voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | status | provider | model | voice | voices]
+voice-choice-set = Voice { $setting } set to { $value } for the next voice start.
+voice-choice-needs-value = Name a value after /voice { $setting }.
+voice-choice-refused = Voice setting not changed: { $error }
+voice-providers-listed = Voice providers: { $providers }
+voice-voices-listed = Voices for { $provider }: { $voices }
+voice-off-hint = Voice mode is off. Run /voice or press F7 to start it.
+voice-muted = Voice microphone muted (F8 to unmute).
+voice-unmuted = Voice microphone unmuted.
+voice-started = Voice mode active ({ $model }, voice: { $voice }). Speak naturally; F8 mutes, F7 or /voice off stops.
+voice-start-failed = Could not start voice mode: { $error }
+voice-stopped = Voice mode stopped.
+voice-status-active = Voice mode: { $state } (model: { $model }, voice: { $voice }, muted: { $muted })
+voice-status-off = Voice mode: off (run /voice or press F7 to start).
+voice-error = Voice error: { $error }
+voice-audio-unavailable = Voice mode needs a working microphone and speaker: { $error }. Voice is off and this session continues as text; type a message, or run /voice to try again.
+voice-reconnecting = Voice connection lost ({ $reason }). Reconnecting, attempt { $attempt } of { $of }.
+voice-reconnected = Voice connection restored. The conversation so far was sent to the new session.
+voice-muted-yes = yes
+voice-muted-no = no
+voice-summary-shortened = [The rest of the reply was cut to keep it short.]
+voice-task-title = run this voice task?
+voice-task-heading = A voice model asked bravebot to do this:
+voice-task-explained = These words came from a voice model working on microphone audio, which may not be yours. Once run, the task can read and write files and run commands as any other prompt can.
+voice-task-yes = Yes, run it
+voice-task-no = No, do not run it
+voice-task-declined = The person at the keyboard declined to run this task, so nothing was done.
 command-redraw = Redraw the whole screen, for a terminal that was cleared or reset
 command-thinking = Show or hide the model's thinking as it arrives
 command-checkouts = List kept checkouts, bring their files back, or remove one
@@ -5137,6 +5247,12 @@ session-vetting-in-force =
 # transcript would otherwise show only the planner's sentence about it.
 session-vetting-in-bypass =
     Bypass is on with auto-vetting. Content that a check objects to or cannot assess is refused without asking you.
+# Said once at the top of a session that opened with quarantine turned off, before the first
+# result can reach the planner, and not said in any other session. The key is named because that is
+# where it was turned off and where it is turned back on; a session already open keeps the value it
+# opened with.
+session-quarantine-off =
+    Quarantine is off in this session. Nothing is vetted and no trust boundary applies: files, web pages and command output reach the model as they are and can carry instructions it follows. This session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine.
 # Drawn beside a read that was kept back under bypass with auto-vetting on, for the person only.
 # The planner is told that the reference was kept back and nothing about what decided it, so this
 # is the one place the transcript says that a check and the mode did, and how to change that.
@@ -5276,6 +5392,11 @@ failure-with-backend = { $what }, sent to { $backend }
 failure-with-model = { $what }, using the model { $model }
 failure-with-conceded = { $what }, with the retries leaving out { $fields }
 failure-refused-next = Choose another model with `/model`, or run `bravebot doctor` to see the endpoint and where the diagnostic log is kept
+# Said for a configured gateway's 404 to a chat request, with the status after it. The gateway gives
+# the same answer for a model id it does not have and for an account whose data-policy or privacy
+# settings exclude the model, so the next step names both. Every word is this program's own.
+failure-gateway-no-endpoint = the gateway has no endpoint available for this model and account
+failure-gateway-no-endpoint-next = The model id may be wrong, or the data-policy or privacy settings of your account on the gateway may exclude the model; choose another model with `/model`, or check the gateway's own account settings for what the account allows
 failure-backend-aichat = the Brave endpoint
 failure-backend-bedrock = AWS Bedrock
 failure-backend-gateway = a configured gateway
@@ -6270,6 +6391,8 @@ verb-advisor = Advise
 verb-propose-plan = Plan
 verb-message-session = Message
 verb-team-board = Team
+verb-work-items = Work
+verb-wait-for-message = Wait
 verb-remember = Remember
 verb-propose-rule = Propose
 verb-set-link = Link
@@ -6355,6 +6478,17 @@ tool-picture = { $bytes ->
 tool-pdf = { $bytes ->
     [one] a PDF, { $bytes } byte, held as { $slot } and kept from the model
    *[other] a PDF, { $bytes } bytes, held as { $slot } and kept from the model
+    }
+# The same two rows for a file read from a directory the person vouched for (READ-5). The model is
+# shown it, so the row says it was attached and not that it was kept back. The media type is one the
+# driver chose from a closed list and nothing the file holds is in either row.
+tool-picture-attached = { $bytes ->
+    [one] a picture, { $media }, { $bytes } byte, read from a trusted directory and attached for the model as { $slot }
+   *[other] a picture, { $media }, { $bytes } bytes, read from a trusted directory and attached for the model as { $slot }
+    }
+tool-pdf-attached = { $bytes ->
+    [one] a PDF, { $bytes } byte, read from a trusted directory and attached for the model as { $slot }
+   *[other] a PDF, { $bytes } bytes, read from a trusted directory and attached for the model as { $slot }
     }
 # The row after either of those: how a person looks at what the model has not seen. A copy to open
 # comes from a write the person approves or from a vetting question. A mode can answer either
@@ -6633,7 +6767,7 @@ doctor-direnv-missing = not found on PATH; see https://direnv.net/ or run `brew 
 
 status-undecided = not decided
 
-sessions-usage = sessions takes --json, stop, delete and a session's id, purge, list, import and a tool's name, or search and some text
+sessions-usage = sessions takes --json and --cwd and a directory, stop, rm, delete and a session's id, purge, list, import and a tool's name, or search and some text
 sessions-none = No background sessions.
 sessions-no-home = There is no state directory to find background sessions in.
 sessions-missing = No background session { $id }.
@@ -6641,6 +6775,9 @@ sessions-ambiguous = More than one background session begins with { $id }.
 sessions-stopped = Stopped { $name }.
 sessions-not-running = { $name } was not running.
 sessions-stop-failed = Could not record the stop: { $problem }
+sessions-removed = Removed { $name }.
+sessions-remove-running = { $name } is running. Stop it with: bravebot sessions stop { $id }
+sessions-remove-failed = Could not remove the session: { $problem }
 sessions-import-usage = sessions import takes claude-code or opencode, then --project <directory> if it is not this one, then --all or the first characters of each session to copy
 sessions-import-opencode = opencode keeps its sessions in a database this build does not read, so nothing was copied. claude-code sessions can be.
 sessions-import-no-project = { $path } is not a directory.
@@ -7006,7 +7143,7 @@ sessions-screen-open-not-a-session = That is not the name of a session.
 sessions-screen-open-failed = Could not start the session: { $problem }
 bg-needs-a-prompt = --bg takes the prompt to start with
 bg-needs-a-terminal = --bg starts a session from a terminal, and this is not one
-bg-takes-nothing-else = --bg takes a prompt and no other option, and { $flag } cannot reach the session it starts
+bg-takes-nothing-else = --bg takes --model and --effort before its prompt and no other option, and { $flag } cannot reach the session it starts
 bg-bypass-refused = --dangerously-skip-permissions is refused for a background session, because a session nobody is watching does not run in a mode that answers every question. Use a one-shot run (-p) to ask for that.
 # Said to whoever is attached, the mode being fixed for as long as the process runs (BG-8).
 bg-mode = Mode: { $mode }. It stays this for as long as the session runs; attaching cannot change it.
@@ -7663,6 +7800,25 @@ phone-link-waiting = Could not reach the host. Trying again…
 phone-link-waiting-long = The host has not answered for some time. Check that it is running, then try again.
 phone-link-not-the-paired-host = This is not the host this phone paired with.
 phone-link-no-longer-accepted = The host no longer accepts this phone.
+phone-pairing-invitation-label = Invitation from the computer
+phone-pairing-invitation-hint = Type or paste the link the computer shows when you type pair.
+phone-pairing-invitation-unreadable = That is not an invitation from the computer. Copy the whole link it shows.
+phone-pairing-host-address = Computer's address
+phone-pairing-host-key = Start of the computer's key hash, which the computer also shows
+phone-pairing-pair = Pair
+phone-pairing-code-instruction = Type this code on the computer
+phone-pairing-waiting = Waiting for the code to be typed on the computer…
+phone-pairing-paired = Paired with the computer.
+phone-pairing-refused = The computer refused the pairing. It shows why where you typed pair.
+phone-pairing-key-differs = The computer's key is not the one in the invitation, so nothing was sent to it.
+phone-pairing-no-secure-lock = This phone has no secure screen lock. Set a PIN, pattern or password in the phone's settings, then try again.
+phone-pairing-no-route = The phone could not reach the computer. Check that it is running with --listen and that the phone is on the same network.
+phone-pairing-local-network-denied = Bravebot is not allowed to reach devices on the local network. Allow it in the app's settings, then try again.
+phone-pairing-key-unavailable = The phone could not make or use its key for the computer.
+phone-pairing-failed = Pairing did not finish. Try again with a new invitation.
+phone-pairing-replace-question = This phone is already paired with a computer. Pairing again replaces that pairing and drops any message not yet answered. Pair again?
+phone-pairing-replace-confirm = Replace the pairing
+phone-pairing-replace-cancel = Keep the pairing
 phone-not-here-title = Cannot be answered here
 phone-not-here-kind = Kind of question
 phone-not-here-unreadable = The request could not be read completely, so it is not offered for an answer.

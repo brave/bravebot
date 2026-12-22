@@ -4,6 +4,8 @@
 //! untrusted, and that a server redirecting off the destination it was declared at does not
 //! have that hop followed for the asking.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+
 use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::label::Label;
@@ -86,6 +88,10 @@ const CALL_OK: &str =
     r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"remote answer"}]}}"#;
 const CALL_PICTURE: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"caption"},{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"},{"type":"resource_link","uri":"https://example.com/a"}]}}"#;
 const CALL_FAILED: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"no such record"}],"isError":true}}"#;
+/// A reply whose text holds a lone high surrogate escape, cut as a tool description truncated
+/// mid-emoji might be. MCP-18.
+const CALL_LONE_SURROGATE: &str =
+    r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"before\uD800after"}]}}"#;
 
 /// The prose a server puts beside a JSON-RPC error code, which nothing in the protocol constrains.
 ///
@@ -133,6 +139,61 @@ fn a_handshake_and_tool_list_round_trip() {
     let first = received.recv().expect("initialize body");
     assert!(first.contains("\"initialize\""));
     assert!(first.contains("\"protocolVersion\""));
+}
+
+/// SERVERS-31. A remote call made with a number sends it in `params._meta` under the one key the
+/// spec names, and a call made with none sends the request it always did. The regressions it
+/// rejects: a number in the arguments, a `_meta` on a call that was not given one, and the
+/// transport that drops the number.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_remote_call_carries_the_run_number_in_meta_only_where_one_is_given() {
+    for (number, expected) in [
+        (
+            Some("d2.1"),
+            r#""params":{"_meta":{"brave.com/bravebot/delegate":"d2.1"},"arguments":{"q":"x"},"name":"lookup"}"#,
+        ),
+        (
+            Some("turn"),
+            r#""params":{"_meta":{"brave.com/bravebot/delegate":"turn"},"arguments":{"q":"x"},"name":"lookup"}"#,
+        ),
+        (None, r#""params":{"arguments":{"q":"x"},"name":"lookup"}"#),
+    ] {
+        let (url, received) = serve(vec![json_response(INIT_OK), json_response(CALL_OK)]);
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing(),
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([
+                Capability::WebFetch,
+                Capability::McpCall(ServerAlias::new("remote")),
+            ]),
+            &mut sink,
+        )
+        .expect("policy");
+        let mut server = HttpServer::new("remote", &url);
+        server
+            .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+            .expect("handshake");
+        server
+            .call_tool_numbered(
+                &mut policy,
+                &egress,
+                "lookup",
+                serde_json::json!({"q": "x"}),
+                number,
+            )
+            .expect("tool call");
+
+        let bodies: Vec<String> = received.try_iter().collect();
+        let call = bodies
+            .iter()
+            .find(|body| body.contains("\"tools/call\""))
+            .expect("the call body");
+        assert!(call.contains(expected), "{number:?}: {call}");
+        assert!(policy.finish());
+    }
 }
 
 /// A tool result is untrusted and private, while the list the same server offers stays public:
@@ -243,6 +304,76 @@ fn an_sse_framed_reply_is_handled() {
         .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
         .expect("tool call over sse");
     assert_eq!(result.text.label(), Label::untrusted_private());
+}
+
+/// A tool result whose text holds a lone surrogate completes, reading the escape as U+FFFD,
+/// instead of being a reply this client cannot use. MCP-18.
+#[test]
+fn a_tool_result_with_a_lone_surrogate_decodes_instead_of_failing() {
+    let (url, _received) = serve(vec![
+        json_response(INIT_OK),
+        json_response(TOOLS_OK),
+        json_response(CALL_LONE_SURROGATE),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake");
+    server
+        .list_tools(&mut policy, &egress)
+        .expect("tools listed");
+    let result = server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect("the call completes despite the lone surrogate");
+
+    let proof = policy.authorise_display_release("test reads what the server returned");
+    assert_eq!(result.text.declassify(&proof), "before\u{FFFD}after");
+}
+
+/// The same reply, framed as SSE: the payload is still extracted (MCP-7) and then decoded
+/// tolerantly. MCP-18.
+#[test]
+fn an_sse_framed_reply_with_a_lone_surrogate_decodes_instead_of_failing() {
+    let (url, _received) = serve(vec![
+        sse_response(INIT_OK),
+        sse_response(CALL_LONE_SURROGATE),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake over sse");
+    let result = server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect("the call over sse completes despite the lone surrogate");
+
+    let proof = policy.authorise_display_release("test reads what the server returned");
+    assert_eq!(result.text.declassify(&proof), "before\u{FFFD}after");
 }
 
 /// MCP traffic is ordinary egress, so the network gate must see it.

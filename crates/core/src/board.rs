@@ -37,6 +37,20 @@ pub const MOST_TASKS: usize = 64;
 /// The most characters an id holds.
 pub const MOST_ID_CHARACTERS: usize = 64;
 
+/// The most communication groups a shared-goal board declares (DELEGATE-57).
+pub const MOST_GROUPS: usize = 8;
+
+/// The most members one group holds (DELEGATE-57).
+pub const MOST_GROUP_MEMBERS: usize = 32;
+
+/// The most characters a group's name holds (DELEGATE-57). A name is of the form [`valid_id`]
+/// describes, so it holds no ':' and no space.
+pub const MOST_GROUP_NAME_CHARACTERS: usize = 32;
+
+/// One communication group as a board holds it: its name and the ids of its members, in the order
+/// the planner wrote them (DELEGATE-57).
+pub type CommunicationGroup = (String, Vec<String>);
+
 /// The values a task's `isolation` may take, the two `spawn_agent` takes for a delegate that works
 /// in a checkout of its own (TEAMBOARD-1, CHECKOUT-1). A task that names none works in the
 /// directory the planner works in.
@@ -100,6 +114,10 @@ pub struct Declared {
     /// Where the task's delegate works, one of [`ISOLATIONS`], or `None` for the planner's own
     /// directory.
     pub isolation: Option<String>,
+    /// The named pool of slots the task takes one of while its delegate runs, or `None` for a task
+    /// that takes none (DELEGATE-63). Compared with the pools the person configured by the gate
+    /// that takes the board.
+    pub pool: Option<String>,
 }
 
 /// One task as the tool layer received it, every field still carrying the label the tool layer
@@ -112,6 +130,7 @@ pub struct Proposed {
     pub dependencies: Vec<Labelled<String>>,
     pub kind: Labelled<String>,
     pub isolation: Option<Labelled<String>>,
+    pub pool: Option<Labelled<String>>,
 }
 
 /// The human acceptance checkpoint a planner declared: one producer, a separate reviewer that
@@ -165,8 +184,24 @@ pub enum Fault {
     NothingProtected,
     /// A held-back task does not depend on the reviewer.
     ProtectedDoesNotFollowReviewer { task: String, reviewer: String },
-    /// The producer or the reviewer is named as a held-back task.
+    /// The protected task is the producer or the reviewer.
     ProtectedIsPartOfThePair(String),
+    /// More than [`MOST_GROUPS`] groups, said with the count (DELEGATE-57).
+    TooManyGroups(usize),
+    /// A group name that is not of the form [`valid_id`] describes within
+    /// [`MOST_GROUP_NAME_CHARACTERS`] characters.
+    BadGroupName(String),
+    /// Two groups with this name.
+    RepeatedGroup(String),
+    /// A group with fewer than two members, which reaches nobody, or more than
+    /// [`MOST_GROUP_MEMBERS`].
+    GroupSize { group: String, members: usize },
+    /// A group names a member the board does not declare.
+    UnknownGroupMember { group: String, member: String },
+    /// A group names one member twice.
+    RepeatedGroupMember { group: String, member: String },
+    /// A task's `pool` is not a name of the form [`valid_id`] describes.
+    BadPool { task: String, pool: String },
 }
 
 impl fmt::Display for Fault {
@@ -235,6 +270,34 @@ impl fmt::Display for Fault {
                 "task '{id}' is the producer or the reviewer and cannot also be held back for \
                  their acceptance"
             ),
+            Self::TooManyGroups(count) => write!(
+                f,
+                "the call declares {count} groups and a board declares at most {MOST_GROUPS}"
+            ),
+            Self::BadGroupName(name) => write!(
+                f,
+                "the group name '{name}' is not a name: use up to {MOST_GROUP_NAME_CHARACTERS} \
+                 ASCII letters, digits, '.', '_' and '-', beginning with a letter or a digit"
+            ),
+            Self::RepeatedGroup(name) => write!(f, "two groups have the name '{name}'"),
+            Self::GroupSize { group, members } => write!(
+                f,
+                "the group '{group}' has {members} member(s); a group has from 2 to \
+                 {MOST_GROUP_MEMBERS}"
+            ),
+            Self::UnknownGroupMember { group, member } => write!(
+                f,
+                "the group '{group}' names '{member}', which the board does not declare"
+            ),
+            Self::RepeatedGroupMember { group, member } => {
+                write!(f, "the group '{group}' names '{member}' twice")
+            }
+            Self::BadPool { task, pool } => write!(
+                f,
+                "task '{task}' names the pool '{pool}', which is not a pool name: use up to \
+                 {MOST_ID_CHARACTERS} ASCII letters, digits, '.', '_' and '-', beginning with a \
+                 letter or a digit"
+            ),
         }
     }
 }
@@ -259,6 +322,7 @@ pub struct Task {
     dependencies: Vec<String>,
     kind: String,
     isolation: Option<String>,
+    pool: Option<String>,
     status: Status,
     /// How many times the driver has started a delegate for it. A person's acceptance names the
     /// attempt of each task it was given for (DELEGATE-50).
@@ -289,6 +353,7 @@ impl Task {
             dependencies: task.dependencies,
             kind: task.kind,
             isolation: task.isolation,
+            pool: task.pool,
             status: Status::Waiting,
             attempt: 0,
             previous: Vec::new(),
@@ -311,6 +376,7 @@ impl Task {
             dependencies: self.dependencies.clone(),
             kind: self.kind.clone(),
             isolation: self.isolation.clone(),
+            pool: self.pool.clone(),
         }
     }
 
@@ -344,6 +410,12 @@ impl Task {
         (self.remaining_rounds, self.remaining_tokens)
     }
 
+    /// The pool of slots the task takes one of while it runs, or `None` for a task that takes none
+    /// (DELEGATE-63).
+    pub fn pool(&self) -> Option<&str> {
+        self.pool.as_deref()
+    }
+
     pub fn status(&self) -> Status {
         self.status
     }
@@ -370,6 +442,8 @@ pub struct Row {
     pub kind: String,
     /// The task's `isolation`, or `None` where it names none.
     pub isolation: Option<String>,
+    /// The task's `pool`, or `None` where it names none.
+    pub pool: Option<String>,
     /// The status word ([`Status::as_str`]).
     pub status: String,
     /// The driver's record of how many delegates it started.
@@ -545,6 +619,18 @@ pub struct Board {
     /// each append (TEAMBOARD-6). 0 for no board. Only driver code sets it.
     revision: u64,
     checkpoint: Option<Checkpoint>,
+    /// Whether the peers of this board also share a driver-owned list of open work (TEAMBOARD-9).
+    /// Set by the driver when a shared-goal board opts in, and by nothing a peer says.
+    open_work: bool,
+    /// Whether the tasks of this board are the peers of a shared goal, as the shared-goal form of
+    /// `team_board` writes them (TEAMBOARD-8). Set by the driver from the form the call used, and by
+    /// nothing a peer says. `wait_for_message` is offered to the delegates of such a board and no
+    /// other (DELEGATE-57).
+    shared_goal: bool,
+    /// The communication groups of a shared-goal board (DELEGATE-57), checked against the task ids.
+    /// Set by the driver from the planner's own call or from a session record, and by nothing a
+    /// peer says.
+    groups: Vec<CommunicationGroup>,
 }
 
 impl Board {
@@ -574,6 +660,9 @@ impl Board {
             target: Target::default(),
             tasks: declared.into_iter().map(Task::waiting).collect(),
             revision: 1,
+            open_work: false,
+            shared_goal: false,
+            groups: Vec::new(),
         })
     }
 
@@ -598,6 +687,14 @@ impl Board {
                 return Err(Fault::BadIsolation {
                     task: task.id.clone(),
                     isolation: isolation.clone(),
+                });
+            }
+            if let Some(pool) = &task.pool
+                && !valid_id(pool)
+            {
+                return Err(Fault::BadPool {
+                    task: task.id.clone(),
+                    pool: pool.clone(),
                 });
             }
             for dependency in &task.dependencies {
@@ -676,7 +773,89 @@ impl Board {
             tasks,
             revision: self.revision + 1,
             checkpoint: self.checkpoint.clone(),
+            // An append keeps the board's opt-in, as it keeps its checkpoint.
+            open_work: self.open_work,
+            // An append keeps the form the board was written in: the peers of a shared goal stay
+            // peers however many tasks are added.
+            shared_goal: self.shared_goal,
+            // An append keeps the groups as declared: a task it adds is a member of none.
+            groups: self.groups.clone(),
         })
+    }
+
+    /// This board with the communication `groups` the planner declared (DELEGATE-57), or the fault
+    /// that refuses them.
+    ///
+    /// Checks the count, each name's form and length, repeated names, each group's size, a member
+    /// the board does not declare and a member named twice, against the ids of this board's tasks.
+    /// Nothing is kept of groups that fail any of them. A name has the form of an id, so it holds
+    /// no ':' and cannot be taken for anything else a send names.
+    pub fn with_groups(mut self, groups: Vec<CommunicationGroup>) -> Result<Self, Fault> {
+        if groups.len() > MOST_GROUPS {
+            return Err(Fault::TooManyGroups(groups.len()));
+        }
+        for (at, (name, members)) in groups.iter().enumerate() {
+            if !valid_id(name) || name.len() > MOST_GROUP_NAME_CHARACTERS {
+                return Err(Fault::BadGroupName(name.clone()));
+            }
+            if groups[..at].iter().any(|(earlier, _)| earlier == name) {
+                return Err(Fault::RepeatedGroup(name.clone()));
+            }
+            if !(2..=MOST_GROUP_MEMBERS).contains(&members.len()) {
+                return Err(Fault::GroupSize {
+                    group: name.clone(),
+                    members: members.len(),
+                });
+            }
+            for (place, member) in members.iter().enumerate() {
+                if !self.tasks.iter().any(|task| task.id == *member) {
+                    return Err(Fault::UnknownGroupMember {
+                        group: name.clone(),
+                        member: member.clone(),
+                    });
+                }
+                if members[..place].contains(member) {
+                    return Err(Fault::RepeatedGroupMember {
+                        group: name.clone(),
+                        member: member.clone(),
+                    });
+                }
+            }
+        }
+        self.groups = groups;
+        Ok(self)
+    }
+
+    /// The communication groups this board declared, in the order written (DELEGATE-57).
+    pub fn groups(&self) -> &[CommunicationGroup] {
+        &self.groups
+    }
+
+    /// This board with the open-work list switched on or off (TEAMBOARD-9). Only driver code calls
+    /// it: from the planner's own `open_work` flag on a shared-goal call, or from a session record.
+    #[must_use]
+    pub fn with_open_work(mut self, open_work: bool) -> Self {
+        self.open_work = open_work && !self.tasks.is_empty();
+        self
+    }
+
+    /// Whether the peers of this board share a list of open work (TEAMBOARD-9).
+    pub fn open_work(&self) -> bool {
+        self.open_work
+    }
+
+    /// This board marked as the peers of a shared goal, or not (DELEGATE-57). Only driver code calls
+    /// it: from the form of the `team_board` call that wrote the board, or from a session record. A
+    /// board with no task is never marked.
+    #[must_use]
+    pub fn with_shared_goal(mut self, shared_goal: bool) -> Self {
+        self.shared_goal = shared_goal && !self.tasks.is_empty();
+        self
+    }
+
+    /// Whether this board was written in the shared-goal form (DELEGATE-57).
+    pub fn shared_goal(&self) -> bool {
+        self.shared_goal
     }
 
     /// How many times the task list has been written, 0 where there is no board (TEAMBOARD-6).
@@ -967,6 +1146,7 @@ impl Board {
                 dependencies: task.dependencies.clone(),
                 kind: task.kind.clone(),
                 isolation: task.isolation.clone(),
+                pool: task.pool.clone(),
                 status: task.status.as_str().to_string(),
                 attempt: task.attempt,
                 previous: task
@@ -1034,6 +1214,7 @@ impl Board {
                 dependencies: row.dependencies.clone(),
                 kind: row.kind.clone(),
                 isolation: row.isolation.clone(),
+                pool: row.pool.clone(),
             })
             .collect();
         let decision = acceptance.as_ref().and_then(|row| row.decision.clone());
@@ -1113,6 +1294,7 @@ mod tests {
             dependencies: after.iter().map(|d| (*d).to_string()).collect(),
             kind: "reader".to_string(),
             isolation: None,
+            pool: None,
         }
     }
 
@@ -1780,6 +1962,38 @@ mod tests {
         assert_eq!(Board::restored(Vec::new()).at_revision(5).revision(), 0);
     }
 
+    /// DELEGATE-63. A pool name has the form of an id and refuses the board whole when it does not,
+    /// and a task's pool survives a save and a restore while an edited record with a bad name
+    /// restores no board.
+    ///
+    /// Rejects: a board that takes any word as a pool, and a record that drops the pool, which would
+    /// start a restored task outside the limit it was written under.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_pool_is_a_name_and_survives_a_save() {
+        let mut asked = task("a", &[]);
+        asked.pool = Some("two words".to_string());
+        assert_eq!(
+            Board::declare(vec![asked]).unwrap_err(),
+            Fault::BadPool {
+                task: "a".to_string(),
+                pool: "two words".to_string()
+            }
+        );
+        let mut kept = task("a", &[]);
+        kept.pool = Some("simulator".to_string());
+        let board = Board::declare(vec![kept]).expect("a board");
+        assert_eq!(board.tasks()[0].pool(), Some("simulator"));
+        let restored = Board::restored(board.rows());
+        assert_eq!(restored.tasks()[0].pool(), Some("simulator"));
+        let mut edited = board.rows();
+        edited[0].pool = Some("../x".to_string());
+        assert!(
+            Board::restored(edited).is_empty(),
+            "an edited pool name was restored"
+        );
+    }
+
     /// Rejects a restore that trusts an edited record: a cycle, or a word that is not a status.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -2048,5 +2262,168 @@ mod tests {
         );
         assert_eq!(declare(acceptance("a", "b", &[])), Fault::NothingProtected);
         assert!(Board::declare_with(tasks(), Some(acceptance("a", "b", &["c"]))).is_ok());
+    }
+
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn three_peers() -> Board {
+        Board::declare(vec![task("a", &[]), task("b", &[]), task("c", &[])])
+            .unwrap_or_else(|fault| panic!("a board: {fault}"))
+    }
+
+    fn group(name: &str, members: &[&str]) -> CommunicationGroup {
+        (
+            name.to_string(),
+            members.iter().map(|member| (*member).to_string()).collect(),
+        )
+    }
+
+    /// DELEGATE-57. A group is a name and two or more distinct ids the board declares: a good list
+    /// is kept in the order written, and a board holds none until one is declared.
+    ///
+    /// Rejects: groups that are dropped, reordered or invented.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn groups_are_kept_as_declared_and_a_board_has_none_by_default() {
+        assert!(three_peers().groups().is_empty());
+        let board = three_peers()
+            .with_groups(vec![
+                group("pair", &["b", "a"]),
+                group("all.3_x-y", &["a", "b", "c"]),
+            ])
+            .expect("good groups");
+        assert_eq!(
+            board.groups(),
+            [
+                group("pair", &["b", "a"]),
+                group("all.3_x-y", &["a", "b", "c"])
+            ]
+        );
+        let none = three_peers().with_groups(Vec::new()).expect("no groups");
+        assert!(none.groups().is_empty());
+    }
+
+    /// DELEGATE-57. A group is refused whole, with its reason, for a name that is not an id or is
+    /// over its cap, a repeated name, a size outside 2 to the cap, a member the board does not
+    /// declare, a member named twice and more groups than the cap. Nothing of a refused list is kept.
+    ///
+    /// Rejects: a name with a space or a colon, a one-member group, a group naming a task that does
+    /// not exist, and a cap that truncates.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn groups_are_checked_against_the_board_and_the_caps() {
+        let refused = |groups: Vec<CommunicationGroup>| match three_peers().with_groups(groups) {
+            Ok(_) => panic!("the groups were accepted"),
+            Err(fault) => fault,
+        };
+        for bad in ["", "has space", "a:b", "-lead", "bell\u{7}", "naïve"] {
+            assert_eq!(
+                refused(vec![group(bad, &["a", "b"])]),
+                Fault::BadGroupName(bad.to_string())
+            );
+        }
+        let long = "g".repeat(MOST_GROUP_NAME_CHARACTERS + 1);
+        assert_eq!(
+            refused(vec![group(&long, &["a", "b"])]),
+            Fault::BadGroupName(long)
+        );
+        let longest = "g".repeat(MOST_GROUP_NAME_CHARACTERS);
+        assert!(
+            three_peers()
+                .with_groups(vec![group(&longest, &["a", "b"])])
+                .is_ok(),
+            "a name at the cap was refused"
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a", "b"]), group("g", &["b", "c"])]),
+            Fault::RepeatedGroup("g".to_string())
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a"])]),
+            Fault::GroupSize {
+                group: "g".to_string(),
+                members: 1
+            }
+        );
+        assert_eq!(
+            refused(vec![group("g", &[])]),
+            Fault::GroupSize {
+                group: "g".to_string(),
+                members: 0
+            }
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a", "nobody"])]),
+            Fault::UnknownGroupMember {
+                group: "g".to_string(),
+                member: "nobody".to_string()
+            }
+        );
+        assert_eq!(
+            refused(vec![group("g", &["a", "b", "a"])]),
+            Fault::RepeatedGroupMember {
+                group: "g".to_string(),
+                member: "a".to_string()
+            }
+        );
+        let many: Vec<CommunicationGroup> = (0..=MOST_GROUPS)
+            .map(|n| group(&format!("g{n}"), &["a", "b"]))
+            .collect();
+        assert_eq!(refused(many.clone()), Fault::TooManyGroups(MOST_GROUPS + 1));
+        assert!(
+            three_peers()
+                .with_groups(many.into_iter().take(MOST_GROUPS).collect())
+                .is_ok(),
+            "exactly the cap was refused"
+        );
+        let over: Vec<String> = (0..=MOST_GROUP_MEMBERS).map(|n| format!("t{n}")).collect();
+        let board = Board::declare(over.iter().map(|id| task(id, &[])).collect())
+            .unwrap_or_else(|fault| panic!("a board: {fault}"));
+        let members: Vec<&str> = over.iter().map(String::as_str).collect();
+        assert_eq!(
+            board.clone().with_groups(vec![group("g", &members)]).err(),
+            Some(Fault::GroupSize {
+                group: "g".to_string(),
+                members: MOST_GROUP_MEMBERS + 1
+            })
+        );
+        assert!(
+            board
+                .with_groups(vec![group("g", &members[..MOST_GROUP_MEMBERS])])
+                .is_ok(),
+            "a group at the member cap was refused"
+        );
+    }
+
+    /// DELEGATE-57. An append keeps the groups as declared and gives a new task no membership.
+    ///
+    /// Rejects: an append that drops the groups or adds the new task to one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_append_keeps_the_groups_and_adds_no_member() {
+        let board = three_peers()
+            .with_groups(vec![group("g", &["a", "b"])])
+            .expect("groups");
+        let appended = board.appended(1, vec![task("d", &[])]).expect("an append");
+        assert_eq!(appended.groups(), [group("g", &["a", "b"])]);
+    }
+
+    /// DELEGATE-57. A board is not a shared-goal board until the driver marks it, the mark is kept by
+    /// an append, a board with no task is never marked, and a mark can be taken off.
+    ///
+    /// Rejects: a board that is a shared-goal board by default, an append that drops the mark, and a
+    /// mark on a board with no task.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_board_is_a_shared_goal_board_only_where_the_driver_marked_it() {
+        assert!(!three_peers().shared_goal());
+        assert!(!Board::default().with_shared_goal(true).shared_goal());
+        let marked = three_peers().with_shared_goal(true);
+        assert!(marked.shared_goal());
+        let appended = marked
+            .clone()
+            .appended(1, vec![task("d", &[])])
+            .unwrap_or_else(|fault| panic!("an append: {fault}"));
+        assert!(appended.shared_goal(), "an append dropped the mark");
+        assert!(!marked.with_shared_goal(false).shared_goal());
     }
 }

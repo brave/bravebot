@@ -17,14 +17,15 @@
 use crate::oauth::{Bearer, Unsigned};
 use crate::protocol::{
     Listing, PromptListing, PromptResult, RpcRequest, RpcResponse, ToolOutput, ToolResult,
-    call_params, declares_prompts, get_prompt_params, initialize_params, paged, paged_prompts,
+    call_params_numbered, declares_prompts, get_prompt_params, initialize_params, paged,
+    paged_prompts, tolerant_decode,
 };
 use crate::{McpError, McpResult, log_step, malformed, named};
 use bravebot_core::capability::{Capability, ServerAlias};
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -150,6 +151,7 @@ impl HttpServer {
         let mut renewed = false;
         let sent = loop {
             let mut request = Request::post(&self.url, body.clone())
+                .for_purpose(Purpose::McpCall)
                 .header("content-type", "application/json")
                 // Servers may reply with either, and the streaming form is accepted so a
                 // server that prefers it is not rejected outright.
@@ -224,8 +226,8 @@ impl HttpServer {
             ))
         })?;
 
-        let parsed: RpcResponse = serde_json::from_str(payload)
-            .map_err(|e| malformed(format!("reply to {method}"), &e))?;
+        let parsed: RpcResponse =
+            tolerant_decode(payload).map_err(|e| malformed(format!("reply to {method}"), &e))?;
 
         if let Some(error) = parsed.error {
             // The code and the method are structure, and they are the whole of what is reported:
@@ -332,6 +334,20 @@ impl HttpServer {
         tool: &str,
         arguments: Value,
     ) -> McpResult<ToolOutput> {
+        self.call_tool_numbered(policy, egress, tool, arguments, None)
+    }
+
+    /// [`Self::call_tool`], with the number of the run that makes the call sent in the request's
+    /// `_meta` where `number` is given, for a server whose declaration asks for it (SERVERS-31).
+    /// With none the request is the one `call_tool` sends.
+    pub fn call_tool_numbered<S: Sink>(
+        &mut self,
+        policy: &mut Policy<'_, S>,
+        egress: &Egress,
+        tool: &str,
+        arguments: Value,
+        number: Option<&str>,
+    ) -> McpResult<ToolOutput> {
         policy
             .before_capability(self.capability())
             .map_err(McpError::Denied)?;
@@ -341,7 +357,7 @@ impl HttpServer {
                 policy,
                 egress,
                 "tools/call",
-                Some(call_params(tool, arguments)),
+                Some(call_params_numbered(tool, arguments, number)),
             )
             .map_err(|error| named(error, tool))?;
 

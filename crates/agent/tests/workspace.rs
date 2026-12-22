@@ -4362,6 +4362,134 @@ fn a_long_match_line_is_truncated_without_panicking() {
 
     assert_eq!(found.matches.len(), 1);
     assert!(found.matches[0].text.len() <= 500);
+    assert!(
+        found.matches[0].cut,
+        "a multi-byte line cut at a character boundary was not flagged"
+    );
+}
+
+/// SEARCH-16: a match and a context line each say whether they were cut. The flag is set on the
+/// line that was cut and on neither short line beside it.
+#[test]
+fn a_search_flags_the_match_and_context_lines_it_cut() {
+    let scratch = Scratch::new("search-cut-flags");
+    let long_context = "c".repeat(1_500);
+    let long_match = format!("needle {}", "a b ".repeat(375));
+    std::fs::write(
+        scratch.path.join("a.txt"),
+        format!("short before\n{long_context}\nneedle short\n{long_match}\nshort after\n"),
+    )
+    .unwrap();
+
+    let found = search_around(&scratch.path, "needle", 1, 1);
+
+    let matches: Vec<(usize, bool)> = found.matches.iter().map(|m| (m.line, m.cut)).collect();
+    assert_eq!(
+        matches,
+        [(3, false), (4, true)],
+        "the cut match was not the only one flagged"
+    );
+    let context: Vec<(usize, bool)> = found.context.iter().map(|c| (c.line, c.cut)).collect();
+    assert_eq!(
+        context,
+        [(2, true), (5, false)],
+        "the cut context line was not the only one flagged"
+    );
+    assert_eq!(found.lines_shortened(), 2);
+}
+
+/// SEARCH-16: a line of exactly the cap is whole and a line one byte over it is cut.
+#[test]
+fn a_line_of_exactly_the_cap_is_not_flagged_and_one_byte_over_is() {
+    let scratch = Scratch::new("search-cut-boundary");
+    let exact = format!("needle{}", "x".repeat(500 - "needle".len()));
+    let over = format!("needle{}", "x".repeat(501 - "needle".len()));
+    assert_eq!((exact.len(), over.len()), (500, 501));
+    std::fs::write(scratch.path.join("a.txt"), format!("{exact}\n{over}\n")).unwrap();
+
+    let found = search_in(&scratch.path, &["needle"], None, true, 1);
+
+    let cut: Vec<bool> = found.matches.iter().map(|m| m.cut).collect();
+    assert_eq!(cut, [false, true]);
+    assert_eq!(found.matches[0].text, exact, "a line of the cap was cut");
+}
+
+/// SEARCH-16: the count covers the lines in the result. A match an offset passed over, and one the
+/// character budget dropped, are not in it.
+#[test]
+fn the_count_of_cut_lines_leaves_out_what_an_offset_or_the_budget_removed() {
+    let scratch = Scratch::new("search-cut-count");
+    let long = format!("needle {}", "x".repeat(600));
+    let body: String = (0..100).map(|_| format!("{long}\n")).collect();
+    std::fs::write(scratch.path.join("a.txt"), body).unwrap();
+
+    let whole = search_in(&scratch.path, &["needle"], None, true, 1);
+    assert!(
+        whole.size_truncated && whole.matches.len() < 100,
+        "the budget did not drop lines, so this does not test the count after it"
+    );
+    assert_eq!(
+        whole.lines_shortened(),
+        whole.matches.len(),
+        "a line the budget dropped was counted"
+    );
+
+    let later = search_in(&scratch.path, &["needle"], None, true, 91);
+    assert_eq!(later.matches.len(), 10);
+    assert_eq!(
+        later.lines_shortened(),
+        10,
+        "a match the offset passed over was counted"
+    );
+}
+
+/// SEARCH-16: a files or count result writes no line, so it holds no cut line to count.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_files_or_count_result_counts_no_cut_line() {
+    use bravebot_agent::workspace::SearchOutput;
+    let scratch = Scratch::new("search-cut-summary");
+    let long = format!("needle {}", "x".repeat(600));
+    std::fs::write(scratch.path.join("a.txt"), format!("{long}\n")).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let lines = search_shaped(&workspace, SearchOutput::Lines, 1, 0);
+    assert_eq!(
+        lines.lines_shortened(),
+        1,
+        "the lines result is the control"
+    );
+    for output in [SearchOutput::Files, SearchOutput::Count] {
+        let found = search_shaped(&workspace, output, 1, 0);
+        assert_eq!(found.lines_shortened(), 0);
+    }
+}
+
+/// SEARCH-16 and SEARCH-14: the marker written after a cut line counts against the size a result
+/// is held to, so rows of cut lines never write more than that size.
+#[test]
+fn the_marker_of_a_cut_line_counts_against_the_character_budget() {
+    let scratch = Scratch::new("search-cut-budget");
+    let long = format!("needle {}", "x".repeat(600));
+    let body: String = (0..100).map(|_| format!("{long}\n")).collect();
+    std::fs::write(scratch.path.join("a.txt"), body).unwrap();
+
+    let found = search_in(&scratch.path, &["needle"], None, true, 1);
+
+    assert!(found.size_truncated, "the budget did not drop any line");
+    let marker = " … (line truncated)".chars().count();
+    let written: usize = found
+        .matches
+        .iter()
+        .map(|m| {
+            // `a.txt:`, the line number, `:`, the text, the marker and the newline.
+            "a.txt".len() + 1 + m.line.to_string().len() + 1 + m.text.chars().count() + marker + 1
+        })
+        .sum();
+    assert!(
+        written <= 16_000,
+        "the rows come to {written} characters with their markers, past the 16,000 the size allows"
+    );
 }
 
 /// A large file must not enter the conversation whole: the turn re-sends the whole history
@@ -4899,6 +5027,109 @@ fn utf16_file(text: &str, little: bool) -> Vec<u8> {
     mark.into_iter().chain(units).collect()
 }
 
+/// A page of `name` the way `read_file` reads it from `column`, shown to the planner.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn page_from_column(
+    workspace: &Workspace,
+    policy: &mut Policy<'_, RecordingSink>,
+    name: &str,
+    column: usize,
+) -> bravebot_agent::workspace::Page {
+    let reading = workspace
+        .read_page_unless_unchanged(policy, &trusted_text(name), 1, column, usize::MAX, None)
+        .expect("the read succeeds");
+    let bravebot_agent::workspace::Reading::Page { page, .. } = reading else {
+        panic!("a read with no earlier token answered {reading:?}");
+    };
+    policy
+        .read_trusted_content("test", &page)
+        .expect("the page is trusted")
+}
+
+/// READ-2: a line over the cap is read in pieces by asking for the character after the last one
+/// returned, and the pieces join back into the line. A column that is off by one, or that is
+/// ignored, repeats a character at each joint or returns the first piece again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_over_the_cap_is_read_in_pieces_that_join_back_into_it() {
+    let scratch = Scratch::new("read-column-pieces");
+    let line: String = (0..4_500u32)
+        .map(|n| char::from(b'a' + (n % 26) as u8))
+        .collect();
+    std::fs::write(scratch.path.join("a.txt"), format!("short\n{line}\n")).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = alias_policy(&workspace, &mut sink, None);
+
+    let mut joined = String::new();
+    let mut column = 1;
+    let mut reads = 0;
+    loop {
+        let page = page_from_column(&workspace, &mut policy, "a.txt", column);
+        assert_eq!(page.first_column, column);
+        let piece = &page.lines[1];
+        reads += 1;
+        assert!(
+            reads <= 3,
+            "the read from column {column} is still cut: the column is ignored"
+        );
+        if page.long_lines == 0 {
+            joined.push_str(piece);
+            break;
+        }
+        joined.push_str(kept(piece));
+        column += 2_000;
+    }
+    assert_eq!(
+        reads, 3,
+        "4,500 characters are three pieces of at most 2,000"
+    );
+    assert_eq!(joined, line, "the pieces do not join back into the line");
+}
+
+/// READ-2: the column counts characters, as the cap does, so a line of characters of more than one
+/// byte is not cut inside one and is read from the character asked for. A column counted in bytes
+/// starts 666 characters late, or panics inside a character.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_column_counts_characters_of_a_multi_byte_line() {
+    let scratch = Scratch::new("read-column-multibyte");
+    let line: String = (0..3_000u32)
+        .map(|n| if n % 2 == 0 { 'あ' } else { 'い' })
+        .collect();
+    std::fs::write(scratch.path.join("a.txt"), format!("{line}\n")).unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = alias_policy(&workspace, &mut sink, None);
+
+    let page = page_from_column(&workspace, &mut policy, "a.txt", 2_001);
+    let expected: String = line.chars().skip(2_000).collect();
+    assert_eq!(page.lines, [expected]);
+    assert_eq!(page.long_lines, 0);
+}
+
+/// READ-2: a line with fewer characters than the column comes back empty, and the lines beside it
+/// still come back. A read that stops at the first short line, or one that fails, hides the long
+/// line after it. A column of 0 is the first character.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_shorter_than_the_column_is_empty_and_the_page_goes_on() {
+    let scratch = Scratch::new("read-column-short");
+    std::fs::write(scratch.path.join("a.txt"), "abc\nabcdefgh\nab\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = alias_policy(&workspace, &mut sink, None);
+
+    let page = page_from_column(&workspace, &mut policy, "a.txt", 4);
+    assert_eq!(page.lines, ["", "defgh", ""]);
+    assert_eq!(page.total_lines, 3);
+
+    let page = page_from_column(&workspace, &mut policy, "a.txt", 0);
+    assert_eq!(page.lines, ["abc", "abcdefgh", "ab"]);
+    assert_eq!(page.first_column, 1);
+}
+
 /// The page `read_file` shows the planner, which is decoded where the file is in another
 /// encoding.
 fn shown_page(
@@ -4906,7 +5137,7 @@ fn shown_page(
     policy: &mut Policy<'_, RecordingSink>,
     name: &str,
 ) -> Result<Labelled<bravebot_agent::workspace::Page>, WorkspaceError> {
-    match workspace.read_page_unless_unchanged(policy, &trusted_text(name), 1, 10, None)? {
+    match workspace.read_page_unless_unchanged(policy, &trusted_text(name), 1, 1, 10, None)? {
         bravebot_agent::workspace::Reading::Page { page, .. } => Ok(page),
         other => panic!("a read with no earlier token answered {other:?}"),
     }
@@ -9605,11 +9836,11 @@ fn context_does_not_count_toward_the_match_cap_or_the_offset() {
 #[test]
 fn a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete() {
     let scratch = Scratch::new("grep-context-cap");
-    // Matches far enough apart that no two share a neighbour: 200 matches, 20 lines around each.
-    // The filler is one character, so the 1,000 context lines and the 200 matches come to well
+    // Matches far enough apart that no two share a neighbour: 100 matches, 20 lines around each.
+    // The filler is one character, so the 1,000 context lines and the 100 matches come to well
     // under the character budget and it is the cap on context lines that stops the result.
     let mut body = String::new();
-    for n in 0..200 {
+    for n in 0..100 {
         body.push_str(&format!("needle {n}\n"));
         for _ in 0..20 {
             body.push_str("f\n");
@@ -9618,7 +9849,7 @@ fn a_search_with_more_context_than_the_cap_allows_says_it_is_incomplete() {
     std::fs::write(scratch.path.join("a.txt"), body).unwrap();
 
     let found = search_around(&scratch.path, "needle", 1, 10);
-    assert_eq!(found.matches.len(), 200);
+    assert_eq!(found.matches.len(), 100);
     assert!(!found.truncated, "the matches themselves were complete");
     assert!(
         !found.size_truncated,
@@ -9668,8 +9899,8 @@ fn a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues
         .iter()
         .map(|m| format!("{}:{}:{}\n", m.path, m.line, m.text).len())
         .sum();
-    // 20,000 is the figure SEARCH-14 states.
-    assert!(drawn <= 20_000, "{kept} matches drew {drawn} characters");
+    // 16,000 is the figure SEARCH-14 states.
+    assert!(drawn <= 16_000, "{kept} matches drew {drawn} characters");
     assert_eq!(
         found.matched, kept,
         "a match left behind by the budget stayed in the count of those passed over"
@@ -9691,15 +9922,15 @@ fn a_result_past_the_character_budget_is_cut_and_names_the_offset_that_continues
 /// both. Here every match is kept and the lines around the last one are not, so the result is
 /// incomplete while the matches are complete, and no offset is offered because none is needed.
 ///
-/// A wrong implementation budgets matches alone (all 50 context lines of 480 characters come
-/// back, 24,000 characters), or drops a match whose context did not fit.
+/// A wrong implementation budgets matches alone (all 50 context lines of 330 characters come
+/// back, about 17,000 characters), or drops a match whose context did not fit.
 #[test]
 fn context_past_the_character_budget_is_cut_without_dropping_a_match() {
     let scratch = Scratch::new("grep-budget-context");
     for name in ["a", "b", "c", "d", "e"] {
         let mut body = String::from("needle\n");
         for n in 0..10 {
-            body.push_str(&format!("{n:02}{}\n", "y".repeat(478)));
+            body.push_str(&format!("{n:02}{}\n", "y".repeat(328)));
         }
         std::fs::write(scratch.path.join(format!("{name}.txt")), body).unwrap();
     }
@@ -9734,7 +9965,7 @@ fn context_past_the_character_budget_is_cut_without_dropping_a_match() {
                 .map(|c| format!("{}-{}-{}\n", c.path, c.line, c.text).len()),
         )
         .sum();
-    assert!(drawn <= 20_000, "the result drew {drawn} characters");
+    assert!(drawn <= 16_000, "the result drew {drawn} characters");
 }
 
 /// A planner asking for the moon gets the largest context there is, on each side.
@@ -9758,7 +9989,7 @@ fn a_context_past_the_maximum_is_held_to_it() {
 }
 
 /// The point of the one-file form is that the path is written once, so the size a result is held to
-/// (SEARCH-14) counts it once. The same 190 matches of 91 characters come back whole from a file
+/// (SEARCH-14) counts it once. The same 160 matches of 91 characters come back whole from a file
 /// named as the target and cut from a directory holding that file, where each row also carries its
 /// path.
 ///
@@ -9770,7 +10001,7 @@ fn a_one_file_result_is_counted_without_the_path_in_front_of_each_row() {
     let scratch = Scratch::new("grep-budget-one-file");
     let directory = "a_directory_with_a_long_name/and_another_long_name_inside_it";
     std::fs::create_dir_all(scratch.path.join(directory)).unwrap();
-    let body: String = (1..=190)
+    let body: String = (1..=160)
         .map(|n| format!("needle {n:03} {}\n", "x".repeat(80)))
         .collect();
     std::fs::write(scratch.path.join(directory).join("a.txt"), body).unwrap();
@@ -9789,7 +10020,7 @@ fn a_one_file_result_is_counted_without_the_path_in_front_of_each_row() {
     assert!(named.of_one_file);
     assert_eq!(
         named.matches.len(),
-        190,
+        160,
         "the path was counted against every row of a result that prints it once"
     );
     assert!(!named.size_truncated && !named.truncated);
@@ -9797,8 +10028,8 @@ fn a_one_file_result_is_counted_without_the_path_in_front_of_each_row() {
     let walked = search(directory);
     assert!(!walked.of_one_file);
     assert!(
-        walked.matches.len() < 190 && walked.size_truncated && walked.truncated,
-        "a walk's rows carry the path and the 190 of them passed the size"
+        walked.matches.len() < 160 && walked.size_truncated && walked.truncated,
+        "a walk's rows carry the path and the 160 of them passed the size"
     );
 }
 
@@ -10460,6 +10691,7 @@ fn a_search_that_ran_out_of_time_offers_no_page_and_no_count() {
         path: "a.txt".to_string(),
         line: 1,
         text: "needle".to_string(),
+        cut: false,
     };
 
     assert_eq!(
@@ -14384,6 +14616,148 @@ fn each_checkout_is_a_numbered_workspace_under_the_state_directory() {
     }
     assert!(!first.root().starts_with(&scratch.path));
     assert_eq!(workspace.checkout().map(|c| c.id().to_string()), None);
+}
+
+/// CHECKOUT-5. A session numbers its checkouts past the `worktrees/` entries earlier sessions left
+/// in the repository, so seventeen leftover entries do not refuse the next checkout, and what was
+/// there is left as it was.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_is_numbered_past_the_entries_left_in_the_repository() {
+    let (scratch, state, workspace) =
+        repository_with_a_state_directory("checkout-for-left-entries", &[("README", "hello\n")]);
+    let mut sink = RecordingSink::new();
+    let policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    for number in 1..=17 {
+        let entry = scratch.path.join(format!(".git/worktrees/c{number}"));
+        std::fs::create_dir_all(&entry).expect("a leftover entry");
+        std::fs::write(entry.join("gitdir"), "/gone/.git\n").expect("gitdir");
+    }
+
+    let made = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect("a checkout where seventeen entries are left");
+
+    assert_eq!(made.checkout().expect("a checkout").id(), "c18");
+    assert_eq!(
+        std::fs::read_to_string(made.root().join("README")).expect("README"),
+        "hello\n"
+    );
+    for number in 1..=17 {
+        let gitdir = scratch
+            .path
+            .join(format!(".git/worktrees/c{number}/gitdir"));
+        assert_eq!(
+            std::fs::read_to_string(&gitdir).expect("the leftover entry"),
+            "/gone/.git\n",
+            "{gitdir:?}"
+        );
+    }
+}
+
+/// CHECKOUT-5, CHECKOUT-16. Directories under `checkouts/<key>` that an opening sweep leaves
+/// (here at a mode other than the claimed one) and a `worktrees/` entry numbered above them are
+/// all passed over, and a name that is not `c` and a number holds no number.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_is_numbered_past_the_directories_the_sweep_leaves() {
+    use std::os::unix::fs::PermissionsExt;
+    let (scratch, state, workspace) = repository_with_a_state_directory(
+        "checkout-for-left-directories",
+        &[("README", "hello\n")],
+    );
+    let mut sink = RecordingSink::new();
+    let policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    let keyed = state
+        .path
+        .canonicalize()
+        .unwrap()
+        .join("checkouts")
+        .join(bravebot_agent::home::key_for(workspace.root()));
+    std::fs::create_dir_all(&keyed).expect("keyed");
+    for directory in [
+        state.path.canonicalize().unwrap().join("checkouts"),
+        keyed.clone(),
+    ] {
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for number in 1..=17 {
+        let left = keyed.join(format!("c{number}"));
+        std::fs::create_dir(&left).expect("a leftover checkout");
+        std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    for name in ["c", "c9x", "x99", "c-5"] {
+        std::fs::create_dir(keyed.join(name)).expect("a name with no number");
+    }
+    std::fs::create_dir_all(scratch.path.join(".git/worktrees/c30")).expect("a higher entry");
+
+    let made = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect("a checkout where seventeen directories are left");
+
+    assert_eq!(made.checkout().expect("a checkout").id(), "c31");
+    assert_eq!(made.root(), keyed.join("c31"));
+    for number in 1..=17 {
+        let left = keyed.join(format!("c{number}"));
+        assert!(
+            std::fs::read_dir(&left).is_err() || std::fs::read_dir(&left).unwrap().count() == 0,
+            "{left:?} was written into"
+        );
+    }
+}
+
+/// CHECKOUT-5. Where the numbers a scan cannot see are all taken, the refusal names the last
+/// directory it tried, how many numbers it tried and how a person removes old checkouts, holds
+/// only driver-written text, and leaves what was there as it was. `worktrees/` is made unreadable,
+/// so the scan sees none of the seventeen entries and the retries are all used.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_refused_for_taken_numbers_names_the_path_the_count_and_the_removal() {
+    use std::os::unix::fs::PermissionsExt;
+    let (scratch, state, workspace) =
+        repository_with_a_state_directory("checkout-for-taken", &[("README", "hello\n")]);
+    let mut sink = RecordingSink::new();
+    let policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    let worktrees = scratch.path.join(".git/worktrees");
+    for number in 1..=17 {
+        std::fs::create_dir_all(worktrees.join(format!("c{number}"))).expect("an entry");
+    }
+    std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o300)).unwrap();
+    if std::fs::read_dir(&worktrees).is_ok() {
+        eprintln!("this account reads a directory it has no read permission on");
+        std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+
+    let refused = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect_err("every number is taken");
+
+    std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let keyed = state
+        .path
+        .canonicalize()
+        .unwrap()
+        .join("checkouts")
+        .join(bravebot_agent::home::key_for(workspace.root()));
+    let last = keyed.join("c17");
+    assert!(
+        refused.starts_with("No checkout was made"),
+        "the refusal's start: {refused}"
+    );
+    assert!(refused.contains(&last.display().to_string()), "{refused}");
+    assert!(refused.contains("17 checkout numbers"), "{refused}");
+    assert!(refused.contains("/checkouts remove"), "{refused}");
+    assert!(refused.contains("git worktree prune"), "{refused}");
+    for number in 1..=17 {
+        assert!(worktrees.join(format!("c{number}")).is_dir());
+        assert!(
+            !keyed.join(format!("c{number}")).exists(),
+            "a refused attempt left c{number}"
+        );
+    }
 }
 
 /// CHECKOUT-6. Where the session has no state directory a checkout is made under the system

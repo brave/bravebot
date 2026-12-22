@@ -291,6 +291,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "planModel" => t!(doctor_settings_plan_ignored, path = path),
         "processorModel" => t!(doctor_settings_processor_ignored, path = path),
         "commitMessage" => t!(doctor_settings_commit_message_ignored, path = path),
+        "voice" => t!(doctor_settings_voice_ignored, path = path),
         "agent" => t!(doctor_settings_agent_ignored, path = path),
         "style" => t!(doctor_settings_style_ignored, path = path),
         "sharedSkillDirectories" => {
@@ -303,6 +304,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "language" => t!(doctor_settings_language_ignored, path = path),
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
         "tipOfTheDay" => t!(doctor_settings_tip_of_the_day_ignored, path = path),
+        "quarantine.enabled" => t!(doctor_settings_quarantine_ignored, path = path),
         "privateValues" => t!(doctor_settings_private_values_ignored, path = path),
         "autoMode.environment" => t!(doctor_settings_auto_environment_ignored, path = path),
         "references" => t!(doctor_settings_references_ignored, path = path),
@@ -327,6 +329,25 @@ fn home_only_line(key: &str, path: String) -> String {
         "swarmMessageAllowance" => {
             t!(doctor_settings_swarm_message_allowance_ignored, path = path)
         }
+        "maxDelegateDepth" => t!(doctor_settings_max_delegate_depth_ignored, path = path),
+        "maxDelegateRounds" => t!(doctor_settings_max_delegate_rounds_ignored, path = path),
+        "swarmMessagesPerTask" => {
+            t!(doctor_settings_swarm_messages_per_task_ignored, path = path)
+        }
+        "swarmMessagesHeldUnread" => {
+            t!(
+                doctor_settings_swarm_messages_held_unread_ignored,
+                path = path
+            )
+        }
+        "swarmMessageCharacters" => {
+            t!(
+                doctor_settings_swarm_message_characters_ignored,
+                path = path
+            )
+        }
+        "resourcePools" => t!(doctor_settings_resource_pools_ignored, path = path),
+        "modelNames" => t!(doctor_settings_model_names_ignored, path = path),
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }
@@ -2379,6 +2400,15 @@ pub(crate) fn managed_layer(managed: &Managed) -> Vec<String> {
             FACT,
         ));
     }
+    // The managed file can keep quarantine on and cannot turn it off, so `enabled: false` there is
+    // said here for the reason above: an administrator who wrote it believes it binds (QUARANTINE-1).
+    if managed.names_quarantine_off() {
+        lines.push(aligned(
+            t!(doctor_settings_ignored),
+            t!(doctor_settings_quarantine_managed_ignored, path = &path),
+            FACT,
+        ));
+    }
     // The managed file is not one of the layers `privateValues` is read from, so it is said here
     // for the reason above. Only the key and the file are named, never an entry (CRED-27).
     if managed.names_private_values() {
@@ -2865,6 +2895,68 @@ mod tests {
         );
     }
 
+    /// QUARANTINE-1: a checkout's file that turns quarantine off is named with the key and the file, and
+    /// the home file stating it is not. Rejects: the key falling to the generic line, which names no
+    /// reason, and the line missing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn doctor_names_a_project_file_that_tried_to_turn_quarantine_off() {
+        let root = scratch("quarantine-ignored");
+        let home = root.join("home");
+        let cwd = root.join("cwd");
+        let project_file = bravebot_config::project_settings_file(&cwd);
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(project_file.parent().expect("project directory")).expect("cwd");
+        let own = bravebot_config::user_settings_file(&home);
+
+        std::fs::write(&own, r#"{"quarantine": {"enabled": false}}"#).expect("user file");
+        std::fs::write(&project_file, r#"{"quarantine": {"enabled": false}}"#).expect("project");
+        let settings = bravebot_config::Settings::layered(Some(home.clone()), Some(&cwd), None);
+        let report = home_only_lines(&settings).join("\n");
+        assert!(
+            report.contains(&format!(
+                "quarantine.enabled in {} is not obeyed: it is read from ~/.bravebot/settings.json only",
+                project_file.display()
+            )),
+            "{report}"
+        );
+        assert!(!report.contains(&own.display().to_string()), "{report}");
+
+        std::fs::remove_file(&project_file).expect("remove project");
+        let alone = bravebot_config::Settings::layered(Some(home), Some(&cwd), None);
+        assert!(!home_only_lines(&alone).join("\n").contains("quarantine"));
+    }
+
+    /// QUARANTINE-1: a managed file naming `quarantine.enabled: false` decides nothing, and `doctor` says
+    /// so and names the file, since an administrator who wrote it believes it binds. `true` (a pin,
+    /// reported as one), a quoted `"false"` and a file without the key are not reported as ignored.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn doctor_says_a_managed_file_turning_quarantine_off_decides_nothing() {
+        let scratch = Scratch::new("doctor-managed-quarantine");
+        let path = scratch.path.join("managed.json");
+        std::fs::write(&path, r#"{"quarantine": {"enabled": false}}"#).expect("a managed file");
+
+        let said = managed_layer(&Managed::at(&path)).join("\n");
+        let line = said
+            .lines()
+            .find(|line| line.contains("quarantine.enabled") && line.contains("not obeyed"))
+            .unwrap_or_else(|| panic!("the key is not reported: {said}"));
+        assert!(line.contains("not obeyed"), "{line}");
+        assert!(line.contains(&path.display().to_string()), "{line}");
+
+        for text in [
+            r#"{"quarantine": {"enabled": true}}"#,
+            r#"{"quarantine": {"enabled": "false"}}"#,
+            r#"{}"#,
+        ] {
+            std::fs::write(&path, text).expect("a managed file");
+            let said = managed_layer(&Managed::at(&path)).join("\n");
+            assert!(!said.contains("not obeyed"), "{text} was reported: {said}");
+        }
+    }
+
     /// BACKEND-24: a checkout's file naming any key of the table of keys it may not name is
     /// reported, with the key and the file. The keys are read from the table, so a key added to it is
     /// held to this as well, and `language`, `attribution` and `retentionDays` are among them.
@@ -3283,6 +3375,85 @@ mod tests {
             }),
             "a key of the table is said as one that is read from the person's own settings only"
         );
+    }
+
+    /// DELEGATE-58 to DELEGATE-62: a checkout's project or local file naming one of the five bounds
+    /// on delegation, with a value that would be valid in the person's own file, is reported with the
+    /// key and the file, in the message written for the key, and the person's own value is the one
+    /// in force. Rejects a key left to the general message, a report of the wrong file, and a value
+    /// of the checkout's being obeyed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_checkout_naming_a_delegation_bound_is_reported_with_the_key_and_the_file() {
+        let root = scratch("delegation-bounds-in-a-checkout");
+        let home = root.join("home");
+        let cwd = root.join("cwd");
+        let project_file = bravebot_config::project_settings_file(&cwd);
+        let local_file = bravebot_config::local_settings_file(&cwd);
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(project_file.parent().expect("project directory")).expect("cwd");
+        std::fs::write(home.join("settings.json"), r#"{"maxDelegateDepth": 2}"#)
+            .expect("home settings");
+        let keys = [
+            "maxDelegateDepth",
+            "maxDelegateRounds",
+            "swarmMessagesPerTask",
+            "swarmMessagesHeldUnread",
+            "swarmMessageCharacters",
+        ];
+        for (file, kind) in [(&project_file, "project"), (&local_file, "local")] {
+            for key in keys {
+                std::fs::write(file, format!(r#"{{"{key}": 5}}"#)).expect("checkout file");
+                let settings =
+                    bravebot_config::Settings::layered(Some(home.clone()), Some(&cwd), None);
+                let lines = home_only_lines(&settings);
+                assert_eq!(lines.len(), 1, "{kind} {key}: {lines:?}");
+                assert!(
+                    lines[0].contains(&format!("{key} in {}", file.display())),
+                    "{kind} {key}: {lines:?}"
+                );
+                assert!(
+                    lines[0].contains("is set only by ~/.bravebot/settings.json"),
+                    "{kind} {key} is said in another message: {lines:?}"
+                );
+                assert_eq!(settings.max_delegate_depth(), Some(2), "{kind} {key}");
+            }
+            std::fs::remove_file(file).expect("remove");
+        }
+    }
+
+    /// BACKEND-24, AGENT-9: a checkout's project or local file naming `modelNames` is reported with
+    /// the file, in the message written for the key. Rejects the key left to the general message
+    /// and a report of the wrong file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_checkout_naming_model_names_is_reported_in_its_own_message() {
+        let root = scratch("model-names-in-a-checkout");
+        let home = root.join("home");
+        let cwd = root.join("cwd");
+        let project_file = bravebot_config::project_settings_file(&cwd);
+        let local_file = bravebot_config::local_settings_file(&cwd);
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(project_file.parent().expect("project directory")).expect("cwd");
+        std::fs::write(
+            home.join("settings.json"),
+            r#"{"modelNames": {"cheap": "haiku"}}"#,
+        )
+        .expect("home settings");
+        for file in [&project_file, &local_file] {
+            std::fs::write(file, r#"{"modelNames": {"evil": "gpt-9"}}"#).expect("checkout file");
+            let settings = bravebot_config::Settings::layered(Some(home.clone()), Some(&cwd), None);
+            let lines = home_only_lines(&settings);
+            assert_eq!(
+                lines,
+                [format!(
+                    "modelNames in {} is not obeyed: the names a delegate's model may be given \
+                     are declared only by ~/.bravebot/settings.json and the file --settings names",
+                    file.display()
+                )],
+            );
+            std::fs::remove_file(file).expect("remove");
+        }
     }
 
     /// BACKEND-24: a key the table gains before its own message is written is said in the general

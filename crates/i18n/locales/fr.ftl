@@ -686,6 +686,10 @@ doctor-settings-processor-ignored =
 doctor-settings-commit-message-ignored =
     commitMessage dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-voice-ignored =
+    voice dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc aucun
+    fournisseur, point de terminaison, modèle ni voix indiqué là n'est utilisé pour une session vocale
 doctor-settings-agent-ignored =
     agent dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -787,6 +791,36 @@ doctor-settings-swarm-ignored =
 # personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-swarm-message-allowance-ignored =
     swarmMessageAllowance dans { $path } n'est pas appliqué : le nombre de messages qu'accepte le tableau d'une équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir la profondeur de l'arbre de délégués, ce que seuls les réglages de la personne et le
+# fichier nommé par --settings peuvent faire.
+doctor-settings-max-delegate-depth-ignored =
+    maxDelegateDepth dans { $path } n'est pas appliqué : le nombre de niveaux de délégués d'un tour n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de tours un délégué peut faire, ce que seuls les réglages de la personne et le
+# fichier nommé par --settings peuvent faire.
+doctor-settings-max-delegate-rounds-ignored =
+    maxDelegateRounds dans { $path } n'est pas appliqué : le nombre de tours qu'un délégué peut faire n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages une tâche peut envoyer à une autre tâche, ce que seuls les réglages
+# de la personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-messages-per-task-ignored =
+    swarmMessagesPerTask dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut envoyer à une autre tâche n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir combien de messages une tâche peut garder non lus, ce que seuls les réglages de la
+# personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-swarm-messages-held-unread-ignored =
+    swarmMessagesHeldUnread dans { $path } n'est pas appliqué : le nombre de messages qu'une tâche d'une équipe peut garder non lus n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# choisir la longueur d'un message d'équipe, ce que seuls les réglages de la personne et le fichier
+# nommé par --settings peuvent faire.
+doctor-settings-swarm-message-characters-ignored =
+    swarmMessageCharacters dans { $path } n'est pas appliqué : le nombre de caractères d'un message d'équipe n'est fixé que par ~/.bravebot/settings.json et le fichier nommé par --settings
+# Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
+# déclarer les réserves qui limitent combien de tâches d'une équipe tournent à la fois d'un tableau
+# à l'autre, ce que seuls les réglages de la personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-resource-pools-ignored =
+    resourcePools dans { $path } n'est pas appliqué : les réserves qui limitent combien de tâches tournent à la fois ne sont déclarées que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
 # quota de la personne est épuisé.
 swarm-allowance-spent =
@@ -1520,6 +1554,7 @@ account-start-chosen = { $name } sera utilisé. Il est retenu pour le prochain d
 # a échoué. Le démarrage est alors refusé comme quand rien n'est choisi.
 account-start-not-remembered = Impossible de retenir { $name }, donc aucun modèle n'est choisi.
 mcp-forms-heading = bravebot mcp prend l'une de ces formes :
+mcp-forms-result-shapes = bravebot mcp add ne peut pas déclarer result_shapes. Pour lire les résultats d'un outil selon une forme (nombres dans un intervalle, mots d'une liste, identifiants), écrivez vous-même « result_shapes » pour ce serveur dans mcp.json, puis approuvez de nouveau le serveur.
 mcp-needs-a-command = bravebot mcp a besoin d'une commande
 mcp-unknown-command = bravebot mcp n'a pas de commande { $command }
 mcp-needs-an-alias = { $command } a besoin de l'alias d'un serveur
@@ -1606,6 +1641,11 @@ mcp-problem-tools = { $key } n'est pas une liste de noms d'outils
 mcp-problem-hosts = { $entry } n'est ni un nom d'hôte ni un domaine *.
 mcp-problem-hosts-list = allowed_hosts n'est pas une liste de noms d'hôtes
 mcp-problem-ask-every-call = ask_every_call n'est ni true ni false
+mcp-problem-send-delegate-number = send_delegate_number n'est ni true ni false
+mcp-problem-trusted = trusted n'est ni true ni false
+mcp-problem-result-shape = result_shapes n'est pas une table de noms d'outils vers des champs qui sont chacun un entier avec une plage, un nombre avec une plage et des décimales, un booléen, un mot d'une liste, un identifiant avec une longueur, ou une courte liste de ceux-ci, donc le serveur n'est pas utilisé
+mcp-problem-release-both = result_shapes et trusted sont tous deux définis, donc le serveur n'est pas utilisé
+mcp-problem-person-only = { $key } ne peut être défini que dans votre propre mcp.json, donc un serveur de greffon qui le définit n'est pas utilisé
 mcp-problem-choice =
     choice_arguments n'est pas un objet de noms d'outils, chacun avec une liste de noms d'arguments
 mcp-problem-choice-without-asking = choice_arguments a besoin que ask_every_call soit true
@@ -1639,6 +1679,10 @@ mcp-timeouts = temps accordé : { $startup } secondes pour démarrer, { $tool } 
 mcp-declaration-tools = outils : { $names }
 mcp-declaration-exclude-tools = outils exclus : { $names }
 mcp-declaration-asks-every-call = chaque appel est demandé, et aucune réponse n'est conservée
+mcp-declaration-sends-delegate-number = chaque appel indique au serveur le numéro de l'exécution qui le fait
+mcp-declaration-trusted = résultats : chaque résultat de chaque outil est lu comme vos propres mots, fiable et public. Vous répondez du code du serveur et de chaque entrée qu'il lit, y compris tout ce qu'il relaie d'un texte extérieur
+mcp-declaration-result-shape = résultats : un résultat de { $tool } qui respecte { $shape } est lu comme vos propres mots, fiable et public, et montré avec les mots et les chiffres de cette déclaration. Tout autre résultat de cet outil reste une référence
+mcp-declaration-result-words = les mots que la déclaration liste pour les résultats, montrés comme contenu du serveur :
 mcp-declaration-choice-arguments = arguments qui acceptent un choix : { $pairs }
 mcp-declaration-apply-arguments = arguments qu'une étape apply d'un plan peut remplir : { $named }
 mcp-declaration-covered-tools = outils qu'une étape apply exécute sur l'approbation d'un plan, sans demander : { $named }
@@ -1760,6 +1804,8 @@ servers-program-without-path =
     { $program } se trouve par PATH, que la déclaration ne nomme pas : déclarez-le avec
     --env PATH, ou donnez le programme sous forme de chemin absolu
 servers-program-not-found = { $program } n'est dans aucun répertoire du PATH qu'elle nomme
+servers-program-network-path =
+    { $path } est un chemin réseau, et un programme ou une entrée de PATH n'est jamais cherché sur une autre machine : nommez un programme de cette machine
 servers-requested-by = demandé par { $file }
 servers-program = exécute { $path }
 servers-changed = modifié depuis son approbation
@@ -1856,6 +1902,7 @@ delegate-work-writes = { $count ->
 delegate-work-in-checkout = dans sa propre copie de travail
 delegate-work-in-project = dans le projet
 delegate-work-and-session = { $work } et { $session } dans le repertoire de la session
+delegate-scratch-removed = son repertoire temporaire a ete supprime
 
 delegate-checkout-removed-mark = sa copie de travail a ete supprimee
 delegate-checkout-kept-mark = sa copie de travail { $id } a ete gardee
@@ -3194,6 +3241,27 @@ command-sidebar = Choisir les sections que le panneau d'informations affiche
 command-diff = Lister les fichiers écrits par la session et afficher chaque modification de celui qui est sélectionné
 command-todos = Afficher le plan en entier, chaque tâche avec son état
 command-caffeinate = Garder l'ordinateur éveillé tant qu'un tour ou une boucle est en attente
+command-voice = Mode vocal (on, off, mute, status) ou choix du fournisseur, du modèle, de la voix
+voice-already-active = Le mode vocal est déjà actif (F8 pour couper le micro, F7 ou /voice off pour arrêter).
+voice-already-off = Le mode vocal est déjà désactivé.
+voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status | provider | model | voice | voices]
+voice-choice-set = Réglage vocal { $setting } défini sur { $value } pour le prochain démarrage vocal.
+voice-choice-needs-value = Indiquez une valeur après /voice { $setting }.
+voice-choice-refused = Réglage vocal inchangé : { $error }
+voice-providers-listed = Fournisseurs vocaux : { $providers }
+voice-voices-listed = Voix pour { $provider } : { $voices }
+voice-off-hint = Le mode vocal est désactivé. Lancez /voice ou appuyez sur F7 pour l'activer.
+voice-muted = Microphone vocal coupé (F8 pour réactiver).
+voice-unmuted = Microphone vocal réactivé.
+voice-started = Mode vocal actif ({ $model }, voix : { $voice }). Parlez naturellement ; F8 coupe le micro, F7 ou /voice off arrête.
+voice-start-failed = Impossible de démarrer le mode vocal : { $error }
+voice-stopped = Mode vocal arrêté.
+voice-status-active = Mode vocal : { $state } (modèle : { $model }, voix : { $voice }, muet : { $muted })
+voice-status-off = Mode vocal : désactivé (lancez /voice ou appuyez sur F7 pour l'activer).
+voice-error = Erreur vocale : { $error }
+voice-audio-unavailable = Le mode vocal a besoin d'un microphone et d'un haut-parleur en état de marche : { $error }. Le mode vocal est désactivé et cette session continue en texte ; saisissez un message, ou lancez /voice pour réessayer.
+voice-muted-yes = oui
+voice-muted-no = non
 command-redraw = Redessiner tout l'écran, pour un terminal qui a été effacé ou réinitialisé
 command-thinking = Afficher ou masquer la réflexion du modèle à mesure qu'elle arrive
 command-checkouts = Lister les copies gardées, en rapporter les fichiers, ou en supprimer une
@@ -3693,6 +3761,9 @@ failure-with-backend = { $what }, envoyée vers { $backend }
 failure-with-model = { $what }, avec le modèle { $model }
 failure-with-conceded = { $what }, les nouvelles tentatives ayant retiré { $fields }
 failure-refused-next = Choisissez un autre modèle avec `/model`, ou lancez `bravebot doctor` pour voir le point d'accès et l'endroit où le journal de diagnostic est conservé
+# Dit pour le 404 d'une passerelle configurée à une requête de conversation, avec le statut après.
+failure-gateway-no-endpoint = la passerelle n'a aucun point d'accès disponible pour ce modèle et ce compte
+failure-gateway-no-endpoint-next = L'identifiant du modèle est peut-être erroné, ou les paramètres de confidentialité ou de politique de données de votre compte sur la passerelle l'excluent peut-être; choisissez un autre modèle avec `/model`, ou consultez les paramètres de compte de la passerelle pour voir ce que le compte autorise
 failure-backend-aichat = le point d'accès Brave
 failure-backend-bedrock = AWS Bedrock
 failure-backend-gateway = une passerelle configurée
@@ -4486,6 +4557,8 @@ verb-advisor = Conseiller
 verb-propose-plan = Planifier
 verb-message-session = Message
 verb-team-board = Équipe
+verb-work-items = Travail
+verb-wait-for-message = Attente
 verb-remember = Retenir
 verb-propose-rule = Proposer
 verb-set-link = Lier
@@ -4536,6 +4609,14 @@ tool-picture = { $bytes ->
 tool-pdf = { $bytes ->
     [one] un PDF, { $bytes } octet, gardé sous { $slot } et tenu hors de portée du modèle
    *[other] un PDF, { $bytes } octets, gardé sous { $slot } et tenu hors de portée du modèle
+    }
+tool-picture-attached = { $bytes ->
+    [one] une image, { $media }, { $bytes } octet, lue dans un dossier de confiance et jointe pour le modèle sous { $slot }
+   *[other] une image, { $media }, { $bytes } octets, lue dans un dossier de confiance et jointe pour le modèle sous { $slot }
+    }
+tool-pdf-attached = { $bytes ->
+    [one] un PDF, { $bytes } octet, lu dans un dossier de confiance et joint pour le modèle sous { $slot }
+   *[other] un PDF, { $bytes } octets, lu dans un dossier de confiance et joint pour le modèle sous { $slot }
     }
 tool-picture-look = Demandez au modèle de l'écrire dans un fichier que vous pouvez ouvrir, ou d'utiliser vet_content dessus, ce qui vous interroge sur une copie avant que le modèle la voie.
 tool-picture-look-vets = Demandez au modèle d'utiliser vet_content dessus, ce qui vous interroge sur une copie avant que le modèle la voie.
@@ -4949,7 +5030,7 @@ doctor-direnv-ok = disponible dans le PATH
 doctor-direnv-missing = introuvable dans le PATH ; consultez https://direnv.net/ ou lancez `brew install direnv`
 
 status-undecided = non décidé
-sessions-usage = sessions accepte --json, stop, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
+sessions-usage = sessions accepte --json et --cwd suivi d'un répertoire, stop, rm, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
 sessions-none = Aucune session en arrière-plan.
 sessions-no-home = Il n'y a pas de répertoire d'état où chercher des sessions en arrière-plan.
 sessions-missing = Aucune session en arrière-plan { $id }.
@@ -4957,6 +5038,9 @@ sessions-ambiguous = Plusieurs sessions en arrière-plan commencent par { $id }.
 sessions-stopped = { $name } est arrêtée.
 sessions-not-running = { $name } n'était pas en cours d'exécution.
 sessions-stop-failed = Impossible d'enregistrer l'arrêt : { $problem }
+sessions-removed = { $name } a été supprimée.
+sessions-remove-running = { $name } est en cours d'exécution. Arrêtez-la avec : bravebot sessions stop { $id }
+sessions-remove-failed = Impossible de supprimer la session : { $problem }
 sessions-import-usage = sessions import accepte claude-code ou opencode, puis --project <répertoire> s'il ne s'agit pas de celui-ci, puis --all ou les premiers caractères de chaque session à copier
 sessions-import-opencode = opencode garde ses sessions dans une base de données que cette version ne lit pas, donc rien n'a été copié. Celles de claude-code peuvent l'être.
 sessions-import-no-project = { $path } n'est pas un répertoire.
@@ -5072,7 +5156,7 @@ sessions-view-keys = ↑↓ choisir  ·  Entrée rejoindre  ·  Échap quitter
 sessions-view-failed = Impossible d'afficher la liste des sessions en arrière-plan : { $problem }
 bg-needs-a-prompt = --bg exige l'invite par laquelle commencer
 bg-needs-a-terminal = --bg démarre une session depuis un terminal, et ceci n'en est pas un
-bg-takes-nothing-else = --bg accepte une invite et aucune autre option, et { $flag } ne peut pas atteindre la session qu'il démarre
+bg-takes-nothing-else = --bg accepte --model et --effort avant son invite et aucune autre option, et { $flag } ne peut pas atteindre la session qu'il démarre
 bg-bypass-refused = --dangerously-skip-permissions est refusé pour une session en arrière-plan, car une session que personne ne surveille ne tourne pas dans un mode qui répond à toutes les questions. Utilisez une exécution unique (-p) pour le demander.
 # Dit à qui est attaché, le mode étant fixé tant que le processus tourne (BG-8).
 bg-mode = Mode : { $mode }. Il le reste tant que la session tourne ; s'attacher ne peut pas le changer.
@@ -5623,6 +5707,25 @@ phone-link-waiting = Hôte injoignable. Nouvelle tentative…
 phone-link-waiting-long = L'hôte ne répond plus depuis un moment. Vérifiez qu'il est lancé, puis réessayez.
 phone-link-not-the-paired-host = Ce n'est pas l'hôte auquel ce téléphone est appairé.
 phone-link-no-longer-accepted = L'hôte n'accepte plus ce téléphone.
+phone-pairing-invitation-label = Invitation de l'ordinateur
+phone-pairing-invitation-hint = Saisissez ou collez le lien que l'ordinateur affiche quand vous tapez pair.
+phone-pairing-invitation-unreadable = Ceci n'est pas une invitation de l'ordinateur. Copiez le lien entier qu'il affiche.
+phone-pairing-host-address = Adresse de l'ordinateur
+phone-pairing-host-key = Début de l'empreinte de la clé de l'ordinateur, que l'ordinateur affiche aussi
+phone-pairing-pair = Associer
+phone-pairing-code-instruction = Saisissez ce code sur l'ordinateur
+phone-pairing-waiting = En attente de la saisie du code sur l'ordinateur…
+phone-pairing-paired = Associé à l'ordinateur.
+phone-pairing-refused = L'ordinateur a refusé l'association. Il en indique la raison là où vous avez tapé pair.
+phone-pairing-key-differs = La clé de l'ordinateur n'est pas celle de l'invitation, donc rien ne lui a été envoyé.
+phone-pairing-no-secure-lock = Ce téléphone n'a pas de verrouillage d'écran sécurisé. Définissez un code PIN, un schéma ou un mot de passe dans les réglages du téléphone, puis réessayez.
+phone-pairing-no-route = Le téléphone n'a pas pu joindre l'ordinateur. Vérifiez qu'il est lancé avec --listen et que le téléphone est sur le même réseau.
+phone-pairing-local-network-denied = Bravebot n'est pas autorisé à joindre les appareils du réseau local. Autorisez-le dans les réglages de l'application, puis réessayez.
+phone-pairing-key-unavailable = Le téléphone n'a pas pu créer ou utiliser sa clé pour l'ordinateur.
+phone-pairing-failed = L'association n'a pas abouti. Réessayez avec une nouvelle invitation.
+phone-pairing-replace-question = Ce téléphone est déjà associé à un ordinateur. Une nouvelle association remplace l'ancienne et supprime tout message sans réponse. Associer de nouveau ?
+phone-pairing-replace-confirm = Remplacer l'association
+phone-pairing-replace-cancel = Garder l'association
 phone-not-here-title = Réponse impossible ici
 phone-not-here-kind = Type de question
 phone-not-here-unreadable = La requête n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.

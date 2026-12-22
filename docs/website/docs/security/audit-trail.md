@@ -148,7 +148,10 @@ record, so these lines are where you read back what mode a session was in. A ses
 [incognito](../using/incognito.md) writes no trail, so it writes none. A command or write that was put to you gets an `approval`
 line after it that says either `no mode answered, left to the confirmer` or
 `answered by <mode> mode, nobody was asked`, so an entry ending in "asking" is never the only thing
-the trail says about who answered. A fetch that a mode answers carries no such line. A language
+the trail says about who answered. A session that was started with
+[quarantine turned off](../customize/configuration.md#quarantine) writes one more line, before its
+first decision, in a fixed phrase that holds nothing the session read; a session with quarantine on
+writes none. A fetch that a mode answers carries no such line. A language
 server's start that a mode answers has one `approval` line of its own, `start a language server:
 answered by <mode> mode, nobody was asked`, written before the server starts. A `run` that asks to start with no sandbox is put to you in every mode, so its line says no mode
 answered.

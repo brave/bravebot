@@ -185,6 +185,9 @@ pub(crate) fn walk(walk: Walk) {
         // names the rest on the plan it puts to the person.
         .with_permissions(state.answers.rules.permissions.clone())
         .with_permission_mode(permission_mode.clone())
+        // The session's own value, as a turn gives it (nothing is read here, so it changes nothing
+        // about what the planner is shown).
+        .with_quarantine_off(state.quarantine_off)
         .with_mcp(mcp);
     let task = attachments.into_iter().fold(task, |task, dropped| {
         task.with_attachment(dropped.path, dropped.media)

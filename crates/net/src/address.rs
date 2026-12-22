@@ -17,6 +17,16 @@ use ureq::unversioned::transport::NextTimeout;
 
 pub(crate) use bravebot_sandbox::address::is_public;
 
+/// Whether `ip` is a loopback address. An IPv4 address carried in an IPv6 one (`::ffff:a.b.c.d`) is
+/// judged as the IPv4 address it carries, so `::ffff:127.0.0.1` is loopback and
+/// `::ffff:198.51.100.10` is not.
+///
+/// The one definition of loopback for a connection that has to stay on this machine (NET-13): the
+/// WebSocket dial and the request that mints a voice secret both ask it.
+pub(crate) fn is_loopback(ip: IpAddr) -> bool {
+    ip.to_canonical().is_loopback()
+}
+
 /// What a lookup that found a non-public address fails with.
 ///
 /// Carries nothing, so no layer above can quote the address back: it is how the egress path tells
@@ -86,12 +96,28 @@ impl Resolver for Lookup {
 pub(crate) struct GuardedResolver {
     inner: Lookup,
     admits: fn(IpAddr) -> bool,
+    /// Whether a host written as an address is classified like a name. Not for a fetch, where the
+    /// person approved exactly that host, and for a connection that must stay on this machine.
+    checks_literals: bool,
 }
 
 impl GuardedResolver {
     /// `inner`'s answers, with `admits` deciding which of the addresses it returns are public.
     pub(crate) fn over(inner: Lookup, admits: fn(IpAddr) -> bool) -> Self {
-        Self { inner, admits }
+        Self {
+            inner,
+            admits,
+            checks_literals: false,
+        }
+    }
+
+    /// As [`GuardedResolver::over`], and a host written as an address is held to `admits` too.
+    pub(crate) fn over_every_host(inner: Lookup, admits: fn(IpAddr) -> bool) -> Self {
+        Self {
+            inner,
+            admits,
+            checks_literals: true,
+        }
     }
 }
 
@@ -103,7 +129,7 @@ impl Resolver for GuardedResolver {
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let addresses = self.inner.resolve(uri, config, timeout)?;
-        if uri.host().is_some_and(is_address_literal) {
+        if !self.checks_literals && uri.host().is_some_and(is_address_literal) {
             return Ok(addresses);
         }
         if addresses.iter().all(|address| (self.admits)(address.ip())) {

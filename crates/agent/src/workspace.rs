@@ -139,13 +139,13 @@ pub use results::{
     ContextLine, FileTally, Listing, MAX_SEARCH_CONTEXT, MAX_SEARCH_FILES, Match, Matches, Page,
     Paging, RepoMap, SearchOutput,
 };
-use results::{
-    MAX_CONTEXT_LINES, MAX_LINE, MAX_MAP_BYTES, MAX_MAP_FILE_BYTES, MAX_MATCH_LINE, MAX_MATCHES,
-    MAX_SEARCH_TIME, MAX_TALLIED_FILES, MIN_SEARCH_READS, keep_within_budget,
-};
 pub(crate) use results::{
-    MAX_ENTRIES, MAX_FILES_PER_DIRECTORY, MAX_PAGE_CHARS, MAX_PAGE_LINES, MAX_SEARCH_CHARS,
-    MAX_SUBDIRECTORIES_PER_DIRECTORY,
+    LINE_CUT_MARKER, MAX_ENTRIES, MAX_FILES_PER_DIRECTORY, MAX_LINE, MAX_MATCH_LINE,
+    MAX_PAGE_CHARS, MAX_PAGE_LINES, MAX_SEARCH_CHARS, MAX_SUBDIRECTORIES_PER_DIRECTORY,
+};
+use results::{
+    MAX_CONTEXT_LINES, MAX_MAP_BYTES, MAX_MAP_FILE_BYTES, MAX_MATCHES, MAX_SEARCH_TIME,
+    MAX_TALLIED_FILES, MIN_SEARCH_READS, keep_within_budget,
 };
 pub use touched::TouchedRecord;
 use touched::{Touched, place_by_spelling};
@@ -1614,7 +1614,7 @@ impl Workspace {
     ) -> Result<Labelled<Page>, WorkspaceError> {
         self.gated_read(policy, path, |relative, label, skills| {
             Ok(self
-                .labelled_page(relative, label, offset, limit, skills, Decode::Exact)?
+                .labelled_page(relative, label, (offset, 1), limit, skills, Decode::Exact)?
                 .0)
         })
     }
@@ -1627,7 +1627,7 @@ impl Workspace {
         &self,
         relative: &str,
         label: Label,
-        offset: usize,
+        from: (usize, usize),
         limit: usize,
         skills: &[PathBuf],
         decode: Decode,
@@ -1638,7 +1638,7 @@ impl Workspace {
         let cells = label.is_trusted()
             && matches!(decode, Decode::Allowed)
             && crate::notebook::is_notebook_path(relative);
-        let page = self.page_reaching(relative, offset, limit, skills, decode, cells)?;
+        let page = self.page_reaching(relative, from, limit, skills, decode, cells)?;
         let token = page.change_token.clone();
         Ok((Labelled::new(page, label), token))
     }
@@ -1698,6 +1698,7 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         path: &Labelled<String>,
         offset: usize,
+        column: usize,
         limit: usize,
         shown: Option<&str>,
     ) -> Result<Reading, WorkspaceError> {
@@ -1713,8 +1714,14 @@ impl Workspace {
                     return Ok(Reading::Unchanged);
                 }
             }
-            let (page, token) =
-                self.labelled_page(relative, label, offset, limit, skills, Decode::Allowed)?;
+            let (page, token) = self.labelled_page(
+                relative,
+                label,
+                (offset, column),
+                limit,
+                skills,
+                Decode::Allowed,
+            )?;
             Ok(Reading::Page { page, token })
         })
     }
@@ -1736,7 +1743,7 @@ impl Workspace {
         offset: usize,
         limit: usize,
     ) -> Result<Page, WorkspaceError> {
-        self.page_reaching(relative, offset, limit, &[], Decode::Exact, false)
+        self.page_reaching(relative, (offset, 1), limit, &[], Decode::Exact, false)
     }
 
     /// The whole file as a slot holds it: the file's own text where it is UTF-8, and the text a
@@ -1744,15 +1751,16 @@ impl Workspace {
     /// decodes to. The page says which in [`Page::decoding`], and a slot filled from a decoding
     /// records that it is one, so it is never written or handed to a program as the file.
     pub fn page_decoded(&self, relative: &str) -> Result<Page, WorkspaceError> {
-        self.page_reaching(relative, 1, usize::MAX, &[], Decode::Allowed, false)
+        self.page_reaching(relative, (1, 1), usize::MAX, &[], Decode::Allowed, false)
     }
 
     /// [`Workspace::page`] that may also land in the directory of a skill loaded this turn, and
-    /// that reads a file in another encoding decoded where `decode` allows it.
+    /// that reads a file in another encoding decoded where `decode` allows it. `from` is the
+    /// 1-based line and the 1-based character of each line the page starts at.
     fn page_reaching(
         &self,
         relative: &str,
-        offset: usize,
+        from: (usize, usize),
         limit: usize,
         skills: &[PathBuf],
         decode: Decode,
@@ -1791,18 +1799,22 @@ impl Workspace {
             contents
         };
 
+        let (offset, column) = from;
         let (first, limit) = window_of(offset, limit);
         let start = first - 1;
         let total = contents.lines().count();
+        let first_column = column.max(1);
 
         let mut lines = Vec::new();
         let mut long_lines = 0usize;
         let mut spent = 0usize;
         for line in contents.lines().skip(start).take(limit) {
-            let mut text = line.to_string();
+            // From the character the read asked for, counted in characters as the cap is, so a
+            // line is read in pieces that join back into it. A line shorter than that is empty.
+            let mut text: String = line.chars().skip(first_column - 1).collect();
             let shortened = truncate_to_chars(&mut text, MAX_LINE);
             if shortened {
-                text.push_str(" … (line truncated)");
+                text.push_str(LINE_CUT_MARKER);
             }
             // The newline after the line counts, so a page of empty lines is bounded too.
             let cost = text.chars().count() + 1;
@@ -1819,6 +1831,7 @@ impl Workspace {
         Ok(Page {
             lines,
             first_line: start + 1,
+            first_column,
             total_lines: total,
             long_lines,
             ends_with_newline: contents.ends_with('\n'),
@@ -3147,20 +3160,22 @@ pub(crate) fn in_repository(named: &str, inside: &str) -> String {
     }
 }
 
-/// Shorten a string to at most `limit` bytes without splitting a character.
+/// Shorten a string to at most `limit` bytes without splitting a character, reporting whether
+/// anything was dropped.
 ///
 /// `String::truncate` panics if the index is not a character boundary, so a matching line
 /// containing multi-byte text could otherwise bring down the turn. Truncating to the
 /// nearest boundary at or below the limit keeps the cap a cap.
-pub(crate) fn truncate_on_char_boundary(text: &mut String, limit: usize) {
+pub(crate) fn truncate_on_char_boundary(text: &mut String, limit: usize) -> bool {
     if text.len() <= limit {
-        return;
+        return false;
     }
     let mut end = limit;
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
     text.truncate(end);
+    true
 }
 
 /// Shorten a string to at most `limit` characters, reporting whether anything was dropped.
@@ -4249,11 +4264,12 @@ impl Workspace {
                             continue;
                         }
                         let mut text = line.to_string();
-                        truncate_on_char_boundary(&mut text, MAX_MATCH_LINE);
+                        let cut = truncate_on_char_boundary(&mut text, MAX_MATCH_LINE);
                         matches.push(Match {
                             path: path.clone(),
                             line: index + 1,
                             text,
+                            cut,
                         });
                         hit_lines.push(index);
                     }
@@ -4290,11 +4306,12 @@ impl Workspace {
                             break;
                         }
                         let mut text = lines[index].to_string();
-                        truncate_on_char_boundary(&mut text, MAX_MATCH_LINE);
+                        let cut = truncate_on_char_boundary(&mut text, MAX_MATCH_LINE);
                         around.push(ContextLine {
                             path: path.clone(),
                             line: index + 1,
                             text,
+                            cut,
                         });
                     }
                 }
@@ -5103,6 +5120,14 @@ impl Workspace {
                 "no trust rule can be keyed under its directory",
             ));
         }
+        let worktrees = self.root.join(".git").join("worktrees");
+        if let Some(highest) =
+            crate::git::checkout::highest_number(&[made_directory.as_path(), worktrees.as_path()])
+        {
+            self.kept
+                .checkout_numbers
+                .fetch_max(highest + 1, Ordering::SeqCst);
+        }
         let mut tries = 0;
         let (id, target, made) = loop {
             let number = self.kept.checkout_numbers.fetch_add(1, Ordering::SeqCst);
@@ -5114,6 +5139,21 @@ impl Workspace {
                     refused: crate::git::checkout::Refused::Taken,
                     ..
                 }) if tries < 16 => tries += 1,
+                Err(WorkspaceError::Checkout {
+                    refused: crate::git::checkout::Refused::Taken,
+                    ..
+                }) => {
+                    return Err(refused(
+                        CheckoutRefusal::RepositoryRefused,
+                        &format!(
+                            "{} is taken, and so were the other numbers tried: {} checkout numbers in \
+                             all. Remove old checkouts with /checkouts remove, or run git worktree \
+                             prune in the working directory.",
+                            target.display(),
+                            tries + 1,
+                        ),
+                    ));
+                }
                 Err(WorkspaceError::Checkout { refused: why, .. }) => {
                     return Err((
                         CheckoutRefusal::RepositoryRefused,

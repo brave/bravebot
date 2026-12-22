@@ -59,6 +59,20 @@ pub enum Expansions {
     Assignments,
 }
 
+impl Expansions {
+    /// What a line may carry in `mode`: [`Expansions::Assignments`] under bypass and
+    /// [`Expansions::Refused`] in every other mode (CMDLINE-17). The compiler, the refusal text
+    /// and the `run` description all ask this, so none of them can disagree about which mode
+    /// admits the forms.
+    pub fn of(mode: crate::PermissionMode) -> Self {
+        if mode == crate::PermissionMode::Bypass {
+            Self::Assignments
+        } else {
+            Self::Refused
+        }
+    }
+}
+
 /// One part of a word.
 ///
 /// A word is a sequence of these rather than a string, because quoting decides meaning and the
@@ -158,7 +172,8 @@ pub struct Command {
     pub span: Span,
     /// The `|`, `||`, `;` or `&&` that started this command where it was written directly onto
     /// the end of the previous word, as in `--format=%h|%an`. Such a character is often meant as
-    /// part of that word, so a program name that cannot be found after one says to quote it.
+    /// part of that word, so a program word that cannot be found, or is a pattern, after one
+    /// says to quote it.
     pub glued_after: Option<&'static str>,
 }
 
@@ -304,8 +319,15 @@ pub enum Reason {
     HomeNotText,
     /// A `~` where this user has no home directory.
     NoHome,
-    /// A program word standing for more or less than one thing, or for whatever a pattern matches.
+    /// A program word standing for more or less than one thing, or for whatever a pattern matches,
+    /// where no separator was written directly onto the end of the previous word.
+    /// [`Reason::NotOneProgramAfter`] is the refusal where one was.
     NotOneProgram,
+    /// A program word standing for more or less than one thing, in a command that an unquoted
+    /// `|`, `||`, `;` or `&&` started where the character was written directly onto the end of
+    /// the previous word. It carries that separator, because an argument such as
+    /// `--format=%h|%G?` is read as two commands until it is quoted.
+    NotOneProgramAfter(&'static str),
     /// A program name nothing on `$PATH` matches.
     NotFound,
     /// A program name nothing on `$PATH` matches, in a command that an unquoted `|`, `||`, `;` or
@@ -319,6 +341,10 @@ pub enum Reason {
     /// redirection. A `<` or `>` written inside an argument is read as one, so the refusal names
     /// it and says to quote the argument.
     NotOnePath(&'static str),
+    /// A redirection operator followed by nothing a target can be: the end of the line, a `|`, a
+    /// `;`, an `&&`, a `||` or a `)`. It carries the operator that was read. A `<` or `>` written
+    /// inside an argument is read as one, so the refusal names it and says to quote the argument.
+    NoTarget(&'static str),
     /// An invocation that would want a terminal, with what to do instead.
     Interactive(&'static str),
     /// An editor in command position. Worded apart from the other interactive refusals because it
@@ -328,8 +354,11 @@ pub enum Reason {
     TooManySteps { cap: usize },
     /// Groups nested deeper than the grammar goes.
     TooNested { cap: usize },
-    /// A line carrying more text than any prompt a person could be shown.
-    TooLong { cap: usize },
+    /// A line carrying more text than any prompt a person could be shown. It carries the length
+    /// of the line and the cap. The refusal has no offset: the text it points at does not exist,
+    /// and a place in the line is not what the planner has to change. [`Refused::said`] names
+    /// `write_file` and `edit_file` only where the turn's list holds them.
+    TooLong { cap: usize, length: usize },
     /// Anything the shape of the line gets wrong.
     Syntax(&'static str),
 }
@@ -463,6 +492,10 @@ impl fmt::Display for Reason {
             Self::NotOneProgram => f.write_str(
                 "a step's program has to be one named thing, so that the plan can say what will run. A program worked out from what is on disk is a program that changes when the tree does",
             ),
+            Self::NotOneProgramAfter(separator) => write!(
+                f,
+                "a step's program has to be one named thing, so that the plan can say what will run. A program worked out from what is on disk is a program that changes when the tree does. The unquoted `{separator}` written directly before it ends the previous command and starts this one. Where you mean the character as text, as in a `--format` argument, quote the whole argument"
+            ),
             Self::NotFound => f.write_str(
                 "is not a program that could be found. `$PATH` decides what a bare name means, and nothing on it matches",
             ),
@@ -477,6 +510,10 @@ impl fmt::Display for Reason {
                 f,
                 "an unquoted `{operator}` is a redirection, and a redirection has to name exactly one file. A destination worked out from what is on disk is a destination that moves when the tree does. Where you mean the character as text, as in a `--format` argument, quote the whole argument"
             ),
+            Self::NoTarget(operator) => write!(
+                f,
+                "a redirection with no target: an unquoted `{operator}` is a redirection, and it has to be followed by the one file it names. Where you mean the character as text, as in a `--format` argument, quote the whole argument"
+            ),
             Self::Interactive(alternative) => f.write_str(alternative),
             Self::Editor => f.write_str(EDITOR_WITH_EDIT_FILE),
             Self::TooManySteps { cap } => write!(
@@ -486,10 +523,7 @@ impl fmt::Display for Reason {
             Self::TooNested { cap } => {
                 write!(f, "groups may be nested at most {cap} deep")
             }
-            Self::TooLong { cap } => write!(
-                f,
-                "a line may hold at most {cap} bytes, and there is no reading the rest of this one"
-            ),
+            Self::TooLong { cap, length } => f.write_str(&too_long(*length, *cap, true, true)),
             Self::Syntax(detail) => f.write_str(detail),
         }
     }
@@ -497,29 +531,82 @@ impl fmt::Display for Reason {
 
 impl Refused {
     /// The refusal as the planner is told it, naming `edit_file` only where `editing_offered`
-    /// says the turn's list holds it. What a list that holds it reads is what `Display` writes.
-    pub fn said(&self, editing_offered: bool) -> String {
+    /// says the turn's list holds it, `write_file` only where `writing_offered` does, and the
+    /// assignment form only where `expansions` says the mode accepts it (CMDLINE-17). What a list
+    /// that holds both, in a mode that refuses every expansion, reads is what `Display` writes.
+    ///
+    /// The assignment form is added to every refused variable or substitution under
+    /// [`Expansions::Assignments`], wherever it stood in the line, so nothing about the line
+    /// beyond the reason and the mode decides the text. The sentence names the forms accepted in
+    /// that position, so a word refused where it already stands (`FOO=$1 prog`) is not sent back
+    /// to the same shape.
+    pub fn said(
+        &self,
+        editing_offered: bool,
+        writing_offered: bool,
+        expansions: Expansions,
+    ) -> String {
         match self.reason {
-            Reason::Editor if !editing_offered => format!(
-                "`{}` at offset {}: {EDITOR_WITHOUT_EDIT_FILE}",
-                self.text, self.span.start
-            ),
+            Reason::Editor if !editing_offered => self.told(EDITOR_WITHOUT_EDIT_FILE),
+            Reason::TooLong { cap, length } => {
+                self.told(&too_long(length, cap, editing_offered, writing_offered))
+            }
+            Reason::Variable | Reason::CommandSubstitution
+                if expansions == Expansions::Assignments =>
+            {
+                format!("{self}. {ASSIGNMENT_IN_FRONT}")
+            }
             _ => self.to_string(),
+        }
+    }
+
+    /// `reason` after where the line was refused: the text and its offset, only the offset where
+    /// the span holds no text, and neither for a line that is too long.
+    fn told(&self, reason: &str) -> String {
+        if matches!(self.reason, Reason::TooLong { .. }) {
+            reason.to_string()
+        } else if self.text.is_empty() {
+            format!("at offset {}: {reason}", self.span.start)
+        } else {
+            format!("`{}` at offset {}: {reason}", self.text, self.span.start)
         }
     }
 }
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "`{}` at offset {}: {}",
-            self.text, self.span.start, self.reason
-        )
+        f.write_str(&self.told(&self.reason.to_string()))
     }
 }
 
+/// The sentence for a line of `length` bytes, more than the `cap`, with the way to a file named
+/// by the tools the turn's list holds.
+fn too_long(length: usize, cap: usize, editing: bool, writing: bool) -> String {
+    let route = match (writing, editing) {
+        (true, true) => {
+            "Write the script or text to a file with `write_file` or `edit_file` and run that file instead"
+        }
+        (true, false) => {
+            "Write the script or text to a file with `write_file` and run that file instead"
+        }
+        (false, true) => {
+            "Put the script or text in a file, for example by editing one with `edit_file`, and run that file instead"
+        }
+        (false, false) => {
+            "Shorten the line, or put the script or text in a file that a program in the line reads or runs"
+        }
+    };
+    format!("the line is {length} bytes, longer than the {cap} bytes a line may hold. {route}")
+}
+
 impl std::error::Error for Refused {}
+
+/// Added to the refusal of a variable or a substitution in a mode that accepts them in an
+/// assignment in front of a program. It names the forms accepted there, since the refused word
+/// may already stand in that position in a form that is not one of them (`$1`, `${NAME:-x}`).
+/// `env NAME=value prog` is not that position: after `env` the word is an argument, so the
+/// sentence says to leave `env` out.
+const ASSIGNMENT_IN_FRONT: &str = "In this mode the value of a `NAME=value` written directly in front of the program may hold `$NAME`, `${NAME}` or `$(cmd)`, as `NAME=\"$(cmd)\" prog`. No other form of variable is accepted there (`$1` and `${NAME:-default}` are refused too), and none is accepted anywhere else. After `env` the same word is an argument and not an assignment, so write the assignment in front of the program without `env`";
 
 /// What to do instead of opening an editor, for a list that holds `edit_file`.
 const EDITOR_WITH_EDIT_FILE: &str = "an editor needs a terminal. Use `edit_file`, or a program that takes what it needs on the command line";
@@ -605,7 +692,10 @@ pub fn parse_with(line: &str, expansions: Expansions) -> Result<Node, Refused> {
         return Err(refuse(
             line,
             Span::new(MAX_LINE, MAX_LINE),
-            Reason::TooLong { cap: MAX_LINE },
+            Reason::TooLong {
+                cap: MAX_LINE,
+                length: line.len(),
+            },
         ));
     }
     let tokens = Scan::new(line, expansions).tokens()?;
@@ -652,6 +742,21 @@ enum Op {
     ErrToOut,
 }
 
+impl Op {
+    /// How the operator is written in a line.
+    fn text(self) -> &'static str {
+        match self {
+            Self::Out => ">",
+            Self::OutAppend => ">>",
+            Self::In => "<",
+            Self::Err => "2>",
+            Self::ErrAppend => "2>>",
+            Self::Both => "&>",
+            Self::ErrToOut => "2>&1",
+        }
+    }
+}
+
 impl Tok {
     fn span(&self) -> Span {
         match self {
@@ -676,16 +781,7 @@ impl Tok {
             Self::Semi(_) => ";".to_string(),
             Self::Open(_) => "(".to_string(),
             Self::Close(_) => ")".to_string(),
-            Self::Redirect(op, _) => match op {
-                Op::Out => ">",
-                Op::OutAppend => ">>",
-                Op::In => "<",
-                Op::Err => "2>",
-                Op::ErrAppend => "2>>",
-                Op::Both => "&>",
-                Op::ErrToOut => "2>&1",
-            }
-            .to_string(),
+            Self::Redirect(op, _) => op.text().to_string(),
         }
     }
 }
@@ -1734,9 +1830,7 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     let Some(Tok::Word(target)) = self.peek() else {
-                        return Err(
-                            self.refuse(span, Reason::Syntax("a redirection with no target"))
-                        );
+                        return Err(self.refuse(span, Reason::NoTarget(op.text())));
                     };
                     let target = target.clone();
                     self.at += 1;
@@ -2633,7 +2727,12 @@ impl Compiler<'_, '_> {
         let one_program = || Refused {
             span: word.span,
             text: render(&word.pieces),
-            reason: Reason::NotOneProgram,
+            // A separator written directly onto the end of the previous word is the likelier
+            // cause, as in `--format=%h|%G?`, so the refusal names it and says to quote.
+            reason: match command.glued_after {
+                Some(separator) => Reason::NotOneProgramAfter(separator),
+                None => Reason::NotOneProgram,
+            },
         };
         // A pattern is refused even where it matches a single executable today, exactly as a
         // redirection target is: a program worked out from what is on disk is a program that
@@ -3827,8 +3926,47 @@ mod tests {
 
     #[test]
     fn a_redirection_with_no_target_is_refused() {
-        assert!(matches!(refused("cmd >").reason, Reason::Syntax(_)));
-        assert!(matches!(refused("cmd > | wc").reason, Reason::Syntax(_)));
+        assert!(matches!(refused("cmd >").reason, Reason::NoTarget(">")));
+        assert!(matches!(
+            refused("cmd > | wc").reason,
+            Reason::NoTarget(">")
+        ));
+    }
+
+    /// An unquoted `<` or `>` inside a format argument, as in `--format=%h|%an <%ae>|%s`, is a
+    /// redirection to this grammar, and the `|` after it ends the line with the redirection still
+    /// waiting for a target. The planner can only repair the line if that refusal names the
+    /// operator it read and says to quote the argument.
+    ///
+    /// Rejects an implementation that keeps the plain "no target" sentence, one that always names
+    /// `>` whatever operator was read, and one that gives the advice only where a `|` follows.
+    #[test]
+    fn a_redirection_with_no_target_names_its_operator_and_says_to_quote() {
+        for (line, operator, text) in [
+            ("git log --format=%h|%an <%ae>|%s -1", ">", ">"),
+            ("cmd <|wc", "<", "<"),
+            ("cmd >> | wc", ">>", ">>"),
+            ("cmd 2>;echo", "2>", "2>"),
+            ("cmd 2>>", "2>>", "2>>"),
+            ("cmd &>", "&>", "&>"),
+            ("cmd >", ">", ">"),
+        ] {
+            let refusal = refused(line);
+            assert_eq!(refusal.text, text, "{line}");
+            let said = refusal.to_string();
+            assert!(
+                said.contains(&format!("an unquoted `{operator}` is a redirection")),
+                "`{line}` was refused without naming `{operator}`: {said}"
+            );
+            assert!(
+                said.contains("quote the whole argument"),
+                "`{line}` was refused without saying to quote the argument: {said}"
+            );
+        }
+        assert_eq!(
+            argv("git log '--format=%h|%an <%ae>|%s' -1"),
+            ["git", "log", "--format=%h|%an <%ae>|%s", "-1"]
+        );
     }
 
     #[test]
@@ -3942,12 +4080,59 @@ mod tests {
     #[test]
     fn a_line_longer_than_any_prompt_is_refused_unread() {
         let long = format!("echo {}", "a".repeat(MAX_LINE + 1));
-        assert_eq!(refused(&long).reason, Reason::TooLong { cap: MAX_LINE });
+        assert_eq!(
+            refused(&long).reason,
+            Reason::TooLong {
+                cap: MAX_LINE,
+                length: long.len()
+            }
+        );
         let allowed = format!("echo {}", "a".repeat(MAX_LINE - 6));
         assert!(parse(&allowed).is_ok());
         // The widest line a run writes today is an echo of a payload 4096 bytes long, and it has
         // to keep parsing: the cap bounds the cost of reading, not what output is worth showing.
         assert!(parse(&format!("echo {}", "x".repeat(4096))).is_ok());
+    }
+
+    /// The refusal of a long line says how long it is, what the cap is and how to run the text
+    /// from a file, and names `write_file` and `edit_file` only where the turn's list holds them.
+    /// It prints no empty quoted token and no offset, since the text it points at does not exist.
+    /// The regressions it rejects: a refusal that drops the length, one that names a tool the list
+    /// lacks, and one that goes on printing the cap as an offset.
+    #[test]
+    fn the_refusal_of_a_long_line_says_its_length_and_to_use_a_file() {
+        let long = format!("echo {}", "a".repeat(MAX_LINE + 100));
+        let refusal = refused(&long);
+        let length = long.len().to_string();
+        for (editing, writing) in [(true, true), (true, false), (false, true), (false, false)] {
+            let said = refusal.said(editing, writing, Expansions::Refused);
+            assert!(said.contains(&length), "no length: {said}");
+            assert!(said.contains(&MAX_LINE.to_string()), "no cap: {said}");
+            assert!(!said.contains("``"), "an empty quoted token: {said}");
+            assert!(!said.contains("at offset"), "an offset: {said}");
+            assert!(!said.contains("no reading the rest"), "{said}");
+            assert_eq!(said.contains("`write_file`"), writing, "{said}");
+            assert_eq!(said.contains("`edit_file`"), editing, "{said}");
+            assert!(said.contains("file"), "no way to a file: {said}");
+        }
+        assert_eq!(
+            refusal.said(true, true, Expansions::Refused),
+            refusal.to_string()
+        );
+    }
+
+    /// A refusal whose span holds no text prints its offset and no empty pair of backticks.
+    #[test]
+    fn a_refusal_of_a_span_with_no_text_prints_no_empty_quoted_token() {
+        let nothing = refused("   ");
+        assert_eq!(nothing.to_string(), "at offset 0: there is nothing to run");
+        let no_program = refused("&& echo hi");
+        assert!(no_program.text.is_empty(), "{no_program:?}");
+        assert!(!no_program.to_string().contains("``"), "{no_program}");
+        assert!(
+            no_program.to_string().starts_with("at offset "),
+            "{no_program}"
+        );
     }
 
     /// A `{` that opens nothing is literal text, and answering for it has to cost a bounded number
@@ -5708,10 +5893,13 @@ mod tests {
     /// ends the command, and the text after it is looked up as a program. The planner can only
     /// repair the line if that refusal names the separator and says to quote the argument. A
     /// separator after a space is a pipeline or a sequence the writer meant, so it keeps the plain
-    /// refusal, as does a program that is not preceded by one.
+    /// refusal, as does a program that is not preceded by one. A program word holding a `?`, a `*`
+    /// or braces is refused before any lookup, and gets the same advice when a separator is
+    /// written onto the previous word.
     ///
     /// Rejects an implementation that words every unfound program alike, one that adds the hint
-    /// whenever a separator precedes the program, and one that names a different separator.
+    /// whenever a separator precedes the program, one that adds it with no separator before the
+    /// program, one that names a different separator, and one that leaves the brace refusal plain.
     #[test]
     fn a_program_not_found_after_a_separator_written_onto_an_argument_says_to_quote_it() {
         let tree = Tree::new("missing-after-separator");
@@ -5744,6 +5932,47 @@ mod tests {
             assert_eq!(
                 compile_refused(line, &tree.root).reason,
                 Reason::NotFound,
+                "{line}"
+            );
+        }
+        // A program word holding a `?` or `*`, or a brace expression, is refused as more than one
+        // program before it is looked up, so the hint has to be chosen there too.
+        for (line, text, separator) in [
+            ("./bin/tool -3 --format=%h|%G?|%ae HEAD", "%G?", "|"),
+            ("./bin/tool a|%G?", "%G?", "|"),
+            ("./bin/tool a|*.txt", "*.txt", "|"),
+            ("./bin/tool a||%G?", "%G?", "||"),
+            ("./bin/tool a;%G?", "%G?", ";"),
+            ("./bin/tool a&&*.txt", "*.txt", "&&"),
+            ("./bin/tool a|{x,y}", "{x,y}", "|"),
+        ] {
+            let refusal = compile_refused(line, &tree.root);
+            assert_eq!(
+                refusal.reason,
+                Reason::NotOneProgramAfter(separator),
+                "{line}"
+            );
+            assert_eq!(refusal.text, text, "{line}");
+            let said = refusal.to_string();
+            assert!(
+                said.contains(&format!("unquoted `{separator}`"))
+                    && said.contains("quote the whole argument")
+                    && said.contains("one named thing"),
+                "`{line}` was refused without naming `{separator}` and saying to quote: {said}"
+            );
+        }
+        for line in [
+            "./bin/tool a | %G?",
+            "./bin/tool a || *.txt",
+            "./bin/tool a ; %G?",
+            "./bin/tool a && *.txt",
+            "./bin/tool a | {x,y}",
+            "%G?|./bin/tool",
+        ] {
+            let refusal = compile_refused(line, &tree.root);
+            assert_eq!(refusal.reason, Reason::NotOneProgram, "{line}");
+            assert!(
+                !refusal.to_string().contains("quote the whole argument"),
                 "{line}"
             );
         }
@@ -5973,7 +6202,7 @@ mod tests {
     fn the_refusal_of_an_interactive_rebase_names_the_routes_that_work() {
         let tree = Tree::new("rebase-routes");
         let refusal = compile_refused("git rebase -i HEAD~3", &tree.root);
-        let said = refusal.said(true);
+        let said = refusal.said(true, true, Expansions::Refused);
         for route in [
             "GIT_SEQUENCE_EDITOR=<command> git rebase -i",
             "git rebase --autosquash",
@@ -5987,7 +6216,11 @@ mod tests {
         assert!(!said.contains("explicit sequence"), "{said}");
         // The line is refused the same way whichever form of the flag it uses.
         assert_eq!(
-            compile_refused("git rebase --interactive HEAD~3", &tree.root).said(true),
+            compile_refused("git rebase --interactive HEAD~3", &tree.root).said(
+                true,
+                true,
+                Expansions::Refused
+            ),
             said
         );
     }
@@ -6001,7 +6234,7 @@ mod tests {
         let refused = compile_refused("vim notes.txt", &tree.root);
         assert!(matches!(refused.reason, Reason::Editor));
 
-        let with = refused.said(true);
+        let with = refused.said(true, true, Expansions::Refused);
         assert_eq!(with, refused.to_string(), "a full list reads other words");
         assert_eq!(
             with,
@@ -6009,7 +6242,7 @@ mod tests {
              takes what it needs on the command line"
         );
 
-        let without = refused.said(false);
+        let without = refused.said(false, true, Expansions::Refused);
         assert!(!without.contains("edit_file"), "{without}");
         assert_eq!(
             without,
@@ -6019,7 +6252,90 @@ mod tests {
 
         // A refusal that is not about an editor reads the same either way.
         let pager = compile_refused("less notes.txt", &tree.root);
-        assert_eq!(pager.said(false), pager.to_string());
+        assert_eq!(
+            pager.said(false, false, Expansions::Refused),
+            pager.to_string()
+        );
+    }
+
+    /// CMDLINE-17: where the mode accepts an expansion in the assignment prefix, the refusal of one
+    /// anywhere else says so, and says that `env` is not that position. A refusal of
+    /// `env NAME="$(cmd)" prog` that names only the `$(` span sends the planner to retry the same
+    /// shape.
+    ///
+    /// The regressions it rejects: the form named in a mode that refuses it, the form not named
+    /// where it is accepted, the sentence left off a refusal of `$VAR` while `$(...)` carries it,
+    /// and the sentence chosen from the shape of the line, so that one refusal in bypass carries it
+    /// and an equal one does not.
+    #[test]
+    fn the_refusal_of_an_expansion_names_the_assignment_form_only_where_the_mode_accepts_it() {
+        let tree = Tree::new("refusal-assignment-form");
+        tree.executable("bin/cmd");
+        for line in [
+            "env NAME=\"$(./bin/cmd)\" ./bin/cmd",
+            "env NAME=$VAR ./bin/cmd",
+            "./bin/cmd NAME=$VAR",
+            "./bin/cmd $(./bin/cmd)",
+            "FOO=$X $Y",
+            // Already in the assignment prefix, in a form bypass does not accept: the sentence
+            // must say that form is refused and not send the planner back to the same shape.
+            "FOO=$1 ./bin/cmd",
+            "FOO=${X:-y} ./bin/cmd",
+            "FOO=${#X} ./bin/cmd",
+        ] {
+            let refused = bypass_refused(line, &tree.root);
+            assert!(
+                matches!(
+                    refused.reason,
+                    Reason::Variable | Reason::CommandSubstitution
+                ),
+                "{line}: {refused}"
+            );
+            let bypass = refused.said(true, true, Expansions::Assignments);
+            assert!(
+                bypass.starts_with(&refused.to_string())
+                    && bypass.contains("NAME=\"$(cmd)\" prog")
+                    && bypass.contains("`$1` and `${NAME:-default}` are refused too")
+                    && bypass.contains("without `env`"),
+                "{line}: bypass did not name the accepted form: {bypass}"
+            );
+            assert_eq!(
+                refused.said(true, true, Expansions::Refused),
+                refused.to_string(),
+                "{line}: a mode that accepts nothing was told about the form"
+            );
+        }
+        // A backtick is refused as a command substitution, and `NAME="$(cmd)" prog` is what
+        // replaces it, so it carries the sentence. Reasons that are not an expansion do not.
+        let backtick = bypass_refused("./bin/cmd FOO=`x`", &tree.root);
+        assert!(
+            backtick
+                .said(true, true, Expansions::Assignments)
+                .contains("directly in front of the program"),
+            "{backtick}"
+        );
+        for line in ["./bin/cmd $?", "./bin/cmd $$"] {
+            let other = bypass_refused(line, &tree.root);
+            assert_eq!(
+                other.said(true, true, Expansions::Assignments),
+                other.to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn only_bypass_accepts_an_expansion_in_the_assignment_prefix() {
+        use crate::PermissionMode::{AcceptEdits, AcceptRuns, Ask, Auto, Bypass, Plan};
+        assert_eq!(Expansions::of(Bypass), Expansions::Assignments);
+        for mode in [Ask, AcceptEdits, Plan, Auto, AcceptRuns] {
+            assert_eq!(Expansions::of(mode), Expansions::Refused, "{mode:?}");
+        }
+        // Every mode is named here, so a mode added later fails to compile until it is decided.
+        for mode in [Bypass, Ask, AcceptEdits, Plan, Auto, AcceptRuns] {
+            match mode {
+                Bypass | Ask | AcceptEdits | Plan | Auto | AcceptRuns => {}
+            }
+        }
     }
 
     /// Standard input is empty so that a program reading it gets nothing rather than the terminal,

@@ -29,16 +29,17 @@ use crate::ffi::given::{
     composer_note_message, counts_message, effect_message, elided_message, end_reason_message,
     failure_message, hidden_message, intent_message, kept_line_message, label_message,
     link_message, list_status_message, not_here_message, omitted_message, own_answer_message,
-    preview_message, problem_message, programs_message, project_message, questions_message,
-    reach_message, ready_in_message, remark_message, removed_line_message, session_state_message,
-    suggested_prompt_messages, unreadable_message, vetted_message, watch_message, way_out_message,
+    pairing_message, preview_message, problem_message, programs_message, project_message,
+    questions_message, reach_message, ready_in_message, remark_message, removed_line_message,
+    session_state_message, suggested_prompt_messages, unreadable_message, vetted_message,
+    watch_message, way_out_message,
 };
 use crate::ffi::{
     ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
-    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, Intent, KeptSend, Label,
-    LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
-    PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange, RowKind,
-    Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
+    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, HostAddress, Intent, KeptSend,
+    Label, LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
+    PairingNote, PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange,
+    RowKind, Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
 };
 use crate::objects::{
     Attempt, ChatListener, ChatPresenter, Connection, Connector, Link, LinkEvent, LinkListener,
@@ -63,6 +64,14 @@ fn host_key() -> &'static Identity {
 }
 
 const ADDRESS: &str = "192.0.2.7:4711";
+
+/// [`ADDRESS`] as the platform is given it.
+fn host_address() -> HostAddress {
+    HostAddress {
+        ip: vec![192, 0, 2, 7],
+        port: 4711,
+    }
+}
 
 /// The platform's read queue: the tasks posted, which the test runs. It can be told to throw on
 /// the next post, which UniFFI makes a panic.
@@ -269,10 +278,10 @@ impl Transport for Wire {
 
 /// The platform's connector: each attempt is kept for the test to finish.
 #[derive(Default)]
-struct Platform(Mutex<Vec<(String, Arc<Attempt>)>>);
+struct Platform(Mutex<Vec<(HostAddress, Arc<Attempt>)>>);
 
 impl Connector for Platform {
-    fn connect(&self, address: String, attempt: Arc<Attempt>) {
+    fn connect(&self, address: HostAddress, attempt: Arc<Attempt>) {
         self.0
             .lock()
             .expect("the attempts")
@@ -281,7 +290,7 @@ impl Connector for Platform {
 }
 
 impl Platform {
-    fn attempt(&self) -> (String, Arc<Attempt>) {
+    fn attempt(&self) -> (HostAddress, Arc<Attempt>) {
         self.0
             .lock()
             .expect("the attempts")
@@ -378,7 +387,7 @@ fn phone_with(backoff: Backoff) -> Phone {
 fn served(phone: &Phone) -> (Arc<Wire>, Arc<Connection>) {
     phone.link.foreground();
     let (address, attempt) = phone.platform.attempt();
-    assert_eq!(address, ADDRESS);
+    assert_eq!(address, host_address());
     assert!(attempt.check_host(host_key().certificate().to_vec()));
     let wire = Wire::new(phone.storage.clone());
     let connection = attempt.connected(wire.clone()).expect("a connection");
@@ -562,14 +571,23 @@ fn a_pairing_keeps_its_record_through_the_platforms_storage() {
     let link = invitation::link(&host_key().key_hash(), &[address], &[9u8; 32]);
     let invitation = read_invitation(link).expect("an invitation");
     assert_eq!(invitation.host(), host_key().key_hash().to_vec());
-    assert_eq!(invitation.addresses(), [ADDRESS]);
+    assert_eq!(invitation.addresses(), [host_address()]);
+    assert_eq!(invitation.address_texts(), [ADDRESS]);
+    assert_eq!(
+        invitation.key_start(),
+        invitation::spoken(&host_key().key_hash())
+            .split(' ')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     let phone = Identity::generate("a-phone").expect("a key");
     let storage = Arc::new(Memory::default());
     let wire = Wire::new(storage.clone());
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -716,7 +734,7 @@ fn a_pairing_wait_given_up_leaves_the_answer_to_the_next() {
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -815,7 +833,7 @@ fn a_second_wait_for_a_pairing_while_one_is_under_way_is_refused() {
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -1075,6 +1093,8 @@ fn an_answer_the_client_will_not_send_says_why_and_sends_nothing() {
         screens,
         connection: _connection,
     } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    // The yes of the agent's questions is open once a question has an answer.
+    presenter.choose(7, 0, 0);
     now(presenter.decide(7, true)).expect("answered");
     assert!(screens.last().is_some_and(|screen| matches!(
         &screen.composer.note,
@@ -2595,7 +2615,7 @@ fn the_replay_build_carries_the_recorded_session() {
 /// unreadable, and so fails this test.
 #[cfg(feature = "replay")]
 #[test]
-fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
+fn the_recorded_session_reads_completely_and_each_of_its_questions_can_be_answered() {
     let queue = Arc::new(Queue::default());
     let told = Arc::new(Told::default());
     let host = crate::objects::ReplayHost::new(queue.clone(), told, settings(), backoff())
@@ -2610,7 +2630,9 @@ fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
     let presenter = ChatPresenter::new(
         link,
         session,
-        vec!["confirm".to_owned()],
+        ["confirm", "run", "fetch", "ask"]
+            .map(str::to_owned)
+            .to_vec(),
         Some("storefront".into()),
         None,
         true,
@@ -2624,38 +2646,58 @@ fn the_recorded_session_reads_completely_and_its_question_can_be_answered() {
     };
     assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
 
-    assert!(host.advance());
-    assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
-    let asked = screens.last().expect("the screen after the question");
-    let card = asked.card.expect("the question is a card");
-    assert!(
-        matches!(card.body, crate::ffi::CardBody::Write { .. }),
-        "{:?}",
-        card.body
-    );
-    assert!(
-        card.answers.offered && card.answers.enabled,
-        "{:?}",
-        card.answers
-    );
-
-    // The yes works once the card has been read to its end, which the platform measures.
-    assert!(
-        card.answers.after_reading && !card.answers.yes_enabled,
-        "{:?}",
-        card.answers
-    );
-    presenter.read_to_end(1);
-    assert!(
-        screens
+    // Each question the recording asks is a card that offers its answers, and every row reads.
+    let mut kinds = Vec::new();
+    for request in 1..=4_u64 {
+        assert!(host.advance(), "the question {request} plays");
+        assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
+        let card = screens
             .last()
-            .is_some_and(|screen| matches!(&screen.card, Some(card) if card.answers.yes_enabled))
-    );
-    now(presenter.decide(1, true)).expect("answered");
-    queue.run_all();
+            .and_then(|screen| screen.card)
+            .expect("the question is a card");
+        kinds.push(match &card.body {
+            crate::ffi::CardBody::Write { .. } => "write".to_owned(),
+            crate::ffi::CardBody::Run { .. } => "run".to_owned(),
+            crate::ffi::CardBody::Fetch { .. } => "fetch".to_owned(),
+            crate::ffi::CardBody::Ask { .. } => "ask".to_owned(),
+            // A card the recording does not ask fails the comparison below, naming it.
+            other => format!("{other:?}"),
+        });
+        assert_eq!(card.request, Some(request));
+        assert!(
+            card.answers.offered && card.answers.enabled,
+            "{:?}",
+            card.answers
+        );
+        if matches!(card.body, crate::ffi::CardBody::Ask { .. }) {
+            // The agent's questions are answered by choosing, and wait for no reading.
+            assert!(!card.answers.after_reading, "{:?}", card.answers);
+            // The send waits until some question has an answer.
+            assert!(!card.answers.yes_enabled, "{:?}", card.answers);
+            presenter.choose(request, 0, 1);
+            assert!(screens.last().is_some_and(
+                |screen| matches!(&screen.card, Some(card) if card.answers.yes_enabled)
+            ));
+            now(presenter.send_answers(request)).expect("answered");
+        } else {
+            // The yes works once the card has been read to its end, which the platform measures.
+            assert!(
+                card.answers.after_reading && !card.answers.yes_enabled,
+                "{:?}",
+                card.answers
+            );
+            presenter.read_to_end(request);
+            assert!(screens.last().is_some_and(
+                |screen| matches!(&screen.card, Some(card) if card.answers.yes_enabled)
+            ));
+            now(presenter.decide(request, true)).expect("answered");
+        }
+        queue.run_all();
+    }
+    assert_eq!(kinds, ["write", "run", "fetch", "ask"].map(str::to_owned));
     assert!(
         host.advance(),
-        "the reply plays once the question is answered"
+        "the reply plays once the questions are answered"
     );
     assert_eq!(unreadable(presenter.rows()), Vec::<u64>::new());
     let last = presenter.rows().pop().expect("a row");
@@ -2853,6 +2895,29 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     ] {
         add(format!("{way:?}"), way_out_message(way));
     }
+    for note in [
+        PairingNote::InvitationLabel,
+        PairingNote::InvitationHint,
+        PairingNote::InvitationUnreadable,
+        PairingNote::HostAddress,
+        PairingNote::HostKey,
+        PairingNote::Pair,
+        PairingNote::CodeInstruction,
+        PairingNote::Waiting,
+        PairingNote::Paired,
+        PairingNote::Refused,
+        PairingNote::KeyDiffers,
+        PairingNote::NoSecureLock,
+        PairingNote::NoRoute,
+        PairingNote::LocalNetworkDenied,
+        PairingNote::KeyUnavailable,
+        PairingNote::Failed,
+        PairingNote::ReplaceQuestion,
+        PairingNote::ReplaceConfirm,
+        PairingNote::ReplaceCancel,
+    ] {
+        add(format!("{note:?}"), pairing_message(note));
+    }
     for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
         add(format!("{intent:?}"), intent_message(intent));
     }
@@ -2934,6 +2999,7 @@ fn each_exported_function_says_the_message_of_its_own_state() {
         link_message(LinkState::Connecting),
         not_here_message(NotHereReason::OnTheComputer),
         way_out_message(WayOut::NewSession),
+        pairing_message(PairingNote::Paired),
         intent_message(Intent::Edit),
         label_message(Label::Close),
         omitted_message(3),
@@ -3190,4 +3256,100 @@ fn every_message_given_is_said_in_every_catalog() {
             );
         }
     }
+}
+
+/// The platform asks its TLS stack for the exporter value with the label and the context the host
+/// checks the pairing proof against, which it takes from here rather than writing them again.
+#[test]
+fn the_exporter_label_and_context_are_the_hosts() {
+    assert_eq!(
+        crate::objects::exporter_label().as_bytes(),
+        bravebot_listener::pairing::EXPORTER_LABEL
+    );
+    assert_eq!(
+        crate::objects::exporter_context(),
+        bravebot_listener::pairing::EXPORTER_CONTEXT
+    );
+}
+
+/// An address crosses to the platform as its bytes and its port, for an IPv4 and an IPv6 address,
+/// and comes back the same; bytes that are not 4 or 16 are refused, so a name cannot reach it.
+#[test]
+fn an_address_crosses_as_bytes_and_a_port() {
+    for text in ["192.0.2.7:4711", "[2001:db8::1]:80"] {
+        let socket: std::net::SocketAddr = text.parse().expect("an address");
+        let crossed = HostAddress::from(socket);
+        assert_eq!(crossed.ip.len(), if socket.is_ipv4() { 4 } else { 16 });
+        assert_eq!(crossed.port, socket.port());
+        assert_eq!(std::net::SocketAddr::try_from(crossed), Ok(socket));
+    }
+    for ip in [
+        vec![],
+        vec![1, 2, 3],
+        vec![0; 5],
+        b"cafe.be".to_vec(),
+        vec![0; 17],
+    ] {
+        let bad = HostAddress { ip, port: 1 };
+        assert!(matches!(
+            std::net::SocketAddr::try_from(bad),
+            Err(BindingError::Unsupported { .. })
+        ));
+    }
+}
+
+/// The pairing screen crosses as the presenter works it out: what to draw, and what a tap and a yes
+/// do, are the presenter's own answers for the same facts, converted and nothing more.
+#[test]
+fn the_pairing_screen_crosses_as_the_presenter_gives_it() {
+    use crate::ffi::{
+        PairingEnding, PairingInput, PairingProgress, PairingStep, PairingTone, pairing_confirm,
+        pairing_screen, pairing_tap,
+    };
+    let held = |progress| PairingInput {
+        typed: true,
+        readable: true,
+        progress,
+        secure_lock: true,
+        paired: true,
+    };
+    // A pairing the phone holds is asked about before it is replaced.
+    assert_eq!(pairing_tap(held(PairingProgress::Idle)), PairingStep::Ask);
+    let asking = pairing_screen(held(PairingProgress::Confirming));
+    let question = asking.question.expect("a question");
+    assert_eq!(question.ask, PairingNote::ReplaceQuestion);
+    assert!(!asking.can_pair && asking.connected);
+    assert_eq!(
+        pairing_confirm(held(PairingProgress::Confirming)),
+        PairingStep::Start
+    );
+    assert_eq!(
+        pairing_tap(PairingInput {
+            paired: false,
+            ..held(PairingProgress::Idle)
+        }),
+        PairingStep::Start
+    );
+    // An ending is a line in its tone, with the code and the waiting left to the progress.
+    let ended = pairing_screen(held(PairingProgress::Ended {
+        ending: PairingEnding::KeyDiffers,
+    }));
+    let line = ended.line.expect("a line");
+    assert_eq!(
+        (line.note, line.tone),
+        (PairingNote::KeyDiffers, PairingTone::Bad)
+    );
+    let waiting = pairing_screen(held(PairingProgress::Pairing {
+        code: Some("123456".into()),
+    }));
+    assert!(waiting.waiting && waiting.code.as_deref() == Some("123456"));
+    assert_eq!(
+        pairing_tap(PairingInput {
+            secure_lock: false,
+            ..held(PairingProgress::Idle)
+        }),
+        PairingStep::End {
+            ending: PairingEnding::NoSecureLock
+        }
+    );
 }

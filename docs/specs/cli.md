@@ -744,6 +744,12 @@ and the commands that show the sign-in or key in use and the endpoint, or the co
 the premium key or send requests to the free endpoint where the request carried it. It holds no
 address and none of the service's words.
 
+Where the run failed because a gateway the settings configure answered the request with a 404, the
+message and the line on stderr are the sentence the terminal shows for that failure
+([BACKEND-37](backends.md#BACKEND-37)): that the gateway has no endpoint available for the model and
+account, the status, and that the model id may be wrong or the account's data-policy or privacy
+settings may exclude the model. It holds no address and none of the service's words.
+
 It carries a schema number. Within one number a field may be added, and never removed, renamed or
 given a different meaning, so a caller reading the fields it knows keeps working. `structured`
 (CLI-28) is such a field: the reply as a JSON value when the run was given `--output-schema`, and
@@ -801,6 +807,8 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::running::a_run_that_has_spent_max_tokens_sends_no_further_request_and_ends_on_status_eight`
 `verified-by: bravebot_cli::running::a_refused_credential_is_reported_by_the_one_shot_run_as_the_terminal_says_it`
 `verified-by: bravebot_cli::main::a_refused_premium_key_is_worded_with_the_commands_that_replace_it`
+`verified-by: bravebot_cli::running::a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account`
+`verified-by: bravebot_cli::main::a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not`
 
 <a id="CLI-13"></a>
 ### CLI-13: `--settings` names a file that outranks every layer found
@@ -2482,7 +2490,7 @@ The flag is refused with the status for an argument (CLI-6) before anything is s
 condition follows it, when the condition is blank or is the next flag, with `--mode manifest`, which
 is planned once and has no conversation to send the work back into, with `--max-rounds`,
 `--max-tokens` or `--max-seconds`, which count from nothing in each round (CLI-38), and where a background session
-is started, whose words after `--bg` are all its prompt. A model for the judge
+is started, whose prompt is all that follows its `--model` and `--effort`. A model for the judge
 that cannot be used, because `summaryModel` names one that needs a sign-in this machine has not
 made or that the machine-level layer excludes ([COMPACT-15](compaction.md#COMPACT-15)), is refused
 with the status for a configuration before the first round is sent.

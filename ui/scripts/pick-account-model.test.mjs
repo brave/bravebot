@@ -16,7 +16,7 @@ const load = (entry) => {
 }
 const { shouldAsk, parseStartOn, Declined, declinedKeys } = load('src/renderer/account-model-ask.ts')
 const { visibleFormatting } = load('src/renderer/visible-text.ts')
-const { pickModel, pickedModel, rememberPickedModel } = load('src/renderer/models.ts')
+const { pickModel, reopenedModel } = load('src/renderer/models.ts')
 
 const memory = () => {
   const held = new Map()
@@ -207,17 +207,17 @@ test('a malformed answer is not taken as one', () => {
   assert.notEqual(parseStartOn(good), null)
 })
 
-test('a pick is the conversation’s own: it is picked, stored for that conversation, and not asked about again', () => {
-  memory()
+test('a pick is the conversation’s own: it is picked, stored nowhere, and not asked about again while open', () => {
+  const held = memory()
   const live = conversation()
   const answer = parseStartOn({ asks: true, heading: 'Heading', rows: [row('gpt-a')], warnings: [] })
   const picked = pickModel(live, answer.rows[0].id)
-  rememberPickedModel(live.summary.directory, live.summary.id, picked)
   assert.equal(picked.model, 'gpt-a')
   assert.equal(picked.modelPicked, true)
-  assert.equal(pickedModel('/work', 'a'), 'gpt-a')
-  assert.equal(pickedModel('/work', 'b'), null)
+  assert.equal(held.size, 0)
   assert.equal(shouldAsk(picked, new Set()), false)
+  // Reopened, it opens on the model in force with nothing picked (BACKEND-11).
+  assert.equal(reopenedModel(null, null, 'brave/default').modelPicked, false)
 })
 
 test('declining picks nothing and stores nothing', () => {

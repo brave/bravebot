@@ -13,8 +13,12 @@ documented-by: docs/website/docs/reference/tools.md
 
 ## Scope
 
-Reading one file. `path`, `offset` and `limit` are routing; the only content argument is the
-`why` every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is the lines, or a reference when the planner may not see them.
+Reading one file. `path`, `offset`, `column` and `limit` are routing; the only content argument is
+the `why` every tool takes ([TOOL-5](tool-surface.md#TOOL-5)). The result is the lines, or a
+reference when the planner may not see them. A session started with quarantine off gives the planner
+the lines of every file but a picture ([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)). A
+[plan's `read_file` step](../manifest.md#MANIFEST-8) takes `path`, `offset` and `limit` and no
+`column`, so it reads each line from its first character.
 
 ## Clauses
 
@@ -55,9 +59,27 @@ The `limit` argument's description states these caps and that a read without `li
 offset up to them, and does not say it reads the whole file. A planner told it reads the whole file
 plans its reads on a page size it was not given.
 
+A line over the 2000 characters is cut there and ends with ` … (line truncated)`, and the page says
+how many lines were shortened and which `column` reads each of them from where it was cut. `column`
+is the 1-based character each line of the page starts at, counted in characters as the cap is,
+1 when it is omitted or 0. A line with fewer characters than the column comes back empty, and the
+page goes on to the lines after it. The cap applies to what is left of a line, so a line of 4,500
+characters is read whole in three reads, at columns 1, 2001 and 4001, and the pieces join back
+into the line. A page read from a column other than 1 says which character its lines start at.
+`search` cuts a line at 500 bytes and ends the row with the same
+marker, and its result sends the planner here for more of the line, up to this cap
+([SEARCH-16](search.md#SEARCH-16)).
+
 `verified-by: bravebot_agent::workspace::a_paged_read_is_capped_and_says_where_to_continue`
 `verified-by: bravebot_agent::workspace::the_reported_next_offset_returns_the_following_lines`
 `verified-by: bravebot_agent::workspace::an_over_long_line_is_shortened_and_counted`
+`verified-by: bravebot_agent::turn::a_search_marks_the_lines_it_cut_and_says_how_many`
+`verified-by: bravebot_agent::turn::a_line_between_the_two_caps_is_marked_in_the_search_and_whole_in_the_read`
+`verified-by: bravebot_agent::turn::a_line_over_the_reads_cap_is_read_to_its_end_by_column`
+`verified-by: bravebot_agent::workspace::a_line_over_the_cap_is_read_in_pieces_that_join_back_into_it`
+`verified-by: bravebot_agent::workspace::a_column_counts_characters_of_a_multi_byte_line`
+`verified-by: bravebot_agent::workspace::a_line_shorter_than_the_column_is_empty_and_the_page_goes_on`
+`verified-by: bravebot_agent::tools::tests::run_and_read_file_text::read_file_offers_a_column_for_the_rest_of_a_cut_line`
 `verified-by: bravebot_agent::workspace::a_multi_byte_line_inside_the_cap_is_returned_whole`
 `verified-by: bravebot_agent::workspace::the_cap_keeps_two_thousand_characters_of_a_multi_byte_line`
 `verified-by: bravebot_agent::workspace::a_page_of_long_lines_ends_at_the_size_cap_on_a_whole_line`
@@ -190,20 +212,31 @@ by it and one in a home nobody opened is refused as outside the workspace.
 `verified-by: bravebot_agent::workspace::an_attachment_inside_an_added_directory_is_readable`
 
 <a id="READ-5"></a>
-### READ-5: a picture is quarantined whatever the trust map says, and leaves quarantine only through `vet_content`
+### READ-5: a picture is quarantined unless the trust map vouches for its directory, and otherwise leaves quarantine only through `vet_content`
 
-A file whose extension names a picture or a PDF is read as bytes, encoded into a `data:` URI, and
-handed back as a reference. The planner is shown one only where `vet_content` let it through, and a
-vouched-for directory does not change that: what the trust map answers is whether a file's **text**
-may be read, and a picture has none. Nothing offers to vouch for one either, because a yes would
-grant the reading of text there is none of. That holds for a name the planner typed. A `path_ref`
+A file whose extension names a picture or a PDF is read as bytes and encoded into a `data:` URI. What
+happens to it depends on the label the trust map gave the read, as it does for text. Where the label
+is trusted, a directory a person vouched for or a file they dropped, the planner is given the file:
+the slot is attached to the planner's next request as a file part, as a picture a person pasted is,
+with nobody asked and no grant issued. The result says it was read from a directory the planner
+trusts and is attached, and the person is shown one row saying the same, with the file's type and
+size and none of the base64. The file is a binary one and is not read as text: the planner looks at
+it, or reads the PDF as the model's backend reads one. Where the label is not trusted, the file is
+handed back as a reference, and the planner is shown it only where `vet_content` let it through.
+Nothing offers to vouch for a picture either, because a vouch for a file grants the reading of its
+text and a picture has none ([TRUST-8](../trust-map.md#TRUST-8)). That holds for a name the planner typed. A `path_ref`
 is offered for a vouch whatever extension the name behind it has ([TRUST-8](../trust-map.md#TRUST-8)),
 since the name is not the planner's to learn. What the read hands back for a `path_ref` does not
 depend on that extension either: where the file may be read it is read as any file is, by what it
 holds ([READ-3](#READ-3)), so a `.png` and a `.txt` with the same bytes give the same result, and
 the picture handling below is for a name the planner typed.
 
-The reference says what kind of thing it is rather than how many lines it has, because a line count
+**The roster still decides what a model is sent.** A session whose model the gateway's roster lists
+inputs for, and not the one this file needs, is refused as [VET-4](vet-content.md#VET-4) refuses it:
+`image` for a raster picture and `file` for a PDF. A trusted label does not send a file to a model
+that is listed as unable to take it, and a model the roster says nothing about is sent it.
+
+The reference of an untrusted read says what kind of thing it is rather than how many lines it has, because a line count
 over base64 describes nothing a reader can act on. The person watching is shown rows saying the same
 and how to look at it, and not the first lines of the base64
 ([VIEW-3](../terminal-transcript.md#VIEW-3)). The line under the read gives the picture's size in
@@ -214,15 +247,19 @@ like any other processor's, per [PROC-5](../processors.md#PROC-5). Given to `wri
 `contents_ref`, it is written as the file it encodes, to a path the planner names and a person
 approves ([WRITE-9](write-file.md#WRITE-9)).
 
-**Why the trust map does not decide this.** A screenshot carries whatever words are in it, so a
-picture reaches a planner's context in two ways and no others: a person put it there, pasted or
-dropped, which is [PASTE-2](../pasting.md#PASTE-2)'s, or an endorsement of one read let it through
-after a check had looked at it. The paste clause names this case directly: never an image a path in model
-output named. This is that path, so the picture goes where untrusted content goes, and until an
-endorsement says otherwise the one component that looks at it is one that may read untrusted
-content.
+**Why the trust map decides this, and why only for a label that is trusted.** A screenshot carries
+whatever words are in it, so a picture a planner is not entitled to reach the model without a person
+saying so. Two things entitle it. A person put it there, pasted or dropped, which is
+[PASTE-2](../pasting.md#PASTE-2)'s, or an endorsement of one read let it through after a check had
+looked at it. And a directory a person vouched for is one they said the planner may read: they said
+it about every file in it, not about the ones that happen to be text, so refusing a PDF there as "not
+vetted" contradicts their vouch. The paste clause still names its own case directly, never an image a
+path in model output named, and a read from an untrusted label is that path, so it goes where
+untrusted content goes: until an endorsement says otherwise the one component that looks at it is one
+that may read untrusted content.
 
-**The way out is `vet_content`.** [VET-4](vet-content.md#VET-4) gives the planner one picture it
+**The way out of quarantine is `vet_content`.** [VET-4](vet-content.md#VET-4) gives the planner one
+picture it
 read, once: where a check looked at it and a person handed a copy of it said yes, where auto-vetting
 took the check's safe verdict as the answer, or where a run bypassing permissions answered for them
 as it answers for text. It never passes through the gate a paste does, and the trust map, the vouch
@@ -247,6 +284,11 @@ of a file the kernel labelled trusted, as the scaling of a dropped picture is ([
 and it yields one bit. The cost of the uninspected reads is under [Known costs](#known-costs).
 
 `verified-by: bravebot_agent::turn::a_picture_is_never_shown_to_the_planner`
+`verified-by: bravebot_agent::turn::a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking`
+`verified-by: bravebot_agent::turn::a_pdf_in_a_directory_nobody_vouched_for_stays_held`
+`verified-by: bravebot_agent::turn::a_model_listed_as_not_taking_a_file_is_not_sent_it_from_a_trusted_directory`
+`verified-by: bravebot_core::policy::a_picture_the_trust_map_vouches_for_is_attached_without_a_grant`
+`verified-by: bravebot_core::policy::a_picture_the_trust_map_does_not_vouch_for_is_never_attached_by_it`
 `verified-by: bravebot_agent::turn::a_picture_is_not_offered_for_vouching`
 `verified-by: bravebot_agent::turn::a_reference_is_offered_for_vouching_whatever_the_name_behind_it_is`
 `verified-by: bravebot_agent::turn::a_processor_is_given_a_picture_as_a_picture`
@@ -406,7 +448,9 @@ checked and observed, and only what comes back differs.
 **The same window.** The record is of the file as the trust map keys it, the first line and the line
 count the read applied. A different offset or limit is lines the planner has not been shown, whatever
 the token says about the file as a whole, and so is a request that comes to the same lines spelled
-differently, which is the same window.
+differently, which is the same window. A read from a `column` after the first is neither answered with
+the notice nor recorded: its lines are pieces of lines the planner may hold whole, and the notice
+would tell it that it has them.
 
 **Only a window that was shown.** The record is made by the turn, once the result was presented to the
 planner as text. A read that was quarantined, deferred, refused for holding a credential, or that failed
@@ -445,6 +489,7 @@ the rounds after it, to tell the planner what it already had.
 `verified-by: bravebot_agent::turn::a_repeat_read_spelled_differently_is_the_same_window`
 `verified-by: bravebot_agent::turn::a_repeat_read_through_another_spelling_of_a_symlinked_root_is_the_same_window`
 `verified-by: bravebot_agent::turn::a_window_that_differs_in_only_its_offset_or_only_its_limit_is_sent`
+`verified-by: bravebot_agent::turn::a_read_from_a_column_is_not_taken_for_a_repeat_of_the_whole_line`
 `verified-by: bravebot_agent::turn::a_repeat_read_of_a_file_the_planner_may_not_see_is_not_a_notice`
 `verified-by: bravebot_agent::turn::a_window_that_was_quarantined_is_sent_once_the_file_is_vouched_for`
 `verified-by: bravebot_agent::turn::a_window_held_back_behind_a_link_is_sent_once_the_tree_is_vouched_for`

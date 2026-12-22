@@ -12,9 +12,12 @@ use bravebot_core::delegate::Definitions;
 /// The most bytes of JSON the list may take, so the list cannot grow back. The list sits near
 /// this figure because spec clauses require some of its sentences: the asked-again sentence of
 /// READ-6 and RUN-18, the example of SPAWN-6, ASK-12's plain-words sentences, the cache cost of a
-/// longer `job_output` wait and the `NAME=value` sentence of SANDBOX-26. #4712's target is under
-/// 22,000 bytes, which this list does not yet meet.
-const MOST_BYTES: usize = 33_000;
+/// longer `job_output` wait, the `NAME=value` sentence of SANDBOX-26, the sentence on stopping a
+/// delegate of DELEGATE-25, the `column` argument of `read_file` (READ-2), the `model` and `effort`
+/// fields of `spawn_agent` (AGENT-9), and, on the platform whose own sentences of RUN-12 run
+/// longest, the client-key passphrase named alongside the other withheld credentials. #4712's
+/// target is under 22,000 bytes, which this list does not yet meet.
+const MOST_BYTES: usize = 33_900;
 
 fn one_shot_list() -> Vec<bravebot_aichat::protocol::Tool> {
     let mut offered = tools::for_planner(

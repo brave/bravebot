@@ -20,6 +20,7 @@ use ureq::ProxyProtocol;
 use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, ClientCert, PemItem, PrivateKey, RootCerts, TlsConfig, parse_pem};
 use ureq::typestate::AgentScope;
+use zeroize::Zeroizing;
 
 /// The variable naming a file of certificates to trust instead of the built-in set.
 pub const CERTIFICATE_FILE: &str = "SSL_CERT_FILE";
@@ -109,11 +110,13 @@ impl TrustRoots {
     }
 }
 
-/// The passphrase the environment states, where it states one. Empty names none.
-fn named_passphrase(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<String> {
+/// The passphrase the environment states, where it states one. Empty names none. Returned
+/// zeroizing, so a copy of it is never left behind by whoever reads it from here.
+fn named_passphrase(lookup: &impl Fn(&str) -> Option<OsString>) -> Option<Zeroizing<String>> {
     lookup(CLIENT_KEY_PASSPHRASE)
         .and_then(|value| value.into_string().ok())
         .filter(|value| !value.is_empty())
+        .map(Zeroizing::new)
 }
 
 /// A variable that is set but empty names nothing. A shell that exports one unconditionally leaves
@@ -183,8 +186,11 @@ pub struct Transport {
     /// Every named path that could not be used, in the order the paths are read.
     client_problems: Vec<TrustError>,
     /// The passphrase of the key, kept to open it again when the files are read again (NET-11).
-    /// Never printed: [`Transport`]'s `Debug` says only whether one was given.
-    client_passphrase: Option<String>,
+    /// Never printed: [`Transport`]'s `Debug` says only whether one was given. Zeroized on drop,
+    /// so a clone of this transport, and the one a test or `doctor` builds, leave no copy behind.
+    /// [`SHARED`] itself is never dropped, so its own copy lives as long as the process does, and
+    /// so does one [`CLIENT_FROM_FILE`] holds as a bare `String`, where a settings file stated it.
+    client_passphrase: Option<Zeroizing<String>>,
     /// Whether the client certificate in force is what a settings file named, the environment
     /// naming neither path.
     client_from_file: bool,
@@ -479,15 +485,29 @@ impl Transport {
                 certificate: certificate.map(Path::to_path_buf),
                 key: key.map(Path::to_path_buf),
             },
-            Some(passphrase.to_string()),
+            Some(Zeroizing::new(passphrase.to_string())),
         );
         transport
     }
 
-    fn use_client_pair(&mut self, paths: ClientPaths, passphrase: Option<String>) {
-        (self.client, self.client_problems) = load_client_pair(&paths, passphrase.as_deref());
+    fn use_client_pair(&mut self, paths: ClientPaths, passphrase: Option<Zeroizing<String>>) {
+        let borrowed = passphrase.as_ref().map(|value| value.as_str());
+        (self.client, self.client_problems) = load_client_pair(&paths, borrowed);
         self.client_paths = paths;
         self.client_passphrase = passphrase;
+    }
+
+    /// The same roots and nothing else: no proxy, and none named or left unparseable. For a
+    /// connection that must not go through one whatever the environment and `NO_PROXY` hold
+    /// ([`Egress::direct_loopback`](crate::Egress::direct_loopback)).
+    pub(crate) fn without_proxy(&self) -> Self {
+        let mut direct = self.clone();
+        direct.proxy = None;
+        direct.unusable_proxy = None;
+        direct.unparseable_proxies = Vec::new();
+        direct.no_proxy = None;
+        direct.proxy_from_file = false;
+        direct
     }
 
     /// The pair the files held when the environment was read.
@@ -502,8 +522,8 @@ impl Transport {
     /// finds the whole of it. Both files are read together and loaded as one pair, so a new
     /// certificate is never presented with the old key.
     pub fn reread_client_pair(&self, previous: &ClientPair) -> Reread {
-        let (cert, problems) =
-            load_client_pair(&self.client_paths, self.client_passphrase.as_deref());
+        let passphrase = self.client_passphrase.as_ref().map(|value| value.as_str());
+        let (cert, problems) = load_client_pair(&self.client_paths, passphrase);
         let failed = problems
             .iter()
             .filter_map(|problem| {
@@ -732,6 +752,164 @@ impl Transport {
             TrustRoots::Named { .. } => RootCerts::new_with_certs(&self.certificates),
         }
     }
+
+    /// Build a `rustls::ClientConfig` honouring this transport's trust roots (NET-7).
+    ///
+    /// Returns an error when named trust roots yielded no certificates (`trusts_nothing()`) or
+    /// when a configured client certificate failed to load, matching [`Self::root_certs_given`].
+    pub(crate) fn rustls_client_config(
+        &self,
+    ) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+        if !self.client_problems.is_empty() {
+            return Err("configured client certificate could not be loaded".to_string());
+        }
+        if self.trusts_nothing() {
+            return Err("configured trust roots yielded no usable certificates".to_string());
+        }
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let mut store = rustls::RootCertStore::empty();
+        match self.roots {
+            TrustRoots::Bundled => {
+                store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            }
+            TrustRoots::Named { .. } => {
+                let ders: Vec<rustls::pki_types::CertificateDer<'static>> = self
+                    .certificates
+                    .iter()
+                    .map(|cert| rustls::pki_types::CertificateDer::from(cert.der().to_vec()))
+                    .collect();
+                let (added, _) = store.add_parsable_certificates(ders);
+                if added == 0 {
+                    return Err("configured trust roots yielded no usable certificates".to_string());
+                }
+            }
+        }
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|err| err.to_string())?
+            .with_root_certificates(store)
+            .with_no_client_auth();
+        Ok(std::sync::Arc::new(config))
+    }
+
+    /// The HTTP proxy to tunnel a connection to `host` through, or `None` when no proxy is set or
+    /// `NO_PROXY` excludes `host` (NET-8).
+    pub(crate) fn proxy_for(&self, host: &str) -> Option<ProxyHop> {
+        let proxy = self.proxy.as_ref()?;
+        if host_matches_no_proxy(host, self.no_proxy.as_deref()) {
+            return None;
+        }
+        let auth_header = proxy.username().map(|user| {
+            use base64::Engine as _;
+            let pass = proxy.password().unwrap_or("");
+            // Each buffer that holds the credential, in the clear or encoded, is cleared on drop.
+            let pair = Zeroizing::new(format!("{user}:{pass}"));
+            let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(&*pair));
+            Zeroizing::new(format!("Basic {}", *encoded))
+        });
+        Some(ProxyHop {
+            host: proxy.host().to_string(),
+            port: proxy.port(),
+            tls: proxy.protocol() == ProxyProtocol::Https,
+            auth_header,
+        })
+    }
+}
+
+/// Resolved proxy destination for an outbound WebSocket `CONNECT` tunnel (NET-8).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ProxyHop {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) tls: bool,
+    /// The `Proxy-Authorization` value, a credential. Zeroized on drop and never printed.
+    pub(crate) auth_header: Option<Zeroizing<String>>,
+}
+
+/// Prints the proxy's address and whether a credential is held, never the credential.
+impl std::fmt::Debug for ProxyHop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyHop")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("tls", &self.tls)
+            .field(
+                "auth_header",
+                &self.auth_header.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+/// Whether `host` is excluded from proxying by a comma-separated `NO_PROXY` list.
+///
+/// An entry is `*` (every host), a CIDR block such as `10.0.0.0/8` or `fd00::/8` (every IP literal
+/// in it), or a host name with an optional port that is ignored. A name matches itself and its
+/// subdomains, and a leading `*` or `.` is dropped first, so `*.example.com`, `.example.com` and
+/// `example.com` all match `api.example.com`. An entry with a `/` that is not a valid block
+/// matches nothing.
+fn host_matches_no_proxy(host: &str, no_proxy: Option<&str>) -> bool {
+    let Some(list) = no_proxy else {
+        return false;
+    };
+    let host_lower = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    for raw in list.split(',') {
+        let entry = raw.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        if entry.contains('/') {
+            if host_in_cidr(&host_lower, &entry) {
+                return true;
+            }
+            continue;
+        }
+        let entry_host = if let Some(rest) = entry.strip_prefix('[') {
+            rest.split_once(']').map_or(rest, |(h, _)| h)
+        } else if entry.matches(':').count() > 1 {
+            // Bare IPv6 literal (e.g. `::1`), not `host:port`.
+            entry.as_str()
+        } else {
+            entry.split_once(':').map_or(entry.as_str(), |(h, _)| h)
+        };
+        let suffix = entry_host.trim_start_matches(['*', '.']);
+        if !suffix.is_empty()
+            && (host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the IP literal `host` is inside the CIDR block `block` (`address/prefix`). A host that
+/// is not an IP literal, an address of the other family, and a block that does not parse (a prefix
+/// longer than the address, or no digits) are all not inside.
+fn host_in_cidr(host: &str, block: &str) -> bool {
+    use std::net::IpAddr;
+    let Some((network, prefix)) = block.split_once('/') else {
+        return false;
+    };
+    let (Ok(host), Ok(network), Ok(prefix)) = (
+        host.parse::<IpAddr>(),
+        network.trim_matches(['[', ']']).parse::<IpAddr>(),
+        prefix.parse::<u32>(),
+    ) else {
+        return false;
+    };
+    let (host_bits, network_bits, width) = match (host, network) {
+        (IpAddr::V4(h), IpAddr::V4(n)) => (u128::from(u32::from(h)), u128::from(u32::from(n)), 32),
+        (IpAddr::V6(h), IpAddr::V6(n)) => (u128::from(h), u128::from(n), 128),
+        _ => return false,
+    };
+    let Some(shift) = u32::checked_sub(width, prefix) else {
+        return false;
+    };
+    // A shift of the whole width leaves nothing to compare, so a `/0` block holds every address.
+    host_bits.checked_shr(shift).unwrap_or(0) == network_bits.checked_shr(shift).unwrap_or(0)
 }
 
 impl fmt::Debug for Transport {
@@ -1057,7 +1235,7 @@ fn stated_client_names(
 fn client_pair_stated(
     environment: &impl Fn(&str) -> Option<OsString>,
     file: &impl Fn(&str) -> Option<OsString>,
-) -> (ClientPaths, Option<String>, bool) {
+) -> (ClientPaths, Option<Zeroizing<String>>, bool) {
     let from_environment = ClientPaths::from_env(environment);
     if from_environment.certificate.is_some() || from_environment.key.is_some() {
         return (from_environment, named_passphrase(environment), false);
@@ -1130,6 +1308,78 @@ fn holds_nothing(path: &Path) -> TrustError {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    const LOGIN_NAME: &str = "distinct-test-name";
+    const LOGIN_WORD: &str = "distinct-test-word";
+
+    /// The `Proxy-Authorization` value for the test login, worked out here.
+    fn login_header_value() -> String {
+        use base64::Engine as _;
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(format!("{LOGIN_NAME}:{LOGIN_WORD}"));
+        format!("Basic {encoded}")
+    }
+
+    /// A transport stated with a proxy whose URL carries the test login.
+    fn transport_with_proxy_login() -> Transport {
+        let login = [LOGIN_NAME, LOGIN_WORD].join(":");
+        let proxy = ["http://", &login, "@proxy.corp:3128"].concat();
+        Transport::stated(TrustRoots::Bundled, Some(&proxy), None)
+    }
+
+    /// A proxy hop's `Debug` output, plain and pretty, names the address and says only that a
+    /// credential is held. It prints neither the header nor the login behind it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_proxy_hop_never_prints_its_credential_in_debug() {
+        let value = login_header_value();
+        let hop = ProxyHop {
+            host: "proxy.corp".to_string(),
+            port: 3128,
+            tls: false,
+            auth_header: Some(Zeroizing::new(value.clone())),
+        };
+        let encoded = value.trim_start_matches("Basic ").to_string();
+        for shown in [format!("{hop:?}"), format!("{hop:#?}")] {
+            for secret in [&value, &encoded, LOGIN_NAME, LOGIN_WORD] {
+                assert!(!shown.contains(secret), "{secret} printed in {shown}");
+            }
+            assert!(shown.contains("proxy.corp"), "{shown}");
+            assert!(shown.contains("3128"), "{shown}");
+            assert!(shown.contains("redacted"), "{shown}");
+        }
+        let bare = ProxyHop {
+            auth_header: None,
+            ..hop
+        };
+        assert!(format!("{bare:?}").contains("auth_header: None"));
+
+        // The same holds for a hop resolved from a proxy URL that carries a login.
+        let resolved = transport_with_proxy_login()
+            .proxy_for("api.openai.com")
+            .expect("a proxy is stated");
+        let shown = format!("{resolved:?}");
+        for secret in [&value, &encoded, LOGIN_NAME, LOGIN_WORD] {
+            assert!(!shown.contains(secret), "{secret} printed in {shown}");
+        }
+    }
+
+    /// The credential a proxy hop holds is a `Zeroizing` buffer, so it is cleared when the hop is
+    /// dropped. Safe code cannot read freed memory, so what this pins is the field's type, which
+    /// the compiler checks, and that clearing a copy of the value empties it. That the destructor
+    /// runs on drop is the guarantee of `zeroize::Zeroizing` and is not observed here.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_proxy_hops_credential_is_a_zeroizing_buffer_that_clears() {
+        let hop = transport_with_proxy_login()
+            .proxy_for("api.openai.com")
+            .expect("a proxy is stated");
+        let held: &Option<Zeroizing<String>> = &hop.auth_header;
+        let mut copy = held.clone().expect("credentials were stated");
+        assert_eq!(*copy, login_header_value());
+        zeroize::Zeroize::zeroize(&mut copy);
+        assert!(copy.is_empty());
+    }
 
     /// A scratch directory under the workspace `target/`, which is per-checkout and already
     /// ignored. The shared system temporary directory is what the security scan flags, and a fixed
@@ -1704,8 +1954,57 @@ mod tests {
             .is_some_and(|proxy| proxy.is_no_proxy(&uri))
     }
 
-    /// NET-8: a launcher that hands the process no shell profile is the case this exists for, so a
-    /// proxy a settings file states is the route a client is built with.
+    /// NET-8: `NO_PROXY` entries beyond a literal host. `*.example.com` and `.example.com` name the
+    /// subdomains of `example.com`; a CIDR block names every address in it, IPv4 and IPv6. An
+    /// implementation that reads `*.example.com` as the literal suffix `*.example.com` bypasses
+    /// nothing, and one that reads `10.0.0.0/8` as a host name never bypasses `10.1.2.3`.
+    #[test]
+    fn no_proxy_matches_wildcard_domains_and_cidr_blocks() {
+        let matches = |entry: &str, host: &str| host_matches_no_proxy(host, Some(entry));
+        for (entry, host) in [
+            ("*.example.com", "api.example.com"),
+            ("*.example.com", "a.b.example.com"),
+            ("*.EXAMPLE.com", "API.example.com"),
+            (".example.com", "example.com"),
+            (".example.com", "api.example.com"),
+            ("*.example.com", "example.com"),
+            ("example.com", "api.example.com"),
+            ("10.0.0.0/8", "10.1.2.3"),
+            ("10.0.0.0/8", "10.0.0.0"),
+            ("10.0.0.0/8", "10.255.255.255"),
+            ("192.168.1.0/24", "192.168.1.77"),
+            ("127.0.0.1/32", "127.0.0.1"),
+            ("0.0.0.0/0", "203.0.113.9"),
+            ("fd00::/8", "fd12:3456::1"),
+            ("fd00::/8", "[fd12:3456::1]"),
+            ("::1/128", "::1"),
+            ("api.corp, 10.0.0.0/8", "10.9.9.9"),
+        ] {
+            assert!(matches(entry, host), "{entry} should bypass {host}");
+        }
+        for (entry, host) in [
+            ("*.example.com", "badexample.com"),
+            ("*.example.com", "example.com.evil.test"),
+            ("*example.com", "example.org"),
+            ("10.0.0.0/8", "11.0.0.1"),
+            ("10.0.0.0/8", "9.255.255.255"),
+            ("192.168.1.0/24", "192.168.2.1"),
+            ("192.168.1.0/24", "api.example.com"),
+            ("127.0.0.1/32", "127.0.0.2"),
+            ("10.0.0.0/8", "fd12::1"),
+            ("fd00::/8", "10.0.0.1"),
+            ("fd00::/8", "fe80::1"),
+            ("10.0.0.0/33", "10.0.0.1"),
+            ("10.0.0.0/", "10.0.0.1"),
+            ("10.0.0.0/x", "10.0.0.1"),
+            ("/8", "10.0.0.1"),
+            ("example.com/8", "example.com"),
+        ] {
+            assert!(!matches(entry, host), "{entry} should not bypass {host}");
+        }
+    }
+
+    /// NET-8: a proxy a settings file states is the route a client is built with.
     #[test]
     fn a_proxy_a_settings_file_states_is_the_one_a_client_carries() {
         let transport = resolved(&[], &[("HTTPS_PROXY", "http://proxy.corp:3128")], None);

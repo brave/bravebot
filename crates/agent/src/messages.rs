@@ -359,7 +359,7 @@ struct Traffic {
 /// The driver's clock for the traffic window: the time since the mail was made, which a test sets.
 type Clock = std::sync::Arc<dyn Fn() -> std::time::Duration + Send + Sync>;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Mail {
     /// The ids of the tasks the board declares.
     declared: Vec<String>,
@@ -369,12 +369,33 @@ struct Mail {
     ended: std::collections::BTreeSet<String>,
     /// One inbox for each task, oldest first.
     inboxes: std::collections::BTreeMap<String, std::collections::VecDeque<Waiting>>,
-    /// How many messages each task has put to each other task.
+    /// How many messages each task has put to each other task, which is how many the driver
+    /// accepted from it.
     sent: std::collections::BTreeMap<(String, String), usize>,
+    /// How many of those the receiver's request took, counted for each pair of tasks on its own.
+    delivered: std::collections::BTreeMap<(String, String), usize>,
+    /// How many of those were dropped unread because the receiver's delegate ended first.
+    undelivered: std::collections::BTreeMap<(String, String), usize>,
+    /// The open-work list of a board whose person opted in (TEAMBOARD-9), under the same lock as
+    /// the inboxes, so a claim and the end of its owner are ordered by one mutex.
+    work: Option<bravebot_core::work::WorkList>,
+    /// Whether the board was written in the shared-goal form (DELEGATE-57). Set by the driver when it
+    /// accepts or restores the board, and by nothing a message or a tool call says.
+    shared_goal: bool,
+    /// The communication groups a shared-goal board declared (DELEGATE-57): name to the ids of the
+    /// tasks that are members, in the order the planner wrote them. Set once by the driver when it
+    /// accepts the board, and by nothing a message or a tool call says.
+    groups: std::collections::BTreeMap<String, Vec<String>>,
     /// How many messages the board has accepted in all (DELEGATE-54).
     accepted: usize,
     /// The most messages the board accepts in all, where the person set one (DELEGATE-54).
     allowance: Option<usize>,
+    /// How many messages one task may put to one other task in one run (DELEGATE-46). Set from the
+    /// person's settings at the start of each turn.
+    per_target: usize,
+    /// How many messages may be held unread for one task (DELEGATE-46). Set from the person's
+    /// settings at the start of each turn.
+    held_unread: usize,
     /// Whether the person has been told the allowance is spent.
     allowance_said: bool,
     /// The sends of the last [`bravebot_core::message::TRAFFIC_WINDOW_MINUTES`] minutes since a task
@@ -385,6 +406,93 @@ struct Mail {
     warned: bool,
     /// What the person has not yet been told.
     notices: Vec<TeamNotice>,
+}
+
+impl Default for Mail {
+    fn default() -> Self {
+        Self {
+            declared: Vec::new(),
+            started: std::collections::BTreeMap::new(),
+            ended: std::collections::BTreeSet::new(),
+            inboxes: std::collections::BTreeMap::new(),
+            sent: std::collections::BTreeMap::new(),
+            delivered: std::collections::BTreeMap::new(),
+            undelivered: std::collections::BTreeMap::new(),
+            work: None,
+            shared_goal: false,
+            groups: std::collections::BTreeMap::new(),
+            accepted: 0,
+            allowance: None,
+            per_target: bravebot_core::message::MOST_TEAM_PER_TARGET,
+            held_unread: bravebot_core::message::MOST_TEAM_HELD_UNREAD,
+            allowance_said: false,
+            traffic: std::collections::VecDeque::new(),
+            warned: false,
+            notices: Vec::new(),
+        }
+    }
+}
+
+/// What a send to a group found (DELEGATE-57).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupReach {
+    /// The board declares no group of that name.
+    NoSuchGroup,
+    /// The group exists and the sender is not a member of it.
+    NotMember,
+    /// The members the send reaches: within the sender's routes, not the sender, and not a task
+    /// whose delegate has ended, in the board's order.
+    Members(Vec<String>),
+}
+
+/// How a bounded wait for a message ended (DELEGATE-57).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    /// A message is held for the waiting task. It is not taken: the delegate is given it with its
+    /// next request, once.
+    Message,
+    /// The time ran out with nothing held.
+    Timeout,
+    /// The delegate was asked to stop, or the turn was.
+    Cancelled,
+}
+
+impl Waited {
+    /// The word the planner and the trail are given.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// How long a bounded wait sleeps on the mailbox before it looks at the cancel flags again. A
+/// message wakes the wait at once through the condition variable; only a stop, which has nothing to
+/// signal with, waits for the next look.
+pub const WAIT_LOOK: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// A message the driver accepted that its receiver's delegate ended without taking (DELEGATE-56).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Undelivered {
+    /// The sender's delegate number.
+    pub from: bravebot_core::delegate::DelegateId,
+    /// The delegate that ended with it unread.
+    pub to: bravebot_core::delegate::DelegateId,
+    pub label: Label,
+    /// How many characters the text held.
+    pub length: usize,
+}
+
+/// What became of the messages one task put to another: accepted, delivered at the receiver's
+/// request, and dropped unread. Whatever is accepted and in neither of the others is still held
+/// (DELEGATE-56).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accounting {
+    pub accepted: usize,
+    pub delivered: usize,
+    pub undelivered: usize,
 }
 
 impl Mail {
@@ -399,15 +507,14 @@ impl Mail {
             return Err(TeamDelivery::Exhausted);
         }
         let key = (from_task.to_string(), to_task.to_string());
-        if self.sent.get(&key).copied().unwrap_or(0) >= bravebot_core::message::MOST_TEAM_PER_TARGET
-        {
+        if self.sent.get(&key).copied().unwrap_or(0) >= self.per_target {
             return Err(TeamDelivery::TooMany);
         }
         let held = self
             .inboxes
             .get(to_task)
             .map_or(0, std::collections::VecDeque::len);
-        if held >= bravebot_core::message::MOST_TEAM_HELD_UNREAD {
+        if held >= self.held_unread {
             return Err(TeamDelivery::Full);
         }
         Ok(())
@@ -484,6 +591,9 @@ impl Mail {
 /// here reads it (DELEGATE-45).
 pub struct TeamMail {
     inner: std::sync::Mutex<Mail>,
+    /// Signalled under the same lock whenever a message is put in an inbox, which is what a bounded
+    /// wait sleeps on.
+    arrived: std::sync::Condvar,
     clock: Clock,
 }
 
@@ -510,7 +620,108 @@ impl TeamMail {
                 declared,
                 ..Mail::default()
             }),
+            arrived: std::sync::Condvar::new(),
             clock: std::sync::Arc::new(move || began.elapsed()),
+        }
+    }
+
+    /// Whether this board is the peers of a shared goal (DELEGATE-57), which is the only board whose
+    /// delegates may call `wait_for_message`.
+    pub fn is_shared_goal(&self) -> bool {
+        self.lock().shared_goal
+    }
+
+    /// Record whether the board was written in the shared-goal form. Called by the driver when it
+    /// accepts or restores a board, with the mark the board carries.
+    pub fn declare_shared_goal(&self, shared_goal: bool) {
+        self.lock().shared_goal = shared_goal;
+    }
+
+    /// Record the groups the board declared, replacing any (DELEGATE-57). Called by the driver when
+    /// it accepts or restores a board, with names and members the board already checked.
+    pub fn declare_groups(&self, groups: Vec<(String, Vec<String>)>) {
+        self.lock().groups = groups.into_iter().collect();
+    }
+
+    /// The groups as the board and a session record hold them, in name order.
+    pub fn group_rows(&self) -> Vec<(String, Vec<String>)> {
+        self.lock()
+            .groups
+            .iter()
+            .map(|(name, members)| (name.clone(), members.clone()))
+            .collect()
+    }
+
+    /// Who a send from the task `own` to the group `group` reaches (DELEGATE-57). Decided from the
+    /// driver's membership only: membership is not an argument of the send.
+    pub fn group_reach(&self, group: &str, own: &str, known: usize) -> GroupReach {
+        let mail = self.lock();
+        let Some(members) = mail.groups.get(group) else {
+            return GroupReach::NoSuchGroup;
+        };
+        if !members.iter().any(|member| member == own) {
+            return GroupReach::NotMember;
+        }
+        GroupReach::Members(
+            mail.declared
+                .iter()
+                .take(known)
+                .filter(|id| {
+                    id.as_str() != own
+                        && !mail.ended.contains(*id)
+                        && members.iter().any(|member| member == *id)
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Whether a message is held for `task`, which the next request will take.
+    pub fn holds_for(&self, task: &str) -> bool {
+        self.lock()
+            .inboxes
+            .get(task)
+            .is_some_and(|inbox| !inbox.is_empty())
+    }
+
+    /// Block the caller until a message is held for `task`, `timeout` has passed, or `cancelled`
+    /// says so, and say which (DELEGATE-57).
+    ///
+    /// Sleeps on the condition variable under the mailbox lock, so a message wakes it at once and
+    /// nothing is polled but the cancel flags, every [`WAIT_LOOK`]. Takes nothing out of the inbox:
+    /// a message that ends the wait is delivered once, with the delegate's next request, and one
+    /// held when it is cancelled stays held. Cancellation is checked before the inbox, so a stopped
+    /// delegate does not go on.
+    pub fn wait_for_message(
+        &self,
+        task: &str,
+        timeout: std::time::Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> Waited {
+        let until = std::time::Instant::now().checked_add(timeout);
+        let mut mail = self.lock();
+        loop {
+            if cancelled() {
+                return Waited::Cancelled;
+            }
+            if mail
+                .inboxes
+                .get(task)
+                .is_some_and(|inbox| !inbox.is_empty())
+            {
+                return Waited::Message;
+            }
+            let left = until.map_or(WAIT_LOOK, |until| {
+                until.saturating_duration_since(std::time::Instant::now())
+            });
+            if left.is_zero() {
+                return Waited::Timeout;
+            }
+            mail = self
+                .arrived
+                .wait_timeout(mail, left.min(WAIT_LOOK))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
     }
 
@@ -536,6 +747,34 @@ impl TeamMail {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Give the board an open-work list, the one given or an empty one (TEAMBOARD-9).
+    pub fn open_work(&self, list: bravebot_core::work::WorkList) {
+        self.lock().work = Some(list);
+    }
+
+    /// Whether this board has an open-work list.
+    pub fn has_work(&self) -> bool {
+        self.lock().work.is_some()
+    }
+
+    /// Run `act` on the open-work list under the lock, or `None` where the board has none. Every
+    /// change to the list goes through here, so two callers are ordered and the second sees the
+    /// first's result.
+    pub fn with_work<R>(
+        &self,
+        act: impl FnOnce(&mut bravebot_core::work::WorkList) -> R,
+    ) -> Option<R> {
+        self.lock().work.as_mut().map(act)
+    }
+
+    /// The list as a session record holds it, or `None` where the board has none.
+    pub fn work_rows(&self) -> Option<Vec<bravebot_core::work::ItemRow>> {
+        self.lock()
+            .work
+            .as_ref()
+            .map(bravebot_core::work::WorkList::rows)
+    }
+
     /// The ids of the tasks the board declares, which are the targets a message may name.
     pub fn declared(&self) -> Vec<String> {
         self.lock().declared.clone()
@@ -552,6 +791,34 @@ impl TeamMail {
     /// it and moves none, so a delegate's targets are the same list for as long as it runs.
     pub fn declared_through(&self, known: usize) -> Vec<String> {
         self.lock().declared.iter().take(known).cloned().collect()
+    }
+
+    /// The tasks a message from `own` to everyone reaches (DELEGATE-56): the first `known` tasks of
+    /// the board, in the board's order, but not the sender's own and not a task whose delegate has
+    /// ended. A task that has not started yet is reached, as it is by a message that names it.
+    pub fn reachable(&self, own: &str, known: usize) -> Vec<String> {
+        let mail = self.lock();
+        mail.declared
+            .iter()
+            .take(known)
+            .filter(|id| id.as_str() != own && !mail.ended.contains(*id))
+            .cloned()
+            .collect()
+    }
+
+    /// What became of the messages the task `from` put to the task `to`, each pair counted on its
+    /// own (DELEGATE-56).
+    pub fn accounting(&self, from: &str, to: &str) -> Accounting {
+        let mail = self.lock();
+        let key = (from.to_string(), to.to_string());
+        let count = |map: &std::collections::BTreeMap<(String, String), usize>| {
+            map.get(&key).copied().unwrap_or(0)
+        };
+        Accounting {
+            accepted: count(&mail.sent),
+            delivered: count(&mail.delivered),
+            undelivered: count(&mail.undelivered),
+        }
     }
 
     /// Add the ids of the tasks an append put on the board, after the ones it holds. Nothing
@@ -578,6 +845,34 @@ impl TeamMail {
         self.lock().allowance = allowance;
     }
 
+    /// The most messages one task may put to one other task in one run, and the most held unread
+    /// for one task, as the turn set them ([`TeamMail::bound`]).
+    pub fn bounds(&self) -> (usize, usize) {
+        let mail = self.lock();
+        (mail.per_target, mail.held_unread)
+    }
+
+    /// Set how many messages one task may put to one other task in one run, and how many may be
+    /// held unread for one task (DELEGATE-46). Read from the person's settings at the start of each
+    /// turn and never from a delegate or a planner: every delegate of the turn's team shares this
+    /// mail, so each reads the turn's figures. A figure of zero is read as the default
+    /// ([`bravebot_core::message::MOST_TEAM_PER_TARGET`] and
+    /// [`bravebot_core::message::MOST_TEAM_HELD_UNREAD`]), since a board that accepts no message
+    /// is `swarm` off and not a count.
+    pub fn bound(&self, per_target: usize, held_unread: usize) {
+        let mut mail = self.lock();
+        mail.per_target = if per_target == 0 {
+            bravebot_core::message::MOST_TEAM_PER_TARGET
+        } else {
+            per_target
+        };
+        mail.held_unread = if held_unread == 0 {
+            bravebot_core::message::MOST_TEAM_HELD_UNREAD
+        } else {
+            held_unread
+        };
+    }
+
     /// Record that a task finished, which ends the run of traffic without a completion that
     /// DELEGATE-55 warns of.
     pub fn finished(&self) {
@@ -599,8 +894,9 @@ impl TeamMail {
     }
 
     /// Record that `delegate` ended, so its task takes no more messages and what was held for it
-    /// is dropped.
-    pub fn ended(&self, delegate: bravebot_core::delegate::DelegateId) {
+    /// is dropped. What was dropped is returned, for the trail: each was accepted and was never
+    /// delivered (DELEGATE-56).
+    pub fn ended(&self, delegate: bravebot_core::delegate::DelegateId) -> Vec<Undelivered> {
         let mut mail = self.lock();
         let task = mail
             .started
@@ -608,10 +904,33 @@ impl TeamMail {
             // A new turn can reuse a previous turn's delegate number.
             .find(|(task, started)| **started == delegate && !mail.ended.contains(*task))
             .map(|(task, _)| task.clone());
-        if let Some(task) = task {
-            mail.inboxes.remove(&task);
-            mail.ended.insert(task);
+        let Some(task) = task else {
+            return Vec::new();
+        };
+        let lost: Vec<Waiting> = mail
+            .inboxes
+            .remove(&task)
+            .map(Vec::from)
+            .unwrap_or_default();
+        let mut dropped = Vec::with_capacity(lost.len());
+        for waiting in lost {
+            *mail
+                .undelivered
+                .entry((waiting.from_task.clone(), task.clone()))
+                .or_insert(0) += 1;
+            dropped.push(Undelivered {
+                from: waiting.from,
+                to: delegate,
+                label: waiting.label,
+                length: waiting.text.chars().count(),
+            });
         }
+        // What the task held goes back to the list, so no claim outlives its owner.
+        if let Some(work) = mail.work.as_mut() {
+            work.release_all(&task);
+        }
+        mail.ended.insert(task);
+        dropped
     }
 
     /// Put the message the sending gate let through from the task `from_task` into the inbox of
@@ -621,9 +940,10 @@ impl TeamMail {
     /// [`bravebot_core::policy::Policy::before_team_message`], so a caller cannot send under a label
     /// the sender's context did not give it (DELEGATE-43).
     ///
-    /// Refused as full where eight are already held unread for it, and as too many where the sender
-    /// has already put ten to this task (DELEGATE-46). A refused message is not counted and nothing
-    /// of it is kept.
+    /// Refused as full where as many as the turn's held-unread figure (eight unless the person
+    /// set one) are already held unread for it, and as too many where the sender has already put
+    /// the turn's per-task figure (ten unless the person set one) to this task (DELEGATE-46). A
+    /// refused message is not counted and nothing of it is kept.
     pub fn send(
         &self,
         from_task: &str,
@@ -688,16 +1008,21 @@ impl TeamMail {
                 label,
                 text: text.to_string(),
             });
+        self.arrived.notify_all();
         TeamDelivery::Queued(mail.started.get(to_task).copied())
     }
 
     /// Every message held for the task `task`, oldest first, taken out of its inbox.
     pub fn take(&self, task: &str) -> Vec<Waiting> {
-        self.lock()
-            .inboxes
-            .remove(task)
-            .map(Vec::from)
-            .unwrap_or_default()
+        let mut mail = self.lock();
+        let taken: Vec<Waiting> = mail.inboxes.remove(task).map(Vec::from).unwrap_or_default();
+        for waiting in &taken {
+            *mail
+                .delivered
+                .entry((waiting.from_task.clone(), task.to_string()))
+                .or_insert(0) += 1;
+        }
+        taken
     }
 }
 
@@ -712,6 +1037,9 @@ pub struct Team {
     /// How many tasks the board held when this delegate started. Only those are the targets of its
     /// messages, so an append gives it no new route (DELEGATE-49).
     pub(crate) known: usize,
+    /// The handle a person's stop reaches this delegate by, set where the driver starts the
+    /// delegate. A bounded wait ends at once when it is asked (DELEGATE-57).
+    pub(crate) stop: Option<bravebot_core::cancel::DelegateStop>,
 }
 
 impl Team {
@@ -726,7 +1054,15 @@ impl Team {
             own: own.into(),
             id,
             known,
+            stop: None,
         }
+    }
+
+    /// This team handle, with the stop handle of the delegate it is given to.
+    #[must_use]
+    pub fn stoppable_by(mut self, stop: bravebot_core::cancel::DelegateStop) -> Self {
+        self.stop = Some(stop);
+        self
     }
 }
 
@@ -967,6 +1303,90 @@ mod tests {
             Label::trusted_public(),
             text,
         )
+    }
+
+    /// DELEGATE-46. The figures the team bounds start at are the ones the settings default to, so a
+    /// turn whose person set nothing keeps today's behaviour.
+    ///
+    /// Rejects: a core constant moved without the setting's default (or the other way), which
+    /// would change what a person who set nothing gets.
+    #[test]
+    fn the_team_bounds_default_to_the_settings_defaults() {
+        assert_eq!(
+            u32::try_from(bravebot_core::message::MOST_TEAM_PER_TARGET),
+            Ok(bravebot_config::DEFAULT_SWARM_MESSAGES_PER_TASK)
+        );
+        assert_eq!(
+            u32::try_from(bravebot_core::message::MOST_TEAM_HELD_UNREAD),
+            Ok(bravebot_config::DEFAULT_SWARM_MESSAGES_HELD_UNREAD)
+        );
+        assert_eq!(
+            u32::try_from(bravebot_core::message::MOST_CHARACTERS),
+            Ok(bravebot_config::DEFAULT_SWARM_MESSAGE_CHARACTERS)
+        );
+        let (per_target, held_unread) = TeamMail::default().bounds();
+        assert_eq!((per_target, held_unread), (10, 8));
+    }
+
+    /// DELEGATE-46. A raised or lowered per-task bound is the one in force: a sender may put
+    /// exactly that many to one task and the next is refused as too many, whichever way the figure
+    /// moved from the default of ten, and a refused send is not counted.
+    ///
+    /// Rejects: a verdict that still compares with the constant ten (a lowered bound would let ten
+    /// through, a raised one would stop at ten), and one off by one at the figure.
+    #[test]
+    fn the_per_task_bound_in_force_is_the_figure_the_turn_set() {
+        for figure in [3_usize, 10, 25] {
+            let (mail, _) = mail_of(3);
+            mail.bound(figure, 100);
+            for sent in 0..figure {
+                assert_eq!(
+                    send(&mail, 0, 1, "note"),
+                    TeamDelivery::Queued(Some(DelegateId::nth(2))),
+                    "send {sent} of {figure} was refused"
+                );
+                mail.take("t1");
+            }
+            assert_eq!(send(&mail, 0, 1, "note"), TeamDelivery::TooMany);
+            assert_eq!(send(&mail, 0, 1, "note"), TeamDelivery::TooMany);
+            assert_eq!(mail.accepted(), figure);
+            assert!(
+                matches!(send(&mail, 0, 2, "note"), TeamDelivery::Queued(_)),
+                "another target shares the count"
+            );
+        }
+    }
+
+    /// DELEGATE-46. A raised or lowered held-unread bound is the one in force: exactly that many
+    /// wait for a task and the next is refused as full and kept nowhere.
+    ///
+    /// Rejects: an inbox check that still compares with the constant eight, and one off by one.
+    #[test]
+    fn the_held_unread_bound_in_force_is_the_figure_the_turn_set() {
+        for figure in [2_usize, 8, 20] {
+            let (mail, _) = mail_of(3);
+            mail.bound(100, figure);
+            for _ in 0..figure {
+                assert!(matches!(send(&mail, 0, 1, "note"), TeamDelivery::Queued(_)));
+            }
+            assert_eq!(send(&mail, 0, 1, "note"), TeamDelivery::Full);
+            assert_eq!(mail.take("t1").len(), figure);
+        }
+    }
+
+    /// DELEGATE-46. A figure of zero is read as the default, not as a board that takes nothing, and
+    /// setting the bounds again replaces them, which is how a turn applies its own figures to a mail
+    /// a resumed session or an earlier turn left.
+    ///
+    /// Rejects: a zero that refuses every send, and a `bound` that keeps the first figure.
+    #[test]
+    fn a_zero_figure_is_the_default_and_a_later_turn_replaces_the_figures() {
+        let (mail, _) = mail_of(2);
+        mail.bound(0, 0);
+        assert_eq!(mail.bounds(), (10, 8));
+        mail.bound(4, 5);
+        mail.bound(6, 7);
+        assert_eq!(mail.bounds(), (6, 7));
     }
 
     /// DELEGATE-54: many pairs, each far below the per-pair and per-inbox bounds, are accepted up to

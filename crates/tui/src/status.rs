@@ -180,6 +180,8 @@ pub struct Facts<'a> {
     /// appearing, and a note at startup scrolls away. Only where it is on, since a line saying the
     /// ordinary thing on every session is a line people learn to skim.
     pub auto_vetting: bool,
+    /// Quarantine is off for this session, as its record says.
+    pub quarantine_off: bool,
     pub turns: usize,
     pub tokens: u64,
     /// What the turn in flight has spent so far, which `tokens` does not hold until the turn ends.
@@ -914,6 +916,15 @@ fn standing_lines(facts: &Facts<'_>) -> Vec<Line> {
         lines.push(
             Line::new(t!(status_vetting), t!(status_vetting_auto))
                 .with_note(t!(status_vetting_where)),
+        );
+    }
+
+    // And quarantine off, for the same reason and by the same rule: said only where it is off,
+    // since the notice at the top of the session has scrolled away by the time somebody asks.
+    if facts.quarantine_off {
+        lines.push(
+            Line::new(t!(status_quarantine), t!(status_quarantine_off))
+                .with_note(t!(status_quarantine_where)),
         );
     }
 
@@ -1681,6 +1692,7 @@ mod tests {
             began_in_bypass: false,
             programs_write_unasked: false,
             auto_vetting: false,
+            quarantine_off: false,
             turns: 4,
             tokens: 12_400,
             tokens_in_flight: 0,
@@ -1879,6 +1891,7 @@ mod tests {
             outcome: bravebot_agent::report::Outcome::Failed {
                 detail: "exit 3".to_string(),
                 confinement: None,
+                hardened_python: false,
             },
         });
 

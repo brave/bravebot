@@ -715,6 +715,62 @@ fn a_refused_failure_names_its_backend_model_and_the_fields_it_gave_up() {
     assert_eq!(unavailable["leftOutFields"], Value::Null, "{unavailable}");
 }
 
+/// BACKEND-37: a configured gateway's 404 reaches the window as the agent's own line, the one the
+/// terminal says, joined into one sentence, with the status, and no backtick, address or word of
+/// the service. The same status from another backend, and another status from the gateway, are sent
+/// no line, so the window words them from the category.
+///
+/// The faults this rejects: the line sent for every refused failure (which would put the next step
+/// of a missing endpoint under a refusal that is not one), the line chosen from the status alone,
+/// and the line sent in the terminal's two-sentence form, which the card does not draw.
+#[test]
+fn the_window_is_sent_the_agents_line_for_a_gateways_404() {
+    let refusal = |status: u16, backend: Option<BackendKind>| {
+        failed_with(BackendError::Attempted {
+            attempts: 1,
+            usage: None,
+            cache_misses: Default::default(),
+            context_tokens: None,
+            conceded: Default::default(),
+            backend,
+            retry_setting: RetrySetting::None,
+            idle_gap: None,
+            cause: Box::new(BackendError::from(ChatError::Egress(
+                bravebot_net::EgressError::Status {
+                    url: "https://gateway.example.invalid/v1/chat".to_string(),
+                    status,
+                    retry_after: None,
+                    body: None,
+                },
+            ))),
+        })
+    };
+    let missing = refusal(404, Some(BackendKind::Gateway));
+    assert_eq!(missing["category"], "refused", "{missing}");
+    assert_eq!(missing["status"], 404, "{missing}");
+    let said = missing["failureMessage"].as_str().unwrap_or_default();
+    assert!(
+        said.starts_with(
+            "The gateway has no endpoint available for this model and account (HTTP 404); the \
+             model id may be wrong"
+        ),
+        "{missing}"
+    );
+    assert_eq!(said.matches('.').count(), 1, "not one sentence: {missing}");
+    assert!(
+        !said.contains('`') && !said.contains("invalid"),
+        "{missing}"
+    );
+
+    for kept in [
+        refusal(404, Some(BackendKind::Aichat)),
+        refusal(404, None),
+        refusal(410, Some(BackendKind::Gateway)),
+    ] {
+        assert_eq!(kept["failureMessage"], Value::Null, "{kept}");
+    }
+}
+
 /// BACKEND-37: the model a refused failure names is the configured name spelled and pictured the
 /// way every front end shows a name it did not choose (LAYER-3), never the person's own bytes
 /// unchanged, since a model name holding a right-to-left override or a zero-width character would

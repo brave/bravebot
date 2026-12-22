@@ -144,6 +144,7 @@ pub(super) fn offered_tools<S: Sink>(
             &reached_before,
             running,
             policy.swarm(),
+            &policy.pool_names(),
         );
         let names: Vec<&str> = offered
             .iter()
@@ -177,6 +178,7 @@ pub(super) fn offered_tools<S: Sink>(
                     &reached,
                     running,
                     policy.swarm(),
+                    &policy.pool_names(),
                 );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
@@ -195,6 +197,7 @@ pub(super) fn offered_tools<S: Sink>(
     if workspace.checkout().is_some() {
         offered.retain(|tool| tool.function.name != "lsp");
     }
+    without_processor_tools(task, &mut offered);
     Ok((None, offered))
 }
 
@@ -219,6 +222,7 @@ fn planner_table(
     reached: &Definitions,
     running: tools::Running,
     swarm: bool,
+    pools: &[String],
 ) -> Vec<Tool> {
     let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
     if advisor {
@@ -244,13 +248,28 @@ fn planner_table(
     // settings and the definitions, never content.
     if swarm && !reached.is_empty() {
         let kinds: Vec<String> = reached.names().into_iter().map(str::to_string).collect();
-        tools::offer_team_board(&mut offered, &kinds);
+        tools::offer_team_board(&mut offered, &kinds, pools);
     }
     if task.permission_mode.get() == crate::PermissionMode::Plan {
         tools::offer_propose_plan(&mut offered);
     }
     offered.retain(|tool| bravebot_core::tool_set::allows(&tool.function.name));
+    without_processor_tools(task, &mut offered);
     offered
+}
+
+/// The tools that exist only to release or process what quarantine holds back. A session started
+/// with quarantine off holds nothing back, so it is offered none of them. Decided by the session's
+/// stored flag and by nothing a file, a result or a server holds. The descriptions of the tools
+/// that name them are written afterwards from the list that is left (`state_what_is_beside`), so
+/// none of them sends the planner to a tool it was not offered.
+const QUARANTINE_TOOLS: [&str; 3] = ["vet_content", "read_output", "spawn_processor"];
+
+/// Take [`QUARANTINE_TOOLS`] off `offered` where the task's session has quarantine off.
+fn without_processor_tools(task: &Task, offered: &mut Vec<Tool>) {
+    if task.quarantine_off {
+        offered.retain(|tool| !QUARANTINE_TOOLS.contains(&tool.function.name.as_str()));
+    }
 }
 
 /// Whether a delegate is offered `spawn_agent` and told it may delegate: it sits above the bottom
@@ -352,8 +371,8 @@ pub(super) fn model_for_the_turn<R: Reporter + ?Sized>(
         .map(|(_, written)| (written.to_string(), config.model_named(written)));
     // The machine-level layer first, for the reason the sign-in check below is second
     // (BACKEND-48).
-    if let (Some(addressed), Some((written, _))) = (addressed, &definition_model)
-        && let Some((file, why)) = config.model_refused(written)
+    if let (Some(addressed), Some((written, resolved))) = (addressed, &definition_model)
+        && let Some((file, why)) = config.model_refused(resolved)
     {
         reporter.notice(t!(
             delegate_model_refused,
@@ -667,4 +686,37 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
         *offer = offer.clone().deferring_above(threshold);
     }
     mcp
+}
+
+/// Offer again the tools the planner loaded with `load_tool` earlier in the session (TOOL-8,
+/// SERVERS-16), appended to `offered` in the order they were loaded, so the list in front of them
+/// is the one the previous turn ended with.
+///
+/// `retained` only selects: a name is looked for among what this turn holds back and in a deferred
+/// server offer, exactly as `load_tool` looks, and a name found in neither is dropped, so nothing
+/// is offered that the turn would not have offered by name. Returns the names that loaded, in
+/// order, and `beside` moved by each built-in tool loaded.
+pub(super) fn offer_retained_loads(
+    retained: &[String],
+    deferred: &mut tools::Deferred,
+    mcp: &mut Option<(crate::mcp::Offer, crate::mcp::CheckCost)>,
+    mut beside: tools::Beside,
+    offered: &mut Vec<Tool>,
+) -> (tools::Beside, Vec<String>) {
+    let mut loaded = Vec::new();
+    for name in retained {
+        if let Some(tool) = deferred.load(name) {
+            beside = beside.with_loaded(&tool.function.name);
+            offered.push(tool);
+            loaded.push(name.clone());
+        } else if let Some((offer, _)) = mcp
+            .as_mut()
+            .filter(|(offer, _)| offer.is_deferred() && offer.is_unloaded(name))
+            && let Some(tool) = offer.load(name)
+        {
+            offered.push(tool);
+            loaded.push(name.clone());
+        }
+    }
+    (beside, loaded)
 }

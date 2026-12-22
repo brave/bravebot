@@ -4082,8 +4082,9 @@ fn a_command_run_in_the_checkouts_root_starts_no_program_from_its_bin() {
 
 /// SANDBOX-30 over the process: the list `bravebot auth login` offers when no way is named marks a
 /// way as held by asking the AWS CLI whether the account is signed in, and that is the installed
-/// one, not one in a `bin` of the checkout or of the directory it runs in. Nothing answers the
-/// question, so the command ends at it.
+/// one, not one in a `bin` of the checkout or of the directory it runs in. The test types `q` once
+/// the list is drawn, which cancels it. An end of input that `script` writes into the terminal
+/// after the list has entered raw mode reaches the list as no key, so the run cannot end on one.
 ///
 /// Rejects an implementation that records the directory only in the commands that name a way:
 /// the planted `aws` is started and its marker made, or the Bedrock way is not shown as held.
@@ -4100,21 +4101,19 @@ fn the_auth_way_list_asks_no_aws_from_the_checkout_it_runs_in() {
     let mut environment = NOTHING_CONFIGURED.to_vec();
     environment.extend([("PATH", path.as_str()), ("BRAVEBOT_USE_BEDROCK", "1")]);
 
-    let output = in_a_terminal_command(
+    let (_, transcript) = in_a_terminal_stepping_started_in(
         &scratch.path,
         Some(&planted.here),
         &environment,
         &["auth", "login"],
-    )
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
+        &[("Enter select", "q")],
+        false,
+    );
 
-    let (stdout, stderr) = said(&output);
-    planted.assert_none_started(&format!("{stdout}{stderr}"));
+    planted.assert_none_started(&transcript);
     assert!(
-        stdout.contains("(signed in)"),
-        "the installed aws did not report the account signed in: {stdout}{stderr}"
+        transcript.contains("(signed in)"),
+        "the installed aws did not report the account signed in: {transcript}"
     );
 }
 
@@ -9232,6 +9231,37 @@ fn a_run_asks_for_the_recorded_model_ignoring_a_checkouts() {
     );
 }
 
+/// AGENT-9. A key of the person's `modelNames` given to `--model` is sent as the model it maps to.
+///
+/// Rejects: `--model` resolved without reading `modelNames`, which sends `cheap` to Brave's own
+/// endpoint, a port nothing listens on, so the gateway hears nothing.
+#[test]
+fn a_model_names_key_given_to_the_model_flag_is_sent_as_the_model_it_maps_to() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch = Scratch::new("cli-running-model-flag-mapped").with_settings(
+        &settings_for(&gateway).replace(
+            r#""model": "openrouter/reasons-only""#,
+            r#""model": "openrouter/reasons-only",
+            "modelNames": {"cheap": "openrouter/astra-6.3"}"#,
+        ),
+    );
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["-p", "say something", "--model", "cheap"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    let asked = gateway.asked.try_iter().next();
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|asked| asked.contains(r#""model":"astra-6.3""#)),
+        "--model was not read through modelNames: {asked:?}\n{stdout}{stderr}"
+    );
+}
+
 /// The first chat request a finished run made to `gateway`, with the ones it made after it
 /// (retries after the gateway's server error) taken off, so that the next run's first request is
 /// the next one read.
@@ -11290,8 +11320,6 @@ fn wait_for_terminal_text(
 /// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
 /// the process to exit and drain its output within a bounded deadline.
 #[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_stepping(
     home: &Path,
     environment: &[(&str, &str)],
@@ -11299,7 +11327,29 @@ fn in_a_terminal_stepping(
     steps: &[(&str, &str)],
     stop_after_last_step: bool,
 ) -> (Option<i32>, String) {
-    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    in_a_terminal_stepping_started_in(
+        home,
+        None,
+        environment,
+        arguments,
+        steps,
+        stop_after_last_step,
+    )
+}
+
+/// The same, started in a directory of the test's choosing, for [`bravebot_started_in`]'s reason.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_stepping_started_in(
+    home: &Path,
+    cwd: Option<&Path>,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    steps: &[(&str, &str)],
+    stop_after_last_step: bool,
+) -> (Option<i32>, String) {
+    let mut terminal = in_a_terminal_command(home, cwd, environment, arguments);
     let mut child = terminal
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -16178,6 +16228,84 @@ fn a_refused_credential_is_reported_by_the_one_shot_run_as_the_terminal_says_it(
     }
 }
 
+/// BACKEND-37, CLI-12: a configured gateway's 404 for the chat request is reported by the one-shot
+/// run as the gateway having no endpoint for the model and account, with the status and what to
+/// check, in the words the terminal and the window use, and not as the address and the status. The
+/// words the service wrote with the 404 and the address of the gateway are in neither stream.
+///
+/// The regressions it rejects are the report that names the address and the status
+/// (`<url> returned HTTP 404`), the generic refused-request words with a next step that names no
+/// cause, a `--json` message that differs from the stderr line, and the service's own words in the
+/// report. A 400 from the same gateway keeps the refused request's words, so the sentence is not
+/// chosen from every refusal.
+#[test]
+fn a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account() {
+    for json in [false, true] {
+        let gateway = a_gateway(r#"["tools"]"#, move |_| {
+            http(404, r#"{"error": {"message": "WORDS-OF-THE-SERVICE"}}"#)
+        });
+        let settings = format!(
+            r#"{{"provider": {{"openrouter": {{"env": ["OPENROUTER_API_KEY"],
+                "options": {{"baseURL": "http://127.0.0.1:{}/api/v1"}}}}}},
+                "model": "openrouter/reasons-only"}}"#,
+            gateway.port
+        );
+        let scratch = Scratch::new(&format!("cli-running-gateway-no-endpoint-{json}"))
+            .with_settings(&settings);
+        let mut environment = NOTHING_CONFIGURED.to_vec();
+        environment.push(("OPENROUTER_API_KEY", "placeholder-variable-key"));
+        let mut arguments = vec!["-p", "say something"];
+        if json {
+            arguments.push("--json");
+        }
+
+        let output = bravebot(&scratch.path, &environment, &arguments);
+
+        let (stdout, stderr) = said(&output);
+        let case = format!("json {json}: {stdout}{stderr}");
+        assert_eq!(output.status.code(), Some(1), "{case}");
+        let sentence = "the gateway has no endpoint available for this model and account \
+             (HTTP 404). The model id may be wrong, or the data-policy or privacy settings of \
+             your account on the gateway may exclude the model; choose another model with \
+             `/model`, or check the gateway's own account settings for what the account allows";
+        assert!(
+            stderr
+                .lines()
+                .any(|found| found == format!("BB1001: {sentence}")),
+            "{case}"
+        );
+        if json {
+            let result: serde_json::Value = serde_json::from_str(stdout.trim_end()).unwrap();
+            assert_eq!(result["message"], sentence, "{case}");
+            assert_eq!(result["identifier"], "BB1001", "{case}");
+        }
+        for said in [&stdout, &stderr] {
+            for left_out in ["returned HTTP", "127.0.0.1", "WORDS-OF-THE-SERVICE"] {
+                assert!(!said.contains(left_out), "{left_out} in {case}");
+            }
+        }
+    }
+
+    // Another refusal from the same gateway is not the sentence for a missing endpoint.
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        http(410, r#"{"error": {"message": "WORDS-OF-THE-SERVICE"}}"#)
+    });
+    let settings = format!(
+        r#"{{"provider": {{"openrouter": {{"env": ["OPENROUTER_API_KEY"],
+            "options": {{"baseURL": "http://127.0.0.1:{}/api/v1"}}}}}},
+            "model": "openrouter/reasons-only"}}"#,
+        gateway.port
+    );
+    let scratch = Scratch::new("cli-running-gateway-410").with_settings(&settings);
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("OPENROUTER_API_KEY", "placeholder-variable-key"));
+    let output = bravebot(&scratch.path, &environment, &["-p", "say something"]);
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(!stderr.contains("no endpoint"), "{stderr}");
+    assert!(!stderr.contains("WORDS-OF-THE-SERVICE"), "{stderr}");
+}
+
 /// What `ollama list` shows on a machine with one model that can call tools and one that cannot,
 /// as `/api/tags` answers it.
 const OLLAMA_LISTING: &str = r#"{"models": [
@@ -20107,6 +20235,102 @@ fn sessions_lists_an_entry_with_no_process_as_interrupted() {
     assert_eq!(listed[0]["id"], SESSION_ID, "{out}");
 }
 
+/// BG-5: `sessions --cwd <path>` lists the sessions started in that directory or beneath it, by path
+/// component, in the lines and in the JSON, and in either order with `--json`. A session in a
+/// directory that only shares the start of the name is not listed, and a path nothing started in
+/// lists nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sessions_cwd_limits_the_lines_and_the_json_to_a_directory_and_what_is_beneath_it() {
+    let entry = |id: &str, directory: &str| {
+        a_roster_entry_saying_working("fix the build")
+            .replace(SESSION_ID, id)
+            .replace("/work/project", directory)
+    };
+    let (app, nested, sibling) = (
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    );
+    let home = Scratch::new("sessions-cwd")
+        .with_file(
+            &format!(".bravebot/jobs/{app}/state.json"),
+            &entry(app, "/work/app"),
+        )
+        .with_file(
+            &format!(".bravebot/jobs/{nested}/state.json"),
+            &entry(nested, "/work/app/sub"),
+        )
+        .with_file(
+            &format!(".bravebot/jobs/{sibling}/state.json"),
+            &entry(sibling, "/work/app-two"),
+        );
+    let ids_of = |words: &[&str]| -> Vec<String> {
+        let mut args = vec!["sessions"];
+        args.extend_from_slice(words);
+        let output = bravebot(&home.path, &[], &args);
+        let (out, err) = said(&output);
+        assert!(output.status.success(), "{err}");
+        let mut ids: Vec<String> = if words.contains(&"--json") {
+            let listed: serde_json::Value = serde_json::from_str(&out).expect("json");
+            listed
+                .as_array()
+                .expect("an array")
+                .iter()
+                .map(|job| job["id"].as_str().expect("an id").to_string())
+                .collect()
+        } else {
+            out.lines()
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_string)
+                .collect()
+        };
+        ids.sort();
+        ids
+    };
+
+    assert_eq!(ids_of(&["--json"]).len(), 3);
+    let both = ["11111111", "22222222"];
+    assert_eq!(ids_of(&["--cwd", "/work/app"]), both);
+    assert_eq!(ids_of(&["--cwd", "/work/app/"]), both);
+    assert_eq!(ids_of(&["--cwd", "/work/app", "--json"]), [app, nested]);
+    assert_eq!(ids_of(&["--json", "--cwd", "/work/app"]), [app, nested]);
+    assert_eq!(ids_of(&["--cwd", "/work/app/sub"]), ["22222222"]);
+    assert_eq!(ids_of(&["--cwd", "/work/app-two", "--json"]), [sibling]);
+    assert_eq!(ids_of(&["--cwd", "/work/ap", "--json"]).len(), 0);
+
+    let output = bravebot(&home.path, &[], &["sessions", "--cwd", "/nowhere"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{err}");
+    assert_eq!(out.trim(), "No background sessions.");
+}
+
+/// BG-5: `--cwd` with no path, a repeated `--cwd` and `--cwd` with another word are refused with the
+/// usage sentence, and `stop` still looks an id up across every project.
+#[test]
+fn sessions_cwd_is_refused_without_a_path_twice_or_with_another_word() {
+    let home = Scratch::new("sessions-cwd-refused").with_file(
+        &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
+        &a_roster_entry_saying_working("fix the build"),
+    );
+    for words in [
+        &["sessions", "--cwd"][..],
+        &["sessions", "--cwd", "--json"],
+        &["sessions", "--cwd", "/a", "--cwd", "/b"],
+        &["sessions", "--cwd", "/work", "stop", "3f2a9c1e"],
+        &["sessions", "stop", "--cwd", "/work"],
+        &["sessions", "--cwd", "/work", "list"],
+    ] {
+        let output = bravebot(&home.path, &[], words);
+        let (out, err) = said(&output);
+        assert!(!output.status.success(), "{words:?}: {out}");
+        assert!(err.contains("--cwd"), "{words:?}: {err}");
+    }
+
+    let output = bravebot(&home.path, &[], &["sessions", "stop", "3f2a9c1e"]);
+    assert!(output.status.success(), "{}", said(&output).1);
+}
+
 /// BG-5: with no sessions the list says so, and exits cleanly.
 #[test]
 fn sessions_with_none_says_none() {
@@ -20143,6 +20367,75 @@ fn sessions_stop_marks_a_dead_entry_stopped_and_refuses_an_unknown_id() {
     let output = bravebot(&home.path, &[], &["sessions", "bogus"]);
     assert!(!output.status.success());
     assert!(said(&output).1.contains("sessions takes"));
+}
+
+/// BG-18: `sessions rm` refuses a running session, naming the stop command to use, and leaves its
+/// directory in place; once nothing is running it, the entry is removed whole, a repeat reports
+/// there is no such session, and an id that never named one is the same usage failure `stop` gives.
+/// The record `--resume` and `sessions import` read is kept under `.bravebot/sessions/`, which `rm`
+/// never touches (BG-4).
+///
+/// Rejects an implementation that removes a running entry's directory and one that reports success
+/// without removing it, and one that deletes the session record along with the roster entry.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
+    const RECORD_ID: &str = "fix-the-build";
+    const RECORD_BODY: &str =
+        r#"{"id":"fix-the-build","title":"work","directory":"/work/project","updated":1700000000}"#;
+    let home = Scratch::new("sessions-rm")
+        .with_file(
+            &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
+            &a_roster_entry_saying_working("fix the build"),
+        )
+        .with_file(
+            &format!(".bravebot/sessions/-work-project/{RECORD_ID}.json"),
+            RECORD_BODY,
+        );
+    let jobs = home.path.join(".bravebot").join("jobs");
+    let record = home
+        .path
+        .join(".bravebot/sessions/-work-project")
+        .join(format!("{RECORD_ID}.json"));
+    let roster = bravebot_session::jobs::Roster::at(jobs.clone());
+    let lease = roster
+        .claim(SESSION_ID)
+        .expect("claim")
+        .expect("nothing else holds it yet");
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(err.contains("is running"), "{err}");
+    assert!(err.contains("bravebot sessions stop 3f2a9c1e"), "{err}");
+    assert!(
+        jobs.join(SESSION_ID).is_dir(),
+        "a running entry was removed"
+    );
+
+    drop(lease);
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{err}");
+    assert!(out.contains("Removed"), "{out}");
+    assert!(
+        !jobs.join(SESSION_ID).exists(),
+        "the roster entry was left behind"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the session record is still readable"),
+        RECORD_BODY,
+        "sessions rm touched the session record"
+    );
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "ffffffff"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
 }
 
 /// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the
@@ -20492,6 +20785,28 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
         ),
         (&["--bg", "say hello", "--model", "haiku"][..], "--model"),
         (&["--bg", "say hello", "--effort", "low"][..], "--effort"),
+        // BG-2: `--model` and `--effort` are read before the prompt and checked as `-i` checks
+        // them, so a blank, missing or unknown value is refused here, with nothing started. Any
+        // other one-shot option is still refused by name beside them.
+        (&["--bg", "--model"][..], "--model requires the name"),
+        (
+            &["--bg", "--model", " ", "say hello"][..],
+            "--model requires",
+        ),
+        (
+            &["--bg", "--effort", "extreme", "say hello"][..],
+            "--effort requires one of",
+        ),
+        (&["--bg", "--effort"][..], "--effort requires one of"),
+        (
+            &["--bg", "--model", "haiku", "say hello", "--goal", "done"][..],
+            "--goal",
+        ),
+        (
+            &["--bg", "--effort", "low", "say hello", "--model", "haiku"][..],
+            "--model",
+        ),
+        (&["--bg", "--model", "haiku", "-i", "say hello"][..], "--bg"),
         (
             &["--bg", "say hello", "--advisor", "reviewer"][..],
             "--advisor",
@@ -20696,6 +21011,88 @@ fn typing_detach_leaves_a_session_running_without_sending_it() {
 
     let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
     let _ = host.wait();
+}
+
+/// BG-9, BG-16: typing `/detach` in a terminal attached to a session that holds a question leaves
+/// the question held and unanswered, and `bravebot attach` ends with success: it does not open the
+/// list. The session is listed as needing input before and after, and the model is never asked.
+///
+/// A property of the process: only the roster and the gateway say whether a held question was
+/// answered by the end of the attachment.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn detaching_from_a_session_that_holds_a_question_leaves_it_held() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, socket) = a_started_host(&home, &gateway, "{}");
+
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
+        if listed.contains("needs input") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the roster never said a question was held: {listed}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output =
+        in_a_terminal_answering(&home.0, AT_A_GATEWAY, &["attach", "3f2a9c1e"], "/detach\n");
+    let (out, err) = said(&output);
+    let shown = format!("{out}{err}");
+    assert!(output.status.success(), "{shown}");
+    assert!(shown.contains("Attached to"), "{shown}");
+    assert!(shown.contains("Detached from"), "{shown}");
+
+    // Waits for nothing that happens: the check is that the model is never asked, so no event
+    // exists to wait on, and the time is how long a wrong send of the held question would have to
+    // show up in. The answer below shows the channel does count a request, so a quiet channel here
+    // is not one that cannot fire.
+    std::thread::sleep(Duration::from_millis(500));
+    let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
+    assert!(listed.contains("needs input"), "{listed}");
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "the model was asked though the question was never answered"
+    );
+
+    // Answering the held question is what makes the model asked, as the first test of this file
+    // does: the earlier attachment may not have been given up yet, so the attach is tried until it
+    // is taken.
+    {
+        use std::os::unix::net::UnixStream;
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let mut terminal = UnixStream::connect(&socket).expect("attach");
+            terminal
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .expect("timeout");
+            writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
+            let mut seen = BufReader::new(terminal.try_clone().expect("clone"));
+            if shown_until_any(&mut seen, &["trust this directory?", "attached\n"])
+                .contains("trust this directory?")
+            {
+                writeln!(terminal, "n").expect("answer the question");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "never attached to answer the held question"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    let asked = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the model was not asked once the question was answered");
+    assert!(asked.contains("fix the build"), "{asked}");
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
 }
 
 /// BG-1, BG-2, BG-7, BG-9, BG-10, end to end: a host started with a first prompt asks the trust
@@ -22122,9 +22519,25 @@ fn killed(pid: u64) {
 /// A host that has run its first prompt and is idle, started by hand as a terminal's `--bg` would.
 #[cfg(unix)]
 fn an_idle_session(home: &ShortHome, gateway: &Gateway) -> std::process::Child {
+    an_idle_session_asked(home, gateway).0
+}
+
+/// [`an_idle_session`], with the body of the request the first prompt made as well.
+#[cfg(unix)]
+fn an_idle_session_asked(home: &ShortHome, gateway: &Gateway) -> (std::process::Child, String) {
+    an_idle_session_asked_with(home, gateway, &[])
+}
+
+/// [`an_idle_session_asked`] with `environment` added to the host's own.
+#[cfg(unix)]
+fn an_idle_session_asked_with(
+    home: &ShortHome,
+    gateway: &Gateway,
+    environment: &[(&str, &str)],
+) -> (std::process::Child, String) {
     use std::os::unix::net::UnixStream;
 
-    let (host, socket) = a_started_host(home, gateway, "{}");
+    let (host, socket) = a_started_host_with(home, gateway, "{}", environment);
     let mut terminal = UnixStream::connect(&socket).expect("attach");
     terminal
         .set_read_timeout(Some(Duration::from_secs(60)))
@@ -22149,7 +22562,7 @@ fn an_idle_session(home: &ShortHome, gateway: &Gateway) -> std::process::Child {
     drop(seen);
     drop(terminal);
     until_the_session(home, "never idle", |session| session["state"] == "idle");
-    host
+    (host, first)
 }
 
 /// BG-13, end to end: the real `__bg-host` process, with its wait shortened through the test seam
@@ -22315,6 +22728,443 @@ fn a_session_killed_while_it_holds_a_question_is_not_started_again() {
     assert_eq!(session["state"], "interrupted", "{session}");
     assert_eq!(session["pid"].as_u64(), Some(pid), "{session}");
     assert!(gateway.asked.try_recv().is_err());
+}
+
+/// BG-2, BG-3, BG-12 (R14, R17, R18, R19, R22), end to end: a model and level left for the session in
+/// its directory are the ones its first turn asks for, over the configured model, and the supervisor
+/// starting the process again, with nothing but the job directory, runs the next turn under them as
+/// well. The roster entry gains no field for them. Rejects a host that ignores the file, one that
+/// takes (removes) it so the second process runs on the configured model, one that falls back to the
+/// model in the session's record, and a choice stored in the roster entry.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_launch_choice_applies_to_the_first_turn_and_to_a_process_started_again() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(
+        job.join("launch-choice"),
+        r#"{"model":"openrouter/chosen-one","effort":"low"}"#,
+    )
+    .expect("the choice");
+    let (mut host, first_body) = an_idle_session_asked(&home, &gateway);
+    assert!(first_body.contains("chosen-one"), "{first_body}");
+    assert!(!first_body.contains("reasons-only"), "{first_body}");
+    let mut supervisor = a_supervisor(&home);
+    let first = the_session(&home)["pid"].as_u64().expect("a pid");
+
+    killed(first);
+    host.wait().expect("the killed host is collected");
+    until_the_session(&home, "never started again", |session| {
+        session["pid"].as_u64() != Some(first) && session["state"] == "idle"
+    });
+    assert!(job.join("launch-choice").exists(), "the choice was taken");
+
+    let socket = job.join("attach.sock");
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        use std::os::unix::net::UnixStream;
+        let mut stream = UnixStream::connect(&socket).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("timeout");
+        write!(stream, "{}\nreply\nand the tests\n", a_token(&socket)).expect("write");
+        let mut answer = String::new();
+        BufReader::new(stream)
+            .read_line(&mut answer)
+            .expect("an answer");
+        if answer.trim() == "ok" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the reply was never taken: {answer}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let second = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the reply reached the gateway");
+    assert!(second.contains("and the tests"), "{second}");
+    assert!(second.contains("chosen-one"), "{second}");
+    assert!(!second.contains("reasons-only"), "{second}");
+
+    let entry = std::fs::read_to_string(job.join("state.json")).expect("the entry");
+    assert!(
+        !entry.contains("chosen-one") && !entry.contains("launch-choice"),
+        "{entry}"
+    );
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    let _ = ended_within(&mut supervisor, Duration::from_secs(30));
+}
+
+/// BG-2, end to end: a tier word left as the session's model reaches the gateway as the model the
+/// configuration resolves it to, as it does for every other route to a model, and not as the word.
+/// Here `opus` on the Brave backend is `claude-opus`.
+///
+/// It rejects a host that carries the typed word into the session's configuration without
+/// resolving it, which the unit test of the resolution alone does not.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_tier_word_left_as_the_model_reaches_the_gateway_as_the_model_it_names() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(job.join("launch-choice"), r#"{"model":"opus"}"#).expect("the choice");
+    let endpoint = format!("http://127.0.0.1:{}", gateway.port);
+    let (mut host, first_body) = an_idle_session_asked_with(
+        &home,
+        &gateway,
+        &[("BRAVE_AI_CHAT_ENDPOINT", endpoint.as_str())],
+    );
+    let sent: serde_json::Value = serde_json::from_str(&first_body).expect("a JSON request");
+    assert_eq!(sent["model"], "claude-opus", "{first_body}");
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().expect("the stopped host is collected");
+}
+
+/// BG-2 (R21): a launch-choice file that is not a choice ends the start before a first prompt is
+/// taken or anything is sent, rather than run on the configured model. Rejects a host that reads the
+/// file without checking it, and one that ignores a file it cannot read.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_launch_choice_that_is_not_one_ends_the_start() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(job.join("launch-choice"), r#"{"effort":"extreme"}"#).expect("the choice");
+    std::fs::write(job.join("first-prompt"), "fix the build").expect("the first prompt");
+    let host = Command::new(env!("CARGO_BIN_EXE_bravebot"))
+        .env_clear()
+        .env("HOME", &home.0)
+        .env("BRAVEBOT_LOCALE", "en-US")
+        .env("OLLAMA_HOST", NO_OLLAMA)
+        .env("BRAVEBOT_LM_STUDIO_HOST", NO_OLLAMA)
+        .env("LLAMA_ARG_PORT", NO_LLAMA_SERVER_PORT)
+        .envs(AT_A_GATEWAY.iter().copied())
+        .args(["__bg-host", SESSION_ID])
+        .current_dir(&home.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .expect("the host runs");
+    assert!(!host.status.success());
+    assert!(!job.join("attach.sock").exists());
+    assert!(gateway.asked.try_recv().is_err());
+}
+
+/// A host for session `id` taken through its startup question (answered no) to the end of its first
+/// turn. Returns the process, the body of the first request it made, and what an attached terminal
+/// was shown from the question to the end of the turn.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_first_turn_of(
+    home: &ShortHome,
+    gateway: &Gateway,
+    id: &str,
+) -> (std::process::Child, String, String) {
+    use std::os::unix::net::UnixStream;
+
+    let (host, socket) = a_started_host_for(home, gateway, "{}", &[], id);
+    // The socket file exists from `bind`, a moment before the host listens on it, so a connection
+    // made in that moment is refused and is made again.
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let mut terminal = loop {
+        match UnixStream::connect(&socket) {
+            Ok(terminal) => break terminal,
+            Err(err) if std::time::Instant::now() < until => {
+                assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused, "{err}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(err) => panic!("attach: {err}"),
+        }
+    };
+    terminal
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("timeout");
+    writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut seen = BufReader::new(terminal.try_clone().expect("clone"));
+    let mut shown = shown_until(&mut seen, "trust this directory?");
+    // The question is drawn a moment before the session reads an answer to it, and a line sent in
+    // that moment is refused, so it is sent again.
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        writeln!(terminal, "n").expect("answer the question");
+        let more = shown_until_any(&mut seen, &["all done", "Not sent"]);
+        shown.push_str(&more);
+        if more.contains("all done") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the answer was never taken: {shown}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let first = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the first prompt reached the gateway");
+    (host, first, shown)
+}
+
+/// The files a person's own choices live in, as bytes: the stored model pick, the global and the
+/// project's effort level, and the settings file. A file that is not there is `None`.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_choices_a_person_made(home: &ShortHome) -> Vec<(String, Option<Vec<u8>>)> {
+    let state = home.0.join(".bravebot");
+    let key = bravebot_agent::home::exact_key_for(
+        &home
+            .0
+            .join("work")
+            .canonicalize()
+            .expect("the directory the host works in"),
+    );
+    [
+        "model",
+        "effort",
+        &format!("project-effort/{key}"),
+        "settings.json",
+    ]
+    .iter()
+    .map(|name| ((*name).to_string(), std::fs::read(state.join(name)).ok()))
+    .collect()
+}
+
+/// BG-2, BG-3 (R6, R7), end to end: two sessions started with different models and levels, in one
+/// home, each ask for their own on the first turn. Neither is written to the stored model pick, the
+/// global or the project's effort level, or the settings file, so the one started second does not
+/// meet the first one's. Rejects a host that takes the choice from anything shared between
+/// sessions (the pick, a file in the state directory rather than the session's), one that writes
+/// the choice to a pick or to the project's level, and one that sends the stored level over the
+/// typed one.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn two_sessions_started_with_different_choices_each_use_their_own_and_write_no_pick() {
+    const SECOND: &str = "7d1e0c44-2a9b-4f63-8e15-5b3c9a0d6f21";
+
+    let gateway = a_gateway(r#"["tools", "reasoning", "reasoning_effort"]"#, |_| {
+        streamed("all done")
+    });
+    let home = ShortHome::new();
+    let state = home.0.join(".bravebot");
+    let key = {
+        std::fs::create_dir_all(home.0.join("work")).expect("the directory to work in");
+        bravebot_agent::home::exact_key_for(&home.0.join("work").canonicalize().expect("canonical"))
+    };
+    std::fs::create_dir_all(state.join("project-effort")).expect("the project levels");
+    std::fs::write(state.join("model"), "openrouter/stored-pick\n").expect("a model pick");
+    std::fs::write(state.join("effort"), "medium\n").expect("a global level");
+    std::fs::write(state.join(format!("project-effort/{key}")), "high\n").expect("a level");
+    for (id, choice) in [
+        (
+            SESSION_ID,
+            r#"{"model":"openrouter/first-pick","effort":"low"}"#,
+        ),
+        (
+            SECOND,
+            r#"{"model":"openrouter/second-pick","effort":"max"}"#,
+        ),
+    ] {
+        let job = state.join(format!("jobs/{id}"));
+        std::fs::create_dir_all(&job).expect("the entry's directory");
+        std::fs::write(job.join("launch-choice"), choice).expect("the choice");
+    }
+
+    let (mut first_host, first, _) = a_first_turn_of(&home, &gateway, SESSION_ID);
+    let before = the_choices_a_person_made(&home);
+    assert_eq!(
+        before[0].1.as_deref(),
+        Some(&b"openrouter/stored-pick\n"[..])
+    );
+    assert_eq!(before[1].1.as_deref(), Some(&b"medium\n"[..]));
+    assert_eq!(before[2].1.as_deref(), Some(&b"high\n"[..]));
+    assert!(before[3].1.is_some(), "the settings the host was given");
+    let (mut second_host, second, _) = a_first_turn_of(&home, &gateway, SECOND);
+
+    assert!(first.contains("first-pick"), "{first}");
+    assert!(!first.contains("second-pick"), "{first}");
+    assert!(!first.contains("stored-pick"), "{first}");
+    assert!(first.contains(r#""reasoning_effort":"low""#), "{first}");
+    assert!(second.contains("second-pick"), "{second}");
+    assert!(!second.contains("first-pick"), "{second}");
+    assert!(!second.contains("stored-pick"), "{second}");
+    assert!(second.contains(r#""reasoning_effort":"max""#), "{second}");
+    assert_eq!(
+        the_choices_a_person_made(&home),
+        before,
+        "a start changed a choice the person made"
+    );
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "7d1e0c44"]);
+    first_host.wait().ok();
+    second_host.wait().ok();
+}
+
+/// A session started with a choice (`openrouter/chosen-one`, level `low`) that has had one turn and
+/// was stopped, whose record is then made to hold another model, the one a server reports.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stopped_session_with_a_launch_choice(home: &ShortHome, gateway: &Gateway) {
+    let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+    std::fs::create_dir_all(&job).expect("the entry's directory");
+    std::fs::write(
+        job.join("launch-choice"),
+        r#"{"model":"openrouter/chosen-one","effort":"low"}"#,
+    )
+    .expect("the choice");
+    a_stopped_session_with_one_turn(home, gateway);
+    let sessions = home.0.join(".bravebot/sessions");
+    let record = the_tree_under(&sessions)
+        .into_keys()
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name == format!("{SESSION_ID}.json").as_str())
+        })
+        .expect("the record");
+    let record = sessions.join(record);
+    let mut kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).expect("the record")).expect("JSON");
+    assert!(kept["model"].is_string(), "{kept}");
+    kept["model"] = serde_json::json!("openrouter/the-recorded-one");
+    std::fs::write(&record, kept.to_string()).expect("the record with another model");
+    assert!(job.join("launch-choice").exists(), "a stop took the choice");
+}
+
+/// BG-2, BG-9 (R16, R18), end to end: `reply` from a terminal starts a stopped session that was
+/// started with a model and level, and the turn it runs asks for them. The session's record holds
+/// another model, which is not the one asked for. Rejects a restart that drops the choice (the
+/// configured model answers), one that takes the model from the record, and a stop or a reply that
+/// removes the file.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_reply_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with() {
+    let gateway = a_gateway(r#"["tools", "reasoning", "reasoning_effort"]"#, |_| {
+        streamed("all done")
+    });
+    let home = ShortHome::new();
+    a_stopped_session_with_a_launch_choice(&home, &gateway);
+
+    let output = in_a_terminal(
+        &home.0,
+        AT_A_GATEWAY,
+        &["reply", "3f2a9c1e", "and the tests"],
+    );
+    let (out, err) = said(&output);
+    let second = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| panic!("the reply never reached the gateway: {out}{err}"));
+    assert!(second.contains("and the tests"), "{second}");
+    assert!(second.contains("fix the build"), "{second}");
+    assert!(second.contains("chosen-one"), "{second}");
+    assert!(!second.contains("reasons-only"), "{second}");
+    assert!(!second.contains("the-recorded-one"), "{second}");
+    assert!(second.contains(r#""reasoning_effort":"low""#), "{second}");
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+}
+
+/// BG-2, BG-9 (R15, R18), end to end: `attach` from a terminal starts a stopped session that was
+/// started with a model and level, and the next turn, a reply sent to the process it started, asks
+/// for them and not for the configured model or the record's. Rejects an attach that starts the
+/// process without the choice.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_attach_that_starts_a_stopped_session_runs_on_the_choice_it_was_started_with() {
+    use std::os::unix::net::UnixStream;
+
+    let gateway = a_gateway(r#"["tools", "reasoning", "reasoning_effort"]"#, |_| {
+        streamed("all done")
+    });
+    let home = ShortHome::new();
+    a_stopped_session_with_a_launch_choice(&home, &gateway);
+
+    let output = in_a_terminal(&home.0, AT_A_GATEWAY, &["attach", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    let socket = home
+        .0
+        .join(format!(".bravebot/jobs/{SESSION_ID}/attach.sock"));
+    assert!(socket.exists(), "attach started nothing: {out}{err}");
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let mut stream = UnixStream::connect(&socket).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("timeout");
+        write!(stream, "{}\nreply\nand the tests\n", a_token(&socket)).expect("write");
+        let mut answer = String::new();
+        BufReader::new(stream)
+            .read_line(&mut answer)
+            .expect("an answer");
+        if answer.trim() == "ok" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the reply was never taken: {answer}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let second = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the reply reached the gateway");
+    assert!(second.contains("and the tests"), "{second}");
+    assert!(second.contains("chosen-one"), "{second}");
+    assert!(!second.contains("reasons-only"), "{second}");
+    assert!(!second.contains("the-recorded-one"), "{second}");
+    assert!(second.contains(r#""reasoning_effort":"low""#), "{second}");
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+}
+
+/// BACKEND-22, BG-2 (R23): a level typed when a background session was started, for a model the
+/// roster says reads none, is not sent, and the session says so, as a foreground run does. One the
+/// roster says does read it is sent. Rejects a host that sends the typed level to a model that
+/// reads none, one that withholds it without saying, and one that withholds it from a model that
+/// does read it.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_launch_level_for_a_model_that_reads_none_is_withheld_and_said_so() {
+    for (parameters, sent) in [
+        (r#"["tools", "reasoning"]"#, false),
+        (r#"["tools", "reasoning", "reasoning_effort"]"#, true),
+    ] {
+        let gateway = a_gateway(parameters, |_| streamed("all done"));
+        let home = ShortHome::new();
+        let job = home.0.join(format!(".bravebot/jobs/{SESSION_ID}"));
+        std::fs::create_dir_all(&job).expect("the entry's directory");
+        std::fs::write(job.join("launch-choice"), r#"{"effort":"low"}"#).expect("the choice");
+
+        let (mut host, first, shown) = a_first_turn_of(&home, &gateway, SESSION_ID);
+
+        assert_eq!(
+            first.contains(r#""reasoning_effort":"low""#),
+            sent,
+            "{parameters}: {first}"
+        );
+        assert_eq!(
+            shown.contains("reads no effort level"),
+            !sent,
+            "{parameters}: {shown}"
+        );
+        let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+        host.wait().ok();
+    }
 }
 
 /// BG-12, end to end: a process that keeps being killed while idle is started again three times
@@ -22502,8 +23352,20 @@ fn a_started_host_with(
     extra: &str,
     environment: &[(&str, &str)],
 ) -> (std::process::Child, PathBuf) {
+    a_started_host_for(home, gateway, extra, environment, SESSION_ID)
+}
+
+/// [`a_started_host_with`] for the session `id`, for a test that runs two sessions in one home.
+#[cfg(unix)]
+fn a_started_host_for(
+    home: &ShortHome,
+    gateway: &Gateway,
+    extra: &str,
+    environment: &[(&str, &str)],
+    id: &str,
+) -> (std::process::Child, PathBuf) {
     let state = home.0.join(".bravebot");
-    let job = state.join(format!("jobs/{SESSION_ID}"));
+    let job = state.join(format!("jobs/{id}"));
     std::fs::create_dir_all(&job).expect("the entry's directory");
     let mut settings: serde_json::Value =
         serde_json::from_str(&settings_for(gateway)).expect("settings");
@@ -22524,7 +23386,7 @@ fn a_started_host_with(
         .env("LLAMA_ARG_PORT", NO_LLAMA_SERVER_PORT)
         .envs(AT_A_GATEWAY.iter().copied())
         .envs(environment.iter().copied())
-        .args(["__bg-host", SESSION_ID])
+        .args(["__bg-host", id])
         .current_dir(&work)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -26520,8 +27382,8 @@ fn logs_of(scratch: &Scratch) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// DIAG-1, DIAG-2: a failed request leaves its host and status in a private file under the state
-/// directory, and nothing the server said or the run sent.
+/// DIAG-1, DIAG-2, DIAG-7: a failed request leaves its host, status and what it was for in a
+/// private file under the state directory, and nothing the server said or the run sent.
 #[test]
 fn a_failed_request_leaves_its_host_and_status_and_no_content_in_the_log() {
     let (scratch, port) = a_run_the_gateway_refuses("cli-running-log-written", &[]);
@@ -26531,6 +27393,11 @@ fn a_failed_request_leaves_its_host_and_status_and_no_content_in_the_log() {
     let text = std::fs::read_to_string(&logs[0]).expect("read the log");
     assert!(text.contains(&format!("host=127.0.0.1:{port}")), "{text}");
     assert!(text.contains("status=401"), "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("status=401") && line.contains("purpose=reply")),
+        "the refused reply is not written with what it was for: {text}"
+    );
     for kept in [
         "SERVER-SECRET-BODY",
         "placeholder-variable-key",
@@ -31164,6 +32031,88 @@ fn a_goal_run_whose_stderr_was_closed_still_finishes() {
     );
 }
 
+/// TOOL-8, CLI-35: a tool the planner loads in one round of a `--goal` run is offered from the first
+/// request of each round the judge sends the work back for, and the round after that still has it.
+/// The control is the first request of the run, which does not offer `repo_map`, and the request
+/// after the load, which does. The planner loads it in the first round only, and the judge sends the
+/// work back twice, so the third round's list can hold the tool only if the second round handed on
+/// the tool it was given as well as the ones it loaded.
+///
+/// Rejects a round made from the first round's task alone, which starts from the tools every turn
+/// starts with, and a round that hands on only the tools it loaded itself.
+#[test]
+fn a_tool_loaded_in_one_round_of_a_goal_run_is_offered_from_the_first_request_of_each_later_round()
+{
+    let planned = Arc::new(AtomicUsize::new(0));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let gateway = a_gateway(r#"["tools"]"#, move |body| {
+        if body.contains(THE_JUDGES_WORDS) {
+            let at = checks.fetch_add(1, Ordering::SeqCst);
+            let verdict = if at < 2 {
+                "NOT MET\nnot yet"
+            } else {
+                "MET\ndone"
+            };
+            return framed(
+                serde_json::json!({"role": "assistant", "content": verdict}),
+                "stop",
+                (7, 3),
+            );
+        }
+        if planned.fetch_add(1, Ordering::SeqCst) == 0 {
+            return framed(
+                serde_json::json!({"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call-1", "type": "function", "function": {
+                        "name": "load_tool",
+                        "arguments": r#"{"name":"repo_map","why":"to map the code"}"#}}]}),
+                "tool_calls",
+                (8, 1),
+            );
+        }
+        framed(
+            serde_json::json!({"role": "assistant", "content": "a round done"}),
+            "stop",
+            (10, 2),
+        )
+    });
+
+    let (output, requests) = a_goal_run("cli-running-goal-loaded-tools", &gateway, &[]);
+
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let planner: Vec<&String> = requests
+        .iter()
+        .filter(|body| !body.contains(THE_JUDGES_WORDS))
+        .collect();
+    assert_eq!(
+        planner.len(),
+        4,
+        "the load, then an answer, then a request for each of the two rounds sent back: {stderr}"
+    );
+    let offers = |at: usize| tools_offered_by(planner[at]).contains(&"repo_map".to_string());
+    assert!(
+        !offers(0),
+        "the control: the first request offered repo_map before it was loaded"
+    );
+    assert!(
+        offers(1),
+        "the control: the request after the load did not offer repo_map"
+    );
+    assert!(
+        planner[2].contains("The stopping condition for this session has not been met"),
+        "the third request is not the second round's first: {}",
+        planner[2]
+    );
+    assert!(
+        offers(2),
+        "the second round's first request did not offer the tool the first round loaded"
+    );
+    assert!(
+        offers(3),
+        "the third round's first request did not offer the tool the first round loaded"
+    );
+}
+
 /// CLI-35: the words after `--bg` are one prompt, so a `--goal` among them is refused, by name,
 /// rather than sent to the session as text with no condition in force.
 ///
@@ -31181,7 +32130,7 @@ fn a_goal_is_refused_where_a_background_session_starts() {
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("--bg takes a prompt and no other option") && stderr.contains("--goal"),
+        stderr.contains("before its prompt and no other option") && stderr.contains("--goal"),
         "{stderr}"
     );
     assert!(stdout.is_empty(), "{stdout}");
@@ -31683,6 +32632,148 @@ fn the_command_lines_own_prompt_is_the_first_turn() {
     let sent = bodies(&gateway);
     assert!(sent[0].contains("COMMAND-WORDS"));
     assert!(sent[1].contains("COMMAND-WORDS") && sent[1].contains("LINE-WORDS"));
+}
+
+/// The names of the tools a chat request offers, in the order it lists them.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tools_offered_by(body: &str) -> Vec<String> {
+    let request: serde_json::Value = serde_json::from_str(body).expect("a request body is JSON");
+    request["tools"]
+        .as_array()
+        .expect("a request carries tools")
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// A gateway whose model loads `repo_map` with `load_tool` on its first request, says it is done on
+/// its second, and answers every request after that with the same words. `repo_map` is held back
+/// from a turn's list, so a request offers it only after a load.
+fn a_gateway_that_loads_repo_map_once() -> Gateway {
+    a_gateway_following(
+        vec![
+            Model::Calls(
+                "load_tool",
+                r#"{"name":"repo_map","why":"to map the code"}"#.to_string(),
+            ),
+            Model::Words("done"),
+        ],
+        None,
+    )
+}
+
+/// TOOL-8, CLI-36: a tool a line loaded is offered from the first request of each later line, whether
+/// the run records its session or is incognito and carries it in memory, and the later lines hand it
+/// on again. The control is the first request of the run, which does not offer the tool, and the
+/// second, which does. The faults it rejects are a turn after the first that starts from the
+/// command line's own task and so offers only the tools every turn starts with, and a record
+/// rewritten with the list of the turn that did not load the tool, which the third line shows.
+#[test]
+fn a_tool_loaded_on_one_line_is_offered_from_the_first_request_of_each_later_line() {
+    for (name, flags) in [
+        ("recorded", &["--trust-input-lines"][..]),
+        ("incognito", &["--trust-input-lines", "--incognito"][..]),
+    ] {
+        let gateway = a_gateway_that_loads_repo_map_once();
+        let scratch = Scratch::new(&format!("cli-lines-loaded-tools-{name}"))
+            .with_settings(&settings_for(&gateway));
+
+        let mut run = LinesRun::start(&scratch, flags);
+        run.send(&prompt_line("LOAD-WORDS"));
+        run.until(|line| line.get("event").is_none());
+        run.send(&prompt_line("SECOND-WORDS"));
+        run.until(|line| line.get("event").is_none());
+        run.send(&prompt_line("THIRD-WORDS"));
+        let (_, status, stderr) = run.finish();
+        assert_eq!(status, Some(0), "{name}: {stderr}");
+
+        let sent = bodies(&gateway);
+        assert_eq!(sent.len(), 4, "{name}: {sent:?}");
+        let offers = |at: usize| tools_offered_by(&sent[at]).contains(&"repo_map".to_string());
+        assert!(
+            !offers(0),
+            "{name}: the control: the first request offered repo_map before it was loaded"
+        );
+        assert!(
+            offers(1),
+            "{name}: the control: the request after the load did not offer repo_map"
+        );
+        assert!(
+            offers(2),
+            "{name}: the second line's first request did not offer the tool the first loaded"
+        );
+        assert!(
+            offers(3),
+            "{name}: the third line's first request did not offer the tool the first loaded"
+        );
+    }
+}
+
+/// TOOL-8: a tool a line loaded in a plain terminal session is offered from the first request of the
+/// next line the person types. The control is the first request, which does not offer the tool, and
+/// the second, which does. The fault it rejects is a plain session that starts each line from the
+/// tools every line starts with.
+#[cfg(unix)]
+#[test]
+fn a_tool_loaded_on_one_plain_line_is_offered_from_the_first_request_of_the_next() {
+    let gateway = a_gateway_that_loads_repo_map_once();
+    let scratch = Scratch::new("cli-plain-loaded-tools").with_settings(&settings_for(&gateway));
+    in_a_terminal_conversing(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--plain", "--dangerously-skip-permissions"],
+        &[("> ", "load it\n"), ("> ", "and again\n")],
+    );
+    let sent = bodies(&gateway);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    let offers = |at: usize| tools_offered_by(&sent[at]).contains(&"repo_map".to_string());
+    assert!(
+        !offers(0),
+        "the control: the first request offered repo_map before it was loaded"
+    );
+    assert!(
+        offers(1),
+        "the control: the request after the load did not offer repo_map"
+    );
+    assert!(
+        offers(2),
+        "the next line's first request did not offer the tool the first line loaded"
+    );
+}
+
+/// TOOL-8: a process that carries on a recorded session with `--continue` offers a tool the session
+/// loaded from its first request. The control is the first process, which does not offer it until
+/// the load. The faults it rejects are a record written without the loaded names and a continued
+/// run that starts from the tools every run starts with.
+#[test]
+fn a_continued_run_offers_the_tool_the_session_loaded_from_its_first_request() {
+    let gateway = a_gateway_that_loads_repo_map_once();
+    let scratch = Scratch::new("cli-continue-loaded-tools").with_settings(&settings_for(&gateway));
+    let _ = requests(&gateway);
+    let (output, stdout, stderr) =
+        a_recorded_run(&scratch, &["--trust-workspace", "-p", "LOAD-WORDS"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let first = requests(&gateway);
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        !tools_offered_by(&first[0]).contains(&"repo_map".to_string()),
+        "the control: the first request offered repo_map before it was loaded"
+    );
+    assert!(
+        tools_offered_by(&first[1]).contains(&"repo_map".to_string()),
+        "the control: the request after the load did not offer repo_map"
+    );
+
+    let continued =
+        the_first_request_of_a_process(&gateway, &scratch, &["--continue", "-p", "NEXT-WORDS"]);
+    assert!(
+        continued.contains("LOAD-WORDS"),
+        "--continue did not carry the session: {continued}"
+    );
+    assert!(
+        tools_offered_by(&continued).contains(&"repo_map".to_string()),
+        "the continued run's first request did not offer the tool the session loaded"
+    );
 }
 
 /// TURN-16, ASK-7: a one-shot run puts no question to anybody, so the planner is told to say in its

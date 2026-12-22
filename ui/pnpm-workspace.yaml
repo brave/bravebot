@@ -1,6 +1,11 @@
 allowBuilds:
   esbuild: false
 
+# Electron tooling still imports the default export that plist 5 removed.
+# Remove this patch with the plist override below.
+patchedDependencies:
+  plist@5.0.1: patches/plist@5.0.1.patch
+
 overrides:
 # @electron/packager reaches glob and minimatch through @electron/asar, and glob 9 to 14.0.1
 # (GHSA-3g3m-2fjr-6pw4) and minimatch 7 to 11.0.0 (GHSA-g3hv-75wg-m249) carry advisories. 14.0.2 and
@@ -14,6 +19,10 @@ overrides:
 # on Windows when spawning batch files). 7.1.0 fixes it. Remove this once the Electron tooling
 # depends on 7.1.0 or later.
   "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0"
+
+# plist 5.0.1 fixes uncontrolled recursion in the binary parser (GHSA-rwwr-mcmf-whxp).
+# Remove once @electron/packager, @electron/osx-sign and @electron/universal use it or later.
+  "plist@<5.0.1": "5.0.1"
 
 # Known high advisories the dependency tree still carries; braces and picomatch (GHSA-fc5q-39xc-vjpf,
 # a ReDoS in extglob matching, reached through build-time tooling) have no patched release.

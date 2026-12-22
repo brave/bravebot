@@ -114,7 +114,9 @@ more than the 10 MB cap (`MAX_PASTED_IMAGE_BYTES` in the agent crate) that the t
 Anything else, or a list of any other shape, refuses the send rather than starting a turn without
 the picture.
 
-A picture a tool read has one way into the planner's context, and it is not this one.
+A picture a tool read has two ways into the planner's context, and neither is this one. A file under
+a label the trust map calls trusted is attached to the next request with no grant
+([READ-5](tools/read-file.md#READ-5)), because a person vouched for that directory. Otherwise
 [VET-4](tools/vet-content.md#VET-4)'s `vet_content` lets one picture through where a person handed a
 copy of it said yes, where auto-vetting took a check's safe verdict as the answer, or where a run
 bypassing permissions answered for them. That route does not come through here and widens nothing

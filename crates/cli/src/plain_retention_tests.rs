@@ -51,8 +51,10 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         inbox: None,
         courier: None,
         auto_vetting: false,
+        quarantine_off: false,
         kept: None,
         injected_facts: Default::default(),
+        loaded_tools: Vec::new(),
         event_read: None,
     }
 }

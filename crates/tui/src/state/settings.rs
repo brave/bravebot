@@ -186,6 +186,16 @@ impl Session {
         }
     }
 
+    /// What a session with quarantine off says when it opens: once, in the transcript, before the
+    /// first slot can reach the planner. A session with quarantine on says nothing. `/status`
+    /// says it for the rest of the session, since a note scrolls away.
+    pub fn say_quarantine_off(&mut self) {
+        if !self.quarantine_off {
+            return;
+        }
+        self.note(bravebot_agent::report::quarantine_off_notice());
+    }
+
     /// The one line for entering bypass with auto-vetting on, from a mode that was not bypass.
     fn say_bypass_screens(
         &mut self,
@@ -817,18 +827,9 @@ impl Session {
     /// Say what became of a recorded pick that [`bravebot_agent::backend::pick`] set aside or
     /// refused (BACKEND-47).
     fn note_pick(&mut self, pick: &bravebot_agent::backend::Pick) {
-        match pick {
-            bravebot_agent::backend::Pick::SetAside(model) => {
-                self.note(t!(session_model_pick_set_aside, model = model.as_str()));
-            }
-            bravebot_agent::backend::Pick::Refused { recorded, reason } => {
-                self.note(t!(
-                    session_model_pick_refused,
-                    model = recorded.as_str(),
-                    reason = reason.as_str()
-                ));
-            }
-            bravebot_agent::backend::Pick::Absent | bravebot_agent::backend::Pick::InForce(_) => {}
+        if let Some(said) = bravebot_session::store::pick_said(pick, str::to_string, str::to_string)
+        {
+            self.note(said);
         }
     }
 
@@ -958,6 +959,18 @@ impl Session {
     /// Whether a check that finds nothing may promote a slot without the person being asked.
     pub fn auto_vetting(&self) -> bool {
         self.vetting
+    }
+
+    /// Put the session's quarantine value in force: the one its record holds, which
+    /// [`bravebot_session::store::quarantine_off_for`] settled from the home setting for a new
+    /// session and from the record for a resumed one. Called once, where the record is opened.
+    pub fn adopt_quarantine_off(&mut self, off: bool) {
+        self.quarantine_off = off;
+    }
+
+    /// Whether quarantine is off for this session, as its record says.
+    pub fn quarantine_off(&self) -> bool {
+        self.quarantine_off
     }
 
     /// Record the answer about auto-vetting the person gave at a prompt.

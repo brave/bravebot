@@ -668,6 +668,13 @@ pub struct Seeded {
     /// seconds. The delegate does not end at it; the delegates it starts are checked against it
     /// (DELEGATE-29). Copied from the parent's clock reading, never from anything read.
     pub deadline: Option<std::time::Instant>,
+    /// The slot of a named pool the task holds while its delegate runs, for a task of a board that
+    /// names one (DELEGATE-63). Held by the delegate's thread and dropped as it ends by any route,
+    /// which gives the slot to the oldest waiter. Never read.
+    pub pool_ticket: Option<crate::pools::Ticket>,
+    /// Whether the spawning turn's session has quarantine off. Read from the parent's policy by
+    /// [`seed`], so a delegate runs as its parent does and never reads the setting itself.
+    pub quarantine_off: bool,
 }
 
 /// How long a delegate waits for the first delegate of its call to have its first request
@@ -730,7 +737,21 @@ impl Drop for EndsItsTask<'_> {
     fn drop(&mut self) {
         let unread = self.stop.finish_guidance();
         if let Some(team) = &self.team {
-            team.mail.ended(team.id);
+            // What was accepted for this task and never read is recorded as such, so the trail
+            // shows accepted-and-undelivered apart from delivered (DELEGATE-56).
+            for lost in team.mail.ended(team.id) {
+                let sent = bravebot_core::message::TeamSent {
+                    from: lost.from,
+                    to: Some(lost.to),
+                    label: lost.label,
+                    length: lost.length,
+                    outcome: "accepted-undelivered",
+                };
+                self.sink.emit(bravebot_core::event::Event::GatePassed {
+                    gate: "message",
+                    detail: sent.detail(),
+                });
+            }
         }
         for length in unread {
             record_guidance(self.sink, self.id, length, "returned");
@@ -883,6 +904,10 @@ pub struct Ended {
     /// result for the reason the record above is: a delegate that stopped part way has still left
     /// the files it changed, and the turn that spawned it tells the person about them (TURN-4).
     pub(crate) worked: crate::turn::Worked,
+    /// The model and level the driver resolved for its requests, or `None` where it was refused
+    /// before it sent one, for the record of its end (TRACE-8). Set from the spec and the
+    /// spawning turn's values, never from anything the delegate read.
+    pub ran_on: Option<bravebot_core::delegate::RanOn>,
 }
 
 /// Settle everything a delegate needs from the run that spawned it.
@@ -910,6 +935,8 @@ pub fn seed<S: Sink>(
         reports: Vec::new(),
         team: None,
         deadline: None,
+        pool_ticket: None,
+        quarantine_off: policy.quarantine_is_off(),
     }
 }
 
@@ -1004,8 +1031,8 @@ pub fn run(
         .map(|written| (written, config.model_named(written)));
     // The machine-level layer first, as the addressed route asks it: a model this machine does not
     // request is refused whatever its credentials are, and nothing is started for it (BACKEND-48).
-    if let Some((written, _)) = &definition_model
-        && let Some((file, why)) = config.model_refused(written)
+    if let Some((written, resolved)) = &definition_model
+        && let Some((file, why)) = config.model_refused(resolved)
     {
         let said = t!(
             delegate_model_refused,
@@ -1023,6 +1050,7 @@ pub fn run(
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
+            ran_on: None,
         };
     }
     // A name qualified with a service bravebot knows and no block of that id would reach Brave's
@@ -1048,6 +1076,7 @@ pub fn run(
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
+            ran_on: None,
         };
     }
     // Refused rather than run on the turn's model, which would spend past a boundary the definition
@@ -1070,6 +1099,7 @@ pub fn run(
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
+            ran_on: None,
         };
     }
     let delegate_model = definition_model
@@ -1084,6 +1114,12 @@ pub fn run(
         .effort()
         .and_then(bravebot_aichat::protocol::Effort::named)
         .or(effort);
+    // What the end record names (TRACE-8): the values resolved above, which the spec and the
+    // spawning turn set.
+    let ran_on = bravebot_core::delegate::RanOn {
+        model: delegate_model.clone(),
+        effort: delegate_effort.map(|level| level.as_str().to_string()),
+    };
 
     // The mode is the spawning turn's, and inherited rather than chosen: a delegate is that turn's
     // own work done elsewhere, so a session that is planning must not have writes happening inside
@@ -1102,6 +1138,7 @@ pub fn run(
         .with_permissions(seeded.permissions.clone())
         .with_permission_mode(permission_mode)
         .with_auto_vetting(auto_vetting)
+        .with_quarantine_off(seeded.quarantine_off)
         .with_attribution(attribution.clone())
         .with_system_prompts(crate::turn::SystemPrompts {
             replacing: None,
@@ -1119,7 +1156,10 @@ pub fn run(
     task.every_tool_in_full = seeded.every_tool_in_full;
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();
-    task.team = seeded.team.clone();
+    task.team = seeded
+        .team
+        .clone()
+        .map(|team| team.stoppable_by(seeded.stop.clone()));
     task.spawn_deadline = seeded.deadline;
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has
@@ -1179,6 +1219,7 @@ pub fn run(
                 rounds,
                 took: began.elapsed(),
                 worked,
+                ran_on: Some(ran_on),
             };
         }
     };
@@ -1225,6 +1266,7 @@ pub fn run(
         rounds,
         took: began.elapsed(),
         worked,
+        ran_on: Some(ran_on),
     }
 }
 
@@ -1266,6 +1308,63 @@ mod tests {
                 detail: "person to delegate d7, 6 character(s), labelled (T,pub): returned".into(),
             }]
         );
+    }
+
+    /// DELEGATE-56. A message accepted for a task whose delegate ends before its request is dropped
+    /// unread, and the trail keeps one entry for it with the outcome `accepted-undelivered`, naming
+    /// the sender's and the receiver's delegate numbers and the length in characters, and none of the
+    /// words.
+    ///
+    /// Rejects: a dropped message that leaves no entry, an entry that names the wrong delegate or a
+    /// byte length for multibyte text, one that carries the words, and one for a message that was
+    /// delivered.
+    #[test]
+    fn a_message_held_for_a_task_that_ends_is_recorded_as_accepted_undelivered_without_its_words() {
+        use bravebot_core::delegate::DelegateId;
+        let mail = std::sync::Arc::new(crate::messages::TeamMail::new(vec![
+            "one".to_string(),
+            "two".to_string(),
+        ]));
+        mail.started("one", DelegateId::nth(1));
+        mail.started("two", DelegateId::nth(2));
+        let words = "révise SECRET-WORDS";
+        mail.send_under(
+            "one",
+            "two",
+            DelegateId::nth(1),
+            bravebot_core::label::Label::trusted_public(),
+            words,
+        );
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        drop(EndsItsTask {
+            team: Some(crate::messages::Team::new(
+                std::sync::Arc::clone(&mail),
+                "two",
+                DelegateId::nth(2),
+            )),
+            stop: &stop,
+            id: DelegateId::nth(2),
+            sink: &mut sink,
+        });
+        let detail = format!(
+            "a message of {} character(s) from delegate d1 to delegate d2, labelled (T,pub): \
+             accepted-undelivered",
+            words.chars().count()
+        );
+        assert_eq!(
+            sink.events(),
+            &[bravebot_core::event::Event::GatePassed {
+                gate: "message",
+                detail: detail.clone(),
+            }]
+        );
+        assert!(
+            !detail.contains("SECRET") && !detail.contains("révise"),
+            "the entry carries the words: {detail}"
+        );
+        assert_eq!(mail.accounting("one", "two").undelivered, 1);
+        assert!(mail.take("two").is_empty());
     }
 
     /// The middle of a delegate's prompt is the planner's own, so guidance improved for one is

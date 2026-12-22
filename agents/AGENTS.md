@@ -1,18 +1,29 @@
 # bravebot
 
 A general-purpose agent resistant to prompt injection. The guarantee is structural: untrusted
-content can be carried and written, but it can never decide what happens.
+content can be carried and written, but in a session that has quarantine on it can never decide what
+happens.
 
 ## The rule that overrides everything
 
-**The driver and the planner NEVER have untrusted content in their context.**
+**In every session, the driver and the planner NEVER have untrusted content in their context,
+unless the person turned quarantine off in their own `~/.bravebot/settings.json` before that
+session started, or started the session with `--dangerously-disable-quarantine`.**
 
 The whole repository is predicated on this. It is not a matter of degree, not a matter of the model
-behaving well, and not "influenced but unable to act". Untrusted content does not enter either
-context at all.
+behaving well, and not "influenced but unable to act". In a session with quarantine on, untrusted
+content does not enter either context at all.
+
+The one exception is the person's own choice, written in [QUARANTINE](docs/specs/quarantine-off.md).
+The key that turns quarantine off is read from `~/.bravebot/settings.json` only, before the session
+starts, and from no other file, tool result, content or prompt. The one flag that does the same is
+`--dangerously-disable-quarantine`, which the person types when starting a new session. A session that opened with
+quarantine on cannot turn it off. A session with it off is recorded once in the audit trail, and the terminal client, the plain client, a one-shot run and ACP say so at the start.
+Nothing else in this repository may weaken the rule, and no code path may read the key from
+untrusted bytes or from a layer that a checkout or an administrator's file can write.
 
 The driver is the Rust code here, meaning `bravebot-core` and `bravebot-agent` both. The planner is
-the model. Neither receives untrusted bytes.
+the model. In a session with quarantine on, neither receives untrusted bytes.
 
 - The driver may **carry** untrusted content and **hand it to** an effect without ever seeing it.
 - The driver may **not branch** on it: no `if`, `match`, comparison, or early return whose
@@ -20,8 +31,8 @@ the model. Neither receives untrusted bytes.
 - Moving such a branch from `bravebot-agent` into `bravebot-core` does not fix it. `bravebot-core`
   is the driver too, and relocating a decision is not the same as removing it.
 
-Never weaken this statement. If an implementation cannot satisfy it, the implementation is wrong.
-Do not restate the rule to match the code.
+Never weaken this statement beyond the exception above. If an implementation cannot satisfy it, the
+implementation is wrong. Do not restate the rule to match the code.
 
 ## Checking a diff against it
 

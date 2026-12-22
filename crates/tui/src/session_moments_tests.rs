@@ -251,14 +251,11 @@ fn a_plugin_hook_at_the_start_is_asked_after_the_screen_is_up_and_runs_after_the
 #[test]
 fn a_plugin_question_is_put_only_with_an_empty_box_and_no_sessions_screen() {
     let mut session = Session::new("none");
-    assert!(
-        may_put_a_plugin_question(&session),
-        "an empty box was not served"
-    );
+    assert!(may_put_a_question(&session), "an empty box was not served");
 
     session.paste("half a sentence");
     assert!(
-        !may_put_a_plugin_question(&session),
+        !may_put_a_question(&session),
         "a question was put over a draft"
     );
 
@@ -268,7 +265,7 @@ fn a_plugin_question_is_put_only_with_an_empty_box_and_no_sessions_screen() {
     );
     assert!(over_the_sessions_screen.input().is_empty());
     assert!(
-        !may_put_a_plugin_question(&over_the_sessions_screen),
+        !may_put_a_question(&over_the_sessions_screen),
         "a question was put over the Sessions screen"
     );
 }

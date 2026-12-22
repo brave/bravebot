@@ -111,6 +111,9 @@ pub use turns::with_submitted_attachments;
 pub(crate) use turns::progress_of_a_turn;
 use turns::*;
 
+mod voice;
+use voice::*;
+
 /// How long to wait for a key before redrawing. Short enough that a status change appears
 /// promptly, long enough not to spin.
 const POLL: Duration = Duration::from_millis(100);
@@ -228,6 +231,7 @@ fn status_report(
             bravebot_agent::home::profile().as_deref(),
         ),
         auto_vetting: session.auto_vetting(),
+        quarantine_off: session.quarantine_off(),
         turns: session.turns,
         tokens: session.tokens,
         tokens_in_flight: session.running_tokens(),
@@ -416,6 +420,7 @@ fn carry_out_while_working(
         }),
         Action::ChooseEffort(scope) => open_effort_picker(session, scope),
         Action::ChooseEditing => open_editing_picker(session),
+        action if voice::try_carry_out_while_working(session, beside.config, &action) => {}
         action => return act_while_working(session, action, crate::clipboard::paste),
     }
     Action::None
@@ -613,6 +618,9 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     }
     if let Some(word) = argument_to(line, CRASH_REPORTS_COMMAND) {
         return Action::CrashReports(word.to_string());
+    }
+    if let Some(word) = argument_to(line, VOICE_COMMAND) {
+        return Action::Voice(word.to_string());
     }
     if line.trim() == CONFIG_COMMAND {
         return Action::ChooseEditing;
@@ -2172,6 +2180,9 @@ impl RunSettings {
             .with_confined_runs(true)
             .asking_about_unconfined(true)
             .with_sandbox_mode(session.live_sandbox_mode())
+            // The value the session's record holds, so a turn of a resumed session never reads
+            // today's setting.
+            .with_quarantine_off(session.quarantine_off())
     }
 }
 
@@ -2773,7 +2784,14 @@ fn begin_session(
                 workspace.root(),
                 bravebot_session::sessions::Front::Terminal,
                 bravebot_stamp::BUILD,
-            ),
+            )
+            // A new session reads the home setting once, here, and stores it in its record; a
+            // resumed one reads its record below and never the setting.
+            .with_quarantine_off(bravebot_session::store::quarantine_off_for(
+                false,
+                false,
+                settings.quarantine_off(),
+            )),
             // A session that was never asked vouches for nothing, exactly as with the map.
             TrustedPrograms::new(),
         ),
@@ -2784,6 +2802,9 @@ fn begin_session(
             }
         }
     };
+    // The record's own value, whichever way the session began: for a new one what the setting said a
+    // moment ago, for a resumed one what it said when the session was created.
+    session.adopt_quarantine_off(stored.quarantine_off());
 
     // Settled once, before any turn. Nothing means the user left at the question, and a session
     // they never agreed to have must not begin behind it.
@@ -2853,6 +2874,8 @@ fn begin_session(
     // the first slot reaches it, since the one thing a person cannot read off the transcript is a
     // question that was never put. `/status` says it too, for the rest of the session.
     session.say_vetting_in_force();
+    // Beside it, once, and only where quarantine is off for this session.
+    session.say_quarantine_off();
     open_requested_directories(
         terminal,
         &mut session,
@@ -3050,11 +3073,12 @@ fn plugin_command<A: bravebot_agent::plugins::Asker + ?Sized>(
     after_a_plugin_command(changed.as_ref(), home, opened_in, session, watching);
 }
 
-/// Whether a question about a plugin's `file-changed` entry may be put now: the box holds no draft,
-/// so a key typed into it is never taken as the answer, and the Sessions screen is not what is on
-/// the screen. The event loop needs a real terminal, so this is the condition it tests, named so a
-/// test can reach it.
-fn may_put_a_plugin_question(session: &Session) -> bool {
+/// Whether a question the loop puts of its own accord, one about a plugin's `file-changed` entry or
+/// about a task a voice model handed over, may be put now: the box holds no draft, so a key typed
+/// into it is never taken as the answer, and the Sessions screen is not what is on the screen.
+/// Decided from the box and the screen alone, never from what is waiting to be asked. The event loop
+/// needs a real terminal, so this is the condition it tests, named so a test can reach it.
+fn may_put_a_question(session: &Session) -> bool {
     session.input().is_empty() && !session.showing_sessions()
 }
 
@@ -3122,8 +3146,47 @@ fn event_loop(
     let mut face_held = crate::avatar::look_now();
     // The request for a suggestion that has gone out and not yet answered, if one has (INPUT-43).
     let mut suggesting: Option<Suggesting> = None;
+    // A task the voice model handed over, held until its question may be put. Its question waits
+    // for an empty box, as a plugin's does, so a key typed into a draft is never taken as the answer.
+    let mut voice_task: Option<voice::DelegatedVoiceTask> = None;
 
     loop {
+        voice::hand_the_rules_to_voice(&mut session, &answers.rules.permissions);
+        if let Some(delegated) =
+            voice::voice_task_to_ask(&mut session, &mut voice_task, &mut needs_draw)
+        {
+            if needs_draw {
+                redraw(terminal, &mut session)?;
+                drawn_at = Instant::now();
+            }
+            let answer =
+                crate::confirm::ask_voice_task(terminal, session.wheel_rows(), &delegated.task);
+            // The turn starts only after a yes, and a declined task is answered with the driver's
+            // own sentence so the voice session leaves the delegated state.
+            let before = session.transcript.len();
+            let Some((call_id, prompt)) = voice::settle_voice_task(&mut session, delegated, answer)
+            else {
+                needs_draw = true;
+                continue;
+            };
+            let mut held = Held {
+                session: &mut session,
+                conversation: &mut conversation,
+                stored: &mut stored,
+                answers: &mut answers,
+                workspace: &mut workspace,
+                scratch: &mut scratch,
+                settings: &settings,
+                run_settings: &run_settings,
+            };
+            suggesting = held.submit_with_author(terminal, config, prompt, Wrote::AVoiceModel)?;
+            let summary = held.session.voice_task_summary_since(before);
+            if let Some(handle) = held.session.voice_handle() {
+                handle.complete_task(call_id, summary);
+            }
+            needs_draw = true;
+            continue;
+        }
         settle_between_frames(
             &mut session,
             config,
@@ -3140,7 +3203,7 @@ fn event_loop(
         // not over the Sessions screen. It waits, with the thread, until then. The decision is the
         // one every moment's plugin hook goes through (PLUGIN-7).
         if let Some(watching) = watching.as_ref()
-            && may_put_a_plugin_question(&session)
+            && may_put_a_question(&session)
         {
             let mut asking = crate::confirm::TerminalConfirmer::new(terminal, session.wheel_rows());
             needs_draw |= watching.serve(&mut asking);
@@ -3283,6 +3346,11 @@ fn event_loop(
                 &word,
                 &bravebot_config::Managed::load(),
             ),
+            Action::Voice(argument) => {
+                handle_voice_command(held.session, config, &argument);
+            }
+            Action::ToggleVoice => toggle_voice(held.session, config),
+            Action::ToggleVoiceMute => toggle_mute(held.session),
             Action::ChooseEditing => choose_editing(terminal, held.session),
             Action::AddDirectory(directory) => held.add_directory_command(&directory),
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),

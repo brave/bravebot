@@ -87,7 +87,10 @@ pub(crate) fn print_help() {
             "bravebot trigger serve [--port <n>]",
             t!(cli_usage_trigger_serve),
         ),
-        ("bravebot --bg <prompt>", t!(cli_usage_bg)),
+        (
+            "bravebot --bg [--model <name>] [--effort <level>] <prompt>",
+            t!(cli_usage_bg),
+        ),
         ("bravebot attach <id>", t!(cli_usage_attach)),
         ("bravebot reply <id> <prompt>", t!(cli_usage_reply)),
         ("bravebot auth login [way]", t!(cli_usage_auth_login)),
@@ -201,6 +204,10 @@ pub(crate) fn print_help() {
         ("--safe", t!(cli_option_safe)),
         ("--locked", t!(cli_option_locked)),
         ("--vet", t!(cli_option_vet)),
+        (
+            "--dangerously-disable-quarantine",
+            t!(cli_option_dangerously_disable_quarantine),
+        ),
         ("--accept-edits", t!(cli_option_accept_edits)),
         ("--auto", t!(cli_option_auto)),
         (

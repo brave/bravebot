@@ -170,6 +170,33 @@ fn standing_vetting(hosted: bool, resolved: bool) -> bool {
     !hosted && resolved
 }
 
+/// Whether quarantine is off for a session, given the value its record holds when it is started
+/// again (`None` for a new session) and the settings of the day: the stored value for a session
+/// started again, the home layer's setting for a new one. Every client that decides it calls this.
+pub(crate) fn quarantine_off_of(
+    stored: Option<bool>,
+    settings: &bravebot_config::Settings,
+) -> bool {
+    bravebot_session::store::quarantine_off_for(
+        stored.is_some(),
+        stored.unwrap_or(false),
+        settings.quarantine_off(),
+    )
+}
+
+/// The line a client says after the flags line, given whether the session has quarantine off
+/// (`bravebot_session::store::quarantine_off_for`): the notice for a session that has it off, and
+/// nothing for one that has it on.
+pub(crate) fn quarantine_off_line(quarantine_off: bool) -> Option<String> {
+    quarantine_off.then(|| {
+        t!(
+            cli_notice,
+            notice = bravebot_agent::report::quarantine_off_notice()
+        )
+        .to_string()
+    })
+}
+
 /// The prompt line, the answers, what is said beside the work, and where a background session's
 /// turns are kept.
 type Streams = (
@@ -191,6 +218,8 @@ struct HostedStart {
     courier: Option<std::sync::Arc<dyn bravebot_agent::messages::Courier>>,
     /// The process that ran this session before ended in the middle of a turn (BG-12).
     interrupted: bool,
+    /// The model and level typed when the session was started (BG-2).
+    choice: bravebot_session::jobs::LaunchChoice,
 }
 
 impl HostedStart {
@@ -201,6 +230,9 @@ impl HostedStart {
             inbox: hosting.map(|hosting| std::sync::Arc::clone(&hosting.inbox)),
             courier: hosting.map(|hosting| std::sync::Arc::clone(&hosting.courier)),
             interrupted: hosting.is_some_and(|hosting| hosting.after_an_interruption),
+            choice: hosting
+                .map(|hosting| hosting.choice.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -266,6 +298,13 @@ fn permissions_for_a_start(
         true => bravebot_agent::permissions::for_an_unattended_run(settings, profile, root),
         false => bravebot_agent::permissions::from_settings(settings, profile, root),
     }
+}
+
+/// The model a background session was started with, resolved as every other route to a model is
+/// ([`Config::model_named`]), so a tier word reaches the service as the model it names and the
+/// refusal check judges the model that is requested (BG-2).
+fn typed_model(config: &Config, typed: Option<&str>) -> Option<String> {
+    typed.map(|name| config.model_named(name))
 }
 
 /// The model this session asks for, where one was recorded, and the recorded pick that was set
@@ -670,6 +709,7 @@ fn resume_and_vouch<R: BufRead, W: Write>(
         Option<bravebot_session::sessions::Record>,
         Option<Kept>,
         TrustStore,
+        bool,
     ),
     ExitCode,
 > {
@@ -680,6 +720,13 @@ fn resume_and_vouch<R: BufRead, W: Write>(
     // Not put again to a session that is started again: the map in its record is the answer it was
     // given, as it is for a resumed foreground session.
     let resumed = id.and_then(|id| bravebot_session::sessions::load(workspace.root(), id));
+    // Whether quarantine is off for this session: the stored value for a session started again, the
+    // home layer's setting for a new one. Decided once, here, by the function every front end calls,
+    // and stored with a new session so a later resume reads it back.
+    let quarantine_off = quarantine_off_of(
+        resumed.as_ref().map(|record| record.quarantine_off),
+        settings,
+    );
     // The names the file tools had reached, so the nested instructions and path-scoped rules they
     // loaded are in force from the first prompt (INSTR-14, INSTR-16).
     if let Some(record) = resumed.as_ref() {
@@ -689,7 +736,7 @@ fn resume_and_vouch<R: BufRead, W: Write>(
     // any server is reached: a session started again for a record a terminal holds is refused,
     // since two processes would write one record (SESSION-38).
     let kept = match id {
-        Some(id) => match Kept::opening(workspace.root(), id, resumed.as_ref()) {
+        Some(id) => match Kept::opening(workspace.root(), id, resumed.as_ref(), quarantine_off) {
             Ok(mut kept) => {
                 kept.answered_by_mode = mode == PermissionMode::Bypass;
                 Some(kept)
@@ -729,7 +776,7 @@ fn resume_and_vouch<R: BufRead, W: Write>(
             count = t!(count_turns, count = record.turns)
         ));
     }
-    Ok((resumed, kept, trust))
+    Ok((resumed, kept, trust, quarantine_off))
 }
 
 fn run(
@@ -792,7 +839,14 @@ fn begin(
 
     let mode = mode_of(hosting.as_ref(), skip_permissions);
 
-    let (model, set_aside) = model_in_force(&config, settings, workspace.root());
+    // A model typed when a background session was started outranks every stored and configured
+    // one, for this session only: it is not written to a pick, and the pick is neither set aside
+    // nor said to be. It is never recovered from the session's record, which holds the model that
+    // answered (BG-2).
+    let (model, set_aside) = match typed_model(&config, hosted_start.choice.model.as_deref()) {
+        Some(chosen) => (Some(chosen), None),
+        None => model_in_force(&config, settings, workspace.root()),
+    };
     // A hosted session is a background process, which no person started as a launch.
     if hosting.is_none() {
         crate::usage_ping(&config, model.as_deref());
@@ -821,7 +875,7 @@ fn begin(
         profile.as_deref(),
     );
 
-    let (resumed, mut kept, trust) = match resume_and_vouch(
+    let (resumed, mut kept, trust, quarantine_off) = match resume_and_vouch(
         &mut asking,
         &mut workspace,
         hosted_start.id.as_deref(),
@@ -875,11 +929,14 @@ fn begin(
     // BACKEND-43 ranks them. Resolved once, here, beside the other answers this session reads out
     // of a file, because a file edited mid-session describes the next one and this mode has no
     // command that changes the level.
-    let effort = bravebot_session::store::effort_for_project(
-        bravebot_session::store::load_project_effort(workspace.root()),
-        bravebot_session::store::load_effort(),
-        settings,
-    );
+    // A level typed when the session was started outranks all of them, as `--effort` does.
+    let effort = hosted_start.choice.effort.or_else(|| {
+        bravebot_session::store::effort_for_project(
+            bravebot_session::store::load_project_effort(workspace.root()),
+            bravebot_session::store::load_effort(),
+            settings,
+        )
+    });
     say_effort_and_sign_in(
         &mut asking,
         &config,
@@ -892,6 +949,10 @@ fn begin(
     let standing_vetting =
         standing_vetting(hosted, bravebot_session::store::auto_vetting(settings));
     for line in crate::progress::bypass_notices(skip_permissions, standing_vetting) {
+        asking.say(&line);
+    }
+    // After the flags line, once, and only for a session with quarantine off.
+    if let Some(line) = quarantine_off_line(quarantine_off) {
         asking.say(&line);
     }
 
@@ -927,6 +988,10 @@ fn begin(
             .as_ref()
             .map(|record| record.injected_facts.clone())
             .unwrap_or_default(),
+        loaded_tools: resumed
+            .as_ref()
+            .map(|record| record.loaded_tools.clone())
+            .unwrap_or_default(),
         event_read: None,
         kept,
         mcp: reached.session(),
@@ -936,6 +1001,7 @@ fn begin(
         // Not a standing answer in a session nobody is watching: only the mode the person chose
         // answers there, so the prompts a safe verdict would have answered are held (BG-8).
         auto_vetting: standing_vetting,
+        quarantine_off,
     };
 
     // Every question that precedes the first prompt is settled, so the session has begun and the
@@ -1205,6 +1271,9 @@ struct Running<'a> {
     /// standing answers mean what they mean in a session that draws; what this mode does not have
     /// is the key that turns the mode on, since it offers one answer per question (CLI-14).
     auto_vetting: bool,
+    /// Whether quarantine is off for this session: stored with a new session, read back from the
+    /// record of one started again, and never read from the settings again.
+    quarantine_off: bool,
     /// The MCP servers this session started, where it started any, with their lists (SERVERS-9).
     mcp: Option<bravebot_agent::mcp::Session>,
     /// Where a turn's progress goes where this session has no terminal of its own.
@@ -1219,6 +1288,9 @@ struct Running<'a> {
     /// The keys of the kept facts already put in front of the planner on this session, so a fact
     /// is injected once (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
+    /// The tools the planner loaded with `load_tool` on this session, in the order it loaded them,
+    /// so each is offered from the first request of the next turn (TOOL-8).
+    loaded_tools: Vec<String>,
     /// The server and the fixed question the person asked, with `/event`, to have the oldest event
     /// of that server read in the next turn (SERVERS-29). Taken once by the turn that carries it.
     event_read: Option<(String, bravebot_core::processor::EventQuestion)>,
@@ -1245,10 +1317,14 @@ struct Kept {
 
 impl Kept {
     /// `Err` where another process holds the record being resumed (SESSION-38).
+    ///
+    /// `quarantine_off` is stored with a new session and ignored for a resumed one, whose record
+    /// holds its own value.
     fn opening(
         root: &std::path::Path,
         id: &str,
         resumed: Option<&bravebot_session::sessions::Record>,
+        quarantine_off: bool,
     ) -> Result<Self, bravebot_session::sessions::Held> {
         use bravebot_session::sessions::{Front, Handle};
         Ok(match resumed {
@@ -1268,7 +1344,8 @@ impl Kept {
                     root,
                     Front::Terminal,
                     bravebot_stamp::BUILD,
-                ),
+                )
+                .with_quarantine_off(quarantine_off),
                 turns: 0,
                 tokens: 0,
                 split: Default::default(),
@@ -1387,6 +1464,7 @@ impl Running<'_> {
         Task::new(prompt.to_string())
             .with_mcp(self.mcp.clone())
             .with_injected_facts(self.injected_facts.clone())
+            .with_loaded_tools(self.loaded_tools.clone())
             .with_home(self.home.clone())
             .with_profile(self.profile.clone())
             .with_cache(bravebot_agent::home::cache())
@@ -1414,6 +1492,7 @@ impl Running<'_> {
             .asking_about_unconfined(true)
             .with_sandbox_mode(bravebot_config::sandbox::in_force().mode)
             .with_auto_vetting(self.auto_vetting)
+            .with_quarantine_off(self.quarantine_off)
             .already_asked_about(self.answers.asked_about.clone())
             .already_exposed(self.answers.exposed.clone())
             .with_inbox(self.inbox.clone())
@@ -1490,11 +1569,13 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
         // Taken whatever the turn's ending: what the planner was shown on a failed turn is not
         // shown again.
         self.injected_facts = completed.decisions.injected_facts.clone();
+        self.loaded_tools = completed.decisions.loaded_tools.clone();
         self.answers.adopt(completed.decisions);
         let spent = reporter.spent();
         let notices = reporter.notices().to_vec();
         if let Some(kept) = &mut self.kept {
             kept.handle.set_injected_facts(self.injected_facts.clone());
+            kept.handle.set_loaded_tools(self.loaded_tools.clone());
             kept.handle.set_touched(self.workspace.touched_record());
             match &completed.outcome {
                 Ok(outcome) => kept.after_a_turn(
@@ -2561,6 +2642,79 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
 
 #[cfg(test)]
 mod tests {
+    /// QUARANTINE-6: the opening notice of the plain and one-shot clients follows the value the
+    /// session settled on. Rejects: a notice for a session with quarantine on (people learn to skim
+    /// it), no notice for one with it off, and a notice that does not carry the fixed text.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_notice_is_said_for_a_session_with_quarantine_off_and_for_no_other() {
+        let said = quarantine_off_line(true).expect("a session with quarantine off says so");
+        assert!(
+            said.contains(&bravebot_agent::report::quarantine_off_notice()),
+            "{said}"
+        );
+        assert_eq!(quarantine_off_line(false), None);
+    }
+
+    /// The settings of a scratch home whose settings file says `text`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn settings_with_home(name: &str, text: Option<&str>) -> bravebot_config::Settings {
+        let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch")
+            .join(format!("{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).expect("a scratch home");
+        let file = home.join("settings.json");
+        match text {
+            Some(text) => std::fs::write(&file, text).expect("a settings file"),
+            None => {
+                if let Err(error) = std::fs::remove_file(&file) {
+                    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+                }
+            }
+        }
+        bravebot_config::Settings::layered(Some(home), None, None)
+    }
+
+    /// QUARANTINE-2, QUARANTINE-6: a new session started under the home setting of off opens with
+    /// the notice. Rejects: a client that never reads the setting for a new session.
+    #[test]
+    fn a_new_session_under_the_home_setting_off_prints_the_notice() {
+        let settings = settings_with_home(
+            "plain-quarantine-off-new",
+            Some(r#"{"quarantine": {"enabled": false}}"#),
+        );
+        assert!(settings.quarantine_off(), "the fixture must turn it off");
+        assert!(quarantine_off_line(quarantine_off_of(None, &settings)).is_some());
+    }
+
+    /// QUARANTINE-6: an ordinary session says nothing. Rejects: a notice on every session.
+    #[test]
+    fn an_ordinary_session_prints_nothing() {
+        let settings = settings_with_home("plain-quarantine-on-new", None);
+        assert!(!settings.quarantine_off());
+        assert_eq!(
+            quarantine_off_line(quarantine_off_of(None, &settings)),
+            None
+        );
+    }
+
+    /// QUARANTINE-2: a session started again takes the value its record holds, in both directions.
+    /// Rejects: a resume that reads today's setting, which would print the notice for a session
+    /// that opened with quarantine on, and print none for one that opened with it off.
+    #[test]
+    fn a_resumed_session_takes_its_stored_value_whatever_the_setting_is_now() {
+        let off_now = settings_with_home(
+            "plain-quarantine-off-resume",
+            Some(r#"{"quarantine": {"enabled": false}}"#),
+        );
+        assert!(off_now.quarantine_off(), "the fixture must turn it off");
+        assert_eq!(
+            quarantine_off_line(quarantine_off_of(Some(false), &off_now)),
+            None
+        );
+        let on_now = settings_with_home("plain-quarantine-on-resume", None);
+        assert!(quarantine_off_line(quarantine_off_of(Some(true), &on_now)).is_some());
+    }
     /// CLI-14: a typed number picks the row it numbers, counting from one, and nothing else picks one.
     /// The questions that list rows and take a number read an answer through it. The regressions it
     /// rejects are a count from zero, a number past the last row clamped to it, zero or a negative
@@ -2618,13 +2772,15 @@ mod tests {
     /// The faults this rejects: charging nothing to a failed turn, charging the report's own wall
     /// figure, and charging a turn that completed no request.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_failed_turn_is_charged_what_its_completed_requests_cost() {
         use bravebot_agent::timing::Timing;
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/test-scratch")
             .join(format!("plain-failed-{}", std::process::id()));
-        let mut kept = Kept::opening(&root, "id", None).expect("a new session holds nothing");
+        let mut kept =
+            Kept::opening(&root, "id", None, false).expect("a new session holds nothing");
         let mut spent = bravebot_agent::Spent {
             tokens: 107,
             output_tokens: 40,
@@ -2796,6 +2952,37 @@ mod tests {
         );
         assert_eq!(ended, None, "a hosted start on an allowed model was ended");
         assert!(allowed.output.is_empty());
+    }
+
+    /// BG-2: a model typed with `--bg --model` is requested as the model it names, the way the
+    /// foreground `--model`, a stored pick and the settings key are, so a tier word is not sent to
+    /// the service as the literal word. A name that is already a model, and no name, are left as
+    /// they are.
+    ///
+    /// It rejects putting the typed word in force unresolved, which passes the start check and
+    /// asks the service for `opus` on every turn.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_model_typed_for_a_background_session_is_in_force_as_the_model_it_names() {
+        let config = Config::from_lookup(|name| match name {
+            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+            bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".into()),
+            bravebot_config::env_var::KEY_ID => Some("a-key-id".into()),
+            bravebot_config::env_var::SIGNING_KEY => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .expect("a configured gateway");
+        assert_eq!(
+            typed_model(&config, Some("opus")).as_deref(),
+            Some("opus-arn")
+        );
+        assert_eq!(
+            typed_model(&config, Some("brave/x")).as_deref(),
+            Some("brave/x")
+        );
+        assert_eq!(typed_model(&config, None), None);
     }
 
     /// What a terminal that attaches to a background session is shown, kept as the session writes
@@ -4394,6 +4581,7 @@ mod tests {
     /// The record a background session writes names what its own turns are addressed to, and not
     /// the definition of the record it resumed: its turns are not addressed to that one.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_background_session_records_the_definition_it_works_under_not_the_one_it_resumed() {
         let record: bravebot_session::sessions::Record =
             serde_json::from_value(serde_json::json!({
@@ -4417,13 +4605,15 @@ mod tests {
             .expect("a record");
         let root = std::path::Path::new("/tmp/x");
 
-        let mut unnamed = Kept::opening(root, "1-2", Some(&record)).expect("nothing holds it");
+        let mut unnamed =
+            Kept::opening(root, "1-2", Some(&record), false).expect("nothing holds it");
         unnamed.work_under(None);
         assert_eq!(unnamed.handle.agent(), None);
-        let mut named = Kept::opening(root, "1-2", Some(&record)).expect("nothing holds it");
+        let mut named = Kept::opening(root, "1-2", Some(&record), false).expect("nothing holds it");
         named.work_under(Some("another"));
         assert_eq!(named.handle.agent(), Some("another"));
-        let mut fresh = Kept::opening(root, "3-4", None).expect("a new session holds nothing");
+        let mut fresh =
+            Kept::opening(root, "3-4", None, false).expect("a new session holds nothing");
         fresh.work_under(Some("another"));
         assert_eq!(fresh.handle.agent(), Some("another"));
     }

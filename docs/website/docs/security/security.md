@@ -80,10 +80,12 @@ program to the cache of its own toolchain.
 
 **Indirect prompt injection.** Text that arrives from somewhere nobody vouched for (a web page, a
 dependency's README, a build log, a program's output, a file in an untrusted directory) never reaches
-the model deciding what to do next, and never reaches a decision in the Rust code either.
+the model deciding what to do next, and never reaches a decision in the Rust code either. This holds in
+every session unless you turned quarantine off in your own `~/.bravebot/settings.json` before it
+started, or started it with `--dangerously-disable-quarantine` ([Turning quarantine off](#turning-quarantine-off)).
 
 This is structural rather than instructional. The model is not asked to be careful with such content,
-because it never has it: content is quarantined and the planner is handed a reference. What an
+because with quarantine on it never has it: content is quarantined and the planner is handed a reference. What an
 attacker can write into a file, they cannot turn into an instruction, because nothing in the pipeline
 will read it as one.
 
@@ -172,13 +174,39 @@ Stated plainly, because an unlisted exception is indistinguishable from a violat
   that searches and is not on the list is not detected. Which models search on every request is taken
   from OpenAI's documentation and was not exercised against the service.
 
-## Twelve deliberate exceptions
+## Turning quarantine off
 
-Brave Bot looks at untrusted bytes to decide something in twelve places, three in the policy layer,
+The protection above depends on content being held behind a reference, and a person can switch that
+off for the sessions they start. The key `quarantine.enabled` in `~/.bravebot/settings.json` turns
+it off when its value is `false` ([configuration](../customize/configuration.md#quarantine)). The
+flag `--dangerously-disable-quarantine` does the same for one new session
+([reference](../reference/cli.md#--dangerously-disable-quarantine)).
+
+With it off, the model reads files, command output, fetched pages, search results and the results of
+MCP tools as text, and the instructions in them reach it as instructions. Nothing is vetted and
+nothing asks you. The structural guarantee on this page does not hold in that session. What still
+holds is everything that does not depend on hiding content from the model: labels, the rules about
+what may leave your machine, your permission rules, the sandbox and the mode, so a page that
+instructs the model can ask for no more than those allow. A picture is still held back.
+
+The key is read from your own file alone, once, when a new session starts. A checkout, a file given
+with `--settings` and an administrator's file cannot turn it off, and a session cannot turn it off
+after it started. A resumed or forked session keeps the value it started with. A session with it
+off is recorded once in the audit trail and shown in `/status`. The terminal client, the plain client,
+a one-shot run and ACP say so at the start. The desktop window is told but does not show a notice yet.
+
+The flag is read from the line you type when you start a new session, and an administrator's file that
+sets `quarantine.enabled` to `true` refuses it. It is refused beside `--resume`, `--continue`,
+`--fork` and any command that is not a session. A background session does not carry it, and the line
+shown when you leave a session does not include it.
+
+## Thirteen deliberate exceptions
+
+Brave Bot looks at untrusted bytes to decide something in thirteen places, three in the policy layer,
 four in the agent, the search, the diagnostics sentence, reading a repository's history and telling
-a text file from a binary one, two in the MCP client, the choice of which parts of a tool
-result are taken and the comparison of the sender of a server's event with the senders the person
-listed, one in the crate that reads a processor's answer for the number it chose, one
+a text file from a binary one, three in the MCP client, the choice of which parts of a tool
+result are taken, the comparison of the sender of a server's event with the senders the person
+listed, and the read of a tool's result against the shape the person declared for it, one in the crate that reads a processor's answer for the number it chose, one
 in the listener `bravebot trigger serve` starts, which decides from a request's line and headers
 and never from its body, and one in the listener a paired phone connects to, which decides from the
 key a connection shows, its first line, a proof and a code, and gives a phone no way to a session,

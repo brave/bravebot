@@ -295,6 +295,10 @@ one decides whether you are asked before content nobody vouched for reaches the 
 checkout could turn the asking off for whoever opened it. See
 [configuration](../customize/configuration.md) for how the layers work.
 
+A session started with quarantine off ([`quarantine`](../customize/configuration.md#quarantine)) has
+nothing to vet: no content is held, no check runs and no vetting prompt is drawn, whatever these
+routes say.
+
 A session that leaves nothing behind reads no recorded choice. It reads the model and the theme, because
 those decide what it looks like; this decides whether somebody is asked.
 

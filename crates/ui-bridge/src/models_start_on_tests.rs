@@ -166,6 +166,54 @@ fn a_stored_sign_in_on_an_unserved_default_asks_with_the_accounts_rows() {
     assert!(answer["heading"].as_str().is_some_and(|h| !h.is_empty()));
 }
 
+/// Where nothing serves the configured default, a conversation that names no model is asked about by
+/// the pick recorded with `/model`, which its turns use: a served pick asks nothing and lists no
+/// account, and a pick that is set aside leaves the default in force, so the question is asked. A
+/// session that ran on the default stays on it whatever was picked since, so it asks too
+/// (BACKEND-39, BACKEND-11). The regression it rejects is a `models.startOn` that falls back straight
+/// to the configured default and asks about a model the conversation is not on.
+#[test]
+fn a_served_recorded_pick_is_not_asked_about_where_the_default_is_unserved() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    // The default is named by the person's own file, which a recorded pick outranks.
+    let home = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("settings.json"),
+        json!({ "model": DEFAULT, "provider": { "start-test": {
+            "options": { "baseURL": "http://127.0.0.1:9/v1" },
+            "models": { "default": {}, "picked": {} }
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+
+    for (pick, session_model, in_force, asks) in [
+        ("start-test/picked", None, "start-test/picked", false),
+        ("ollama/gone", None, DEFAULT, true),
+        ("start-test/picked", Some(DEFAULT), DEFAULT, true),
+    ] {
+        let (mut bridge, handle, _held) = opened(session_model);
+        bridge.settings = None;
+        std::fs::write(home.join("model"), format!("{pick}\n")).unwrap();
+        scripted_account::offer(vec![offered("chatgpt/gpt-5.5")]);
+        scripted_serving::script_for(DEFAULT, only_a_stored_sign_in());
+
+        let answer = start_on(&mut bridge, &json!({ "session": handle }));
+
+        let case = format!("{pick} picked, session on {session_model:?}: {answer}");
+        assert_eq!(answer["asks"], asks, "{case}");
+        assert_eq!(scripted_account::asked(), usize::from(asks), "{case}");
+        assert_eq!(
+            scripted_serving::asked_about().as_deref(),
+            Some(in_force),
+            "{case}"
+        );
+    }
+}
+
 /// A session the bridge does not hold is refused, not answered for some other project.
 #[test]
 fn an_unknown_session_is_refused() {

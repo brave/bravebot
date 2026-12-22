@@ -324,7 +324,7 @@ one thing leaves everything else in force:
 | `permissions.deny`, `permissions.ask`, `permissions.additionalDirectories`, `mcp.request` | every file's entries are kept |
 | `run.scrubEnv` | your own file and the file `--settings` names, whose entries are kept together; a project or local file's list is ignored and reported, and the rest of its `run` block is read as before |
 | `permissions.allow` | your own file's entries, the file `--settings` names, and a project's entries you granted |
-| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `attribution`, `webSearch.keyFile`, `webSearch.env` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
+| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `attribution`, `webSearch.keyFile`, `webSearch.env`, `voice` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
 | `references` | your own file and the file `--settings` names; a project or local file's block is ignored and reported, and a later file's block replaces an earlier one's |
 | `run.network` | your own file and the file `--settings` names may set either word; a project or local file may set `closed` and never `open`, and is reported when it tried |
 | `sandbox.network.deniedHosts`, `sandbox.network.onUnlisted: refuse` | every file's entries are kept |
@@ -332,7 +332,8 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.denyRead`, `sandbox.filesystem.denyWrite` | every file's entries are kept |
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
+| `quarantine.enabled` | your own file alone; every other file naming it is ignored and reported. A managed file's `enabled: true` is read and keeps it on, and its `false` is ignored and reported |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools`, `modelNames` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -393,6 +394,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `planModel` | the model a turn that begins in plan mode runs on ([below](#planmodel)) |
 | `processorModel` | the model an isolated processor runs on ([below](#processormodel)) |
 | `commitMessage.instructions` | the format `/commit-message` follows when none is typed ([below](#commitmessageinstructions)) |
+| `voice.provider`, `voice.endpoint`, `voice.model`, `voice.voice` | the realtime provider, its WebSocket address, its model and the voice a live voice session uses. Your own file and the file `--settings` names only ([below](#voice-keys)) |
 | `references` | directories outside the project that the planner may consult, each with a name and a description ([below](#references)) |
 | `agent` | the definition every turn of a session is addressed to when `--agent` names none ([below](#agent)) |
 | `effort` | how hard the model is asked to think when nobody has chosen ([below](#effort)) |
@@ -406,6 +408,13 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
 | `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
 | `swarmMessageAllowance` | the most messages a swarm's board accepts in all ([below](#swarmmessageallowance)) |
+| `maxDelegateDepth` | how many levels of delegates a turn may have, 3 by default and at most 8 ([below](#maxdelegatedepth)) |
+| `maxDelegateRounds` | the most rounds any delegate may run, 200 by default and at most 200, so it can only lower ([below](#maxdelegaterounds)) |
+| `swarmMessagesPerTask` | the most messages one task of a swarm may send to one other task in one run, 10 by default and at most 100 ([below](#swarmmessagespertask)) |
+| `swarmMessagesHeldUnread` | the most messages one task of a swarm may hold unread, 8 by default and at most 64 ([below](#swarmmessagesheldunread)) |
+| `swarmMessageCharacters` | the most characters in one message between a swarm's tasks, 4,000 by default and at most 16,000 ([below](#swarmmessagecharacters)) |
+| `resourcePools` | named pools of slots that tasks of every board share, such as `{"build": 2}` ([below](#resourcepools)) |
+| `modelNames` | names a `spawn_agent` call or a definition may give a model by, each mapped to a model, such as `{"astra": "astra-6.3"}` ([below](#modelnames)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -438,6 +447,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `crashReports` | `false` stops crash reports being written and sent. Read from your own file only ([below](#crashreports)) |
 | `usagePing` | `false` stops the daily usage ping. Read from your own file only ([below](#usageping)) |
 | `vetting` | whether quarantined content is checked without asking you ([below](#vetting)) |
+| `quarantine` | `{ "enabled": false }` turns quarantine off for the sessions you start. Read from your own file only ([below](#quarantine)) |
 
 In `env`, only string values: a number or a boolean is skipped rather than coerced, so write `"1"` and
 `"true"`. Every name in the block is read rather than a chosen subset.
@@ -690,6 +700,40 @@ no other.** A `.bravebot/settings.json` or `.bravebot/settings.local.json` that 
 reported by `bravebot doctor`, so a repository you cloned cannot choose which file on your machine is
 sent to a host. The value must be an absolute path.
 
+## Voice keys
+
+
+```json
+{ "voice": { "provider": "openai-realtime", "model": "gpt-realtime", "voice": "marin" } }
+```
+
+What `/voice on` and `F7` start. Each key is a string, and a blank or non-string value states nothing.
+
+| Key | What it holds | Default |
+|---|---|---|
+| `provider` | the realtime protocol to speak. `openai-realtime` is the only one built; a name that is not a provider is refused when voice starts, and is never replaced by the default | `openai-realtime` |
+| `endpoint` | the WebSocket address of the service. An API key is sent only to the host it belongs to, whichever source named the address | `wss://api.openai.com/v1/realtime` |
+| `model` | the model the service runs | `gpt-realtime` |
+| `voice` | the voice the model speaks with. It must be one the provider has, checked when voice starts, in any case | `alloy` |
+
+Each key is settled on its own, strongest first: a choice made in the session with `/voice provider`,
+`/voice model` or `/voice voice`; then the variable `BRAVEBOT_VOICE_PROVIDER`, `BRAVEBOT_VOICE_ENDPOINT`,
+`BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; then this block; then the default. A session choice is
+kept for the rest of the session and written nowhere.
+
+`/voice voices` lists the voices the provider speaks with, `/voice provider` lists the providers, and
+`/voice voice <name>` and `/voice model <name>` choose for the next start. A voice the provider does not
+have is refused with the list. Voice mode that is already running keeps what it started with.
+
+The server events read are those of the GA Realtime API (`response.output_audio.delta` and the
+matching transcript and done events), the same shape the session update sends. The beta names are not read.
+
+**The block is read from `~/.bravebot/settings.json` and from the file `--settings` names, and from no
+other.** The endpoint decides where your API key is sent and the model hears your microphone, so a
+`.bravebot/settings.json` or `.bravebot/settings.local.json` that names the block is ignored and reported
+by `bravebot doctor`. Where the file `--settings` names states only some keys, the others keep your own
+file's values.
+
 ## Planning, reference and effort keys
 
 ### `summaryModel`
@@ -890,7 +934,7 @@ A choice made with [`/config`](../reference/commands.md#config) outranks this fi
 somebody who has never made one. The style is a preference about the person rather than a property of
 a checkout, which is why a file in a repository is the weaker claim.
 
-## Limit, delegate, retention and idle keys
+## Limit and delegate keys
 
 ### `limit`
 
@@ -987,6 +1031,39 @@ Caps the messages a swarm's board accepts in all. Past it a send is refused and 
 Only your own file and the `--settings` file are read for it. You are also warned, and nothing
 stops, at 50 sends in 10 minutes with no task done.
 
+### `resourcePools`
+
+```json
+{ "swarm": true, "resourcePools": { "build": 2, "simulator": 1 } }
+```
+
+Names pools of slots that the tasks of every board in one bravebot process share, such as two
+builds or one simulator. Each pool is a name and a whole number above zero. Only your own file and
+the file `--settings` names are read for it, and a project or local file that names it is ignored
+and reported.
+
+With `swarm` on, a task of a `team_board` call may name one pool in `pool`. The driver starts it
+only while the pool has a free slot, in the order tasks became ready across every board, and a
+waiting task holds back no task that names another pool or none. The slot goes back when the task's
+delegate ends for any reason. A task waiting when its turn is stopped never starts, and an unknown
+pool name refuses the whole board. A pool grants no permission and does not lift
+[`maxRunningDelegates`](#maxrunningdelegates) or a dependency.
+
+### `modelNames`
+
+```json
+{ "modelNames": { "astra": "astra-6.3", "cheap": "haiku" } }
+```
+
+Maps names to models. A [`spawn_agent`](../reference/tools.md#spawn_agent) call's `model` may give
+`opus`, `sonnet`, `haiku`, a key of this map, or a model a loaded definition names, and is refused
+any other name. A key also resolves to its model in a definition's `model:`, `--model`, `/advisor`
+and the `advisorModel`, `fallbackModel`, `summaryModel`, `processorModel` and `planModel` settings.
+The [`model`](#model) setting is not read through this map. Each name and model is a string that is
+not blank, and an entry that is not is dropped. Only your own file and the file `--settings` names
+are read for it, and a project or local file that names it is ignored and reported, since a
+checkout's file would otherwise choose where a delegate's requests go.
+
 ### `deferMcpToolsAbove`
 
 ```json
@@ -1003,12 +1080,14 @@ Loading changes what is sent and not who is asked: a loaded tool still asks you 
 A `reader` or `checker` delegate, a delegate left with no server, and a run limited with `--tools` are
 offered no `load_tool`.
 A number or a size like `"20k"`; anything else, and zero, leaves every tool in full, which is the
-default. It lasts a turn, so a later turn loads again.
+default. A load lasts the session.
 
 A project's `.bravebot/settings.json` or `settings.local.json` may lower the size, or state one where
 your own `~/.bravebot/settings.json` and a file named with `--settings` state none. It cannot raise
 the size or remove it: a larger figure, or a value such as `0` or `null`, is ignored and
 `bravebot doctor` names the file.
+
+## Retention and idle keys
 
 ### `retentionDays`
 
@@ -1107,6 +1186,85 @@ value that is not `true` or `false` leaves it off.
 
 Only your own file and the file `--settings` names set it. A `.bravebot/settings.json` that arrived
 with a checkout is ignored and named by `bravebot doctor`, and so is the managed file's copy.
+
+## Delegation bound keys
+
+These five keys state how deep and how far a turn's delegates go and how much a swarm's tasks may send each other. Each is read from your own file and the file `--settings` names, and the delegates cannot change any of them.
+
+### `maxDelegateDepth`
+
+```json
+{ "maxDelegateDepth": 5 }
+```
+
+How many levels of delegates a turn may have: a delegate started by the planner is level one, and
+one it starts is level two. Without this key it is 3. A delegate at the last level still has
+`spawn_agent` in its tool list, is told in its brief that it cannot delegate, and its call is
+refused and says how many levels the turn has. A
+whole number from 1 to 8. Zero, a negative or fractional number, a number in quotes, `null` or a
+number above 8 leaves it at 3. The nearest of your own file and the `--settings` file that names it
+wins. A project or local settings file that names it is not obeyed, and `bravebot doctor` names the
+file. A deeper tree can run more work for one request, so the largest value is 8. The planner and
+the delegates cannot change it, and every delegate of a turn uses that turn's figure.
+
+### `maxDelegateRounds`
+
+```json
+{ "maxDelegateRounds": 100 }
+```
+
+The most rounds any delegate may run, 200 without this key. A round is one reply of the delegate
+with its tool calls. Each kind of delegate runs to its own limit (60 for a `reader`, 80 for a
+`checker`, 120 for a `worker`), and an agent definition may ask for more with `rounds:` up to its
+kind's ceiling. This setting holds every one of those figures to the smaller of its own and the
+setting, so it can only lower them: the largest value is 200, and a number above it leaves the
+default. A whole number above zero; zero, a negative or fractional number, a number in quotes or
+`null` leaves it at 200. The nearest of your own file and the `--settings` file that names it wins.
+A project or local settings file that names it is not obeyed, and `bravebot doctor` names the file.
+It does not change `--max-rounds` or the number of rounds the planner itself may run. The planner
+and the delegates cannot change it.
+
+### `swarmMessagesPerTask`
+
+```json
+{ "swarmMessagesPerTask": 20 }
+```
+
+The most messages one task of a swarm may send to one other task in one run. Without this key it is
+10. A send past it is refused to its sender, and the refusal names the number. A whole number from 1
+to 100. Zero, a negative or fractional number, a number in quotes, `null` or a number above 100
+leaves it at 10.
+The nearest of your own file and the `--settings` file that names it wins. A project or local
+settings file that names it is not obeyed, and `bravebot doctor` names the file. The bound keeps a
+delegate in a loop from filling another's inbox, so it has a largest value. The delegates cannot
+change it.
+
+### `swarmMessagesHeldUnread`
+
+```json
+{ "swarmMessagesHeldUnread": 16 }
+```
+
+The most messages one task of a swarm may hold unread. Without this key it is 8. A send to a task
+that holds that many is refused to its sender as full. Each unread message is put in front of that
+delegate's next request. A whole number from 1 to 64. Zero, a negative or fractional number, a
+number in quotes, `null` or a number above 64 leaves it at 8. The nearest of your own file and the
+`--settings` file that names it wins. A project or local settings file that names it is not obeyed,
+and `bravebot doctor` names the file. The delegates cannot change it.
+
+### `swarmMessageCharacters`
+
+```json
+{ "swarmMessageCharacters": 8000 }
+```
+
+The most characters in one message between the tasks of a swarm. Without this key it is 4,000. A
+longer message is refused whole to its sender. A whole number from 1 to 16,000. Zero, a negative or
+fractional number, a number in quotes, `null` or a number above 16,000 leaves it at 4,000. The
+nearest of your own file and the `--settings` file that names it wins. A project or local settings
+file that names it is not obeyed, and `bravebot doctor` names the file. It applies to messages
+between a swarm's tasks only. A message from one session to another keeps its limit of 4,000
+characters. The delegates cannot change it.
 
 ## Notification, interface and mouse keys
 
@@ -1953,6 +2111,49 @@ could otherwise turn the asking off for whoever opened it.
 :::
 
 A choice you record for yourself while working outranks this file, and a flag outranks both.
+
+### `quarantine`
+
+```json
+{ "quarantine": { "enabled": false } }
+```
+
+Whether the model reads what a session reads. It is **on until you turn it off**: only the boolean
+`false` turns it off, and `"false"` as a string, a number, a missing key or anything else leaves it
+on. With it off, the files the model reads, the output of commands, fetched pages, search results and
+the results of MCP tools reach the model as text. No reference is made for them, you are not asked
+to vouch for a file, nothing is checked, and the model is not offered `vet_content`, `read_output` or
+`spawn_processor`. A picture is still held back. Labels, the rules about what may leave your machine,
+your permission rules, the sandbox and the mode keep deciding as before.
+
+The cost is that a page, a file or a server's reply can carry instructions that the model reads as
+instructions. What it can then do is what your rules and the sandbox allow, and the structural
+protection described in [Security](../security/security.md#turning-quarantine-off) does not apply to
+that session. Turn it off only on a machine and for work where you accept that.
+
+:::note
+**This key is read from `~/.bravebot/settings.json` alone, when a new session starts.** A
+`.bravebot/settings.json` or `.bravebot/settings.local.json` in a checkout, and the file `--settings`
+names, are reported by `doctor` rather than obeyed, so a repository you just cloned cannot turn
+quarantine off. A file an administrator writes can keep it on with `"enabled": true`; its `false` is
+ignored and reported ([Settings pinned by an administrator](managed-settings.md)).
+:::
+
+The session keeps the value it started with. Resuming or forking a session uses the stored value
+whatever the file says now, and a session saved before this key existed reads as on. A session
+started with quarantine on cannot turn it off. A session with it off is recorded once in the audit
+trail and shown in `/status`. The terminal client, the plain client, a one-shot run and ACP say so at
+the start. The desktop window is told but does not show a notice yet. A delegate the session starts
+has it off as well. A new incognito session reads the
+key too and stores nothing. Remove the key or set it to `true` to turn quarantine on for the next
+session.
+
+The flag [`--dangerously-disable-quarantine`](../reference/cli.md#--dangerously-disable-quarantine) is
+the other way to start a new session with quarantine off, for that one session. It differs from the
+key in what it is refused beside: `--resume`, `--continue`, `--fork`, any command that is not a
+session, and an administrator's file with `"enabled": true`. A background session does not carry it,
+and the line shown when you leave a session does not include it, since a resume keeps the value the
+session started with.
 
 ## Pinned by an administrator
 

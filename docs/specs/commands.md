@@ -420,7 +420,7 @@ A command typed while a turn is in flight is one of two kinds, and a column of t
 
 | Kind | Commands | Enter mid-turn |
 |---|---|---|
-| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
+| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/voice` in every form; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
 | everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
 
 A command that reads or ends something, or that changes only how the screen is drawn, what the
@@ -915,6 +915,7 @@ carried out or queued as above.
 `verified-by: by-construction (ui/scripts/aside-command.test.mjs asserts that an answered aside.done is added to the window's asides, that a session opened or resumed seeds them from the asides the bridge returns, and that the Asides panel draws each question and answer as plain text; make check-ui runs it)`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/manifest-command.test.mjs asserts that only /manifest and /manifest <task> are the command, that submit, the queue key, the interject key and the queue start it as one manifest.run with the session, task and model and never a turn.send, that the task row is drawn before the call and no user row is added, that a turn_in_flight refusal takes the row off and queues the line, that any other refusal takes the row off and shows the bridge's words, that an empty task sends nothing and adds the note, and that files on the line put the draft back and send nothing; make check-ui runs it)`
 `verified-by: by-construction (the desktop menu is not a crate this workspace compiles, so ui/scripts/manifest-command.test.mjs asserts that Plan and Run… is a Chat item with no shortcut, enabled by canStart and grey with no session, a turn running or a trust question waiting, that planPrefill gives /manifest for an empty draft and /manifest <draft> for a typed one, and that its handler writes the draft and focuses the composer and calls nothing on the bridge; ui/scripts/drive-menu.mjs checks in the built app that it leaves /manifest in the composer with the caret there and sends nothing; make check-ui runs the first)`
+`verified-by: bravebot_tui::app::voice::voice_command_and_mute_run_mid_turn`
 
 ## What a slash word is offered
 
@@ -1219,7 +1220,7 @@ write is `write_file`, so it is shown and asked about like any other write, and 
 this name is read from the next turn on ([INSTR-7](instructions.md#INSTR-7)).
 
 **Why.** A guide drafted from bytes nobody vouched for would be a standing instruction file built from
-untrusted content, and the planner never has those bytes ([AGENTS.md](../../agents/AGENTS.md)), so
+untrusted content, and with quarantine on the planner never has those bytes ([AGENTS.md](../../agents/AGENTS.md)), so
 the only footing it has there is what the person says. Refusing on the name keeps `/init` from
 offering a write over a file somebody wrote, and keeps the check from depending on content.
 
@@ -2019,6 +2020,30 @@ model is needed to read it out.
 
 ## Known costs
 
+- **Voice audio uses the system default devices and the operating system's own format
+  conversion (CMD-38).** The voice session opens the default microphone and speaker at 24 kHz mono
+  PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. No
+  device can be chosen by name, and a change of the default device while voice runs is not followed:
+  a device that disappears ends the session on Linux, and on macOS and Windows the session
+  keeps running on a stream that no longer delivers audio.
+- **The Windows and macOS backends do not report a device lost after the open (CMD-38).** winmm
+  results of `waveInPrepareHeader`, `waveInAddBuffer`, `waveOutPrepareHeader` and `waveOutWrite` are
+  dropped, so a failed call sounds like silence. macOS does not ask for microphone permission or check
+  it, so with it denied the indicator reads "listening" and the microphone delivers silence.
+- **CoreAudio callbacks take a `Mutex` and can allocate on the audio thread (CMD-38).** A callback
+  that waits on the lock held by the session thread can drop audio.
+- **A reply longer than five minutes loses its end (CMD-38).** Audio past the playback queue's cap is
+  not queued so memory stays bounded. The pre-roll is fixed at 100 ms and is not adapted to the
+  jitter of a connection.
+
+- **A confirmed voice task's reply goes to the voice model, and the program does not read it
+  (CMD-36).** The planner's answer to a task can hold what the planner read from files, the web or
+  command output. After the person confirmed the task, up to 2000 characters of that answer go to a
+  hosted voice model, which reads them aloud. The person is not asked about the reply. A spoken
+  confirmation of the reply is not built. The voice session's trail lines go to a null sink in the
+  terminal interface, so the release is checked by the gate and recorded only where a caller gives
+  the session a sink.
+
 - **The list is one row per command and per skill, and a screen with no room for it loses the
   last of them.** Nothing bounds it and nothing scrolls it: the rows are handed to the layout and
   whatever does not fit is dropped from the bottom, so a terminal a few rows short of the whole
@@ -2482,3 +2507,147 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::backends_accounts::a_clear_begins_the_account_session_at_a_session_only_level`
 `verified-by: bravebot_tui::app::tests::backends_accounts::a_session_only_level_on_a_chatgpt_account_is_said_to_apply_from_clear_and_not_to_be_recorded`
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_on_a_chatgpt_account_says_the_sentence_of_the_scope_it_was_picked_in`
+
+<a id="CMD-36"></a>
+### CMD-36: a task a voice model hands over runs only after a keypress, is labelled as that model's words, and its reply goes back capped through a one-slot release plan
+
+In voice mode the voice model may hand the planner a task. The words come from a model working on
+microphone audio, and the audio need not have come from the person at the keyboard, so the program
+never starts a turn on them without asking. Every task is put to the person before the turn begins,
+whatever it says, since the program cannot know in advance whether a task writes files or runs
+commands. The question shows the whole task behind the margin that marks words somebody else wrote,
+and a key answers it: `y` runs the task, and `n`, Esc, Ctrl-C and a terminal that cannot be read
+decline it. No key is chosen from what the task says. The question is put only while the box holds
+no draft and the Sessions screen is not showing, as a plugin's question is, so a key typed into a
+draft is never taken as the answer. The task waits until then, and a second task that arrives while
+one waits is declined the same way. A declined task starts no turn, writes nothing
+to the transcript, and is answered to the voice model with a fixed sentence the program wrote, so the
+voice session leaves its waiting state.
+
+A confirmed task begins a turn that is not the person's typing. A `@path` in it vouches for no
+file, as in a line the driver wrote. The trail records its character count and that it was spoken
+to a voice model and confirmed by the person, and not what it says. The request view labels the
+message as a voice model's words from audio, confirmed by the person, and not as `typed` or as the
+program's own `driver` sentence.
+
+The reply that goes back to the voice model is the planner's last answer of the turn, which can hold
+content the planner read. At most 2000 characters of it are sent, followed by a fixed notice when
+there was more, and the cut counts characters and reads none of them. It passes through the voice
+session's own policy, whose release plan names one slot, `task_result`, so the gate records the
+release in the trail and refuses any other slot. Where the gate refuses, the voice model is sent a
+fixed sentence the program wrote and not the reply.
+
+**Why.** A sentence a voice model wrote from audio that need not be the person's would start a turn
+that can write files and run commands with nobody asked, and the planner's whole reply, which may
+hold a file's text or a web page, would go to a hosted model unbounded and unrecorded. A key from
+the person is the only thing that can say the audio was theirs, and a count and a plan fixed before
+the reply exists bound what leaves without the program reading the reply.
+
+`verified-by: bravebot_tui::confirm::voice::the_question_shows_the_task_behind_the_margin`
+`verified-by: bravebot_tui::confirm::voice::only_a_y_runs_the_task_and_every_other_answer_declines`
+`verified-by: bravebot_tui::confirm::voice::the_task_s_words_do_not_change_what_a_key_does`
+`verified-by: bravebot_tui::confirm::voice::no_yes_is_taken_before_every_row_of_a_long_task_has_been_drawn`
+`verified-by: bravebot_tui::app::voice::a_declined_voice_task_starts_no_turn_and_is_answered_with_the_fixed_sentence`
+`verified-by: bravebot_tui::app::voice::an_interrupted_question_declines_the_voice_task`
+`verified-by: bravebot_tui::app::voice::a_confirmed_voice_task_starts_the_turn_and_sends_nothing_yet`
+`verified-by: bravebot_tui::app::voice::a_voice_task_is_asked_about_only_while_the_box_holds_no_draft`
+`verified-by: bravebot_tui::app::voice::a_held_voice_task_is_dropped_once_the_voice_session_has_ended`
+`verified-by: bravebot_tui::app::voice::a_second_voice_task_while_one_is_held_is_declined_and_the_first_is_kept`
+`verified-by: bravebot_tui::app::tests::naming::a_name_in_a_voice_task_gives_the_turn_no_file`
+`verified-by: bravebot_core::policy::a_voice_task_is_recorded_as_spoken_and_confirmed_and_does_not_lower_the_context`
+`verified-by: bravebot_agent::turn::a_voice_task_is_labelled_and_recorded_as_a_voice_models_words`
+`verified-by: bravebot_tui::state::voice::a_long_summary_is_cut_and_carries_the_notice_and_a_short_one_is_unchanged`
+`verified-by: bravebot_tui::state::voice::a_long_failure_and_a_long_stop_are_cut_after_their_prefix`
+`verified-by: bravebot_voice::session::a_task_result_is_released_through_the_plan_and_the_trail_records_it`
+`verified-by: bravebot_voice::session::a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent`
+`verified-by: bravebot_voice::session::a_task_result_is_withheld_when_the_session_has_no_policy`
+
+<a id="CMD-37"></a>
+### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
+
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds four keys,
+`provider`, `endpoint`, `model` and `voice`, each a non-blank string. Each key is settled on its own,
+strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
+voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
+`BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
+default. A project or local settings file naming the block is ignored and reported
+([BACKEND-24](backends.md#BACKEND-24)).
+
+The provider named is one of those the build can speak, which is `openai-realtime`, and a name that
+is none of them is refused with the names that are, and is never replaced by the default, since the
+default would send the key to a service the person did not choose. The voice is one the provider has,
+found without regard to case and kept as the provider spells it, and a voice that is not is refused with
+the list. `/voice voices` lists them and `/voice provider` with no value lists the providers. The
+endpoint is held to the host check for the key whichever source named it, so a settings file cannot
+send a key to a host it does not belong to. A voice session starts the provider `config.provider`
+names, and the match that does so has no arm for a provider the build does not connect.
+
+The session update sent and the server events read are the GA shape of the Realtime API. An event the
+beta API named (`response.audio.delta`, `response.audio.done` and the beta transcript events) is not read.
+
+**Why.** The endpoint is where the credential goes and the model hears the microphone, so a checkout
+that arrives with a clone cannot choose them. A choice that is checked when it is made, and again at
+start, fails in front of the person and not in the middle of a connection. One protocol version in the
+session update and the parser means a reply in the other version is not mistaken for this one.
+
+**Not built:** a second provider. `VoiceProviderKind` and the dispatch in `start_live` are where one is
+added, with its own credential resolution, since the key resolved today is OpenAI's. Each provider has its own session shape, event
+names and credential, and one added without a way to run it against the real service would be
+untested wire code. The transcription model stays the provider's default and has no setting.
+
+`verified-by: bravebot_voice::config::a_session_choice_beats_the_environment_which_beats_the_file_key_by_key`
+`verified-by: bravebot_voice::config::an_endpoint_from_the_settings_file_is_refused_for_another_host`
+`verified-by: bravebot_voice::config::a_voice_the_provider_does_not_have_is_refused_with_the_list`
+`verified-by: bravebot_voice::config::an_unknown_provider_is_refused_and_a_known_one_is_chosen`
+`verified-by: bravebot_voice::openai::session_update_declares_run_task_tool`
+`verified-by: bravebot_voice::openai::beta_event_names_are_not_read_and_ga_names_are_`
+`verified-by: bravebot_tui::app::voice::a_voice_choice_is_kept_when_the_provider_has_it_and_refused_with_the_list_when_not`
+`verified-by: bravebot_tui::app::voice::the_lists_keep_nothing_and_a_model_is_kept_as_typed`
+`verified-by: bravebot_tui::app::voice::an_unknown_provider_is_refused_and_not_kept`
+`verified-by: bravebot_tui::app::voice::a_bad_provider_in_force_refuses_voice_model_and_listing_words`
+`verified-by: bravebot_tui::app::voice::a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one`
+`verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
+`verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
+`verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`
+
+<a id="CMD-38"></a>
+### CMD-38: audio that cannot be opened, or stops working, ends voice with a message that says the session continues as text
+
+Voice needs a microphone and a speaker. When the audio library cannot be loaded, no device can be
+opened at 24 kHz mono, the target has no audio backend, or an open device is lost, the voice session
+ends with an audio failure that is not the connection error and is not described as a missing
+microphone when the library is what is missing. The terminal interface shows the audio layer's
+description of what failed, says voice is off and that the session continues as text, and leaves no
+voice indicator or handle behind, so typing a message and `/voice on` both still work. The audio is
+opened before the provider is dialed, so a machine with no audio makes no connection.
+
+On Linux an ALSA error the stream comes back from (an overrun or underrun, a suspend, a signal) is
+recovered with `snd_pcm_recover`, a full device buffer is retried, and a device that is gone, an error
+with no recovery, or ten recoveries in a row that fail end the stream and the session. A successful
+transfer resets the count.
+
+On every backend the speaker is fed from one queue. A stretch of reply audio is held back until 100 ms
+of it is queued, or until its first sample has waited 150 ms, and after the speaker has played
+everything queued or a barge-in cleared the queue the next audio is held the same way, so network
+jitter is not heard as gaps. The queue holds five minutes of audio. Audio past that is not queued, so a
+long reply keeps its start and loses its end, and a reply is never clipped at the start.
+
+**Why.** Voice that fails by showing "listening" while capturing nothing, or by stopping with an error
+that sends the person to check hardware when a library is missing, leaves nothing to act on. A
+session that cannot use audio can still be used as text.
+
+`verified-by: bravebot_voice::audio_linux::a_failed_dlopen_reports_an_unavailable_library`
+`verified-by: bravebot_voice::audio::a_missing_audio_library_is_not_described_as_a_missing_microphone`
+`verified-by: bravebot_voice::audio::a_target_with_no_backend_refuses_the_open_as_unsupported`
+`verified-by: bravebot_voice::session::audio_that_cannot_be_opened_ends_the_session_as_unavailable_before_connecting`
+`verified-by: bravebot_voice::session::a_device_lost_mid_session_ends_the_session_and_closes_the_provider`
+`verified-by: bravebot_voice::audio_linux::a_device_that_is_gone_is_lost_at_once_without_asking_alsa_to_recover`
+`verified-by: bravebot_voice::audio_linux::an_overrun_a_suspend_and_a_signal_are_recovered_with_the_reported_error`
+`verified-by: bravebot_voice::audio_linux::a_recovery_that_keeps_failing_ends_the_stream_on_the_tenth_failure`
+`verified-by: bravebot_voice::audio_linux::frames_between_failures_reset_the_count`
+`verified-by: bravebot_voice::playback::audio_shorter_than_the_pre_roll_waits_out_the_patience_and_is_then_played`
+`verified-by: bravebot_voice::playback::audio_that_reaches_the_pre_roll_is_played_at_once`
+`verified-by: bravebot_voice::playback::audio_after_the_queue_ran_dry_waits_for_its_pre_roll`
+`verified-by: bravebot_voice::playback::clearing_the_queue_makes_the_next_audio_wait_for_its_pre_roll`
+`verified-by: bravebot_voice::playback::a_reply_longer_than_the_queue_keeps_its_start`
+`verified-by: bravebot_tui::app::voice::a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so`

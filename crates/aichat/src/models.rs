@@ -12,7 +12,7 @@ use bravebot_config::Config;
 use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::Policy;
-use bravebot_net::{Egress, Request, Timeouts};
+use bravebot_net::{Egress, Purpose, Request, Timeouts};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -222,6 +222,7 @@ pub fn list<S: Sink>(
 ) -> Result<Vec<Model>, ChatError> {
     let request = crate::as_brave_bot(
         Request::get(config.models_url())
+            .for_purpose(Purpose::ModelListing)
             .with_client_certificate()
             .header("accept", "application/json"),
     );
@@ -390,6 +391,7 @@ pub fn list_from_gateway<S: Sink>(
             policy,
             provider,
             provider.account_models_url(),
+            Purpose::AccountModelListing,
             token,
             headers,
             egress,
@@ -402,6 +404,7 @@ pub fn list_from_gateway<S: Sink>(
         policy,
         provider,
         provider.models_url(),
+        Purpose::ModelListing,
         token,
         headers,
         egress,
@@ -422,11 +425,13 @@ fn fetch_listing<S: Sink>(
     policy: &mut Policy<'_, S>,
     provider: &bravebot_config::provider::Provider,
     url: String,
+    purpose: Purpose,
     token: Option<&str>,
     headers: &[(String, bravebot_config::Secret)],
     egress: &Egress,
 ) -> Result<Vec<ListedByGateway>, ChatError> {
     let request = Request::get(&url)
+        .for_purpose(purpose)
         .with_client_certificate()
         .header("accept", "application/json");
     let request = authenticated(provider, request, token, headers);
@@ -521,6 +526,7 @@ fn list_from_ollama<S: Sink>(
     let request = authenticated(
         provider,
         Request::get(&url)
+            .for_purpose(Purpose::ModelListing)
             .with_client_certificate()
             .header("accept", "application/json"),
         token,
@@ -536,6 +542,7 @@ fn list_from_ollama<S: Sink>(
             let request = authenticated(
                 provider,
                 Request::post(&show_url, body.into_bytes())
+                    .for_purpose(Purpose::ModelListing)
                     .with_client_certificate()
                     .header("content-type", "application/json")
                     .header("accept", "application/json"),
@@ -687,6 +694,7 @@ pub fn list_from_account<S: Sink>(
     let url = provider.models_url();
     let (name, value) = provider.credential_header(token);
     let request = Request::get(&url)
+        .for_purpose(Purpose::ModelListing)
         .with_client_certificate()
         .header("accept", "application/json")
         .socket_header(name, value)
@@ -910,6 +918,7 @@ pub fn list_from_xai_account<S: Sink>(
     let url = provider.models_url();
     let (name, value) = provider.credential_header(token);
     let request = Request::get(&url)
+        .for_purpose(Purpose::ModelListing)
         .with_client_certificate()
         .header("accept", "application/json")
         .socket_header(name, value)

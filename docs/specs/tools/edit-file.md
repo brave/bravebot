@@ -34,8 +34,27 @@ a rule answered it, compares the revision of the stamp and not the count of `run
 person read a diff that a program could have made untrue. The refusal comes before the endorsement
 is used.
 
+**When the passage is missing, the refusal adds one of two things about the file it was compared
+against, for a trusted file only.** Either a bounded, line-numbered excerpt of the lines of the
+file closest to `old_text`, or a statement that `new_text` already matches the file, never both.
+The comparison that ranks lines by similarity runs only on text `Policy::read_trusted_content` has
+already returned, exactly as [EDIT-4](#EDIT-4)'s own comparison does
+([EDIT-2](#EDIT-2), [LABEL-5](../labels.md#LABEL-5)): an untrusted file is refused before it, with
+no byte of the file shown. The excerpt is held to the limit [EDIT-4](#EDIT-4) holds its own
+excerpt to, and its lines are scanned for a credential and asked about before the planner sees
+them, exactly as [EDIT-4](#EDIT-4) states for a landed edit's own lines
+([CRED-15](../credential-protection.md#CRED-15)): on a finding the person is asked, as for a read
+of that file, and a refusal withholds the lines and says only that they are not shown. The
+already-present statement is given instead of the excerpt, and only where `new_text` holds more
+than one line and matches the file: a short or empty `new_text`, such as a deletion, matches
+almost anywhere in an ordinary file, and saying so there would mislead rather than help. For
+several passages, [EDIT-6](#EDIT-6) says which text the failing pair's comparison is made against.
+Neither addition changes how a passage is matched or applies one: matching stays exact, and
+nothing here is selected from.
+
 **Why.** A guess would change bytes nobody reviewed, and a stale diff would not describe what
-actually happens.
+actually happens. The lines closest to a missing passage, or the fact that the replacement is
+already there, let a stale edit be corrected without a round spent reading the file again.
 
 `verified-by: bravebot_agent::turn::an_ambiguous_edit_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::an_edit_of_a_missing_passage_is_refused`
@@ -45,6 +64,18 @@ actually happens.
 `verified-by: bravebot_agent::turn::a_run_that_started_while_the_mode_answered_an_edit_does_not_void_it`
 `verified-by: bravebot_agent::workspace::a_stale_write_does_not_consume_the_endorsement`
 `verified-by: bravebot_agent::turn::an_approved_edit_changes_only_the_matched_passage`
+`verified-by: bravebot_agent::turn::a_missing_passage_shows_the_closest_lines_with_their_numbers`
+`verified-by: bravebot_agent::turn::an_already_applied_edit_says_the_replacement_is_already_there`
+`verified-by: bravebot_agent::turn::a_missing_passage_excerpt_does_not_show_the_planner_a_credential_unless_the_person_agrees`
+`verified-by: bravebot_agent::replace::closest_lines_finds_the_nearest_lines_to_a_missing_passage`
+`verified-by: bravebot_agent::replace::closest_lines_excerpt_is_held_to_its_limit`
+`verified-by: bravebot_agent::replace::closest_lines_of_an_empty_file_has_nothing_to_show`
+`verified-by: bravebot_agent::replace::a_short_or_empty_new_text_is_never_already_present`
+`verified-by: bravebot_agent::replace::a_multi_line_new_text_already_in_the_file_is_already_present`
+`verified-by: bravebot_agent::replace::already_present_is_read_through_the_files_own_terminator`
+`verified-by: bravebot_agent::replace::not_found_hint_of_an_already_applied_edit_says_so`
+`verified-by: bravebot_agent::replace::not_found_hint_of_a_short_new_text_shows_the_closest_lines_instead`
+`verified-by: bravebot_agent::replace::not_found_hint_of_an_empty_file_has_nothing_to_add`
 
 <a id="EDIT-2"></a>
 ### EDIT-2: an edit requires a trusted file
@@ -234,7 +265,16 @@ instead of a top-level `old_text` and `new_text` and never beside them. The pair
 the text read once, each to the text the pair before it left, so a later pair may match text an
 earlier one wrote. `replace_all` applies to every pair. [EDIT-1](#EDIT-1) holds for each pair, and a
 call whose pairs together leave the file as it was is refused as unchanged. A refusal names the
-pair, as `edit 2 of 3`, and no pair is applied: the file is edited in full or not at all.
+pair, as `edit 2 of 3`, and no pair is applied: the file is edited in full or not at all. A pair
+that is not an object, or that lacks a string `old_text` or `new_text`, is refused the same way,
+and the refusal says which key is missing and which is not a string. It is made of the pair's
+number and the key names, and repeats none of the text given. Where the
+named pair's refusal is a missing passage, [EDIT-1](#EDIT-1)'s excerpt is drawn from the text the
+pairs before it left, which is what the named pair was actually compared against, and not the file
+as `path` first read it. The already-present statement is drawn from the file as `path` first read
+it, not the text the pairs before it left: nothing from this call reaches the file until every pair
+matches, so text an earlier pair left only in that running text has not landed, and the statement
+would say otherwise.
 
 The person is asked once, about one diff of the combined result, and [EDIT-4](#EDIT-4) shows each
 changed region of it. [EDIT-2](#EDIT-2) and the planner-argument gate apply to every pair.
@@ -245,9 +285,14 @@ routing value a person approves alone ([TOOL-2](tool-surface.md)).
 
 `verified-by: bravebot_agent::turn::several_edits_to_one_file_are_approved_once_as_one_diff`
 `verified-by: bravebot_agent::turn::a_missing_passage_among_several_changes_nothing_and_names_the_pair`
+`verified-by: bravebot_agent::turn::a_missing_passage_among_several_shows_the_lines_the_failing_pair_was_compared_against`
 `verified-by: bravebot_agent::turn::a_later_edit_matches_the_text_an_earlier_one_wrote`
 `verified-by: bravebot_agent::turn::edits_beside_a_single_pair_or_cancelling_out_are_refused`
 `verified-by: bravebot_agent::turn::a_malformed_edits_argument_is_refused_without_asking_or_writing`
+`verified-by: bravebot_agent::turn::a_missing_passage_among_several_is_not_told_an_earlier_pairs_text_already_landed`
+`verified-by: bravebot_agent::replace::not_found_hint_does_not_call_a_still_failing_pair_already_present`
+`verified-by: bravebot_agent::turn::a_malformed_edits_entry_is_named_by_number_and_field`
+`verified-by: bravebot_agent::turn::a_malformed_edits_entry_refusal_repeats_none_of_the_text_given`
 
 <a id="EDIT-7"></a>
 ### EDIT-7: the result says what a running language server found wrong

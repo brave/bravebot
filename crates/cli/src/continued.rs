@@ -78,6 +78,7 @@ pub struct Carried {
     pub conversation: bravebot_agent::conversation::Snapshot,
     pub trust: TrustStore,
     pub injected_facts: std::collections::BTreeSet<String>,
+    pub loaded_tools: Vec<String>,
 }
 
 /// The points the continued turn can be rewound to: the record's own, and one opened for this turn
@@ -139,6 +140,8 @@ pub struct Finished<'a> {
     pub trust: &'a TrustStore,
     /// The kept facts injected on the session so far (RECALL-9).
     pub injected_facts: &'a std::collections::BTreeSet<String>,
+    /// The tools loaded with `load_tool` on the session so far (TOOL-8).
+    pub loaded_tools: &'a [String],
     /// The length of the recounted conversation before the turn, and where the prompt entered it.
     pub begins: usize,
     pub prompt_at: Option<usize>,
@@ -156,6 +159,9 @@ pub struct Finished<'a> {
     pub touched: bravebot_agent::workspace::TouchedRecord,
     /// Whether the run was in bypass, so the record can say the map may be the mode's (MODE-4).
     pub answered_by_mode: bool,
+    /// Whether the run had quarantine off. Stored with a new session; a continued one keeps the
+    /// value its record already holds.
+    pub quarantine_off: bool,
 }
 
 /// Write the turn down, as a new session or as one more turn of the one it continued.
@@ -178,6 +184,7 @@ pub fn keep(
             let turn_number = record.turns + 1;
             handle.set_agent(turn.agent.map(str::to_string));
             handle.set_injected_facts(turn.injected_facts.clone());
+            handle.set_loaded_tools(turn.loaded_tools.to_vec());
             handle.set_touched(turn.touched.clone());
             if let Some(service) = turn.outcome.backend {
                 handle.set_service(service);
@@ -205,10 +212,12 @@ pub fn keep(
             written.then(|| handle.id().to_string())
         }
         None => {
-            let mut handle =
-                Handle::begin(root, Front::Terminal, bravebot_stamp::BUILD).began_at(turn.started);
+            let mut handle = Handle::begin(root, Front::Terminal, bravebot_stamp::BUILD)
+                .began_at(turn.started)
+                .with_quarantine_off(turn.quarantine_off);
             handle.set_agent(turn.agent.map(str::to_string));
             handle.set_injected_facts(turn.injected_facts.clone());
+            handle.set_loaded_tools(turn.loaded_tools.to_vec());
             if let Some(service) = turn.outcome.backend {
                 handle.set_service(service);
             }

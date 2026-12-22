@@ -13,6 +13,7 @@
 [crossterm]
 changed = [
     "Cargo.toml",
+    "src/cursor/sys/unix.rs",
     "src/event.rs",
     "src/event/read.rs",
     "src/event/source.rs",

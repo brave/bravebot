@@ -33,7 +33,7 @@ use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
-use bravebot_net::{Egress, EgressError, Request};
+use bravebot_net::{Egress, EgressError, Purpose, Request};
 use protocol::{Decoded, Ending, Event, WireUsage};
 use serde_json::Value;
 use std::num::NonZeroU64;
@@ -380,6 +380,7 @@ impl<'a> ResponsesClient<'a> {
         // gives the entry's protocol: this client is built only where `self.model`'s own is the
         // Responses one, which a model's `npm` may state though the entry's does not.
         let mut http = Request::post(self.provider.responses_url(), body)
+            .for_purpose(Purpose::Reply)
             .with_client_certificate()
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
@@ -722,6 +723,9 @@ struct CallInProgress {
 #[derive(Debug, Default)]
 struct Reply {
     text: String,
+    /// Where the words have reached, so that a call or reasoning between two pieces of text puts
+    /// them on separate paragraphs.
+    placed: crate::reply_text::TextBlocks,
     /// The reasoning summary, for a screen and for nothing else.
     thinking: String,
     /// Calls in the order they began.
@@ -753,13 +757,15 @@ impl Reply {
         match event {
             Event::Text(piece) => {
                 self.tally += 1;
-                self.text.push_str(&piece);
+                self.placed.push(&mut self.text, &piece);
             }
             Event::Thinking(piece) => {
                 self.thought = true;
+                self.placed.other_block();
                 self.thinking.push_str(&piece);
             }
             Event::CallBegun { index, id, name } => {
+                self.placed.other_block();
                 if self.call_at(index).is_none() {
                     self.calls.push(CallInProgress {
                         index,
@@ -1018,6 +1024,33 @@ mod tests {
         assert_eq!(review["model"], "gpt-4o");
         assert_eq!(coding["top_k"], 3);
         assert_eq!(review["top_k"], 9);
+    }
+
+    /// A stream that writes text, begins a call or reasoning item and writes text again is one
+    /// reply whose two pieces of text are on separate paragraphs, and pieces with no item between
+    /// them are one sentence.
+    #[test]
+    fn streamed_text_either_side_of_a_call_or_reasoning_is_two_paragraphs() {
+        let mut reply = Reply::default();
+        let call = || Event::CallBegun {
+            index: 1,
+            id: "call_1".into(),
+            name: "run".into(),
+        };
+        for event in [
+            Event::Text("I will ".into()),
+            Event::Text("check the tests.".into()),
+            call(),
+            Event::Text("The fix is signed.".into()),
+            Event::Thinking("hmm".into()),
+            Event::Text("Done.".into()),
+        ] {
+            reply.absorb(event);
+        }
+        assert_eq!(
+            reply.text,
+            "I will check the tests.\n\nThe fix is signed.\n\nDone."
+        );
     }
 
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]

@@ -136,7 +136,7 @@ runs nothing**. There is no falling back to a shell and no running the prefix th
 | `if`, `while`, `for`, `case`, `function` | control flow is a program |
 | `!` | history expansion is text you typed reaching a line the planner wrote |
 | `(` or `)` written onto the end of an argument | grouping is syntax, so an argument that holds a parenthesis has to be quoted |
-| a program that cannot be found after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument | the character ends the command, so an argument such as `--format=%h\|%an` has to be quoted |
+| a program that cannot be found, or is a pattern, after a `\|`, `\|\|`, `;` or `&&` written onto the end of an argument | the character ends the command, so an argument such as `--format=%h\|%an` or `--format=%h\|%G?` has to be quoted |
 | a pattern in program position | a program worked out from what is on disk changes when the tree does |
 | anything that would open `/dev/tty` | the terminal is not this program's to hand over |
 
@@ -154,6 +154,11 @@ substitution, `NAME="$(cmd)" prog` or `NAME=$(cmd) prog`. Several assignments ma
 later step of a pipeline may have its own. Everything else stays refused, in bypass mode too: a
 variable or substitution as an argument or as the program, backticks (an assignment value included),
 `$1`, `$?`, `${X:-y}` and the like, and `FOO=*.rs prog`. Outside bypass mode all of it is refused.
+
+The assignment has to be written directly in front of the program. `env NAME="$(cmd)" prog` and
+`prog NAME=$VAR` are refused, because after `env` or the program the same word is an argument and not
+an assignment. In bypass mode the refusal says so, and the `run` description tells the model which
+mode accepts these forms.
 
 - **The plan shows the line's own words.** The plan, the trail and every message show `$X` or
   `$(cmd)` as written, never what they stood for. The value is looked up when that step starts and
@@ -549,6 +554,10 @@ which does not take the option. A script that imports a module from its own dire
 `env PYTHONPATH=. python3 script.py`, or the module packaged. A Python started by another program,
 such as `sh -c 'python3 ...'` or `uv run`, is not changed.
 
+When a step started this way exits non-zero, the agent is told that bravebot started python with
+`-P` and that the script directory is not on the module path. It is told for any non-zero exit of
+that step, because bravebot does not read what the step printed to decide.
+
 ## Something that wants a terminal is refused before it starts
 
 `git rebase -i`, `git add -i`, an editor, a pager without `--no-pager`: refused when the line is
@@ -618,7 +627,12 @@ too: a later step that succeeds does not hide an earlier failure. A step that `S
 a later step of the same pipeline closed its input and exited zero, as `producer | head` does, is
 not a failure: the result says the run exited 0 and that the step stopped because the next step
 closed its input. Any other signal, and `SIGPIPE` with no later step that exited zero, is still
-reported as a failure. A step a signal ended is named by the signal's number and, where the system
+reported as a failure. A step on the left of a `||` that failed is handled when the right side then
+ran and exited zero, as `printenv NAME || true` does: the result says the run exited 0 and names the
+step, as in `step 1 exited 1 and the line went on after ||`, and no sandbox sentence follows. A
+failure the line did not handle (`false ; echo done`, `false || false`, or a later failing step as
+in `false || true ; false`) is still reported as one. A handled step still counts as a failed command
+where the session records whether the last command failed. A step a signal ended is named by the signal's number and, where the system
 names it, the name: `step 1 was ended by signal 9 (SIGKILL)`. It is said for quarantined output too,
 where the planner holds a reference it may not read. The verdict is read off the processes and the
 clock, never out of a byte the program printed, so it is structure exactly as a line count is and
@@ -650,6 +664,17 @@ left as it is. This is done after the cap has cut, so the byte a cut marker or a
 of the reference, and the reference keeps the codes. It covers a `run` result, `read: true`,
 `job_output`, the account of a job's end and a `read_output` page or search. Output the planner may
 not read is neither changed nor counted.
+
+## A creation that no session link follows
+
+A `run` whose own words are `gh pr create`, `gh issue create` or `pr-fix.py open` and that exits with
+status 0 gets one more sentence after the line saying how it ended, where the session holds no link of
+that kind. It says the session's link is not read from the address the command printed and that a
+later command naming the number, such as `gh pr view <number>`, sets it. The sentence depends only on
+the words of the command, its exit status and whether the session holds a link of that kind, so it
+is the same whatever the program printed. It is left out after a failed creation or a `--help`, in a
+delegate, in a front end that keeps no links and in an [incognito](../using/incognito.md) session.
+See [telling sessions apart](../using/sessions.md#telling-sessions-apart).
 
 ## Reading the output in the same result
 
@@ -718,16 +743,18 @@ run and nobody is asked.
 ## What a program is handed
 
 A step gets the environment bravebot is running in, **less the credentials bravebot holds for itself**:
-`SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, the crash report address, `BACKTRACE_SUBMIT_URL`, and a
+`SERVICES_KEY_AICHAT` and `BRAVE_SERVICES_KEY_ID`, the crash report address, `BACKTRACE_SUBMIT_URL`, a
 Bedrock API key, `AWS_BEARER_TOKEN_BEDROCK`, which bravebot reads only from your own files and the
-environment and sends only to Bedrock. Every step, not only the
+environment and sends only to Bedrock, and the passphrase that opens an encrypted client key for a
+mutual-TLS handshake, `BRAVEBOT_CLIENT_KEY_PASSPHRASE`, which bravebot presents only to the host that
+handshake is with. Every step, not only the
 first, and removed rather than blanked, so a program that tells an unset variable from an empty one
 sees what a machine that never held the credential sees. A `NAME=value` written in front of a program
 does not bring one of the removed credentials back: the removal is applied again after the line's own
 assignments. You approve the plan, the resolved binaries
 and the directory. The environment is not among them.
 
-The description of `run` tells the planner that these three are removed, and that the variables your
+The description of `run` tells the planner that these five are removed, and that the variables your
 settings name as a gateway's token, as the Brave Search key or in `run.scrubEnv` are removed too,
 without listing those. It
 also says that a program reporting one of them unset says nothing about whether you have set it, so a

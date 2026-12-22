@@ -13,7 +13,7 @@ use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::{Egress, Request, Timeouts};
+use bravebot_net::{Egress, Purpose, Request, Timeouts};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -88,7 +88,9 @@ pub(crate) fn fetch<S: Sink>(host: &str, path: &str, name: &str, sink: &mut S) -
     // Held to that address and port: whatever listens there could otherwise send the start off
     // this machine with a `Location` header.
     policy.before_server_request(&url);
-    let request = Request::get(url.as_str()).header("accept", "application/json");
+    let request = Request::get(url.as_str())
+        .for_purpose(Purpose::ModelListing)
+        .header("accept", "application/json");
     let response = Egress::with_timeouts(TIMEOUTS)
         .fetch(&mut policy, request, Label::untrusted_public())
         .ok()?;

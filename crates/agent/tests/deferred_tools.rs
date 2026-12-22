@@ -348,6 +348,40 @@ fn function<'a>(functions: &'a [Value], name: &str) -> Option<&'a Value> {
     functions.iter().find(|function| function["name"] == name)
 }
 
+/// One turn with a fresh conversation, as [`run`] makes it, that hands back the decisions the turn
+/// ended with beside the bodies it sent, which a later turn of the same session is given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_keeping_decisions(
+    name: &str,
+    task: &Task,
+    replies: Vec<String>,
+) -> (Vec<Value>, bravebot_agent::turn::Decisions) {
+    let scratch = Scratch::new(name);
+    let (endpoint, chat) = serve_chat(replies);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let completed = bravebot_agent::turn::resume(
+        &config_for(&endpoint),
+        &Egress::new(),
+        &workspace,
+        task,
+        &mut bravebot_agent::conversation::Conversation::new(),
+        &mut Counting::default(),
+        &mut bravebot_agent::report::IgnoreReports,
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    let sent = chat
+        .try_iter()
+        .filter(|body| !body.contains(A_CHECK_ASKING))
+        .map(|body| serde_json::from_str(&body).expect("a request"))
+        .collect();
+    (sent, completed.decisions)
+}
+
 /// What the planner was sent as the answer to its last tool call.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn answer(request: &Value) -> String {
@@ -411,7 +445,47 @@ fn a_turns_first_request_offers_the_core_list_in_full_and_the_rest_by_name() {
     );
 }
 
-/// TOOL-8, TOOL-5: a load offers the tool in full from the next request to the end of the turn, and
+/// TOOL-8: the description of `load_tool` and the answer to a load say that the load lasts for the
+/// rest of the session, so the planner neither loads a tool again in a later turn nor reads the
+/// earlier load result in the history as one that ended with its turn. The regression it rejects is
+/// either text still saying the load ends with the turn, or saying nothing of how long it lasts.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_description_and_the_answer_of_a_load_say_it_lasts_for_the_session() {
+    let sent = run(
+        "load-says-session",
+        Task::new("map the code"),
+        vec![
+            tool_request(
+                "load_tool",
+                &json!({"name": HELD, "why": "to map the code"}),
+            ),
+            reply_with("done"),
+        ],
+        &mut Counting::default(),
+    );
+    let [first, second, ..] = sent.as_slice() else {
+        panic!("the turn made {} requests", sent.len());
+    };
+    let all = functions(first);
+    let description = function(&all, "load_tool").expect("load_tool is offered")["description"]
+        .as_str()
+        .expect("a description")
+        .to_string();
+    assert!(
+        description.contains("for the rest of this session") && !description.contains("this turn"),
+        "the description does not say the load lasts for the session: {description}"
+    );
+    let told = answer(second);
+    assert!(
+        told.contains("stays loaded for the rest of this session"),
+        "the answer does not say the load lasts for the session: {told}"
+    );
+}
+
+/// TOOL-8, TOOL-5: a load offers the tool in full from the next request to the end of the turn (a
+/// later turn offers it from its first request, which another test covers), and
 /// its definition takes `why` and lists it as required. The regressions it rejects are a load that
 /// lasts one request, one that offers the definition on the request that loaded it, and a loaded
 /// definition that skipped the step that asks why.
@@ -1022,14 +1096,51 @@ fn the_first_request_routes_a_watch_request_to_a_skill_it_lists() {
     );
 }
 
+/// The answer to the last call of a turn in a trusted workspace whose programs are confined, where
+/// the session already loaded the tools `retained` names.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn failed_confined_run(name: &str, retained: &[&str], replies: Vec<String>) -> String {
+    let scratch = Scratch::new(name);
+    let (endpoint, chat) = serve_chat(replies);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("run it")
+        .with_profile(Some(
+            bravebot_agent::home::profile().unwrap_or_else(|| scratch.path.join("profile")),
+        ))
+        .with_confined_runs(true)
+        .with_sandbox_mode(bravebot_sandbox::SandboxMode::WorkspaceWrite)
+        .with_loaded_tools(retained.iter().map(ToString::to_string).collect());
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &Egress::new(),
+        &workspace,
+        &task,
+        &mut Counting {
+            approving_runs: true,
+            ..Counting::default()
+        },
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("the turn runs");
+    let sent: Vec<Value> = chat
+        .try_iter()
+        .filter(|body| !body.contains(A_CHECK_ASKING))
+        .map(|body| serde_json::from_str(&body).expect("a request"))
+        .collect();
+    answer(&sent[sent.len() - 1])
+}
+
 /// TOOL-6, TOOL-8: a result names a held-back tool through `load_tool` only until the planner loads
 /// it. In a trusted workspace whose programs are confined, the line after a failed run sends the
 /// planner to `load_tool` for `request_path` while it is held back, and names `request_path` as a
 /// tool to call once it is loaded. The regression it rejects is the turn's record of what its list
 /// holds taken once as the turn starts and never moved by a load, which tells the planner to load a
-/// tool it already holds.
+/// tool it already holds, and the same record not moved by a tool an earlier turn of the session
+/// loaded.
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_loaded_tool_is_named_directly_in_a_later_result() {
     const LOAD_SENTENCE: &str = "call `load_tool` with the name request_path first";
     // Said only where the list holds `request_path` (CREDENTIAL_LOCATIONS_SENTENCE).
@@ -1046,38 +1157,7 @@ fn a_loaded_tool_is_named_directly_in_a_later_result() {
             &json!({"command": "sh -c 'exit 1'", "why": "to fail"}),
         )
     };
-    let failed_run = |name: &str, replies: Vec<String>| {
-        let scratch = Scratch::new(name);
-        let (endpoint, chat) = serve_chat(replies);
-        let workspace = Workspace::new(&scratch.path).expect("workspace");
-        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
-        trust.trust(".");
-        let task = Task::new("run it")
-            .with_profile(Some(
-                bravebot_agent::home::profile().unwrap_or_else(|| scratch.path.join("profile")),
-            ))
-            .with_confined_runs(true)
-            .with_sandbox_mode(bravebot_sandbox::SandboxMode::WorkspaceWrite);
-        turns::run_with_trust(
-            &config_for(&endpoint),
-            &Egress::new(),
-            &workspace,
-            &task,
-            &mut Counting {
-                approving_runs: true,
-                ..Counting::default()
-            },
-            &mut RecordingSink::new(),
-            trust,
-        )
-        .expect("the turn runs");
-        let sent: Vec<Value> = chat
-            .try_iter()
-            .filter(|body| !body.contains(A_CHECK_ASKING))
-            .map(|body| serde_json::from_str(&body).expect("a request"))
-            .collect();
-        answer(&sent[sent.len() - 1])
-    };
+    let failed_run = |name: &str, replies: Vec<String>| failed_confined_run(name, &[], replies);
 
     let held = failed_run("named-held", vec![failing(), reply_with("done")]);
     assert!(held.contains("Confinement:"), "{held}");
@@ -1101,6 +1181,18 @@ fn a_loaded_tool_is_named_directly_in_a_later_result() {
     assert!(
         loaded.contains(LISTED_SENTENCE) && !loaded.contains(LOAD_SENTENCE),
         "a loaded request_path was still named through load_tool: {loaded}"
+    );
+
+    // A load an earlier turn of the session made is the same as one made in this turn.
+    let retained = failed_confined_run(
+        "named-retained",
+        &["request_path"],
+        vec![failing(), reply_with("done")],
+    );
+    assert!(retained.contains("Confinement:"), "{retained}");
+    assert!(
+        retained.contains(LISTED_SENTENCE) && !retained.contains(LOAD_SENTENCE),
+        "a request_path loaded in an earlier turn was still named through load_tool: {retained}"
     );
 }
 
@@ -1301,6 +1393,231 @@ fn a_self_paced_tick_is_offered_schedule_next_in_full_and_other_turns_are_not() 
             && !listed_for_loading(&one_shot[0]).contains(&"schedule_next".to_string()),
         "a one-shot turn was offered or listed schedule_next: {:?}",
         names(&one_shot[0])
+    );
+}
+
+/// TOOL-8: a tool the planner loaded on one turn is offered from the first request of the next turn
+/// of the session, appended after the list that request would otherwise send, and the turn hands
+/// back the names it loaded in the order it loaded them. The regressions it rejects are a turn that
+/// forgets its loads, so the planner loads the same tool again on every turn, and a load that moves
+/// the tools offered before it.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_tool_loaded_on_one_turn_is_offered_from_the_first_request_of_the_next() {
+    let (first_turn, decisions) = run_keeping_decisions(
+        "retained-first",
+        &Task::new("map the code"),
+        vec![
+            tool_request(
+                "load_tool",
+                &json!({"name": HELD, "why": "to map the code"}),
+            ),
+            tool_request("load_tool", &json!({"name": "lsp", "why": "to ask"})),
+            reply_with("done"),
+        ],
+    );
+    assert_eq!(
+        decisions.loaded_tools,
+        [HELD, "lsp"],
+        "the turn did not hand back what it loaded, in order"
+    );
+    let (second_turn, again) = run_keeping_decisions(
+        "retained-second",
+        &Task::new("map it again").with_loaded_tools(decisions.loaded_tools.clone()),
+        vec![reply_with("done")],
+    );
+    let [begin, ..] = second_turn.as_slice() else {
+        panic!("the second turn made no request");
+    };
+    let before = functions(&first_turn[0]);
+    let offered = functions(begin);
+    assert_eq!(
+        offered.len(),
+        before.len() + 2,
+        "the next turn did not offer both loaded tools: {:?}",
+        names(begin)
+    );
+    assert_eq!(
+        &offered[..before.len()],
+        before.as_slice(),
+        "the tools offered before the loaded ones changed"
+    );
+    assert_eq!(offered[before.len()]["name"], HELD);
+    assert_eq!(offered[before.len() + 1]["name"], "lsp");
+    assert_eq!(
+        again.loaded_tools,
+        [HELD, "lsp"],
+        "a turn that loaded nothing new dropped what the session had loaded"
+    );
+}
+
+/// TOOL-8: a name the session kept selects among the tools the turn holds back and nothing else, so
+/// a name the turn would not offer by name and a name that is no tool are each ignored and a held-back
+/// tool that was not named is still not offered. The regression it rejects is a retained name
+/// offered without asking the turn whether it holds the tool back.
+#[test]
+fn a_retained_name_the_turn_does_not_hold_back_offers_nothing() {
+    let (plain, _) = run_keeping_decisions(
+        "retained-plain",
+        &Task::new("say done"),
+        vec![reply_with("done")],
+    );
+    let (sent, decisions) = run_keeping_decisions(
+        "retained-unknown",
+        &Task::new("say done").with_loaded_tools(
+            ["watch_file", "schedule_next", "no_such_tool", "read_file"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        vec![reply_with("done")],
+    );
+    assert_eq!(
+        names(&sent[0]),
+        names(&plain[0]),
+        "a retained name that is not held back changed the offer"
+    );
+    assert!(
+        decisions.loaded_tools.is_empty(),
+        "names that loaded nothing were kept: {:?}",
+        decisions.loaded_tools
+    );
+}
+
+/// TOOL-8, DELEGATE-35: a delegate sends the list of the turn that started it as it was, so a tool
+/// the session loaded and the turn offered again at its start is in the delegate's first request.
+/// The regression it rejects is a delegate whose list drops what the turn that started it offered.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_sends_the_list_of_a_turn_that_offered_the_tools_the_session_loaded() {
+    let sent = a_delegates_requests(
+        "delegate-retained",
+        Task::new("HAVE-A-WORKER-LOOK").with_loaded_tools(vec![HELD.to_string()]),
+        "HAVE-A-WORKER-LOOK",
+        "LOOK-AND-STOP",
+        vec![
+            (
+                "HAVE-A-WORKER-LOOK",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        &json!({"kind": "worker", "task": "LOOK-AND-STOP", "why": "to look"}),
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            ("LOOK-AND-STOP", vec![reply_with("looked")]),
+        ],
+    );
+    let [first, ..] = sent.as_slice() else {
+        panic!("the delegate made no request");
+    };
+    assert!(
+        names(first).contains(&HELD.to_string()),
+        "the delegate's list lacks a tool the turn that started it offered: {:?}",
+        names(first)
+    );
+}
+
+/// The spec of a delegate that builds its own tool list.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_own_spec() -> bravebot_core::delegate::DelegateSpec {
+    let mut routing = bravebot_core::policy::Routing::new();
+    routing.insert_trusted("task", "look it up");
+    let mut sink = RecordingSink::new();
+    let mut policy = bravebot_core::policy::Policy::begin(
+        routing,
+        bravebot_core::policy::ReleasePlan::new(),
+        bravebot_core::capability::CapabilitySet::from_iter(
+            bravebot_core::capability::Capability::all(),
+        ),
+        &mut sink,
+    )
+    .expect("policy");
+    policy
+        .before_delegate(
+            &bravebot_core::value::Labelled::trusted("worker".to_string()),
+            &bravebot_core::value::Labelled::trusted("look it up".to_string()),
+            None,
+        )
+        .expect("a trusted run may delegate")
+}
+
+/// TOOL-8, DELEGATE-35: a delegate that loads a tool is told the load lasts until it finishes its
+/// task, not for the rest of the session, in the description of `load_tool` and in the answer to the
+/// load, because its loads are not handed back to the session's record. The regression it rejects is
+/// the session's wording given to a delegate in either place, which tells it a tool stays loaded in
+/// a session that never holds it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_is_not_told_its_load_lasts_for_the_session() {
+    let sent = run(
+        "delegate-load-says-task",
+        Task::delegated(a_delegates_own_spec()),
+        vec![
+            tool_request(
+                "load_tool",
+                &json!({"name": HELD, "why": "to map the code"}),
+            ),
+            reply_with("done"),
+        ],
+        &mut Counting::default(),
+    );
+    let [first, second, ..] = sent.as_slice() else {
+        panic!("the delegate made {} requests", sent.len());
+    };
+    let all = functions(first);
+    let description = function(&all, "load_tool").expect("load_tool is offered")["description"]
+        .as_str()
+        .expect("a description")
+        .to_string();
+    assert!(
+        description.contains("until you finish this task")
+            && !description.contains("rest of this session"),
+        "the description of a delegate's load_tool does not say how long a load lasts: {description}"
+    );
+    let told = answer(second);
+    assert!(
+        told.contains("stays loaded until you finish this task")
+            && !told.contains("rest of this session"),
+        "the answer to a delegate's load does not say how long it lasts: {told}"
+    );
+}
+
+/// TOOL-8, DELEGATE-35: a delegate that builds its own list is not given the names the session
+/// loaded, so a tool the session holds is not offered to a delegate that did not ask for it, and the
+/// delegate loads for itself. The control is the same delegate with no retained names, whose list is
+/// the one to compare. The regression it rejects is the session's names applied to a delegate's own
+/// list, which offers it a tool the person's turn loaded.
+#[test]
+fn a_delegate_with_its_own_list_is_not_given_the_tools_the_session_loaded() {
+    let spec = a_delegates_own_spec;
+    let control = run(
+        "delegate-own-list",
+        Task::delegated(spec()),
+        vec![reply_with("done")],
+        &mut Counting::default(),
+    );
+    assert!(
+        names(&control[0]).contains(&"load_tool".to_string()),
+        "the control delegate holds nothing back, so the test would pass for any reason: {:?}",
+        names(&control[0])
+    );
+    assert!(
+        !names(&control[0]).contains(&HELD.to_string()),
+        "the control delegate was offered {HELD} before loading it"
+    );
+    let retained = run(
+        "delegate-own-list-retained",
+        Task::delegated(spec()).with_loaded_tools(vec![HELD.to_string()]),
+        vec![reply_with("done")],
+        &mut Counting::default(),
+    );
+    assert_eq!(
+        names(&retained[0]),
+        names(&control[0]),
+        "the session's loaded tool changed a delegate's own list"
     );
 }
 

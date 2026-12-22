@@ -1,0 +1,2415 @@
+//! Pure-Rust RFC 6455 WebSocket client (and loopback test server) over `bravebot-net`'s policy
+//! gate, trust roots, and proxy configuration.
+//!
+//! Keeps all outbound network connections inside `bravebot-net` with zero extra third-party
+//! dependencies (using `rustls`, `webpki-roots`, `ring`, and `base64` already in the workspace).
+//! Every outbound connection passes `Policy::before_network` (NET-1), trusts the roots
+//! `Transport` resolved from `SSL_CERT_FILE`/`SSL_CERT_DIR` (NET-7), and tunnels through the
+//! proxy `Transport` resolved from `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY` (NET-8).
+//! A plain (unencrypted) `ws` connection is permitted only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), only
+//! when every address the host resolves to is loopback, and never through a proxy (NET-13).
+
+use crate::transport::{ProxyHop, Transport};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use bravebot_core::event::Sink;
+use bravebot_core::policy::{Denial, Policy};
+use bravebot_core::url::{host_of, socket_of};
+use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
+use ring::rand::{SecureRandom, SystemRandom};
+use rustls::pki_types::ServerName;
+use std::fmt;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
+
+/// Maximum time to wait for the remainder of a frame once its first byte has arrived.
+const MID_FRAME_DEADLINE: Duration = Duration::from_secs(15);
+
+/// RFC 6455 §1.3 WebSocket handshake GUID.
+const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+/// Maximum WebSocket message size (16 MiB) to bound memory on malformed frames.
+const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum HTTP upgrade response/request header block size.
+const MAX_HANDSHAKE_BYTES: usize = 32 * 1024;
+
+const OP_CONT: u8 = 0x0;
+const OP_TEXT: u8 = 0x1;
+const OP_BINARY: u8 = 0x2;
+const OP_CLOSE: u8 = 0x8;
+const OP_PING: u8 = 0x9;
+const OP_PONG: u8 = 0xA;
+
+/// Not an opcode: [`WsReader::read_frame`] reports the end of the TCP connection, with no close frame
+/// before it, as a frame with this value. A real opcode has four bits, so the peer cannot send it.
+const OP_EOF: u8 = 0xFF;
+
+/// Most bytes of a close frame's reason that are read. RFC 6455 section 5.5 limits a control frame
+/// to 125 bytes, two of them the status code.
+const MOST_CLOSE_REASON_BYTES: usize = 123;
+
+/// How long a reader waits to answer a close frame. The answer is a courtesy to a peer that is
+/// ending the connection, so a socket that cannot take it is given up on quickly.
+const CLOSE_ECHO_DEADLINE: Duration = Duration::from_millis(250);
+
+/// How the connection ended, as far as the peer said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseInfo {
+    /// The status code (RFC 6455 section 7.4) the close frame carried, if it carried one.
+    pub code: Option<u16>,
+    /// The reason text the close frame carried, cut to 123 bytes and with control characters
+    /// removed, so it can be shown on a terminal.
+    pub reason: String,
+    /// False when the TCP connection ended with no close frame, so there is no code or reason.
+    pub frame_received: bool,
+}
+
+/// A WebSocket message read from the connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WsMessage {
+    Text(String),
+    Binary(Vec<u8>),
+    Close(CloseInfo),
+}
+
+/// Read the payload of a close frame: a two byte status code, then the reason. A payload shorter
+/// than a code has neither.
+fn parse_close(payload: &[u8]) -> CloseInfo {
+    let (code, rest) = match payload {
+        [hi, lo, rest @ ..] => (Some(u16::from_be_bytes([*hi, *lo])), rest),
+        _ => (None, &[][..]),
+    };
+    let rest = rest.get(..MOST_CLOSE_REASON_BYTES).unwrap_or(rest);
+    let reason = String::from_utf8_lossy(rest)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    CloseInfo {
+        code,
+        reason,
+        frame_received: true,
+    }
+}
+
+/// Errors from connecting or speaking over a WebSocket.
+#[derive(Debug)]
+pub enum WsError {
+    Policy(Denial),
+    InvalidUrl(String),
+    SchemeRefused(String),
+    Connect(String),
+    Tls(String),
+    Handshake(String),
+    Io(String),
+    Closed,
+    /// The peer answered none of the keepalive pings sent to it.
+    KeepaliveTimeout,
+}
+
+impl fmt::Display for WsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Policy(denial) => write!(f, "WebSocket denied by policy: {denial}"),
+            Self::InvalidUrl(msg) => write!(f, "invalid WebSocket URL: {msg}"),
+            Self::SchemeRefused(msg) => write!(f, "WebSocket scheme refused: {msg}"),
+            Self::Connect(msg) => write!(f, "WebSocket connect failed: {msg}"),
+            Self::Tls(msg) => write!(f, "WebSocket TLS error: {msg}"),
+            Self::Handshake(msg) => write!(f, "WebSocket handshake failed: {msg}"),
+            Self::Io(msg) => write!(f, "WebSocket I/O error: {msg}"),
+            Self::Closed => write!(f, "WebSocket closed"),
+            Self::KeepaliveTimeout => write!(f, "WebSocket peer did not answer a keepalive ping"),
+        }
+    }
+}
+
+impl std::error::Error for WsError {}
+
+enum WsStream {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl WsStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Plain(tcp) => tcp.set_read_timeout(timeout),
+            Self::Tls(tls) => tls.sock.set_read_timeout(timeout),
+        }
+    }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Plain(tcp) => tcp.set_write_timeout(timeout),
+            Self::Tls(tls) => tls.sock.set_write_timeout(timeout),
+        }
+    }
+}
+
+impl Read for WsStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(tcp) => tcp.read(buf),
+            Self::Tls(tls) => tls.read(buf),
+        }
+    }
+}
+
+impl Write for WsStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(tcp) => tcp.write(buf),
+            Self::Tls(tls) => tls.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Plain(tcp) => tcp.flush(),
+            Self::Tls(tls) => tls.flush(),
+        }
+    }
+}
+
+/// The socket shared by the read side and the write side of one connection.
+///
+/// A read and a write each hold `io` for one call, so a reader waiting out its poll timeout delays
+/// a writer by at most that timeout. `closer` is a second handle to the same socket that is used
+/// without taking `io`, so a thread can end the connection while another is blocked in a call on
+/// it. `broken` is set by the first failure that leaves the byte stream in an unknown position (a
+/// write that failed part way through a frame, or a frame cut off mid-read) and by [`Shared::close`].
+/// Every later read and write is refused, so the stream is never used again after it may be corrupt.
+struct Shared {
+    io: Mutex<WsStream>,
+    closer: TcpStream,
+    broken: std::sync::atomic::AtomicBool,
+    /// Held for the whole of one frame, so two frames never interleave on the wire.
+    gate: Mutex<()>,
+    /// A ping's answer, sent by the writer after its next frame or by [`WsWriter::flush_pong`].
+    pending_pong: Mutex<Option<Vec<u8>>>,
+    /// Why a write closed the connection. Set before the socket is shut down, so a thread that
+    /// sees the connection closed can already read the reason.
+    failure: Mutex<Option<String>>,
+    /// Writers waiting for `io`. `Mutex` does not hand the lock to a thread that is waiting for it,
+    /// so a thread that releases `io` and takes it again at once, as a polling reader or a writer
+    /// retrying a blocked write does, can keep the other side out indefinitely. Each side counts
+    /// itself while it waits and the other side waits for the count to drop before it takes `io`.
+    writers_waiting: std::sync::atomic::AtomicUsize,
+    /// Readers waiting for `io`; see `writers_waiting`.
+    readers_waiting: std::sync::atomic::AtomicUsize,
+    /// When the reader last read a whole frame of any kind, which shows the peer is there.
+    heard: Mutex<Instant>,
+    /// When the keepalive ping that nothing has answered yet was sent.
+    ping_sent: Mutex<Option<Instant>>,
+}
+
+impl Shared {
+    fn new(stream: WsStream) -> Result<Arc<Self>, WsError> {
+        let closer = match &stream {
+            WsStream::Plain(tcp) => tcp.try_clone(),
+            WsStream::Tls(tls) => tls.sock.try_clone(),
+        }
+        .map_err(|err| WsError::Io(err.to_string()))?;
+        Ok(Arc::new(Self {
+            io: Mutex::new(stream),
+            closer,
+            broken: std::sync::atomic::AtomicBool::new(false),
+            gate: Mutex::new(()),
+            pending_pong: Mutex::new(None),
+            failure: Mutex::new(None),
+            writers_waiting: std::sync::atomic::AtomicUsize::new(0),
+            readers_waiting: std::sync::atomic::AtomicUsize::new(0),
+            heard: Mutex::new(Instant::now()),
+            ping_sent: Mutex::new(None),
+        }))
+    }
+
+    fn note_heard(&self) {
+        *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, WsStream> {
+        self.io.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take `io` for a write. If a reader is waiting for `io`, wait a millisecond at a time, up to
+    /// [`YIELD_LIMIT`] times, so the reader takes it first, then count as a waiting writer.
+    fn lock_for_write(&self) -> std::sync::MutexGuard<'_, WsStream> {
+        Self::yield_to(&self.readers_waiting);
+        self.writers_waiting
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let guard = self.lock();
+        self.writers_waiting
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        guard
+    }
+
+    /// Take `io` for a read. If a writer is waiting for `io`, wait a millisecond at a time, up to
+    /// [`YIELD_LIMIT`] times, so the writer takes it first, then count as a waiting reader.
+    fn lock_for_read(&self) -> std::sync::MutexGuard<'_, WsStream> {
+        Self::yield_to(&self.writers_waiting);
+        self.readers_waiting
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let guard = self.lock();
+        self.readers_waiting
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        guard
+    }
+
+    /// Wait while `other` is above zero, a millisecond at a time and at most [`YIELD_LIMIT`] times.
+    /// Each side counts itself only while it is blocked on `io`, so two sides that retry in turn
+    /// hand `io` back and forth and neither starves the other.
+    fn yield_to(other: &std::sync::atomic::AtomicUsize) {
+        for _ in 0..YIELD_LIMIT {
+            if other.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn is_broken(&self) -> bool {
+        self.broken.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Mark the connection unusable and close the socket in both directions.
+    fn close(&self) {
+        self.broken
+            .store(true, std::sync::atomic::Ordering::Release);
+        drop(self.closer.shutdown(Shutdown::Both));
+    }
+}
+
+/// Parsed target of a `ws://` or `wss://` URL, derived once through `bravebot_core::url`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedTarget {
+    tls: bool,
+    /// Equivalent `https://` or `http://` URL for `Policy::before_network`.
+    policy_url: String,
+    host: String,
+    port: u16,
+    host_header: String,
+    request_target: String,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Verify that `peer` is a loopback address before accepting a test WebSocket handshake.
+#[cfg(any(test, feature = "test-server"))]
+fn check_loopback_peer(peer: SocketAddr) -> Result<(), WsError> {
+    if !peer.ip().is_loopback() {
+        return Err(WsError::SchemeRefused(
+            "accept_loopback only accepts loopback peers".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Parse a `wss://` or loopback `ws://` URL once via `bravebot_core::url::{host_of, socket_of}`.
+fn parse_target(url: &str) -> Result<ParsedTarget, WsError> {
+    let (tls, http_url, rest) = if let Some(rest) = url.strip_prefix("wss://") {
+        (true, format!("https://{rest}"), rest)
+    } else if let Some(rest) = url.strip_prefix("ws://") {
+        (false, format!("http://{rest}"), rest)
+    } else {
+        return Err(WsError::SchemeRefused(
+            "only wss:// (and ws:// on loopback) are supported".to_string(),
+        ));
+    };
+
+    // Reject userinfo in authority before handing off.
+    let split_at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (raw_authority, tail) = rest.split_at(split_at);
+    if raw_authority.contains('@') {
+        return Err(WsError::InvalidUrl(
+            "userinfo is not permitted in WebSocket URLs".to_string(),
+        ));
+    }
+
+    // Use `bravebot_core::url` helpers once for host and socket (CMP-001).
+    let Some(host) = host_of(&http_url) else {
+        return Err(WsError::InvalidUrl("missing or invalid host".to_string()));
+    };
+    let Some(socket) = socket_of(&http_url) else {
+        return Err(WsError::InvalidUrl(
+            "missing or invalid socket/port".to_string(),
+        ));
+    };
+
+    let (_, host_port) = socket
+        .split_once("://")
+        .ok_or_else(|| WsError::InvalidUrl("malformed socket".to_string()))?;
+    let (_, port_str) = host_port
+        .rsplit_once(':')
+        .ok_or_else(|| WsError::InvalidUrl("missing port".to_string()))?;
+    let port = port_str
+        .parse::<u16>()
+        .map_err(|_| WsError::InvalidUrl("invalid port".to_string()))?;
+
+    let bare_host = host.trim_matches(['[', ']']).to_string();
+    if !tls && !is_loopback_host(&bare_host) {
+        return Err(WsError::SchemeRefused(
+            "ws:// is permitted only for loopback hosts; use wss://".to_string(),
+        ));
+    }
+
+    let default_port = if tls { 443 } else { 80 };
+    let path_and_query = tail.split('#').next().unwrap_or("");
+    let request_target = if path_and_query.is_empty() {
+        "/".to_string()
+    } else if path_and_query.starts_with('?') {
+        format!("/{path_and_query}")
+    } else {
+        path_and_query.to_string()
+    };
+
+    let host_header = if port == default_port {
+        if bare_host.contains(':') {
+            format!("[{bare_host}]")
+        } else {
+            bare_host.clone()
+        }
+    } else if bare_host.contains(':') {
+        format!("[{bare_host}]:{port}")
+    } else {
+        format!("{bare_host}:{port}")
+    };
+
+    Ok(ParsedTarget {
+        tls,
+        policy_url: http_url,
+        host: bare_host,
+        port,
+        host_header,
+        request_target,
+    })
+}
+
+fn compute_accept_key(client_key: &str) -> String {
+    let mut ctx = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    ctx.update(client_key.trim().as_bytes());
+    ctx.update(WS_GUID.as_bytes());
+    BASE64.encode(ctx.finish().as_ref())
+}
+
+fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsError> {
+    let mut buf = [0u8; N];
+    rng.fill(&mut buf)
+        .map_err(|_| WsError::Io("system CSPRNG failed".to_string()))?;
+    Ok(buf)
+}
+
+/// Read HTTP headers until `\r\n\r\n`, returning the header text.
+fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
+    let mut buf = Vec::with_capacity(512);
+    let mut byte = [0u8; 1];
+    while buf.len() < MAX_HANDSHAKE_BYTES {
+        let n = stream
+            .read(&mut byte)
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+        if n == 0 {
+            return Err(WsError::Handshake(
+                "EOF during WebSocket handshake".to_string(),
+            ));
+        }
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            return String::from_utf8(buf)
+                .map_err(|_| WsError::Handshake("non-UTF-8 handshake headers".to_string()));
+        }
+    }
+    Err(WsError::Handshake(
+        "handshake headers too large".to_string(),
+    ))
+}
+
+/// Turns a host and port into the addresses to connect to. [`system_resolver`] in the product; a
+/// test hands in its own, since the system resolver cannot be made to answer with a chosen address.
+type Resolver<'a> = &'a dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>>;
+
+fn system_resolver(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    let addr_str = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    addr_str.to_socket_addrs().map(Iterator::collect)
+}
+
+/// Refuse `addrs` unless every one is a loopback address (NET-13). An IPv4 address carried in an
+/// IPv6 one (`::ffff:a.b.c.d`) is judged as the IPv4 address it carries, so `::ffff:127.0.0.1` is
+/// loopback and `::ffff:198.51.100.10` is not. One address that is not loopback refuses the lot,
+/// whatever its place in the list, since a connect to the others could be followed by a retry that
+/// reaches it.
+fn check_resolved_loopback(addrs: &[SocketAddr]) -> Result<(), WsError> {
+    if addrs
+        .iter()
+        .all(|addr| crate::address::is_loopback(addr.ip()))
+    {
+        return Ok(());
+    }
+    Err(WsError::SchemeRefused(
+        // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
+        "ws:// is permitted only where the host resolves to loopback addresses; use wss://"
+            .to_string(),
+    ))
+}
+
+/// Connect to `host`, which resolves through `resolve`. With `loopback_only`, no connection is
+/// attempted unless every address it resolved to is loopback.
+fn dial_tcp(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    loopback_only: bool,
+    resolve: Resolver<'_>,
+) -> Result<TcpStream, WsError> {
+    let mut addrs = resolve(host, port)
+        .map_err(|err| WsError::Connect(err.to_string()))?
+        .into_iter();
+    let Some(first_addr) = addrs.next() else {
+        return Err(WsError::Connect(
+            "host resolved to no addresses".to_string(),
+        ));
+    };
+    let addrs: Vec<SocketAddr> = std::iter::once(first_addr).chain(addrs).collect();
+    if loopback_only {
+        check_resolved_loopback(&addrs)?;
+    }
+
+    let mut last_err = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(tcp) => {
+                drop(tcp.set_nodelay(true));
+                drop(tcp.set_read_timeout(Some(timeout)));
+                drop(tcp.set_write_timeout(Some(timeout)));
+                return Ok(tcp);
+            }
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(WsError::Connect(
+        last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "could not connect".to_string()),
+    ))
+}
+
+/// The TCP stream to `target`. A plain `ws` target is dialed directly and only when every address its
+/// host resolves to is loopback: it never goes through a proxy, whatever `NO_PROXY` says, because a
+/// proxy would be sent a cleartext request that is meant to stay on this machine (NET-13). A
+/// `wss://` target goes through the proxy `transport` names unless `NO_PROXY` excludes its host
+/// (NET-8).
+fn open_tcp(
+    target: &ParsedTarget,
+    transport: &Transport,
+    timeout: Duration,
+    resolve: Resolver<'_>,
+) -> Result<TcpStream, WsError> {
+    if !target.tls {
+        return dial_tcp(&target.host, target.port, timeout, true, resolve);
+    }
+    match transport.proxy_for(&target.host) {
+        Some(proxy) => open_proxy_tunnel(&proxy, &target.host, target.port, timeout),
+        None => dial_tcp(&target.host, target.port, timeout, false, resolve),
+    }
+}
+
+fn open_proxy_tunnel(
+    proxy: &ProxyHop,
+    target_host: &str,
+    target_port: u16,
+    timeout: Duration,
+) -> Result<TcpStream, WsError> {
+    if proxy.tls {
+        return Err(WsError::Connect(
+            "HTTPS proxy tunneling for WebSockets is not supported; use an HTTP proxy".to_string(),
+        ));
+    }
+    let mut tcp = dial_tcp(&proxy.host, proxy.port, timeout, false, &system_resolver)?;
+    let authority = if target_host.contains(':') {
+        format!("[{target_host}]:{target_port}")
+    } else {
+        format!("{target_host}:{target_port}")
+    };
+    // Holds the Proxy-Authorization line, so it is cleared on drop.
+    let mut req = Zeroizing::new(format!(
+        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n"
+    ));
+    if let Some(auth) = &proxy.auth_header {
+        req.push_str("Proxy-Authorization: ");
+        req.push_str(auth);
+        req.push_str("\r\n");
+    }
+    req.push_str("\r\n");
+    tcp.write_all(req.as_bytes())
+        .map_err(|err| WsError::Connect(err.to_string()))?;
+    tcp.flush()
+        .map_err(|err| WsError::Connect(err.to_string()))?;
+
+    let head = read_http_head(&mut tcp)?;
+    let status = head.split("\r\n").next().unwrap_or("");
+    if !status.starts_with("HTTP/1.1 200") && !status.starts_with("HTTP/1.0 200") {
+        return Err(WsError::Connect(format!(
+            "proxy refused CONNECT tunnel: {status}"
+        )));
+    }
+    Ok(tcp)
+}
+
+/// How long one blocked write call holds the socket before it lets a read in. A write that
+/// cannot make progress is retried in slices of this length, so a reader polling the same TLS
+/// connection is delayed by at most one slice and not by the whole write deadline.
+const WRITE_SLICE: Duration = Duration::from_millis(20);
+
+/// Most 1 ms waits one side makes for the other side that is waiting for the socket.
+const YIELD_LIMIT: u32 = 50;
+
+/// Maximum time one frame may take to leave. Past it the connection is closed.
+const WRITE_DEADLINE: Duration = Duration::from_secs(15);
+
+fn would_block(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+impl Shared {
+    /// Write all of `bytes` and flush, giving up and closing the connection after `deadline`.
+    ///
+    /// A write that fails after part of a frame is out leaves the peer's parser in the middle of a
+    /// frame, so every failure here closes the connection and no later frame is written on it.
+    fn write_fully(&self, bytes: &[u8], deadline: Duration) -> Result<(), WsError> {
+        let started = Instant::now();
+        let mut sent = 0;
+        while sent < bytes.len() {
+            if self.is_broken() {
+                return Err(WsError::Closed);
+            }
+            let step = self.lock_for_write().write(&bytes[sent..]);
+            match step {
+                Ok(0) => return Err(self.fail("connection accepted no bytes".to_string())),
+                Ok(n) => sent += n,
+                Err(err) if would_block(&err) => {
+                    if started.elapsed() >= deadline {
+                        return Err(
+                            self.fail("WebSocket write timed out; connection closed".to_string())
+                        );
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(self.fail(err.to_string())),
+            }
+        }
+        loop {
+            if self.is_broken() {
+                return Err(WsError::Closed);
+            }
+            let step = self.lock_for_write().flush();
+            match step {
+                Ok(()) => return Ok(()),
+                Err(err) if would_block(&err) => {
+                    if started.elapsed() >= deadline {
+                        return Err(
+                            self.fail("WebSocket write timed out; connection closed".to_string())
+                        );
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(self.fail(err.to_string())),
+            }
+        }
+    }
+
+    /// Record why, close the connection, and report why. The reason is recorded first, so no
+    /// thread can see the closed connection without it.
+    fn fail(&self, reason: String) -> WsError {
+        self.failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| reason.clone());
+        self.close();
+        WsError::Io(reason)
+    }
+}
+
+/// The sending half of a connection. Frames are written whole and one at a time.
+#[derive(Clone)]
+pub struct WsWriter {
+    shared: Arc<Shared>,
+    is_client: bool,
+    rng: SystemRandom,
+    write_deadline: Duration,
+}
+
+impl WsWriter {
+    /// Send a UTF-8 text frame.
+    pub fn send_text(&self, text: &str) -> Result<(), WsError> {
+        self.write_frame(OP_TEXT, text.as_bytes())
+    }
+
+    /// Send a close frame, then close the socket. Never fails.
+    pub fn send_close(&self) -> Result<(), WsError> {
+        drop(self.write_frame(OP_CLOSE, &[]));
+        self.shared.close();
+        Ok(())
+    }
+
+    /// Close the socket in both directions without a close frame, so a thread blocked reading or
+    /// writing it returns at once. Every later send fails.
+    pub fn abort(&self) {
+        self.shared.close();
+    }
+
+    /// Send a close frame carrying `code` and `reason` and leave the socket open, so the stand-in
+    /// server can read the answer. Compiled only where the stand-in server is, since the client
+    /// never ends a connection with a code.
+    #[cfg(any(test, feature = "test-server"))]
+    pub fn send_close_with(&self, code: u16, reason: &str) {
+        let mut payload = code.to_be_bytes().to_vec();
+        let reason = reason.as_bytes();
+        payload.extend_from_slice(reason.get(..MOST_CLOSE_REASON_BYTES).unwrap_or(reason));
+        drop(self.write_frame(OP_CLOSE, &payload));
+    }
+
+    /// Whether a failure or [`WsWriter::abort`] has closed the connection.
+    pub fn is_closed(&self) -> bool {
+        self.shared.is_broken()
+    }
+
+    /// Why a write closed the connection, if one did. A thread that finds the connection closed
+    /// can use this to report the write failure instead of a plain close.
+    pub fn failure(&self) -> Option<WsError> {
+        self.shared
+            .failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .map(WsError::Io)
+    }
+
+    /// Queue the answer to a ping. The reader never writes to the socket, so it never waits on a
+    /// peer that is not reading: the writer sends the pong after its next frame, or when it calls
+    /// [`WsWriter::flush_pong`].
+    fn send_pong(&self, payload: &[u8]) {
+        *self
+            .shared
+            .pending_pong
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(payload.to_vec());
+    }
+
+    /// Send the answer to a ping that has not been sent yet, if there is one. Call it from the
+    /// thread that writes, between frames.
+    pub fn flush_pong(&self) {
+        let pending = self
+            .shared
+            .pending_pong
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(pong) = pending {
+            let _gate = self
+                .shared
+                .gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            drop(self.write_encoded(OP_PONG, &pong));
+        }
+    }
+
+    fn write_frame(&self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
+        let _gate = self
+            .shared
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let result = self.write_encoded(opcode, payload);
+        let pending = self
+            .shared
+            .pending_pong
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let (Ok(()), Some(pong)) = (&result, pending) {
+            drop(self.write_encoded(OP_PONG, &pong));
+        }
+        result
+    }
+
+    /// Encode one frame into a single buffer and write it. The caller holds the gate.
+    fn write_encoded(&self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
+        self.write_encoded_within(opcode, payload, self.write_deadline)
+    }
+
+    /// Answer a close frame the peer sent, with the status code it sent, then close the socket
+    /// (RFC 6455 section 5.5.1). The answer is skipped when another frame is being written, and is
+    /// given up on after [`CLOSE_ECHO_DEADLINE`], so a peer that is not reading never holds the
+    /// reader.
+    fn echo_close(&self, info: &CloseInfo) {
+        if let Ok(_gate) = self.shared.gate.try_lock() {
+            let payload: Vec<u8> = info
+                .code
+                .map_or_else(Vec::new, |code| code.to_be_bytes().to_vec());
+            if self
+                .write_encoded_within(OP_CLOSE, &payload, CLOSE_ECHO_DEADLINE)
+                .is_err()
+            {
+                // The session ended because the peer closed it, and that is what is reported. A
+                // peer that has already gone cannot take the answer, and that is not the reason.
+                *self
+                    .shared
+                    .failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
+            }
+        }
+        self.shared.close();
+    }
+
+    /// Keep the connection alive and notice a peer that is gone. Call it from the thread that
+    /// writes, between frames.
+    ///
+    /// When nothing has been read for `interval`, this sends a ping. When a ping has gone
+    /// `timeout` with nothing read since, the peer is treated as gone and
+    /// [`WsError::KeepaliveTimeout`] is returned. The connection is not closed by this call: the
+    /// caller reports why it ended and then calls [`WsWriter::abort`]. Any frame counts as a sign
+    /// of life, not only the pong, so a peer that is busy sending audio is never pinged.
+    pub fn keepalive(&self, interval: Duration, timeout: Duration) -> Result<(), WsError> {
+        let heard = *self
+            .shared
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let outstanding = {
+            let mut sent = self
+                .shared
+                .ping_sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if sent.is_some_and(|at| heard > at) {
+                *sent = None;
+            }
+            *sent
+        };
+        if let Some(at) = outstanding {
+            // The connection is left open: the caller reports why, then aborts it, so no other
+            // thread can see the close before the reason.
+            return if at.elapsed() >= timeout {
+                Err(WsError::KeepaliveTimeout)
+            } else {
+                Ok(())
+            };
+        }
+        if heard.elapsed() < interval {
+            return Ok(());
+        }
+        // Recorded before the write, so an answer that arrives at once is read after it.
+        *self
+            .shared
+            .ping_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        self.write_frame(OP_PING, b"bravebot")
+    }
+
+    fn write_encoded_within(
+        &self,
+        opcode: u8,
+        payload: &[u8],
+        deadline: Duration,
+    ) -> Result<(), WsError> {
+        let mut frame = Vec::with_capacity(payload.len() + 14);
+        frame.push(0x80 | (opcode & 0x0F));
+
+        let mask_bit: u8 = if self.is_client { 0x80 } else { 0x00 };
+        let len = payload.len();
+        if let Ok(len7) = u8::try_from(len)
+            && len7 < 126
+        {
+            frame.push(mask_bit | len7);
+        } else if let Ok(len16) = u16::try_from(len) {
+            frame.push(mask_bit | 126);
+            frame.extend_from_slice(&len16.to_be_bytes());
+        } else {
+            frame.push(mask_bit | 127);
+            frame.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+
+        if self.is_client {
+            let mask: [u8; 4] = random_bytes(&self.rng)?;
+            frame.extend_from_slice(&mask);
+            frame.extend(
+                payload
+                    .iter()
+                    .enumerate()
+                    .map(|(i, byte)| byte ^ mask[i & 3]),
+            );
+        } else {
+            frame.extend_from_slice(payload);
+        }
+        self.shared.write_fully(&frame, deadline)
+    }
+}
+
+/// The receiving half of a connection.
+pub struct WsReader {
+    shared: Arc<Shared>,
+    mid_frame_deadline: Duration,
+    /// Answers pings on the connection this reads.
+    pong: WsWriter,
+}
+
+/// An active RFC 6455 WebSocket connection. [`WebSocket::split`] separates its two directions so
+/// each can run on a thread of its own.
+pub struct WebSocket {
+    reader: WsReader,
+    writer: WsWriter,
+    read_timeout: Option<Duration>,
+}
+
+impl WsReader {
+    /// Read the next message, returning `Ok(None)` if the read timed out (`WouldBlock`/`TimedOut`).
+    ///
+    /// A failure other than that timeout closes the connection: the position in the byte stream is
+    /// then unknown, so it is never read or written again.
+    pub fn read(&mut self) -> Result<Option<WsMessage>, WsError> {
+        let result = self.read_message();
+        if matches!(&result, Err(err) if !matches!(err, WsError::Closed)) {
+            self.shared.close();
+        }
+        result
+    }
+
+    /// Close the socket so a thread blocked in [`WsReader::read`] or a write returns.
+    pub fn abort(&self) {
+        self.shared.close();
+    }
+
+    fn read_message(&mut self) -> Result<Option<WsMessage>, WsError> {
+        let mut fragmented_op: Option<u8> = None;
+        let mut assembled: Vec<u8> = Vec::new();
+
+        loop {
+            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none())? else {
+                return Ok(None);
+            };
+            match opcode {
+                OP_PING => self.pong.send_pong(&payload),
+                OP_PONG => {}
+                OP_CLOSE => {
+                    let info = parse_close(&payload);
+                    self.pong.echo_close(&info);
+                    return Ok(Some(WsMessage::Close(info)));
+                }
+                OP_EOF => {
+                    return Ok(Some(WsMessage::Close(CloseInfo {
+                        code: None,
+                        reason: String::new(),
+                        frame_received: false,
+                    })));
+                }
+                OP_TEXT | OP_BINARY => {
+                    if fin && fragmented_op.is_none() {
+                        return decode_data_message(opcode, payload);
+                    }
+                    fragmented_op = Some(opcode);
+                    assembled.extend_from_slice(&payload);
+                    if assembled.len() > MAX_FRAME_BYTES {
+                        return Err(WsError::Io(
+                            "WebSocket message exceeds size cap".to_string(),
+                        ));
+                    }
+                }
+                OP_CONT => {
+                    assembled.extend_from_slice(&payload);
+                    if assembled.len() > MAX_FRAME_BYTES {
+                        return Err(WsError::Io(
+                            "WebSocket message exceeds size cap".to_string(),
+                        ));
+                    }
+                    if fin && let Some(op) = fragmented_op.take() {
+                        return decode_data_message(op, assembled);
+                    }
+                }
+                other => {
+                    return Err(WsError::Io(format!("unsupported WebSocket opcode {other}")));
+                }
+            }
+        }
+    }
+
+    fn read_exact_bytes(
+        &mut self,
+        buf: &mut [u8],
+        allow_initial_timeout: bool,
+    ) -> Result<bool, WsError> {
+        let mut offset = 0;
+        let started = Instant::now();
+        while offset < buf.len() {
+            if self.shared.is_broken() {
+                return Err(WsError::Closed);
+            }
+            let step = self.shared.lock_for_read().read(&mut buf[offset..]);
+            match step {
+                Ok(0) => return Err(WsError::Closed),
+                Ok(n) => offset += n,
+                Err(err) if would_block(&err) => {
+                    if offset == 0 && allow_initial_timeout {
+                        return Ok(false);
+                    }
+                    if started.elapsed() >= self.mid_frame_deadline {
+                        return Err(WsError::Io(
+                            "WebSocket timed out mid-frame waiting for peer".to_string(),
+                        ));
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(WsError::Io(err.to_string())),
+            }
+        }
+        Ok(true)
+    }
+
+    fn read_frame(
+        &mut self,
+        allow_initial_timeout: bool,
+    ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
+        let mut head = [0u8; 2];
+        match self.read_exact_bytes(&mut head[..1], allow_initial_timeout) {
+            Ok(false) => return Ok(None),
+            Ok(true) => {}
+            Err(WsError::Closed) => return Ok(Some((true, OP_EOF, Vec::new()))),
+            Err(err) => return Err(err),
+        }
+        self.read_exact_bytes(&mut head[1..2], false)?;
+
+        let fin = (head[0] & 0x80) != 0;
+        let opcode = head[0] & 0x0F;
+        let masked = (head[1] & 0x80) != 0;
+        let len_code = head[1] & 0x7F;
+
+        let payload_len: usize = match len_code {
+            0..=125 => usize::from(len_code),
+            126 => {
+                let mut ext = [0u8; 2];
+                self.read_exact_bytes(&mut ext, false)?;
+                usize::from(u16::from_be_bytes(ext))
+            }
+            127 => {
+                let mut ext = [0u8; 8];
+                self.read_exact_bytes(&mut ext, false)?;
+                let len64 = u64::from_be_bytes(ext);
+                usize::try_from(len64)
+                    .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
+            }
+            _ => return Err(WsError::Io("invalid WebSocket length code".to_string())),
+        };
+
+        if payload_len > MAX_FRAME_BYTES {
+            return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
+        }
+
+        let mask = if masked {
+            let mut m = [0u8; 4];
+            self.read_exact_bytes(&mut m, false)?;
+            Some(m)
+        } else {
+            None
+        };
+
+        let mut payload = vec![0u8; payload_len];
+        if payload_len > 0 {
+            self.read_exact_bytes(&mut payload, false)?;
+        }
+        if let Some(m) = mask {
+            for (i, byte) in payload.iter_mut().enumerate() {
+                *byte ^= m[i & 3];
+            }
+        }
+        self.shared.note_heard();
+
+        Ok(Some((fin, opcode, payload)))
+    }
+}
+
+impl WebSocket {
+    fn from_stream(
+        stream: WsStream,
+        is_client: bool,
+        rng: SystemRandom,
+        read_timeout: Option<Duration>,
+    ) -> Result<Self, WsError> {
+        // A write call returns after one slice, so a blocked write never holds the socket against
+        // the reader for longer than that. The frame's own deadline is `WRITE_DEADLINE`.
+        stream
+            .set_write_timeout(Some(WRITE_SLICE))
+            .map_err(|err| WsError::Io(err.to_string()))?;
+        let shared = Shared::new(stream)?;
+        let writer = WsWriter {
+            shared: Arc::clone(&shared),
+            is_client,
+            rng,
+            write_deadline: WRITE_DEADLINE,
+        };
+        let reader = WsReader {
+            shared,
+            mid_frame_deadline: MID_FRAME_DEADLINE,
+            pong: writer.clone(),
+        };
+        Ok(Self {
+            reader,
+            writer,
+            read_timeout,
+        })
+    }
+
+    /// Separate the two directions. The reader and the writer may then be moved to different
+    /// threads: a write blocked on a stalled peer never stops a read, and the other way round.
+    /// Either half can close the connection ([`WsWriter::abort`]), which ends a call the other half
+    /// is blocked in.
+    pub fn split(self) -> (WsReader, WsWriter) {
+        (self.reader, self.writer)
+    }
+
+    /// Open a policy-gated WebSocket connection to `url` using the shared [`Transport`]
+    /// (honouring NET-1, NET-7, and NET-8).
+    pub fn connect<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<Self, WsError> {
+        Self::connect_with_transport(policy, Transport::shared(), url, headers, timeout)
+    }
+
+    /// Open a policy-gated WebSocket connection to `url` against an explicit [`Transport`].
+    pub fn connect_with_transport<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        transport: &Transport,
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<Self, WsError> {
+        let target = parse_target(url)?;
+        policy
+            .before_network(&target.policy_url)
+            .map_err(WsError::Policy)?;
+
+        let tcp = open_tcp(&target, transport, timeout, &system_resolver)?;
+
+        let mut stream = if target.tls {
+            let tls_config = transport.rustls_client_config().map_err(WsError::Tls)?;
+            let server_name = ServerName::try_from(target.host.clone())
+                .map_err(|err| WsError::Tls(err.to_string()))?;
+            let conn = rustls::ClientConnection::new(tls_config, server_name)
+                .map_err(|err| WsError::Tls(err.to_string()))?;
+            WsStream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp)))
+        } else {
+            WsStream::Plain(tcp)
+        };
+
+        let rng = SystemRandom::new();
+        let nonce: [u8; 16] = random_bytes(&rng)?;
+        let ws_key = BASE64.encode(nonce);
+        let expected_accept = compute_accept_key(&ws_key);
+
+        // Holds the caller's headers, which can include Authorization, so it is cleared on drop.
+        let mut req = Zeroizing::new(format!(
+            "GET {} HTTP/1.1\r\n\
+             Host: {}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {}\r\n\
+             Sec-WebSocket-Version: 13\r\n",
+            target.request_target, target.host_header, ws_key
+        ));
+        for (name, value) in headers {
+            if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
+                return Err(WsError::Handshake(
+                    "CR/LF not permitted in WebSocket header".to_string(),
+                ));
+            }
+            req.push_str(name);
+            req.push_str(": ");
+            req.push_str(value);
+            req.push_str("\r\n");
+        }
+        req.push_str("\r\n");
+
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+        stream
+            .flush()
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+
+        let head = read_http_head(&mut stream)?;
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap_or("");
+        if !status_line.starts_with("HTTP/1.1 101") {
+            return Err(WsError::Handshake(format!(
+                "server refused WebSocket upgrade: {status_line}"
+            )));
+        }
+
+        let mut accept_ok = false;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':')
+                && k.trim().eq_ignore_ascii_case("sec-websocket-accept")
+                && v.trim() == expected_accept
+            {
+                accept_ok = true;
+            }
+        }
+        if !accept_ok {
+            return Err(WsError::Handshake(
+                "missing or invalid Sec-WebSocket-Accept header".to_string(),
+            ));
+        }
+
+        Self::from_stream(stream, true, rng, Some(timeout))
+    }
+
+    /// Accept a plain WebSocket server handshake on a loopback TCP stream.
+    ///
+    /// Used by integration tests to exercise the full RFC 6455 wire protocol against a local
+    /// stand-in server. Compiled only for this crate's own tests and for a build that turns on the
+    /// `test-server` feature, which only a dev-dependency may do (NET-13).
+    #[cfg(any(test, feature = "test-server"))]
+    pub fn accept_loopback(stream: TcpStream) -> Result<(Self, Vec<(String, String)>), WsError> {
+        let peer = stream
+            .peer_addr()
+            .map_err(|err| WsError::Io(err.to_string()))?;
+        check_loopback_peer(peer)?;
+        drop(stream.set_nodelay(true));
+        let mut ws_stream = WsStream::Plain(stream);
+        let head = read_http_head(&mut ws_stream)?;
+
+        let mut captured_headers = Vec::new();
+        let mut ws_key = None;
+        for line in head.split("\r\n").skip(1) {
+            if let Some((name, value)) = line.split_once(':') {
+                let lower = name.trim().to_ascii_lowercase();
+                let val = value.trim().to_string();
+                if lower == "sec-websocket-key" {
+                    ws_key = Some(val.clone());
+                }
+                captured_headers.push((lower, val));
+            }
+        }
+        let Some(key) = ws_key else {
+            return Err(WsError::Handshake(
+                "missing Sec-WebSocket-Key in client upgrade".to_string(),
+            ));
+        };
+        let accept = compute_accept_key(&key);
+        let response = format!(
+            "HTTP/1.1 101 Switching Protocols\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        ws_stream
+            .write_all(response.as_bytes())
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+        ws_stream
+            .flush()
+            .map_err(|err| WsError::Handshake(err.to_string()))?;
+
+        Ok((
+            Self::from_stream(ws_stream, false, SystemRandom::new(), None)?,
+            captured_headers,
+        ))
+    }
+
+    #[cfg(test)]
+    fn set_mid_frame_deadline(&mut self, deadline: Duration) {
+        self.reader.mid_frame_deadline = deadline;
+    }
+
+    /// Set how long one frame may take to leave before the connection is closed.
+    pub fn set_write_deadline(&mut self, deadline: Duration) {
+        self.writer.write_deadline = deadline;
+    }
+
+    /// Write raw bytes to the socket, bypassing framing, to stage a malformed or partial frame.
+    #[cfg(test)]
+    fn write_raw(&self, bytes: &[u8]) {
+        let mut stream = self.writer.shared.lock();
+        drop(stream.write_all(bytes));
+        drop(stream.flush());
+    }
+
+    /// Set the read timeout on the underlying socket so polling can yield cleanly.
+    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> Result<(), WsError> {
+        self.read_timeout = timeout;
+        self.reader
+            .shared
+            .lock()
+            .set_read_timeout(timeout)
+            .map_err(|err| WsError::Io(err.to_string()))
+    }
+
+    /// Send a UTF-8 text frame.
+    pub fn send_text(&mut self, text: &str) -> Result<(), WsError> {
+        self.writer.send_text(text)
+    }
+
+    /// Send a close frame, then close the socket.
+    pub fn send_close(&mut self) -> Result<(), WsError> {
+        self.writer.send_close()
+    }
+
+    /// Send a close frame carrying `code` and `reason`, leaving the socket open.
+    #[cfg(any(test, feature = "test-server"))]
+    pub fn send_close_with(&self, code: u16, reason: &str) {
+        self.writer.send_close_with(code, reason);
+    }
+
+    /// Read the next message, returning `Ok(None)` if the read timed out (`WouldBlock`/`TimedOut`).
+    /// A ping that arrived is answered before this returns.
+    pub fn read(&mut self) -> Result<Option<WsMessage>, WsError> {
+        let result = self.reader.read();
+        self.writer.flush_pong();
+        result
+    }
+}
+
+fn decode_data_message(opcode: u8, payload: Vec<u8>) -> Result<Option<WsMessage>, WsError> {
+    if opcode == OP_TEXT {
+        let text = String::from_utf8(payload)
+            .map_err(|err| WsError::Io(format!("invalid UTF-8 in WebSocket text frame: {err}")))?;
+        Ok(Some(WsMessage::Text(text)))
+    } else {
+        Ok(Some(WsMessage::Binary(payload)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::TrustRoots;
+    use bravebot_core::capability::CapabilitySet;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::path::PathBuf;
+
+    #[test]
+    fn parses_wss_default_and_explicit_ports() {
+        let target = parse_target("wss://api.openai.com/v1/realtime?model=gpt-realtime").unwrap();
+        assert_eq!(
+            target,
+            ParsedTarget {
+                tls: true,
+                policy_url: "https://api.openai.com/v1/realtime?model=gpt-realtime".to_string(),
+                host: "api.openai.com".to_string(),
+                port: 443,
+                host_header: "api.openai.com".to_string(),
+                request_target: "/v1/realtime?model=gpt-realtime".to_string(),
+            }
+        );
+
+        let custom = parse_target("wss://example.com:8443/ws").unwrap();
+        assert_eq!(custom.port, 8443);
+        assert_eq!(custom.host_header, "example.com:8443");
+        assert!(custom.tls);
+    }
+
+    #[test]
+    fn permits_ws_only_on_loopback() {
+        let local = parse_target("ws://127.0.0.1:9001/realtime").unwrap();
+        assert!(!local.tls);
+        assert_eq!(local.host, "127.0.0.1");
+        assert_eq!(local.port, 9001);
+
+        let ipv6 = parse_target("ws://[::1]:9002/realtime").unwrap();
+        assert!(!ipv6.tls);
+        assert_eq!(ipv6.host, "::1");
+        assert_eq!(ipv6.port, 9002);
+
+        let remote = parse_target("ws://api.openai.com/v1/realtime");
+        assert!(matches!(remote, Err(WsError::SchemeRefused(_))));
+
+        let http = parse_target("https://api.openai.com/v1/realtime");
+        assert!(matches!(http, Err(WsError::SchemeRefused(_))));
+    }
+
+    #[test]
+    fn rejects_userinfo_in_websocket_url() {
+        let err = parse_target("wss://user:secret@api.openai.com/v1/realtime");
+        assert!(matches!(err, Err(WsError::InvalidUrl(_))));
+    }
+
+    #[test]
+    fn rfc6455_accept_key_matches_spec_vector() {
+        assert_eq!(
+            compute_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
+
+    #[test]
+    fn accept_loopback_refuses_non_loopback_peer() {
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10)), 12345);
+        assert!(matches!(
+            check_loopback_peer(remote),
+            Err(WsError::SchemeRefused(_))
+        ));
+        let local = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345);
+        assert!(check_loopback_peer(local).is_ok());
+    }
+
+    #[test]
+    fn connect_without_fetch_capability_is_refused() {
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "voice connect");
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::none(),
+            &mut sink,
+        )
+        .unwrap();
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            "wss://api.openai.com/v1/realtime",
+            &[],
+            Duration::from_secs(1),
+        );
+        assert!(matches!(err, Err(WsError::Policy(_))));
+    }
+
+    #[test]
+    fn transport_roots_refuse_when_named_roots_trust_nothing() {
+        let empty_named = Transport::stated(
+            TrustRoots::Named {
+                file: Some(PathBuf::from("/nonexistent/ca-bundle.pem")),
+                directory: None,
+            },
+            None,
+            None,
+        );
+        assert!(empty_named.trusts_nothing());
+        assert!(empty_named.rustls_client_config().is_err());
+
+        let bundled = Transport::stated(TrustRoots::Bundled, None, None);
+        assert!(bundled.rustls_client_config().is_ok());
+    }
+
+    #[test]
+    fn transport_proxy_selection_honours_no_proxy() {
+        let transport = Transport::stated(
+            TrustRoots::Bundled,
+            Some("http://proxy.internal:8080"),
+            Some("127.0.0.1,.corp.local,::1,[::1]:9,[fe80::1]:8080"),
+        );
+        let external = transport.proxy_for("api.openai.com").unwrap();
+        assert_eq!(external.host, "proxy.internal");
+        assert_eq!(external.port, 8080);
+
+        assert!(transport.proxy_for("127.0.0.1").is_none());
+        assert!(transport.proxy_for("voice.corp.local").is_none());
+        assert!(transport.proxy_for("::1").is_none());
+        assert!(transport.proxy_for("[::1]").is_none());
+        assert!(transport.proxy_for("fe80::1").is_none());
+
+        // Bracketed IPv6 with port alone also matches bare IPv6 host.
+        let bracketed_only = Transport::stated(
+            TrustRoots::Bundled,
+            Some("http://proxy.internal:8080"),
+            Some("[::1]:9"),
+        );
+        assert!(bracketed_only.proxy_for("::1").is_none());
+        assert!(bracketed_only.proxy_for("api.openai.com").is_some());
+
+        // Bare IPv6 literal alone (without bracketed form) matches both bare and bracketed hosts.
+        let bare_ipv6_only = Transport::stated(
+            TrustRoots::Bundled,
+            Some("http://proxy.internal:8080"),
+            Some("::1"),
+        );
+        assert!(bare_ipv6_only.proxy_for("::1").is_none());
+        assert!(bare_ipv6_only.proxy_for("[::1]").is_none());
+        assert!(bare_ipv6_only.proxy_for("api.openai.com").is_some());
+    }
+
+    /// The stand-in server is compiled only for this crate's tests and for a build that turns on
+    /// `test-server`, so a build that ships has no way to accept a WebSocket connection (NET-13).
+    /// An implementation that leaves `accept_loopback` or its peer check ungated fails here.
+    #[test]
+    fn the_stand_in_server_is_compiled_only_for_tests_and_the_test_server_feature() {
+        let source = include_str!("websocket.rs");
+        let gate = "#[cfg(any(test, feature = \"test-server\"))]";
+        for item in ["\n    pub fn accept_loopback(", "\nfn check_loopback_peer("] {
+            let at = source.find(item).unwrap();
+            let before = source
+                .get(..at)
+                .unwrap()
+                .trim_end()
+                .lines()
+                .last()
+                .unwrap()
+                .trim();
+            assert_eq!(before, gate, "{item:?} must follow the gate directly");
+            assert_eq!(source.matches(item).count(), 1, "{item:?}");
+        }
+    }
+
+    fn v4(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::new(a, b, c, d)), port)
+    }
+
+    /// A name that passes the literal check (`localhost`) but resolves to a routable address is
+    /// refused before any connection is attempted. An implementation that checks only the spelling
+    /// of the host in the URL connects, and reports `Connect` rather than `SchemeRefused`.
+    #[test]
+    fn a_ws_host_that_resolves_off_loopback_is_refused_without_connecting() {
+        let resolver = |_: &str, port: u16| Ok(vec![v4(198, 51, 100, 10, port)]);
+        let err = dial_tcp("localhost", 9, Duration::from_millis(200), true, &resolver);
+        assert!(matches!(err, Err(WsError::SchemeRefused(_))), "{err:?}");
+    }
+
+    /// One routable address among loopback ones refuses the lot, wherever it sits in the list and
+    /// however the address is spelled. A live loopback listener first in the list stays unaccepted,
+    /// so the check runs before any connect. An implementation that filters the list down to its
+    /// loopback members, or checks only the first address, connects to it.
+    #[test]
+    fn a_ws_host_that_resolves_partly_off_loopback_is_refused_whole() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let mapped: SocketAddr = format!("[::ffff:198.51.100.10]:{port}").parse().unwrap();
+        for list in [
+            vec![v4(127, 0, 0, 1, port), v4(198, 51, 100, 10, port)],
+            vec![v4(198, 51, 100, 10, port), v4(127, 0, 0, 1, port)],
+            vec![v4(127, 0, 0, 1, port), mapped],
+        ] {
+            let resolver = |_: &str, _: u16| Ok(list.clone());
+            let err = dial_tcp(
+                "localhost",
+                port,
+                Duration::from_millis(200),
+                true,
+                &resolver,
+            );
+            assert!(
+                matches!(err, Err(WsError::SchemeRefused(_))),
+                "{list:?}: {err:?}"
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock,
+                "{list:?}: the loopback listener was dialed"
+            );
+        }
+    }
+
+    /// Every spelling of loopback is accepted, an IPv4 address carried in an IPv6 one included, so
+    /// the check does not refuse what the host rule permits. An implementation that tests only
+    /// `is_loopback` on the raw address refuses `::ffff:127.0.0.1`.
+    #[test]
+    fn resolved_loopback_addresses_are_accepted_in_every_spelling() {
+        let accepted = [
+            "127.0.0.1:9",
+            "127.1.2.3:9",
+            "[::1]:9",
+            "[::ffff:127.0.0.1]:9",
+        ];
+        for text in accepted {
+            let addr: SocketAddr = text.parse().unwrap();
+            assert!(check_resolved_loopback(&[addr]).is_ok(), "{text}");
+        }
+        for text in ["198.51.100.10:9", "[2001:db8::1]:9", "[::]:9", "0.0.0.0:9"] {
+            let addr: SocketAddr = text.parse().unwrap();
+            assert!(
+                matches!(
+                    check_resolved_loopback(&[addr]),
+                    Err(WsError::SchemeRefused(_))
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    /// The resolved-address rule belongs to plain `ws` alone: a `wss://` host that resolves to a
+    /// routable address is dialed (the connection to the documentation-range address fails or times
+    /// out, which is a `Connect` error). An implementation that applies the rule to every target
+    /// refuses it with `SchemeRefused`.
+    #[test]
+    fn a_wss_host_may_resolve_off_loopback() {
+        let target = parse_target("wss://voice.example.test/rt").unwrap();
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let resolver = |_: &str, port: u16| Ok(vec![v4(198, 51, 100, 10, port)]);
+        let err = open_tcp(&target, &transport, Duration::from_millis(200), &resolver);
+        assert!(matches!(err, Err(WsError::Connect(_))), "{err:?}");
+    }
+
+    /// A plain `ws` connection goes straight to its loopback server whatever proxy is configured and
+    /// whatever `NO_PROXY` holds, empty included. The proxy is a live listener that must stay
+    /// unaccepted. An implementation that asks `proxy_for` (today's behaviour, which sends the
+    /// connection through the proxy unless `NO_PROXY` happens to name the host) dials it.
+    #[test]
+    fn a_ws_connection_never_uses_a_proxy() {
+        use std::net::TcpListener;
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_uri = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        for no_proxy in [None, Some(""), Some("unrelated.example.test")] {
+            let transport = Transport::stated(TrustRoots::Bundled, Some(&proxy_uri), no_proxy);
+            assert!(
+                transport.proxy_for("127.0.0.1").is_some(),
+                "{no_proxy:?}: the fixture must configure a proxy for the host"
+            );
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = server.local_addr().unwrap().port();
+            let thread = std::thread::spawn(move || {
+                let (tcp, _) = server.accept().unwrap();
+                WebSocket::accept_loopback(tcp).map(|_| ())
+            });
+            let client = WebSocket::connect_with_transport(
+                &mut policy,
+                &transport,
+                &format!("ws://127.0.0.1:{port}/rt"),
+                &[],
+                Duration::from_secs(2),
+            );
+            assert!(client.is_ok(), "{no_proxy:?}: {:?}", client.err());
+            thread.join().unwrap().unwrap();
+            assert_eq!(
+                proxy.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock,
+                // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
+                "{no_proxy:?}: the proxy was dialed for a ws:// connection"
+            );
+        }
+    }
+
+    /// The plain `ws` rule applies on the path a connection takes, not only inside `dial_tcp`: a
+    /// `ws` target on `localhost` whose name resolves off loopback is refused by `open_tcp`. An
+    /// implementation whose `open_tcp` dials a plain `ws` target without asking for the check connects.
+    #[test]
+    fn a_ws_target_that_resolves_off_loopback_is_refused_on_the_connection_path() {
+        let target = parse_target("ws://localhost:9/rt").unwrap();
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let resolver = |_: &str, port: u16| Ok(vec![v4(198, 51, 100, 10, port)]);
+        let err = open_tcp(&target, &transport, Duration::from_millis(200), &resolver);
+        assert!(matches!(err, Err(WsError::SchemeRefused(_))), "{err:?}");
+    }
+
+    /// A `wss://` connection keeps the proxy of NET-8: the tunnel goes to the proxy, and the
+    /// proxy's refusal is what comes back. An implementation that drops the proxy for every scheme
+    /// to satisfy the plain `ws` rule never dials it, so the proxy's wait for a connection times out.
+    #[test]
+    fn a_wss_connection_still_uses_the_configured_proxy() {
+        use std::net::TcpListener;
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_uri = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
+        let thread = std::thread::spawn(move || {
+            let give_up = Instant::now() + Duration::from_secs(5);
+            loop {
+                match proxy.accept() {
+                    Ok((mut tcp, _)) => {
+                        tcp.set_nonblocking(false).unwrap();
+                        let head = read_http_head(&mut tcp).unwrap();
+                        drop(tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n"));
+                        return Some(head);
+                    }
+                    Err(_) if Instant::now() < give_up => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, Some(&proxy_uri), None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            "wss://voice.example.test/rt",
+            &[],
+            Duration::from_secs(2),
+        );
+        assert!(matches!(err, Err(WsError::Connect(_))), "{:?}", err.err());
+        let head = thread.join().unwrap();
+        assert!(
+            head.as_deref()
+                .is_some_and(|h| h.starts_with("CONNECT voice.example.test:443 ")),
+            "{head:?}"
+        );
+    }
+
+    fn fetch_policy(
+        sink: &mut bravebot_core::event::NullSink,
+    ) -> Policy<'_, bravebot_core::event::NullSink> {
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "websocket test");
+        Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            CapabilitySet::from_iter([bravebot_core::capability::Capability::WebFetch]),
+            sink,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn refuses_crlf_headers_non_101_bad_accept_and_oversized_frame() {
+        use std::net::TcpListener;
+
+        // 1. CR/LF in header value is refused before any bytes are sent.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let accept_once = std::thread::spawn(move || {
+            if let Ok((mut tcp, _)) = listener.accept() {
+                drop(tcp.set_read_timeout(Some(Duration::from_millis(200))));
+                let mut buf = Vec::new();
+                drop(tcp.read_to_end(&mut buf));
+                drop(tx.send(buf));
+            }
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let crlf_err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[("X-Test", "bad\r\nInjected: 1")],
+            Duration::from_secs(2),
+        );
+        assert!(
+            matches!(&crlf_err, Err(WsError::Handshake(msg)) if msg.contains("CR/LF")),
+            "expected CR/LF handshake refusal, got {:?}",
+            crlf_err.err()
+        );
+        drop(accept_once.join());
+        if let Ok(received) = rx.try_recv() {
+            assert!(
+                !String::from_utf8_lossy(&received).contains("Injected:"),
+                "injected header must never reach the wire"
+            );
+        }
+
+        // 2. Non-101 HTTP response is refused.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            drop(read_http_head(&mut tcp));
+            drop(tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n"));
+        });
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        );
+        assert!(matches!(err, Err(WsError::Handshake(_))));
+        server.join().unwrap();
+
+        // 3. Wrong Sec-WebSocket-Accept is refused.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            drop(read_http_head(&mut tcp));
+            drop(tcp.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\n\
+                  Upgrade: websocket\r\n\
+                  Connection: Upgrade\r\n\
+                  Sec-WebSocket-Accept: wrong-accept-value\r\n\r\n",
+            ));
+        });
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        );
+        assert!(matches!(err, Err(WsError::Handshake(_))));
+        server.join().unwrap();
+
+        // 4. Frame declaring payload > MAX_FRAME_BYTES is refused on read.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // Write a raw frame header claiming 32 MiB payload (> 16 MiB cap).
+            let mut bad_header = [0u8; 10];
+            bad_header[0] = 0x81; // FIN | TEXT
+            bad_header[1] = 127; // 64-bit length
+            bad_header[2..10].copy_from_slice(&(32_u64 * 1024 * 1024).to_be_bytes());
+            ws.write_raw(&bad_header);
+        });
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let read_err = client.read();
+        assert!(matches!(read_err, Err(WsError::Io(_))));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn refuses_proxy_connect_non_200_https_proxy_and_broken_client_cert() {
+        use std::net::TcpListener;
+
+        // 1. HTTPS proxy tunneling is refused before dialing the live proxy listener.
+        let live_https_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_port = live_https_listener.local_addr().unwrap().port();
+        live_https_listener.set_nonblocking(true).unwrap();
+        let https_proxy = ProxyHop {
+            host: "127.0.0.1".to_string(),
+            port: live_port,
+            tls: true,
+            auth_header: None,
+        };
+        let tls_err =
+            open_proxy_tunnel(&https_proxy, "api.openai.com", 443, Duration::from_secs(1));
+        assert!(
+            matches!(&tls_err, Err(WsError::Connect(msg)) if msg.contains("HTTPS proxy tunneling")),
+            "expected HTTPS proxy refusal, got {:?}",
+            tls_err.err()
+        );
+        assert_eq!(
+            live_https_listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "HTTPS proxy hop must not be dialed"
+        );
+
+        // 2. HTTP proxy replying non-200 to CONNECT is refused.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            drop(read_http_head(&mut tcp));
+            drop(tcp.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n"));
+        });
+        let http_proxy = ProxyHop {
+            host: "127.0.0.1".to_string(),
+            port,
+            tls: false,
+            auth_header: None,
+        };
+        let connect_err =
+            open_proxy_tunnel(&http_proxy, "api.openai.com", 443, Duration::from_secs(2));
+        assert!(matches!(connect_err, Err(WsError::Connect(_))));
+        server.join().unwrap();
+
+        // 3. Transport whose client certificate pair failed to load refuses TLS config.
+        let broken_client = Transport::stated_with_client_pair(
+            Some(std::path::Path::new("/nonexistent/client.crt")),
+            Some(std::path::Path::new("/nonexistent/client.key")),
+        );
+        assert!(!broken_client.client_problems().is_empty());
+        assert!(broken_client.rustls_client_config().is_err());
+    }
+
+    /// A peer that accepts the connection and never reads it, so the socket buffers fill once
+    /// enough is written. The server thread sends whatever text it is handed until the channel
+    /// closes.
+    fn connect_to_a_peer_that_never_reads(
+        write_deadline: Duration,
+    ) -> (
+        WebSocket,
+        std::sync::mpsc::Sender<String>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (to_server, from_client) = std::sync::mpsc::channel::<String>();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            while let Ok(text) = from_client.recv_timeout(Duration::from_secs(10)) {
+                ws.writer.send_text(&text).unwrap();
+            }
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        client.set_write_deadline(write_deadline);
+        (client, to_server, server)
+    }
+
+    /// Frames of this size fill the loopback socket buffers within a few sends.
+    const BIG_FRAME: usize = 8 * 1024 * 1024;
+
+    /// A write that stops making progress after part of a frame is out closes the connection and
+    /// reports an error, and a later frame is refused instead of being written after the partial
+    /// one, so the peer never parses a second frame out of the middle of the first.
+    #[test]
+    fn write_timeout_mid_frame_closes_the_connection_and_refuses_later_frames() {
+        let (client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_millis(300));
+        let big = "a".repeat(BIG_FRAME);
+        let mut failure = None;
+        for _ in 0..16 {
+            if let Err(err) = client.writer.send_text(&big) {
+                failure = Some(err);
+                break;
+            }
+        }
+        assert!(
+            failure.is_some(),
+            "a peer that reads nothing stalls a write"
+        );
+        let failure = failure.unwrap();
+        assert!(
+            matches!(&failure, WsError::Io(msg) if msg.contains("timed out")),
+            "expected a write timeout, got {failure:?}"
+        );
+        assert!(client.writer.is_closed(), "the connection is closed");
+
+        let later = client.writer.send_text("later");
+        assert!(matches!(later, Err(WsError::Closed)), "got {later:?}");
+        drop(to_server);
+        server.join().unwrap();
+    }
+
+    /// A write blocked on a peer that reads nothing does not stop the same connection from
+    /// delivering a message the peer sent, so microphone audio waiting on the network cannot hold
+    /// back playback or barge-in events. Aborting then frees the blocked writer at once.
+    #[test]
+    fn stalled_write_does_not_delay_a_read_of_what_the_peer_sent() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_secs(60));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let (progress_tx, progress_rx) = std::sync::mpsc::channel();
+        let sender = {
+            let writer = writer.clone();
+            std::thread::spawn(move || {
+                let big = "b".repeat(BIG_FRAME);
+                loop {
+                    progress_tx.send(()).ok();
+                    if let Err(err) = writer.send_text(&big) {
+                        return err;
+                    }
+                }
+            })
+        };
+        // The writer reports before each send. No signal says that a send is blocked inside the
+        // socket write, so the test takes one second without a report as the stall (TS-005) and then
+        // checks after the read that no later report arrived and the sender is still running: the
+        // same send was blocked while the read completed.
+        let mut started = 0;
+        while progress_rx.recv_timeout(Duration::from_secs(1)).is_ok() {
+            started += 1;
+        }
+        assert!(started >= 1, "the writer started sending");
+
+        to_server.send("barge-in".to_string()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut received = None;
+        while Instant::now() < deadline && received.is_none() {
+            received = reader.read().unwrap();
+        }
+        assert_eq!(
+            received,
+            Some(WsMessage::Text("barge-in".to_string())),
+            "the read completes while the write is blocked"
+        );
+        assert!(
+            matches!(
+                progress_rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty)
+            ),
+            "the writer started another send, so it was not blocked when the read returned"
+        );
+        assert!(
+            !sender.is_finished(),
+            "the blocked send ended before the read returned"
+        );
+        assert!(
+            !writer.is_closed(),
+            "the write is still waiting, not failed"
+        );
+
+        let aborted_at = Instant::now();
+        writer.abort();
+        let outcome = sender.join().unwrap();
+        assert!(
+            aborted_at.elapsed() < Duration::from_secs(5),
+            "abort ends the blocked write promptly"
+        );
+        assert!(matches!(outcome, WsError::Closed | WsError::Io(_)));
+        drop(to_server);
+        server.join().unwrap();
+    }
+
+    /// After a write failure closes the connection, the reader reports the connection closed too.
+    #[test]
+    fn read_after_a_failed_write_reports_the_connection_closed() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_millis(200));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let big = "c".repeat(BIG_FRAME);
+        while writer.send_text(&big).is_ok() {}
+        let after = reader.read();
+        assert!(
+            matches!(after, Ok(Some(WsMessage::Close(_))) | Err(WsError::Closed)),
+            "got {after:?}"
+        );
+        drop(to_server);
+        server.join().unwrap();
+    }
+
+    /// A writer that sends small frames while the reader polls a peer that sends nothing is not
+    /// kept waiting by the reader re-taking the socket after each poll timeout. Each send takes a
+    /// few poll intervals at most.
+    #[test]
+    fn a_polling_reader_does_not_hold_back_a_writer() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_secs(60));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let polling = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                    assert_eq!(reader.read().unwrap(), None);
+                }
+            })
+        };
+        let mut slowest = Duration::ZERO;
+        for _ in 0..50 {
+            let started = Instant::now();
+            writer.send_text("x").unwrap();
+            slowest = slowest.max(started.elapsed());
+            std::thread::sleep(Duration::from_millis(7));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        polling.join().unwrap();
+        drop(to_server);
+        server.join().unwrap();
+        assert!(
+            slowest < Duration::from_millis(200),
+            "a send waited {slowest:?} behind the polling reader"
+        );
+    }
+
+    /// A reader waiting for a message the peer sent is not kept off the socket by a writer that is
+    /// blocked on a peer that reads nothing and retakes `io` after each write slice.
+    #[test]
+    fn a_blocked_writer_does_not_hold_back_a_reader() {
+        let (mut client, to_server, server) =
+            connect_to_a_peer_that_never_reads(Duration::from_secs(60));
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let sender = {
+            let writer = writer.clone();
+            std::thread::spawn(move || {
+                let big = "d".repeat(BIG_FRAME);
+                while writer.send_text(&big).is_ok() {}
+            })
+        };
+        // Let the writer fill the socket buffers and block.
+        std::thread::sleep(Duration::from_secs(1));
+        to_server.send("first".to_string()).unwrap();
+        let started = Instant::now();
+        let mut received = None;
+        while started.elapsed() < Duration::from_secs(8) && received.is_none() {
+            received = reader.read().unwrap();
+        }
+        let waited = started.elapsed();
+        writer.abort();
+        sender.join().unwrap();
+        drop(to_server);
+        server.join().unwrap();
+        assert_eq!(received, Some(WsMessage::Text("first".to_string())));
+        assert!(
+            waited < Duration::from_secs(3),
+            "the reader waited {waited:?} behind the blocked writer"
+        );
+    }
+
+    /// A ping read while the socket cannot take a write is answered by the writer, never by the
+    /// reader, so the reader never waits on a peer that is not reading. The peer receives the pong
+    /// after the writer flushes it.
+    #[test]
+    fn reader_queues_the_pong_and_the_writer_sends_it() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // An unmasked ping with a one byte payload.
+            ws.write_raw(&[0x89, 0x01, b'p']);
+            // `read` drops pongs, so the frame is read directly. It arrives only if the client wrote
+            // it, and the read fails at the 5 s deadline otherwise.
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false).unwrap()
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let (mut reader, writer) = client.split();
+        reader
+            .shared
+            .lock()
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pending = |reader: &WsReader| {
+            reader
+                .shared
+                .pending_pong
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        };
+        while Instant::now() < deadline && pending(&reader).is_none() {
+            assert_eq!(reader.read().unwrap(), None);
+        }
+        assert_eq!(
+            pending(&reader),
+            Some(b"p".to_vec()),
+            "the reader queued the pong for the writer"
+        );
+        writer.flush_pong();
+        assert_eq!(pending(&reader), None, "the writer took the pong");
+        assert_eq!(
+            server.join().unwrap(),
+            Some((true, OP_PONG, b"p".to_vec())),
+            "the peer received the pong frame"
+        );
+    }
+
+    #[test]
+    fn refuses_stalled_mid_frame_peer_after_deadline() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // Send only the first byte of a text frame header and then stall without closing.
+            ws.write_raw(&[0x81]);
+            done_rx.recv_timeout(Duration::from_secs(5)).ok();
+        });
+
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        client.set_mid_frame_deadline(Duration::from_millis(100));
+
+        let started = Instant::now();
+        let err = client.read();
+        let elapsed = started.elapsed();
+        done_tx.send(()).ok();
+        server.join().unwrap();
+
+        assert!(
+            matches!(&err, Err(WsError::Io(msg)) if msg.contains("mid-frame")),
+            "expected mid-frame timeout error, got {err:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "mid-frame timeout took too long: {elapsed:?}"
+        );
+    }
+
+    /// A client connected to a stand-in server that runs `serve` on its own thread. The client's
+    /// read timeout is short so a poll returns.
+    fn connect_to<T: Send + 'static>(
+        serve: impl FnOnce(WebSocket) -> T + Send + 'static,
+    ) -> (WebSocket, std::thread::JoinHandle<T>) {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            serve(ws)
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        (client, server)
+    }
+
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn read_until_message(client: &mut WebSocket) -> WsMessage {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(message) = client.read().unwrap() {
+                return message;
+            }
+        }
+        panic!("no message arrived within five seconds");
+    }
+
+    /// The status code and reason of a close frame reach the caller, and the frame is marked as
+    /// received. An implementation that reports a close as a bare close, as the reader did, gives
+    /// the person nothing to say about why the server ended the session.
+    #[test]
+    fn a_close_frame_reaches_the_caller_with_its_code_and_reason() {
+        let (mut client, server) = connect_to(|ws| ws.send_close_with(1011, "server restarting"));
+        let message = read_until_message(&mut client);
+        server.join().unwrap();
+        assert_eq!(
+            message,
+            WsMessage::Close(CloseInfo {
+                code: Some(1011),
+                reason: "server restarting".to_string(),
+                frame_received: true,
+            })
+        );
+    }
+
+    /// A connection that ends with no close frame is reported as one that sent none, so a dropped
+    /// connection is not shown as a server's decision. An implementation that turns the end of the
+    /// stream into a close frame with an empty payload reports `frame_received` as true.
+    #[test]
+    fn the_end_of_the_connection_with_no_close_frame_is_not_a_close_frame() {
+        let (mut client, server) = connect_to(drop);
+        let message = read_until_message(&mut client);
+        server.join().unwrap();
+        assert_eq!(
+            message,
+            WsMessage::Close(CloseInfo {
+                code: None,
+                reason: String::new(),
+                frame_received: false,
+            })
+        );
+    }
+
+    /// A close frame is answered with the status code it carried before the socket is closed
+    /// (RFC 6455 section 5.5.1). An implementation that closes the socket without answering leaves
+    /// the peer to see a reset, and one that answers with no code reports a normal end for an
+    /// abnormal one.
+    #[test]
+    fn a_close_frame_is_echoed_with_its_status_code() {
+        let (mut client, server) = connect_to(|mut ws| {
+            // An unmasked close frame with code 1001 and no reason.
+            ws.write_raw(&[0x88, 0x02, 0x03, 0xE9]);
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false).unwrap()
+        });
+        assert!(matches!(
+            read_until_message(&mut client),
+            WsMessage::Close(CloseInfo {
+                code: Some(1001),
+                ..
+            })
+        ));
+        assert_eq!(
+            server.join().unwrap(),
+            Some((true, OP_CLOSE, vec![0x03, 0xE9]))
+        );
+    }
+
+    /// What a close frame holds is read defensively: a payload too short for a code has none, the
+    /// reason is cut at the limit for a control frame, and control characters are removed so a
+    /// server cannot move the cursor or recolour the terminal that shows it.
+    #[test]
+    fn a_close_payload_is_read_without_trusting_its_length_or_characters() {
+        assert_eq!(parse_close(&[]).code, None);
+        assert_eq!(parse_close(&[0x03]).code, None);
+        assert_eq!(parse_close(&[0x03, 0xE8]).code, Some(1000));
+
+        let mut payload = vec![0x03, 0xE8];
+        payload.extend_from_slice(b"ok\n\x1b[31mred\x07");
+        assert_eq!(parse_close(&payload).reason, "ok[31mred");
+
+        let mut long = vec![0x03, 0xE8];
+        long.extend(std::iter::repeat_n(b'a', 4000));
+        assert_eq!(parse_close(&long).reason.len(), MOST_CLOSE_REASON_BYTES);
+    }
+
+    /// A connection that has been silent for the interval is pinged, and one that was heard from
+    /// recently is not. An implementation that never pings leaves a dead peer to the mid-frame
+    /// deadline, and one that pings on every call sends a ping for each frame of audio.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_silent_connection_is_pinged_and_a_recently_heard_one_is_not() {
+        let (client, server) = connect_to(|mut ws| {
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false).unwrap()
+        });
+        let (_reader, writer) = client.split();
+        writer
+            .keepalive(Duration::from_secs(60), Duration::from_secs(60))
+            .unwrap();
+        assert!(
+            writer.shared.ping_sent.lock().unwrap().is_none(),
+            "a connection heard from just now was pinged"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !server.is_finished() && Instant::now() < deadline {
+            writer
+                .keepalive(Duration::from_millis(30), Duration::from_secs(60))
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let frame = server.join().unwrap().expect("the peer was sent a ping");
+        assert_eq!(frame.1, OP_PING);
+    }
+
+    /// A ping nothing answers ends the connection with its own error, after the timeout and not
+    /// before it. An implementation that never gives up, or gives up when the ping is sent, fails.
+    #[test]
+    fn an_unanswered_ping_is_a_keepalive_timeout_once_the_timeout_has_passed() {
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (client, server) = connect_to(move |ws| {
+            // Reads nothing, so no pong is ever sent.
+            release_rx.recv_timeout(Duration::from_secs(30)).ok();
+            drop(ws);
+        });
+        let (_reader, writer) = client.split();
+        let timeout = Duration::from_millis(300);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(10);
+        let outcome = loop {
+            match writer.keepalive(Duration::from_millis(10), timeout) {
+                Ok(()) => assert!(Instant::now() < deadline, "no timeout within ten seconds"),
+                Err(err) => break err,
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let elapsed = started.elapsed();
+        drop(release_tx);
+        server.join().unwrap();
+        assert!(matches!(outcome, WsError::KeepaliveTimeout), "{outcome:?}");
+        assert!(
+            elapsed >= timeout,
+            "the peer was given up on after {elapsed:?}, before the timeout"
+        );
+    }
+
+    /// A peer that answers each ping is never timed out, so a healthy idle session is not ended.
+    /// An implementation that does not count the pong, or any frame, as a sign of life fails.
+    #[test]
+    fn a_peer_that_answers_pings_is_never_timed_out() {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let (mut client, server) = connect_to(move |mut ws| {
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            let mut pings = 0;
+            while !server_stop.load(std::sync::atomic::Ordering::Acquire) {
+                if let Ok(Some((_, OP_PING, payload))) = ws.reader.read_frame(true) {
+                    pings += 1;
+                    drop(ws.writer.write_frame(OP_PONG, &payload));
+                }
+            }
+            pings
+        });
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let polling_stop = Arc::clone(&stop);
+        let polling = std::thread::spawn(move || {
+            while !polling_stop.load(std::sync::atomic::Ordering::Acquire) {
+                drop(reader.read());
+            }
+        });
+        let until = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < until {
+            writer
+                .keepalive(Duration::from_millis(50), Duration::from_millis(400))
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        polling.join().unwrap();
+        let pings = server.join().unwrap();
+        assert!(
+            pings >= 2,
+            "the fixture sent {pings} pings, too few to show anything"
+        );
+    }
+}

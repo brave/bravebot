@@ -39,7 +39,8 @@ pressed the key that stops bravebot asking before content nobody vouched for rea
 an incognito session asks anyway. A model and a theme decide what a session looks like, and that one
 decides whether you are asked, which is not a decision to inherit into a session you asked to leave
 nothing behind. `--vet` and the `vetting.auto` key in your settings still work here, so you can say
-what you want of this run.
+what you want of this run. A new incognito session also reads the
+[`quarantine`](../customize/configuration.md#quarantine) key from your settings and stores nothing.
 
 The flag may go anywhere in the command line and combines with `-p`, `--resume`, `--mode` and a
 bare invocation alike. It cannot be turned off once the session has started.

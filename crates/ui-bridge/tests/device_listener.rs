@@ -284,10 +284,40 @@ fn a_host_not_told_to_listen_says_how_to_pair() {
         stderr: support::discarded(),
         clients: support::ONE_CLIENT,
     });
-    for line in ["pair one read /x", "confirm 123456", "devices"] {
+    for line in ["pair one read /x", "confirm 123456", "devices", "check"] {
         host.command(line);
         host.says("start the host with --listen ADDR:PORT to pair a device");
     }
+}
+
+/// A host that listens says whether a phone could reach it when it starts, on a typed `check`, and
+/// before an invitation. On loopback no phone can, and it says so without reading the firewall.
+#[test]
+fn a_listening_host_says_whether_a_phone_could_reach_it() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = listening_host(&scratch, &kept);
+    host.says("check: problem: the host's address is 127.0.0.1:");
+    host.says(
+        "check: 1 problem found; the check cannot see the phone's network or its permissions",
+    );
+
+    host.command("check");
+    host.says("check: problem: the host's address is 127.0.0.1:");
+    host.says("check: 1 problem found");
+
+    host.command(&format!(
+        "pair kitchen-phone read {}",
+        scratch.path("project").display()
+    ));
+    host.says("check: 1 problem found");
+    host.says("pairing kitchen-phone with read");
+    let said = kept.text();
+    assert!(
+        said.matches("check: 1 problem found").count() == 3,
+        "{said}"
+    );
+    host.command("quit");
 }
 
 /// An address that is every interface, one that is not an address, and a second address are refused

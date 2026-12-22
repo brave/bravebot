@@ -1200,20 +1200,57 @@ fn a_task_built_with(
     prompt: &str,
     authority: &bravebot_core::file_authority::FileAuthority,
 ) -> Task {
-    let workspace = Workspace::new(root).expect("workspace");
+    let wrote = whose_line(session);
+    a_task_built_as(session, root, prompt, authority, wrote)
+}
+
+/// [`a_task_built_with`] for a line somebody other than `whose_line` would name wrote, as the voice
+/// model whose task the person confirmed.
+fn a_task_built_as(
+    session: &mut Session,
+    root: &std::path::Path,
+    prompt: &str,
+    authority: &bravebot_core::file_authority::FileAuthority,
+    wrote: Wrote,
+) -> Task {
     let stored = bravebot_session::sessions::Handle::begin(
         root,
         bravebot_session::sessions::Front::Terminal,
         bravebot_stamp::BUILD,
     );
-    let run = RunSettings::from_settings(&bravebot_config::Settings::default());
+    a_task_built_from_the_record_as(session, root, prompt, authority, &stored, wrote)
+}
+
+/// [`a_task_built_with`] from a session record the test has already written to, for a test that
+/// reads what the record hands to the next turn.
+fn a_task_built_from_the_record(
+    session: &mut Session,
+    root: &std::path::Path,
+    prompt: &str,
+    authority: &bravebot_core::file_authority::FileAuthority,
+    stored: &bravebot_session::sessions::Handle,
+) -> Task {
     let wrote = whose_line(session);
+    a_task_built_from_the_record_as(session, root, prompt, authority, stored, wrote)
+}
+
+/// [`a_task_built_from_the_record`] for the named writer of the line.
+fn a_task_built_from_the_record_as(
+    session: &mut Session,
+    root: &std::path::Path,
+    prompt: &str,
+    authority: &bravebot_core::file_authority::FileAuthority,
+    stored: &bravebot_session::sessions::Handle,
+    wrote: Wrote,
+) -> Task {
+    let workspace = Workspace::new(root).expect("workspace");
+    let run = RunSettings::from_settings(&bravebot_config::Settings::default());
     the_turn_task(
         &run,
         session,
         &Permissions::new(),
         &workspace,
-        &stored,
+        stored,
         &bravebot_core::credentials::Exposed::default(),
         authority,
         prompt,
@@ -2179,6 +2216,8 @@ mod input_vi;
 mod instructions;
 mod interrupt;
 mod jump;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod keyboard_query;
 mod loops_and_goals;
 mod mentioned_sessions;
 mod menu;
@@ -2193,6 +2232,7 @@ mod permissions;
 mod pickers;
 mod pinned;
 mod popups;
+mod quarantine_off;
 mod remainder;
 mod scrollbar;
 mod scroller;

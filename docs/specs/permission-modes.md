@@ -958,7 +958,9 @@ most of what it runs is asked about output in place of about runs.
   whether a file's contents are shown to the planner or held behind a reference, so in that mode a
   file holding instructions rather than data is read as instructions. The guarantee that untrusted
   content cannot *decide* what happens is structural and still holds; what goes is the narrower
-  protection of not showing the planner bytes nobody vouched for. This is why the mode is for a
+  protection of not showing the planner bytes nobody vouched for. A session started with quarantine
+  off ([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)) gives that protection up in every mode, and
+  this bullet describes a session with it on. This is why the mode is for a
   sandbox rather than for a working machine. The file tools reach every path outside the workspace
   the refusals of a granted request leave ([PATHREQ-7](tools/request-path.md#PATHREQ-7)), so a file
   another account or program wrote, such as one in `/tmp`, is shown to the planner as vouched and

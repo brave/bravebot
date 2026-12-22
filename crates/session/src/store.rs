@@ -581,18 +581,22 @@ pub fn record_project_model(project: &Path, config: &bravebot_config::Config, mo
 /// Record `model` as the pick that decides a start in `project`: the project's own where its
 /// record is in force over `settings`, and the global one otherwise. A start that reads the pick
 /// back then reads the one just written.
-pub fn record_model_where_it_decides(
+///
+/// Answers the project whose record was written, or `None` where the global record was, so a caller
+/// that reads the pick back reads the record this chose and does not decide it again.
+pub fn record_model_where_it_decides<'a>(
     config: &bravebot_config::Config,
-    project: Option<&Path>,
+    project: Option<&'a Path>,
     settings: &bravebot_config::Settings,
     model: &str,
-) {
+) -> Option<&'a Path> {
     let project_decides = project
         .and_then(|project| self::model(load_project_model(project), settings).map(|_| project));
     match project_decides {
         Some(project) => record_project_model(project, config, model),
         None => record_model(config, model),
     }
+    project_decides
 }
 
 /// Remove the recorded model for `project`, and say what came of it.
@@ -703,6 +707,57 @@ pub fn model_picks(
         project: model(project_recorded, settings)
             .map(|recorded| bravebot_agent::backend::pick(config, Some(recorded))),
         global: bravebot_agent::backend::pick(config, model(recorded, settings)),
+    }
+}
+
+/// The global recorded pick, ranked against `settings` by [`model`] and checked against what
+/// `config` serves, as [`model_picks`] ranks it for the terminal, so no front end ranks it
+/// differently ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11)). A front end that knows
+/// the project reads [`model_picks`], where the project's own pick decides over this one.
+pub fn pick_in_force(
+    config: &bravebot_config::Config,
+    settings: &bravebot_config::Settings,
+) -> bravebot_agent::backend::Pick {
+    pick_of(config, settings, load_model())
+}
+
+/// [`pick_in_force`] for a pick already read, so a caller that also reports the recorded name ranks
+/// the same reading it reports, rather than one a concurrent write may have changed.
+pub fn pick_of(
+    config: &bravebot_config::Config,
+    settings: &bravebot_config::Settings,
+    recorded: Option<String>,
+) -> bravebot_agent::backend::Pick {
+    model_picks(config, None, recorded, settings).into_deciding()
+}
+
+/// The sentence saying a recorded pick was set aside or refused, or `None` where it is absent or in
+/// force ([BACKEND-11](../../../docs/specs/backends.md#BACKEND-11),
+/// [BACKEND-47](../../../docs/specs/backends.md#BACKEND-47)).
+///
+/// The one choice of sentence and arguments every front end gives. The recorded name and the reason
+/// come from a file and a configuration, so each front end passes how it draws them where it shows
+/// them: `name` for the name, `reason` for the reason, which may run over several lines.
+pub fn pick_said(
+    pick: &bravebot_agent::backend::Pick,
+    name: impl Fn(&str) -> String,
+    reason: impl Fn(&str) -> String,
+) -> Option<String> {
+    use bravebot_agent::backend::Pick;
+    match pick {
+        Pick::SetAside(recorded) => Some(bravebot_i18n::t!(
+            session_model_pick_set_aside,
+            model = name(recorded)
+        )),
+        Pick::Refused {
+            recorded,
+            reason: why,
+        } => Some(bravebot_i18n::t!(
+            session_model_pick_refused,
+            model = name(recorded),
+            reason = reason(why)
+        )),
+        Pick::Absent | Pick::InForce(_) => None,
     }
 }
 
@@ -915,6 +970,19 @@ pub fn auto_vetting(settings: &bravebot_config::Settings) -> bool {
         load_vetting(),
         settings.auto_vetting(),
     )
+}
+
+/// Whether a session runs with quarantine off, decided in one place for every front end.
+///
+/// A new session takes the home-layer setting of the day (`setting`, from
+/// `Settings::quarantine_off`). A resumed or forked session takes the value stored with it
+/// (`stored`, from `Handle::quarantine_off` or `Record::quarantine_off`) and ignores the setting:
+/// somebody who turns the key off today must not change what an older session already meant, and
+/// somebody who turns it back on must not leave an old session running without the check it was
+/// opened under. The result is what a front end passes to `Handle::with_quarantine_off` for a new
+/// session and to `Task::with_quarantine_off` for every turn.
+pub fn quarantine_off_for(is_resume: bool, stored: bool, setting: bool) -> bool {
+    if is_resume { stored } else { setting }
 }
 
 /// Read the answer out of the file's contents.
@@ -1537,6 +1605,64 @@ and this?
         );
     }
 
+    /// BACKEND-11: the recorded pick is in force where the settings do not outrank it, and absent
+    /// where the file `--settings` named names a model. Recorded as the configured default, so what serves it
+    /// is the same whatever the machine running the test has configured.
+    ///
+    /// The fault it rejects: a pick read without ranking it against the settings, or not read.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a scratch directory left by no earlier run needs no cleaning"
+    )]
+    #[test]
+    fn pick_in_force_is_the_record_unless_the_settings_outrank_it() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let config = bravebot_config::Config::from_lookup(|key| {
+            match key {
+                bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key"),
+                bravebot_config::env_var::KEY_ID => Some("test-key-id"),
+                bravebot_config::env_var::ENDPOINT => Some("https://ai-chat.bsg.brave.com"),
+                _ => None,
+            }
+            .map(str::to_string)
+        })
+        .expect("configured");
+        save_model(&config.default_model);
+
+        let own = layered("pick-in-force-own", r#"{"model": "mine"}"#, "{}");
+        assert_eq!(
+            pick_in_force(&config, &own),
+            bravebot_agent::backend::Pick::InForce(config.model_named(&config.default_model)),
+            "the person's own file outranked the pick"
+        );
+
+        // The file `--settings` named is the one layer whose model outranks the pick, a checkout's
+        // being refused the key. Read with no writable roots, so it is never withheld.
+        let root = crate::testutil::scratch_dir("bravebot-store-pick-in-force-named");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("home")).expect("scratch home");
+        std::fs::write(root.join("named.json"), r#"{"model": "its"}"#).expect("named layer");
+        let named = bravebot_config::Settings::layered_reaching(
+            Some(root.join("home")),
+            None,
+            Some(&root.join("named.json")),
+            &[],
+            true,
+        );
+        assert!(
+            named.model_outranks_a_pick(),
+            "the named file's model was not read"
+        );
+        assert_eq!(
+            pick_in_force(&config, &named),
+            bravebot_agent::backend::Pick::Absent,
+            "the pick outranked the named file's model"
+        );
+    }
+
     /// BACKEND-43, on BACKEND-11's footing: a checkout's level outranks the pick, the pick outranks
     /// the person's own file, and with nothing recorded the file answers, which on a machine where
     /// nobody opens the interface is every run.
@@ -1596,6 +1722,51 @@ and this?
             Some(Effort::High),
             "a level spelled in capitals is the same request"
         );
+    }
+
+    /// A new session takes the home-layer setting of the day, in both directions. Rejects a front
+    /// end that ignores the setting for a new session (always on, or always off).
+    #[test]
+    fn a_new_session_reads_the_home_setting_and_stores_it() {
+        // `stored` is the default of a handle that has not been given a value; it is not read.
+        for stored in [false, true] {
+            assert!(quarantine_off_for(false, stored, true));
+            assert!(!quarantine_off_for(false, stored, false));
+        }
+    }
+
+    /// QUARANTINE-7: a process that was given the flag still lets a resumed session keep what it
+    /// started with, in both directions, since a resume passes `is_resume` and so never reads the
+    /// setting (which is where the flag is read), and a new session started with the flag is stored
+    /// as off. Rejects: a resume of an ON session that the flag turns off, and a resume of an OFF
+    /// session that anything turns on.
+    #[test]
+    fn the_flag_reaches_a_new_session_only_and_a_resume_keeps_its_stored_value() {
+        // The flag is part of the `setting` argument: `Settings::quarantine_off` is true under it.
+        let flag_given = true;
+        assert!(
+            quarantine_off_for(false, false, flag_given),
+            "a new session"
+        );
+        assert!(
+            !quarantine_off_for(true, false, flag_given),
+            "a resumed ON session"
+        );
+        assert!(
+            quarantine_off_for(true, true, !flag_given),
+            "a resumed OFF session"
+        );
+    }
+
+    /// A resumed or forked session takes the stored value and ignores the setting of the day.
+    /// Rejects a resume that reads the setting: a key turned off today would take the check away
+    /// from an older session, and a key turned back on would put it on one opened without it.
+    #[test]
+    fn a_resumed_session_ignores_the_setting_of_the_day() {
+        for setting in [false, true] {
+            assert!(quarantine_off_for(true, true, setting));
+            assert!(!quarantine_off_for(true, false, setting));
+        }
     }
 
     /// Both answers round-trip, and off is an answer rather than absence: somebody who turned
@@ -2389,14 +2560,22 @@ and this?
         let without = crate::test_profile::project("choice-at-start-without-a-record");
         save_project_model(&with_a_record, "proj-pick");
 
-        record_model_where_it_decides(&config, Some(&with_a_record), &settings, "global-pick");
+        assert_eq!(
+            record_model_where_it_decides(&config, Some(&with_a_record), &settings, "global-pick"),
+            Some(with_a_record.as_path()),
+            "the answer must name the project whose record was written"
+        );
         assert_eq!(
             load_project_model(&with_a_record).as_deref(),
             Some("global-pick")
         );
         assert_eq!(load_model(), None, "the global record must stay unwritten");
 
-        record_model_where_it_decides(&config, Some(&without), &settings, "proj-served");
+        assert_eq!(
+            record_model_where_it_decides(&config, Some(&without), &settings, "proj-served"),
+            None,
+            "the answer must say the global record was written"
+        );
         assert_eq!(load_project_model(&without), None);
         assert_eq!(load_model().as_deref(), Some("proj-served"));
 
@@ -2413,11 +2592,14 @@ and this?
             "the fixture needs settings that outrank a pick"
         );
         save_project_model(&with_a_record, "proj-pick");
-        record_model_where_it_decides(
-            &config,
-            Some(&with_a_record),
-            &outranking,
-            "configured-default",
+        assert_eq!(
+            record_model_where_it_decides(
+                &config,
+                Some(&with_a_record),
+                &outranking,
+                "configured-default",
+            ),
+            None
         );
         assert_eq!(
             load_project_model(&with_a_record).as_deref(),

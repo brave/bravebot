@@ -664,6 +664,12 @@ pub struct Record {
     /// Empty for a record written before facts were kept.
     #[serde(default)]
     pub injected_facts: std::collections::BTreeSet<String>,
+    /// The tools the planner loaded with `load_tool` on this session, in the order it loaded them,
+    /// so a later turn and a resume offer them from the first request ([TOOL-8](tools/tool-surface.md#TOOL-8)).
+    ///
+    /// Empty for a record written before the loads were kept.
+    #[serde(default)]
+    pub loaded_tools: Vec<String>,
     /// What every turn of the session did, added in order, from which a resume works out what was
     /// left open ([OPEN-6](open-loops.md#OPEN-6)). Nothing done in a record that does not say.
     #[serde(default)]
@@ -706,6 +712,16 @@ pub struct Record {
     /// itself, which a record does not keep (MODE-10).
     #[serde(default)]
     pub trust_answered_by_mode: bool,
+    /// The session began with quarantine turned off by the person's own settings.
+    ///
+    /// Fixed when the session was created and never read from the settings again: a resume or a
+    /// fork keeps what the record says, whatever the settings say that day.
+    ///
+    /// Stored as the inverse of what the session does by default, so that a record written before
+    /// this was kept, which has no such field, reads as quarantine on. Left out of a record that
+    /// has quarantine on, so a record of that kind is written as it was before the field existed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quarantine_off: bool,
     /// The checkouts the session's delegates were given and it keeps (CHECKOUT-15).
     ///
     /// Beside the trust map, which holds the rules copied for them: a resume brings the checkouts
@@ -1088,6 +1104,7 @@ pub fn failure_words(
     if let Some(account) = diagnosis.account {
         return bravebot_agent::chatgpt::told_of_failure(account);
     }
+    let no_endpoint = names_no_endpoint_at_the_gateway(diagnosis);
     let what: std::borrow::Cow<'_, str> = match diagnosis.category {
         Category::Unauthorized => t!(failure_unauthorized).into(),
         // The wait is a bounded number the network layer parsed, said in minutes rounded up so a
@@ -1101,6 +1118,11 @@ pub fn failure_words(
             None => t!(failure_rate_limited).into(),
         },
         Category::Unavailable => t!(failure_unavailable).into(),
+        // A gateway that answered a request with a 404 has no endpoint for the model and account,
+        // which a wrong model id and an account policy that excludes the model both give. The
+        // sentence says both, chosen from the status the network layer parsed and the backend
+        // variant that sent the request (BACKEND-37).
+        Category::Refused if no_endpoint => t!(failure_gateway_no_endpoint).into(),
         Category::Refused => t!(failure_refused).into(),
         Category::Transport => transport_words(diagnosis),
         // A reply that began and then went quiet past the gap says the gap, as a transport
@@ -1124,8 +1146,9 @@ pub fn failure_words(
         said = t!(failure_with_status, what = said, status = status);
     }
     // The backend a refused request went to, a closed word chosen by this program from the variant
-    // that sent it (BACKEND-37).
+    // that sent it (BACKEND-37). The no-endpoint sentence already says it was a gateway.
     if diagnosis.category == Category::Refused
+        && !no_endpoint
         && let Some(backend) = diagnosis.backend
     {
         said = t!(
@@ -1141,19 +1164,7 @@ pub fn failure_words(
     {
         said = t!(failure_with_model, what = said, model = model_words(model));
     }
-    // The request fields the call left out after the service refused the request, in the order it
-    // gave them up, so the last is the one the service was refusing when the call ended. Each is a
-    // word of this program's, named by the closed set of fields it can leave out, and none of it
-    // came from a reply (BACKEND-37).
-    if diagnosis.category == Category::Refused && !diagnosis.conceded.is_empty() {
-        let fields = diagnosis
-            .conceded
-            .in_order()
-            .map(concession_words)
-            .collect::<Vec<_>>()
-            .join(", ");
-        said = t!(failure_with_conceded, what = said, fields = fields);
-    }
+    said = with_conceded_fields(said, diagnosis);
     // Said only where there was more than one, since "after 1 attempts" is a worse sentence than
     // the silence it replaces, and one attempt is what an unremarkable failure took.
     if let Some(attempts) = diagnosis.attempts.filter(|count| *count > 1) {
@@ -1165,7 +1176,11 @@ pub fn failure_words(
         diagnosis.category,
         Category::Refused | Category::Unrecognised
     ) {
-        said = joined.next(said, t!(failure_refused_next));
+        let next = match no_endpoint {
+            true => t!(failure_gateway_no_endpoint_next),
+            false => t!(failure_refused_next),
+        };
+        said = joined.next(said, next);
     }
     // A rate limit ends with the settings that lengthen the wait or move the turn to another model.
     // Which of the three sentences is chosen by where the backend that sent the request lets a person
@@ -1225,6 +1240,36 @@ pub fn failure_words(
         said = joined.next(said, &next);
     }
     said
+}
+
+/// The request fields the call left out after the service refused the request, in the order it
+/// gave them up, so the last is the one the service was refusing when the call ended. Each is a
+/// word of this program's, named by the closed set of fields it can leave out, and none of it
+/// came from a reply (BACKEND-37).
+fn with_conceded_fields(said: String, diagnosis: bravebot_agent::Diagnosis) -> String {
+    if diagnosis.category != bravebot_agent::Category::Refused || diagnosis.conceded.is_empty() {
+        return said;
+    }
+    let fields = diagnosis
+        .conceded
+        .in_order()
+        .map(concession_words)
+        .collect::<Vec<_>>()
+        .join(", ");
+    t!(failure_with_conceded, what = said, fields = fields)
+}
+
+/// Whether a failure is a configured gateway's 404 for a chat request, which says that the gateway
+/// has no endpoint for the model and account ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+///
+/// The inputs are the category, the status the network layer parsed and the variant of the backend
+/// that sent the request. No byte of a reply, a header or an address decides it. Every front end
+/// asks this one function, so the terminal, the one-shot run and the window say the same words.
+pub fn names_no_endpoint_at_the_gateway(diagnosis: bravebot_agent::Diagnosis) -> bool {
+    diagnosis.category == bravebot_agent::Category::Refused
+        && diagnosis.status == Some(404)
+        && diagnosis.backend == Some(bravebot_agent::BackendKind::Gateway)
+        && diagnosis.account.is_none()
 }
 
 /// Whether an incomplete reply ended because it went quiet past the gap, with the gap in force
@@ -2724,6 +2769,8 @@ pub struct Handle {
     notes: Vec<Note>,
     /// The keys of the kept facts already injected into a prompt on this session (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
+    /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
+    loaded_tools: Vec<String>,
     /// What every turn of the session did (OPEN-6).
     work: bravebot_agent::Work,
     /// The files the session wrote (OPEN-6).
@@ -2764,6 +2811,11 @@ pub struct Handle {
     /// other one, which is worse than a record that says nothing.
     front: Front,
     server_children_may_run: bool,
+    /// Quarantine was turned off when this session was created ([`Record::quarantine_off`]).
+    ///
+    /// Set by [`Handle::with_quarantine_off`] on a new session and copied from the record on a
+    /// resume, so no later read of the settings changes it.
+    quarantine_off: bool,
     /// Checkouts the record listed that a resume could not take back, written again with every
     /// save so a state directory that is out of reach for one session does not erase them for the
     /// next (CHECKOUT-16).
@@ -2904,6 +2956,23 @@ impl Handle {
         self
     }
 
+    /// Say whether the session began with quarantine turned off.
+    ///
+    /// Called by the front end on a session it creates, with what the person's settings said then
+    /// ([`Settings::quarantine_off`](bravebot_config::Settings::quarantine_off)). Not for a resumed
+    /// session, which takes the value from its record, and not later in a session's life: the value
+    /// is stored with the first record.
+    pub fn with_quarantine_off(mut self, off: bool) -> Self {
+        self.quarantine_off = off;
+        self
+    }
+
+    /// Whether the session began with quarantine turned off, and so keeps it off for as long as it
+    /// is resumed or forked.
+    pub fn quarantine_off(&self) -> bool {
+        self.quarantine_off
+    }
+
     /// Begin a session under an id that was chosen before it, as a background session's is: the
     /// roster names it by the same id, so the record and the entry are found from one another.
     pub fn begin_as(id: String, project: &Path, front: Front, build: &str) -> Self {
@@ -2918,6 +2987,7 @@ impl Handle {
             handed_off_from: None,
             notes: Vec::new(),
             injected_facts: std::collections::BTreeSet::new(),
+            loaded_tools: Vec::new(),
             work: bravebot_agent::Work::default(),
             written: Vec::new(),
             agent: None,
@@ -2929,6 +2999,7 @@ impl Handle {
             served: Vec::new(),
             wrote: false,
             server_children_may_run: false,
+            quarantine_off: false,
             build: build.to_string(),
             front,
             unplaced: Vec::new(),
@@ -2997,6 +3068,7 @@ impl Handle {
             handed_off_from: record.handed_off_from.clone(),
             notes: record.notes.clone(),
             injected_facts: record.injected_facts.clone(),
+            loaded_tools: record.loaded_tools.clone(),
             work: record.work,
             written: record.written.clone(),
             agent: record.agent.clone(),
@@ -3012,6 +3084,7 @@ impl Handle {
             // The record it came from is the one being written back to.
             wrote: true,
             server_children_may_run: record.server_children_may_run(),
+            quarantine_off: record.quarantine_off,
             build: build.to_string(),
             front,
             // Every checkout the record holds is carried through a save until a front end that
@@ -3279,6 +3352,16 @@ impl Handle {
         self.injected_facts = injected;
     }
 
+    /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
+    pub fn loaded_tools(&self) -> &[String] {
+        &self.loaded_tools
+    }
+
+    /// Take the list a turn returned. Written with the record at the turn's save.
+    pub fn set_loaded_tools(&mut self, loaded: Vec<String>) {
+        self.loaded_tools = loaded;
+    }
+
     /// What every turn of the session did (OPEN-6).
     pub fn work(&self) -> bravebot_agent::Work {
         self.work
@@ -3418,6 +3501,7 @@ impl Handle {
         let mut record = Record {
             server_children_may_run: self.server_children_may_run,
             trust_answered_by_mode: standing.answered_by_mode,
+            quarantine_off: self.quarantine_off,
             id: self.id.clone(),
             directory: self.project.display().to_string(),
             branch: self.branch.clone(),
@@ -3426,6 +3510,7 @@ impl Handle {
             handed_off_from: self.handed_off_from.clone(),
             notes: self.notes.clone(),
             injected_facts: self.injected_facts.clone(),
+            loaded_tools: self.loaded_tools.clone(),
             work: self.work,
             written: self.written.clone(),
             references: self.references.iter().map(StoredReference::of).collect(),
@@ -3636,6 +3721,7 @@ impl Handle {
         // this continuation was read from.
         record.notes = self.notes.clone();
         record.injected_facts = self.injected_facts.clone();
+        record.loaded_tools = self.loaded_tools.clone();
         record.work = self.work;
         record.written = self.written.clone();
         record.references = self.references.iter().map(StoredReference::of).collect();
@@ -6181,6 +6267,97 @@ mod tests {
             hostile.contains("a\u{241b}[2Jb\u{240a}c\u{2421}d\u{2039}U+0085\u{203a}e"),
             "{hostile:?}"
         );
+    }
+
+    /// BACKEND-37: a configured gateway's 404 for a chat request is said as the gateway having no
+    /// endpoint for the model and account, with the status, both causes to check and the step that
+    /// names them, in the terminal's sentences and in the desktop's one sentence. The status 404 from
+    /// any other backend, any other status from a gateway, and a diagnosis with no backend keep the
+    /// refused request's words.
+    ///
+    /// The regressions it rejects are the sentence chosen from the status alone (so the Brave
+    /// endpoint, Bedrock and the accounts say it), chosen from the backend alone (so a gateway's 400
+    /// says it), the status or the model left out of it, the generic next step kept after it, the
+    /// backend named a second time, and the one-sentence form that keeps the full stop between the
+    /// steps.
+    #[test]
+    fn a_gateways_404_is_said_as_no_endpoint_for_the_model_and_account() {
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+
+        let gateway_404 = Diagnosis::of(Category::Refused)
+            .with_status(404)
+            .on_backend(BackendKind::Gateway);
+        let causes = "The model id may be wrong, or the data-policy or privacy settings of your \
+                      account on the gateway may exclude the model; choose another model with \
+                      `/model`, or check the gateway's own account settings for what the account \
+                      allows";
+        assert_eq!(
+            failure_reason(gateway_404, None),
+            format!(
+                "error: the gateway has no endpoint available for this model and account \
+                 (HTTP 404). {causes}"
+            )
+        );
+        assert_eq!(
+            failure_reason_with_model(gateway_404.after(2), None, Some("reasons-only")),
+            format!(
+                "error: the gateway has no endpoint available for this model and account \
+                 (HTTP 404), using the model reasons-only, after 2 attempts. {causes}"
+            )
+        );
+        let one_sentence = failure_words(gateway_404, None, Some("m"), Joined::OneSentence);
+        assert_eq!(
+            one_sentence,
+            "the gateway has no endpoint available for this model and account (HTTP 404), using \
+             the model m; the model id may be wrong, or the data-policy or privacy settings of \
+             your account on the gateway may exclude the model; choose another model with \
+             `/model`, or check the gateway's own account settings for what the account allows"
+        );
+        assert!(!one_sentence.contains("sent to"), "{one_sentence}");
+        assert!(!one_sentence.contains("bravebot doctor"), "{one_sentence}");
+
+        // The same status from another backend, another status from the gateway, and a refusal
+        // that records no backend are the refused request's own words.
+        for kind in [
+            BackendKind::Aichat,
+            BackendKind::Bedrock,
+            BackendKind::Chatgpt,
+            BackendKind::Xai,
+        ] {
+            let said = failure_reason(
+                Diagnosis::of(Category::Refused)
+                    .with_status(404)
+                    .on_backend(kind),
+                None,
+            );
+            assert!(
+                said.contains("the service rejected the request (HTTP 404)"),
+                "{said}"
+            );
+            assert!(!said.contains("no endpoint"), "{said}");
+        }
+        for status in [400, 410, 422] {
+            let said = failure_reason(
+                Diagnosis::of(Category::Refused)
+                    .with_status(status)
+                    .on_backend(BackendKind::Gateway),
+                None,
+            );
+            assert!(
+                said.contains(&format!(
+                    "the service rejected the request (HTTP {status}), sent to a configured gateway"
+                )),
+                "{said}"
+            );
+            assert!(said.contains("bravebot doctor"), "{said}");
+            assert!(!said.contains("no endpoint"), "{said}");
+        }
+        let no_backend = failure_reason(Diagnosis::of(Category::Refused).with_status(404), None);
+        assert!(!no_backend.contains("no endpoint"), "{no_backend}");
+        assert!(names_no_endpoint_at_the_gateway(gateway_404));
+        assert!(!names_no_endpoint_at_the_gateway(
+            gateway_404.with_status(404).on_backend(BackendKind::Xai)
+        ));
     }
 
     /// The name is printed on the way out and pasted into a command, so it has to be the shape a
@@ -9561,6 +9738,7 @@ mod tests {
         Record {
             server_children_may_run: false,
             trust_answered_by_mode: false,
+            quarantine_off: false,
             history: None,
             id: "1-2".to_string(),
             directory: "/tmp/x".to_string(),
@@ -9591,6 +9769,7 @@ mod tests {
             asides: Vec::new(),
             notes: Vec::new(),
             injected_facts: Default::default(),
+            loaded_tools: Vec::new(),
             served: Vec::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -11610,6 +11789,172 @@ mod tests {
         assert_eq!(record.notes[0].turn, 0);
     }
 
+    /// A session that began with quarantine off, written down.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_saved_session_with_quarantine(root: &Path, off: bool) -> (Handle, Record) {
+        let mut handle = Handle::begin(root, Front::Terminal, A_BUILD).with_quarantine_off(off);
+        save_a_turn_session(&mut handle);
+        let record = load(root, handle.id()).expect("the record was written");
+        (handle, record)
+    }
+
+    /// What a front end passes to write one more turn onto a resumed record.
+    fn one_more_turn<'a>(
+        snapshot: &'a bravebot_agent::conversation::Snapshot,
+        trust: &'a TrustStore,
+    ) -> Continuation<'a> {
+        Continuation {
+            conversation: snapshot,
+            prompt: "next",
+            tokens: 1,
+            split: Default::default(),
+            model: "m",
+            trust,
+            begins: 0,
+            ends: 2,
+            prompt_at: Some(0),
+            rewind: &[],
+            timing: Default::default(),
+            answered_by_mode: false,
+        }
+    }
+
+    /// A record saved before the key existed has no `quarantine_off`, and reads as quarantine on.
+    ///
+    /// The fault this rejects: a default of "off" for the missing field, which turns quarantine off
+    /// for every session that was recorded before the setting existed. A record that has quarantine
+    /// on is also written without the key, so the file is the one older programs wrote.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_record_saved_before_the_key_existed_reads_as_quarantine_on() {
+        let mut off = a_record();
+        off.quarantine_off = true;
+        let mut json = serde_json::to_value(&off).expect("serialises");
+        assert_eq!(json["quarantine_off"], true, "an off record states it");
+        json.as_object_mut()
+            .expect("an object")
+            .remove("quarantine_off");
+        let old: Record = serde_json::from_value(json).expect("an old record still reads");
+        assert!(!old.quarantine_off, "a record without the key read as off");
+
+        let on = serde_json::to_value(a_record()).expect("serialises");
+        assert!(
+            on.get("quarantine_off").is_none(),
+            "a record with quarantine on gained a key older programs never wrote"
+        );
+    }
+
+    /// A session that began with quarantine off writes that into its record, and a resume reads it
+    /// back from there, as do the sessions that begin without it.
+    ///
+    /// The fault this rejects: `save` leaving the value out of the record it builds, so a resumed
+    /// session is quarantined whatever it began with.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_started_with_quarantine_off_stores_it_and_a_resume_reads_it_back() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-quarantine-stored");
+        let (handle, record) = a_saved_session_with_quarantine(&root, true);
+        assert!(handle.quarantine_off());
+        assert!(record.quarantine_off, "the record did not keep the value");
+        drop(handle);
+        let resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert!(resumed.quarantine_off(), "the resume lost the value");
+
+        let other = an_empty_project("bravebot-session-quarantine-stored-on");
+        let (handle, record) = a_saved_session_with_quarantine(&other, false);
+        assert!(!handle.quarantine_off() && !record.quarantine_off);
+        drop(handle);
+        let resumed = Handle::resuming(&other, &record, Front::Terminal, A_BUILD)
+            .expect("the record is free");
+        assert!(!resumed.quarantine_off());
+    }
+
+    /// A resume uses the value stored with the session and not what the settings say now, in
+    /// either direction. The resume takes no settings, so nothing it is given can change the value.
+    ///
+    /// The fault this rejects: a resume that answers from the setting of the day, which is off
+    /// when the person has since turned quarantine off and on when they have since turned it on.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_resume_ignores_the_setting_of_the_day() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let today_on = bravebot_config::Settings::parse("{}");
+        let today_off = bravebot_config::Settings::parse(r#"{"quarantine": {"enabled": false}}"#);
+        assert!(!today_on.quarantine_off() && today_off.quarantine_off());
+
+        let root = an_empty_project("bravebot-session-quarantine-of-the-day-off");
+        let (handle, record) = a_saved_session_with_quarantine(&root, true);
+        drop(handle);
+        let resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert!(resumed.quarantine_off());
+        assert_ne!(resumed.quarantine_off(), today_on.quarantine_off());
+
+        let other = an_empty_project("bravebot-session-quarantine-of-the-day-on");
+        let (handle, record) = a_saved_session_with_quarantine(&other, false);
+        drop(handle);
+        let resumed = Handle::resuming(&other, &record, Front::Terminal, A_BUILD)
+            .expect("the record is free");
+        assert!(!resumed.quarantine_off());
+        assert_ne!(resumed.quarantine_off(), today_off.quarantine_off());
+    }
+
+    /// A fork keeps the value of the session it was cut from, in its record and in the session
+    /// that picks the copy up, whichever way the value is.
+    ///
+    /// The fault this rejects: a fork that starts over with quarantine on (or off), so a copy of a
+    /// session behaves otherwise than the one it came from.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_fork_keeps_the_value() {
+        if !in_isolated_profile() {
+            return;
+        }
+        for off in [true, false] {
+            let root = an_empty_project(&format!("bravebot-session-quarantine-fork-{off}"));
+            let (handle, _) = a_saved_session_with_quarantine(&root, off);
+            let copy = fork(&root, handle.id()).expect("the session forks");
+            assert_eq!(copy.quarantine_off, off, "the fork's record changed it");
+            let on_disk = load(&root, &copy.id).expect("the fork was written");
+            assert_eq!(on_disk.quarantine_off, off);
+            let picked_up = Handle::resuming(&root, &on_disk, Front::Terminal, A_BUILD)
+                .expect("the copy is free");
+            assert_eq!(picked_up.quarantine_off(), off);
+        }
+    }
+
+    /// A continuation writes the record back with the value it had, whichever way it is.
+    ///
+    /// The fault this rejects: a continuation that rebuilds the value from something other than the
+    /// record, which loses an off session's value at its first one-shot resume.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_continuation_keeps_the_value() {
+        if !in_isolated_profile() {
+            return;
+        }
+        for off in [true, false] {
+            let root = an_empty_project(&format!("bravebot-session-quarantine-continue-{off}"));
+            let (handle, record) = a_saved_session_with_quarantine(&root, off);
+            let id = handle.id().to_string();
+            drop(handle);
+            let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+                .expect("the record is free");
+            let snapshot = bravebot_agent::Conversation::new().snapshot();
+            let trust = TrustStore::new("/work");
+            assert!(resumed.save_continuation(record, one_more_turn(&snapshot, &trust)));
+            let after = load(&root, &id).expect("the record is still there");
+            assert_eq!(after.turns, 2);
+            assert_eq!(after.quarantine_off, off);
+        }
+    }
+
     /// SESSION-36: a fork is a copy of the record, so it carries the notes of the session it came
     /// from, which the person who reviews the fork may need.
     #[test]
@@ -12396,6 +12741,45 @@ mod tests {
         let resumed =
             Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
         assert_eq!(resumed.injected_facts(), &record.injected_facts);
+    }
+
+    /// TOOL-8: the names of the tools the planner loaded are kept in the record in the order they
+    /// were loaded, so a resumed session offers them again from its first request. Rejects a record
+    /// that drops them and one that keeps them as a sorted set.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_loaded_tools_survive_resume_in_order() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-loaded-resume");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_loaded_tools(vec!["repo_map".to_string(), "lsp".to_string()]);
+        save_a_turn_session(&mut handle);
+
+        let record = load(&root, handle.id()).expect("the record");
+        assert_eq!(record.loaded_tools, ["repo_map", "lsp"]);
+        // The session that wrote the record has ended, so nothing holds it.
+        drop(handle);
+        let resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert_eq!(resumed.loaded_tools(), ["repo_map", "lsp"]);
+    }
+
+    /// TOOL-8: a record written before the loads were kept reads as having loaded none.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_old_record_reads_with_no_loaded_tools() {
+        let mut written = serde_json::to_value(a_record()).expect("serialises");
+        written
+            .as_object_mut()
+            .expect("an object")
+            .remove("loaded_tools")
+            .expect("the list is written");
+
+        let record: Record = serde_json::from_value(written).expect("an older record reads");
+
+        assert!(record.loaded_tools.is_empty());
     }
 
     /// OPEN-6: the record keeps what the session's turns did, a failed last command included, and

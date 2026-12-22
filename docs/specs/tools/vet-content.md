@@ -15,7 +15,8 @@ the slot is routing; `expects` is the planner's own sentence and is neither. Wha
 what it may say, and what a person's answer does is [vetting.md](../vetting.md).
 
 This is the one of the three checked prompts the planner asks for by name, and so the only one that
-carries an `expects`. The other two come with a read the planner made for its own reasons:
+carries an `expects`. A session started with quarantine off is not offered this tool, and makes no
+check ([QUARANTINE-3](../quarantine-off.md#QUARANTINE-3)). The other two come with a read the planner made for its own reasons:
 [read-output.md](read-output.md) and the vouch offer in [trust-map.md](../trust-map.md#TRUST-8).
 [CHECK-10](../vetting.md#CHECK-10) covers all three.
 
@@ -157,7 +158,9 @@ does: text that no page draws, such as the text layer behind a scanned page. The
 PDF as a processor is given one, so where its backend hands the model that text the check reads it,
 and the person is told what it found rather than shown the text.
 
-**It goes the way text goes.** A check looks at the picture first, and its verdict counts as a
+**It goes the way text goes.** A picture read from a directory the trust map vouches for needs none
+of what follows: it is attached, and the check, the copy and the prompt are not reached
+([READ-5](read-file.md#READ-5)). The roster refusal below applies to such a picture too. A check looks at the picture first, and its verdict counts as a
 verdict about text does ([CHECK-15](../vetting.md#CHECK-15)). With auto-vetting off the prompt is
 drawn carrying the verdict, and a yes promotes. With it on, a safe verdict promotes with no prompt
 drawn and any other verdict draws one ([CHECK-12](../vetting.md#CHECK-12)). A one-shot run refuses

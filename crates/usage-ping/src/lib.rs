@@ -22,7 +22,7 @@ use bravebot_config::{Config, Serves};
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-use bravebot_net::{Egress, Request, Timeouts};
+use bravebot_net::{Egress, Purpose, Request, Timeouts};
 use bravebot_session::audit::Trail;
 
 /// Where the ping goes unless [`bravebot_config::env_var::USAGE_PING_URL`] says otherwise.
@@ -364,7 +364,9 @@ fn request(url: &str) -> bool {
     ) else {
         return false;
     };
-    let request = Request::get(url).header("user-agent", "bravebot");
+    let request = Request::get(url)
+        .for_purpose(Purpose::UsagePing)
+        .header("user-agent", "bravebot");
     egress
         .fetch(&mut policy, request, Label::untrusted_public())
         .is_ok_and(|response| (200..300).contains(&response.status))

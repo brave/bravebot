@@ -547,6 +547,21 @@ fn run_description() -> String {
     tool_description(Scheduling::ArrangingALook, "run")
 }
 
+/// A line over the cap is refused, and the planner can only avoid the refusal if it knows the cap
+/// before writing the line. The sentence names no tool, so it holds for every list of tools. A
+/// description that drops the cap, states another number, or leaves out that the text goes in a
+/// file fails this test.
+#[test]
+fn the_run_description_states_the_line_cap_and_says_to_run_a_file() {
+    let described = run_description();
+    let said = sentence_with(&described, "8192 bytes");
+    assert!(
+        said.contains(&format!("at most {} bytes", crate::cmdline::MAX_LINE))
+            && said.contains("use a file for more"),
+        "the description does not state the cap and the file route: {described}"
+    );
+}
+
 /// Blind output is the default, not the rule, and describing it as the rule is what made
 /// compiling look pointless: a planner told it will never see what a program printed has no
 /// reason to run a build. Vouching is the way out and the description has to say so.
@@ -707,6 +722,36 @@ fn read_file_limit_states_the_page_caps_and_does_not_promise_the_whole_file() {
             "limit does not say '{stated}': {limit}"
         );
     }
+}
+
+/// READ-2: the tool list offers `column`, described as the way to read the rest of a line cut at
+/// its cap. A list with no such argument leaves a line over the cap unreadable past it, and the
+/// sentence a search ends with points the planner at a read that cannot go on.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn read_file_offers_a_column_for_the_rest_of_a_cut_line() {
+    let tool = available(
+        Scheduling::ArrangingALook,
+        Arming::Allowed { free: 1 },
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    )
+    .into_iter()
+    .find(|t| t.function.name == "read_file")
+    .expect("read_file is offered");
+    let column = &tool.function.parameters["properties"]["column"];
+
+    assert_eq!(column["type"], "integer");
+    let described = column["description"].as_str().expect("column is described");
+    assert!(
+        described.contains("rest of a line cut"),
+        "column does not say what it is for: {described}"
+    );
+    let required = &tool.function.parameters["required"];
+    assert!(
+        !required.to_string().contains("column"),
+        "a read must not have to name a column: {required}"
+    );
 }
 
 fn read_file_description(scheduling: Scheduling) -> String {

@@ -7,6 +7,7 @@ governs:
   - crates/session-bindings/src/lib.rs
   - crates/session-bindings/src/ffi.rs
   - crates/session-bindings/src/ffi/screens.rs
+  - crates/session-bindings/src/ffi/pairing_screen.rs
   - crates/session-bindings/src/objects.rs
   - crates/session-bindings/src/objects/drawer.rs
   - crates/session-bindings/src/objects/presenter.rs
@@ -124,7 +125,7 @@ The library the Android app calls is built with the `replay` feature in a debug 
 **Why.** A release build that could play a session no host sent would show a person words and an approval card nothing real asked for.
 
 `verified-by: bravebot_session_bindings::tests::the_replay_build_carries_the_recorded_session`
-`verified-by: bravebot_session_bindings::tests::the_recorded_session_reads_completely_and_its_question_can_be_answered`
+`verified-by: bravebot_session_bindings::tests::the_recorded_session_reads_completely_and_each_of_its_questions_can_be_answered`
 `verified-by: by-construction (crates/session-client/src/lib.rs stops the build with compile_error! when the replay feature is asked for without debug assertions, and contrib/check-android-apk.py, which make check-android runs, reads the release APK for the recording)`
 
 <a id="BIND-9"></a>
@@ -144,6 +145,30 @@ For each state the presenter gives, and for the words that stand by themselves, 
 `verified-by: bravebot_session_bindings::tests::each_exported_function_says_the_message_of_its_own_state`
 `verified-by: bravebot_session_bindings::tests::every_message_of_the_presenter_is_given_by_some_function`
 `verified-by: by-construction (crates/session-bindings/src/ffi/messages.rs maps each variant of each state's type to the presenter's by a match with no catch-all arm, and each label in both directions)`
+<a id="BIND-10"></a>
+### BIND-10: the platform takes the exporter's label and context from the core
+
+The value pairing needs from a connection is the TLS exporter value for a label and a context that the host reads its pairing proof with ([LISTEN-5](device-listener.md#LISTEN-5)). The bindings give the platform that label and that context, which are the host's own constants, so no app writes them again and an app that did could not drift from the host unseen.
+
+**Why.** A label or a context written twice, once in Rust and once in Kotlin, makes every pairing fail with a proof the host refuses, and the failure shows nothing about which of the two changed.
+
+`verified-by: bravebot_session_bindings::tests::the_exporter_label_and_context_are_the_hosts`
+<a id="BIND-11"></a>
+### BIND-11: an address crosses as numbers, and the key hash start as the host speaks it
+
+An address the platform is given, for a connection to make and for each address of an invitation, and the address it passes back to pair, is a record of the bytes of the IP address (4 or 16) and the port, and never text. The platform builds its own address from the bytes, so it holds no rule for what an address looks like and a name cannot reach it; bytes that are not 4 or 16 are refused. An invitation also gives the start of the host's key hash, the first two groups of the hash as the host speaks it with its own function, which the person compares with what the host prints after `host key`.
+
+**Why.** The core already parsed each address, so a second parser in Kotlin or Swift is a second rule that can accept what the first refuses, such as an address that only looks numeric and is looked up as a name. The hash start is for a person to compare with another screen, so one formatting of it, the host's, keeps the two the same.
+
+`verified-by: bravebot_session_bindings::tests::an_address_crosses_as_bytes_and_a_port`
+`verified-by: bravebot_session_bindings::tests::a_pairing_keeps_its_record_through_the_platforms_storage`
+`verified-by: bravebot_session_bindings::tests::the_platform_connects_through_the_link_and_is_told_its_states`
+<a id="BIND-12"></a>
+### BIND-12: the pairing screen crosses as the presenter works it out
+
+The platform gives the presenter what it knows about the pairing screen (whether something is typed and reads as an invitation, where the pairing is, whether the phone has a secure lock screen, and whether it holds a pairing) and is given what to draw and what a tap on Pair and a yes to the question do ([PRESENT-17](session-presenter.md#PRESENT-17)). Each value is the presenter's, converted, and the bindings choose no line, tone or step.
+
+`verified-by: bravebot_session_bindings::tests::the_pairing_screen_crosses_as_the_presenter_gives_it`
 
 ## Known costs
 

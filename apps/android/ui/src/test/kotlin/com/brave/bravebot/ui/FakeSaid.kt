@@ -13,6 +13,7 @@ import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.NotHereReason
+import uniffi.bravebot_session_bindings.PairingNote
 import uniffi.bravebot_session_bindings.Piece
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
@@ -45,6 +46,8 @@ class FakeSaid : Said {
     override fun notHere(reason: NotHereReason) = said("nothere:$reason")
 
     override fun wayOut(way: WayOut) = said("wayout:$way")
+
+    override fun pairing(note: PairingNote) = said("pairing:$note")
 
     override fun approvalState(state: ApprovalState) = said("approval:$state")
 
@@ -81,6 +84,14 @@ class FakeSaid : Said {
     override fun keptLine(text: List<Segment>) = said("kept:", text)
 
     override fun elided(count: ULong) = said("elided:$count")
+
+    override fun programs(count: ULong) = said("programs:$count")
+
+    override fun questions(count: ULong) = said("questions:$count")
+
+    override fun ownAnswer(header: List<Segment>) = said("own:", header)
+
+    override fun ambientEntry(authority: List<Segment>, named: List<Segment>) = said("ambient:", authority, named)
 }
 
 /** Content that came from outside, unmarked. */

@@ -29,6 +29,18 @@ const LIVE_FILE: &str = "live";
 /// The file the line that starts a session is left in for its process.
 const FIRST_PROMPT_FILE: &str = "first-prompt";
 
+/// The file the model and level a person typed for a session are kept in, beside its roster entry.
+/// Read by every process that hosts the session and taken by none, so a session started again
+/// under the same id is started under the same choice (BG-2).
+const LAUNCH_CHOICE_FILE: &str = "launch-choice";
+
+/// The most a launch-choice file may hold, in bytes. The file is read back from disk, where
+/// anything running as this user could have written it, so a larger one is refused unread.
+const LONGEST_LAUNCH_CHOICE: u64 = 4096;
+
+/// The longest model name read from a launch-choice file, in bytes.
+const LONGEST_CHOSEN_MODEL: usize = 512;
+
 /// The file the secret that opens a connection to the process is kept in (BG-15).
 const ATTACH_TOKEN_FILE: &str = "attach.token";
 
@@ -152,6 +164,21 @@ impl Held {
             Self::Message => t!(sessions_held_message),
         }
     }
+}
+
+/// A launch-choice file that is there and cannot be read as a choice (BG-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotAChoice;
+
+/// The model and reasoning level a person typed for one background session, before its prompt
+/// (BG-2). `None` leaves the configured model or the stored level in force.
+///
+/// Read only from the person's command line. It is never filled from a tool result or from a session
+/// record, which holds the model the service reported and can differ from the one asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchChoice {
+    pub model: Option<String>,
+    pub effort: Option<crate::store::Effort>,
 }
 
 /// The mode a background session runs in, for as long as its process runs (BG-8).
@@ -611,6 +638,133 @@ impl Roster {
         Some(text)
     }
 
+    /// Keep `choice` for `id`'s processes to read (BG-2), readable only by this user.
+    ///
+    /// Replaces a file already there, since the file is read and never taken: the new text is
+    /// written to a temporary file readable only by this user and renamed over the old name, so a
+    /// replacement that fails leaves the earlier choice as it was and a reader never sees half of
+    /// one. A choice that names nothing leaves no file, so a session with none reads as one with
+    /// none.
+    ///
+    /// Where the write fails, the file and the session directory this call made are removed, so a
+    /// start that ends for it leaves nothing behind. A directory or file that was there before the
+    /// call is not touched.
+    pub fn leave_launch_choice(&self, id: &str, choice: &LaunchChoice) -> std::io::Result<()> {
+        self.leave_launch_choice_through(id, choice, |file, text| {
+            bravebot_agent::home::replace(file, text)
+        })
+    }
+
+    /// [`Roster::leave_launch_choice`], writing the file with `write`.
+    fn leave_launch_choice_through(
+        &self,
+        id: &str,
+        choice: &LaunchChoice,
+        write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let Some(directory) = self.directory_of(id) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a session id",
+            ));
+        };
+        if *choice == LaunchChoice::default() {
+            return Ok(());
+        }
+        let mut written = serde_json::Map::new();
+        if let Some(model) = &choice.model {
+            written.insert("model".into(), model.clone().into());
+        }
+        if let Some(effort) = choice.effort {
+            written.insert("effort".into(), effort.as_str().into());
+        }
+        let file = directory.join(LAUNCH_CHOICE_FILE);
+        let made_directory = std::fs::symlink_metadata(&directory).is_err();
+        let had_file = std::fs::symlink_metadata(&file).is_ok();
+        bravebot_agent::home::create_directory(&directory)?;
+        let left = write(
+            &file,
+            serde_json::Value::Object(written).to_string().as_bytes(),
+        );
+        if left.is_err() {
+            // Best effort: the failure to report is the write's. The directory is removed only
+            // where it is empty, which it is once the file this call made is gone.
+            if !had_file {
+                std::fs::remove_file(&file).unwrap_or_default();
+            }
+            if made_directory {
+                std::fs::remove_dir(&directory).unwrap_or_default();
+            }
+        }
+        left
+    }
+
+    /// The choice kept for `id`, read again and checked as the typed words are. Nothing is taken:
+    /// the file stays for the next process that hosts the session.
+    ///
+    /// `Ok` with the default where no file was left. `Err` where one is there and is unreadable,
+    /// larger than [`LONGEST_LAUNCH_CHOICE`], not an object of the two fields, or names a model or
+    /// level that is not valid, so a start never runs under a choice other than the one typed.
+    pub fn launch_choice(&self, id: &str) -> Result<LaunchChoice, NotAChoice> {
+        use std::io::Read;
+        let Some(directory) = self.directory_of(id) else {
+            return Err(NotAChoice);
+        };
+        let file = match std::fs::File::open(directory.join(LAUNCH_CHOICE_FILE)) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(LaunchChoice::default());
+            }
+            Err(_) => return Err(NotAChoice),
+        };
+        let mut text = String::new();
+        file.take(LONGEST_LAUNCH_CHOICE + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| NotAChoice)?;
+        if text.len() as u64 > LONGEST_LAUNCH_CHOICE {
+            return Err(NotAChoice);
+        }
+        let serde_json::Value::Object(read) =
+            serde_json::from_str(&text).map_err(|_| NotAChoice)?
+        else {
+            return Err(NotAChoice);
+        };
+        let mut choice = LaunchChoice::default();
+        for (key, value) in &read {
+            let serde_json::Value::String(word) = value else {
+                return Err(NotAChoice);
+            };
+            match key.as_str() {
+                "model" => {
+                    let name = word.trim();
+                    if name.is_empty()
+                        || name.len() > LONGEST_CHOSEN_MODEL
+                        || name.chars().any(char::is_control)
+                    {
+                        return Err(NotAChoice);
+                    }
+                    choice.model = Some(name.to_string());
+                }
+                "effort" => {
+                    choice.effort = Some(crate::store::Effort::named(word).ok_or(NotAChoice)?);
+                }
+                _ => return Err(NotAChoice),
+            }
+        }
+        Ok(choice)
+    }
+
+    /// Remove the choice kept for `id`, for a start that never came up.
+    pub fn forget_launch_choice(&self, id: &str) {
+        if let Some(directory) = self.directory_of(id) {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a file already gone is the state this wants"
+            )]
+            let _ = std::fs::remove_file(directory.join(LAUNCH_CHOICE_FILE));
+        }
+    }
+
     /// The socket a running process listens on.
     pub fn socket_of(&self, id: &str) -> Option<PathBuf> {
         self.directory_of(id)
@@ -695,6 +849,40 @@ impl Roster {
         })
     }
 
+    /// Remove the roster entry for `id`, for a session that is not running (BG-18).
+    ///
+    /// What decides is whether a process holds the entry's lock, the same fact [`Seen::state`]
+    /// reads `stopped` and `interrupted` from (BG-6): either way nothing is running, so removal is
+    /// not kept to the word `stopped` alone. A running session is refused and nothing of it is
+    /// touched, so the person stopping it is a decision `bravebot sessions stop` makes and this
+    /// call never does by removing a directory a live process still writes to.
+    ///
+    /// Checking `seen.live` and then removing the directory would leave a gap between the two in
+    /// which a reply, an attach, or a supervisor restarting a dead entry could claim the lock and
+    /// start writing to a directory this call is about to delete out from under it. [`Self::claim`]
+    /// is taken instead, after the entry is found to exist, and held until `remove_dir_all` has
+    /// returned: a process that was about to start finds the lock already gone with it and fails to
+    /// claim it, rather than running in a directory that no longer exists.
+    ///
+    /// The record a session resumes from is kept where `sessions.md` describes it and not in the
+    /// roster (BG-4), so removing the entry never touches it: `--resume` goes on finding and
+    /// reading what it did before. An id that never named an entry, and one this call just
+    /// removed, both read `Missing`.
+    pub fn remove(&self, id: &str) -> std::io::Result<Removed> {
+        if self.get(id).is_none() {
+            return Ok(Removed::Missing);
+        }
+        let Some(directory) = self.directory_of(id) else {
+            return Ok(Removed::Missing);
+        };
+        let Some(lease) = self.claim(id)? else {
+            return Ok(Removed::Running);
+        };
+        std::fs::remove_dir_all(&directory)?;
+        drop(lease);
+        Ok(Removed::Removed)
+    }
+
     /// Signal the process group `pid` leads and wait for the lock of `id` to be released.
     /// `false` where `pid` names no group.
     fn end_process(&self, id: &str, pid: u32, grace: std::time::Duration) -> std::io::Result<bool> {
@@ -716,6 +904,25 @@ impl Roster {
         }
         Ok(true)
     }
+}
+
+/// Whether a session whose working directory is `directory` was started in `under` or beneath it
+/// (BG-5).
+///
+/// The comparison is by path component, so `/work/app-two` is not under `/work/app`, and it is
+/// lexical: nothing is read from disk, so the answer depends on the two paths as written and not
+/// on the files they name.
+#[must_use]
+pub fn is_under(directory: &str, under: &Path) -> bool {
+    Path::new(directory).starts_with(under)
+}
+
+/// The entries that were started in `under` or beneath it, in the order given (BG-5).
+#[must_use]
+pub fn only_under(seen: Vec<Seen>, under: &Path) -> Vec<Seen> {
+    seen.into_iter()
+        .filter(|seen| is_under(&seen.job.directory, under))
+        .collect()
 }
 
 /// The roster fields of each entry, as JSON, with the state as it stands now rather than as the
@@ -741,6 +948,17 @@ pub enum Stopped {
     Stopped,
     /// Nothing was running; the entry reads as stopped.
     AlreadyNotRunning,
+}
+
+/// What removing an entry did (BG-18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removed {
+    /// There was no such entry.
+    Missing,
+    /// The session is running; nothing was removed.
+    Running,
+    /// The directory is gone.
+    Removed,
 }
 
 /// Make this process the leader of a session and process group of its own, with no terminal.
@@ -1071,6 +1289,21 @@ pub fn host_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BG-5: a directory is under another by path component and not by the start of its name, a
+    /// directory is under itself, and a trailing slash is the same directory.
+    #[test]
+    fn a_directory_is_under_another_by_component_and_not_by_the_start_of_its_name() {
+        let app = Path::new("/work/app");
+        assert!(is_under("/work/app", app));
+        assert!(is_under("/work/app/sub/deeper", app));
+        assert!(is_under("/work/app/", app));
+        assert!(is_under("/work/app", Path::new("/work/app/")));
+        assert!(!is_under("/work/app-two", app));
+        assert!(!is_under("/work/ap", app));
+        assert!(!is_under("/work", app));
+        assert!(!is_under("work/app", app));
+    }
 
     const EVERY_HELD: [Held; 11] = [
         Held::Write,
@@ -1447,6 +1680,54 @@ mod tests {
         assert!(roster.claim(A).expect("claim").is_some());
     }
 
+    /// BG-18: a live entry refuses removal and keeps its directory; once nothing holds the lock,
+    /// removing it drops the directory whole, and removing it again, or an id that never was one,
+    /// reports there is no such entry.
+    ///
+    /// Rejects an implementation that removes the directory of an entry a process still holds the
+    /// lock on, and one that leaves files behind under the directory once it reports `Removed`.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_live_entry_refuses_removal_and_a_dead_one_is_removed_whole() {
+        let (_dir, roster) = roster();
+        roster.publish(&job(A)).expect("published");
+        let lease = roster.claim(A).expect("claim").expect("free");
+
+        assert_eq!(roster.remove(A).expect("checked"), Removed::Running);
+        assert!(roster.get(A).is_some(), "a running entry was removed");
+
+        drop(lease);
+        assert_eq!(roster.remove(A).expect("removed"), Removed::Removed);
+        assert!(roster.get(A).is_none(), "the entry was not removed");
+        assert!(
+            !roster.root.join(A).exists(),
+            "the directory was left behind"
+        );
+
+        assert_eq!(roster.remove(A).expect("checked"), Removed::Missing);
+        assert_eq!(roster.remove(B).expect("checked"), Removed::Missing);
+    }
+
+    /// BG-18: an entry whose process ended mid-turn, which reads `interrupted` rather than
+    /// `stopped` (BG-6), is removed the same way as one that was stopped on purpose: what decides
+    /// is whether a process holds the lock, not which of the two dead words the state happens to
+    /// read as.
+    ///
+    /// Rejects an implementation that refuses removal of anything but a `job.state` of exactly
+    /// `Stopped`.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_interrupted_entry_is_removed_the_same_as_a_stopped_one() {
+        let (_dir, roster) = roster();
+        let mut working = job(A);
+        working.is(State::Working, None);
+        roster.publish(&working).expect("published");
+        assert_eq!(roster.get(A).expect("entry").state(), State::Interrupted);
+
+        assert_eq!(roster.remove(A).expect("removed"), Removed::Removed);
+        assert!(roster.get(A).is_none());
+    }
+
     /// An id from a command line names a directory, so it cannot name another one.
     #[test]
     fn an_id_that_is_a_path_names_nothing() {
@@ -1469,6 +1750,7 @@ mod tests {
                     .is_err(),
                 "{id:?}"
             );
+            assert!(matches!(roster.remove(id), Ok(Removed::Missing)), "{id:?}");
         }
     }
 
@@ -1546,6 +1828,166 @@ mod tests {
         );
         assert_eq!(roster.take_first_prompt(A), None);
         assert!(roster.leave_first_prompt("../x", "no").is_err());
+    }
+
+    /// BG-2 (R19, R21): the choice kept for a session is read again each time, and it is read back
+    /// as untrusted. It is not taken, it is replaced by a later write, it reads as nothing where
+    /// none was left, and a file that is oversize, malformed, names a level that is none or an
+    /// unknown field is refused, so a start never runs under a choice other than the one typed.
+    /// It writes no roster field.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_launch_choice_is_read_each_time_and_checked_each_time() {
+        let (dir, roster) = roster();
+        assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
+        let chosen = LaunchChoice {
+            model: Some("brave/x".into()),
+            effort: Some(crate::store::Effort::High),
+        };
+        roster.leave_launch_choice(A, &chosen).expect("left");
+        // Read, not taken: the second and third starts see it too.
+        for _ in 0..3 {
+            assert_eq!(roster.launch_choice(A), Ok(chosen.clone()));
+        }
+        let path = roster
+            .directory_of(A)
+            .expect("a directory")
+            .join("launch-choice");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).expect("kept").permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        // A second write replaces it.
+        let other = LaunchChoice {
+            model: Some("brave/y".into()),
+            effort: None,
+        };
+        roster.leave_launch_choice(A, &other).expect("replaced");
+        assert_eq!(roster.launch_choice(A), Ok(other));
+        // A choice of nothing is not a file, and the entry gains no field.
+        roster
+            .leave_launch_choice(B, &LaunchChoice::default())
+            .expect("nothing");
+        assert_eq!(roster.launch_choice(B), Ok(LaunchChoice::default()));
+        assert!(
+            !roster
+                .directory_of(B)
+                .expect("a directory")
+                .join("launch-choice")
+                .exists()
+        );
+        assert!(roster.leave_launch_choice("../x", &chosen).is_err());
+        assert_eq!(roster.launch_choice("../x"), Err(NotAChoice));
+        let big = format!(r#"{{"model":"{}"}}"#, "m".repeat(5000));
+        let long_name = format!(r#"{{"model":"{}"}}"#, "m".repeat(LONGEST_CHOSEN_MODEL + 1));
+        for bad in [
+            big.as_str(),
+            long_name.as_str(),
+            "not json",
+            "[]",
+            r#"{"effort":"extreme"}"#,
+            r#"{"effort":3}"#,
+            r#"{"model":"  "}"#,
+            "{\"model\":\"a\\nb\"}",
+            r#"{"model":"a","mode":"bypass"}"#,
+        ] {
+            std::fs::write(&path, bad).expect("written");
+            assert_eq!(roster.launch_choice(A), Err(NotAChoice), "{bad}");
+        }
+        // Forgotten, it reads as nothing again.
+        roster.forget_launch_choice(A);
+        assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
+        drop(dir);
+    }
+
+    /// BG-2: a start that ends because the choice cannot be written leaves nothing behind: not the
+    /// partial file and not the session directory the call made. A directory that was already
+    /// there, with what is in it, stays.
+    ///
+    /// It rejects returning the error with the `jobs/<id>` directory and a half-written
+    /// `launch-choice` still in the roster.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_launch_choice_that_cannot_be_written_leaves_nothing_behind() {
+        let chosen = LaunchChoice {
+            model: Some("brave/x".into()),
+            effort: None,
+        };
+        let entries = |roster: &Roster| {
+            std::fs::read_dir(&roster.root)
+                .expect("the roster's directory")
+                .count()
+        };
+        let partial = |path: &Path, _: &[u8]| {
+            std::fs::write(path, b"{\"mod").expect("the partial file");
+            Err(std::io::Error::other("the disk is full"))
+        };
+
+        let a_roster = roster;
+        let (_dir, roster) = a_roster();
+        let failed = roster.leave_launch_choice_through(A, &chosen, partial);
+        assert!(failed.is_err());
+        assert_eq!(entries(&roster), 0, "a directory or a file was left");
+        assert_eq!(roster.launch_choice(A), Ok(LaunchChoice::default()));
+
+        // A directory that was there before, with a state file in it, is kept as it was.
+        let (_dir, roster) = a_roster();
+        roster.publish(&job(A)).expect("published");
+        assert!(
+            roster
+                .leave_launch_choice_through(A, &chosen, partial)
+                .is_err()
+        );
+        let kept = roster.directory_of(A).expect("a directory");
+        assert!(kept.join(STATE_FILE).exists(), "the entry was removed");
+        assert!(!kept.join(LAUNCH_CHOICE_FILE).exists(), "a file was left");
+    }
+
+    /// BG-2: a choice already kept is the one that stays where a replacement cannot be written, and
+    /// no temporary file is left beside it. The failure is the real one: the session's directory
+    /// takes no new file, so the temporary file cannot be made.
+    ///
+    /// It rejects writing the choice over the file in place, which truncates the earlier choice
+    /// before it writes and so leaves nothing that reads as a choice.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_launch_choice_that_cannot_replace_an_earlier_one_leaves_it_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let chosen = LaunchChoice {
+            model: Some("brave/x".into()),
+            effort: None,
+        };
+        let other = LaunchChoice {
+            model: Some("brave/y".into()),
+            effort: None,
+        };
+        let (_dir, roster) = roster();
+        roster.leave_launch_choice(A, &chosen).expect("left");
+        let directory = roster.directory_of(A).expect("a directory");
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500))
+            .expect("the directory is closed to new files");
+        // A user who may write there regardless, such as root, cannot be made to fail this way.
+        let probe = directory.join("probe");
+        if std::fs::File::create(&probe).is_ok() {
+            std::fs::remove_file(&probe).expect("the probe is removed");
+            return;
+        }
+        let failed = roster.leave_launch_choice(A, &other);
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+            .expect("the directory is opened again");
+        assert!(failed.is_err(), "a replacement was written");
+        assert_eq!(roster.launch_choice(A), Ok(chosen));
+        let names: Vec<_> = std::fs::read_dir(&directory)
+            .expect("the directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from(LAUNCH_CHOICE_FILE)]);
     }
 
     #[test]

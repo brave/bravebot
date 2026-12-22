@@ -23,8 +23,8 @@ import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.RemarkCard
 import uniffi.bravebot_session_bindings.ScreenCard
 import uniffi.bravebot_session_bindings.Segment
-import uniffi.bravebot_session_bindings.WayOut
 import uniffi.bravebot_session_bindings.TrustCard
+import uniffi.bravebot_session_bindings.WayOut
 import uniffi.bravebot_session_bindings.WriteCard
 
 private val said = FakeSaid()
@@ -196,20 +196,6 @@ class CardsTest {
         assertNull(answers.scrollHint)
     }
 
-    /**
-     * Only a write is drawn whole here. Another kind of question is named and offers no answer,
-     * since a card this screen cannot show must not be answered blind.
-     */
-    @Test
-    fun aQuestionOfAnotherKindIsNamedAndOffersNoAnswer() {
-        val state = cardOf(card(CardBody.Ask(emptyList(), false)), said)
-        assertEquals("asked:ASK", state.title.plain())
-        assertEquals(2, state.lines.size)
-        assertFalse(state.answers.offered)
-        assertNull(state.answers.approve)
-        assertNotNull(state.request)
-    }
-
     /** A yes held shut because an answer is in flight or the app is in the background is not waiting for reading. */
     @Test
     fun aYesHeldShutForAnotherReasonDoesNotAskForReading() {
@@ -228,14 +214,8 @@ class CardsTest {
             said,
         )
         assertEquals(listOf("nothere:ON_THE_COMPUTER", "wayout:ANOTHER_DEVICE"), notHere.words())
-        val ask = cardOf(card(CardBody.Ask(emptyList(), false)), said)
-        assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:CANCEL_THE_TURN"), ask.words())
-    }
-
-    /** No turn has started while trust is asked, so its way out is a new session, not a cancel. */
-    @Test
-    fun aTrustCardThisScreenDoesNotDrawSaysToStartANewSession() {
-        val trust = cardOf(card(CardBody.Trust(TrustCard(emptyList(), null, null)), offered = false), said)
-        assertEquals(listOf("nothere:NOT_THIS_DEVICE", "wayout:NEW_SESSION"), trust.words())
+        assertFalse(notHere.answers.offered)
+        assertNull(notHere.answers.approve)
+        assertNotNull(notHere.request)
     }
 }

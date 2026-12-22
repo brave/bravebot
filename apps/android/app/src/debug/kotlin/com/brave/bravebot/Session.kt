@@ -63,7 +63,7 @@ fun startSession(listener: ChatListener): Running? {
         val connection = link.connection() ?: return@launch
         val session = connection.attach("s1")
         if (closed.get()) return@launch
-        presenter.set(ChatPresenter(link, session, listOf("confirm"), "recording", null, inForeground.get(), listener))
+        presenter.set(ChatPresenter(link, session, listOf("confirm", "run", "fetch", "ask"), "recording", null, inForeground.get(), listener))
         // A session closed while the presenter was being made stops it here: close() found none.
         if (closed.get()) {
             presenter.get()?.stop()
@@ -85,6 +85,29 @@ fun startSession(listener: ChatListener): Running? {
             // The recording has one answer, so it plays the same lines whichever the person gives:
             // a rejected write reads as written here, which a real host would not say.
             host.advance()
+        }
+
+        override fun choose(request: ULong, prompt: ULong, index: ULong) {
+            presenter.get()?.choose(request, prompt, index)
+        }
+
+        override fun typeAnswer(request: ULong, prompt: ULong, text: String) {
+            presenter.get()?.typeAnswer(request, prompt, text)
+        }
+
+        override suspend fun sendAnswers(request: ULong) {
+            presenter.get()?.sendAnswers(request)
+            host.advance()
+        }
+
+        override suspend fun decline(request: ULong) {
+            presenter.get()?.decline(request)
+            host.advance()
+        }
+
+        // The recording asks no trust question: a session asks it before its first turn.
+        override suspend fun trust(trusted: Boolean) {
+            presenter.get()?.trust(trusted)
         }
 
         override fun cancel() {

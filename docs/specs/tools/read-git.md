@@ -373,8 +373,16 @@ from the one git would, and the rules were held against files it did not read.
 A log lists 20 commits, a list of tags 20 tags and a search 20 lines unless the planner names a
 count, and never more than 200. An answer holds at most 2,000 lines and each line at most 2,000
 characters, and a page of a log with messages holds at most 20,000 bytes ([GIT-12](#GIT-12)). A
-show of a file is held to the same bound whatever its `limit`: a `limit` past 2,000 is read as
-2,000, a `limit` of 0 as 1 and an `offset` of 0 as 1. A file past 1 MiB is described by its size,
+diff, a show of a commit or a tag, and a show of a file hold at most 20,000 bytes as well. A diff or
+a show of a commit goes on to a file whole or leaves it out, so the answer ends at the last file
+it holds all of and says it was cut, and the planner narrows it with a `path` or a range. A file
+whose patch alone is over 20,000 bytes is the exception when it is the first in the answer: it is
+shown as far as its whole lines fit. A show of a file ends at the last whole line that fits and
+names the `offset` of the line that follows. A path of a file left out for its bytes is not
+recorded as shown, so the answer is labelled and scanned for the files the planner was sent. A
+show of a directory and a log without messages are one short line an entry and are held to the
+lines alone. A show of a file is held to the same line bound whatever its `limit`: a `limit` past
+2,000 is read as 2,000, a `limit` of 0 as 1 and an `offset` of 0 as 1. A file past 1 MiB is described by its size,
 read from the object's header alone, and not searched, and a show given an `offset` or a `limit`
 does not print part of it. A diff reads a file up to 4 MiB: it compares only the lines between the
 first line
@@ -405,7 +413,9 @@ size, `run`, both, or neither. The words depend
 on the turn's list and the size in the header, never on a byte of the file.
 
 **Why.** A repository's history is as large as the repository, and a planner handed part of it as
-though it were the whole draws conclusions from what is missing. The 1 MiB cap holds for a ranged
+though it were the whole draws conclusions from what is missing. A diff of 2,000 lines of 2,000
+characters is about 4 MB, and every later request in the turn sends the answer again, so a diff
+is held to the bytes a page of a log is. The 1 MiB cap holds for a ranged
 show and for a search because a blob is stored compressed as a whole, loose or packed, so printing
 or searching any part of it costs inflating all of it.
 
@@ -425,6 +435,11 @@ or searching any part of it costs inflating all of it.
 `verified-by: bravebot_agent::git::a_listing_or_a_diff_that_fills_the_answer_says_it_was_cut_only_when_more_was_left`
 `verified-by: bravebot_agent::turn::a_log_lists_twenty_commits_unasked_and_never_more_than_two_hundred`
 `verified-by: bravebot_agent::git::a_message_over_a_page_of_bytes_is_shown_as_far_as_it_fits`
+`verified-by: bravebot_agent::git::a_diff_stops_at_its_bytes_on_a_whole_file_and_names_only_the_files_it_printed`
+`verified-by: bravebot_agent::git::a_diff_that_holds_all_its_files_within_its_bytes_is_not_cut`
+`verified-by: bravebot_agent::git::a_first_file_over_the_bytes_is_shown_as_far_as_it_fits`
+`verified-by: bravebot_agent::git::a_show_of_a_file_stops_at_its_bytes_and_names_the_line_that_follows`
+`verified-by: bravebot_agent::turn::read_git_bounds_a_diff_of_wide_files_by_bytes_and_names_what_narrows_it`
 
 <a id="GIT-10"></a>
 ### GIT-10: status lists what `git status --short --no-renames` lists

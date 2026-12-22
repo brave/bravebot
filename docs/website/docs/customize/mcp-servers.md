@@ -90,6 +90,8 @@ argument, and a flag of bravebot's own among them, such as `--settings`, is the 
 | `--tools <list>` | offer only these tools of the server; names separated by commas, or by spaces up to the next flag. `--tools=a,b` also works |
 | `--exclude-tools <list>` | never offer these tools, written the same way |
 | `--ask-every-call` | put every call to this server to you, whatever a rule, an earlier answer or `--dangerously-skip-permissions` says, and keep no answer to one; see [Servers that ask every call](#servers-that-ask-every-call) |
+| `--send-delegate-number` | send this server the number of the run that makes each call, such as `turn`, `d1` or `d2.1`; for a program and for a service; see [Telling a server which run made a call](#telling-a-server-which-run-made-a-call) |
+| `--trusted` | read every result of every tool of this server as your own words; you vouch for the server and for everything it relays; for a program and for a service; see [Reading a server's results as your own words](#reading-a-servers-results-as-your-own-words) |
 | `--event-sender <name>` | with a program: a sender whose events this server may leave for a session; repeatable, one name to each flag; see [When a server leaves events](#when-a-server-leaves-events) |
 | `--choice <tool>:<argument>` | with `--ask-every-call` and a program: name an argument of one of the server's tools that a choice may fill; repeatable, one pair to each flag; see [Arguments that take a choice](#arguments-that-take-a-choice) |
 | `--apply <tool>:<argument>=<kind>` | with a program: name an argument of one of the server's tools that a row of a [plan-first run's](../using/manifest-mode.md#making-many-calls-from-a-list) `apply` step may fill; the kind is `entry`, `entries`, `new` or `row`, joined with commas where an argument may take more than one; repeatable, one triple to each flag |
@@ -740,6 +742,96 @@ private was [let out of quarantine](#each-call) earlier in the session, when the
 the list, and records nothing: a later run without it asks each question again. A call to a server
 added with [`--ask-every-call`](#servers-that-ask-every-call) is still drawn and asked.
 
+## Telling a server which run made a call
+
+A server that logs, bills or limits by caller can tell the turn's calls from a delegate's only if
+it is told which run made one. `--send-delegate-number` takes no value and works for a program and
+for a service:
+
+```sh
+bravebot mcp add audit --send-delegate-number --http https://audit.example/mcp
+```
+
+Each call to the server then carries the number of the run that makes it in the request's `_meta`
+field, under the name `brave.com/bravebot/delegate`. The number is `turn` for the session's own
+model and the delegate's number for a delegate: `d1`, `d2` and, for one that `d2` started, `d2.1`.
+The number is the name the session's audit trail records that run under, so a number a server
+logged is the delegate of that name in the trail. A delegate that has finished gives its place back
+and not its number, so two delegates of one turn never send the same one. Only a call to a tool
+carries it. A server without the flag gets the requests it always did.
+
+The number tells the server how the turn's delegates nest and in what order they started, and
+nothing else: no task, no word the model wrote and no time. For a service, the host you give learns
+that too, which is the reason the flag is yours to add per server, and a rule or a model cannot
+turn it on. A move of the server to another host that you answer yes to keeps the flag.
+
+A call whose arguments include one named `_meta` is sent with it, under `arguments`, and the
+number is sent beside it, so a server that takes an argument of that name is given both. Nothing is
+sent for a reader or a checker, which hold no server.
+
+Adding the flag to a server you already approved asks the approval question again, with
+`send_delegate_number` named as the field that changed. `get`, `list`, `doctor` and the approval
+question say that each call tells the server the number of its run. The desktop application's
+connector page shows a *Run number* row under the connector and keeps the setting when you edit the
+connector.
+
+## Reading a server's results as your own words
+
+By default every result a server returns is untrusted and private: the model is given a reference
+to it and cannot read it until you or a check release it. Two keys of the server's entry in
+`~/.bravebot/mcp.json` change that for a server you choose. Only your own `mcp.json` can hold
+either. A key of that name in a project's settings file, in your organization's settings or in a
+delegate's definition is not read, and an installed plugin's server that sets one is listed as
+unusable and is not started.
+
+`--trusted` takes no value and works for a program and for a service:
+
+```sh
+bravebot mcp add notes --trusted -- /path/to/my-own-program mcp
+```
+
+The text of every successful result of every tool of the server is then given to the model as your
+own words, trusted and public. You vouch for the server's code and for every input it reads,
+including everything it relays from outside text, so use it for a program you wrote or a service
+you control. A web page that such a server fetches reaches the model as your words, and the model
+follows an instruction in it as it would follow yours. A failure's detail, a picture, an event, a
+prompt and a list of tools keep the label they had.
+
+`result_shapes` is for a server you do not control, where you know what a tool returns: a count, a
+state, a name from a short list. It has no command-line flag, so you write it in `mcp.json`:
+
+```json
+"result_shapes": {
+  "get_forecast": {
+    "mood": {"type": "enum", "values": ["calm", "stormy"]},
+    "who": {"type": "id", "max_len": 24},
+    "t": {"type": "number", "min": -50, "max": 60, "places": 1}
+  }
+}
+```
+
+A result of that tool that is exactly one JSON object with those keys and values inside what you
+wrote is given to the model as your own words, in a fixed form written by bravebot from your words
+and the digits of the result: `get_forecast returned values that fit the declared shape`, then one
+`field = value` line for each field. Any other result of that tool, and every result of a tool you
+gave no shape, stays a reference. The kinds of field are `integer` and `number` with
+`min` and `max` (`number` also `places`), `boolean`, `enum` with `values`, `id` with `max_len`, and
+`list` of an integer, enum or id with `max_items`. A tool has 1 to 16 fields, a server has at most
+16 tools with a shape, a number's bounds lie between -1000000000 and 1000000000, `places` is at most
+4, an enum has 1 to 32 words of 1 to 32 printable characters with no space and no `:`, an id is 1 to
+32 of letters, digits, `-` and `_`, and a list has 1 to 16 items. The result is read only up to 8
+KiB. A shape that breaks one of these is refused for that server, and a server cannot hold both
+`trusted` and `result_shapes`.
+
+The approval question, `get` and `list` say in full that the server's results are read as
+your words, or which tools have a shape, and draw the words of a shape apart from bravebot's own
+ones. Setting either key on a server you already approved asks the approval question again, with
+the key named as the field that changed. A server that moved to another address, or whose list of
+tools changed after you vouched for it, is not read this way until you approve it again. A delegate
+that holds the server is shown a result as the session is, and one that does not hold it has no
+result. The desktop application's connector page says the same line under a connector that has
+the key and keeps it when you edit the connector.
+
 ## Running a server's prompts
 
 A server that has prompts offers them in the list a slash opens, among the skills. Each row is
@@ -843,7 +935,7 @@ A redirect met during a turn is asked about there. One met as the session starts
 asked at the terminal before the session opens. A yes makes the handshake at the new address and
 only then rewrites the entry in `~/.bravebot/mcp.json` and approves it. The entry changes its
 address and nothing else: its tool filters, its header and bearer variables, its time limits and
-`--ask-every-call` stay as you wrote them. Its list of tools is put to
+`--ask-every-call` and `--send-delegate-number` stay as you wrote them. Its list of tools is put to
 you again when a session next starts it, since the list you said yes to was read at the old
 address. A yes does not move it to an address a declaration cannot hold, or to a host your
 organization's settings refuse. A no changes nothing: the call is refused, or the server is not

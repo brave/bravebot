@@ -60,16 +60,18 @@ use crate::finish::{
     stopped_before_the_turn, what_ran, with_declined,
 };
 use crate::flags::{
-    ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, INCOGNITO, SAFE, SKIP_PERMISSIONS,
-    TASK_FLAGS, VET, bypass_made_unreachable, continues_with_a_task, flag_named,
-    interactive_out_of_place, is_a_one_shot, opens_a_session, sandbox_refusal, starts_no_program,
-    take_agent, take_flag, take_links, take_log_level, take_run_network, take_sandbox,
-    take_sandbox_filesystem, take_settings, take_system_prompts, take_tool_limit, wants_json,
-    without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
+    ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, DISABLE_QUARANTINE, INCOGNITO, SAFE,
+    SKIP_PERMISSIONS, TASK_FLAGS, VET, bypass_made_unreachable, continues_with_a_task,
+    disable_quarantine_refusal, flag_named, interactive_out_of_place, is_a_one_shot,
+    opens_a_session, sandbox_refusal, starts_no_program, take_agent, take_flag, take_links,
+    take_log_level, take_run_network, take_sandbox, take_sandbox_filesystem, take_settings,
+    take_system_prompts, take_tool_limit, wants_json, without_a_definition,
+    without_a_prompt_to_give, without_a_tool_set_to_limit,
 };
 use crate::invocation::{
-    Given, Invocation, approve_input_lines_conflict, input_lines_conflict, limit_not_with_a_goal,
-    limit_not_with_a_manifest, manifest_conflict, parse_invocation, prompt_to_open_on,
+    Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
+    limit_not_with_a_goal, limit_not_with_a_manifest, manifest_conflict, parse_invocation,
+    prompt_to_open_on,
 };
 use crate::model::{
     model_asked_for, model_for_this_run, model_not_served, nothing_serves,
@@ -149,6 +151,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
                     | "--tools"
                     | "--no-shell"
                     | "--vet"
+                    | "--dangerously-disable-quarantine"
                     | "--processor-model"
                     | "--settings"
                     | "--run-network"
@@ -220,6 +223,12 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         bravebot_core::vetting::ask_for_it();
         typed.vet = true;
     }
+
+    // Taken out here with the others so that it composes with every way of starting a session, and
+    // acted on only after the line is known to be one that may carry it, below, where the command is
+    // the first argument left. It is not recorded in `typed`: a session resumed from the line printed
+    // when this one is left keeps the value this one started with and ignores the flag (QUARANTINE-2).
+    let disable_quarantine = take_flag(args, DISABLE_QUARANTINE);
 
     // Taken out before anything dispatches on the first argument, because this one belongs to every
     // way of starting: a session, a resumed session, and a one-shot run all put the same four
@@ -504,6 +513,17 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // Before the words after a bare `--` rejoin the line, since those are another program's.
     if let Some(refused) = interactive_out_of_place(args) {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+    }
+
+    // After every flag that takes a value is out, so the first argument left is the command, and
+    // before the switch is thrown: a line that is refused leaves quarantine as it found it. The
+    // switch is one way, and `Settings::quarantine_off` is read only where a session is new
+    // (QUARANTINE-7).
+    if disable_quarantine {
+        if let Some(refused) = disable_quarantine_refusal(args, &Managed::load()) {
+            return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+        }
+        bravebot_config::disable_quarantine();
     }
 
     args.extend(foreign);
@@ -890,7 +910,8 @@ fn background_start(
     prompts: &SystemPrompts,
 ) -> ExitCode {
     // Every one-shot option `parse_invocation` reads, less `--processor-model` (already refused
-    // below, with `carried`): a condition is judged by the run that took it (CLI-35), a limit is
+    // below, with `carried`) and `--model` and `--effort`, which `--bg` reads before its prompt and
+    // refuses by name after it (BG-2): a condition is judged by the run that took it (CLI-35), a limit is
     // counted by the run that was given it (CLI-38), and the rest name a model, a file, a session or
     // a result shape for the one-shot run that reads them. The words after `--bg` are all one
     // prompt, so none of this is read, and each is refused by the name of the first that appears
@@ -898,8 +919,6 @@ fn background_start(
     const ONE_SHOT_OPTIONS: &[&str] = &[
         "--goal",
         "--mode",
-        "--model",
-        "--effort",
         "--advisor",
         "--file",
         "--session-ref",
@@ -925,16 +944,23 @@ fn background_start(
     if let Some(flag) = flag_named(prompts) {
         return fail(Ending::Argument, t!(bg_takes_nothing_else, flag = flag));
     }
-    if let Some(flag) = words
-        .iter()
-        .find(|word| ONE_SHOT_OPTIONS.contains(&word.as_str()))
-    {
+    // The model and level are read only from the options that lead the line. What is left is the
+    // prompt, in which a word that names a one-shot option, `--model` and `--effort` included, is
+    // refused as before.
+    let (choice, prompt) = match background_choice(words) {
+        Ok(read) => read,
+        Err(refused) => return fail(Ending::Argument, refused),
+    };
+    let refused = prompt.iter().find(|word| {
+        ONE_SHOT_OPTIONS.contains(&word.as_str()) || matches!(word.as_str(), "--model" | "--effort")
+    });
+    if let Some(flag) = refused {
         return fail(
             Ending::Argument,
             t!(bg_takes_nothing_else, flag = flag.as_str()),
         );
     }
-    background::start(words)
+    background::start(prompt, &choice)
 }
 
 /// Whether a one-shot puts its plan to somebody: only where both ends of the conversation are a
@@ -1428,6 +1454,15 @@ fn prepare_the_run(
             },
         ));
     task = task_from_the_settings(task, &settings, Some(workspace.root()), effort);
+    // Quarantine is off for this run only if the session it continues was opened that way, or, for
+    // a new session, if the home layer said so. A continued session never reads today's setting.
+    task = task.with_quarantine_off(bravebot_session::store::quarantine_off_for(
+        continued.is_some(),
+        continued
+            .as_ref()
+            .is_some_and(|continuing| continuing.quarantine_off),
+        settings.quarantine_off(),
+    ));
     // A one-shot run puts no question to anybody (ASK-7), so the planner is told to say in its
     // reply what it could not read. A run reading lines sends its questions to the program feeding
     // it, which answers them.
@@ -1437,6 +1472,7 @@ fn prepare_the_run(
     // The kept facts a continued session has already had put in front of its planner (RECALL-9).
     if let Some(record) = &continued {
         task = task.with_injected_facts(record.injected_facts.clone());
+        task = task.with_loaded_tools(record.loaded_tools.clone());
     }
     for file in files {
         task = task.with_file(file);
@@ -1456,6 +1492,12 @@ fn prepare_the_run(
     // run ends, since dropping one stops its server.
     let reached = reach_the_servers(&settings, workspace.root(), skip_permissions);
     task = task.with_mcp(reached.session());
+    // After the flags line, on stderr beside the progress lines, so a pipe of the reply is
+    // unaffected. Said for a continued run too: the value is the one its record holds. A run with
+    // quarantine on says nothing.
+    if let Some(line) = crate::plain::quarantine_off_line(task.quarantine_off) {
+        eprintln!("{line}");
+    }
 
     // Before the turn, so the sign-in's own output is not interleaved with progress lines and a
     // browser opening is accounted for. Nothing happens where no sign-in is wanted, which includes
@@ -1585,18 +1627,7 @@ fn settle_the_definition(
 /// The recorded name and the reason come from a file, so both are drawn through
 /// [`progress::printable`] (LAYER-3).
 fn the_model_pick_said(pick: &bravebot_agent::backend::Pick) -> Option<String> {
-    match pick {
-        bravebot_agent::backend::Pick::SetAside(model) => Some(t!(
-            session_model_pick_set_aside,
-            model = progress::printable(model)
-        )),
-        bravebot_agent::backend::Pick::Refused { recorded, reason } => Some(t!(
-            session_model_pick_refused,
-            model = progress::printable(recorded),
-            reason = progress::printable_lines(reason)
-        )),
-        bravebot_agent::backend::Pick::Absent | bravebot_agent::backend::Pick::InForce(_) => None,
-    }
+    bravebot_session::store::pick_said(pick, progress::printable, progress::printable_lines)
 }
 
 /// Reaches the servers a one-shot run may use. Nobody is asked here, so a server no answer of the
@@ -2145,6 +2176,7 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
         }
         if let Some(held) = &carry {
             task = task.with_injected_facts(held.injected_facts.clone());
+            task = task.with_loaded_tools(held.loaded_tools.clone());
         }
         let record = match (turns, kept.as_deref()) {
             (0, _) => Ok(continued.take()),
@@ -2167,6 +2199,11 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
                 continue;
             }
         };
+        // A turn carried on from a record offers the tools the record holds as loaded from its
+        // first request, as the first turn of a continued run does (TOOL-8).
+        if let Some(held) = &record {
+            task = task.with_loaded_tools(held.loaded_tools.clone());
+        }
         let (code, wrote, answered) = run_and_report(
             &prepared,
             &task,
@@ -2338,6 +2375,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         asked_about: _,
         exposed: _,
         injected_facts,
+        loaded_tools,
         // A run from the command line opens no panel and keeps no link.
         links: _,
     } = completed.decisions;
@@ -2349,6 +2387,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
                 conversation: conversation.snapshot(),
                 trust: trust.clone(),
                 injected_facts: injected_facts.clone(),
+                loaded_tools: loaded_tools.clone(),
             });
         }
         session = continued::keep(
@@ -2360,6 +2399,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
                 outcome: finished,
                 trust: &trust,
                 injected_facts: &injected_facts,
+                loaded_tools: &loaded_tools,
                 begins,
                 prompt_at,
                 agent,
@@ -2367,6 +2407,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
                 events: sink.stamped(),
                 touched: workspace.touched_record(),
                 answered_by_mode: permission_mode.has_bypassed(),
+                quarantine_off: task.quarantine_off,
             },
         );
     }
@@ -2427,14 +2468,17 @@ fn report_a_failed_turn(
 /// credentials were not accepted, with the commands that replace or drop the premium key where the
 /// request carried it (BACKEND-37). The error's own text for it is the address and the status, which
 /// names no credential and no command, and an address can hold one. The sentence still says the
-/// status, as `(HTTP 401)`. Every other failure keeps the error's own text, which for a missing
+/// status, as `(HTTP 401)`. A configured gateway's 404 is said as the terminal says it too: that the
+/// gateway has no endpoint for the model and account, with the status and what to check, in place of
+/// the address and the status. Every other failure keeps the error's own text, which for a missing
 /// gateway key or a refused flag says more than its category does.
 fn failure_message(error: &bravebot_agent::TurnError) -> String {
     match error.ending() {
         bravebot_agent::Ending::Failed(diagnosis)
-            if diagnosis.category == bravebot_agent::Category::Unauthorized
+            if (diagnosis.category == bravebot_agent::Category::Unauthorized
                 && diagnosis.status.is_some()
-                && diagnosis.account.is_none() =>
+                && diagnosis.account.is_none())
+                || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis) =>
         {
             // No model and no cut-off: only a refused request names a model, and only a reply
             // that spent its ceiling has a cut-off.
@@ -4358,6 +4402,67 @@ mod tests {
         }
     }
 
+    /// QUARANTINE-7: the flag is taken out wherever it is typed and beside `-p`, `--incognito` and
+    /// `--settings`, so every way of starting a new session reads the same line. Left in, `-p`
+    /// would read it as the start of its prompt. Rejects: a flag read per subcommand, and one that
+    /// takes the word after it for a value.
+    #[test]
+    fn the_disable_quarantine_flag_is_taken_out_wherever_it_appears_and_composes() {
+        for (typed, left) in [
+            (
+                &["--dangerously-disable-quarantine", "-p", "do a thing"][..],
+                &["-p", "do a thing"][..],
+            ),
+            (
+                &["-p", "--dangerously-disable-quarantine", "do a thing"][..],
+                &["-p", "do a thing"][..],
+            ),
+            (
+                &["-p", "do a thing", "--dangerously-disable-quarantine"][..],
+                &["-p", "do a thing"][..],
+            ),
+            (&["--dangerously-disable-quarantine"][..], &[][..]),
+            (
+                &["--dangerously-disable-quarantine", "--plain"][..],
+                &["--plain"][..],
+            ),
+            (
+                &[
+                    "--settings",
+                    "/etc/ci.json",
+                    "--dangerously-disable-quarantine",
+                    "--incognito",
+                    "-p",
+                    "x",
+                ][..],
+                &["-p", "x"][..],
+            ),
+            (
+                &[
+                    "--incognito",
+                    "--dangerously-disable-quarantine",
+                    "--dangerously-disable-quarantine",
+                    "--settings",
+                    "/etc/ci.json",
+                    "--plain",
+                ][..],
+                &["--plain"][..],
+            ),
+        ] {
+            let mut arguments = args(typed);
+            assert!(take_flag(&mut arguments, DISABLE_QUARANTINE), "{typed:?}");
+            take_flag(&mut arguments, INCOGNITO);
+            assert!(take_settings(&mut arguments).is_ok(), "{typed:?}");
+            assert_eq!(arguments, args(left), "left over: {typed:?}");
+        }
+        let mut mentioned = args(&["-p", "explain --dangerously-disable-quarantine to me"]);
+        assert!(!take_flag(&mut mentioned, DISABLE_QUARANTINE));
+        assert_eq!(
+            mentioned,
+            args(&["-p", "explain --dangerously-disable-quarantine to me"])
+        );
+    }
+
     fn a_plan() -> ManifestRequest {
         ManifestRequest {
             task: "summarise the notes".to_string(),
@@ -4657,6 +4762,59 @@ mod tests {
         assert_eq!(failure_message(&unavailable), unavailable.to_string());
         let cancelled = bravebot_agent::TurnError::Cancelled { attempts: None };
         assert_eq!(failure_message(&cancelled), "cancelled");
+    }
+
+    /// BACKEND-37, CLI-12: a 404 that a configured gateway answered the chat request with is worded
+    /// as the gateway having no endpoint for the model and account, with the status and no address.
+    /// The same 404 from another backend, a 404 the request did not record a backend for, and any
+    /// other refusal from the gateway keep the error's own text.
+    ///
+    /// The regressions it rejects are a message chosen from the status alone, which words a Brave
+    /// endpoint's or an uncounted failure's 404 as a gateway's, and one chosen from the backend
+    /// alone, which words every gateway refusal that way.
+    #[test]
+    fn a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not() {
+        use bravebot_agent::backend::BackendError;
+        let refusal = |status: u16| {
+            BackendError::Aichat(
+                bravebot_net::EgressError::Status {
+                    url: "https://gateway.example.invalid/v1/chat/completions".to_string(),
+                    status,
+                    retry_after: None,
+                    body: None,
+                }
+                .into(),
+            )
+        };
+        let sent_by = |status: u16, kind| {
+            bravebot_agent::TurnError::Chat(BackendError::Attempted {
+                attempts: 1,
+                usage: None,
+                cache_misses: Default::default(),
+                context_tokens: None,
+                conceded: Default::default(),
+                backend: Some(kind),
+                retry_setting: bravebot_agent::RetrySetting::None,
+                idle_gap: None,
+                cause: Box::new(refusal(status)),
+            })
+        };
+        let said = failure_message(&sent_by(404, bravebot_agent::BackendKind::Gateway));
+        assert!(
+            said.starts_with(
+                "the gateway has no endpoint available for this model and account (HTTP 404). "
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("invalid"), "{said}");
+
+        for kept in [
+            sent_by(404, bravebot_agent::BackendKind::Aichat),
+            sent_by(410, bravebot_agent::BackendKind::Gateway),
+            bravebot_agent::TurnError::Chat(refusal(404)),
+        ] {
+            assert_eq!(failure_message(&kept), kept.to_string());
+        }
     }
 
     fn a_question(text: &str) -> bravebot_core::ask::Asking {
@@ -6547,6 +6705,87 @@ mod tests {
                 refused.contains(&format!("'{named}'")),
                 "{words:?}: {refused}"
             );
+        }
+    }
+
+    /// BG-2. `--bg` reads `--model` and `--effort` only as pairs at the start of its words, checks
+    /// them as `-i` does, and leaves every other word as the prompt. An option's value is never the
+    /// prompt, a sentence that mentions the flags sets no choice, and an option after the prompt is
+    /// left in the prompt, where `background_start` refuses it by name.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_background_start_reads_a_model_and_a_level_only_before_its_prompt() {
+        use bravebot_session::jobs::LaunchChoice;
+        let read = |typed: &[&str]| {
+            let words = args(typed);
+            crate::invocation::background_choice(&words)
+                .map(|(choice, rest)| (choice, rest.to_vec()))
+        };
+        let one = |typed: &[&str]| -> (LaunchChoice, Vec<String>) {
+            read(typed).unwrap_or_else(|refused| panic!("{typed:?}: {refused}"))
+        };
+        assert_eq!(
+            one(&["--model", "brave/x", "fix", "the", "tests"]),
+            (
+                LaunchChoice {
+                    model: Some("brave/x".into()),
+                    effort: None
+                },
+                args(&["fix", "the", "tests"])
+            )
+        );
+        assert_eq!(
+            one(&["--effort", "high", "--model", "b", "p2"]),
+            (
+                LaunchChoice {
+                    model: Some("b".into()),
+                    effort: Some(Effort::High)
+                },
+                args(&["p2"])
+            )
+        );
+        // No options: the same words come back and no choice is set.
+        assert_eq!(
+            one(&["fix it"]),
+            (LaunchChoice::default(), args(&["fix it"]))
+        );
+        // A quoted sentence that mentions the flags is one prompt and sets nothing.
+        for sentence in ["explain --model and --effort", "use --effort high"] {
+            assert_eq!(
+                one(&[sentence]),
+                (LaunchChoice::default(), args(&[sentence])),
+                "{sentence}"
+            );
+        }
+        // After the prompt the words stay in it, for `background_start` to refuse by name.
+        assert_eq!(
+            one(&["say hello", "--model", "haiku"]),
+            (
+                LaunchChoice::default(),
+                args(&["say hello", "--model", "haiku"])
+            )
+        );
+        // The value is never the prompt, even when it is the last word.
+        assert_eq!(
+            one(&["--model", "brave/x"]),
+            (
+                LaunchChoice {
+                    model: Some("brave/x".into()),
+                    effort: None
+                },
+                Vec::new()
+            )
+        );
+        // Missing, blank, flag-like and non-level values are refused, as for `-i`.
+        for typed in [
+            &["--model"][..],
+            &["--model", "  ", "p"][..],
+            &["--model", "--effort", "high", "p"][..],
+            &["--effort"][..],
+            &["--effort", "extreme", "p"][..],
+            &["--effort", "", "p"][..],
+        ] {
+            assert!(read(typed).is_err(), "{typed:?} was read");
         }
     }
 

@@ -87,6 +87,13 @@ pub enum Action {
     /// Say whether crash reports are on and what holds them off, or save the person's own choice
     /// for the next start. Empty says.
     CrashReports(String),
+    /// Toggle or control live voice-to-voice mode
+    /// (`/voice [on | off | mute | status | provider | model | voice | voices]`).
+    Voice(String),
+    /// Toggle live voice-to-voice mode via hotkey (`Alt+R`).
+    ToggleVoice,
+    /// Toggle microphone mute while voice mode is active (`Alt+M`).
+    ToggleVoiceMute,
     /// Ask how the box should edit. Needs the terminal, so the loop runs it.
     ChooseEditing,
     /// Open another directory. Needs the workspace and the trust map, which the loop owns.
@@ -1742,6 +1749,10 @@ fn navigate(session: &mut Session, key: KeyEvent) -> Action {
             session.answer_while_working(|session| session.report_plan());
             Action::Redraw
         }
+        // Live voice-to-voice mode toggle (F7) and microphone mute toggle (F8).
+        // Function keys avoid Alt/Option modifier issues across terminals.
+        KeyCode::F(7) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoice,
+        KeyCode::F(8) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoiceMute,
         // Before the Tab arm below, since a terminal that has been asked to disambiguate reports
         // this as Tab with a modifier rather than as its own code, and it would otherwise be taken
         // for a completion. Both spellings, because which one arrives is the terminal's choice.

@@ -7,17 +7,19 @@
 
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
-use bravebot_session::jobs::{Lookup, Mode, Roster, STOP_GRACE, Seen, StartError, State, Stopped};
+use bravebot_session::jobs::{
+    Lookup, Mode, Removed, Roster, STOP_GRACE, Seen, StartError, State, Stopped,
+};
 use bravebot_session::listing::{Reader, Task};
 use bravebot_tui::sessions_view::{Choice, Row};
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 /// The characters of an id a line shows, which is enough to name it to `attach` and `reply`.
 const ID_SHOWN: usize = 8;
 
-/// `bravebot sessions [--json]` and `bravebot sessions stop <id>`.
+/// `bravebot sessions [--json] [--cwd <path>]` and `bravebot sessions stop <id>`.
 ///
 /// The bare word is the roster of background sessions, which is what it has always been. The
 /// sessions recorded for a directory are a separate listing under `list` (CLI-32).
@@ -28,12 +30,20 @@ pub(crate) fn sessions(args: &[String]) -> ExitCode {
         std::io::stdout().is_terminal(),
         std::io::stderr().is_terminal(),
     ) {
-        return view();
+        return match filter_of(args) {
+            Ok(under) => view(under.as_deref()),
+            Err(code) => code,
+        };
+    }
+    if let Some(request) = request_of(args) {
+        return match filter_of(args) {
+            Ok(under) => list(request.as_json, under.as_deref()),
+            Err(code) => code,
+        };
     }
     match args {
-        [] => list(false),
-        [flag] if flag == "--json" => list(true),
         [word, id] if word == "stop" => stop(id),
+        [word, id] if word == "rm" => rm(id),
         [word, rest @ ..] if word == "import" => crate::session_import::command(rest),
         [word, rest @ ..] if word == "search" => crate::session_search::command(rest),
         [word, rest @ ..] if word == "list" => crate::sessions_list::command(rest),
@@ -74,61 +84,218 @@ pub(crate) fn project_directory(named: Option<PathBuf>) -> Result<PathBuf, ExitC
         })
 }
 
+/// What `bravebot sessions` was asked to list: whether as JSON, and the directory the sessions are
+/// limited to, as typed (BG-5).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Request {
+    as_json: bool,
+    under: Option<PathBuf>,
+}
+
+/// `--json` and `--cwd <path>`, each at most once and in either order, or none. Any other word, a
+/// repeated flag and a `--cwd` with no path (or one that is empty or another flag) give `None`, so
+/// they are refused and never guessed at.
+fn request_of(words: &[String]) -> Option<Request> {
+    let mut request = Request::default();
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--json" if !request.as_json => request.as_json = true,
+            "--cwd" if request.under.is_none() => {
+                let path = rest.next().filter(|path| !path.is_empty())?;
+                if path.starts_with("--") {
+                    return None;
+                }
+                request.under = Some(PathBuf::from(path));
+            }
+            _ => return None,
+        }
+    }
+    Some(request)
+}
+
+/// The typed `--cwd` path made absolute and free of `.` and `..`, which is all the comparison of
+/// BG-5 needs. Nothing is read from disk, so a link is not followed and a path that does not exist
+/// is a directory no session started in.
+fn resolved(typed: &Path, here: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in here.join(typed).components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The directory `--cwd` limits the list to, made absolute against the current directory, or the
+/// ending when that cannot be found.
+fn filter_of(args: &[String]) -> Result<Option<PathBuf>, ExitCode> {
+    let Some(typed) = request_of(args).and_then(|request| request.under) else {
+        return Ok(None);
+    };
+    match std::env::current_dir() {
+        Ok(here) => Ok(Some(resolved(&typed, &here))),
+        Err(_) => Err(fail(Ending::Failed, t!(cli_directory_unknown))),
+    }
+}
+
 /// Whether `bravebot sessions` opens the list rather than printing lines (BG-16).
 ///
 /// Standard error is checked as well: an attach from the list needs it to say why it cannot start.
+/// `--cwd <path>` limits the list and opens it as the bare word does; `--json` and any other word
+/// do not.
 fn wants_the_view(
     args: &[String],
     input_is_terminal: bool,
     output_is_terminal: bool,
     error_is_terminal: bool,
 ) -> bool {
-    args.is_empty() && input_is_terminal && output_is_terminal && error_is_terminal
+    request_of(args).is_some_and(|request| !request.as_json)
+        && input_is_terminal
+        && output_is_terminal
+        && error_is_terminal
 }
 
-/// The list grouped by state; Enter on a row attaches as `bravebot attach` does (BG-16).
-fn view() -> ExitCode {
-    let roster = Roster::readable();
-    let mut reader = Reader::new();
-    let mut read = || rows_of(&roster_tasks(&mut reader, roster.as_ref()));
-    let rows = read();
-    if rows.is_empty() {
-        return list(false);
-    }
-    match bravebot_tui::sessions_view::run(rows, read) {
-        Ok(Choice::Attach(id)) => attach(&[id]),
-        Ok(Choice::Leave) => ExitCode::SUCCESS,
-        Err(problem) => {
-            eprintln!("{}", t!(sessions_view_failed, problem = problem));
-            list(false)
+/// The rows now, for the sessions started under `under` where one is given. The roster is read and
+/// filtered each time it is called, so the list on screen is refreshed with the same limit it was
+/// opened with (BG-16).
+fn rows_under(
+    reader: &mut Reader,
+    root: &Path,
+    roster: Option<&Roster>,
+    under: Option<&Path>,
+) -> Vec<Row> {
+    rows_of(&tasks_under(reader, root, roster, under))
+}
+
+/// What the list settled on, or the ending of the command where it settled nothing to attach to.
+enum Opened {
+    Attach(String),
+    Done(ExitCode),
+}
+
+/// How an attachment ended. Only a line the person typed is `Detached`: the end of their input, a
+/// session that ended and a connection that closed are `Left`, and a session that could not be
+/// attached to is `Refused` with the ending that was already given for it.
+#[derive(Debug)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only the unix attachment ends so")
+)]
+enum Attachment {
+    Detached,
+    Left,
+    Refused(ExitCode),
+}
+
+impl Attachment {
+    /// The ending of `bravebot attach`, which leaves in each case.
+    fn code(self) -> ExitCode {
+        match self {
+            Self::Detached | Self::Left => ExitCode::SUCCESS,
+            Self::Refused(code) => code,
         }
     }
 }
 
+/// The list, and after each `/detach` typed in an attachment made from it the list again, with the
+/// cursor on the session just left (BG-16). Any other ending of an attachment ends the command.
+///
+/// What decides to open the list again is `Attachment::Detached`, which only the person's typed
+/// line sets; nothing the session sent is looked at.
+fn browse(
+    mut open: impl FnMut(Option<&str>) -> Opened,
+    mut attach: impl FnMut(&str) -> Attachment,
+) -> ExitCode {
+    let mut left: Option<String> = None;
+    loop {
+        let id = match open(left.as_deref()) {
+            Opened::Attach(id) => id,
+            Opened::Done(code) => return code,
+        };
+        match attach(&id) {
+            Attachment::Detached => left = Some(id),
+            ended => return ended.code(),
+        }
+    }
+}
+
+/// The list grouped by state; Enter on a row attaches as `bravebot attach` does, and `/detach` there
+/// opens the list again (BG-16).
+fn view(under: Option<&Path>) -> ExitCode {
+    let roster = Roster::readable();
+    let mut reader = Reader::new();
+    let root = bravebot_session::sessions::sessions_root().unwrap_or_default();
+    let mut read = || rows_under(&mut reader, &root, roster.as_ref(), under);
+    browse(
+        |left| {
+            let rows = read();
+            if rows.is_empty() {
+                return Opened::Done(list(false, under));
+            }
+            match bravebot_tui::sessions_view::run(rows, left, &mut read) {
+                Ok(Choice::Attach(id)) => Opened::Attach(id),
+                Ok(Choice::Leave) => Opened::Done(ExitCode::SUCCESS),
+                Err(problem) => {
+                    eprintln!("{}", t!(sessions_view_failed, problem = problem));
+                    Opened::Done(list(false, under))
+                }
+            }
+        },
+        |id| attach_to(&[id.to_string()]),
+    )
+}
+
 /// The sessions the roster knows, from the listing the Sessions screen is built from, so the two
 /// agree on which sessions there are, what state each is in and what it is called (SCREEN-16).
-fn roster_tasks(reader: &mut Reader, roster: Option<&Roster>) -> Vec<Task> {
+///
+/// With `under`, only the sessions whose roster entry says they started in that directory or
+/// beneath it (BG-5). The entry's directory decides, as it does for `--json`, so the rows, the
+/// lines and the JSON hold the same sessions for one directory.
+fn tasks_under(
+    reader: &mut Reader,
+    root: &Path,
+    roster: Option<&Roster>,
+    under: Option<&Path>,
+) -> Vec<Task> {
     let Some(roster) = roster else {
         return Vec::new();
     };
-    let root = bravebot_session::sessions::sessions_root().unwrap_or_default();
-    reader.roster(&root, roster)
+    let mut tasks = reader.roster(root, roster);
+    if let Some(under) = under {
+        let kept: std::collections::HashSet<String> =
+            bravebot_session::jobs::only_under(roster.list(), under)
+                .into_iter()
+                .map(|seen| seen.job.id)
+                .collect();
+        tasks.retain(|task| kept.contains(&task.id));
+    }
+    tasks
 }
 
-/// The lines, or with `--json` the roster's own fields. The JSON is the roster as it is written
-/// (BG-4) with the state names of BG-6, which scripts read, and not a view of the listing.
-fn list(as_json: bool) -> ExitCode {
+/// The lines, or with `--json` the roster's own fields, limited to `under` where one is given. The
+/// JSON is the roster as it is written (BG-4) with the state names of BG-6, which scripts read, and
+/// not a view of the listing.
+fn list(as_json: bool, under: Option<&Path>) -> ExitCode {
     let roster = Roster::readable();
     let mut out = std::io::stdout().lock();
     if as_json {
-        let seen = roster
+        let mut seen = roster
             .as_ref()
             .map(|roster| roster.list())
             .unwrap_or_default();
+        if let Some(under) = under {
+            seen = bravebot_session::jobs::only_under(seen, under);
+        }
         let _ = writeln!(out, "{}", bravebot_session::jobs::as_json(&seen));
         return ExitCode::SUCCESS;
     }
-    let tasks = roster_tasks(&mut Reader::new(), roster.as_ref());
+    let root = bravebot_session::sessions::sessions_root().unwrap_or_default();
+    let tasks = tasks_under(&mut Reader::new(), &root, roster.as_ref(), under);
     if tasks.is_empty() {
         let _ = writeln!(out, "{}", t!(sessions_none));
     } else {
@@ -166,11 +333,46 @@ fn stop(typed: &str) -> ExitCode {
     }
 }
 
-/// `bravebot --bg <prompt>`: start a session that keeps running after this terminal closes.
+/// `bravebot sessions rm <id>`: drop a session's roster entry, leaving its record where
+/// `--resume` still finds it (BG-18).
+fn rm(typed: &str) -> ExitCode {
+    let Some(roster) = Roster::writable() else {
+        return fail(Ending::Failed, t!(sessions_no_home));
+    };
+    let seen = match roster.find(typed) {
+        Ok(seen) => seen,
+        Err(Lookup::Missing) => {
+            return fail(Ending::Argument, t!(sessions_missing, id = shown(typed)));
+        }
+        Err(Lookup::Ambiguous) => {
+            return fail(Ending::Argument, t!(sessions_ambiguous, id = shown(typed)));
+        }
+    };
+    match roster.remove(&seen.job.id) {
+        Ok(Removed::Removed) => {
+            println!("{}", t!(sessions_removed, name = shown(&seen.job.name)));
+            ExitCode::SUCCESS
+        }
+        Ok(Removed::Running) => fail(
+            Ending::Failed,
+            t!(
+                sessions_remove_running,
+                name = shown(&seen.job.name),
+                id = short_id(&seen.job.id)
+            ),
+        ),
+        Ok(Removed::Missing) => fail(Ending::Argument, t!(sessions_missing, id = shown(typed))),
+        Err(err) => fail(Ending::Failed, t!(sessions_remove_failed, problem = err)),
+    }
+}
+
+/// `bravebot --bg [--model <name>] [--effort <level>] <prompt>`: start a session that keeps running
+/// after this terminal closes.
 ///
 /// Only a terminal can start one (BG-2). The prompt is handed to the new process through a file only
-/// that process can take, so a process that was merely run has none to start with.
-pub(crate) fn start(words: &[String]) -> ExitCode {
+/// that process can take, so a process that was merely run has none to start with. `choice` is what
+/// the person typed before the prompt and is taken only from their command line.
+pub(crate) fn start(words: &[String], choice: &bravebot_session::jobs::LaunchChoice) -> ExitCode {
     let prompt = words
         .join(" ")
         .split_whitespace()
@@ -197,23 +399,55 @@ pub(crate) fn start(words: &[String]) -> ExitCode {
             );
         }
     };
-    if let Some(ended) = crate::import::before_the_session(&mut config, None) {
-        return ended;
-    }
     let Some(roster) = Roster::writable() else {
         return fail(Ending::Failed, t!(sessions_no_home));
     };
-    launch(&roster, &prompt)
+    launch(&mut config, &roster, &prompt, choice)
 }
 
-fn launch(roster: &Roster, prompt: &str) -> ExitCode {
+/// Start a new session on `prompt`. `choice` is left in the session's own directory before the
+/// process starts, where every process that hosts the session reads it again, so the session
+/// started again by `reply`, `attach` or the supervisor runs under the same model and level
+/// (BG-2). It is not left in the roster entry or in any stored pick.
+///
+/// The start is asked about the model the session will request, which is the one typed where there
+/// is one, before anything is left in the roster: a model the machine-level layer refuses, or that
+/// no service serves, ends the start here and starts no process (BACKEND-39, BACKEND-48).
+fn launch(
+    config: &mut bravebot_config::Config,
+    roster: &Roster,
+    prompt: &str,
+    choice: &bravebot_session::jobs::LaunchChoice,
+) -> ExitCode {
+    launch_through(config, roster, choice, |id| {
+        start_host(roster, id, prompt, None, Mode::Ask)
+    })
+}
+
+/// [`launch`], starting the process with `start`, which is given the new session's id after the
+/// choice has been left in its directory.
+fn launch_through(
+    config: &mut bravebot_config::Config,
+    roster: &Roster,
+    choice: &bravebot_session::jobs::LaunchChoice,
+    start: impl FnOnce(&str) -> Result<(), ExitCode>,
+) -> ExitCode {
+    if let Some(ended) = crate::import::before_the_session(config, choice.model.as_deref()) {
+        return ended;
+    }
     let id = bravebot_session::jobs::new_id();
-    match start_host(roster, &id, prompt, None, Mode::Ask) {
+    if let Err(problem) = roster.leave_launch_choice(&id, choice) {
+        return fail(Ending::Failed, t!(bg_spawn_failed, problem = problem));
+    }
+    match start(&id) {
         Ok(()) => {
             println!("{}", t!(bg_started, id = short_id(&id)));
             ExitCode::SUCCESS
         }
-        Err(code) => code,
+        Err(code) => {
+            roster.forget_launch_choice(&id);
+            code
+        }
     }
 }
 
@@ -425,17 +659,22 @@ fn one_line(text: &str) -> String {
 /// What the session wrote is drawn the way a listing is: control characters pictured, so the
 /// session cannot move the cursor or recolour the screen of the terminal it is read in.
 pub(crate) fn attach(args: &[String]) -> ExitCode {
+    attach_to(args).code()
+}
+
+/// [`attach`], saying how the attachment ended.
+fn attach_to(args: &[String]) -> Attachment {
     let [typed] = args else {
-        return fail(Ending::Argument, t!(attach_usage));
+        return Attachment::Refused(fail(Ending::Argument, t!(attach_usage)));
     };
     let (roster, seen, _) = match running(typed, Wake::Attach) {
         Ok(found) => found,
-        Err(code) => return code,
+        Err(code) => return Attachment::Refused(code),
     };
     // Lines on standard input are offered to the session as the person's answers, so a pipe or a
     // file there would be a script answering for them.
     if !std::io::stdin().is_terminal() {
-        return fail(Ending::Argument, t!(attach_needs_a_terminal));
+        return Attachment::Refused(fail(Ending::Argument, t!(attach_needs_a_terminal)));
     }
     talk(&roster, &seen)
 }
@@ -491,57 +730,78 @@ fn hear_the_attach_answer<S: std::io::Read + crate::host::Waits>(
 }
 
 #[cfg(unix)]
-fn talk(roster: &Roster, seen: &Seen) -> ExitCode {
+fn talk(roster: &Roster, seen: &Seen) -> Attachment {
     talk_within(roster, seen, ATTACH_ANSWER_WITHIN)
 }
 
 /// [`talk`], where the session has `answer_within` to answer the attach.
 #[cfg(unix)]
-fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration) -> ExitCode {
-    use std::io::{BufRead, BufReader};
+fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration) -> Attachment {
+    use std::io::BufReader;
 
     let name = shown(&seen.job.name);
     let Some(mut stream) = roster
         .socket_of(&seen.job.id)
         .and_then(|socket| crate::host::reach(&socket).ok())
     else {
-        return fail(
+        return Attachment::Refused(fail(
             Ending::Failed,
             t!(
                 attach_unreachable,
                 name = name,
                 problem = t!(attach_not_running, name = shown(&seen.job.name))
             ),
-        );
+        ));
     };
     let Some(token) = roster.attach_token(&seen.job.id) else {
-        return fail(Ending::Failed, t!(attach_not_running, name = name));
+        return Attachment::Refused(fail(Ending::Failed, t!(attach_not_running, name = name)));
     };
     // The deadline for the answer is counted from here, before the secret is sent. It bounds the
     // read of the answer and not the write. A deadline too far off to represent is no time at all.
     let now = std::time::Instant::now();
     let deadline = now.checked_add(answer_within).unwrap_or(now);
     if writeln!(stream, "{token}\nattach").is_err() {
-        return fail(Ending::Failed, t!(attach_not_running, name = name));
+        return Attachment::Refused(fail(Ending::Failed, t!(attach_not_running, name = name)));
     }
     let Ok(listening) = stream.try_clone() else {
-        return fail(Ending::Failed, t!(attach_not_running, name = name));
+        return Attachment::Refused(fail(Ending::Failed, t!(attach_not_running, name = name)));
     };
     let mut from = BufReader::new(listening);
     if let Err(told) = hear_the_attach_answer(&mut from, &name, deadline) {
-        return fail(Ending::Failed, told);
+        return Attachment::Refused(fail(Ending::Failed, told));
     }
     eprintln!("{}", t!(attach_joined, name = name.clone()));
     eprintln!("{}", mode_line(seen.job.mode));
 
-    let sending = stream;
+    attached(
+        &mut from,
+        stream,
+        || std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+        &name,
+    )
+}
+
+/// An attachment the session has answered: what the person types goes to the session, what the
+/// session sends is drawn to `out`, and the attachment ends as [`Attachment::Detached`] only where
+/// a typed line `/detach` ended it. The end of the input and a socket the session closed are
+/// [`Attachment::Left`]. `input` opens the person's input on the thread that reads it, since the
+/// lock on the standard input cannot move between threads.
+#[cfg(unix)]
+fn attached<R: std::io::BufRead>(
+    from: &mut impl std::io::Read,
+    sending: std::os::unix::net::UnixStream,
+    input: impl FnOnce() -> R + Send + 'static,
+    out: &mut impl Write,
+    name: &str,
+) -> Attachment {
     let detached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let typed_detach = std::sync::Arc::clone(&detached);
     let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let input_finished = std::sync::Arc::clone(&finished);
-    std::thread::spawn(move || {
+    let typing = std::thread::spawn(move || {
         let mut sending = sending;
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        for line in input().lines().map_while(Result::ok) {
             if leaves(&line) {
                 typed_detach.store(true, std::sync::atomic::Ordering::SeqCst);
                 break;
@@ -556,13 +816,17 @@ fn talk_within(roster: &Roster, seen: &Seen, answer_within: std::time::Duration)
         let _ = sending.shutdown(std::net::Shutdown::Both);
     });
 
-    draw_until_finished(&mut from, &mut std::io::stdout().lock(), &finished);
+    draw_until_finished(from, out, &finished);
     if detached.load(std::sync::atomic::Ordering::SeqCst) {
-        eprintln!("{}", t!(attach_detached, name = name));
+        // The thread ends right after it sets the flag, so this wait is for it to have gone and
+        // given up the standard input before the list reads the terminal.
+        typing.join().ok();
+        eprintln!("{}", t!(attach_detached, name = name.to_string()));
+        Attachment::Detached
     } else {
         eprintln!("{}", t!(attach_left));
+        Attachment::Left
     }
-    ExitCode::SUCCESS
 }
 
 /// How long the attached terminal waits in one read of the session's socket before it looks at
@@ -618,8 +882,8 @@ fn leaves(line: &str) -> bool {
 }
 
 #[cfg(not(unix))]
-fn talk(_roster: &Roster, _seen: &Seen) -> ExitCode {
-    fail(Ending::Failed, t!(bg_unsupported))
+fn talk(_roster: &Roster, _seen: &Seen) -> Attachment {
+    Attachment::Refused(fail(Ending::Failed, t!(bg_unsupported)))
 }
 
 /// The text in `pending` that is whole, drawn with control characters pictured except the line
@@ -972,6 +1236,94 @@ mod tests {
         assert!(!leaves(""));
     }
 
+    /// What `browse` does with the list and the attachments it is given: the ids the list was
+    /// opened after, and the ids attached to.
+    fn browsed(
+        chosen: &[&str],
+        ends: Vec<Attachment>,
+    ) -> (ExitCode, Vec<Option<String>>, Vec<String>) {
+        let mut chosen = chosen.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        chosen.reverse();
+        let mut ends = ends;
+        ends.reverse();
+        let mut opened = Vec::new();
+        let mut attached = Vec::new();
+        let code = browse(
+            |left| {
+                opened.push(left.map(str::to_string));
+                match chosen.pop() {
+                    Some(id) => Opened::Attach(id),
+                    None => Opened::Done(ExitCode::from(7)),
+                }
+            },
+            |id| {
+                attached.push(id.to_string());
+                ends.pop().unwrap_or(Attachment::Left)
+            },
+        );
+        (code, opened, attached)
+    }
+
+    /// BG-16: a `/detach` typed in an attachment made from the list opens the list again on the
+    /// session just left, and does so each time, so two attachments in a row work.
+    /// Rejects: leaving for the shell after the first attachment; opening the list with no cursor
+    /// on the session left.
+    #[test]
+    fn a_detach_from_a_session_chosen_in_the_list_opens_the_list_on_that_session_again() {
+        let (code, opened, attached) = browsed(
+            &["aaaa", "bbbb"],
+            vec![Attachment::Detached, Attachment::Detached],
+        );
+        assert_eq!(attached, ["aaaa", "bbbb"]);
+        assert_eq!(
+            opened,
+            [None, Some("aaaa".to_string()), Some("bbbb".to_string())]
+        );
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::from(7)));
+    }
+
+    /// BG-16: the end of the person's input, a session that ended or a connection that closed, and
+    /// an attachment that could not be made each end the command, and the list is not opened again.
+    /// Rejects: treating every return from an attachment as a `/detach`.
+    #[test]
+    fn an_attachment_that_did_not_end_in_a_typed_detach_ends_the_command() {
+        for ended in [Attachment::Left, Attachment::Refused(ExitCode::from(3))] {
+            let shown = format!("{ended:?}");
+            let (code, opened, attached) = browsed(&["aaaa", "bbbb"], vec![ended]);
+            assert_eq!(attached, ["aaaa"], "{shown}");
+            assert_eq!(opened, [None], "{shown}");
+            let wanted = if shown.starts_with("Left") {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            };
+            assert_eq!(format!("{code:?}"), format!("{wanted:?}"), "{shown}");
+        }
+    }
+
+    /// BG-16: a list that settles on nothing to attach to, as Escape does or an empty roster, ends
+    /// the command after a detach as it does at the start. Rejects: looping on a list that left.
+    #[test]
+    fn a_list_left_after_a_detach_ends_the_command() {
+        let (code, opened, attached) = browsed(&["aaaa"], vec![Attachment::Detached]);
+        assert_eq!(attached, ["aaaa"]);
+        assert_eq!(opened, [None, Some("aaaa".to_string())]);
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::from(7)));
+    }
+
+    /// BG-9: `bravebot attach <id>` leaves for the shell however the attachment ended.
+    #[test]
+    fn bravebot_attach_leaves_after_a_detach_and_keeps_the_refusal_code() {
+        assert_eq!(
+            format!("{:?}", Attachment::Detached.code()),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            format!("{:?}", Attachment::Refused(ExitCode::from(3)).code()),
+            format!("{:?}", ExitCode::from(3))
+        );
+    }
+
     fn seen(prompt: &str, state: State, held: Option<Held>, live: bool) -> Seen {
         let mut job = Job::starting(
             "11111111-1111-4111-8111-111111111111".to_string(),
@@ -1106,11 +1458,228 @@ mod tests {
         drop(session);
     }
 
+    /// BG-5, BG-16: `--json` and `--cwd <path>` are read in either order, once each. A missing or
+    /// empty path, a path that is another flag, a repeat and any other word are refused.
+    #[test]
+    fn the_flags_of_sessions_are_read_in_either_order_once_each() {
+        let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let asked = |as_json, under: Option<&str>| {
+            Some(Request {
+                as_json,
+                under: under.map(PathBuf::from),
+            })
+        };
+        assert_eq!(request_of(&words(&[])), asked(false, None));
+        assert_eq!(request_of(&words(&["--json"])), asked(true, None));
+        assert_eq!(
+            request_of(&words(&["--cwd", "/a"])),
+            asked(false, Some("/a"))
+        );
+        assert_eq!(
+            request_of(&words(&["--cwd", "/a", "--json"])),
+            asked(true, Some("/a"))
+        );
+        assert_eq!(
+            request_of(&words(&["--json", "--cwd", "/a"])),
+            asked(true, Some("/a"))
+        );
+        for refused in [
+            &["--cwd"][..],
+            &["--cwd", ""],
+            &["--cwd", "--json"],
+            &["--cwd", "/a", "--cwd", "/b"],
+            &["--json", "--json"],
+            &["--cwd", "/a", "stop", "3f2a9c1e"],
+            &["stop", "3f2a9c1e"],
+            &["--cwd=/a"],
+        ] {
+            assert_eq!(request_of(&words(refused)), None, "{refused:?}");
+        }
+    }
+
+    /// BG-5: a typed path is made absolute against the current directory, with `.` and `..` and a
+    /// trailing slash settled and nothing read from disk.
+    #[test]
+    fn a_typed_directory_is_made_absolute_without_reading_the_disk() {
+        let here = Path::new("/work/app");
+        assert_eq!(resolved(Path::new("/other/"), here), Path::new("/other"));
+        assert_eq!(resolved(Path::new("sub"), here), Path::new("/work/app/sub"));
+        assert_eq!(resolved(Path::new("."), here), Path::new("/work/app"));
+        assert_eq!(
+            resolved(Path::new("../x/./y"), here),
+            Path::new("/work/x/y")
+        );
+        assert_eq!(
+            resolved(Path::new("/does/not/exist"), here),
+            Path::new("/does/not/exist")
+        );
+    }
+
+    /// A roster in a scratch directory holding one entry for each of `directories`, with ids that
+    /// start with the position of the directory.
+    fn a_roster_in(directories: &[&str]) -> (Roster, Vec<String>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let roster = Roster::at(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-scratch")
+                .join(format!(
+                    "background-under-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                )),
+        );
+        let ids = add_to(&roster, directories, 0);
+        (roster, ids)
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn add_to(roster: &Roster, directories: &[&str], first: usize) -> Vec<String> {
+        directories
+            .iter()
+            .enumerate()
+            .map(|(at, directory)| {
+                let id = format!(
+                    "{0}{0}{0}{0}{0}{0}{0}{0}-1111-4111-8111-111111111111",
+                    first + at
+                );
+                let mut job = Job::starting(id.clone(), Path::new(directory), "p", Mode::Ask);
+                job.is(State::Working, None);
+                roster.publish(&job).expect("an entry written");
+                id
+            })
+            .collect()
+    }
+
+    /// BG-5, BG-16: the directory limit holds sessions started in that directory or beneath it, by
+    /// path component. A sibling that shares the start of the name is out, and the rows, the lines
+    /// and the JSON hold the same sessions.
+    #[test]
+    fn the_directory_limit_keeps_the_directory_and_beneath_it_and_not_a_sibling_by_name() {
+        let (roster, ids) = a_roster_in(&["/work/app", "/work/app/sub", "/work/app-two", "/work"]);
+        let under = Path::new("/work/app");
+        let mut reader = Reader::new();
+        let root = PathBuf::from("/no/such/store");
+
+        let tasks = tasks_under(&mut reader, &root, Some(&roster), Some(under));
+        let mut in_tasks: Vec<_> = tasks.iter().map(|task| task.id.clone()).collect();
+        in_tasks.sort();
+        assert_eq!(in_tasks, [ids[0].clone(), ids[1].clone()]);
+
+        let mut in_rows: Vec<_> = super::rows_of(&tasks)
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        in_rows.sort();
+        let mut in_lines: Vec<_> = super::lines_of(&tasks)
+            .iter()
+            .map(|line| {
+                line.split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        in_lines.sort();
+        let mut in_json: Vec<String> =
+            serde_json::from_str::<Vec<serde_json::Value>>(&bravebot_session::jobs::as_json(
+                &bravebot_session::jobs::only_under(roster.list(), under),
+            ))
+            .unwrap_or_default()
+            .iter()
+            .map(|job| job["id"].as_str().unwrap_or_default().to_string())
+            .collect();
+        in_json.sort();
+        assert_eq!(in_rows, in_tasks);
+        assert_eq!(in_json, in_tasks);
+        assert_eq!(
+            in_lines,
+            in_tasks
+                .iter()
+                .map(|id| id.chars().take(8).collect::<String>())
+                .collect::<Vec<_>>()
+        );
+
+        // With no limit every session is there.
+        assert_eq!(
+            tasks_under(&mut reader, &root, Some(&roster), None).len(),
+            4
+        );
+        // Nothing started under a path that no session started in.
+        assert!(
+            tasks_under(
+                &mut reader,
+                &root,
+                Some(&roster),
+                Some(Path::new("/work/ap"))
+            )
+            .is_empty()
+        );
+    }
+
+    /// BG-16: the rows the open list reads are limited again on each read, so a session that
+    /// starts under the directory while the list is open appears, and one beside it never does.
+    #[test]
+    fn the_rows_of_an_open_list_are_limited_again_on_each_read() {
+        let (roster, _) = a_roster_in(&["/work/app", "/work/app-two"]);
+        let under = Path::new("/work/app");
+        let mut reader = Reader::new();
+        let root = PathBuf::from("/no/such/store");
+        let mut read = || rows_under(&mut reader, &root, Some(&roster), Some(under));
+        assert_eq!(read().len(), 1);
+        add_to(&roster, &["/work/app/other", "/work/app-three"], 5);
+        let rows = read();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|row| row.directory.starts_with("/work/app"))
+        );
+        assert!(rows.iter().all(|row| !row.directory.contains("app-")));
+    }
+
     /// BG-16: `bravebot sessions` opens the list only for no other word, with standard input,
     /// output and error all terminals, so a pipe or a redirect, `--json` or `stop` is not taken over.
+    /// A directory limit opens it too, since the list is what the limit is for.
     #[test]
     fn the_list_opens_only_for_no_other_word_on_three_terminals() {
         let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            true,
+            true,
+            true
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            false,
+            true,
+            true
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            true,
+            false,
+            true
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/work/app"]),
+            true,
+            true,
+            false
+        ));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/w", "--json"]),
+            true,
+            true,
+            true
+        ));
+        assert!(!wants_the_view(&words(&["--cwd"]), true, true, true));
+        assert!(!wants_the_view(
+            &words(&["--cwd", "/w", "stop", "3f2a9c1e"]),
+            true,
+            true,
+            true
+        ));
         assert!(wants_the_view(&words(&[]), true, true, true));
         assert!(!wants_the_view(&words(&[]), false, true, true));
         assert!(!wants_the_view(&words(&[]), true, false, true));
@@ -1283,6 +1852,98 @@ mod tests {
             assert_eq!(row.name, screen_row.title, "the name");
             assert_eq!(row.id, screen_row.task.id);
         }
+    }
+
+    /// BG-2, BACKEND-48 (R5, R8): a model typed for a background session that the machine-level
+    /// layer refuses ends the start in the terminal, with the code of a configuration problem, before
+    /// anything is left in the roster: no entry, no directory, no launch choice. The same start on a
+    /// model the layer allows is not ended by the check, so the refusal is the layer's and not the
+    /// fixture's.
+    ///
+    /// Rejects a start that asks about the default model and not the typed one (the typed model is
+    /// never refused), and one that leaves the choice in the roster before asking (the refused start
+    /// leaves a session directory behind).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_typed_model_the_managed_layer_refuses_starts_nothing_and_leaves_the_roster_empty() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch")
+            .join(format!("bg-launch-refused-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("a scratch directory");
+        let file = root.join("managed.json");
+        std::fs::write(&file, r#"{"models": {"deny": ["a-denied-pick"]}}"#)
+            .expect("a managed file");
+        let mut config = bravebot_config::Config::from_lookup(|name| match name {
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".into()),
+            bravebot_config::env_var::KEY_ID => Some("a-key-id".into()),
+            bravebot_config::env_var::SIGNING_KEY => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .expect("a configured gateway");
+        config.models = bravebot_config::Managed::at(&file).models().clone();
+        let jobs = root.join("jobs");
+        let roster = Roster::at(jobs.clone());
+        let choice = bravebot_session::jobs::LaunchChoice {
+            model: Some("a-denied-pick".into()),
+            effort: None,
+        };
+
+        let ended = launch(&mut config, &roster, "fix the build", &choice);
+
+        assert_eq!(ended, Ending::Configuration.code());
+        assert!(roster.list().is_empty(), "a refused start is in the roster");
+        assert!(
+            std::fs::read_dir(&jobs).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound),
+            "a refused start left something in the roster's directory: {:?}",
+            std::fs::read_dir(&jobs).map(|found| found.count())
+        );
+        assert!(
+            crate::import::before_the_session(&mut config, Some("an-allowed-pick")).is_none(),
+            "the fixture refuses a model the layer allows"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// BG-2 (R6): the model and level typed for a background start are left in the new session's
+    /// directory before the process is started, and are the ones read back from it, so the process
+    /// and each later one that hosts the session run under them. The start is given the session's
+    /// id and sees the choice already there.
+    ///
+    /// Rejects a start that does not leave the choice (the roster reads back the default), one that
+    /// leaves it after starting the process, and one that leaves a different choice.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_background_start_leaves_the_typed_choice_before_it_starts_the_process() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-scratch")
+            .join(format!("bg-launch-choice-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).expect("a scratch directory");
+        let mut config = bravebot_config::Config::from_lookup(|name| match name {
+            bravebot_config::env_var::ENDPOINT => Some("https://example.invalid".into()),
+            bravebot_config::env_var::KEY_ID => Some("a-key-id".into()),
+            bravebot_config::env_var::SIGNING_KEY => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .expect("a configured gateway");
+        let roster = Roster::at(root.join("jobs"));
+        let choice = bravebot_session::jobs::LaunchChoice {
+            model: Some("an-allowed-pick".into()),
+            effort: Some(bravebot_session::store::Effort::Low),
+        };
+        let mut seen_by_the_start = None;
+
+        let ended = launch_through(&mut config, &roster, &choice, |id| {
+            seen_by_the_start = Some((id.to_string(), roster.launch_choice(id)));
+            Ok(())
+        });
+
+        assert_eq!(ended, ExitCode::SUCCESS);
+        let (id, at_the_start) = seen_by_the_start.expect("the process was never started");
+        assert_eq!(at_the_start.expect("a choice"), choice);
+        assert_eq!(roster.launch_choice(&id).expect("a choice"), choice);
+        std::fs::remove_dir_all(&root).ok();
     }
 }
 
@@ -2009,5 +2670,127 @@ mod the_reply_answer {
             b"secret\nreply\nhello\n"
         );
         assert_eq!(told, Ok(sent()));
+    }
+}
+
+/// BG-9: what ends an attachment decides whether the list opens again, so a typed `/detach` is
+/// `Detached` and every other ending is `Left`. The input is a reader handed to the attachment, and
+/// the session is a socket pair end the test holds.
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+mod the_ending_of_an_attachment {
+    use super::*;
+    use std::io::{BufRead, BufReader, Cursor};
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
+
+    /// How long a test waits for an ending or for what the session read before it fails.
+    const WATCHDOG: Duration = Duration::from_secs(10);
+
+    /// The terminal's end and the session's end of a connection. Each read of the terminal's end
+    /// waits 20 ms, as the poll of an attached terminal does, and the bound is set here because a
+    /// socket the session has closed refuses it on macOS.
+    fn a_connection() -> (UnixStream, UnixStream) {
+        let (client, session) = UnixStream::pair().expect("a pair");
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .expect("a bound on each read");
+        (client, session)
+    }
+
+    /// Attaches the terminal end `client` with `input` as what the person types, on a thread of its
+    /// own so an attachment that never ends fails at `WATCHDOG` and not by hanging. Gives how it
+    /// ended and what it drew.
+    fn attached_with<R: BufRead + Send + 'static>(
+        client: UnixStream,
+        input: R,
+    ) -> (Attachment, Vec<u8>) {
+        let mut from = client.try_clone().expect("a second handle");
+        let (done, ended) = channel();
+        std::thread::spawn(move || {
+            let mut drawn = Vec::new();
+            let ending = attached(&mut from, client, move || input, &mut drawn, "build");
+            done.send((ending, drawn)).ok();
+        });
+        ended
+            .recv_timeout(WATCHDOG)
+            .expect("the attachment did not end")
+    }
+
+    /// The session end: collects the lines it is sent until the terminal closes its end, and gives
+    /// them on the returned channel when it has.
+    fn session_reading(session: UnixStream) -> Receiver<Vec<String>> {
+        session
+            .set_read_timeout(Some(WATCHDOG))
+            .expect("a bound on the read");
+        let (done, heard) = channel();
+        std::thread::spawn(move || {
+            let lines = BufReader::new(session)
+                .lines()
+                .map_while(Result::ok)
+                .collect();
+            done.send(lines).ok();
+        });
+        heard
+    }
+
+    fn heard(lines: &Receiver<Vec<String>>) -> Vec<String> {
+        lines
+            .recv_timeout(WATCHDOG)
+            .expect("the terminal never closed its end")
+    }
+
+    /// A typed `/detach` is `Detached` and is not sent to the session, and a line written before
+    /// it is. The line may have spaces around it.
+    #[test]
+    fn a_typed_detach_ends_the_attachment_as_detached_and_is_not_sent() {
+        let (client, session) = a_connection();
+        let lines = session_reading(session);
+        let (ending, _) =
+            attached_with(client, Cursor::new(b"hello\n  /detach  \nlater\n".to_vec()));
+        assert!(matches!(ending, Attachment::Detached), "{ending:?}");
+        assert_eq!(heard(&lines), ["hello"]);
+    }
+
+    /// The end of the person's input without `/detach` is `Left`, and what was typed was sent.
+    #[test]
+    fn the_end_of_input_without_a_detach_ends_the_attachment_as_left() {
+        let (client, session) = a_connection();
+        let lines = session_reading(session);
+        let (ending, _) = attached_with(client, Cursor::new(b"hello\n".to_vec()));
+        assert!(matches!(ending, Attachment::Left), "{ending:?}");
+        assert_eq!(heard(&lines), ["hello"]);
+    }
+
+    /// A session that closes its socket while the person's input is still open is `Left`, and what
+    /// it sent before is drawn.
+    #[test]
+    fn a_session_that_closes_its_socket_ends_the_attachment_as_left() {
+        use std::io::Write as _;
+        let (client, mut session) = a_connection();
+        // The person's input stays open: the end of it is held by the test until the result is in.
+        let (typing, input) = UnixStream::pair().expect("a pair");
+        session.write_all(b"from the session\n").expect("a write");
+        drop(session);
+        let (ending, drawn) = attached_with(client, BufReader::new(input));
+        drop(typing);
+        assert!(matches!(ending, Attachment::Left), "{ending:?}");
+        assert_eq!(drawn, b"from the session\n");
+    }
+
+    /// Only the line `/detach` detaches. A line that contains it or has more on it is sent on, and
+    /// the attachment, which ends by the end of the input, is `Left`.
+    #[test]
+    fn a_line_that_is_not_only_a_detach_is_sent_on_and_does_not_detach() {
+        let (client, session) = a_connection();
+        let lines = session_reading(session);
+        let typed = b"/detach now\nx /detach\n/detach!\n//detach\n".to_vec();
+        let (ending, _) = attached_with(client, Cursor::new(typed));
+        assert!(matches!(ending, Attachment::Left), "{ending:?}");
+        assert_eq!(
+            heard(&lines),
+            ["/detach now", "x /detach", "/detach!", "//detach"]
+        );
     }
 }

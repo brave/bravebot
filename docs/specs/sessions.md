@@ -2103,6 +2103,12 @@ stay behind because they were given for work that the brief describes only in wo
   recorded path is a folder the bot may run in without a `/cd`, and a continued conversation there
   takes its map from its record, as any resume does.
 
+  A resume or fork also restores the session's stored quarantine setting (`quarantine_off`,
+  [QUARANTINE-3](quarantine-off.md#QUARANTINE-3)) for whatever checkout stands at that path. A
+  session that was started with quarantine off stays off when it is resumed there, whichever
+  checkout is there now. The Known costs of [quarantine-off.md](quarantine-off.md#known-costs) say
+  the same.
+
   A resume reopens a directory added with `/add-dir` only where its name leads to the directory
   the record holds by device and inode. A name moved aside and replaced by a link to another
   directory is reported, gets no row, no writable root and no keep-out, and keeps no trust rule

@@ -1700,12 +1700,15 @@ def report(result):
 RULE = """\
 ## The rule that outranks every cleanup
 
-The driver and the planner never have untrusted content in their context. The driver is
-`bravebot-core` and `bravebot-agent` both; the planner is the model. The driver may carry
-untrusted content and hand it to an effect, but may not branch on it: no `if`, `match`,
-comparison, or early return whose condition derives from untrusted bytes. Moving such a branch
-from `bravebot-agent` into `bravebot-core` does not fix it, and relocating a decision is not
-removing it.
+In a session with quarantine on, neither the driver nor the planner has untrusted content in
+their context. Quarantine is on for every session unless the person turned it off before the
+session started, in their own home settings or with a launch flag (docs/specs/quarantine-off.md,
+QUARANTINE-1 and QUARANTINE-7). The driver is `bravebot-core` and `bravebot-agent` both; the
+planner is the model.
+The driver may carry untrusted content and hand it to an effect, but may not branch on it: no
+`if`, `match`, comparison, or early return whose condition derives from untrusted bytes. Moving
+such a branch from `bravebot-agent` into `bravebot-core` does not fix it, and relocating a
+decision is not removing it.
 
 A cleanup can break this without changing what any test sees. Merging two functions, moving one
 into a shared crate, or hoisting a check into a helper can move a decision about labelled content

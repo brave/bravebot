@@ -292,12 +292,16 @@ has no legend beside it. Each event keeps the time it happened, and an event a d
 took keeps the number of that run ([DELEGATE-13](delegation.md#DELEGATE-13)). The turn's own
 records carry no such field.
 
+That number is the one a server declared to be sent the number of the run is told for that run
+([SERVERS-31](mcp-servers.md#SERVERS-31)), and a call's record gains no field for it.
+
 **Why.** The compact form suits a terminal, where the reader has the legend in front of them. A
 file has a different reader.
 
 `verified-by: bravebot_tui::sessions::the_audit_keeps_the_time_each_event_happened`
 `verified-by: bravebot_session::audit::the_written_record_names_the_delegate_that_took_the_decision`
 `verified-by: bravebot_ui_bridge::audit::the_trail_the_front_end_keeps_names_the_delegate_that_took_the_decision`
+`verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
 
 A **gate** is a check that has to pass before anything consequential happens: content reaching the
 model, a file being written, a program being run, a request leaving the process. Each one decides a
@@ -468,7 +472,18 @@ failure (`unavailable`, `refused`, `transport` and the rest); or it ended withou
 back, so its time and rounds are not known.
 
 ```
-ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds: it did not finish (unavailable)
+ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds on claude-sonnet-4-5 at effort medium: it did not finish (unavailable)
+```
+
+A delegate that sent a request has its entry name, after its rounds, the model and effort level the
+driver resolved for its requests: `on claude-opus-4-1 at effort high`, with `the configured model`
+where it ran on the model the backend is configured with and `no effort level` where none was
+asked for. The driver writes these from the spec and the spawning turn's values, not from what the
+service answered. A delegate refused before its first request has neither named, and neither has
+one that ended without handing anything back.
+
+```
+ok      delegate: d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effort xhigh: it answered
 ```
 
 The cause comes from which way the result came back, the run's round count and the failure's
@@ -492,6 +507,7 @@ the trail unable to tell whether it ran out of rounds, lost its backend or was s
 for a different response: raise the bound, retry, or nothing.
 
 `verified-by: bravebot_core::policy::a_delegates_end_is_recorded_with_its_time_its_rounds_and_why`
+`verified-by: bravebot_core::policy::a_delegates_end_names_the_model_and_effort_it_ran_on`
 `verified-by: bravebot_agent::turn::a_delegate_that_failed_leaves_its_fixed_cause_in_the_trail_and_none_of_the_reply`
 `verified-by: bravebot_agent::turn::a_delegate_that_reached_its_round_limit_says_so_in_the_trail_and_the_note`
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
@@ -760,6 +776,10 @@ since it writes no trail. A session that takes no turn writes nothing, so a mode
 changed before the first turn is written by that turn as the opening mode followed by each change.
 The mode is not saved in the session record ([MODE-10](permission-modes.md#MODE-10)); the trail is
 where a person reads it back.
+
+A session that has quarantine off writes one more entry in the same place, before its first
+decision and once, in a fixed phrase that holds no content. A delegate writes none, and a session
+with quarantine on writes none ([QUARANTINE-6](quarantine-off.md#QUARANTINE-6)).
 
 **Why.** The mode decides what a prompt asks and who answers it, and nothing else in the trail says
 which mode a session was in at a given decision: the entries of [TRACE-7](#TRACE-7) name it only

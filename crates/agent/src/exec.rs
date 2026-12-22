@@ -122,6 +122,13 @@ pub struct Deadlines {
     /// [`Deadlines::waiting_under`] from the person's `promptCacheTtl` and never from anything a
     /// job printed.
     pub wait_ceiling: Duration,
+    /// The longest wait after which the next request still arrives inside the prompt cache
+    /// lifetime in force: the lifetime less [`WAIT_CACHE_MARGIN`], with no further ceiling. The
+    /// planner is told it in `schedule_next`, whose wait is held only to an hour, so a wait over it
+    /// is allowed and the next request writes the whole conversation again. Set by
+    /// [`Deadlines::waiting_under`] from the person's `promptCacheTtl` and never from anything a
+    /// job printed.
+    pub cache_bound: Duration,
 }
 
 impl Deadlines {
@@ -130,6 +137,7 @@ impl Deadlines {
         default: LIMIT,
         ceiling: CEILING,
         wait_ceiling: CACHE_LIFETIME_DEFAULT.saturating_sub(WAIT_CACHE_MARGIN),
+        cache_bound: CACHE_LIFETIME_DEFAULT.saturating_sub(WAIT_CACHE_MARGIN),
     };
 
     /// The figures in force, given what a settings file named of each.
@@ -161,6 +169,7 @@ impl Deadlines {
             default: default.unwrap_or(LIMIT).clamp(FLOOR, ceiling),
             ceiling,
             wait_ceiling: Self::BUILT_IN.wait_ceiling,
+            cache_bound: Self::BUILT_IN.cache_bound,
         }
     }
 
@@ -172,7 +181,7 @@ impl Deadlines {
     }
 
     /// These figures with the longest single `job_output` wait held under the cache lifetime the
-    /// settings chose.
+    /// settings chose, and the bound `schedule_next` quotes set from the same lifetime.
     ///
     /// `None` is a setting nobody wrote, and the provider keeps a prefix for five minutes then, so
     /// it is held as `5m` is. `1h` allows the longer wait, up to [`WAIT_CEILING`]. A backend that
@@ -184,6 +193,7 @@ impl Deadlines {
         };
         Self {
             wait_ceiling: WAIT_CEILING.min(lifetime.saturating_sub(WAIT_CACHE_MARGIN)),
+            cache_bound: lifetime.saturating_sub(WAIT_CACHE_MARGIN),
             ..self
         }
     }
@@ -333,6 +343,15 @@ pub struct Ran {
     ///
     /// [RUN-13]: ../../../docs/specs/tools/run.md
     pub closed: Vec<bool>,
+    /// Whether each stage belongs to the left side of a `||` that failed and whose right side then
+    /// ran and ended well, as `printenv NAME || true` does (RUN-13). The line did what its own
+    /// branch said to do, so such a stage is not a failure of the run. Decided from the layout of
+    /// the line and the exit codes, in the same order as [`Ran::codes`].
+    pub handled: Vec<bool>,
+    /// Whether each stage is one whose argument vector the compiler hardened ([`Step::hardened`]),
+    /// in the same order as [`Ran::codes`]. Copied from the plan's steps, so it is a fact about the
+    /// line the planner wrote and says nothing of what a stage printed.
+    pub hardened: Vec<bool>,
     /// How long the pipeline had run when the limit ran out and it was killed, or `None` if every
     /// stage exited on its own.
     ///
@@ -376,9 +395,29 @@ impl Ran {
     /// Whether every stage exited 0 or was closed by the stage after it (see [`Ran::closed`]).
     ///
     /// Read off the codes, the signals and the layout of the pipelines, so no byte a stage printed
-    /// reaches it. Says nothing about the deadline: [`Ran::succeeded`] adds that.
+    /// reaches it. Says nothing about the deadline: [`Ran::succeeded`] adds that. A stage a `||`
+    /// handled still counts as failed here; [`Ran::unhandled_stages_ended_well`] excuses it.
     pub fn stages_ended_well(&self) -> bool {
         all_ended_well(&self.codes, &self.closed)
+    }
+
+    /// Whether every stage exited 0, was closed by the stage after it (see [`Ran::closed`]) or was
+    /// handled by a `||` (see [`Ran::handled`]).
+    ///
+    /// What the result sentence and the confinement sentence read (RUN-13, SANDBOX-19). Not what
+    /// [`Ran::succeeded`] reads: a link is kept, a file written is completed and a failed command is
+    /// recorded from every stage, because a stage the line went on after did fail.
+    ///
+    /// Read off the codes, the layout of the pipelines and the joiners, so no byte a stage printed
+    /// reaches it. Says nothing about the deadline.
+    pub fn unhandled_stages_ended_well(&self) -> bool {
+        let excused: Vec<bool> = self
+            .closed
+            .iter()
+            .zip(&self.handled)
+            .map(|(closed, handled)| *closed || *handled)
+            .collect();
+        all_ended_well(&self.codes, &excused)
     }
 }
 
@@ -512,6 +551,14 @@ pub fn closed_by_the_next(codes: &[Option<i32>], signals: &[Option<i32>]) -> Vec
         later_exited_zero |= codes[index] == Some(0);
     }
     closed
+}
+
+/// Whether the compiler hardened each step's argument vector ([`Step::hardened`]), in step order.
+///
+/// Reads one field of a step and builds no key, so it is the only place that field is read for
+/// [`Ran::hardened`].
+fn hardened_of(steps: &[Step]) -> Vec<bool> {
+    steps.iter().map(|step| step.hardened).collect()
 }
 
 /// Whether every stage exited 0 or was closed by the stage after it.
@@ -941,6 +988,8 @@ struct Running<'a> {
     codes: Vec<Option<i32>>,
     signals: Vec<Option<i32>>,
     closed: Vec<bool>,
+    handled: Vec<bool>,
+    hardened: Vec<bool>,
     stopped: Option<Duration>,
     /// The signal that stopped a stage, where the run was ended for that (see [`Ran::stopped_by_signal`]).
     stopped_by_signal: Option<StopSignal>,
@@ -1007,6 +1056,8 @@ impl<'a> Running<'a> {
             codes: Vec::new(),
             signals: Vec::new(),
             closed: Vec::new(),
+            handled: Vec::new(),
+            hardened: Vec::new(),
             stopped: None,
             stopped_by_signal: None,
             scratch,
@@ -1031,6 +1082,8 @@ impl<'a> Running<'a> {
             codes: self.codes,
             signals: self.signals,
             closed: self.closed,
+            handled: self.handled,
+            hardened: self.hardened,
             stopped: self.stopped,
             stopped_by_signal: self.stopped_by_signal,
             ended_well,
@@ -1155,7 +1208,9 @@ impl<'a> Running<'a> {
                 joiner,
                 right,
             } => {
+                let first = self.codes.len();
                 let ok = self.run(left)?;
+                let last = self.codes.len();
                 let onwards = match joiner {
                     Joiner::And => ok,
                     Joiner::Or => !ok,
@@ -1166,7 +1221,14 @@ impl<'a> Running<'a> {
                 if !onwards || self.stopped.is_some() {
                     return Ok(ok);
                 }
-                self.run(right)
+                let right_ok = self.run(right)?;
+                // The left side of a `||` failed and the right side that took its place ended
+                // well, so the line went on after the failure on purpose. Decided from which
+                // parts ran and how they ended, and from no byte any of them printed.
+                if matches!(joiner, Joiner::Or) && right_ok && self.stopped.is_none() {
+                    self.handled[first..last].fill(true);
+                }
+                Ok(right_ok)
             }
         }
     }
@@ -1361,6 +1423,7 @@ impl<'a> Running<'a> {
                         stderr: std::mem::take(&mut draining),
                         codes: ends.codes,
                         signals: ends.signals,
+                        hardened: hardened_of(steps),
                         finished,
                         started: self.started,
                         exited: None,
@@ -1407,6 +1470,8 @@ impl<'a> Running<'a> {
         self.codes.extend(ends.codes);
         self.signals.extend(ends.signals);
         self.closed.extend(closed);
+        self.handled.extend(steps.iter().map(|_| false));
+        self.hardened.extend(hardened_of(steps));
 
         Ok(self.stopped.is_none() && well)
     }
@@ -2066,6 +2131,8 @@ pub struct Background {
     codes: Vec<Option<i32>>,
     /// The signal that ended each step, filled in with `codes`.
     signals: Vec<Option<i32>>,
+    /// Whether each step is one the compiler hardened ([`Step::hardened`]), in step order.
+    hardened: Vec<bool>,
     finished: Vec<bool>,
     started: Instant,
     /// When every step was first seen to have exited, which bounds the wait for the pipes.
@@ -2230,6 +2297,11 @@ impl Background {
     /// [`Ran::closed`]).
     pub fn closed(&self) -> Vec<bool> {
         closed_by_the_next(&self.codes, &self.signals)
+    }
+
+    /// Which steps the compiler hardened, in step order (see [`Ran::hardened`]).
+    pub fn hardened(&self) -> &[bool] {
+        &self.hardened
     }
 
     /// Kill every step, and keep what it printed.
@@ -2535,7 +2607,7 @@ pub fn start_steps_within(
         draining.push(Drain::reading(err_reader));
     }
 
-    let steps = children.len();
+    let count = children.len();
     Ok(Background {
         children,
         // An invariant of the loop above, not a runtime condition: an error return here
@@ -2543,9 +2615,10 @@ pub fn start_steps_within(
         // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
         stdout: tail.expect("the last step's output is always collected"),
         stderr: draining,
-        codes: vec![None; steps],
-        signals: vec![None; steps],
-        finished: vec![false; steps],
+        codes: vec![None; count],
+        signals: vec![None; count],
+        hardened: hardened_of(steps),
+        finished: vec![false; count],
         started: Instant::now(),
         exited: None,
     })

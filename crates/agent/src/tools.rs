@@ -49,7 +49,9 @@ mod link;
 mod message;
 mod recall;
 mod team_board;
+mod wait_for_message;
 mod web_search;
+mod work_items;
 use image_generate::image_generate;
 use link::set_link;
 use recall::{propose_rule, recall, remember};
@@ -63,8 +65,9 @@ pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
     for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
     offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
-    offer_team_message, offer_tool_loader, offer_web_search, state_confinement,
-    state_read_output_answer, state_vet_content_answer, state_watching_route, state_what_is_beside,
+    offer_team_message, offer_team_tools, offer_tool_loader, offer_wait_for_message,
+    offer_web_search, offer_work_items, state_confinement, state_read_output_answer,
+    state_run_expansions, state_vet_content_answer, state_watching_route, state_what_is_beside,
     state_what_is_held, state_withheld_variables, team_may_call,
 };
 
@@ -187,6 +190,10 @@ pub struct Output {
     /// never a name, beside the reference for the reason `incomplete` is: a notice written into a
     /// quarantined body reaches nobody who could act on it.
     pub links: usize,
+    /// How many lines of a search result were cut to the length a line is kept at, and carry the
+    /// marker. A number and never a line, beside the reference for the reason `incomplete` is:
+    /// a notice written into a quarantined body reaches nobody who could act on it (SEARCH-16).
+    pub shortened: usize,
     /// The driver's sentence for a listing whose `pattern` selected no file, written beside the
     /// reference for the reason `incomplete` is. Fixed words, and the advice about unsupported
     /// syntax decided from the pattern the planner typed: no name out of the tree is in it.
@@ -1652,9 +1659,12 @@ impl Jobs {
     /// not the round's own call: the turn holds the figure it read from the settings and hands it
     /// over here.
     ///
+    /// `quarantine_off` is whether the session started with quarantine off, read from the policy:
+    /// where it is, the planner is shown output whatever its label, so the cap applies to it.
+    ///
     /// A job the person asked to stop is killed here, at the turn's next step after they asked
     /// (RUN-27), and reported with the rest.
-    pub fn ended(&mut self, cap: usize) -> Vec<Ended> {
+    pub fn ended(&mut self, cap: usize, quarantine_off: bool) -> Vec<Ended> {
         let mut finished = Vec::new();
         for (name, job) in self.running.iter_mut() {
             if job.reported {
@@ -1669,9 +1679,13 @@ impl Jobs {
                 job.signal_outcome()
             } else if job.running.ended() {
                 how_it_ended(
-                    job.running.codes(),
-                    job.running.signals(),
-                    &job.running.closed(),
+                    &StepsEnded {
+                        codes: job.running.codes(),
+                        signals: job.running.signals(),
+                        closed: &job.running.closed(),
+                        handled: &[],
+                        hardened: job.running.hardened(),
+                    },
                     job.confinement.as_deref(),
                 )
             } else {
@@ -1681,10 +1695,10 @@ impl Jobs {
             let changed_a_file = job.wrote();
             let (printed, look) = job.take();
             job.label = job.label_now();
-            // Capped only where the planner may read it, exactly as a run's output is: what it may
-            // not read is quarantined whole, and there is nothing of it in the conversation to
-            // bound.
-            let sample = if job.label.is_trusted() {
+            // Capped only where the planner is shown it, exactly as a run's output is: what it is
+            // not shown is quarantined whole, and there is nothing of it in the conversation to
+            // bound. With quarantine off it is shown whatever its label, so it is capped too.
+            let sample = if planner_is_shown_output(job.label, quarantine_off) {
                 bounded(&printed, cap)
             } else {
                 None
@@ -1767,9 +1781,13 @@ impl Jobs {
                 crate::report::JobEvent::Ended {
                     name,
                     outcome: how_it_ended(
-                        job.running.codes(),
-                        job.running.signals(),
-                        &job.running.closed(),
+                        &StepsEnded {
+                            codes: job.running.codes(),
+                            signals: job.running.signals(),
+                            closed: &job.running.closed(),
+                            handled: &[],
+                            hardened: job.running.hardened(),
+                        },
                         job.confinement.as_deref(),
                     ),
                 }
@@ -1889,27 +1907,74 @@ fn checkout_reader(beside: Beside) -> &'static str {
     }
 }
 
+/// What the driver knows of how each step of a run or job ended, read off the exit codes, the
+/// signals and the layout of the line, and nothing a step printed.
+///
+/// One argument rather than a list of slices, so what a later reading of the layout needs is added
+/// here once and not at the four places an ending is told.
+struct StepsEnded<'a> {
+    codes: &'a [Option<i32>],
+    signals: &'a [Option<i32>],
+    /// Steps ended by `SIGPIPE` behind a later step of the same pipeline that exited 0 (RUN-13).
+    closed: &'a [bool],
+    /// Steps of the left side of a `||` that failed and whose right side then ended well, so the
+    /// line went on after them on purpose (RUN-13). Empty for a job, which is one pipeline.
+    handled: &'a [bool],
+    /// Steps whose argument vector the compiler hardened, so a failure of one may be the option
+    /// the driver added (CMDLINE-18).
+    hardened: &'a [bool],
+}
+
+impl StepsEnded<'_> {
+    /// Which steps are not told as failures: those a later step of their pipeline closed, and
+    /// those a `||` handled.
+    fn excused(&self) -> Vec<bool> {
+        (0..self.codes.len())
+            .map(|at| {
+                self.closed.get(at).copied().unwrap_or(false)
+                    || self.handled.get(at).copied().unwrap_or(false)
+            })
+            .collect()
+    }
+
+    /// Which steps are told as handled: those a `||` handled that were not also closed.
+    fn not_handled(&self) -> Vec<bool> {
+        (0..self.codes.len())
+            .map(|at| {
+                !self.handled.get(at).copied().unwrap_or(false)
+                    || self.closed.get(at).copied().unwrap_or(false)
+            })
+            .collect()
+    }
+}
+
 /// How a job that has ended finished, read off the exit code and the signal of each of its steps.
 ///
 /// Structure and nothing else: no byte of what the pipeline printed reaches this. Failed rather
 /// than succeeded where a step did not exit zero, because a planner that waited for a build and was
 /// told it exited 0 reports a red build as green, and where the output is quarantined that sentence
 /// is the only account of it the planner ever gets.
-fn how_it_ended(
-    codes: &[Option<i32>],
-    signals: &[Option<i32>],
-    closed: &[bool],
-    confinement: Option<&str>,
-) -> crate::report::Outcome {
-    let failed = failed_steps(codes, signals, closed);
+fn how_it_ended(ended: &StepsEnded<'_>, confinement: Option<&str>) -> crate::report::Outcome {
+    let failed = failed_steps(ended.codes, ended.signals, &ended.excused());
+    let handled = failed_steps(ended.codes, ended.signals, &ended.not_handled());
     if !failed.is_empty() {
+        // A step the line handled is told beside the one it did not, so the planner is not left
+        // to think the earlier failure went unnoticed.
+        let detail = match handled.is_empty() {
+            true => failed,
+            false => format!("{failed} ({handled} and the line went on after ||)"),
+        };
         crate::report::Outcome::Failed {
-            detail: failed,
+            detail,
             confinement: confinement.map(str::to_string),
+            hardened_python: a_hardened_step_exited_nonzero(ended),
         }
-    } else if closed.iter().any(|closed| *closed) {
+    } else if !handled.is_empty() {
+        crate::report::Outcome::Handled { detail: handled }
+    } else if ended.closed.iter().any(|closed| *closed) {
         crate::report::Outcome::Closed {
-            steps: closed
+            steps: ended
+                .closed
                 .iter()
                 .enumerate()
                 .filter(|(_, closed)| **closed)
@@ -1919,6 +1984,22 @@ fn how_it_ended(
     } else {
         crate::report::Outcome::Succeeded
     }
+}
+
+/// Whether a step the compiler hardened exited with a non-zero code (CMDLINE-18).
+///
+/// Decided from the plan's marks and the exit codes alone, so the planner is told the driver added
+/// `-P` whether or not the failure was an import, which only what the step printed could say. A
+/// step a signal ended, or whose status was not read, has no code to read and is not counted. A
+/// step `SIGPIPE` ended behind a later step is such a step, so the closed marks need no second look.
+/// A step a `||` handled is not counted either: the line went on after it, so the sentence about the
+/// option would be about a failure the line meant to ignore.
+fn a_hardened_step_exited_nonzero(ended: &StepsEnded<'_>) -> bool {
+    ended.codes.iter().enumerate().any(|(at, code)| {
+        matches!(code, Some(code) if *code != 0)
+            && ended.hardened.get(at).copied().unwrap_or(false)
+            && !ended.handled.get(at).copied().unwrap_or(false)
+    })
 }
 
 /// The steps that did not exit zero, each numbered from 1 by its place among the steps that ran,
@@ -1979,6 +2060,8 @@ struct Produced {
     timed_out: bool,
     /// How many symbolic links the walk behind this result did not enter, as [`Output::links`].
     links: usize,
+    /// How many lines of a search were cut, as [`Output::shortened`].
+    shortened: usize,
     /// The sentence for a pattern that selected no file, as [`Output::unmatched`].
     unmatched: Option<String>,
     /// Where a further call resumes, or that this page fell past the end of the matches.
@@ -2165,6 +2248,7 @@ impl Produced {
             incomplete: false,
             timed_out: false,
             links: 0,
+            shortened: 0,
             unmatched: None,
             paging: None,
             whole: None,
@@ -2435,6 +2519,12 @@ impl Produced {
     /// How many symbolic links the walk did not enter, whoever ends up being allowed to read it.
     fn linked(mut self, links: usize) -> Self {
         self.links = links;
+        self
+    }
+
+    /// How many lines of a search were cut, whoever ends up being allowed to read it.
+    fn shortened(mut self, shortened: usize) -> Self {
+        self.shortened = shortened;
         self
     }
 
@@ -2984,6 +3074,32 @@ pub(crate) fn search_links_clause(links: usize) -> String {
     )
 }
 
+/// What a search says about the lines of its result that were cut to the length a line is kept at
+/// (SEARCH-16), without the punctuation that sets it off: a number and no line. `search` writes it
+/// in parentheses after its matches, and the reference of a quarantined result carries it as a
+/// sentence of its own.
+///
+/// `read_file` is named only where the turn's list holds it (TOOL-6), and what it shows is said to
+/// be up to its own cap, since a line over that cap is cut there too.
+pub(crate) fn search_shortened_clause(shortened: usize, read_file_offered: bool) -> String {
+    let cut = format!(
+        "{} cut to {} bytes and end{} with \"{}\"",
+        tally(shortened, "line was", "lines were"),
+        crate::workspace::MAX_MATCH_LINE,
+        if shortened == 1 { "s" } else { "" },
+        crate::workspace::LINE_CUT_MARKER.trim_start(),
+    );
+    if read_file_offered {
+        format!(
+            "{cut}; read_file at the line number shows more of {}, up to {} characters a line",
+            if shortened == 1 { "it" } else { "each" },
+            crate::workspace::MAX_LINE
+        )
+    } else {
+        cut
+    }
+}
+
 /// What a `repo_map` note says about the symbolic links its walk did not enter (MAP-6). A map was
 /// never a search, so what it leaves out of the walk is missing from the map, not from a search
 /// that did not run.
@@ -3457,7 +3573,7 @@ fn undeclared_argument(
              the command, as `NAME=value cargo build`.",
         );
         // Only bypass mode compiles an expansion in that position (CMDLINE-17).
-        if mode == crate::PermissionMode::Bypass {
+        if crate::cmdline::Expansions::of(mode) == crate::cmdline::Expansions::Assignments {
             said.push_str(
                 " In this mode `NAME=$VAR cmd` and `NAME=\"$(cmd)\" cmd` are accepted there too.",
             );
@@ -3784,7 +3900,13 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                  name {shown} first."
             ))
         }
-        "load_tool" if loads_a_tool => load_tool(policy, tools.deferred, tools.mcp, &arguments),
+        "load_tool" if loads_a_tool => load_tool(
+            policy,
+            tools.deferred,
+            tools.mcp,
+            tools.delegated,
+            &arguments,
+        ),
         "read_file" => read_file(policy, tools, confirmer, reporter, &arguments),
         // `read` asks for vet_content's release in the result, so it is checked to be a boolean
         // and carried, as fetch_url's is, and a delegate's is ignored as fetch_url's would be
@@ -3913,7 +4035,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // three is offered this and a call from any of them is answered as an unknown name.
         // Refused here as well as absent from the list.
         "schedule_next" if !tools.delegated && tools.scheduling.offered() => {
-            schedule_next(policy, tools.scheduling, &arguments)
+            schedule_next(policy, tools.scheduling, tools.deadlines, &arguments)
         }
         // A delegate is refused here. A surface that keeps no watches is offered no way to arm
         // one and is refused by `watch_file` itself: the function takes the arming state as an
@@ -3959,6 +4081,28 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
             message::team_message(policy, tools, reporter, &arguments)
+        }
+        // A delegate that is a task of a shared-goal board may wait for a message from another
+        // (DELEGATE-57). A delegate of an explicit-tasks board, and anything else, is answered as an
+        // unknown name.
+        "wait_for_message"
+            if tools.delegated
+                && policy.swarm()
+                && tools
+                    .team
+                    .as_ref()
+                    .is_some_and(|team| team.mail.is_shared_goal()) =>
+        {
+            wait_for_message::wait_for_message(tools, &arguments)
+        }
+        // The peers of a board that opted in share a list of open work (TEAMBOARD-9). A delegate of
+        // a board with no list, or a turn that is not a delegate, is answered as an unknown name.
+        "work_items"
+            if tools.delegated
+                && policy.swarm()
+                && tools.team.as_ref().is_some_and(|team| team.mail.has_work()) =>
+        {
+            work_items::work_items(policy, tools, &arguments)
         }
         // Offered only with `swarm` on and never to a delegate, so with it off, or from a
         // delegate, a call is answered as an unknown name is (TEAMBOARD-4).
@@ -4103,6 +4247,7 @@ fn output_of(
         incomplete: produced.incomplete,
         timed_out: produced.timed_out,
         links: produced.links,
+        shortened: produced.shortened,
         unmatched: produced.unmatched,
         paging: produced.paging,
         whole: produced.whole,
@@ -4879,6 +5024,16 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
         .and_then(Value::as_u64)
         .unwrap_or(u64::MAX)
         .min(usize::MAX as u64) as usize;
+    // From where in each line to read, so a line past the character cap is read in pieces. A
+    // number the planner chose, as `offset` is, and no part of what any file holds.
+    let column = usize::try_from(
+        arguments
+            .get("column")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .max(1),
+    )
+    .unwrap_or(usize::MAX);
 
     // The trust question, put where it bites rather than only at startup. A file is quarantined
     // because nobody vouched for it, and that is the user's decision to make: they are shown the
@@ -5215,15 +5370,19 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     // the read applies it, so a spelling or a limit that comes to the same lines is the same read.
     let (first_line, line_limit) = crate::workspace::window_of(offset, limit);
     let window_key = workspace.window_key(&proposed_path);
+    // A window is lines from their start, so a read from a later column is neither answered with
+    // the notice nor recorded as one: its lines are pieces of lines the planner may hold whole.
     let earlier = tools
         .reads
         .token_of(&window_key, first_line, line_limit)
+        .filter(|_| column == 1)
         .map(str::to_string);
     let shown_token;
     let page = match workspace.read_page_unless_unchanged(
         policy,
         &path,
         offset,
+        column,
         limit,
         earlier.as_deref(),
     ) {
@@ -5335,7 +5494,7 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     let glimpsed = policy.render_in_place("read_file", &page, |p| p.lines.join("\n"));
     priced(Produced {
         glimpsed: Some(glimpsed),
-        window: Some(crate::conversation::ReadWindow {
+        window: (column == 1).then_some(crate::conversation::ReadWindow {
             file: window_key,
             offset: first_line,
             limit: line_limit,
@@ -5410,6 +5569,102 @@ fn credentials_an_edit_would_show<S: Sink>(
             .any(|authored| authored.fingerprint == finding.fingerprint)
     });
     found
+}
+
+/// What the lines a `NotFound` refusal's hint would show hold that would authenticate somewhere
+/// (CRED-15), at the numbers in the file they came from.
+///
+/// Unlike [`credentials_an_edit_would_show`], nothing is filtered out: no write has happened, so
+/// nothing in this excerpt has already been put to the person on a write's approval screen, and
+/// every value found here is a fresh disclosure.
+fn credentials_a_hint_would_show<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    shown_path: &str,
+    region: &Labelled<Option<crate::replace::Excerpt>>,
+) -> Vec<bravebot_core::credentials::Finding> {
+    let Ok(Some(excerpt)) = policy.read_trusted_content("edit_file", region) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (at, (first_line, _)) in excerpt.runs().enumerate() {
+        let run = policy.render_in_place("edit_file", region, |region| {
+            region
+                .and_then(|excerpt| excerpt.runs().nth(at))
+                .map(|(_, text)| text)
+                .unwrap_or_default()
+        });
+        found.extend(policy.scan_a_read("edit_file", shown_path, first_line, &run));
+    }
+    found
+}
+
+/// What a `ReplaceError::NotFound` refusal adds about the text the failing pair was compared
+/// against (the issue's scope, EDIT-1): either that `new_text` is already there, or the lines of
+/// it closest to `old_text`, scanned and asked about exactly as a landed edit's own lines are
+/// (EDIT-4, CRED-15). `original` is the file as `edit_file` first read it and `running` is what
+/// the earlier pairs of this call left: the already-there check reads `original`, since nothing
+/// from this call has reached the file yet (EDIT-6), while the closest lines read `running`, what
+/// `old_text` was actually compared against. `base` is the fixed refusal a single-passage or a
+/// several-passage call already says, and this appends to it or returns it unchanged. Shown only
+/// where the file is already known trusted, since the caller reaches this only after
+/// `read_trusted_content` above has established that (EDIT-2, LABEL-5).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is borrowed from edit_file's own locals and owned by a different holder, so no struct exists to bundle them"
+)]
+fn edit_not_found_result<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    confirmer: &mut C,
+    workspace: &Workspace,
+    recording: &crate::findings::Recording<'_>,
+    shown_path: &str,
+    proposed_path: &str,
+    original: &str,
+    running: &str,
+    old_text: &str,
+    new_text: &str,
+    base: String,
+) -> Produced {
+    match crate::replace::not_found_hint(original, running, old_text, new_text) {
+        crate::replace::NotFoundHint::AlreadyPresent => Produced::problem(format!(
+            "{base}. new_text is already in the file, so this edit may already have been made. \
+             Read the file before trying again, rather than repeating this edit"
+        )),
+        crate::replace::NotFoundHint::Nothing => Produced::problem(base),
+        crate::replace::NotFoundHint::Closest(excerpt) => {
+            let labelled = policy.label_model_output("edit_file", Some(excerpt));
+            let exposed = credentials_a_hint_would_show(policy, shown_path, &labelled);
+            let keyed = workspace.trust_key(proposed_path);
+            if !exposed.is_empty() {
+                recording.record(workspace.root(), &exposed.iter().collect::<Vec<_>>());
+                if !policy.read_exposure_is_allowed(&keyed) {
+                    let request = crate::confirm::ExposureRequest {
+                        path: shown_path.to_string(),
+                        credentials: described(&exposed),
+                    };
+                    let (decision, answered_by) =
+                        confirmer.confirm_exposing_read_noting_the_mode(&request);
+                    if decision != Decision::Approve {
+                        policy.refuse_unapproved_exposure("edit_file");
+                        return Produced::problem(format!(
+                            "{base}. The lines closest to it are not shown: {shown_path} holds \
+                             what looks like a credential, and the user did not agree to you \
+                             being shown it. Do not try to read it another way: work without \
+                             them, or say in your reply what you needed from them."
+                        ));
+                    }
+                    policy.allow_exposing_read(&keyed, answered_by);
+                }
+            }
+            let text = policy.render_in_place("edit_file", &labelled, |region| match region {
+                Some(excerpt) => format!("{base}\n\n{}", excerpt.render()),
+                None => base.clone(),
+            });
+            let mut produced = Produced::new(text, String::new(), base).marked_untrusted(false);
+            produced.failed = true;
+            produced
+        }
+    }
 }
 
 /// The text a slot holds for a file, read at the moment something needs it.
@@ -6454,8 +6709,17 @@ fn render_page(page: &Page, token: ChangeToken, edit_offered: bool) -> String {
     if let Some(next) = page.next_line() {
         notes.push(format!("continue with offset {next}"));
     }
+    if page.first_column > 1 {
+        notes.push(format!("each line from character {}", page.first_column));
+    }
     if page.long_lines > 0 {
-        notes.push(format!("{} long line(s) were shortened", page.long_lines));
+        // A line cut at the cap goes on at the character after it, the same one for every line the
+        // page shortened, so the note names it and no line is counted by hand.
+        notes.push(format!(
+            "{} long line(s) were shortened; column {} reads each from where it was cut",
+            page.long_lines,
+            page.first_column.saturating_add(crate::workspace::MAX_LINE)
+        ));
     }
     // A reading of the file and not its bytes, said so the planner does not take an edit of it to
     // be possible: a read that is written back is of the file's own text only (READ-3).
@@ -8440,31 +8704,64 @@ fn cell_request(arguments: &Value) -> Result<Option<CellRequest>, String> {
 
 /// The passages an `edit_file` call carries: the `edits` array, or the single `old_text` and
 /// `new_text` pair, never both.
-fn edit_pairs(arguments: &Value) -> Result<Vec<EditPair>, &'static str> {
+///
+/// A refusal for an entry of `edits` names it as `edit N of M`, as a refusal of a passage does
+/// (EDIT-6), and is made of the entry's number and the names of its keys, so none of the text the
+/// planner gave is repeated.
+fn edit_pairs(arguments: &Value) -> Result<Vec<EditPair>, String> {
     let Some(edits) = arguments.get("edits") else {
         let Some(old_text) = argument(arguments, "old_text") else {
-            return Err("error: 'old_text' is required and must be a string, or give 'edits'");
+            return Err(
+                "error: 'old_text' is required and must be a string, or give 'edits'".into(),
+            );
         };
         let Some(new_text) = argument(arguments, "new_text") else {
-            return Err("error: 'new_text' is required and must be a string");
+            return Err("error: 'new_text' is required and must be a string".into());
         };
         return Ok(vec![(old_text, new_text)]);
     };
     if arguments.get("old_text").is_some() || arguments.get("new_text").is_some() {
-        return Err("error: give either 'edits' or 'old_text' and 'new_text', not both");
+        return Err("error: give either 'edits' or 'old_text' and 'new_text', not both".into());
     }
     let Some(edits) = edits.as_array().filter(|edits| !edits.is_empty()) else {
-        return Err("error: 'edits' must be a non-empty array of old_text and new_text pairs");
+        return Err(
+            "error: 'edits' must be a non-empty array of old_text and new_text pairs".into(),
+        );
     };
     edits
         .iter()
-        .map(|pair| {
+        .enumerate()
+        .map(|(at, pair)| {
             let old_text = argument(pair, "old_text");
             let new_text = argument(pair, "new_text");
-            old_text.zip(new_text)
+            old_text.zip(new_text).ok_or_else(|| {
+                format!(
+                    "error: edit {} of {}: {}; each entry of 'edits' needs 'old_text' and \
+                     'new_text' strings. No edit in this call was applied",
+                    at + 1,
+                    edits.len(),
+                    entry_fault(pair)
+                )
+            })
         })
-        .collect::<Option<Vec<_>>>()
-        .ok_or("error: every entry of 'edits' needs 'old_text' and 'new_text' strings")
+        .collect()
+}
+
+/// What is wrong with an `edits` entry that is not a pair of strings, said of its keys alone.
+fn entry_fault(entry: &Value) -> String {
+    if !entry.is_object() {
+        return "the entry is not an object".into();
+    }
+    let fault = |key: &str| match entry.get(key) {
+        Some(Value::String(_)) => None,
+        Some(_) => Some(format!("'{key}' is not a string")),
+        None => Some(format!("'{key}' is missing")),
+    };
+    [fault("old_text"), fault("new_text")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 /// What `edit_file` says of `cell` on a file that is not a `.ipynb` (EDIT-8). Fixed text, said
@@ -8728,6 +9025,45 @@ fn edit_file<S: Sink, C: Confirmer>(
             Ok(r) => {
                 running = r.contents;
                 occurrences += r.occurrences;
+            }
+            // The excerpt and the already-present statement are added only for `NotFound`: an
+            // ambiguous match, an identical replacement and an empty pattern already say
+            // everything the file could add, and showing lines beside those would not help.
+            Err(e @ crate::replace::ReplaceError::NotFound) if total == 1 => {
+                let base = format!("error: {}", e.said(policy.writing_is_offered()));
+                return priced(edit_not_found_result(
+                    policy,
+                    confirmer,
+                    workspace,
+                    &recording,
+                    &shown_path,
+                    &proposed_path,
+                    &current,
+                    &running,
+                    old_text,
+                    new_text,
+                    base,
+                ));
+            }
+            Err(e @ crate::replace::ReplaceError::NotFound) => {
+                let base = format!(
+                    "error: edit {} of {total}: {}. No edit in this call was applied",
+                    at + 1,
+                    e.said(policy.writing_is_offered())
+                );
+                return priced(edit_not_found_result(
+                    policy,
+                    confirmer,
+                    workspace,
+                    &recording,
+                    &shown_path,
+                    &proposed_path,
+                    &current,
+                    &running,
+                    old_text,
+                    new_text,
+                    base,
+                ));
             }
             Err(e) if total == 1 => {
                 return priced(Produced::problem(format!(
@@ -9177,10 +9513,13 @@ fn counted(list: &List) -> String {
 /// unreadable.
 ///
 /// The wait is held to its bounds where it is turned into a [`crate::turn::Wakeup`], so what the
-/// planner is told back is what will actually happen rather than what it asked for.
+/// planner is told back is what will actually happen rather than what it asked for. It is not held
+/// to the prompt cache bound: a long wait can be the right one, so the confirmation says what a wait
+/// over the bound costs and leaves the wait as it was.
 fn schedule_next<S: Sink>(
     policy: &mut Policy<'_, S>,
     scheduling: Scheduling,
+    deadlines: crate::exec::Deadlines,
     arguments: &Value,
 ) -> Produced {
     // Only a tick of a self-paced loop can end the loop it belongs to. Anywhere else `stop` is
@@ -9239,6 +9578,19 @@ fn schedule_next<S: Sink>(
     // session's own loop, goal or watch, and a turn nothing will ask again. Dispatch answers a
     // call from any of them as an unknown name, for want of anything a confirmation could
     // truthfully say about a wait nothing keeps.
+    //
+    // Both cases say the bound in force, which comes from the person's `promptCacheTtl` through
+    // `Deadlines`, and the wait is the held one: the sentence is built from those two numbers.
+    // The wait is never shortened to the bound, since a long wait can be the right one.
+    let bound = deadlines.cache_bound.as_secs();
+    let cache = if held > bound {
+        format!(
+            " That is over the {bound} seconds the prompt cache lifetime allows, so the next run \
+             writes the whole conversation to the cache again."
+        )
+    } else {
+        format!(" The prompt cache lifetime in force allows a wait of up to {bound} seconds.")
+    };
     let confirmation = match scheduling {
         _ if stopping => "scheduled: this loop has ended and no further tick will run".to_string(),
         Scheduling::PacingALoop
@@ -9248,11 +9600,11 @@ fn schedule_next<S: Sink>(
         | Scheduling::UnderAWatch
         | Scheduling::NoLaterLook => format!(
             "scheduled: this loop runs again in {held} seconds, sending the user's own prompt \
-             unchanged"
+             unchanged.{cache}"
         ),
         Scheduling::ArrangingALook => format!(
             "scheduled: you will be asked again in {held} seconds, with the user's own prompt \
-             sent unchanged, so the next look is arranged and needs nothing from the user"
+             sent unchanged, so the next look is arranged and needs nothing from the user.{cache}"
         ),
     };
 
@@ -13508,11 +13860,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     let mut rules = |program: &str, args: &[String]| policy.before_command_rules(program, args);
     // Only bypass mode may write `NAME=$VAR` or `NAME="$(cmd)"` in front of a program; every other
     // mode refuses `$` as it always has (CMDLINE-2).
-    let expansions = if tools.permission_mode.get() == crate::PermissionMode::Bypass {
-        crate::cmdline::Expansions::Assignments
-    } else {
-        crate::cmdline::Expansions::Refused
-    };
+    let expansions = crate::cmdline::Expansions::of(tools.permission_mode.get());
     let mut plan = match crate::cmdline::compile_with(
         &line,
         &directory,
@@ -13534,7 +13882,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             );
             return Produced::problem(format!(
                 "error: {}{looked_in}",
-                refused.said(tools.beside.holds(Named::EditFile))
+                refused.said(
+                    tools.beside.holds(Named::EditFile),
+                    tools.beside.holds(Named::WriteFile),
+                    expansions
+                )
             ));
         }
         Err(crate::cmdline::Stopped::Rule(denial)) => return refused_by_a_rule(&denial),
@@ -14339,14 +14691,18 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             let text = crate::exec::both_streams(&ran.stdout, &ran.stderr);
 
             // A line with a sandbox that did not exit zero earns one request for a line with none.
-            // Read off the exit codes and whether the deadline stopped it, not off what it printed.
-            if confinement.is_some() && ran.stopped.is_none() && !ran.stages_ended_well() {
+            // Read off the exit codes, the layout of the line and whether the deadline stopped it,
+            // not off what it printed. A step a `||` handled does not earn it: the line went on
+            // after it on purpose, so the sandbox is not what the planner should look at (RUN-13).
+            if confinement.is_some() && ran.stopped.is_none() && !ran.unhandled_stages_ended_well()
+            {
                 tools.confined_failures.note();
             }
 
-            // Capped only where the planner may read it. Output it may not read is quarantined
-            // whole, so nothing of it enters the conversation and there is nothing to bound.
-            let sample = if label.is_trusted() {
+            // Capped only where the planner is shown it. Output it is not shown is quarantined
+            // whole, so nothing of it enters the conversation and there is nothing to bound. With
+            // quarantine off it is shown whatever its label, so it is capped too.
+            let sample = if planner_is_shown_output(label, policy.quarantine_is_off()) {
                 bounded(&text, tools.output_cap)
             } else {
                 None
@@ -14385,9 +14741,13 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                         .profile_offering(&plan.steps(), unconfined_is_offered(policy, tools))
                 });
                 how_it_ended(
-                    &ran.codes,
-                    &ran.signals,
-                    &ran.closed,
+                    &StepsEnded {
+                        codes: &ran.codes,
+                        signals: &ran.signals,
+                        closed: &ran.closed,
+                        handled: &ran.handled,
+                        hardened: &ran.hardened,
+                    },
                     confinement.as_deref(),
                 )
             };
@@ -14721,7 +15081,9 @@ fn fetch_url<S: Sink, C: Confirmer>(
     // The header is this program's own, fixed at compile time: a preference for the cheapest form
     // of the page a processor will read. Nothing of the planner's or of a server's reaches it, and
     // every hop of the chain re-sends it, because the egress crate re-sends the whole request.
-    let request = bravebot_net::Request::get(&url).header("accept", FETCH_ACCEPT);
+    let request = bravebot_net::Request::get(&url)
+        .for_purpose(bravebot_net::Purpose::PageFetch)
+        .header("accept", FETCH_ACCEPT);
     let mut fetched =
         tools
             .chat
@@ -15061,7 +15423,9 @@ fn download_url<S: Sink, C: Confirmer>(
 
     // No `Accept` of this program's own: a download wants the file as the server holds it, and
     // the Markdown preference `fetch_url` states is for a page a processor reads.
-    let request = bravebot_net::Request::get(&url).stream_within(DOWNLOAD_WITHIN);
+    let request = bravebot_net::Request::get(&url)
+        .for_purpose(bravebot_net::Purpose::Download)
+        .stream_within(DOWNLOAD_WITHIN);
     let mut opened =
         tools
             .chat
@@ -15365,9 +15729,13 @@ fn job_output<S: Sink, R: Reporter>(
         job.signal_outcome()
     } else if ended {
         how_it_ended(
-            job.running.codes(),
-            job.running.signals(),
-            &job.running.closed(),
+            &StepsEnded {
+                codes: job.running.codes(),
+                signals: job.running.signals(),
+                closed: &job.running.closed(),
+                handled: &[],
+                hardened: job.running.hardened(),
+            },
             job.confinement.as_deref(),
         )
     } else if kill {
@@ -15410,9 +15778,10 @@ fn job_output<S: Sink, R: Reporter>(
         tally(look.lines, "new line", "new lines")
     );
 
-    // Capped only where the planner may read it, exactly as a foreground run is: output it may not
-    // read is quarantined whole, and there is nothing of it in the conversation to bound.
-    let sample = if label.is_trusted() {
+    // Capped only where the planner is shown it, exactly as a foreground run is: output it is not
+    // shown is quarantined whole, and there is nothing of it in the conversation to bound. With
+    // quarantine off it is shown whatever its label, so it is capped too.
+    let sample = if planner_is_shown_output(label, policy.quarantine_is_off()) {
         bounded(&fresh, tools.output_cap)
     } else {
         None
@@ -15456,6 +15825,16 @@ pub(crate) const OUTPUT_CAP: usize = 16 * 1024;
 /// A disk-budget decision: the bytes go to a file and never into the conversation, so this bounds
 /// what one call can leave on the person's disk. `download.maxBytes` may name another.
 pub(crate) const DOWNLOAD_CAP: usize = 100 * 1024 * 1024;
+
+/// Whether the planner is shown what a program printed, so that the output cap bounds it.
+///
+/// It is where the output is trusted, and where the session started with quarantine off, which
+/// shows it whatever its label. Output the planner is not shown is quarantined whole, and there is
+/// nothing of it in the conversation to bound. Decided from the label and the setting, never from
+/// a byte of the output.
+fn planner_is_shown_output(label: bravebot_core::label::Label, quarantine_off: bool) -> bool {
+    quarantine_off || label.is_trusted()
+}
 
 /// `text` cut to `cap` bytes, keeping the head and the tail, or `None` where it fits.
 ///
@@ -15939,6 +16318,15 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(budget) => budget,
         Err(refusal) => return Produced::problem(refusal),
     };
+    // One value per delegate, in the order of `tasks` (AGENT-9).
+    let models = match model_asked(arguments, tasks.len()) {
+        Ok(models) => models,
+        Err(refusal) => return Produced::problem(refusal),
+    };
+    let efforts = match effort_asked(arguments, tasks.len()) {
+        Ok(efforts) => efforts,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     let wake_after = match wake_after_asked(arguments) {
         Ok(wake_after) => wake_after,
         Err(refusal) => return Produced::problem(refusal),
@@ -15967,7 +16355,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let mut without: Vec<bravebot_core::capability::Capability> = Vec::new();
     let mut rest_refused: Option<String> = None;
 
-    for task in &tasks {
+    for (n, task) in tasks.iter().enumerate() {
         // Numbered by the kernel, beneath this run's own number in the order this run started
         // them, when it approves the delegate. Everything recorded or reported about this
         // delegate carries the number, which is the only thing saying whose a line is: the
@@ -15984,7 +16372,19 @@ fn spawn_agent<S: Sink, R: Reporter>(
             &kind,
             task,
             keeping.as_ref(),
-            budget.as_ref(),
+            bravebot_core::policy::DelegateChoices {
+                budget: budget.as_ref(),
+                model: models
+                    .as_ref()
+                    .and_then(|models| models.get(n))
+                    .and_then(Option::as_ref),
+                effort: efforts
+                    .as_ref()
+                    .and_then(|efforts| efforts.get(n))
+                    .and_then(Option::as_ref),
+                models_of_the_call: models.as_deref().unwrap_or_default(),
+                efforts_of_the_call: efforts.as_deref().unwrap_or_default(),
+            },
             parent_left,
             // Read for each delegate, not once for the call: a fan-out takes time of its own.
             tools
@@ -15998,9 +16398,12 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     ..Produced::problem(format!("refused: {}", unapproved.denial))
                 };
             }
-            // The tree filling up is the one refusal that can land partway through a fan-out.
-            // The ones before it are started and on the screen, so they run and the planner is
-            // told the rest did not.
+            // Only what changes from one delegate to the next can refuse partway through a
+            // fan-out: the tree filling up, and the time left running down to the reserve. The
+            // gate reads everything else the same way for each delegate, every model and effort
+            // the call names included, so a private one or a model a call may not name refuses
+            // the first and nothing starts (AGENT-9). The ones before it are started and on the
+            // screen, so they run and the planner is told the rest did not.
             Err(unapproved) => {
                 rest_refused = Some(unapproved.denial.to_string());
                 break;
@@ -16141,15 +16544,18 @@ fn spawn_agent<S: Sink, R: Reporter>(
         format!(
             "the {kind_name} delegate {named} has started. Its report will reach you when it is \
              ready, and you do not have to wait for it: carry on, or spawn another. When it is all \
-             that is left, end the round with one line naming what is outstanding: {asked_again}"
+             that is left, end the round with one line naming what is outstanding: {asked_again} \
+             {stopping}",
+            stopping = offered::STOPPING_A_DELEGATE
         )
     } else {
         format!(
             "{} {kind_name} delegates have started: {named}. Each reports on its own and you do \
              not have to wait for any of them: carry on, or spawn another. When they are \
              all that is left, end the round with one line naming what is outstanding: \
-             {asked_again}",
-            started.len()
+             {asked_again} {stopping}",
+            started.len(),
+            stopping = offered::STOPPING_A_DELEGATE
         )
     };
     let body = match started_without_sentence(&without, started.len()) {
@@ -16513,6 +16919,93 @@ fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
         .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
 }
 
+/// The model a `spawn_agent` call names for each of its `delegates`, where it names one
+/// (AGENT-9).
+fn model_asked(
+    arguments: &Value,
+    delegates: usize,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
+    chosen_for_each(arguments, "model", delegates, |word| Some(word.to_string())).map_err(|()| {
+        format!(
+            "error: 'model' must be the name of a model, such as \"sonnet\", or a list of \
+             {delegates} names, one for each delegate in the order of 'each'"
+        )
+    })
+}
+
+/// The effort level a `spawn_agent` call names for each of its `delegates`, where it names one
+/// (AGENT-9).
+fn effort_asked(
+    arguments: &Value,
+    delegates: usize,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
+    // A word that names none of the levels is refused here, before anything starts (AGENT-9). A
+    // definition's such word is reported and its file still loads (DELEGATE-27), because the
+    // person wrote that file before the turn and is told about it, while the planner is told now
+    // and can call again. The level's own word is labelled, not the spelling the planner wrote, so
+    // the start record and the end record name it the same way (DELEGATE-13, TRACE-8).
+    let level = |word: &str| {
+        bravebot_aichat::protocol::Effort::named(word).map(|level| level.as_str().to_string())
+    };
+    chosen_for_each(arguments, "effort", delegates, level).map_err(|()| {
+        format!(
+            "error: 'effort' must be one of {}, or a list of {delegates} of them, one for each \
+             delegate in the order of 'each'",
+            effort_levels().join(", ")
+        )
+    })
+}
+
+/// The words the `effort` field takes, in the order the levels rise.
+fn effort_levels() -> Vec<&'static str> {
+    bravebot_aichat::protocol::Effort::ALL
+        .iter()
+        .map(|level| level.as_str())
+        .collect()
+}
+
+/// What a call's `field` names for each of its `delegates`, one entry per delegate in the order
+/// of `each`, where it names anything (AGENT-9).
+///
+/// A string applies to every delegate the call starts. An array gives each delegate its own value
+/// and must be as long as `each`, and each of its elements must be a non-empty string. Only the
+/// shape is checked here, and that `value` takes each one: it returns the value that is labelled,
+/// or `None` to refuse the word. `inherit`, as the string or as an element, names no value for its
+/// delegate (`None`), as it does in a definition
+/// (DELEGATE-22, DELEGATE-27), so that delegate keeps its definition's value or the turn's. The
+/// word is read here, in the planner's own argument, so the kernel is handed nothing for it and
+/// compares nothing. Each other value is labelled as the planner's argument and goes to the kernel
+/// with its own delegate, which refuses a private one and reads none of them until the integrity
+/// gate has passed, as it does `budget`.
+fn chosen_for_each(
+    arguments: &Value,
+    field: &str,
+    delegates: usize,
+    value: impl Fn(&str) -> Option<String>,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, ()> {
+    let named = |given: &Value| match given {
+        Value::String(named) if named.trim().eq_ignore_ascii_case("inherit") => Ok(None),
+        Value::String(named) if !named.trim().is_empty() => match value(named) {
+            Some(taken) => Ok(Some(Labelled::new(
+                taken,
+                bravebot_core::label::Label::untrusted_public(),
+            ))),
+            None => Err(()),
+        },
+        _ => Err(()),
+    };
+    match arguments.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(entries)) if entries.len() == delegates => entries
+            .iter()
+            .map(named)
+            .collect::<Result<Vec<_>, ()>>()
+            .map(Some),
+        Some(given @ Value::String(_)) => Ok(Some(vec![named(given)?; delegates])),
+        Some(_) => Err(()),
+    }
+}
+
 /// When the planner is asked again about a call that started `started` delegates and asked to be
 /// woken after `wake_after` of them (DELEGATE-17), as the call's result says it.
 ///
@@ -16791,6 +17284,7 @@ fn load_tool<S: Sink>(
     policy: &mut Policy<'_, S>,
     deferred: Option<&Deferred>,
     offer: Option<&crate::mcp::Offer>,
+    delegated: bool,
     arguments: &Value,
 ) -> Produced {
     let Some(proposed) = argument(arguments, "name") else {
@@ -16803,10 +17297,20 @@ fn load_tool<S: Sink>(
     let Ok(name) = name.into_trusted() else {
         return Produced::problem("error: the tool name was not usable");
     };
+    // A delegate's loads end with its task: its decisions are not handed back, so the session's
+    // record never holds them (TOOL-8, DELEGATE-35).
+    let lasts = if delegated {
+        "until you finish this task"
+    } else {
+        "for the rest of this session"
+    };
     if let Some(loaded) = deferred.and_then(|deferred| deferred.named(&name)) {
         let note = if loaded { "already loaded" } else { "loaded" };
         let mut produced = confirmed(
-            format!("{name} is loaded and is offered to you from your next request on."),
+            format!(
+                "{name} is loaded and is offered to you from your next request on, and it stays \
+                 loaded {lasts}, so you do not need to load it again."
+            ),
             note,
         );
         if !loaded {
@@ -16829,8 +17333,9 @@ fn load_tool<S: Sink>(
     let note = if loaded { "already loaded" } else { "loaded" };
     let mut produced = confirmed(
         format!(
-            "{name} is loaded and is offered to you from your next request on. Calling it still \
-             asks the user first."
+            "{name} is loaded and is offered to you from your next request on, and it stays \
+             loaded {lasts}, so you do not need to load it again. Calling it \
+             still asks the user first."
         ),
         note,
     );
@@ -17423,9 +17928,16 @@ fn match_lines(found: &crate::workspace::Matches) -> String {
     } else {
         None
     };
-    let row = |path: &str, line: usize, separator: char, text: &str| match header {
-        Some(_) => format!("{line}{separator}{text}"),
-        None => format!("{path}{separator}{line}{separator}{text}"),
+    let row = |path: &str, line: usize, separator: char, text: &str, cut: bool| {
+        let marker = if cut {
+            crate::workspace::LINE_CUT_MARKER
+        } else {
+            ""
+        };
+        match header {
+            Some(_) => format!("{line}{separator}{text}{marker}"),
+            None => format!("{path}{separator}{line}{separator}{text}{marker}"),
+        }
     };
     if found.context.is_empty() {
         return header
@@ -17435,7 +17947,7 @@ fn match_lines(found: &crate::workspace::Matches) -> String {
                 found
                     .matches
                     .iter()
-                    .map(|m| row(&m.path, m.line, ':', &m.text)),
+                    .map(|m| row(&m.path, m.line, ':', &m.text, m.cut)),
             )
             .collect::<Vec<_>>()
             .join("\n");
@@ -17444,13 +17956,20 @@ fn match_lines(found: &crate::workspace::Matches) -> String {
     let mut rows: Vec<(&str, usize, String)> = found
         .matches
         .iter()
-        .map(|m| (m.path.as_str(), m.line, row(&m.path, m.line, ':', &m.text)))
-        .chain(
-            found
-                .context
-                .iter()
-                .map(|c| (c.path.as_str(), c.line, row(&c.path, c.line, '-', &c.text))),
-        )
+        .map(|m| {
+            (
+                m.path.as_str(),
+                m.line,
+                row(&m.path, m.line, ':', &m.text, m.cut),
+            )
+        })
+        .chain(found.context.iter().map(|c| {
+            (
+                c.path.as_str(),
+                c.line,
+                row(&c.path, c.line, '-', &c.text, c.cut),
+            )
+        }))
         .collect();
     rows.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     let mut out = Vec::with_capacity(rows.len() + 1);
@@ -17626,7 +18145,7 @@ fn search<S: Sink>(
             // only the cap on matches can be asked past, and that is the point of saying it. The
             // offset itself is the caller's own argument plus the cap, and the count of matches is
             // no more than the line count the reference already carries.
-            let (incomplete, paging, links) = {
+            let (incomplete, paging, links, shortened) = {
                 let shaped = policy.render_in_place("search", &found, |found| {
                     (
                         found.truncated
@@ -17637,11 +18156,12 @@ fn search<S: Sink>(
                             || found.tallies_truncated,
                         found.paging(),
                         found.links,
+                        found.lines_shortened(),
                     )
                 });
                 let proof = policy.authorise_display_release(
-                    "whether a search hit a cap, where it continues, and how many symbolic links \
-                     it did not enter",
+                    "whether a search hit a cap, where it continues, how many symbolic links \
+                     it did not enter, and how many lines it cut to the length a line is kept at",
                 );
                 shaped.declassify(&proof)
             };
@@ -17657,6 +18177,7 @@ fn search<S: Sink>(
             });
             let had_include = include.is_some();
 
+            let read_file_offered = policy.reading_files_is_offered();
             let rendered = policy.render_in_place("search", &found, |found| {
                 let mut body = if found.is_empty() {
                     // The three ways a search comes back empty, which used to print the same
@@ -17715,6 +18236,15 @@ fn search<S: Sink>(
                     // number and without names, and with every result: an empty answer would
                     // otherwise read as covering them, and a partial one as the whole.
                     body.push_str(&format!("\n\n({})", search_links_clause(found.links)));
+                }
+                let cut_lines = found.lines_shortened();
+                if cut_lines > 0 {
+                    // Said with every result that holds a cut line, so a row that ends early is
+                    // not read as the whole line (SEARCH-16).
+                    body.push_str(&format!(
+                        "\n\n({})",
+                        search_shortened_clause(cut_lines, read_file_offered)
+                    ));
                 }
                 if found.timed_out {
                     body.push_str(&search_time_note(found.searched));
@@ -17795,6 +18325,7 @@ fn search<S: Sink>(
                     .of_content()
                     .capped(incomplete)
                     .linked(links)
+                    .shortened(shortened)
                     .paging(paging)
             }
         }
@@ -18349,6 +18880,12 @@ mod tests {
     /// told (MSG-1 to MSG-5, MSG-10, MSG-12).
     mod session_messages;
     mod team_board;
+
+    /// DELEGATE-57: the named groups of a shared-goal board and the bounded wait for a message.
+    mod groups;
+
+    /// TEAMBOARD-9: the open-work list the peers of a shared-goal board share.
+    mod work_items;
 
     /// TRUST-4 at the `read_file` call: the stamp is taken beside the preview and handed to the
     /// vouch, so a yes given while a `run` line started is not spent on the file.

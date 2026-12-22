@@ -1,0 +1,107 @@
+//! The `voice` settings block: which realtime provider, endpoint, model and voice a live voice
+//! session uses.
+//!
+//! The endpoint decides where a credential is sent and the model is sent the microphone audio, so
+//! the block is read from the person's own file and the file `--settings` names, and never from a
+//! checkout's (BACKEND-24). A value here is a word and nothing else: this crate only reads it, and
+//! the voice crate checks it against what it can speak before any connection is made.
+
+use crate::settings::word;
+
+/// The key that holds the block.
+///
+/// Named as a constant because the table of keys a checkout may not name, the list of keys this
+/// build reads and the per-name merge of the layers all spell it here.
+pub(crate) const BLOCK: &str = "voice";
+
+/// The keys of the block this build reads.
+pub(crate) const READ: &[&str] = &["provider", "endpoint", "model", "voice"];
+
+/// What the `voice` block said, a field for each key that said a non-blank string.
+///
+/// `None` is a key the files did not state, so the environment or the built-in value answers.
+/// Every field is a word as the file spelled it but for its edges. The type also holds the choices a
+/// person makes during a session, which rank above the files and the environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VoiceSettings {
+    /// The realtime protocol to speak, by the name the voice crate gives it.
+    pub provider: Option<String>,
+    /// The WebSocket address of the realtime service.
+    pub endpoint: Option<String>,
+    /// The model the realtime service runs.
+    pub model: Option<String>,
+    /// The voice the model speaks with.
+    pub voice: Option<String>,
+}
+
+impl VoiceSettings {
+    /// What the `voice` block in `root` states, and nothing where it is absent or is not an object.
+    pub(crate) fn from_root(root: &serde_json::Map<String, serde_json::Value>) -> Self {
+        let Some(serde_json::Value::Object(block)) = root.get(BLOCK) else {
+            return Self::default();
+        };
+        Self {
+            provider: word(block, "provider"),
+            endpoint: word(block, "endpoint"),
+            model: word(block, "model"),
+            voice: word(block, "voice"),
+        }
+    }
+
+    /// Whether no key is stated.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The keys that are stated, spelled `voice.<name>`.
+    pub(crate) fn names(&self) -> std::vec::IntoIter<&'static str> {
+        [
+            (self.provider.is_some(), "voice.provider"),
+            (self.endpoint.is_some(), "voice.endpoint"),
+            (self.model.is_some(), "voice.model"),
+            (self.voice.is_some(), "voice.voice"),
+        ]
+        .into_iter()
+        .filter_map(|(stated, key)| stated.then_some(key))
+        .collect::<Vec<_>>()
+        .into_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> VoiceSettings {
+        let root: serde_json::Value = serde_json::from_str(text).unwrap();
+        VoiceSettings::from_root(root.as_object().unwrap())
+    }
+
+    /// A key is stated only by a non-blank string. A number, a boolean, `null`, a blank string and
+    /// a block that is not an object state nothing, so none of them is read as a choice of nothing.
+    #[test]
+    fn only_a_non_blank_string_states_a_key() {
+        let stated = read(
+            r#"{"voice": {"provider": " openai-realtime ", "endpoint": "wss://gw.example/v1/realtime", "model": "m", "voice": "marin"}}"#,
+        );
+        assert_eq!(stated.provider.as_deref(), Some("openai-realtime"));
+        assert_eq!(
+            stated.endpoint.as_deref(),
+            Some("wss://gw.example/v1/realtime")
+        );
+        assert_eq!(stated.model.as_deref(), Some("m"));
+        assert_eq!(stated.voice.as_deref(), Some("marin"));
+        assert_eq!(stated.names().count(), 4);
+
+        for text in [
+            r#"{"voice": {"model": 7, "voice": true, "endpoint": null, "provider": "  "}}"#,
+            r#"{"voice": "marin"}"#,
+            r#"{"voice": ["marin"]}"#,
+            r#"{}"#,
+        ] {
+            let nothing = read(text);
+            assert!(nothing.is_empty(), "{text}: {nothing:?}");
+            assert_eq!(nothing.names().count(), 0, "{text}");
+        }
+    }
+}

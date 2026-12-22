@@ -32,8 +32,12 @@ mod address;
 #[cfg(test)]
 mod fixtures;
 pub mod transport;
+pub mod websocket;
 
 pub use transport::{Transport, TrustError, TrustRoots};
+/// Re-exported so a caller that builds a credential header can clear it on drop without its own
+/// `zeroize` dependency.
+pub use zeroize::Zeroizing;
 
 use bravebot_core::cancel::Cancel;
 use bravebot_core::event::Sink;
@@ -379,8 +383,11 @@ fn http_date_seconds(value: &str) -> Option<u64> {
 /// Statuses a server uses to say "not now" rather than "no".
 ///
 /// 408 and 504 are timeouts, 429 is a rate limit, and 500, 502 and 503 are a server that is
-/// unwell rather than a request that is wrong.
-const RETRYABLE_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
+/// unwell rather than a request that is wrong. 520 to 524 are what a proxy in front of a service
+/// answers when the service behind it fails, closes the connection, does not answer in time or
+/// cannot be reached. 525 and 526 are a certificate the proxy cannot accept, which a second
+/// request meets again, so they are not in the set.
+const RETRYABLE_STATUSES: [u16; 11] = [408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524];
 
 impl std::error::Error for EgressError {}
 
@@ -549,6 +556,9 @@ pub struct Request {
     /// Whether the client certificate is presented to the host of [`Request::url`]. See
     /// [`Request::with_client_certificate`].
     pub client_certificate: bool,
+    /// What the request is for, written on the diagnostic log line if it fails. See
+    /// [`Request::for_purpose`].
+    pub purpose: Purpose,
 }
 
 /// A request prints the names of its headers and never their values, since a value can be a
@@ -570,6 +580,7 @@ impl fmt::Debug for Request {
             .field("redirects_refused", &self.redirects_refused)
             .field("refusal_read", &self.refusal_read)
             .field("client_certificate", &self.client_certificate)
+            .field("purpose", &self.purpose)
             .finish()
     }
 }
@@ -592,6 +603,89 @@ pub enum Method {
     Post,
 }
 
+/// What a request is for, from a list fixed in this source.
+///
+/// The caller chooses it, and it is written on the `net.fetch` diagnostic log line of a request that
+/// fails ([DIAG-7](../../../docs/specs/diagnostic-log.md#DIAG-7)), so that a reader of the log can
+/// tell which of a run's requests failed. It carries no data: a URL, a header, a body or anything a
+/// server wrote is not a purpose, and nothing derives one from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// A request whose caller states no purpose.
+    Unlabelled,
+    /// A model reply, or a turn's other request to a model service.
+    Reply,
+    /// The list of models a service or a local server offers.
+    ModelListing,
+    /// The list of models an account is offered, asked for at the route that answers for one
+    /// account, which a gateway without it answers with 404.
+    AccountModelListing,
+    /// An embedding.
+    Embedding,
+    /// An image generated or edited.
+    ImageGeneration,
+    /// A page `fetch_url` retrieved.
+    PageFetch,
+    /// A file `download` saved.
+    Download,
+    /// A web search.
+    WebSearch,
+    /// A request to an image registry for the digest of an image.
+    ImageRegistry,
+    /// A call to an MCP server.
+    McpCall,
+    /// The discovery of an MCP server's sign-in metadata.
+    McpSignIn,
+    /// The check for a newer version.
+    UpdateCheck,
+    /// The count of a launch.
+    UsagePing,
+    /// A crash report sent.
+    CrashReport,
+}
+
+impl Purpose {
+    /// Every purpose, so a test can hold the words to their shape.
+    pub const ALL: [Self; 15] = [
+        Self::Unlabelled,
+        Self::Reply,
+        Self::ModelListing,
+        Self::AccountModelListing,
+        Self::Embedding,
+        Self::ImageGeneration,
+        Self::PageFetch,
+        Self::Download,
+        Self::WebSearch,
+        Self::ImageRegistry,
+        Self::McpCall,
+        Self::McpSignIn,
+        Self::UpdateCheck,
+        Self::UsagePing,
+        Self::CrashReport,
+    ];
+
+    /// The word the diagnostic log writes, in lower case letters and underscores.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Unlabelled => "unlabelled",
+            Self::Reply => "reply",
+            Self::ModelListing => "model_listing",
+            Self::AccountModelListing => "account_model_listing",
+            Self::Embedding => "embedding",
+            Self::ImageGeneration => "image_generation",
+            Self::PageFetch => "page_fetch",
+            Self::Download => "download",
+            Self::WebSearch => "web_search",
+            Self::ImageRegistry => "image_registry",
+            Self::McpCall => "mcp_call",
+            Self::McpSignIn => "mcp_sign_in",
+            Self::UpdateCheck => "update_check",
+            Self::UsagePing => "usage_ping",
+            Self::CrashReport => "crash_report",
+        }
+    }
+}
+
 impl Request {
     pub fn get(url: impl Into<String>) -> Self {
         Self {
@@ -606,6 +700,7 @@ impl Request {
             redirects_refused: false,
             refusal_read: false,
             client_certificate: false,
+            purpose: Purpose::Unlabelled,
         }
     }
 
@@ -622,6 +717,7 @@ impl Request {
             redirects_refused: false,
             refusal_read: false,
             client_certificate: false,
+            purpose: Purpose::Unlabelled,
         }
     }
 
@@ -636,6 +732,15 @@ impl Request {
     /// or server-scoped headers never leak to an unintended destination.
     pub fn socket_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.socket_headers.push((name.into(), value.into()));
+        self
+    }
+
+    /// Say what the request is for, so that the diagnostic log line of a failure of it says too.
+    ///
+    /// The purpose stays with the request through every redirect hop. It is one of a fixed list
+    /// and is the caller's, so the log line it is written on holds nothing a server chose.
+    pub fn for_purpose(mut self, purpose: Purpose) -> Self {
+        self.purpose = purpose;
         self
     }
 
@@ -819,6 +924,52 @@ impl Default for Egress {
 impl Egress {
     pub fn new() -> Self {
         Self::with_timeouts(Timeouts::default())
+    }
+
+    /// An egress for a request that carries a credential in the clear to this machine, the plain
+    /// `http` request that mints a voice secret for a plain `ws` endpoint (NET-13).
+    ///
+    /// It never uses a proxy, whatever the environment or a settings file names and whatever
+    /// `NO_PROXY` holds, empty included, because a proxy would be sent the credential. It resolves the
+    /// host itself and refuses the request, before any connection, unless every address the host
+    /// resolves to is loopback, an address written in the URL included. The refusal is
+    /// [`EgressError::AddressRefused`], which for this egress means the host is not on this machine.
+    /// It presents no client certificate. Only the destination is restricted: the policy gate still
+    /// runs for every hop.
+    pub fn direct_loopback() -> Self {
+        Self::direct_loopback_through(
+            Timeouts::default(),
+            Transport::shared(),
+            ureq::unversioned::resolver::DefaultResolver::default,
+        )
+    }
+
+    /// As [`Egress::direct_loopback`], against the transport and the lookup the caller states, so a
+    /// test can configure a proxy and say what a name resolves to.
+    fn direct_loopback_through<R: ureq::unversioned::resolver::Resolver>(
+        timeouts: Timeouts,
+        transport: &Transport,
+        system: impl Fn() -> R + Clone + Send + Sync + 'static,
+    ) -> Self {
+        let mut egress =
+            Self::resolving_through(timeouts, &transport.without_proxy(), system.clone());
+        let config = egress.agent.config().clone();
+        let loopback_only = || {
+            ureq::Agent::with_parts(
+                config.clone(),
+                ureq::unversioned::transport::DefaultConnector::default(),
+                address::GuardedResolver::over_every_host(
+                    address::Lookup::new(system()),
+                    address::is_loopback,
+                ),
+            )
+        };
+        // Both agents: which one a request goes out on depends on whether a fetch is in flight, and
+        // this egress is held to the same rule for either.
+        egress.agent = loopback_only();
+        egress.guarded = loopback_only();
+        egress.presenting = None;
+        egress
     }
 
     /// The gap between two pieces of a reply this egress allows where a request states none
@@ -1141,12 +1292,19 @@ impl Egress {
             outcome => outcome,
         };
         if let Err(error) = &outcome {
-            log_failure(&request.url, error, None, started.elapsed());
+            log_failure(
+                &request.url,
+                request.purpose,
+                error,
+                None,
+                started.elapsed(),
+            );
         }
         outcome.map(|(status, content_type, reader)| {
             let reader: Box<dyn std::io::Read + Send> = Box::new(LoggedBody {
                 reader,
                 url: request.url.clone(),
+                purpose: request.purpose,
                 status,
                 started,
                 cancel: cancel.cloned(),
@@ -1470,6 +1628,7 @@ fn send(
                 if !stopped_by.is_some_and(Cancel::is_cancelled) {
                     log_failure(
                         &request.url,
+                        request.purpose,
                         &body_failure(&request.url, &error),
                         Some(status),
                         started.elapsed(),
@@ -1540,13 +1699,20 @@ fn within<B>(
     }
 }
 
-/// Writes a failed request to the diagnostic log: the host asked, what kind of failure, the status
-/// where there was one, and how long it took. The URL is the caller's, never a redirect target, and
-/// only its host is kept; the failure's own text can carry what a server said, so it is not.
+/// Writes a failed request to the diagnostic log: the host asked, what the caller said the request
+/// was for, what kind of failure, the status where there was one, and how long it took. The URL is
+/// the caller's, never a redirect target, and only its host is kept; the failure's own text can
+/// carry what a server said, so it is not.
 ///
 /// `replied` is the status a reply began with, for a failure that came after it began.
-fn log_failure(url: &str, error: &EgressError, replied: Option<u16>, elapsed: Duration) {
-    if let Some(mut fields) = failure_fields(url, error, elapsed) {
+fn log_failure(
+    url: &str,
+    purpose: Purpose,
+    error: &EgressError,
+    replied: Option<u16>,
+    elapsed: Duration,
+) {
+    if let Some(mut fields) = failure_fields(url, purpose, error, elapsed) {
         if let Some(status) = replied {
             fields.push(("status", bravebot_diag::Field::num(status)));
         }
@@ -1558,6 +1724,7 @@ fn log_failure(url: &str, error: &EgressError, replied: Option<u16>, elapsed: Du
 /// failure, and logging it would leave a file for a run that went wrong nowhere.
 fn failure_fields(
     url: &str,
+    purpose: Purpose,
     error: &EgressError,
     elapsed: Duration,
 ) -> Option<Vec<(&'static str, bravebot_diag::Field)>> {
@@ -1576,6 +1743,7 @@ fn failure_fields(
     let mut fields = vec![
         ("host", bravebot_diag::Field::host(url)),
         ("kind", bravebot_diag::Field::word(kind)),
+        ("purpose", bravebot_diag::Field::word(purpose.word())),
         ("transient", bravebot_diag::Field::num(error.is_transient())),
         ("elapsed_ms", bravebot_diag::Field::num(elapsed.as_millis())),
     ];
@@ -1661,6 +1829,8 @@ struct LoggedBody {
     reader: Box<dyn std::io::Read + Send>,
     /// The URL the caller asked for, which is not necessarily the one the body is arriving from.
     url: String,
+    /// What the caller said the request is for, which the failure names.
+    purpose: Purpose,
     /// The status the reply began with, which the failure names.
     status: u16,
     /// When the request began, which the failure is timed from.
@@ -1689,6 +1859,7 @@ impl std::io::Read for LoggedBody {
             self.written = true;
             log_failure(
                 &self.url,
+                self.purpose,
                 &body_failure(&self.url, error),
                 Some(self.status),
                 self.started.elapsed(),
@@ -1757,8 +1928,9 @@ fn is_redirect(status: u16) -> bool {
 
 /// Whether a URL's host is this machine: `localhost` or a loopback address.
 ///
-/// No other name, since what one resolves to is up to whoever answers the lookup.
-fn names_this_machine(host: &str) -> bool {
+/// No other name, since what one resolves to is up to whoever answers the lookup. A bracketed IPv6
+/// literal is read without its brackets, and an IPv4-mapped loopback address counts.
+pub fn names_this_machine(host: &str) -> bool {
     let host = host
         .strip_prefix('[')
         .and_then(|inner| inner.strip_suffix(']'))
@@ -2660,10 +2832,15 @@ mod tests {
         };
 
         // Every status a server can send, so a status added to the set or dropped from it is
-        // named here: 501 and 505 are server statuses that will not change on a second try, and
-        // 403 and 451 are refusals.
+        // named here: 501 and 505 are server statuses that will not change on a second try, 403
+        // and 451 are refusals, and 525 and 526 are a certificate the origin presents that a second
+        // try meets again. 520 to 524 are what a proxy in front of a service answers when the
+        // service behind it is unreachable or slow.
         let retryable: Vec<u16> = (100..=599).filter(|status| at(*status)).collect();
-        assert_eq!(retryable, [408, 429, 500, 502, 503, 504]);
+        assert_eq!(
+            retryable,
+            [408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]
+        );
     }
 
     /// NET-12: nothing of a refusal's body is in the failure's words, its debug form or the
@@ -2681,8 +2858,13 @@ mod tests {
             )),
         };
 
-        let fields = failure_fields("https://example.com/", &error, Duration::ZERO)
-            .expect("a status is a failure to log");
+        let fields = failure_fields(
+            "https://example.com/",
+            Purpose::Unlabelled,
+            &error,
+            Duration::ZERO,
+        )
+        .expect("a status is a failure to log");
         let logged = format!("{fields:?}");
         for shown in [error.to_string(), format!("{error:?}"), logged.clone()] {
             assert!(!shown.contains("SERVERBODY"), "{shown}");
@@ -2701,14 +2883,22 @@ mod tests {
         let stopped = EgressError::Stopped {
             url: "https://example.com/".to_string(),
         };
-        assert!(failure_fields("https://example.com/", &stopped, Duration::ZERO).is_none());
+        let failed = |error: &EgressError| {
+            failure_fields(
+                "https://example.com/",
+                Purpose::Unlabelled,
+                error,
+                Duration::ZERO,
+            )
+        };
+        assert!(failed(&stopped).is_none());
         let refused = EgressError::Status {
             url: "https://example.com/".to_string(),
             status: 503,
             retry_after: None,
             body: None,
         };
-        assert!(failure_fields("https://example.com/", &refused, Duration::ZERO).is_some());
+        assert!(failed(&refused).is_some());
     }
 
     /// A request that fails is written to the diagnostic log as the host, the kind of failure and
@@ -2760,7 +2950,8 @@ mod tests {
             &mut policy,
             Request::get(format!(
                 "http://user:hunter2@127.0.0.1:{port}/private/path?token=abc"
-            )),
+            ))
+            .for_purpose(Purpose::ModelListing),
             Label::untrusted_public(),
         );
         assert!(matches!(
@@ -2781,9 +2972,105 @@ mod tests {
             log.contains("status=503") && log.contains("kind=status"),
             "{log}"
         );
+        assert!(log.contains("purpose=model_listing"), "{log}");
         for leaked in ["hunter2", "private", "token", "SERVERBODY", "Unavailable"] {
             assert!(!log.contains(leaked), "{leaked} reached the log: {log}");
         }
+    }
+
+    /// Every request the caller does not label is written with the word that says so, so a failure
+    /// of one is told from a request the caller labelled and the line always holds the field.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_request_with_no_purpose_is_written_with_the_unlabelled_word() {
+        let error = EgressError::Status {
+            url: "https://example.com/".to_string(),
+            status: 404,
+            retry_after: None,
+            body: None,
+        };
+        let unlabelled = Request::get("https://example.com/");
+        assert_eq!(unlabelled.purpose, Purpose::Unlabelled);
+        assert_eq!(
+            Request::post("https://example.com/", Vec::new()).purpose,
+            Purpose::Unlabelled
+        );
+        let fields = failure_fields(
+            "https://example.com/",
+            unlabelled.purpose,
+            &error,
+            Duration::ZERO,
+        )
+        .expect("a status is a failure to log");
+        let logged = format!("{fields:?}");
+        assert!(logged.contains("unlabelled"), "{logged}");
+    }
+
+    /// The words are what the log-review skill reads as a word (`[a-z_]+`), and no two purposes
+    /// share one, so a line names exactly one of them.
+    #[test]
+    fn every_purpose_is_a_distinct_lower_case_word() {
+        let mut seen = std::collections::HashSet::new();
+        for purpose in Purpose::ALL {
+            let word = purpose.word();
+            assert!(
+                !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "{word}"
+            );
+            assert!(seen.insert(word), "{word} names two purposes");
+        }
+    }
+
+    /// The purpose is the caller's and belongs to the request, so a redirect to a hop that fails
+    /// is written with the purpose the caller gave, against the host the caller asked.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_failure_after_a_redirect_keeps_the_callers_purpose_and_host() {
+        let _held = DIAG_LOG.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().expect("a scratch directory");
+        bravebot_diag::configure(bravebot_diag::Level::Error, Some(tmp.path().to_path_buf()));
+        let unavailable =
+            "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_string();
+        let (port, _) = serve_counting(vec![redirect("/second"), unavailable]);
+        let egress = Egress::with_transport(
+            Timeouts::default(),
+            &Transport::stated(TrustRoots::Bundled, None, None),
+        );
+        let outcome = fetched(
+            &egress,
+            Request::get(format!("http://127.0.0.1:{port}/first"))
+                .for_purpose(Purpose::AccountModelListing),
+        );
+        let lines: Vec<String> = std::fs::read_dir(tmp.path().join(bravebot_diag::DIRECTORY))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .flat_map(|e| {
+                        std::fs::read_to_string(e.path())
+                            .unwrap_or_default()
+                            .lines()
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        bravebot_diag::configure(bravebot_diag::Level::Error, None);
+
+        assert!(
+            matches!(outcome, Err(EgressError::Status { status: 503, .. })),
+            "{outcome:?}"
+        );
+        let ours: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains(&format!("host=127.0.0.1:{port}")))
+            .collect();
+        assert_eq!(ours.len(), 1, "{lines:?}");
+        assert!(
+            ours[0].contains("purpose=account_model_listing") && ours[0].contains("status=503"),
+            "{ours:?}"
+        );
     }
 
     /// An interrupted read is repeated and the body goes on, so it is not where the body failed
@@ -2831,6 +3118,7 @@ mod tests {
                 error: std::io::ErrorKind::ConnectionReset,
             }),
             url: "http://repeated.example/page".into(),
+            purpose: Purpose::Reply,
             status: 200,
             started: std::time::Instant::now(),
             cancel: None,
@@ -2878,6 +3166,7 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
             lines[0].contains("ERROR net.fetch host=repeated.example kind=transport")
+                && lines[0].contains("purpose=reply")
                 && lines[0].contains("status=200"),
             "{lines:?}"
         );
@@ -3273,6 +3562,213 @@ mod tests {
         let outcome = egress.fetch(&mut policy, request, Label::untrusted_public());
         policy.fetch_finished();
         outcome
+    }
+
+    /// A listener that records, for each connection, the request head and body it was sent, so a
+    /// test can tell no connection from a connection that sent nothing, and read what was sent. It
+    /// answers each with a JSON reply.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn serve_recording() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .expect("timeout");
+                let mut raw = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !raw.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+                    raw.push(byte[0]);
+                }
+                record
+                    .lock()
+                    .expect("lock")
+                    .push(String::from_utf8_lossy(&raw).into_owned());
+                drop(stream.write_all(page("{}").as_bytes()));
+            }
+        });
+        (port, seen)
+    }
+
+    /// A POST carrying a credential, as the voice mint request is, sent as a request that is not a
+    /// fetch in flight and then as a fetch in flight, since the egress sends them on different agents.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn posted_both_ways(egress: &Egress, url: &str) -> [Result<Response, EgressError>; 2] {
+        let post = || {
+            Request::post(url.to_string(), b"{}".to_vec())
+                .header("authorization", "Bearer sk-long-lived")
+                .refusing_redirects()
+        };
+        let mut routing = bravebot_core::policy::Routing::new();
+        routing.insert_trusted("task", "mint a client secret");
+        let mut sink = bravebot_core::event::NullSink;
+        let Ok(mut policy) = bravebot_core::policy::Policy::begin(
+            routing,
+            bravebot_core::policy::ReleasePlan::new(),
+            bravebot_core::capability::CapabilitySet::from_iter([
+                bravebot_core::capability::Capability::WebFetch,
+            ]),
+            &mut sink,
+        ) else {
+            panic!("policy begins");
+        };
+        let not_in_flight = egress.fetch(&mut policy, post(), Label::untrusted_public());
+        [not_in_flight, fetched(egress, post())]
+    }
+
+    /// NET-13: the request that mints a voice secret carries the long-lived key in the clear, so
+    /// [`Egress::direct_loopback`] is made direct and reaches the host. Rejects an implementation
+    /// that builds it from the transport as it is, which sends the request to the proxy the
+    /// environment names unless `NO_PROXY` lists the host, and an empty `NO_PROXY` lists none. The
+    /// control line holds that the same transport would send an ordinary egress's request to the
+    /// proxy, so a stand-in proxy that was never dialed is a result and not an unused fixture.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_direct_loopback_request_goes_to_its_host_and_never_to_a_proxy() {
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        proxy.set_nonblocking(true).expect("nonblocking");
+        let proxy_uri = format!(
+            "http://127.0.0.1:{}",
+            proxy.local_addr().expect("addr").port()
+        );
+        for no_proxy in [None, Some(""), Some("unrelated.example.test")] {
+            let transport = Transport::stated(TrustRoots::Bundled, Some(&proxy_uri), no_proxy);
+            let (port, seen) = serve_recording();
+            let url = format!("http://127.0.0.1:{port}/v1/realtime/client_secrets");
+            assert!(
+                Egress::with_transport(Timeouts::default(), &transport).proxied(&url),
+                "{no_proxy:?}: the fixture must put a proxy in front of the host"
+            );
+
+            let egress = Egress::direct_loopback_through(
+                Timeouts::default(),
+                &transport,
+                ureq::unversioned::resolver::DefaultResolver::default,
+            );
+            for (way, outcome) in ["not in flight", "in flight"]
+                .into_iter()
+                .zip(posted_both_ways(&egress, &url))
+            {
+                assert!(outcome.is_ok(), "{no_proxy:?}, {way}: {outcome:?}");
+            }
+            let heads = seen.lock().expect("lock").clone();
+            assert_eq!(heads.len(), 2, "{no_proxy:?}: {heads:?}");
+            assert!(
+                heads
+                    .iter()
+                    .all(|head| head.starts_with("POST /v1/realtime/client_secrets ")
+                        && head
+                            .to_ascii_lowercase()
+                            .contains("authorization: bearer sk-long-lived")),
+                "{no_proxy:?}: {heads:?}"
+            );
+            assert_eq!(
+                proxy.accept().expect_err("the proxy was dialed").kind(),
+                std::io::ErrorKind::WouldBlock,
+                "{no_proxy:?}: a request meant for this machine was sent to the proxy"
+            );
+        }
+    }
+
+    /// NET-13: a host that resolves to an address off loopback, or to one off loopback among
+    /// loopback ones, is refused before a connection is made, so the key is never written to it. The
+    /// listener is on loopback and the resolver's answer holds a loopback address, so an
+    /// implementation that connects to the first or to any loopback address of the answer, or that
+    /// admits every address, reaches it and the recorded request is not empty. A host written as an
+    /// address is held to the same rule, which rejects an implementation that lets a literal through
+    /// as the fetch guard does.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_direct_loopback_request_to_a_host_off_loopback_is_refused_before_a_connection() {
+        for answer in [
+            vec!["198.51.100.10"],
+            vec!["127.0.0.1", "198.51.100.10"],
+            vec!["198.51.100.10", "127.0.0.1"],
+            vec!["::ffff:198.51.100.10"],
+            vec!["10.1.2.3"],
+        ] {
+            let (port, seen) = serve_recording();
+            let lookups = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let answers: Vec<std::net::IpAddr> = answer.iter().copied().map(ip).collect();
+            let counted = lookups.clone();
+            let egress = Egress::direct_loopback_through(
+                Timeouts::default(),
+                &Transport::stated(TrustRoots::Bundled, None, None),
+                move || Answers {
+                    lookups: counted.clone(),
+                    answers: vec![answers.clone()],
+                },
+            );
+            let url = format!("http://voice.example.test:{port}/v1/realtime/client_secrets");
+            for (way, outcome) in ["not in flight", "in flight"]
+                .into_iter()
+                .zip(posted_both_ways(&egress, &url))
+            {
+                assert!(
+                    matches!(&outcome, Err(EgressError::AddressRefused { .. })),
+                    "{answer:?}, {way}: {outcome:?}"
+                );
+            }
+            assert_eq!(lookups.load(std::sync::atomic::Ordering::SeqCst), 2);
+            // Waits for the listener thread to accept and record a connection that a refused fetch
+            // might have opened anyway: `serve_recording` records on its own thread, as
+            // `a_direct_loopback_request_reaches_a_name_that_resolves_to_loopback` shows. No signal
+            // exists for "no connection will come", so a delay is all a no-request test can use.
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(
+                seen.lock().expect("lock").is_empty(),
+                "{answer:?}: the host was connected to"
+            );
+        }
+
+        let egress = Egress::direct_loopback_through(
+            Timeouts::default(),
+            &Transport::stated(TrustRoots::Bundled, None, None),
+            ureq::unversioned::resolver::DefaultResolver::default,
+        );
+        for url in [
+            "http://198.51.100.10:9/v1/realtime/client_secrets",
+            "http://[::ffff:198.51.100.10]:9/v1/realtime/client_secrets",
+            "http://[2001:db8::1]:9/v1/realtime/client_secrets",
+        ] {
+            for (way, outcome) in ["not in flight", "in flight"]
+                .into_iter()
+                .zip(posted_both_ways(&egress, url))
+            {
+                assert!(
+                    matches!(&outcome, Err(EgressError::AddressRefused { .. })),
+                    "{url}, {way}: {outcome:?}"
+                );
+            }
+        }
+    }
+
+    /// NET-13: the refusal is of an address and not of a name, so a host that resolves to loopback
+    /// only, in either spelling of it, is reached. Rejects an implementation that refuses every name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_direct_loopback_request_reaches_a_name_that_resolves_to_loopback() {
+        let (port, seen) = serve_recording();
+        let egress = Egress::direct_loopback_through(
+            Timeouts::default(),
+            &Transport::stated(TrustRoots::Bundled, None, None),
+            || Answers {
+                lookups: std::sync::Arc::default(),
+                answers: vec![vec![ip("127.0.0.1"), ip("::ffff:127.0.0.1")]],
+            },
+        );
+        let url = format!("http://localhost.example.test:{port}/v1/realtime/client_secrets");
+        for (way, outcome) in ["not in flight", "in flight"]
+            .into_iter()
+            .zip(posted_both_ways(&egress, &url))
+        {
+            assert!(outcome.is_ok(), "{way}: {outcome:?}");
+        }
+        assert_eq!(seen.lock().expect("lock").len(), 2);
     }
 
     #[test]
@@ -3709,8 +4205,13 @@ mod tests {
         assert!(!error.is_transient());
         let text = error.to_string();
         assert!(text.contains("http://docs.example.com/"));
-        let fields = failure_fields("http://docs.example.com/", &error, Duration::ZERO)
-            .expect("a refusal is logged");
+        let fields = failure_fields(
+            "http://docs.example.com/",
+            Purpose::PageFetch,
+            &error,
+            Duration::ZERO,
+        )
+        .expect("a refusal is logged");
         assert!(fields.iter().any(
             |(name, value)| *name == "kind" && format!("{value:?}").contains("address_refused")
         ));

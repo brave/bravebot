@@ -837,6 +837,7 @@ pub(super) fn run_turn_animated(
     // Held by the record, which is written after the turn, so a resume does not inject again.
     if let Some(decisions) = &finished.decisions {
         stored.set_injected_facts(decisions.injected_facts.clone());
+        stored.set_loaded_tools(decisions.loaded_tools.clone());
     }
     // And what every turn did, so a resume can say what was left open (OPEN-6).
     let mut whole = session.work();
@@ -930,6 +931,7 @@ pub(super) fn finish_turn(
             asked_about,
             exposed,
             injected_facts: _,
+            loaded_tools: _,
             // Applied to the record above, before the turn was classified.
             links: _,
         }) => Carried {
@@ -1040,6 +1042,7 @@ pub(super) fn with_session_style(task: Task, session: &Session) -> Task {
 /// number in a command the planner writes is read as belonging to it (PANEL-16).
 pub(super) fn with_own_repository(task: Task, session: &Session) -> Task {
     use bravebot_agent::links::LinkKind;
+    let task = task.with_held_links(session.held_links());
     match session
         .own_reference(LinkKind::PullRequest)
         .or_else(|| session.own_reference(LinkKind::Issue))
@@ -1413,6 +1416,10 @@ pub(super) enum Wrote {
     ThePerson,
     /// This program, carrying the work on towards a condition the person set.
     TheDriver,
+    /// A task a voice model handed over from microphone audio, which the person confirmed with a
+    /// key before the turn began. No `@path` in it vouches for a file, as with [`Wrote::TheDriver`],
+    /// and the planner is told the words are the voice model's.
+    AVoiceModel,
 }
 
 /// Whose line the prompt `App::submit` was handed is, which decides whether a `@path` in it
@@ -1579,6 +1586,9 @@ pub(super) fn the_turn_task(
         // The kept facts already put in front of the planner on this session, so one is injected
         // once (RECALL-9).
         .with_injected_facts(stored.injected_facts().clone())
+        // The tools the planner loaded with `load_tool` on this session, so each is offered from
+        // the first request (TOOL-8).
+        .with_loaded_tools(stored.loaded_tools().to_vec())
         // The servers the session started, with a grant naming each. Their tools are offered once
         // a person has read the list, which the turn puts to them before it plans (SERVERS-8).
         .with_mcp(session.servers.session.clone())
@@ -1597,7 +1607,11 @@ pub(super) fn the_turn_task(
         workspace.root(),
         &workspace.reference_sources(),
     );
-    if session.take_driver_prompt() || wrote == Wrote::TheDriver {
+    if wrote == Wrote::AVoiceModel {
+        // Taken too, so a pending driver prompt is not left for the next turn.
+        let _ = session.take_driver_prompt();
+        task = task.from_a_voice_task();
+    } else if session.take_driver_prompt() || wrote == Wrote::TheDriver {
         task = task.written_by_the_driver();
     }
     if std::mem::take(&mut session.board_release) {
@@ -1673,7 +1687,7 @@ pub(super) fn named_by_the_person(
                 sessions: names.sessions(),
             }
         }
-        Wrote::TheDriver => NamesRead {
+        Wrote::TheDriver | Wrote::AVoiceModel => NamesRead {
             files: Vec::new(),
             sessions: Vec::new(),
         },
@@ -1768,7 +1782,7 @@ pub(super) fn with_mcp_prompt(
     prompt: &str,
     wrote: Wrote,
 ) -> Task {
-    if wrote == Wrote::TheDriver {
+    if wrote != Wrote::ThePerson {
         return task;
     }
     let Some(asked) = session

@@ -246,12 +246,13 @@ NUMBERS = {
     "ten": 10,
     "eleven": 11,
     "twelve": 12,
+    "thirteen": 13,
 }
 PLACES = re.compile(
     r"\b(" + "|".join(NUMBERS) + r")\s+places?\s+(?:in|do|that)", re.IGNORECASE
 )
-# How the public page counts them: `## Twelve deliberate exceptions`, and a sentence saying that
-# bytes nobody vouched for decide something "in twelve places".
+# How the public page counts them: `## Thirteen deliberate exceptions`, and a sentence saying that
+# bytes nobody vouched for decide something "in thirteen places".
 EXCEPTIONS_HEADING = re.compile(
     r"^#{1,6}\s+(" + "|".join(NUMBERS) + r")\s+deliberate\s+exceptions\b", re.IGNORECASE
 )

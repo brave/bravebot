@@ -38,6 +38,8 @@ bravebot-stamp = { path = "../stamp" }
 bravebot-update = { path = "../update" }
 # The daily usage ping, sent once the session has said the notice.
 bravebot-usage-ping = { path = "../usage-ping" }
+# Live voice-to-voice session support (OpenAI Realtime + native audio I/O).
+bravebot-voice = { path = "../voice" }
 image = { workspace = true }
 ratatui = { workspace = true }
 ratatui-image = { workspace = true }

@@ -166,6 +166,18 @@ impl Kind {
         }
     }
 
+    /// [`Kind::rounds`] held to `ceiling`, the most rounds the person's `maxDelegateRounds`
+    /// setting lets any delegate make (DELEGATE-6). A ceiling at or above the kind's own changes
+    /// nothing, so the setting at its default leaves every kind with the figure above.
+    pub fn rounds_within(self, ceiling: usize) -> usize {
+        self.rounds().min(ceiling)
+    }
+
+    /// [`Kind::most_rounds`] held to `ceiling`, as [`Kind::rounds_within`] holds the kind's own.
+    pub fn most_rounds_within(self, ceiling: usize) -> usize {
+        self.most_rounds().min(ceiling)
+    }
+
     /// What to tell the planner this kind is for, in the tool's own schema.
     ///
     /// One text for every run, and it says what the kind does without regard to what the run
@@ -210,7 +222,7 @@ impl std::fmt::Display for Kind {
 /// definition naming one of them is answered by the same set the tool list is built from.
 ///
 /// `spawn_agent` is not here. Whether a delegate may delegate is a question about where it sits,
-/// not about what it is, so it is answered by [`MAX_DEPTH`] rather than by name.
+/// not about what it is, so it is answered by the turn's depth figure ([`Tree::depth_ceiling`]) rather than by name.
 pub const NEVER_DELEGATED: [&str; 15] = [
     "team_board",
     "ask_user",
@@ -533,16 +545,29 @@ impl Definition {
     /// How many rounds its delegate may make: the number it asked for held to its kind's
     /// ceiling, or its kind's own where it asked for none.
     pub fn rounds(&self) -> usize {
+        self.rounds_within(usize::MAX)
+    }
+
+    /// [`Definition::rounds`] with the kind's own figure and ceiling both held to `ceiling`, the
+    /// turn's `maxDelegateRounds` (DELEGATE-6). The number it asked for is held to the lower of
+    /// its kind's ceiling and `ceiling`.
+    pub fn rounds_within(&self, ceiling: usize) -> usize {
         match self.rounds {
-            Some(asked) => asked.min(self.kind.most_rounds()),
-            None => self.kind.rounds(),
+            Some(asked) => asked.min(self.kind.most_rounds_within(ceiling)),
+            None => self.kind.rounds_within(ceiling),
         }
     }
 
     /// The number it asked for where that is above its kind's ceiling, for whoever wrote it to
     /// be told the delegate is held to less.
     pub fn rounds_beyond_its_kind(&self) -> Option<usize> {
-        self.rounds.filter(|&asked| asked > self.kind.most_rounds())
+        self.rounds_beyond_within(usize::MAX)
+    }
+
+    /// [`Definition::rounds_beyond_its_kind`] where the ceiling is also held to `ceiling`.
+    pub fn rounds_beyond_within(&self, ceiling: usize) -> Option<usize> {
+        self.rounds
+            .filter(|&asked| asked > self.kind.most_rounds_within(ceiling))
     }
 
     /// Ask for this many rounds, which its kind's ceiling still holds.
@@ -804,6 +829,12 @@ pub struct Narrowing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Definitions {
     entries: Vec<Definition>,
+    /// The most rounds any delegate of the turn may make, from the person's `maxDelegateRounds`
+    /// setting (DELEGATE-6). Set by [`crate::policy::Policy::install_delegates`] from the tree the
+    /// turn's policy carries, so it is the figure the kernel holds a delegate to and is here only
+    /// for what is told about it: the limit a kind is described with and the notice that a
+    /// definition's `rounds:` was held.
+    rounds_ceiling: usize,
 }
 
 impl Default for Definitions {
@@ -814,11 +845,26 @@ impl Default for Definitions {
                 .iter()
                 .map(|name| Definition::of_kind(Kind::from_name(name).expect("enumerated")))
                 .collect(),
+            rounds_ceiling: DEFAULT_ROUNDS_CEILING,
         }
     }
 }
 
 impl Definitions {
+    /// The same set told the turn's rounds ceiling, which a figure of zero leaves at
+    /// [`DEFAULT_ROUNDS_CEILING`].
+    pub fn held_to_rounds(mut self, ceiling: usize) -> Self {
+        self.rounds_ceiling = Some(ceiling)
+            .filter(|ceiling| *ceiling > 0)
+            .unwrap_or(DEFAULT_ROUNDS_CEILING);
+        self
+    }
+
+    /// The most rounds any delegate of the turn this set belongs to may make.
+    pub fn rounds_ceiling(&self) -> usize {
+        self.rounds_ceiling
+    }
+
     /// Add one, replacing any of the same name and never widening what that name reaches.
     ///
     /// Later wins, and discovery visits the built-in kinds, then the user's own directory, then
@@ -950,6 +996,7 @@ impl Definitions {
     /// `reader` alone has no `worker` to start.
     pub fn only(&self, names: &[String]) -> Self {
         Self {
+            rounds_ceiling: self.rounds_ceiling,
             entries: self
                 .entries
                 .iter()
@@ -986,7 +1033,10 @@ impl Definitions {
         if reached.is_empty() {
             return self.clone();
         }
-        Self { entries: reached }
+        Self {
+            entries: reached,
+            rounds_ceiling: self.rounds_ceiling,
+        }
     }
 
     /// Whether a definition may go by this name, which is any name but a kind's own.
@@ -1041,12 +1091,18 @@ impl Definitions {
     }
 }
 
-/// How far below the turn a delegate may sit.
+/// How far below the turn a delegate may sit where the settings name no other figure.
 ///
 /// A delegate this deep is offered no way to delegate, and the kernel refuses one that asks
 /// anyway. Three because that is as deep as a sub-task of a sub-task needs to go to fan out its
-/// reads.
-pub const MAX_DEPTH: usize = 3;
+/// reads. The `maxDelegateDepth` setting names another figure, which the turn's tree carries
+/// ([`Tree::depth_ceiling`]) and which is never above [`MOST_DEPTH`].
+pub const DEFAULT_DEPTH_CEILING: usize = 3;
+
+/// How far below the turn a delegate may ever sit, whatever the settings say: the room a
+/// [`DelegateId`] has for the positions of its path. Equal to the most `maxDelegateDepth` accepts,
+/// `bravebot_config::MOST_MAX_DELEGATE_DEPTH`, which a test in the agent crate pins.
+pub const MOST_DEPTH: usize = 8;
 
 /// How many delegates one turn's whole tree may hold running at once, where the settings name no
 /// other figure.
@@ -1057,6 +1113,11 @@ pub const MAX_DEPTH: usize = 3;
 /// many going at once. Six delegates that each hand four to six parts to nested readers need 30 to
 /// 42 places together, which this holds with room over.
 pub const DEFAULT_MAX_RUNNING_DELEGATES: u32 = 64;
+
+/// The most rounds any delegate may make where the settings name no other figure: the most the
+/// widest kind may be given ([`Kind::most_rounds`] of a worker), which is also the bound of a turn
+/// nobody is watching. The `maxDelegateRounds` setting can only lower it (DELEGATE-6).
+pub const DEFAULT_ROUNDS_CEILING: usize = 200;
 
 /// Which delegate a record is about.
 ///
@@ -1074,20 +1135,21 @@ pub const DEFAULT_MAX_RUNNING_DELEGATES: u32 = 64;
 /// one, so the zeros past a path's end sort a parent before its children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DelegateId {
-    path: [u32; MAX_DEPTH],
+    path: [u32; MOST_DEPTH],
     depth: u8,
 }
 
 impl DelegateId {
     /// The `n`th delegate of a turn, counting from one.
     pub fn nth(n: u32) -> Self {
-        let mut path = [0; MAX_DEPTH];
+        let mut path = [0; MOST_DEPTH];
         path[0] = n;
         Self { path, depth: 1 }
     }
 
     /// The delegate a [`Display`](std::fmt::Display) spelling names, `d2.1` and the like, or nothing
-    /// for any other text, a position of zero or a path deeper than [`MAX_DEPTH`].
+    /// for any other text, a position of zero or a path deeper than [`MOST_DEPTH`]. A path deeper than
+    /// the turn's own figure is still a path: which depths a turn allows is the tree's to say.
     ///
     /// For a record that wrote the number down: what it reads back is checked as a path, not
     /// trusted as one.
@@ -1108,7 +1170,7 @@ impl DelegateId {
         text.parse().ok().filter(|position| *position > 0)
     }
 
-    /// The `n`th delegate this one spawned, or nothing where this one sits at [`MAX_DEPTH`].
+    /// The `n`th delegate this one spawned, or nothing where this one sits at [`MOST_DEPTH`].
     pub fn child(self, n: u32) -> Option<Self> {
         let at = usize::from(self.depth);
         let mut path = self.path;
@@ -1134,6 +1196,13 @@ impl DelegateId {
         self.depth > other.depth && self.path[..other.depth()] == other.path[..other.depth()]
     }
 }
+
+/// The number a server declared to ask for it is told for the turn's own planner (SERVERS-31).
+///
+/// The turn is no delegate, and [`DelegateId`] cannot spell it: a position counts from one, and
+/// `parse` refuses zero. The word is not `d` and digits, so it is never read back as a delegate's
+/// number.
+pub const TURN_NUMBER: &str = "turn";
 
 /// How a planner names one when it asks about it again, and how a record names the run it
 /// belongs to.
@@ -1166,15 +1235,35 @@ struct Places {
     /// starts (DELEGATE-36). Carried here so every delegate of the tree reads the turn's figure and
     /// none can set its own.
     swarm: bool,
+    /// The most characters a message between delegates of the team may hold, read once from the
+    /// person's settings when the turn starts. Carried here so every delegate of the tree reads the
+    /// turn's figure and none can set its own.
+    message_characters: usize,
+    /// The most rounds any delegate of the turn may make, read once from the person's
+    /// `maxDelegateRounds` setting when the turn starts (DELEGATE-6). Carried here so every
+    /// delegate of the tree reads the turn's figure and none can set its own.
+    rounds_ceiling: usize,
+    /// How far below the turn a delegate may sit, read once from the person's `maxDelegateDepth`
+    /// setting when the turn starts (DELEGATE-7). Carried here so every delegate of the tree reads
+    /// the turn's figure and none can set its own. Never above [`MOST_DEPTH`].
+    depth_ceiling: usize,
+    /// The names of the pools of slots the person's settings declare, read once when the turn
+    /// starts (DELEGATE-63). A board names a pool only from this set.
+    pools: std::collections::BTreeSet<String>,
 }
 
 impl Tree {
-    /// A tree that holds at most `bound` places at once.
+    /// A tree that holds at most `bound` places at once, with swarm mode off and the team message
+    /// bound at [`crate::message::MOST_CHARACTERS`].
     pub(crate) fn bounded(bound: u32) -> Self {
         Self(std::sync::Arc::new(Places {
             held: std::sync::atomic::AtomicU32::new(0),
             bound,
             swarm: false,
+            message_characters: crate::message::MOST_CHARACTERS,
+            rounds_ceiling: DEFAULT_ROUNDS_CEILING,
+            depth_ceiling: DEFAULT_DEPTH_CEILING,
+            pools: std::collections::BTreeSet::new(),
         }))
     }
 
@@ -1185,7 +1274,92 @@ impl Tree {
             held: std::sync::atomic::AtomicU32::new(0),
             bound: self.0.bound,
             swarm,
+            message_characters: self.0.message_characters,
+            rounds_ceiling: self.0.rounds_ceiling,
+            depth_ceiling: self.0.depth_ceiling,
+            pools: self.0.pools.clone(),
         }))
+    }
+
+    /// The same tree with no place held and `characters` as the most a team message may hold.
+    /// Made when a turn starts, before any delegate holds a place.
+    pub(crate) fn with_message_characters(&self, characters: usize) -> Self {
+        Self(std::sync::Arc::new(Places {
+            held: std::sync::atomic::AtomicU32::new(0),
+            bound: self.0.bound,
+            swarm: self.0.swarm,
+            message_characters: characters,
+            rounds_ceiling: self.0.rounds_ceiling,
+            depth_ceiling: self.0.depth_ceiling,
+            pools: self.0.pools.clone(),
+        }))
+    }
+
+    /// The same tree with no place held and `ceiling` as the most rounds any delegate may make.
+    /// Made when a turn starts, before any delegate holds a place.
+    pub(crate) fn with_rounds_ceiling(&self, ceiling: usize) -> Self {
+        Self(std::sync::Arc::new(Places {
+            held: std::sync::atomic::AtomicU32::new(0),
+            bound: self.0.bound,
+            swarm: self.0.swarm,
+            message_characters: self.0.message_characters,
+            rounds_ceiling: ceiling,
+            depth_ceiling: self.0.depth_ceiling,
+            pools: self.0.pools.clone(),
+        }))
+    }
+
+    /// The same tree with no place held and `ceiling` as how far below the turn a delegate may
+    /// sit, held to [`MOST_DEPTH`]. Made when a turn starts, before any delegate holds a place.
+    pub(crate) fn with_depth_ceiling(&self, ceiling: usize) -> Self {
+        Self(std::sync::Arc::new(Places {
+            held: std::sync::atomic::AtomicU32::new(0),
+            bound: self.0.bound,
+            swarm: self.0.swarm,
+            message_characters: self.0.message_characters,
+            rounds_ceiling: self.0.rounds_ceiling,
+            depth_ceiling: ceiling.min(MOST_DEPTH),
+            pools: self.0.pools.clone(),
+        }))
+    }
+
+    /// The same bound and swarm mode with no place held and `pools` as the pool names a board may
+    /// use (DELEGATE-63). Made when a turn starts, before any delegate holds a place.
+    pub(crate) fn with_pools(&self, pools: std::collections::BTreeSet<String>) -> Self {
+        Self(std::sync::Arc::new(Places {
+            held: std::sync::atomic::AtomicU32::new(0),
+            bound: self.0.bound,
+            swarm: self.0.swarm,
+            message_characters: self.0.message_characters,
+            rounds_ceiling: self.0.rounds_ceiling,
+            depth_ceiling: self.0.depth_ceiling,
+            pools,
+        }))
+    }
+
+    /// How far below the turn a delegate of the turn this tree belongs to may sit.
+    pub(crate) fn depth_ceiling(&self) -> usize {
+        self.0.depth_ceiling
+    }
+
+    /// The most rounds any delegate of the turn this tree belongs to may make.
+    pub(crate) fn rounds_ceiling(&self) -> usize {
+        self.0.rounds_ceiling
+    }
+
+    /// The most characters a team message of the turn this tree belongs to may hold.
+    pub(crate) fn message_characters(&self) -> usize {
+        self.0.message_characters
+    }
+
+    /// Whether `name` is a pool the person's settings declare.
+    pub(crate) fn has_pool(&self, name: &str) -> bool {
+        self.0.pools.contains(name)
+    }
+
+    /// The declared pool names, in order.
+    pub(crate) fn pool_names(&self) -> Vec<String> {
+        self.0.pools.iter().cloned().collect()
     }
 
     /// Whether the turn this tree belongs to runs in swarm mode.
@@ -1330,9 +1504,11 @@ pub struct DelegateSpec {
     /// The kind's own name where nothing was defined, so a session with no definition files
     /// describes its delegates exactly as it did before there were any.
     definition: String,
-    /// The model this delegate was requested to run on, where its definition named one.
+    /// The model this delegate was requested to run on, where the call or its definition named
+    /// one. The call's wins.
     model: Option<String>,
-    /// The effort level this delegate was requested to run at, where its definition named one.
+    /// The effort level this delegate was requested to run at, where the call or its definition
+    /// named one. The call's wins.
     effort: Option<String>,
     /// The tools its definition named, where it named any, already without the ones its kind
     /// does not reach.
@@ -1457,6 +1633,21 @@ impl DelegateSpec {
         self
     }
 
+    /// Run on the model and at the level the `spawn_agent` call named, in place of its
+    /// definition's, where the call named one (AGENT-9). `None` leaves the definition's.
+    ///
+    /// Set by the kernel from the call's own fields once the integrity gate has passed, never from
+    /// a word a delegate or a processor wrote.
+    pub(crate) fn chosen_by_call(mut self, model: Option<String>, effort: Option<String>) -> Self {
+        if model.is_some() {
+            self.model = model;
+        }
+        if effort.is_some() {
+            self.effort = effort;
+        }
+        self
+    }
+
     /// Meet the names its definition allowed it to start with those the run that started it may,
     /// so a list further down can shorten what is above it and never lengthen it (DELEGATE-30).
     pub(crate) fn spawning_within(mut self, above: Option<&[String]>) -> Self {
@@ -1477,13 +1668,14 @@ impl DelegateSpec {
         self.holds
     }
 
-    /// Whether it may spawn a delegate of its own: it sits above [`MAX_DEPTH`], and a definition
+    /// Whether it may spawn a delegate of its own: it sits above its turn's depth figure
+    /// ([`Tree::depth_ceiling`]), and a definition
     /// that named its tools named `spawn_agent` among them.
     ///
     /// Where it may not, it is offered no way to, and [`crate::policy::Policy::before_delegate`]
     /// refuses the call anyway.
     pub fn may_delegate(&self) -> bool {
-        self.id.depth() < MAX_DEPTH
+        self.id.depth() < self.tree().depth_ceiling()
             && !self.named_out_delegating()
             && !self.spawns.as_ref().is_some_and(Vec::is_empty)
     }
@@ -1507,12 +1699,14 @@ impl DelegateSpec {
         &self.definition
     }
 
-    /// The model this delegate was requested to run on, where its definition named one.
+    /// The model this delegate was requested to run on, where the call or its definition named
+    /// one.
     pub fn model(&self) -> Option<&str> {
         self.model.as_deref()
     }
 
-    /// The effort level this delegate was requested to run at, where its definition named one.
+    /// The effort level this delegate was requested to run at, where the call or its definition
+    /// named one.
     ///
     /// `None` is the level the spawning turn runs at.
     pub fn effort(&self) -> Option<&str> {
@@ -1616,11 +1810,34 @@ impl DelegateSpec {
             Some(tokens) => format!(" and {tokens} tokens"),
             None => String::new(),
         };
+        // What the call or the definition chose, where either did (DELEGATE-13, AGENT-9). A
+        // delegate that names neither runs on the turn's model and level, which the end record
+        // names (TRACE-8).
+        let chosen: Vec<String> = [("model", &self.model), ("effort", &self.effort)]
+            .into_iter()
+            .filter_map(|(field, value)| value.as_ref().map(|value| format!("{field} {value}")))
+            .collect();
+        let chosen = match chosen.is_empty() {
+            true => String::new(),
+            false => format!(", on {}", chosen.join(" at ")),
+        };
         format!(
-            "{} is {what} holding {held} for at most {} rounds{budget}",
+            "{} is {what} holding {held} for at most {} rounds{budget}{chosen}",
             self.id, self.rounds
         )
     }
+}
+
+/// The model and effort level the driver asked a delegate's requests to be answered on, as it
+/// resolved them when the delegate started (TRACE-8).
+///
+/// `model` is `None` where the delegate ran on the configured model, and `effort` where no level
+/// was asked for. The model that answered can differ, which the driver says elsewhere
+/// (DELEGATE-22).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RanOn {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// How a delegate's run ended, as the run that collected it knows it.
@@ -1818,7 +2035,8 @@ mod tests {
     }
 
     /// A record writes a delegate's number down and reads it back, and what it reads is checked as
-    /// a path: a position of zero, a sign, a path past the depth limit and stray text are none.
+    /// a path: a position of zero, a sign, a path past the deepest a turn may allow and stray text
+    /// are none.
     #[test]
     fn a_delegate_number_reads_back_as_it_is_spelled_and_nothing_else_does() {
         let nested = DelegateId::nth(2)
@@ -1839,7 +2057,7 @@ mod tests {
             "d.1",
             "D1",
             "1",
-            "d1.2.3.4",
+            "d1.2.3.4.5.6.7.8.9",
             "d1 ",
             "d99999999999",
         ] {
@@ -3044,6 +3262,51 @@ mod tests {
         assert!(!described.contains("check the diff"));
     }
 
+    /// DELEGATE-13. The start record names the model and effort the delegate's spec holds,
+    /// the call's where it chose them and the definition's otherwise, and says nothing of either
+    /// where neither chose one. Rejects: a description that leaves them out, and one that names
+    /// the definition's after a call replaced it.
+    #[test]
+    fn a_description_names_the_model_and_effort_the_spec_holds() {
+        let spec = |call: (Option<&str>, Option<&str>)| {
+            DelegateSpec::new(
+                DelegateId::nth(1),
+                &Definition::of_kind(Kind::Reader)
+                    .with_model("haiku")
+                    .with_effort("low"),
+                "check the diff",
+                Kind::Reader.capabilities(),
+                60,
+                a_place(),
+            )
+            .chosen_by_call(call.0.map(str::to_string), call.1.map(str::to_string))
+            .describe()
+        };
+        let defined = spec((None, None));
+        assert!(
+            defined.ends_with(", on model haiku at effort low"),
+            "the definition's model and effort are not named: {defined}"
+        );
+        let called = spec((Some("opus"), Some("xhigh")));
+        assert!(
+            called.ends_with(", on model opus at effort xhigh") && !called.contains("haiku"),
+            "the call's model and effort are not the ones named: {called}"
+        );
+        let plain = DelegateSpec::new(
+            DelegateId::nth(1),
+            &Definition::of_kind(Kind::Reader),
+            "check the diff",
+            Kind::Reader.capabilities(),
+            60,
+            a_place(),
+        )
+        .describe();
+        assert!(
+            !plain.contains("model") && !plain.contains("effort"),
+            "{plain}"
+        );
+    }
+
     /// The spec carries the tools its definition named, already without the ones its kind cannot
     /// reach, so nothing downstream has to know what a kind reaches to keep the narrowing.
     #[test]
@@ -3496,9 +3759,9 @@ mod tests {
         assert_eq!([second, beneath, deepest].map(DelegateId::depth), [1, 2, 3]);
         assert_eq!(deepest.position(), 3);
         assert_eq!(
-            deepest.child(1),
-            None,
-            "a delegate {MAX_DEPTH} below the turn was given a number for a child"
+            deepest.child(1).map(|id| id.to_string()).as_deref(),
+            Some("d2.1.3.1"),
+            "the number of a child does not depend on the turn's depth figure"
         );
 
         assert_ne!(beneath, DelegateId::nth(1), "d2.1 and d1 are one number");
@@ -3508,6 +3771,51 @@ mod tests {
             "d2.1.3 and d2.3 are one number"
         );
         assert!(second < beneath && beneath < DelegateId::nth(3));
+    }
+
+    /// An id has room for the deepest path the settings allow and no more: a path of `MOST_DEPTH`
+    /// positions is parsed and spelled back as it was, and one position more is no id. The room
+    /// equals the most `maxDelegateDepth` accepts, so no figure the person sets overruns it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_id_holds_a_path_as_deep_as_the_most_depth_and_no_deeper() {
+        let mut id = DelegateId::nth(1);
+        for position in 2..=u32::try_from(MOST_DEPTH).expect("small") {
+            id = id.child(position).expect("room for the most depth");
+        }
+        assert_eq!(id.depth(), MOST_DEPTH);
+        assert_eq!(id.to_string(), "d1.2.3.4.5.6.7.8");
+        assert_eq!(DelegateId::parse(&id.to_string()), Some(id));
+        assert_eq!(
+            id.child(1),
+            None,
+            "a child past the most depth was numbered"
+        );
+        assert_eq!(DelegateId::parse("d1.2.3.4.5.6.7.8.9"), None);
+        assert_eq!(DelegateId::parse("d1.1.1.1.1.1.1.1.1"), None);
+        // Numbers already written down read back as they did.
+        for (text, depth) in [("d2", 1), ("d2.1", 2), ("d2.1.3", 3), ("d7.7.7.7.7", 5)] {
+            let parsed = DelegateId::parse(text).expect(text);
+            assert_eq!((parsed.to_string().as_str(), parsed.depth()), (text, depth));
+        }
+    }
+
+    /// The default figure is the one every turn has always had, and a figure set on a tree is held
+    /// to the room an id has, so the tree can never allow a delegate no id can number.
+    #[test]
+    fn a_trees_depth_figure_defaults_to_three_and_is_held_to_the_most_depth() {
+        assert_eq!(DEFAULT_DEPTH_CEILING, 3);
+        assert_eq!(Tree::default().depth_ceiling(), 3);
+        assert_eq!(Tree::bounded(4).with_depth_ceiling(5).depth_ceiling(), 5);
+        assert_eq!(
+            Tree::bounded(4).with_depth_ceiling(500).depth_ceiling(),
+            MOST_DEPTH
+        );
+        // Every rebuild of a tree carries the figure on.
+        let set = Tree::bounded(4).with_depth_ceiling(2);
+        assert_eq!(set.with_swarm(true).depth_ceiling(), 2);
+        assert_eq!(set.with_message_characters(10).depth_ceiling(), 2);
+        assert_eq!(set.with_rounds_ceiling(10).depth_ceiling(), 2);
     }
 
     /// Beneath means spawned by, at any distance. A sibling, the run itself and anything above
