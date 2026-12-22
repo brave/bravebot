@@ -1090,6 +1090,10 @@ impl Joined {
 /// desktop bridge sends them to the window as one sentence
 /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)), so both say one failure in the same
 /// words.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sentence for each category, then the remedy each category ends with"
+)]
 pub fn failure_words(
     diagnosis: bravebot_agent::Diagnosis,
     cut_off: Option<&bravebot_aichat::CutOff>,
@@ -1107,6 +1111,7 @@ pub fn failure_words(
     let no_endpoint = names_no_endpoint_at_the_gateway(diagnosis);
     let what: std::borrow::Cow<'_, str> = match diagnosis.category {
         Category::Unauthorized => t!(failure_unauthorized).into(),
+        Category::Billing => t!(failure_billing).into(),
         // The wait is a bounded number the network layer parsed, said in minutes rounded up so a
         // limit that lifts in seconds is not read as one that has already lifted.
         Category::RateLimited => match diagnosis.retry_after {
@@ -1238,6 +1243,12 @@ pub fn failure_words(
             t!(failure_unauthorized_next).into()
         };
         said = joined.next(said, &next);
+    }
+    // An account with no credit or at its spending limit ends with where that is changed, in
+    // general words, and the command that shows the key in use. Chosen by the category alone, and
+    // nothing the service wrote is in it (BACKEND-37).
+    if diagnosis.category == Category::Billing {
+        said = joined.next(said, t!(failure_billing_next));
     }
     said
 }
@@ -5601,6 +5612,7 @@ mod tests {
         }
         for category in [
             Category::Unauthorized,
+            Category::Billing,
             Category::RateLimited,
             Category::Unavailable,
             Category::Refused,
@@ -6025,7 +6037,9 @@ mod tests {
 
     /// BACKEND-37: an unauthorized failure names the commands that show the credential and the
     /// endpoint, in the driver's own words, after the status and the count of tries. A failure of
-    /// any of the other eleven categories names neither command.
+    /// any of the categories the test lists below names neither command. A billing failure names
+    /// `bravebot auth status` with its own next step, and a refused or unrecognised failure names
+    /// `bravebot doctor` with its own, so neither is in that list.
     ///
     /// The regressions it rejects are a remedy added to every category, one dropped when the
     /// status or the count is present, and one placed before the status.
@@ -6212,6 +6226,73 @@ mod tests {
         let cut_off = failure_reason(Diagnosis::of(Category::Incomplete), None);
         assert!(!said.contains("stopped before"), "{said}");
         assert!(!cut_off.contains("recognise"), "{cut_off}");
+    }
+
+    /// BACKEND-37: an account with no credit or at its spending limit is said in its own sentence,
+    /// with the status where it is known, then the billing page in general words and
+    /// `bravebot auth status`, in the terminal's sentences and in the desktop's one sentence. It
+    /// names no model and no backend, and keeps neither the refused request's step nor the
+    /// unauthorized one.
+    ///
+    /// The regressions it rejects are the sentence of a refused request or of a refused credential
+    /// kept for it, a billing failure the service reported by its code still told as a refused
+    /// credential, the status left out, the `/model` or `bravebot doctor` step or the diagnostic
+    /// log named after it, the model or the backend named in it, and the next step left out.
+    #[test]
+    fn an_account_with_no_credit_is_told_where_to_add_it() {
+        use bravebot_agent::backend::BackendError;
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+        use bravebot_aichat::ChatError;
+        use bravebot_aichat::anthropic::protocol::Failure;
+
+        let next = "Add credit or raise the spending limit on the billing or credit page of the \
+                    account at the provider, and run `bravebot auth status` to see the key in use";
+        let billing = Diagnosis::of(Category::Billing)
+            .with_status(402)
+            .on_backend(BackendKind::Gateway);
+        assert_eq!(
+            failure_reason_with_model(billing, None, Some("claude-sonnet-x")),
+            format!(
+                "error: the account behind the key has no credit or has reached a spending limit \
+                 (HTTP 402). {next}"
+            )
+        );
+        let no_status = format!(
+            "error: the account behind the key has no credit or has reached a spending limit. \
+             {next}"
+        );
+        assert_eq!(
+            failure_reason(Diagnosis::of(Category::Billing), None),
+            no_status
+        );
+        // A billing failure the service reported by its code has no status, and is said in the
+        // same sentence.
+        let reported = BackendError::from(ChatError::Reported {
+            failure: Failure::Billing,
+        })
+        .diagnosis();
+        assert_eq!(failure_reason(reported, None), no_status);
+        let one_sentence = failure_words(billing, None, Some("m"), Joined::OneSentence);
+        assert_eq!(
+            one_sentence,
+            "the account behind the key has no credit or has reached a spending limit \
+             (HTTP 402); add credit or raise the spending limit on the billing or credit page of \
+             the account at the provider, and run `bravebot auth status` to see the key in use"
+        );
+        for kind in BackendKind::ALL {
+            let said = failure_reason_with_model(billing.on_backend(kind), None, Some("m"));
+            for wrong in [
+                "/model",
+                "bravebot doctor",
+                "diagnostic log",
+                "rejected the request",
+                "would not accept",
+                "using the model",
+                "sent to",
+            ] {
+                assert!(!said.contains(wrong), "{kind:?} said {wrong}: {said}");
+            }
+        }
     }
 
     /// BACKEND-37: a refused request names the model the turn ran on, the name the person

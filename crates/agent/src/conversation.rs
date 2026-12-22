@@ -4711,6 +4711,20 @@ mod tests {
             "{before_egress}"
         );
 
+        // A billing failure is told by its category and count. Its status, and the billing page and
+        // command the person's line names, are for the person's screen.
+        let billing = failed_turn(Diagnosis::of(Category::Billing).with_status(402).after(2));
+        assert!(
+            billing.ends_with("Failure category: billing. Requests sent for the failed call: 2."),
+            "{billing}"
+        );
+        for left_out in ["402", "credit", "auth status"] {
+            assert!(
+                !billing.contains(left_out),
+                "{left_out} is in the note: {billing}"
+            );
+        }
+
         // Which failure of the account it was, and the status and wait it came with, are for the
         // person's screen. The planner is told the category, as it is for every other failure.
         let wait = std::time::Duration::from_secs(600);

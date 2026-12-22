@@ -982,7 +982,8 @@ account's team identifier, which nothing may repeat. So the decision is made fro
    will not change that, and that the plan can be checked at xAI or another model chosen. It names no command
    and quotes nothing of the reply, and the category is `refused`, which no fallback model answers for.
 6. Where it is refused with any other status, including a 400, the request was the fault and not the token. The
-   failure is the status as it is for any gateway, so a prompt that is too long is still a refusal of the body
+   failure is the status as it is for any gateway, so a 402 is told as an account with no credit or at its
+   spending limit ([BACKEND-37](backends.md#BACKEND-37)), a prompt that is too long is still a refusal of the body
    that shortens the conversation ([COMPACT-14](compaction.md#COMPACT-14)), and no sign-in is said to have been
    refused.
 
@@ -1003,7 +1004,8 @@ Other parties report refusals of signed-in accounts, in programs that are not br
 the whole of the evidence for step 5 ([Not observed](#not-observed) lists them). They state a 403 for
 `GET /models` and `POST /chat/completions` on a standard SuperGrok account (Hermes Agent issue 26847), and the
 same refusal text with a 402 on an account with an active SuperGrok sign-in (broccoli-core issue 23). A 402
-falls under step 6 and is told as the status it is. The reports disagree about whether the cause is the plan or a
+renews nothing and is told as an account with no credit or at its spending limit
+([BACKEND-37](backends.md#BACKEND-37)), which no fallback model answers for. The reports disagree about whether the cause is the plan or a
 quota, so they do not confirm that a person told to check the plan is told the cause.
 
 A 403 on a token refresh is the authorization server's, and is told as a refresh that failed

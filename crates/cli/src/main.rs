@@ -2470,14 +2470,18 @@ fn report_a_failed_turn(
 /// names no credential and no command, and an address can hold one. The sentence still says the
 /// status, as `(HTTP 401)`. A configured gateway's 404 is said as the terminal says it too: that the
 /// gateway has no endpoint for the model and account, with the status and what to check, in place of
-/// the address and the status. Every other failure keeps the error's own text, which for a missing
-/// gateway key or a refused flag says more than its category does.
+/// the address and the status. An account with no credit or at its spending limit (a 402, or a
+/// billing refusal the service reported) is said as the terminal says it as well. Every other
+/// failure keeps the error's own text, which for a missing gateway key or a refused flag says more
+/// than its category does.
 fn failure_message(error: &bravebot_agent::TurnError) -> String {
     match error.ending() {
         bravebot_agent::Ending::Failed(diagnosis)
             if (diagnosis.category == bravebot_agent::Category::Unauthorized
                 && diagnosis.status.is_some()
                 && diagnosis.account.is_none())
+                || (diagnosis.category == bravebot_agent::Category::Billing
+                    && diagnosis.account.is_none())
                 || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis) =>
         {
             // No model and no cut-off: only a refused request names a model, and only a reply
@@ -4814,6 +4818,53 @@ mod tests {
             bravebot_agent::TurnError::Chat(refusal(404)),
         ] {
             assert_eq!(failure_message(&kept), kept.to_string());
+        }
+    }
+
+    /// BACKEND-37, CLI-12: a 402 is worded as the terminal words it, as an account with no credit
+    /// or at its spending limit, with the status, the billing page and `bravebot auth status`, and
+    /// no address, whichever backend sent it.
+    ///
+    /// The regressions it rejects are the error's own text, which holds the address and says
+    /// nothing of credit, and the refused request's next step of `/model` and `bravebot doctor`.
+    #[test]
+    fn a_402_is_worded_as_an_account_with_no_credit() {
+        use bravebot_agent::backend::BackendError;
+        for kind in [
+            bravebot_agent::BackendKind::Gateway,
+            bravebot_agent::BackendKind::Aichat,
+        ] {
+            let failed = bravebot_agent::TurnError::Chat(BackendError::Attempted {
+                attempts: 1,
+                usage: None,
+                cache_misses: Default::default(),
+                context_tokens: None,
+                conceded: Default::default(),
+                backend: Some(kind),
+                retry_setting: bravebot_agent::RetrySetting::None,
+                idle_gap: None,
+                cause: Box::new(BackendError::Aichat(
+                    bravebot_net::EgressError::Status {
+                        url: "https://gateway.example.invalid/v1/chat/completions".to_string(),
+                        status: 402,
+                        retry_after: None,
+                        body: None,
+                    }
+                    .into(),
+                )),
+            });
+            let said = failure_message(&failed);
+            assert!(
+                said.starts_with(
+                    "the account behind the key has no credit or has reached a spending limit \
+                     (HTTP 402). Add credit"
+                ),
+                "{said}"
+            );
+            assert!(said.contains("`bravebot auth status`"), "{said}");
+            for absent in ["invalid", "/model", "doctor", "diagnostic log"] {
+                assert!(!said.contains(absent), "{absent}: {said}");
+            }
         }
     }
 

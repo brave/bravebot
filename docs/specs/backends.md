@@ -3510,13 +3510,27 @@ A failure of the category unauthorized is said with the commands to run after it
 of tries: `bravebot auth status` shows the sign-in or key in use and `bravebot doctor` shows the
 endpoint. Every source of that category says it the same way: a status of 401 or 403, a token the
 Google Cloud CLI would not give, a sign-in AWS would not resolve, and a refusal the service reported
-as one of authentication, permission or billing. A failure of a request that carried the stored
+as one of authentication or permission. A failure of a request that carried the stored
 premium key reports that as a closed flag beside its category, set by the step that made the
 request and never read from a reply, and its line names the commands of
 [PREM-10](premium-credentials.md#PREM-10) in place of the pair. The words are the
 driver's own, so no text from a reply, header, URL or credential is in them, and a failure of the
 account of a ChatGPT or an xAI sign-in keeps its own sentence. The flag and the commands are for the
 person only: the planner is told the category and the request count and no more.
+
+A failure of the category billing is a status of 402 from any backend, chosen by the status alone,
+and a refusal the service reported as one of billing. It is said as the account behind the key having
+no credit or having reached a spending limit, with the status and the count of tries, and ends with
+the next step: add credit or raise the spending limit on the billing or credit page of the account at
+the provider, and run `bravebot auth status` to see the key in use. The line names no provider, model
+or backend, and does not name `/model`, `bravebot doctor` or the diagnostic log, since another model
+on the same account meets the same limit and the log does not hold the service's text
+([DIAG-1](diagnostic-log.md#DIAG-1)). The category is chosen from the status the network layer parsed
+and from the closed failure the client reported, never from a body, a header, a URL or a credential,
+so none of them is in the words. The terminal, the one-shot run and the window say the same words:
+the window is sent the line, in its one-sentence form, as it is for a transport failure. A billing
+failure is not sent to the fallback model ([BACKEND-53](#BACKEND-53)). The planner is told the
+category and the request count and no more ([TURN-13](turns.md#TURN-13)).
 
 A failure of the category refused whose status is 404 and whose request was sent to a gateway the
 settings configure is said as the gateway having no endpoint available for the model and account,
@@ -3528,11 +3542,12 @@ not choose. The choice is made from the closed category, the status the network 
 variant of the backend that sent the request, which the driver set, and never from a header, a
 body or an address, so none of them is in the words and [NET-12](network-egress.md#NET-12) is
 unchanged. No other status is chosen: a 400 or a 422 from the same gateway, and a 404 from the Brave
-endpoint, AWS Bedrock or an account, keep the refused request's sentence, and a 401 or a 403, a 429
-and a 5xx keep their own. The terminal, the one-shot run and the window build the choice with
+endpoint, AWS Bedrock or an account, keep the refused request's sentence, and a 401 or a 403, a 402,
+a 429 and a 5xx keep their own. The terminal, the one-shot run and the window build the choice with
 `names_no_endpoint_at_the_gateway`, so each says the same words. The window is sent the line, in
-its one-sentence form, as it is for a transport failure. Only a 404 is chosen. A 402 and the other
-4xx statuses a gateway gives are not, because they do not say that no endpoint exists. The words
+its one-sentence form, as it is for a transport failure. Only a 404 is chosen. The other 4xx statuses a
+gateway gives are not, because they do not say that no endpoint exists, and a 402 is the billing
+category above. The words
 are for the person only: the planner is told the category and the request count and no more.
 
 A failure of the category rate-limited ends with its next step after the status and the count. The
@@ -3562,6 +3577,10 @@ planner.
 `verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_gateways_404`
 `verified-by: bravebot_cli::main::a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not`
 `verified-by: bravebot_cli::running::a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account`
+`verified-by: bravebot_agent::backend::a_402_and_a_reported_billing_failure_are_the_billing_category`
+`verified-by: bravebot_session::sessions::an_account_with_no_credit_is_told_where_to_add_it`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_an_account_with_no_credit`
+`verified-by: bravebot_cli::main::a_402_is_worded_as_an_account_with_no_credit`
 `verified-by: bravebot_agent::backend::each_source_of_a_refused_credential_is_diagnosed_as_unauthorized`
 `verified-by: bravebot_agent::backend::a_refusal_of_the_premium_key_is_marked_through_the_count_of_attempts`
 `verified-by: bravebot_agent::backend::a_401_from_the_premium_host_is_marked_as_the_premium_keys_through_the_backend`
@@ -4916,6 +4935,7 @@ as the `model` key is, and the switch is decided by a category the driver derive
 `verified-by: bravebot_config::lib::a_fallback_the_managed_layer_refuses_is_not_used`
 `verified-by: bravebot_agent::backend::two_models_share_a_service_only_where_one_account_answers_for_both`
 `verified-by: bravebot_agent::backend::a_refusal_that_names_the_account_never_falls_back_to_another_model_of_it`
+`verified-by: bravebot_agent::backend::a_402_and_a_reported_billing_failure_are_the_billing_category`
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_fallback_model_is_not_obeyed`
 
 <a id="BACKEND-54"></a>

@@ -5375,6 +5375,10 @@ shell-stopped-not-sent = what it printed before it stopped was not sent to the m
 
 # Fixed descriptions keep raw backend error text out of the interface.
 failure-unauthorized = the service would not accept the credentials
+# Said for a status 402 and for the billing failure a service reports by its code (BACKEND-37), with
+# the status after it where it is known. Names no model, backend or provider, since the account is the
+# person's own at whichever provider the key belongs to.
+failure-billing = the account behind the key has no credit or has reached a spending limit
 failure-rate-limited = the service asked for fewer requests
 failure-rate-limited-for =
     { $minutes ->
@@ -5464,6 +5468,9 @@ failure-with-next = { $what }. { $next }
 failure-with-next-in-one = { $what }; { $next }
 failure-unauthorized-next = Run `bravebot auth status` to see the sign-in or key in use, and `bravebot doctor` to see the endpoint
 failure-premium-key-next = Run `bravebot auth login brave` to replace the premium key, or `bravebot auth logout brave` to send requests to the free endpoint instead. `bravebot auth status` shows the key in use
+# Said last after failure-billing. Names the billing page in general words, since the provider is
+# not known here, and no other model, endpoint or log, since none of them changes an account's credit.
+failure-billing-next = Add credit or raise the spending limit on the billing or credit page of the account at the provider, and run `bravebot auth status` to see the key in use
 # Said last after a rate limit. The first is for a request to a provider entry, which can state
 # `maxRetries` in its options, the second for an AWS account reached through the tier variables, which
 # states the count in `BRAVEBOT_BEDROCK_MAX_RETRIES`, and the third for every backend that has no

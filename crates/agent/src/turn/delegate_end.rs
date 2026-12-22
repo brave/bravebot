@@ -911,6 +911,7 @@ mod tests {
         for why in [
             "refused",
             "unauthorized",
+            "billing",
             "undecodable",
             "unrecognised",
             "too-long",

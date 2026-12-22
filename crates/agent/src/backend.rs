@@ -455,9 +455,11 @@ impl BackendError {
                     | Failure::NotFound
                     | Failure::Refusal
                     | Failure::ContextFull => Category::Refused,
-                    Failure::Authentication | Failure::Permission | Failure::Billing => {
-                        Category::Unauthorized
-                    }
+                    Failure::Authentication | Failure::Permission => Category::Unauthorized,
+                    // The account behind the key has no credit or has reached a spending limit,
+                    // which no sign-in changes, so it gets the billing category, as a 402 does
+                    // (BACKEND-37).
+                    Failure::Billing => Category::Billing,
                     Failure::RateLimit => Category::RateLimited,
                     Failure::Api | Failure::Overloaded | Failure::Timeout => Category::Unavailable,
                     // The fallback of the closed list of codes: a failure the service reported
@@ -840,6 +842,10 @@ fn of_egress(error: &bravebot_net::EgressError) -> Diagnosis {
         } => {
             let diagnosis = Diagnosis::of(match status {
                 401 | 403 => Category::Unauthorized,
+                // Payment required: the account behind the key has no credit or has reached a
+                // spending limit. Chosen from the status alone, for every backend, so no body,
+                // header or address decides it (BACKEND-37).
+                402 => Category::Billing,
                 429 => Category::RateLimited,
                 408 | 500..=599 => Category::Unavailable,
                 _ => Category::Refused,
@@ -8273,11 +8279,7 @@ mod tests {
             ("bedrock sign-in", bedrock_sign_in),
             ("bedrock status", bedrock_status),
         ];
-        for failure in [
-            Failure::Authentication,
-            Failure::Permission,
-            Failure::Billing,
-        ] {
+        for failure in [Failure::Authentication, Failure::Permission] {
             sources.push((
                 "reported by the service",
                 BackendError::from(ChatError::Reported { failure }),
@@ -8315,6 +8317,74 @@ mod tests {
         assert_eq!(of_status(404).category, Category::Refused);
         assert_eq!(of_status(404).status, Some(404));
         assert_eq!(of_status(503).status, Some(503));
+    }
+
+    /// BACKEND-37, BACKEND-53: a 402 is the billing category, with its status, from either client,
+    /// whatever the body says, and the billing failure a service reports by its code is the same
+    /// category. Neither moves the turn to the fallback model, which a 429 does with the same
+    /// configuration.
+    ///
+    /// The regressions it rejects are a 402 left to fall to a refusal (which is told with the
+    /// `/model` and `bravebot doctor` step that does not apply to an account with no credit), a 402
+    /// told as a refused credential, the category chosen from the body so a 402 with no body or a
+    /// body naming another failure is not billing, the status dropped from the diagnosis, the
+    /// reported billing code left as unauthorized, and billing among the categories a fallback
+    /// model answers for, when another model on the same account meets the same limit.
+    #[test]
+    fn a_402_and_a_reported_billing_failure_are_the_billing_category() {
+        let mut config = with_providers("{}");
+        config.fallback_model = Some("chatgpt/gpt-b".to_string());
+        let limited = BackendError::from(ChatError::Egress(bravebot_net::EgressError::Status {
+            url: "https://api.example.invalid/v1/responses".to_string(),
+            status: 429,
+            retry_after: None,
+            body: None,
+        }));
+        assert_eq!(
+            fallback_after(&config, "chatgpt/gpt-a", &limited),
+            Some(("chatgpt/gpt-b".to_string(), Category::RateLimited))
+        );
+        for body in [
+            None,
+            Some(bravebot_core::value::Labelled::new(
+                b"{\"error\":{\"type\":\"authentication_error\"}}".to_vec(),
+                bravebot_core::label::Label::untrusted_public(),
+            )),
+        ] {
+            let aichat = BackendError::from(ChatError::Egress(bravebot_net::EgressError::Status {
+                url: "https://gateway.example/v1/chat/completions".into(),
+                status: 402,
+                retry_after: None,
+                body: body.clone(),
+            }));
+            let bedrock =
+                BackendError::from(BedrockError::Egress(bravebot_net::EgressError::Status {
+                    url: "https://bedrock-runtime.example/model/invoke".into(),
+                    status: 402,
+                    retry_after: None,
+                    body,
+                }));
+            for (source, error) in [("aichat", aichat), ("bedrock", bedrock)] {
+                let error = error.counted(2, None, None);
+                assert_eq!(
+                    fallback_after(&config, "chatgpt/gpt-a", &error),
+                    None,
+                    "{source} moved to the fallback"
+                );
+                let why = error.diagnosis();
+                assert_eq!(why.category, Category::Billing, "{source}: {why:?}");
+                assert_eq!(why.status, Some(402), "{source}: {why:?}");
+                assert!(!why.premium_key, "{source} was marked as the premium key");
+            }
+        }
+        let reported = BackendError::from(ChatError::Reported {
+            failure: Failure::Billing,
+        });
+        assert_eq!(fallback_after(&config, "chatgpt/gpt-a", &reported), None);
+        let reported = reported.diagnosis();
+        assert_eq!(reported.category, Category::Billing, "{reported:?}");
+        assert_eq!(reported.status, None);
+        assert_eq!(Category::Billing.name(), "billing");
     }
 
     /// The wait a service asked for on a rate limit is kept as a number on the diagnosis when it

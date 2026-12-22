@@ -60,6 +60,10 @@ impl BackendKind {
 pub enum Category {
     /// The service would not accept the credentials the request was signed with.
     Unauthorized,
+    /// The account behind the credential has no credit or has reached a spending limit: a status
+    /// 402, or the billing failure a service reports by its code. Chosen from the status the
+    /// network layer parsed or from a closed list of codes, so nothing the service wrote is in it.
+    Billing,
     /// The service asked for fewer requests.
     RateLimited,
     /// The service was reached and could not answer.
@@ -93,6 +97,7 @@ impl Category {
     pub fn name(self) -> &'static str {
         match self {
             Self::Unauthorized => "unauthorized",
+            Self::Billing => "billing",
             Self::RateLimited => "rate-limited",
             Self::Unavailable => "unavailable",
             Self::Refused => "refused",
@@ -1189,6 +1194,7 @@ mod tests {
     fn every_category_is_written_down_distinctly() {
         let all = [
             Category::Unauthorized,
+            Category::Billing,
             Category::RateLimited,
             Category::Unavailable,
             Category::Refused,
