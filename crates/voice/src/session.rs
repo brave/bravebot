@@ -1550,7 +1550,10 @@ mod tests {
 
     impl VoiceProvider for FedProvider {
         fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
-            self.sent.lock().unwrap().push(cmd);
+            self.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(cmd);
             Ok(())
         }
 
