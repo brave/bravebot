@@ -44,12 +44,55 @@ const OP_CLOSE: u8 = 0x8;
 const OP_PING: u8 = 0x9;
 const OP_PONG: u8 = 0xA;
 
+/// Not an opcode: [`WsReader::read_frame`] reports the end of the TCP connection, with no close frame
+/// before it, as a frame with this value. A real opcode has four bits, so the peer cannot send it.
+const OP_EOF: u8 = 0xFF;
+
+/// Most bytes of a close frame's reason that are read. RFC 6455 section 5.5 limits a control frame
+/// to 125 bytes, two of them the status code.
+const MOST_CLOSE_REASON_BYTES: usize = 123;
+
+/// How long a reader waits to answer a close frame. The answer is a courtesy to a peer that is
+/// ending the connection, so a socket that cannot take it is given up on quickly.
+const CLOSE_ECHO_DEADLINE: Duration = Duration::from_millis(250);
+
+/// How the connection ended, as far as the peer said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseInfo {
+    /// The status code (RFC 6455 section 7.4) the close frame carried, if it carried one.
+    pub code: Option<u16>,
+    /// The reason text the close frame carried, cut to 123 bytes and with control characters
+    /// removed, so it can be shown on a terminal.
+    pub reason: String,
+    /// False when the TCP connection ended with no close frame, so there is no code or reason.
+    pub frame_received: bool,
+}
+
 /// A WebSocket message read from the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WsMessage {
     Text(String),
     Binary(Vec<u8>),
-    Close,
+    Close(CloseInfo),
+}
+
+/// Read the payload of a close frame: a two byte status code, then the reason. A payload shorter
+/// than a code has neither.
+fn parse_close(payload: &[u8]) -> CloseInfo {
+    let (code, rest) = match payload {
+        [hi, lo, rest @ ..] => (Some(u16::from_be_bytes([*hi, *lo])), rest),
+        _ => (None, &[][..]),
+    };
+    let rest = rest.get(..MOST_CLOSE_REASON_BYTES).unwrap_or(rest);
+    let reason = String::from_utf8_lossy(rest)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    CloseInfo {
+        code,
+        reason,
+        frame_received: true,
+    }
 }
 
 /// Errors from connecting or speaking over a WebSocket.
@@ -63,6 +106,8 @@ pub enum WsError {
     Handshake(String),
     Io(String),
     Closed,
+    /// The peer answered none of the keepalive pings sent to it.
+    KeepaliveTimeout,
 }
 
 impl fmt::Display for WsError {
@@ -76,6 +121,7 @@ impl fmt::Display for WsError {
             Self::Handshake(msg) => write!(f, "WebSocket handshake failed: {msg}"),
             Self::Io(msg) => write!(f, "WebSocket I/O error: {msg}"),
             Self::Closed => write!(f, "WebSocket closed"),
+            Self::KeepaliveTimeout => write!(f, "WebSocket peer did not answer a keepalive ping"),
         }
     }
 }
@@ -154,6 +200,10 @@ struct Shared {
     writers_waiting: std::sync::atomic::AtomicUsize,
     /// Readers waiting for `io`; see `writers_waiting`.
     readers_waiting: std::sync::atomic::AtomicUsize,
+    /// When the reader last read a whole frame of any kind, which shows the peer is there.
+    heard: Mutex<Instant>,
+    /// When the keepalive ping that nothing has answered yet was sent.
+    ping_sent: Mutex<Option<Instant>>,
 }
 
 impl Shared {
@@ -172,7 +222,13 @@ impl Shared {
             failure: Mutex::new(None),
             writers_waiting: std::sync::atomic::AtomicUsize::new(0),
             readers_waiting: std::sync::atomic::AtomicUsize::new(0),
+            heard: Mutex::new(Instant::now()),
+            ping_sent: Mutex::new(None),
         }))
+    }
+
+    fn note_heard(&self) {
+        *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, WsStream> {
@@ -612,6 +668,17 @@ impl WsWriter {
         self.shared.close();
     }
 
+    /// Send a close frame carrying `code` and `reason` and leave the socket open, so the stand-in
+    /// server can read the answer. Compiled only where the stand-in server is, since the client
+    /// never ends a connection with a code.
+    #[cfg(any(test, feature = "test-server"))]
+    pub fn send_close_with(&self, code: u16, reason: &str) {
+        let mut payload = code.to_be_bytes().to_vec();
+        let reason = reason.as_bytes();
+        payload.extend_from_slice(reason.get(..MOST_CLOSE_REASON_BYTES).unwrap_or(reason));
+        drop(self.write_frame(OP_CLOSE, &payload));
+    }
+
     /// Whether a failure or [`WsWriter::abort`] has closed the connection.
     pub fn is_closed(&self) -> bool {
         self.shared.is_broken()
@@ -679,6 +746,86 @@ impl WsWriter {
 
     /// Encode one frame into a single buffer and write it. The caller holds the gate.
     fn write_encoded(&self, opcode: u8, payload: &[u8]) -> Result<(), WsError> {
+        self.write_encoded_within(opcode, payload, self.write_deadline)
+    }
+
+    /// Answer a close frame the peer sent, with the status code it sent, then close the socket
+    /// (RFC 6455 section 5.5.1). The answer is skipped when another frame is being written, and is
+    /// given up on after [`CLOSE_ECHO_DEADLINE`], so a peer that is not reading never holds the
+    /// reader.
+    fn echo_close(&self, info: &CloseInfo) {
+        if let Ok(_gate) = self.shared.gate.try_lock() {
+            let payload: Vec<u8> = info
+                .code
+                .map_or_else(Vec::new, |code| code.to_be_bytes().to_vec());
+            if self
+                .write_encoded_within(OP_CLOSE, &payload, CLOSE_ECHO_DEADLINE)
+                .is_err()
+            {
+                // The session ended because the peer closed it, and that is what is reported. A
+                // peer that has already gone cannot take the answer, and that is not the reason.
+                *self
+                    .shared
+                    .failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
+            }
+        }
+        self.shared.close();
+    }
+
+    /// Keep the connection alive and notice a peer that is gone. Call it from the thread that
+    /// writes, between frames.
+    ///
+    /// When nothing has been read for `interval`, this sends a ping. When a ping has gone
+    /// `timeout` with nothing read since, the peer is treated as gone and
+    /// [`WsError::KeepaliveTimeout`] is returned. The connection is not closed by this call: the
+    /// caller reports why it ended and then calls [`WsWriter::abort`]. Any frame counts as a sign
+    /// of life, not only the pong, so a peer that is busy sending audio is never pinged.
+    pub fn keepalive(&self, interval: Duration, timeout: Duration) -> Result<(), WsError> {
+        let heard = *self
+            .shared
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let outstanding = {
+            let mut sent = self
+                .shared
+                .ping_sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if sent.is_some_and(|at| heard > at) {
+                *sent = None;
+            }
+            *sent
+        };
+        if let Some(at) = outstanding {
+            // The connection is left open: the caller reports why, then aborts it, so no other
+            // thread can see the close before the reason.
+            return if at.elapsed() >= timeout {
+                Err(WsError::KeepaliveTimeout)
+            } else {
+                Ok(())
+            };
+        }
+        if heard.elapsed() < interval {
+            return Ok(());
+        }
+        // Recorded before the write, so an answer that arrives at once is read after it.
+        *self
+            .shared
+            .ping_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        self.write_frame(OP_PING, b"bravebot")
+    }
+
+    fn write_encoded_within(
+        &self,
+        opcode: u8,
+        payload: &[u8],
+        deadline: Duration,
+    ) -> Result<(), WsError> {
         let mut frame = Vec::with_capacity(payload.len() + 14);
         frame.push(0x80 | (opcode & 0x0F));
 
@@ -708,7 +855,7 @@ impl WsWriter {
         } else {
             frame.extend_from_slice(payload);
         }
-        self.shared.write_fully(&frame, self.write_deadline)
+        self.shared.write_fully(&frame, deadline)
     }
 }
 
@@ -757,7 +904,18 @@ impl WsReader {
             match opcode {
                 OP_PING => self.pong.send_pong(&payload),
                 OP_PONG => {}
-                OP_CLOSE => return Ok(Some(WsMessage::Close)),
+                OP_CLOSE => {
+                    let info = parse_close(&payload);
+                    self.pong.echo_close(&info);
+                    return Ok(Some(WsMessage::Close(info)));
+                }
+                OP_EOF => {
+                    return Ok(Some(WsMessage::Close(CloseInfo {
+                        code: None,
+                        reason: String::new(),
+                        frame_received: false,
+                    })));
+                }
                 OP_TEXT | OP_BINARY => {
                     if fin && fragmented_op.is_none() {
                         return decode_data_message(opcode, payload);
@@ -828,7 +986,7 @@ impl WsReader {
         match self.read_exact_bytes(&mut head[..1], allow_initial_timeout) {
             Ok(false) => return Ok(None),
             Ok(true) => {}
-            Err(WsError::Closed) => return Ok(Some((true, OP_CLOSE, Vec::new()))),
+            Err(WsError::Closed) => return Ok(Some((true, OP_EOF, Vec::new()))),
             Err(err) => return Err(err),
         }
         self.read_exact_bytes(&mut head[1..2], false)?;
@@ -876,6 +1034,7 @@ impl WsReader {
                 *byte ^= m[i & 3];
             }
         }
+        self.shared.note_heard();
 
         Ok(Some((fin, opcode, payload)))
     }
@@ -1107,6 +1266,12 @@ impl WebSocket {
     /// Send a close frame, then close the socket.
     pub fn send_close(&mut self) -> Result<(), WsError> {
         self.writer.send_close()
+    }
+
+    /// Send a close frame carrying `code` and `reason`, leaving the socket open.
+    #[cfg(any(test, feature = "test-server"))]
+    pub fn send_close_with(&self, code: u16, reason: &str) {
+        self.writer.send_close_with(code, reason);
     }
 
     /// Read the next message, returning `Ok(None)` if the read timed out (`WouldBlock`/`TimedOut`).
@@ -1825,7 +1990,7 @@ mod tests {
         while writer.send_text(&big).is_ok() {}
         let after = reader.read();
         assert!(
-            matches!(after, Ok(Some(WsMessage::Close)) | Err(WsError::Closed)),
+            matches!(after, Ok(Some(WsMessage::Close(_))) | Err(WsError::Closed)),
             "got {after:?}"
         );
         drop(to_server);
@@ -2014,6 +2179,237 @@ mod tests {
         assert!(
             elapsed < Duration::from_secs(2),
             "mid-frame timeout took too long: {elapsed:?}"
+        );
+    }
+
+    /// A client connected to a stand-in server that runs `serve` on its own thread. The client's
+    /// read timeout is short so a poll returns.
+    fn connect_to<T: Send + 'static>(
+        serve: impl FnOnce(WebSocket) -> T + Send + 'static,
+    ) -> (WebSocket, std::thread::JoinHandle<T>) {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            serve(ws)
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        (client, server)
+    }
+
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn read_until_message(client: &mut WebSocket) -> WsMessage {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(message) = client.read().unwrap() {
+                return message;
+            }
+        }
+        panic!("no message arrived within five seconds");
+    }
+
+    /// The status code and reason of a close frame reach the caller, and the frame is marked as
+    /// received. An implementation that reports a close as a bare close, as the reader did, gives
+    /// the person nothing to say about why the server ended the session.
+    #[test]
+    fn a_close_frame_reaches_the_caller_with_its_code_and_reason() {
+        let (mut client, server) = connect_to(|ws| ws.send_close_with(1011, "server restarting"));
+        let message = read_until_message(&mut client);
+        server.join().unwrap();
+        assert_eq!(
+            message,
+            WsMessage::Close(CloseInfo {
+                code: Some(1011),
+                reason: "server restarting".to_string(),
+                frame_received: true,
+            })
+        );
+    }
+
+    /// A connection that ends with no close frame is reported as one that sent none, so a dropped
+    /// connection is not shown as a server's decision. An implementation that turns the end of the
+    /// stream into a close frame with an empty payload reports `frame_received` as true.
+    #[test]
+    fn the_end_of_the_connection_with_no_close_frame_is_not_a_close_frame() {
+        let (mut client, server) = connect_to(drop);
+        let message = read_until_message(&mut client);
+        server.join().unwrap();
+        assert_eq!(
+            message,
+            WsMessage::Close(CloseInfo {
+                code: None,
+                reason: String::new(),
+                frame_received: false,
+            })
+        );
+    }
+
+    /// A close frame is answered with the status code it carried before the socket is closed
+    /// (RFC 6455 section 5.5.1). An implementation that closes the socket without answering leaves
+    /// the peer to see a reset, and one that answers with no code reports a normal end for an
+    /// abnormal one.
+    #[test]
+    fn a_close_frame_is_echoed_with_its_status_code() {
+        let (mut client, server) = connect_to(|mut ws| {
+            // An unmasked close frame with code 1001 and no reason.
+            ws.write_raw(&[0x88, 0x02, 0x03, 0xE9]);
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false).unwrap()
+        });
+        assert!(matches!(
+            read_until_message(&mut client),
+            WsMessage::Close(CloseInfo {
+                code: Some(1001),
+                ..
+            })
+        ));
+        assert_eq!(
+            server.join().unwrap(),
+            Some((true, OP_CLOSE, vec![0x03, 0xE9]))
+        );
+    }
+
+    /// What a close frame holds is read defensively: a payload too short for a code has none, the
+    /// reason is cut at the limit for a control frame, and control characters are removed so a
+    /// server cannot move the cursor or recolour the terminal that shows it.
+    #[test]
+    fn a_close_payload_is_read_without_trusting_its_length_or_characters() {
+        assert_eq!(parse_close(&[]).code, None);
+        assert_eq!(parse_close(&[0x03]).code, None);
+        assert_eq!(parse_close(&[0x03, 0xE8]).code, Some(1000));
+
+        let mut payload = vec![0x03, 0xE8];
+        payload.extend_from_slice(b"ok\n\x1b[31mred\x07");
+        assert_eq!(parse_close(&payload).reason, "ok[31mred");
+
+        let mut long = vec![0x03, 0xE8];
+        long.extend(std::iter::repeat_n(b'a', 4000));
+        assert_eq!(parse_close(&long).reason.len(), MOST_CLOSE_REASON_BYTES);
+    }
+
+    /// A connection that has been silent for the interval is pinged, and one that was heard from
+    /// recently is not. An implementation that never pings leaves a dead peer to the mid-frame
+    /// deadline, and one that pings on every call sends a ping for each frame of audio.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_silent_connection_is_pinged_and_a_recently_heard_one_is_not() {
+        let (client, server) = connect_to(|mut ws| {
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false).unwrap()
+        });
+        let (_reader, writer) = client.split();
+        writer
+            .keepalive(Duration::from_secs(60), Duration::from_secs(60))
+            .unwrap();
+        assert!(
+            writer.shared.ping_sent.lock().unwrap().is_none(),
+            "a connection heard from just now was pinged"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !server.is_finished() && Instant::now() < deadline {
+            writer
+                .keepalive(Duration::from_millis(30), Duration::from_secs(60))
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let frame = server.join().unwrap().expect("the peer was sent a ping");
+        assert_eq!(frame.1, OP_PING);
+    }
+
+    /// A ping nothing answers ends the connection with its own error, after the timeout and not
+    /// before it. An implementation that never gives up, or gives up when the ping is sent, fails.
+    #[test]
+    fn an_unanswered_ping_is_a_keepalive_timeout_once_the_timeout_has_passed() {
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (client, server) = connect_to(move |ws| {
+            // Reads nothing, so no pong is ever sent.
+            release_rx.recv_timeout(Duration::from_secs(30)).ok();
+            drop(ws);
+        });
+        let (_reader, writer) = client.split();
+        let timeout = Duration::from_millis(300);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(10);
+        let outcome = loop {
+            match writer.keepalive(Duration::from_millis(10), timeout) {
+                Ok(()) => assert!(Instant::now() < deadline, "no timeout within ten seconds"),
+                Err(err) => break err,
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let elapsed = started.elapsed();
+        drop(release_tx);
+        server.join().unwrap();
+        assert!(matches!(outcome, WsError::KeepaliveTimeout), "{outcome:?}");
+        assert!(
+            elapsed >= timeout,
+            "the peer was given up on after {elapsed:?}, before the timeout"
+        );
+    }
+
+    /// A peer that answers each ping is never timed out, so a healthy idle session is not ended.
+    /// An implementation that does not count the pong, or any frame, as a sign of life fails.
+    #[test]
+    fn a_peer_that_answers_pings_is_never_timed_out() {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let (mut client, server) = connect_to(move |mut ws| {
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            let mut pings = 0;
+            while !server_stop.load(std::sync::atomic::Ordering::Acquire) {
+                if let Ok(Some((_, OP_PING, payload))) = ws.reader.read_frame(true) {
+                    pings += 1;
+                    drop(ws.writer.write_frame(OP_PONG, &payload));
+                }
+            }
+            pings
+        });
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let (mut reader, writer) = client.split();
+        let polling_stop = Arc::clone(&stop);
+        let polling = std::thread::spawn(move || {
+            while !polling_stop.load(std::sync::atomic::Ordering::Acquire) {
+                drop(reader.read());
+            }
+        });
+        let until = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < until {
+            writer
+                .keepalive(Duration::from_millis(50), Duration::from_millis(400))
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        polling.join().unwrap();
+        let pings = server.join().unwrap();
+        assert!(
+            pings >= 2,
+            "the fixture sent {pings} pings, too few to show anything"
         );
     }
 }

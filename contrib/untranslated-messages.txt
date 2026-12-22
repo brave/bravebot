@@ -847,6 +847,8 @@ fr:unfinished-todos
 fr:unfinished-unbuilt
 fr:unfinished-uncommitted
 fr:verb-web-search
+fr:voice-reconnected
+fr:voice-reconnecting
 fr:voice-summary-shortened
 fr:voice-task-declined
 fr:voice-task-explained

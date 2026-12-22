@@ -52,5 +52,9 @@ pub use config::{
     resolve_voice_config_in,
 };
 pub use openai::OpenAiRealtime;
-pub use provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
-pub use session::{VoiceCommand, VoiceEvent, VoiceHandle, VoiceState};
+pub use provider::{
+    ClientCommand, ContextItem, ContextRole, ProviderEvent, VoiceError, VoiceProvider,
+};
+pub use session::{
+    Backoff, Reconnect, TASK_RESULT_LOST, VoiceCommand, VoiceEvent, VoiceHandle, VoiceState,
+};

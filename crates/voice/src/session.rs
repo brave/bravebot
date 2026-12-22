@@ -4,20 +4,22 @@
 use crate::audio::{AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
 use crate::config::{VoiceConfig, VoiceProviderKind};
 use crate::openai::OpenAiRealtime;
-use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
+use crate::provider::{
+    ClientCommand, ContextItem, ContextRole, ProviderEvent, VoiceError, VoiceProvider,
+};
 use crate::queue::{Lane, PushError, Queue};
 use crate::reply::Replies;
 use bravebot_core::capability::{Capability, CapabilitySet};
-use bravebot_core::event::{NullSink, Sink};
+use bravebot_core::event::{Event, NullSink, Sink};
 use bravebot_core::label::Label;
 use bravebot_core::permissions::Permissions;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::slot::SlotId;
 use bravebot_core::value::Labelled;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Events waiting for the UI. Streaming assistant text deltas are dropped oldest first beyond
 /// this; every other event is kept, and a UI that lets this many of them wait ends the session
@@ -33,6 +35,73 @@ const MIC_CHUNK_SAMPLES: usize = (SAMPLE_RATE as usize) / 10;
 
 /// Small sleep when neither audio nor provider had work, to avoid spinning a core.
 const IDLE_SLEEP: Duration = Duration::from_millis(5);
+
+/// How often a session waiting to reconnect looks for a command.
+const RECONNECT_POLL: Duration = Duration::from_millis(20);
+
+/// Most lines of what was said that are replayed into a new session after a reconnect. Older
+/// lines are left out, so the replay stays small however long the conversation was.
+const MOST_REPLAYED_LINES: usize = 40;
+
+/// Most characters of one replayed line. Counted in characters so a cut never lands inside one.
+const MOST_REPLAYED_CHARS: usize = 4000;
+
+/// How a session that lost its connection tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Backoff {
+    /// The wait before each attempt. Its length is the most attempts made in a row.
+    pub delays: Vec<Duration>,
+    /// How long a reconnected session has to stay up before the attempts are counted afresh, so a
+    /// server that accepts a connection and closes it at once is not retried without end.
+    pub stable_after: Duration,
+}
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self {
+            delays: [1, 2, 4, 8].map(Duration::from_secs).to_vec(),
+            stable_after: Duration::from_secs(30),
+        }
+    }
+}
+
+/// A sink the live connection and the voice loop both write to, so a reconnect can be made while
+/// the loop's policy holds its sink.
+struct SharedSink<S>(Arc<Mutex<S>>);
+
+impl<S> Clone for SharedSink<S> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<S: Sink> Sink for SharedSink<S> {
+    fn emit(&mut self, event: Event) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .emit(event);
+    }
+
+    fn recording_for(&mut self, delegate: Option<bravebot_core::delegate::DelegateId>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recording_for(delegate);
+    }
+}
+
+/// Opens a new provider session. Called by the voice loop on its own thread.
+pub type Reconnect = Box<dyn FnMut() -> Result<Box<dyn VoiceProvider>, VoiceError> + Send>;
+
+/// Borrowed form of [`Reconnect`] for the voice loop.
+type Connect<'a> = &'a mut dyn FnMut() -> Result<Box<dyn VoiceProvider>, VoiceError>;
+
+/// What the voice loop needs to open a new connection after the first one ends.
+struct Reconnecting<'a> {
+    connect: Connect<'a>,
+    backoff: Backoff,
+}
 
 /// The one slot the release plan of a voice session names: the planner's reply to a task the
 /// voice model handed over, on its way back to the voice model.
@@ -122,6 +191,15 @@ pub enum VoiceEvent {
     /// this, then `StateChanged(Off)` and `Stopped`, and the caller carries on without voice, as
     /// a text session. Holds the audio layer's own description of what failed.
     AudioUnavailable(String),
+    /// The connection ended and a new one is being made. `attempt` of `of`; `reason` is why the
+    /// last one ended.
+    Reconnecting {
+        attempt: usize,
+        of: usize,
+        reason: String,
+    },
+    /// A new connection is open and what was said is being replayed into it.
+    Reconnected,
     Stopped,
 }
 
@@ -241,8 +319,23 @@ impl VoiceHandle {
     pub fn start_live_with<S, A>(
         config: VoiceConfig,
         permissions: Permissions,
-        mut sink: S,
+        sink: S,
         open_audio: A,
+    ) -> Self
+    where
+        S: Sink + Send + 'static,
+        A: FnOnce() -> Result<Box<dyn AudioIO>, AudioError> + Send + 'static,
+    {
+        Self::start_live_backed_off(config, permissions, sink, open_audio, Backoff::default())
+    }
+
+    /// [`VoiceHandle::start_live_with`] with the waits between reconnect attempts given.
+    pub fn start_live_backed_off<S, A>(
+        config: VoiceConfig,
+        permissions: Permissions,
+        sink: S,
+        open_audio: A,
+        backoff: Backoff,
     ) -> Self
     where
         S: Sink + Send + 'static,
@@ -269,20 +362,28 @@ impl VoiceHandle {
                     event_tx.finish(None);
                     return;
                 }
-                let provider = match connect_provider(&config, &permissions, &mut sink) {
+                let shared = SharedSink(Arc::new(Mutex::new(sink)));
+                let mut connect_sink = shared.clone();
+                let mut connect = || connect_provider(&config, &permissions, &mut connect_sink);
+                let provider = match connect() {
                     Ok(provider) => provider,
                     Err(err) => {
                         event_tx.finish(Some(VoiceEvent::Error(err.to_string())));
                         return;
                     }
                 };
+                let mut loop_sink = shared;
                 run_voice_loop(
                     provider,
                     audio,
                     &cmd_rx,
                     &event_tx,
                     task_result_plan(),
-                    &mut sink,
+                    &mut loop_sink,
+                    Some(Reconnecting {
+                        connect: &mut connect,
+                        backoff,
+                    }),
                 );
             })
             .ok();
@@ -314,7 +415,38 @@ impl VoiceHandle {
         voice: String,
         sink: S,
     ) -> Self {
-        Self::start_gated(provider, audio, model, voice, task_result_plan(), sink)
+        Self::start_gated(
+            provider,
+            audio,
+            model,
+            voice,
+            task_result_plan(),
+            sink,
+            None,
+        )
+    }
+
+    /// Start a voice session that opens a new provider with `reconnect` when the connection is
+    /// lost for a reason a new one may fix ([`VoiceError::is_recoverable`]), waiting as `backoff`
+    /// says between attempts and sending what was said into each new provider.
+    pub fn start_with_reconnect<S: Sink + Send + 'static>(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+        sink: S,
+        reconnect: Reconnect,
+        backoff: Backoff,
+    ) -> Self {
+        Self::start_gated(
+            provider,
+            audio,
+            model,
+            voice,
+            task_result_plan(),
+            sink,
+            Some((reconnect, backoff)),
+        )
     }
 
     fn start_gated<S: Sink + Send + 'static>(
@@ -324,6 +456,7 @@ impl VoiceHandle {
         voice: String,
         plan: ReleasePlan,
         mut sink: S,
+        reconnect: Option<(Reconnect, Backoff)>,
     ) -> Self {
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
@@ -332,7 +465,20 @@ impl VoiceHandle {
         let worker = thread::Builder::new()
             .name("bravebot-voice".to_string())
             .spawn(move || {
-                run_voice_loop(provider, audio, &cmd_rx, &event_tx, plan, &mut sink);
+                let mut reconnect = reconnect;
+                let reconnecting = reconnect.as_mut().map(|(connect, backoff)| Reconnecting {
+                    connect: &mut **connect,
+                    backoff: backoff.clone(),
+                });
+                run_voice_loop(
+                    provider,
+                    audio,
+                    &cmd_rx,
+                    &event_tx,
+                    plan,
+                    &mut sink,
+                    reconnecting,
+                );
             })
             .ok();
 
@@ -515,6 +661,130 @@ fn handle_provider_event(
     }
 }
 
+/// What [`reconnect`] ended with.
+enum Reconnected {
+    /// A new connection is open and the conversation has been sent into it.
+    Provider(Box<dyn VoiceProvider>),
+    /// The person stopped the session while it waited.
+    Stop,
+    /// Every attempt failed. Holds the message the person is shown.
+    GaveUp(String),
+}
+
+/// The counts [`reconnect`] keeps between one lost connection and the next.
+struct Link<'a> {
+    reconnecting: Reconnecting<'a>,
+    /// Attempts made since the connection last stayed up for [`Backoff::stable_after`].
+    attempts: usize,
+    /// When the connection now in use was opened.
+    up_since: Instant,
+}
+
+/// Wait `delay` for the next attempt, still answering what the person does: a stop ends the wait
+/// and returns `true`, mute is applied, and a delegated task's result is not sent, because the
+/// call it answers belongs to a session that no longer exists.
+fn wait_out(
+    delay: Duration,
+    cmd_rx: &Queue<VoiceCommand>,
+    event_tx: &Events,
+    audio: &mut dyn AudioIO,
+    muted: &mut bool,
+) -> bool {
+    let until = Instant::now() + delay;
+    let mut discard = Vec::new();
+    loop {
+        match cmd_rx.pop() {
+            Some(VoiceCommand::Stop) => return true,
+            Some(VoiceCommand::SetMuted(next)) => {
+                *muted = next;
+                audio.set_muted(next);
+            }
+            Some(VoiceCommand::TaskCompleted { .. }) => {
+                event_tx.send(VoiceEvent::Error(TASK_RESULT_LOST.to_string()));
+            }
+            None => {
+                if Instant::now() >= until {
+                    return false;
+                }
+                discard.clear();
+                audio.drain_mic(&mut discard);
+                thread::sleep(RECONNECT_POLL);
+            }
+        }
+    }
+}
+
+/// Open a new session after `failure` ended the last one, following the link's backoff, and send
+/// what was said into it so the conversation goes on.
+fn reconnect(
+    link: &mut Link<'_>,
+    failure: VoiceError,
+    history: &[ContextItem],
+    cmd_rx: &Queue<VoiceCommand>,
+    event_tx: &Events,
+    audio: &mut dyn AudioIO,
+    muted: &mut bool,
+) -> Reconnected {
+    if link.up_since.elapsed() >= link.reconnecting.backoff.stable_after {
+        link.attempts = 0;
+    }
+    let delays = link.reconnecting.backoff.delays.clone();
+    let mut reason = failure;
+    loop {
+        let Some(delay) = delays.get(link.attempts).copied() else {
+            return Reconnected::GaveUp(format!(
+                "{reason}; gave up reconnecting after {} attempts",
+                link.attempts
+            ));
+        };
+        link.attempts += 1;
+        event_tx.send(VoiceEvent::Reconnecting {
+            attempt: link.attempts,
+            of: delays.len(),
+            reason: reason.to_string(),
+        });
+        if wait_out(delay, cmd_rx, event_tx, audio, muted) {
+            return Reconnected::Stop;
+        }
+        match (link.reconnecting.connect)() {
+            Ok(mut provider) => {
+                if !history.is_empty()
+                    && let Err(err) = provider.send(ClientCommand::ReplayContext(history.to_vec()))
+                {
+                    provider.close();
+                    reason = err;
+                    continue;
+                }
+                link.up_since = Instant::now();
+                return Reconnected::Provider(provider);
+            }
+            Err(err) => reason = err,
+        }
+    }
+}
+
+/// Add what the provider reported being said to the conversation that a reconnect replays. Only
+/// the voice model's own transcripts are kept: a delegated task's result is not, so a replay
+/// releases nothing the release gate has not already passed.
+fn remember(history: &mut Vec<ContextItem>, event: &ProviderEvent) {
+    let (role, text) = match event {
+        ProviderEvent::UserTranscript { text, .. } => (ContextRole::User, text),
+        ProviderEvent::AssistantTextDone { text, .. } => (ContextRole::Assistant, text),
+        _ => return,
+    };
+    history.push(ContextItem {
+        role,
+        text: text.chars().take(MOST_REPLAYED_CHARS).collect(),
+    });
+    if history.len() > MOST_REPLAYED_LINES {
+        history.remove(0);
+    }
+}
+
+/// What the person is told when a delegated task finishes after the session it came from ended.
+pub const TASK_RESULT_LOST: &str =
+    "A task finished after the voice connection was replaced, so its result was not spoken.";
+
 #[expect(clippy::too_many_lines, reason = "one loop of one voice session")]
 fn run_voice_loop<S: Sink>(
     mut provider: Box<dyn VoiceProvider>,
@@ -523,6 +793,7 @@ fn run_voice_loop<S: Sink>(
     event_tx: &Events,
     plan: ReleasePlan,
     sink: &mut S,
+    reconnecting: Option<Reconnecting<'_>>,
 ) {
     // The policy lives as long as the session so the trail holds every release. Routing is
     // never read here: the voice session sends no effect that content could steer. Beginning
@@ -545,6 +816,17 @@ fn run_voice_loop<S: Sink>(
     let mut replies = Replies::default();
     let mut mic_buf: Vec<i16> = Vec::with_capacity(MIC_CHUNK_SAMPLES * 2);
     let mut audio_lost: Option<VoiceEvent> = None;
+    let mut history: Vec<ContextItem> = Vec::new();
+    // Calls the voice model has asked for and not had answered, and those among them that belonged
+    // to a session that was replaced, whose result must not be sent to the new one.
+    let mut open_calls: Vec<String> = Vec::new();
+    let mut lost_calls: Vec<String> = Vec::new();
+    let mut link = reconnecting.map(|reconnecting| Link {
+        reconnecting,
+        attempts: 0,
+        up_since: Instant::now(),
+    });
+    let mut final_error: Option<String> = None;
 
     loop {
         // 1. Drain UI commands.
@@ -568,6 +850,12 @@ fn run_voice_loop<S: Sink>(
                     }
                 }
                 Some(VoiceCommand::TaskCompleted { call_id, summary }) => {
+                    if lost_calls.contains(&call_id) {
+                        lost_calls.retain(|lost| *lost != call_id);
+                        event_tx.send(VoiceEvent::Error(TASK_RESULT_LOST.to_string()));
+                        continue;
+                    }
+                    open_calls.retain(|open| *open != call_id);
                     waiting_for_task = false;
                     emit_state(event_tx, &mut state, VoiceState::Thinking);
                     let output = release_task_result(policy.as_mut(), summary);
@@ -620,9 +908,13 @@ fn run_voice_loop<S: Sink>(
         }
 
         // 3. Poll provider events.
-        match provider.poll() {
+        let failure = match provider.poll() {
             Ok(Some(event)) => {
                 did_work = true;
+                remember(&mut history, &event);
+                if let ProviderEvent::TaskRequested { call_id, .. } = &event {
+                    open_calls.push(call_id.clone());
+                }
                 handle_provider_event(
                     event,
                     provider.as_mut(),
@@ -633,12 +925,48 @@ fn run_voice_loop<S: Sink>(
                     &mut waiting_for_task,
                     &mut replies,
                 );
+                None
             }
-            Ok(None) => {}
+            Ok(None) => None,
             Err(VoiceError::Closed) => break,
-            Err(err) => {
-                event_tx.send(VoiceEvent::Error(err.to_string()));
+            Err(err) => Some(err),
+        };
+        if let Some(failure) = failure {
+            let Some(link) = link.as_mut().filter(|_| failure.is_recoverable()) else {
+                final_error = Some(failure.to_string());
                 break;
+            };
+            provider.close();
+            // The reply the lost connection was making is over, as it is when the session ends:
+            // record the part that was heard and clear the active response, so the first
+            // barge-in on the new connection does not cancel a response that session never had.
+            replies.barge_in(audio.pending_playback());
+            for text in replies.take_said() {
+                event_tx.send(VoiceEvent::AssistantSaid(text));
+            }
+            audio.clear_playback();
+            waiting_for_task = false;
+            lost_calls.append(&mut open_calls);
+            mic_buf.clear();
+            emit_state(event_tx, &mut state, VoiceState::Connecting);
+            match reconnect(
+                link,
+                failure,
+                &history,
+                cmd_rx,
+                event_tx,
+                audio.as_mut(),
+                &mut muted,
+            ) {
+                Reconnected::Provider(next) => {
+                    provider = next;
+                    event_tx.send(VoiceEvent::Reconnected);
+                }
+                Reconnected::Stop => break,
+                Reconnected::GaveUp(message) => {
+                    final_error = Some(message);
+                    break;
+                }
             }
         }
 
@@ -664,11 +992,15 @@ fn run_voice_loop<S: Sink>(
     }
     audio.clear_playback();
     provider.close();
-    event_tx.finish(audio_lost.or_else(|| {
-        event_tx.overflowed().then(|| {
-            VoiceEvent::Error("the interface did not keep up with voice events".to_string())
-        })
-    }));
+    event_tx.finish(
+        audio_lost
+            .or_else(|| final_error.map(VoiceEvent::Error))
+            .or_else(|| {
+                event_tx.overflowed().then(|| {
+                    VoiceEvent::Error("the interface did not keep up with voice events".to_string())
+                })
+            }),
+    );
 }
 
 #[cfg(test)]
@@ -1069,6 +1401,7 @@ mod tests {
             "alloy".to_string(),
             plan,
             trail.clone(),
+            None,
         );
         drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
         handle.complete_task("call_9".to_string(), summary.to_string());
@@ -1383,6 +1716,528 @@ mod tests {
             "an error says the interface fell behind"
         );
         assert_eq!(seen.last(), Some(&VoiceEvent::Stopped));
+    }
+
+    /// A provider that reports `events`, and then fails with `end`. It records what it was sent.
+    struct EndingProvider {
+        events: VecDeque<ProviderEvent>,
+        end: Option<VoiceError>,
+        sent: Arc<Mutex<Vec<ClientCommand>>>,
+    }
+
+    impl VoiceProvider for EndingProvider {
+        fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
+            self.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(cmd);
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+            if let Some(event) = self.events.pop_front() {
+                return Ok(Some(event));
+            }
+            self.end.take().map_or(Ok(None), Err)
+        }
+
+        fn close(&mut self) {}
+    }
+
+    fn quick_backoff(attempts: usize) -> Backoff {
+        Backoff {
+            delays: vec![Duration::from_millis(10); attempts],
+            stable_after: Duration::from_secs(60),
+        }
+    }
+
+    fn spoken(text: &str, reply: &str) -> VecDeque<ProviderEvent> {
+        VecDeque::from([
+            ProviderEvent::SessionReady {
+                session_id: "s".to_string(),
+            },
+            ProviderEvent::UserTranscript {
+                item_id: "u".to_string(),
+                text: text.to_string(),
+            },
+            ProviderEvent::AssistantTextDone {
+                response_id: "r".to_string(),
+                text: reply.to_string(),
+            },
+        ])
+    }
+
+    fn all_events_until_stopped(handle: &VoiceHandle) -> Vec<VoiceEvent> {
+        drain_until(handle, |e| matches!(e, VoiceEvent::Stopped))
+    }
+
+    /// A server close the session cannot recover from is shown with its code and reason before the
+    /// session stops, and no new connection is tried. The loop used to end on any provider error
+    /// with the error text, and on a plain close with nothing, so a person saw only that voice mode
+    /// stopped. An implementation that retries a policy violation connects again and again.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_close_with_a_refusing_code_is_shown_with_its_code_and_is_not_retried() {
+        let connects = Arc::new(Mutex::new(0_usize));
+        let counted = Arc::clone(&connects);
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events: VecDeque::new(),
+                end: Some(VoiceError::ServerClosed {
+                    code: Some(1008),
+                    reason: "policy".to_string(),
+                }),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                *counted.lock().unwrap() += 1;
+                Err(VoiceError::Connect("unreachable".to_string()))
+            }),
+            quick_backoff(3),
+        );
+        let events = all_events_until_stopped(&handle);
+        handle.stop_and_join();
+
+        let shown = events
+            .iter()
+            .find_map(|e| match e {
+                VoiceEvent::Error(message) => Some(message.clone()),
+                _ => None,
+            })
+            .expect("the session reported why it ended");
+        assert!(
+            shown.contains("1008") && shown.contains("policy"),
+            "{shown}"
+        );
+        assert_eq!(
+            *connects.lock().unwrap(),
+            0,
+            "a refused session was retried"
+        );
+        assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+    }
+
+    /// An [`EndingProvider`] that reports its failure only once `released` is set, so a test can
+    /// act on the connection while it is still up and have it fail afterwards.
+    struct HeldFailure {
+        inner: EndingProvider,
+        released: Arc<AtomicBool>,
+    }
+
+    impl VoiceProvider for HeldFailure {
+        fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
+            self.inner.send(cmd)
+        }
+
+        fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+            if self.inner.events.is_empty() && !self.released.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            self.inner.poll()
+        }
+
+        fn close(&mut self) {}
+    }
+
+    /// Wait until `sent` holds a command `wanted` accepts, and fail with `what` at the deadline.
+    fn wait_until_sent(
+        sent: &Mutex<Vec<ClientCommand>>,
+        wanted: fn(&ClientCommand) -> bool,
+        what: &str,
+    ) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(wanted)
+            {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A dropped connection is reopened and what was said is sent into the new session, in order,
+    /// as the voice model's own transcripts. A delegated task's result, completed and sent on the
+    /// first connection before it dropped, is not among it. An implementation that reconnects
+    /// without replaying starts the new session with no memory of the conversation, and one that
+    /// replays the task result releases text past the gate.
+    #[test]
+    fn a_dropped_connection_is_reopened_and_the_conversation_is_replayed_into_it() {
+        let replayed = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replayed);
+        let first_sent = Arc::new(Mutex::new(Vec::new()));
+        let released = Arc::new(AtomicBool::new(false));
+        let mut events = spoken("what is in the repo", "There are 38 crates.");
+        events.push_back(ProviderEvent::TaskRequested {
+            call_id: "call_1".to_string(),
+            task: "list crates".to_string(),
+        });
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(HeldFailure {
+                inner: EndingProvider {
+                    events,
+                    end: Some(VoiceError::Dropped),
+                    sent: Arc::clone(&first_sent),
+                },
+                released: Arc::clone(&released),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
+        handle.complete_task("call_1".to_string(), "Found 38 crates.".to_string());
+        wait_until_sent(
+            &first_sent,
+            |c| matches!(c, ClientCommand::SendToolResult { .. }),
+            "the task result was not sent on the first connection",
+        );
+        released.store(true, Ordering::SeqCst);
+        let seen = drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+        handle.stop_and_join();
+
+        assert!(
+            seen.iter().any(|e| matches!(
+                e,
+                VoiceEvent::Reconnecting { attempt: 1, of: 3, reason } if reason.contains("dropped")
+            )),
+            "{seen:?}"
+        );
+        assert!(seen.contains(&VoiceEvent::Reconnected), "{seen:?}");
+        assert!(!seen.contains(&VoiceEvent::Stopped), "{seen:?}");
+        assert_eq!(
+            *replayed.lock().unwrap(),
+            [ClientCommand::ReplayContext(vec![
+                ContextItem {
+                    role: ContextRole::User,
+                    text: "what is in the repo".to_string()
+                },
+                ContextItem {
+                    role: ContextRole::Assistant,
+                    text: "There are 38 crates.".to_string()
+                },
+            ])]
+        );
+    }
+
+    /// A response that was being generated when the connection dropped is over, so the first
+    /// barge-in on the new connection sends no cancel: the new session has no response, and the
+    /// API answers a cancel for one with an error that the person would be shown. An
+    /// implementation that keeps the reply state across the reconnect cancels a response the new
+    /// session never had.
+    #[test]
+    fn a_response_cut_off_by_a_dropped_connection_is_not_cancelled_on_the_new_one() {
+        let replacement_sent = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replacement_sent);
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events: VecDeque::from([created("r1")]),
+                end: Some(VoiceError::Dropped),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::from([ProviderEvent::UserSpeechStarted, user_said_done()]),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        let seen = drain_until(&handle, is_user_said_done);
+        handle.stop_and_join();
+
+        assert!(seen.contains(&VoiceEvent::Reconnected), "{seen:?}");
+        assert!(
+            seen.iter().any(is_user_said_done),
+            "the new connection's events were not handled: {seen:?}"
+        );
+        assert!(
+            !replacement_sent
+                .lock()
+                .unwrap()
+                .contains(&ClientCommand::CancelResponse),
+            "the new session was asked to cancel a response it never had"
+        );
+    }
+
+    /// A task result that arrives after the session it belongs to was replaced is not sent to the
+    /// new session, whose model never made the call, and the person is told it was not spoken. An
+    /// implementation that forwards it sends a function call output for a call the new session does
+    /// not know.
+    #[test]
+    fn a_task_result_for_a_replaced_session_is_not_sent_to_the_new_one() {
+        let replacement_sent = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replacement_sent);
+        let mut events = spoken("run it", "On it.");
+        events.push_back(ProviderEvent::TaskRequested {
+            call_id: "call_old".to_string(),
+            task: "list crates".to_string(),
+        });
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events,
+                end: Some(VoiceError::Dropped),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+        handle.complete_task("call_old".to_string(), "Found 38 crates.".to_string());
+        let seen = drain_until(
+            &handle,
+            |e| matches!(e, VoiceEvent::Error(m) if m == TASK_RESULT_LOST),
+        );
+        handle.stop_and_join();
+
+        assert!(
+            seen.contains(&VoiceEvent::Error(TASK_RESULT_LOST.to_string())),
+            "{seen:?}"
+        );
+        assert!(
+            !replacement_sent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, ClientCommand::SendToolResult { .. })),
+            "the new session was sent a result for a call it never made"
+        );
+    }
+
+    /// When every attempt fails the session stops, says why it ended and that it gave up, and made
+    /// exactly as many attempts as the backoff allows. An implementation that retries without a
+    /// limit never stops, and one that gives up silently ends with nothing for the person to read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_that_cannot_reconnect_gives_up_after_its_attempts_and_says_so() {
+        let attempts = Arc::new(Mutex::new(0_usize));
+        let counted = Arc::clone(&attempts);
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events: VecDeque::new(),
+                end: Some(VoiceError::Network("connection reset".to_string())),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                *counted.lock().unwrap() += 1;
+                Err(VoiceError::Connect("no route".to_string()))
+            }),
+            quick_backoff(3),
+        );
+        let events = all_events_until_stopped(&handle);
+        handle.stop_and_join();
+
+        assert_eq!(*attempts.lock().unwrap(), 3);
+        let shown = events
+            .iter()
+            .find_map(|e| match e {
+                VoiceEvent::Error(message) => Some(message.clone()),
+                _ => None,
+            })
+            .expect("the session said why it gave up");
+        assert!(
+            shown.contains("no route") && shown.contains("gave up"),
+            "{shown}"
+        );
+        assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+    }
+
+    /// A stop while the session waits to reconnect ends it at once, without another attempt. An
+    /// implementation that sleeps through the backoff, or looks at commands only between attempts,
+    /// keeps a person who typed `/voice off` waiting and then connects anyway.
+    #[test]
+    fn a_stop_while_waiting_to_reconnect_ends_the_session_without_another_attempt() {
+        let attempts = Arc::new(Mutex::new(0_usize));
+        let counted = Arc::clone(&attempts);
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events: VecDeque::new(),
+                end: Some(VoiceError::Dropped),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                *counted.lock().unwrap() += 1;
+                Err(VoiceError::Connect("no route".to_string()))
+            }),
+            Backoff {
+                delays: vec![Duration::from_secs(60)],
+                stable_after: Duration::from_secs(60),
+            },
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnecting { .. }));
+        let asked = std::time::Instant::now();
+        handle.stop_and_join();
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "the stop waited {:?} behind the backoff",
+            asked.elapsed()
+        );
+        assert_eq!(*attempts.lock().unwrap(), 0);
+    }
+
+    /// The attempts are counted afresh once a connection has stayed up, so a long conversation
+    /// that is dropped twice a day is not ended by a budget it spent in the morning; a connection
+    /// that is dropped at once is still limited. Rejects a counter that is never reset.
+    #[test]
+    fn the_attempt_count_starts_again_after_a_connection_stays_up() {
+        let opened = Arc::new(Mutex::new(0_usize));
+        let counted = Arc::clone(&opened);
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events: VecDeque::new(),
+                end: Some(VoiceError::Dropped),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                let n = {
+                    let mut opened = counted.lock().unwrap();
+                    *opened += 1;
+                    *opened
+                };
+                // Each replacement lives for a moment and then drops, three times in all.
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: (n < 3).then_some(VoiceError::Dropped),
+                    sent: Arc::default(),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            Backoff {
+                delays: vec![Duration::from_millis(10)],
+                stable_after: Duration::ZERO,
+            },
+        );
+        let mut reconnections = 0;
+        let seen = drain_until(&handle, |e| {
+            reconnections += usize::from(matches!(e, VoiceEvent::Reconnected));
+            reconnections == 3
+        });
+        let reconnected = seen
+            .iter()
+            .filter(|e| matches!(e, VoiceEvent::Reconnected))
+            .count();
+        handle.stop_and_join();
+        assert_eq!(
+            reconnected, 3,
+            "one attempt per drop was allowed, and it was not counted across them: {seen:?}"
+        );
+    }
+
+    /// A connection that drops again before it stayed up is not given a fresh budget, so a server
+    /// that accepts and closes at once is tried a bounded number of times. Rejects a counter that
+    /// is reset on every successful connect.
+    #[test]
+    fn a_connection_that_drops_at_once_each_time_is_still_limited() {
+        let opened = Arc::new(Mutex::new(0_usize));
+        let counted = Arc::clone(&opened);
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events: VecDeque::new(),
+                end: Some(VoiceError::Dropped),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                *counted.lock().unwrap() += 1;
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: Some(VoiceError::Dropped),
+                    sent: Arc::default(),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(2),
+        );
+        let events = all_events_until_stopped(&handle);
+        handle.stop_and_join();
+        assert_eq!(events.last(), Some(&VoiceEvent::Stopped), "{events:?}");
+        assert_eq!(*opened.lock().unwrap(), 2);
+    }
+
+    /// Which closes are worth another connection. A policy violation, a payload the server will
+    /// not take and an application code are refused again by the next connection, and a restart,
+    /// a going-away and an abnormal end are not. Rejects a table that retries everything and one
+    /// that retries nothing.
+    #[test]
+    fn only_closes_that_a_new_connection_may_fix_are_recoverable() {
+        let closed = |code| VoiceError::ServerClosed {
+            code,
+            reason: String::new(),
+        };
+        for code in [
+            Some(1000),
+            Some(1001),
+            Some(1006),
+            Some(1011),
+            Some(1012),
+            Some(1013),
+            None,
+        ] {
+            assert!(closed(code).is_recoverable(), "{code:?}");
+        }
+        for code in [1002, 1003, 1007, 1008, 1009, 1010, 1015, 3000, 4001, 4999] {
+            assert!(!closed(Some(code)).is_recoverable(), "{code}");
+        }
+        for error in [
+            VoiceError::Dropped,
+            VoiceError::Unresponsive,
+            VoiceError::SessionExpired,
+            VoiceError::Network(String::new()),
+        ] {
+            assert!(error.is_recoverable(), "{error:?}");
+        }
+        for error in [
+            VoiceError::Connect(String::new()),
+            VoiceError::Protocol(String::new()),
+            VoiceError::Closed,
+        ] {
+            assert!(!error.is_recoverable(), "{error:?}");
+        }
     }
 
     #[test]
