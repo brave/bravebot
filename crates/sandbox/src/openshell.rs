@@ -1056,8 +1056,8 @@ mod tests {
     /// it under `HOME`, so a `HOME` a stage may write chooses where the certificate is sent. A
     /// `HOME` outside those directories is the person's own and is kept.
     ///
-    /// Rejects: a start that passes `HOME` as it finds it (the empty list it had), which keeps a
-    /// stage-writable value; a `HOME` listed as options, which removes the person's own; and one
+    /// Rejects: a start that passes `HOME` as it finds it, which keeps a stage-writable value; a
+    /// `HOME` listed as options, which removes the person's own; and one
     /// judged as a program, which keeps a relative value.
     #[test]
     fn a_home_a_stage_may_write_is_not_the_one_the_cli_reads_its_gateway_from() {

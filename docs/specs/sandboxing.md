@@ -5917,8 +5917,8 @@ file. A new spawn that looks a name up through
   `make check-code-selectors` fails a file with a production start that is in neither `CREDENTIALED`
   nor `NOT_CREDENTIALED` in `contrib/check-code-selectors.py`, so the decision that a start carries
   no credential is written, with its reason, in the change that adds the start. A reason in
-  `NOT_CREDENTIALED` is a claim the script cannot check. [#5225](https://github.com/brave/bravebot/issues/5225)
-  tracked the rows that were not checked, and none is left.
+  `NOT_CREDENTIALED` is a claim the script cannot check. No row in the register is `fails` or
+  `not checked`.
 - **The stage's grants are not narrowed.** Withholding `PATH` directories from the write grants
   would stop `pip install` in an activated environment, which is what the grants are for.
 
