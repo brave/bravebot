@@ -908,6 +908,15 @@ left to connect to and ask. Both the sentence and the choice to print it come fr
 the roster reports about the process, and from the id the person typed; neither ever comes from a
 byte the session wrote.
 
+`logs` waits under one deadline for the whole exchange, the same ten seconds `attach` allows for
+its first answer ([BG-9](#BG-9)), counted from just before the secret is sent and covering the
+acknowledgement and every byte of the backlog that follows it, up to the connection closing. Each
+byte received leaves the deadline where it was, so a session that trickles the backlog without ever
+closing the connection is cut off at the same point as one that sends nothing. When the deadline
+passes before the exchange is whole, `logs` says the session did not answer, starts nothing and
+changes no record. A session that closes the connection before the acknowledgement is reported as
+not running, whatever it sent before closing.
+
 **Why.** Checking on a session, or capturing what it wrote in a script, needs a way to read it that
 does not take over the terminal and does not start a session the person meant to leave stopped.
 Printing the kept tail is already what a late terminal is given on `attach` ([Known

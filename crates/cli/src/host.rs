@@ -1184,6 +1184,10 @@ mod socket {
             Some("logs") => {
                 // Only the backlog is read, and the connection ends right after: nothing further
                 // this client sends is read as a line, a reply or an attach (BG-18).
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the connection ends right after, win or lose, and there is nothing left to report a write failing to"
+                )]
                 let _ = to
                     .write_all(b"ok\n")
                     .and_then(|()| to.write_all(&shared.logs()));

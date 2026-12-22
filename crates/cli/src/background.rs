@@ -1118,9 +1118,12 @@ fn logs_over<S: std::io::Read + Write + crate::host::Waits>(
 /// true, so nothing a session wrote can move the cursor or recolour the terminal it is read on
 /// (BG-16); the exact bytes otherwise, so a script that pipes or redirects `logs` gets back what
 /// the session wrote and not a copy of it (CLI-5). `pictured` is read from the stream `out` stands
-/// for, never from `bytes`, which is read nowhere in this function: it is only ever carried from
-/// one side to the other.
+/// for, never from `bytes`, so nothing a session wrote decides how it is written.
 #[cfg(unix)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a pipe closed on the far end (`logs | head`) leaves nothing to report the write failing to, and the process exits either way"
+)]
 fn write_logs(bytes: &[u8], pictured: bool, out: &mut impl Write) {
     if pictured {
         let text = String::from_utf8_lossy(bytes);
@@ -2959,7 +2962,8 @@ mod the_logs_answer {
 
 /// BG-18: what `write_logs` sends to standard output is decided by a fact about the stream, never
 /// by a byte of what a session wrote.
-#[cfg(test)]
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 mod the_logs_written_to_standard_output {
     use super::*;
 

@@ -21386,6 +21386,7 @@ fn logs_on_a_stopped_session_starts_nothing_and_says_so() {
 /// disconnects, which the raw `attach` probe below would then see as `ok` instead of `attached`.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn bravebot_logs_prints_what_a_running_session_kept_without_attaching() {
     use std::os::unix::net::UnixStream;
 
