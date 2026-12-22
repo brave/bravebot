@@ -241,9 +241,16 @@ is carried as itself.
 
 No path is chosen by comparing bytes, and no file is read for what it holds: each goes from the
 working directory's file to the checkout's as bytes the driver does not hold. A file is opened
-without following a link in its last place and without waiting for a writer on a pipe, and is
-refused unless it is the file the walk down to it examined, so a link or a pipe put in its place
-meanwhile is not read.
+beneath the working directory one name at a time, each name in the directory opened before it,
+following no link on the way to it or in its last place and without waiting for a writer on a pipe,
+and its kind, size and mode are those of the file opened, so the file judged is the file copied. A
+link a program puts in place of the file, or of a directory on the way, before the walk opens that
+name is refused as a link, and nothing beneath it is read. One put there after the walk opened the
+name changes nothing that is read, since the walk goes on beneath the directory it opened and the
+bytes are copied from the file it opened. A pipe put in the file's place is not read. A path the
+status lists as deleted is taken out of the checkout only where the same walk finds nothing there
+or a directory; where it finds a link on the way, or something there, the path is carried, which
+names why it was not.
 
 A file is carried with the label its path has in the map when its bytes are copied. The rules under
 the working directory are copied to the checkout again in the capture that copies the bytes, so a
@@ -313,6 +320,15 @@ each checkout, and the carry holds one capture across copying the rules and the 
 `verified-by: bravebot_agent::workspace::moving_the_working_directory_forgets_the_writes_recorded_under_the_old_one`
 `verified-by: bravebot_agent::workspace::carry::a_file_put_in_the_place_since_the_walk_is_not_read`
 `verified-by: bravebot_agent::workspace::carry::a_walk_refuses_a_link_wherever_it_stands`
+`verified-by: bravebot_agent::workspace::carry::a_directory_swapped_for_a_link_during_the_walk_carries_nothing_from_outside`
+`verified-by: bravebot_agent::workspace::carry::a_present_path_whose_directory_is_swapped_for_a_link_is_not_taken_for_gone`
+`verified-by: bravebot_agent::beneath::a_directory_swapped_for_a_link_after_its_parent_was_opened_is_not_followed`
+`verified-by: bravebot_agent::beneath::a_last_name_swapped_for_a_link_after_its_directory_was_opened_is_refused`
+`verified-by: bravebot_agent::beneath::a_link_in_place_before_the_open_is_refused_wherever_it_stands`
+`verified-by: bravebot_agent::beneath::a_name_that_is_not_there_or_a_file_on_the_way_is_missing`
+`verified-by: bravebot_agent::beneath::a_pipe_at_the_last_name_is_opened_without_waiting_for_a_writer`
+`verified-by: bravebot_agent::beneath::a_socket_at_the_last_name_is_unreadable`
+`verified-by: bravebot_agent::beneath::a_name_with_a_parent_or_a_root_component_is_refused_before_anything_is_opened`
 `verified-by: bravebot_agent::turn::a_program_a_delegate_ran_in_a_checkout_holding_the_changes_counts_as_the_turns_own`
 `verified-by: bravebot_agent::turn::a_program_a_delegate_ran_in_a_checkout_given_none_of_the_changes_leaves_the_change_reported_as_never_built`
 `verified-by: bravebot_agent::workspace::a_directory_replaced_by_a_file_is_carried_and_a_file_replaced_by_a_directory_is_taken_out`
@@ -1419,15 +1435,17 @@ Built.
 - **A file's size and kind are told to the planner.** Whether a path is carried depends on its size
   and on whether it is a plain file, never on its bytes, and the reason is in the answer to the spawn
   even for a path the map distrusts ([CHECKOUT-23](#CHECKOUT-23)).
-- **The open race is closed on Unix alone.** On Windows the file a carry opens is not compared with
-  the one the walk examined, so a link a program puts in its place during the copy is followed
+- **The open race is closed on Unix alone.** On Windows each name on the way and the file are
+  checked by path and the file is then opened by path, so a link a program puts in the file's place,
+  or in place of a directory on the way to it, between the check and the open is followed
   ([CHECKOUT-23](#CHECKOUT-23)).
 - **A carried file is labelled under the name it is carried by, and its other names are not looked
   up.** The carry copies the rules held under the working directory to the checkout and does not ask
   [TRUST-4](trust-map.md#TRUST-4)'s lookup for the other names of a file. A file reached through a
-  link in the working directory is not carried at all, since `walk_plain` refuses a link in its place
-  or on the way to it ([CHECKOUT-23](#CHECKOUT-23)), so the lookup would only matter for a hard link,
-  which is carried as a plain file under its own name. A hard link whose other name alone the map
+  link in the working directory is not carried at all, since the carry opens each name in the
+  directory opened before it and refuses a link in its place or on the way to it
+  ([CHECKOUT-23](#CHECKOUT-23)), so the lookup would only matter for a hard link, which is carried
+  as a plain file under its own name. A hard link whose other name alone the map
   distrusts is carried under the rules the map holds for its own name, and in the checkout it reads as
   those rules say. The other names are not looked up there, as a rewind and a `/hunks` put back look
   them up for the file they write ([TRUST-4](trust-map.md#TRUST-4)).

@@ -554,7 +554,7 @@ pub fn replace_in(
 ) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        let held = open_without_links(directory)?;
+        let held = crate::beneath::directory(directory)?;
         let (temporary, file) = create_temporary_in(&held, name)?;
         let written = std::fs::File::from(file)
             .write_all(text.as_ref())
@@ -609,34 +609,6 @@ fn create_temporary_in_named(
         }
     }
     Err(last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
-}
-
-/// Open `directory` for a write relative to it, refusing a link at every component.
-#[cfg(unix)]
-fn open_without_links(directory: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
-    use rustix::fs::{Mode, OFlags};
-    use std::path::Component;
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut held = rustix::fs::open(
-        if directory.is_absolute() { "/" } else { "." },
-        flags,
-        Mode::empty(),
-    )?;
-    for part in directory.components() {
-        match part {
-            Component::Normal(name) => {
-                held = rustix::fs::openat(&held, name, flags, Mode::empty())?;
-            }
-            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
-            Component::ParentDir => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "a directory to write in is named without `..`",
-                ));
-            }
-        }
-    }
-    Ok(held)
 }
 
 /// How many names [`create_temporary`] tries before it gives up.
@@ -1785,7 +1757,7 @@ mod tests {
         std::os::unix::fs::symlink(&victim, scratch.path.join("to-a-file")).expect("link");
         std::os::unix::fs::symlink(scratch.path.join("absent"), scratch.path.join("to-nothing"))
             .expect("link");
-        let held = open_without_links(&scratch.path).expect("directory");
+        let held = crate::beneath::directory(&scratch.path).expect("directory");
 
         let mut offered = ["to-a-file", "to-nothing", "plain", "fresh"].into_iter();
         let (name, file) = create_temporary_in_named(&held, || {
@@ -1810,7 +1782,7 @@ mod tests {
         let victim = scratch.path.join("victim");
         std::fs::write(&victim, "keep").expect("victim");
         std::os::unix::fs::symlink(&victim, scratch.path.join("taken")).expect("link");
-        let held = open_without_links(&scratch.path).expect("directory");
+        let held = crate::beneath::directory(&scratch.path).expect("directory");
 
         let mut tried = 0;
         let refused = create_temporary_in_named(&held, || {
