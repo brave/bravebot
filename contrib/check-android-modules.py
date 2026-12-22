@@ -16,8 +16,8 @@ The app is split so that the code that calls Android is kept out of the code tha
 - No module depends on `:app`, and `:core` depends on no other module.
 - The two modules that draw released content, `:ui` and `:app`, hold no use of what makes content
   reach out: a link, markup or an image that is fetched ([LAYER-5](docs/specs/layering.md#LAYER-5)),
-  neither asks for the INTERNET permission in a manifest, and the app ships no library that loads
-  an image or makes a request from content.
+  only the `:app` manifest asks for the INTERNET permission, and the app ships no library that
+  loads an image or makes a request from content.
 - Sockets are opened in one class, `TlsConnector` in `:session`, which connects to the one host the
   person paired the app with. No other source of any module opens a socket or a connection, and
   `:ui` and `:app` still use none of the words above, so nothing a screen draws makes the app fetch.

@@ -23,10 +23,10 @@ enum class KeyHolding {
 
 /**
  * Which keys the app accepts as its own. A release build accepts only keys held in hardware.
- * Accepting a key held in software exists for a debug build on an emulator, which has no hardware
- * to hold one, and the only way to ask for it is [allowingSoftware], which no source that a release
- * build compiles may name except this file, which defines it (contrib/check-android-modules.py
- * reads for it).
+ * Accepting a key held in software exists for a debug build, which is meant for an emulator that has
+ * no hardware to hold one. Nothing here checks that the build runs on one. The only way to ask for
+ * it is [allowingSoftware], which no source that a release build compiles may name except this file,
+ * which defines it (contrib/check-android-modules.py reads for it).
  */
 class KeyPolicy private constructor(private val software: Boolean) {
     fun admits(holding: KeyHolding): Boolean = holding != KeyHolding.Software || software
