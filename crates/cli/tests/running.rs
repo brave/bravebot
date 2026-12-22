@@ -20780,9 +20780,15 @@ fn attach_and_reply_refuse_a_session_that_is_not_running() {
     for arguments in [
         &["attach", "ffffffff"][..],
         &["reply", "ffffffff", "again"][..],
+        &["logs", "ffffffff"][..],
     ] {
         let output = bravebot(&home.path, &[], arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert!(
+            said(&output).0.is_empty(),
+            "{arguments:?}: {}",
+            said(&output).0
+        );
     }
     for arguments in [&["attach"][..], &["reply", "3f2a9c1e"][..]] {
         let output = bravebot(&home.path, &[], arguments);
@@ -21362,13 +21368,21 @@ fn bravebot_logs_prints_what_a_running_session_kept_without_attaching() {
         .expect("timeout");
     writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
     let mut seen = BufReader::new(terminal.try_clone().expect("clone"));
-    shown_until(&mut seen, "trust this directory?");
+    let mut shown = shown_until(&mut seen, "trust this directory?");
+    // The question is drawn a moment before the session reads an answer to it, and a line sent in
+    // that moment is refused, so it is sent again.
+    let until = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         writeln!(terminal, "n").expect("answer the question");
-        let shown = shown_until_any(&mut seen, &["all done", "Not sent"]);
-        if shown.contains("all done") {
+        let more = shown_until_any(&mut seen, &["all done", "Not sent"]);
+        shown.push_str(&more);
+        if more.contains("all done") {
             break;
         }
+        assert!(
+            std::time::Instant::now() < until,
+            "the answer was never taken: {shown}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     gateway

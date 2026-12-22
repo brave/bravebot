@@ -2007,7 +2007,7 @@ in it is not a tool, so a typo is not read as a smaller list than its author mea
 twice, the last is used. Both are refused with `--mode manifest`, whose steps are planned and run
 from the plan, with `--bg`, which starts the session in another process that would not carry them,
 and with `doctor`, `update`, `auth`, `mcp`, `permissions`, `sessions`, `stats`, `schedule`, `skill`, `trigger`,
-`attach`, `reply`, `import-leo-creds`,
+`attach`, `reply`, `logs`, `import-leo-creds`,
 `import-providers`, `completion`, `shell-init` and `acp`, which start neither a session nor a task.
 `bug-report` is not refused beside either flag.
 
