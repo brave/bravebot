@@ -39,7 +39,9 @@ in memory to refer to.
 
 The staged file replaces the destination only when the whole body has arrived. A body that stops
 half-way, is cut by the cap or is stopped by the person leaves what was at the destination and no
-partial file.
+partial file. The file is staged and renamed over the destination as any approved write is, so a
+read-only destination is refused and keeps its bytes, and a stage that replaces a file has mode
+0600 until it takes the file's mode ([WRITE-10](write-file.md#WRITE-10)).
 
 **Why.** A file's bytes are what an attacker controls. Writing them as they arrive keeps the rule
 that untrusted content is carried and never decides anything, and keeping the destination until

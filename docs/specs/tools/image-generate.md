@@ -140,7 +140,9 @@ JSON and base64 image payload is decoded in `bravebot-aichat` through `Policy::d
 bounded by `download.maxBytes`, and written through `workspace.write_streamed_endorsed` into a
 staged file beside the destination that atomically replaces the destination only when complete. HTTP
 errors, cancellation, oversized payloads, and malformed responses leave the destination untouched
-and leave no staging file behind.
+and leave no staging file behind. The picture is staged and renamed over the destination as any
+approved write is, so a read-only destination is refused and keeps its bytes, and a stage that
+replaces a file has mode 0600 until it takes the file's mode ([WRITE-10](write-file.md#WRITE-10)).
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_posts_writes_atomically_and_quarantines_written_file`
 `verified-by: bravebot_agent::tools::image_generate::image_generate_failures_leave_destination_untouched_and_hide_server_prose`

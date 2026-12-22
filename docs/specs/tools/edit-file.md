@@ -56,6 +56,16 @@ nothing here is selected from.
 actually happens. The lines closest to a missing passage, or the fact that the replacement is
 already there, let a stale edit be corrected without a round spent reading the file again.
 
+**How an edit that is not refused lands.** An approved edit is written as an approved write is
+([WRITE-10](write-file.md#WRITE-10)).
+
+`verified-by: bravebot_agent::workspace::an_approved_edit_that_fails_part_way_leaves_the_file_as_it_was`
+`verified-by: bravebot_agent::workspace::an_approved_edit_that_lands_records_the_edit_and_the_trust_of_its_body`
+`verified-by: bravebot_agent::workspace::a_write_through_a_link_stages_beside_the_target_and_keeps_the_link`
+`verified-by: bravebot_agent::workspace::replacing_a_file_through_a_symlink_inside_the_workspace_keeps_the_link`
+`verified-by: bravebot_agent::workspace::a_link_put_at_the_resolved_name_after_resolving_is_replaced_and_not_followed`
+`verified-by: bravebot_agent::workspace::a_staged_write_records_its_backup_and_every_name_whether_it_lands_or_fails`
+
 `verified-by: bravebot_agent::turn::an_ambiguous_edit_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::an_edit_of_a_missing_passage_is_refused`
 `verified-by: bravebot_agent::turn::a_stale_edit_is_refused`
@@ -113,6 +123,20 @@ a file named by `path_ref` is never sent to a `read_file` by it.
 
 The refusal of an empty `old_text` says what the text to replace must be and, only where the turn
 is offered `write_file`, that `write_file` creates or replaces a whole file.
+
+The edit lands on the file whose text was compared, and the file holds either all of the bytes
+that were compared or all of the edit ([WRITE-10](write-file.md#WRITE-10)). An edit that fails
+before the rename leaves the old bytes in place, but the file is no longer vouched for
+([TRUST-4](../trust-map.md#TRUST-4): a write that fails after it starts leaves the path untrusted),
+so a later edit of it is refused here until the person vouches for it again. The other hard links
+of the file are recorded as written too: none is vouched for after a failed edit, and after one
+that lands each keeps the trust of the old bytes it still holds and does not take the body's
+([WRITE-10](write-file.md#WRITE-10)).
+
+`verified-by: bravebot_agent::workspace::a_staged_write_that_fails_leaves_the_path_untrusted_and_a_complete_one_publishes_trust`
+`verified-by: bravebot_agent::workspace::a_staged_write_records_its_backup_and_every_name_whether_it_lands_or_fails`
+`verified-by: bravebot_agent::workspace::an_approved_edit_that_fails_part_way_leaves_the_file_as_it_was`
+`verified-by: bravebot_agent::workspace::an_approved_edit_that_lands_records_the_edit_and_the_trust_of_its_body`
 
 `verified-by: bravebot_agent::turn::editing_an_untrusted_file_is_refused`
 `verified-by: bravebot_agent::turn::editing_a_file_a_program_wrote_is_refused`

@@ -646,6 +646,12 @@ writer under any of them is refused while the first is open, and a complete trus
 only the name that was typed, so it cannot lift another name out of a directory the map distrusts,
 nor one a person distrusted by a rule of its own: that name was distrusted by the entry, and the
 completion puts the distrust back. A name the map had no rule against is left undecided, as before.
+A hard link that a staged write left holding the old bytes does not take the body's trust: it is
+untrusted where the file read as untrusted under any of its names before the write, and otherwise
+has what the rules over its directory say ([WRITE-10](tools/write-file.md#WRITE-10)). A staged
+write is made only where every other name of the file was found: a file with another link that the
+lookup could not find is written in place, so every name holds the new bytes, and the rest of this
+clause applies to it as to any write whose lookup did not finish.
 Where the lookup cannot finish for a file, because the walk reached its cap or a directory could not
 be listed, a read of the file is untrusted and so is the backup the write takes of it. A lookup that
 did not finish is never read as a file with no other name. This holds for the label of one path, for
@@ -1276,6 +1282,26 @@ written for it, `/add-dir` does not list it, and it ends when the mode changes.
 Confinement is decided by where an operation lands and not by how its path is spelled, so it holds
 for a file that does not exist yet: a write creates what it names, and a symlink out of the tree is
 refused whether or not there is anything at the other end of it.
+
+`write_file`, `edit_file`, `download_url` and the pictures `image_generate` writes put the bytes
+first in a new file in the directory of the name the destination resolves to, and then rename that
+file over the destination ([WRITE-10](tools/write-file.md#WRITE-10)). That
+directory is one the checks above already confined, so the new file is made nowhere the write could
+not already reach, and a link leaving the workspace and the opened directories is refused before
+any new file is made. The new file is made only where nothing is at its name, so a link planted
+there is not followed, and a link put at the destination after it was resolved is replaced by the
+rename and not followed. A write that fails leaves a file at the destination as it was and removes
+the new file. A file whose other names cannot all be found, and on hosts other than Unix every file
+already at the destination, is written in place instead, in the same confined directory. On Unix
+the name is then opened without following a link, as
+[write-file.md](tools/write-file.md#WRITE-10) says.
+
+`verified-by: bravebot_agent::workspace::a_write_through_a_link_out_of_the_workspace_makes_no_stage_anywhere`
+`verified-by: bravebot_agent::workspace::no_stage_exists_before_the_bytes_are_released`
+`verified-by: bravebot_agent::workspace::a_write_through_a_link_stages_beside_the_target_and_keeps_the_link`
+`verified-by: bravebot_agent::workspace::a_taken_stage_name_is_not_opened_and_another_is_tried_up_to_a_bound`
+`verified-by: bravebot_agent::workspace::a_link_put_at_the_resolved_name_after_resolving_is_replaced_and_not_followed`
+`verified-by: bravebot_agent::workspace::an_endorsed_write_that_fails_part_way_leaves_what_was_there`
 
 Putting old bytes back with a rewind or `/hunks` is confined the same way, and a path that is a
 protected name, lands on one or shares a file with one is put to the person as a write is

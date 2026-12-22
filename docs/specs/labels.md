@@ -28,10 +28,10 @@ guards:
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
-      - crates/agent/src/workspace.rs: 21
+      - crates/agent/src/workspace.rs: 45
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
-      - crates/agent/tests/workspace.rs: 47
+      - crates/agent/tests/workspace.rs: 48
       - crates/aichat/src/anthropic.rs: 6
       - crates/aichat/src/call.rs: 1
       - crates/aichat/src/generate_content.rs: 5
@@ -124,7 +124,7 @@ guards:
       - crates/agent/tests/turn.rs: 2
       - crates/agent/tests/mcp.rs: 2
       - crates/agent/tests/trust_fold_volume.rs: 1
-      - crates/agent/tests/workspace.rs: 334
+      - crates/agent/tests/workspace.rs: 335
       - crates/core/src/policy.rs: 34
       - crates/core/src/value.rs: 3
       - crates/ui-bridge/tests/workspace.rs: 2
