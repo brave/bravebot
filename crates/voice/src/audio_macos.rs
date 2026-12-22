@@ -1,12 +1,14 @@
 //! macOS native audio I/O via CoreAudio `AudioToolbox` (`AudioQueueNewInput` /
 //! `AudioQueueNewOutput`) natively at 24 kHz mono PCM16.
 
-use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, MAX_PLAYBACK_SAMPLES, SAMPLE_RATE};
+use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE};
+use crate::playback::PlaybackQueue;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 type OsStatus = i32;
 type AudioQueueRef = *mut c_void;
@@ -103,7 +105,7 @@ unsafe extern "C" {
 
 struct SharedState {
     capture: Mutex<VecDeque<i16>>,
-    playback: Mutex<VecDeque<i16>>,
+    playback: Mutex<PlaybackQueue>,
     /// Samples of real audio in the output buffers the device holds. Each buffer's count is kept
     /// in its `user_data` until the device returns it.
     in_flight: AtomicUsize,
@@ -191,14 +193,7 @@ unsafe extern "C" fn output_callback(
             unsafe { std::slice::from_raw_parts_mut(buf.audio_data as *mut i16, cap_samples) };
         let mut real = 0;
         if let Ok(mut q) = state.playback.lock() {
-            for slot in out.iter_mut() {
-                if let Some(sample) = q.pop_front() {
-                    *slot = sample;
-                    real += 1;
-                } else {
-                    *slot = 0;
-                }
-            }
+            real = q.fill(out, Instant::now());
         } else {
             out.fill(0);
         }
@@ -315,7 +310,7 @@ impl MacOsAudio {
     pub(crate) fn open() -> Result<Self, AudioError> {
         let state = Arc::new(SharedState {
             capture: Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)),
-            playback: Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)),
+            playback: Mutex::new(PlaybackQueue::new()),
             in_flight: AtomicUsize::new(0),
             muted: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
@@ -401,17 +396,8 @@ impl AudioIO for MacOsAudio {
     }
 
     fn queue_playback(&mut self, samples: &[i16]) {
-        if samples.is_empty() {
-            return;
-        }
         if let Ok(mut q) = self.state.playback.lock() {
-            if q.len() + samples.len() > MAX_PLAYBACK_SAMPLES {
-                let drop_n = (q.len() + samples.len())
-                    .saturating_sub(MAX_PLAYBACK_SAMPLES)
-                    .min(q.len());
-                q.drain(..drop_n);
-            }
-            q.extend(samples);
+            q.push(samples);
         }
     }
 
