@@ -1053,6 +1053,11 @@ doctor-settings-swarm-message-characters-ignored =
 # --settings names can.
 doctor-settings-resource-pools-ignored =
     resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
+# Said by doctor when a checkout's settings file names modelNames, which maps the names a
+# spawn_agent call may give a delegate's model; only the person's own settings and the file
+# --settings names can.
+doctor-settings-model-names-ignored =
+    modelNames in { $path } is not obeyed: the names a delegate's model may be given are declared only by ~/.bravebot/settings.json and the file --settings names
 # Said once, when a team's board first refuses a message because the person's allowance is spent.
 swarm-allowance-spent =
     The swarm has sent as many messages as swarmMessageAllowance allows ({ $allowance }), so it refuses new ones. Messages already sent are still delivered and tasks keep running.

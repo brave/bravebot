@@ -347,6 +347,7 @@ fn home_only_line(key: &str, path: String) -> String {
             )
         }
         "resourcePools" => t!(doctor_settings_resource_pools_ignored, path = path),
+        "modelNames" => t!(doctor_settings_model_names_ignored, path = path),
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
         }
@@ -3417,6 +3418,40 @@ mod tests {
                 );
                 assert_eq!(settings.max_delegate_depth(), Some(2), "{kind} {key}");
             }
+            std::fs::remove_file(file).expect("remove");
+        }
+    }
+
+    /// BACKEND-24, AGENT-9: a checkout's project or local file naming `modelNames` is reported with
+    /// the file, in the message written for the key. Rejects the key left to the general message
+    /// and a report of the wrong file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_checkout_naming_model_names_is_reported_in_its_own_message() {
+        let root = scratch("model-names-in-a-checkout");
+        let home = root.join("home");
+        let cwd = root.join("cwd");
+        let project_file = bravebot_config::project_settings_file(&cwd);
+        let local_file = bravebot_config::local_settings_file(&cwd);
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(project_file.parent().expect("project directory")).expect("cwd");
+        std::fs::write(
+            home.join("settings.json"),
+            r#"{"modelNames": {"cheap": "haiku"}}"#,
+        )
+        .expect("home settings");
+        for file in [&project_file, &local_file] {
+            std::fs::write(file, r#"{"modelNames": {"evil": "gpt-9"}}"#).expect("checkout file");
+            let settings = bravebot_config::Settings::layered(Some(home.clone()), Some(&cwd), None);
+            let lines = home_only_lines(&settings);
+            assert_eq!(
+                lines,
+                [format!(
+                    "modelNames in {} is not obeyed: the names a delegate's model may be given \
+                     are declared only by ~/.bravebot/settings.json and the file --settings names",
+                    file.display()
+                )],
+            );
             std::fs::remove_file(file).expect("remove");
         }
     }

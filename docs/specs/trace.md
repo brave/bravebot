@@ -472,7 +472,18 @@ failure (`unavailable`, `refused`, `transport` and the rest); or it ended withou
 back, so its time and rounds are not known.
 
 ```
-ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds: it did not finish (unavailable)
+ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds on claude-sonnet-4-5 at effort medium: it did not finish (unavailable)
+```
+
+A delegate that sent a request has its entry name, after its rounds, the model and effort level the
+driver resolved for its requests: `on claude-opus-4-1 at effort high`, with `the configured model`
+where it ran on the model the backend is configured with and `no effort level` where none was
+asked for. The driver writes these from the spec and the spawning turn's values, not from what the
+service answered. A delegate refused before its first request has neither named, and neither has
+one that ended without handing anything back.
+
+```
+ok      delegate: d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effort xhigh: it answered
 ```
 
 The cause comes from which way the result came back, the run's round count and the failure's
@@ -496,6 +507,7 @@ the trail unable to tell whether it ran out of rounds, lost its backend or was s
 for a different response: raise the bound, retry, or nothing.
 
 `verified-by: bravebot_core::policy::a_delegates_end_is_recorded_with_its_time_its_rounds_and_why`
+`verified-by: bravebot_core::policy::a_delegates_end_names_the_model_and_effort_it_ran_on`
 `verified-by: bravebot_agent::turn::a_delegate_that_failed_leaves_its_fixed_cause_in_the_trail_and_none_of_the_reply`
 `verified-by: bravebot_agent::turn::a_delegate_that_reached_its_round_limit_says_so_in_the_trail_and_the_note`
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
