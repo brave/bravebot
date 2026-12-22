@@ -13,6 +13,7 @@ import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.NotHereReason
+import uniffi.bravebot_session_bindings.PairingNote
 import uniffi.bravebot_session_bindings.Piece
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
@@ -45,6 +46,8 @@ class FakeSaid : Said {
     override fun notHere(reason: NotHereReason) = said("nothere:$reason")
 
     override fun wayOut(way: WayOut) = said("wayout:$way")
+
+    override fun pairing(note: PairingNote) = said("pairing:$note")
 
     override fun approvalState(state: ApprovalState) = said("approval:$state")
 

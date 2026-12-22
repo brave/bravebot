@@ -288,6 +288,31 @@ pub enum WayOut {
     AnotherDevice,
 }
 
+/// What the pairing screen says, other than the values it draws: the address and the start of the
+/// key hash of the host an invitation names, and the code the phone shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingNote {
+    InvitationLabel,
+    InvitationHint,
+    InvitationUnreadable,
+    HostAddress,
+    HostKey,
+    Pair,
+    CodeInstruction,
+    Waiting,
+    Paired,
+    Refused,
+    KeyDiffers,
+    NoSecureLock,
+    NoRoute,
+    LocalNetworkDenied,
+    KeyUnavailable,
+    Failed,
+    ReplaceQuestion,
+    ReplaceConfirm,
+    ReplaceCancel,
+}
+
 /// A card's answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
