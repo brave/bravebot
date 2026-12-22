@@ -4762,6 +4762,18 @@ mod tests {
             !note.contains("Bedrock") && !note.contains("effort"),
             "{note}"
         );
+
+        // Whether signing in to the AWS account again mends the failure, and the command that does
+        // it, are for the person's screen as well.
+        let signed_out = Diagnosis::of(Category::Unauthorized)
+            .after(0)
+            .on_backend(crate::BackendKind::Bedrock)
+            .with_aws_sign_in();
+        assert_eq!(
+            failed_turn(signed_out),
+            failed_turn(Diagnosis::of(Category::Unauthorized).after(0)),
+            "the AWS sign-in mark reached the planner"
+        );
     }
 
     /// TURN-13, BACKEND-37: the note about a transport failure says which part of the request it

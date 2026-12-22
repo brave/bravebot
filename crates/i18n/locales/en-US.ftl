@@ -5468,6 +5468,10 @@ failure-with-next = { $what }. { $next }
 failure-with-next-in-one = { $what }; { $next }
 failure-unauthorized-next = Run `bravebot auth status` to see the sign-in or key in use, and `bravebot doctor` to see the endpoint
 failure-premium-key-next = Run `bravebot auth login brave` to replace the premium key, or `bravebot auth logout brave` to send requests to the free endpoint instead. `bravebot auth status` shows the key in use
+# Said last after failure-unauthorized where AWS refused the sign-in a request was signed with, in
+# place of failure-unauthorized-next. $command is the command that signs in to the AWS account,
+# `bravebot auth login bedrock`; it is not translated.
+failure-aws-sign-in-next = Run `{ $command }` to sign in to the AWS account again, and `bravebot auth status` to see the sign-in in use
 # Said last after failure-billing. Names the billing page in general words, since the provider is
 # not known here, and no other model, endpoint or log, since none of them changes an account's credit.
 failure-billing-next = Add credit or raise the spending limit on the billing or credit page of the account at the provider, and run `bravebot auth status` to see the key in use

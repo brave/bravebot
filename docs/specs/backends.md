@@ -3508,15 +3508,27 @@ nor an incomplete reply that went quiet past the gap ([TURN-13](turns.md#TURN-13
 
 A failure of the category unauthorized is said with the commands to run after its status and its count
 of tries: `bravebot auth status` shows the sign-in or key in use and `bravebot doctor` shows the
-endpoint. Every source of that category says it the same way: a status of 401 or 403, a token the
-Google Cloud CLI would not give, a sign-in AWS would not resolve, and a refusal the service reported
-as one of authentication or permission. A failure of a request that carried the stored
-premium key reports that as a closed flag beside its category, set by the step that made the
-request and never read from a reply, and its line names the commands of
-[PREM-10](premium-credentials.md#PREM-10) in place of the pair. The words are the
-driver's own, so no text from a reply, header, URL or credential is in them, and a failure of the
-account of a ChatGPT or an xAI sign-in keeps its own sentence. The flag and the commands are for the
-person only: the planner is told the category and the request count and no more.
+endpoint. A status of 401 or 403, a token the Google Cloud CLI would not give, and a refusal the
+service reported as one of authentication or permission are said that way. A failure of a request
+that carried the stored premium key reports that as a closed flag beside its category, set by the
+step that made the request and never read from a reply, and its line names the commands of
+[PREM-10](premium-credentials.md#PREM-10) in place of the pair. A failure that signing in to the AWS
+account again mends reports that as a second closed flag, `Diagnosis::aws_sign_in`, set from the
+variant of the Bedrock error and the status the network layer parsed: `CredentialError::Refused`,
+where the AWS CLI would not resolve the sign-in, and a status of 401 or 403 on a request signed with
+the AWS credentials. It is never set for `KeyRefused`, a refused Bedrock API key, whose holder has no session
+to sign in to ([BACKEND-77](#BACKEND-77)), nor for an AWS CLI that is missing, a profile that does
+not exist or an answer that was not credentials, which no sign-in mends. Its line names
+`bravebot auth login bedrock`, which signs in to the AWS account again, and `bravebot auth status`
+in place of the pair, and leaves out `bravebot doctor`, since the endpoint is not at fault. The
+premium key keeps priority: a failure that carries both flags names the commands that replace or
+forget the premium key. The words are the driver's own, so no text from a reply, header, URL,
+credential or the AWS CLI is in them, and a failure of the account of a ChatGPT or an xAI sign-in
+keeps its own sentence. The terminal and the one-shot run say the same words. The desktop window's
+live card is titled and worded from the category for every unauthorized failure, since the window
+has no place to run a terminal command, and the reason the desktop stores for the turn is the
+terminal's line, so it names the AWS sign-in where the flag is set. The flags and the commands are
+for the person only: the planner is told the category and the request count and no more.
 
 A failure of the category billing is a status of 402 from any backend, chosen by the status alone,
 and a refusal the service reported as one of billing. It is said as the account behind the key having
@@ -3587,6 +3599,9 @@ planner.
 `verified-by: bravebot_aichat::client::a_client_reports_the_premium_key_only_when_a_request_carried_it`
 `verified-by: bravebot_session::sessions::an_unauthorized_failure_names_the_commands_that_show_the_credential_and_the_endpoint`
 `verified-by: bravebot_session::sessions::a_refused_premium_key_names_the_commands_that_replace_or_forget_it`
+`verified-by: bravebot_agent::backend::a_refused_aws_sign_in_is_marked_as_mended_by_signing_in_and_a_refused_key_is_not`
+`verified-by: bravebot_session::sessions::a_refused_aws_sign_in_names_the_command_that_signs_in_again`
+`verified-by: bravebot_cli::main::a_refused_aws_sign_in_is_worded_with_the_command_that_signs_in_again`
 `verified-by: bravebot_session::sessions::a_failure_with_no_account_in_it_keeps_its_category_line_its_status_and_its_count`
 `verified-by: bravebot_session::sessions::a_refused_request_names_its_backend_and_the_fields_the_retries_left_out`
 `verified-by: bravebot_session::sessions::a_refused_request_names_the_model_the_turn_ran_on`

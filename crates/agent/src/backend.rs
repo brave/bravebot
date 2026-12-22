@@ -473,6 +473,12 @@ impl BackendError {
                 ChatError::Egress(egress) => return of_egress(egress),
             },
             Self::Bedrock(error) => match error {
+                // A sign-in the AWS CLI refused is mended by signing in again. A missing CLI, a
+                // profile that does not exist and an answer that was not credentials are not, so
+                // they keep the generic remedy. Chosen from the variant alone (BACKEND-37).
+                BedrockError::Credentials(CredentialError::Refused { .. }) => {
+                    return Diagnosis::of(Category::Unauthorized).with_aws_sign_in();
+                }
                 BedrockError::Credentials(_) => Category::Unauthorized,
                 BedrockError::Encode(_) | BedrockError::Cancelled => Category::Internal,
                 BedrockError::Decode { .. }
@@ -506,6 +512,14 @@ impl BackendError {
                     return Diagnosis::of(Category::TooLong).at_ceiling(cut_off.ceiling);
                 }
                 BedrockError::NoModel => Category::Unconfigured,
+                // A 401 or 403 on a request signed with the AWS credentials, which signing in
+                // again mends. One on a request that carried the API key arrives as `KeyRefused`
+                // and is not marked, since a key has no session (BACKEND-77).
+                BedrockError::Egress(
+                    egress @ bravebot_net::EgressError::Status {
+                        status: 401 | 403, ..
+                    },
+                ) => return of_egress(egress).with_aws_sign_in(),
                 BedrockError::Egress(egress) | BedrockError::KeyRefused(egress) => {
                     return of_egress(egress);
                 }
@@ -8248,6 +8262,78 @@ mod tests {
         assert!(said.contains("AWS_BEARER_TOKEN_BEDROCK"), "{said}");
         assert!(!said.to_lowercase().contains("sign in"), "{said}");
         assert!(!said.contains("https://"), "{said}");
+    }
+
+    /// BACKEND-37, BACKEND-77: a sign-in the AWS CLI refused and a 401 or 403 on a signed request
+    /// are marked as mended by signing in again, through the count of attempts and the backend that
+    /// sent the request. A refused API key, a missing CLI, a profile that does not exist, an answer
+    /// that was not credentials and a status that is not a refusal of the credential are not.
+    ///
+    /// The regressions it rejects are the mark set for a refused API key (whose holder has no
+    /// session to sign in to), for every credential failure of Bedrock, for every status of a
+    /// signed request, or from the backend alone, and the mark lost through `counted` or `sent_by`.
+    #[test]
+    fn a_refused_aws_sign_in_is_marked_as_mended_by_signing_in_and_a_refused_key_is_not() {
+        use bravebot_bedrock::credentials::CredentialError;
+        let status = |status: u16| bravebot_net::EgressError::Status {
+            url: "https://bedrock-runtime.example/model/converse".into(),
+            status,
+            retry_after: None,
+            body: None,
+        };
+        let marked = [
+            (
+                "refused sign-in",
+                BedrockError::Credentials(CredentialError::Refused {
+                    detail: "the session has expired".into(),
+                }),
+            ),
+            ("signed 401", BedrockError::Egress(status(401))),
+            ("signed 403", BedrockError::Egress(status(403))),
+        ];
+        let unmarked = [
+            ("key 401", BedrockError::KeyRefused(status(401))),
+            ("key 403", BedrockError::KeyRefused(status(403))),
+            (
+                "not installed",
+                BedrockError::Credentials(CredentialError::NotInstalled),
+            ),
+            (
+                "no such profile",
+                BedrockError::Credentials(CredentialError::NoSuchProfile {
+                    profile: "work".into(),
+                    available: vec!["home".into()],
+                }),
+            ),
+            (
+                "undecodable",
+                BedrockError::Credentials(CredentialError::Undecodable {
+                    detail: "not json".into(),
+                }),
+            ),
+            ("signed 402", BedrockError::Egress(status(402))),
+            ("signed 429", BedrockError::Egress(status(429))),
+        ];
+        for (expected, cases) in [
+            (true, marked.into_iter().collect::<Vec<_>>()),
+            (false, unmarked.into_iter().collect()),
+        ] {
+            for (case, error) in cases {
+                let why = BackendError::from(error)
+                    .counted(0, None, None)
+                    .sent_by(BackendKind::Bedrock)
+                    .diagnosis();
+                assert_eq!(why.aws_sign_in, expected, "{case}: {why:?}");
+                assert_eq!(why.backend, Some(BackendKind::Bedrock), "{case}");
+                assert!(!why.premium_key, "{case}");
+            }
+        }
+        // The mark is the Bedrock variant's: a 401 from another backend is not marked.
+        let other = BackendError::from(ChatError::Egress(status(401)))
+            .counted(0, None, None)
+            .sent_by(BackendKind::Bedrock)
+            .diagnosis();
+        assert!(!other.aws_sign_in, "{other:?}");
     }
 
     /// BACKEND-37: every source of a refused credential is diagnosed as unauthorized, which is the

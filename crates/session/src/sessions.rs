@@ -1233,12 +1233,19 @@ pub fn failure_words(
         said = joined.next(said, t!(failure_too_long_next));
     }
     // After the status and the count, so a refused credential says what was refused first and
-    // what to do about it last. The commands are this program's own words, chosen by the category
-    // and by whether the request carried the premium key, and nothing the service wrote is in them
-    // (BACKEND-37).
+    // what to do about it last. The commands are this program's own words, chosen by the category,
+    // by whether the request carried the premium key and by whether AWS refused the sign-in the
+    // request was signed with, and nothing the service wrote is in them (BACKEND-37). The premium
+    // key comes first, since its remedy is the key's whatever the backend.
     if diagnosis.category == Category::Unauthorized {
         let next: std::borrow::Cow<'_, str> = if diagnosis.premium_key {
             t!(failure_premium_key_next).into()
+        } else if diagnosis.aws_sign_in {
+            t!(
+                failure_aws_sign_in_next,
+                command = bravebot_agent::SignInWay::Bedrock.login_command()
+            )
+            .into()
         } else {
             t!(failure_unauthorized_next).into()
         };
@@ -6090,6 +6097,74 @@ mod tests {
             );
             assert!(!line.contains("bravebot doctor"), "{category:?}: {line}");
         }
+    }
+
+    /// BACKEND-37: where AWS refused the sign-in a request was signed with, the unauthorized line
+    /// ends with the command that signs in to the AWS account again and the command that shows the
+    /// sign-in, and not with `bravebot doctor`, which shows an endpoint that is not at fault. A
+    /// refused request on Bedrock without the mark, which a refused API key is, keeps the generic
+    /// pair, and a premium key keeps its own sentence over the mark.
+    ///
+    /// The regressions it rejects are the sentence chosen from the backend alone (so a refused API
+    /// key is told to sign in), the doctor step kept beside the sign-in, the mark taking priority
+    /// over the premium key, and the mark adding the sentence to a failure of another category.
+    #[test]
+    fn a_refused_aws_sign_in_names_the_command_that_signs_in_again() {
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+
+        let line = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .after(0)
+                .on_backend(BackendKind::Bedrock)
+                .with_aws_sign_in(),
+            None,
+        );
+        assert_eq!(
+            line,
+            "error: the service would not accept the credentials. Run `bravebot auth login \
+             bedrock` to sign in to the AWS account again, and `bravebot auth status` to see the \
+             sign-in in use"
+        );
+        let signed = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .with_status(403)
+                .after(2)
+                .on_backend(BackendKind::Bedrock)
+                .with_aws_sign_in(),
+            None,
+        );
+        assert_eq!(
+            signed,
+            "error: the service would not accept the credentials (HTTP 403), after 2 attempts. \
+             Run `bravebot auth login bedrock` to sign in to the AWS account again, and \
+             `bravebot auth status` to see the sign-in in use"
+        );
+        let key = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .with_status(403)
+                .on_backend(BackendKind::Bedrock),
+            None,
+        );
+        assert!(!key.contains("auth login"), "{key}");
+        assert!(
+            key.ends_with("`bravebot doctor` to see the endpoint"),
+            "{key}"
+        );
+        let premium = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .with_premium_key()
+                .with_aws_sign_in(),
+            None,
+        );
+        assert!(premium.contains("bravebot auth login brave`"), "{premium}");
+        assert!(!premium.contains("AWS"), "{premium}");
+        let other = failure_reason(
+            Diagnosis::of(Category::RateLimited)
+                .on_backend(BackendKind::Bedrock)
+                .with_aws_sign_in(),
+            None,
+        );
+        assert!(!other.contains("auth login"), "{other}");
     }
 
     /// BACKEND-37, PREM-10: a refused request that carried the premium key names the commands that
