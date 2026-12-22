@@ -20322,16 +20322,30 @@ fn sessions_stop_marks_a_dead_entry_stopped_and_refuses_an_unknown_id() {
 /// BG-18: `sessions rm` refuses a running session, naming the stop command to use, and leaves its
 /// directory in place; once nothing is running it, the entry is removed whole, a repeat reports
 /// there is no such session, and an id that never named one is the same usage failure `stop` gives.
+/// The record `--resume` and `sessions import` read is kept under `.bravebot/sessions/`, which `rm`
+/// never touches (BG-4).
 ///
-/// Rejects an implementation that removes a running entry's directory (the regression the issue
-/// is about) and one that reports success without removing it.
+/// Rejects an implementation that removes a running entry's directory and one that reports success
+/// without removing it, and one that deletes the session record along with the roster entry.
 #[test]
 fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
-    let home = Scratch::new("sessions-rm").with_file(
-        &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
-        &a_roster_entry_saying_working("fix the build"),
-    );
+    const RECORD_ID: &str = "fix-the-build";
+    const RECORD_BODY: &str =
+        r#"{"id":"fix-the-build","title":"work","directory":"/work/project","updated":1700000000}"#;
+    let home = Scratch::new("sessions-rm")
+        .with_file(
+            &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
+            &a_roster_entry_saying_working("fix the build"),
+        )
+        .with_file(
+            &format!(".bravebot/sessions/-work-project/{RECORD_ID}.json"),
+            RECORD_BODY,
+        );
     let jobs = home.path.join(".bravebot").join("jobs");
+    let record = home
+        .path
+        .join(".bravebot/sessions/-work-project")
+        .join(format!("{RECORD_ID}.json"));
     let roster = bravebot_session::jobs::Roster::at(jobs.clone());
     let lease = roster
         .claim(SESSION_ID)
@@ -20357,6 +20371,11 @@ fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
     assert!(
         !jobs.join(SESSION_ID).exists(),
         "the roster entry was left behind"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the session record is still readable"),
+        RECORD_BODY,
+        "sessions rm touched the session record"
     );
 
     let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);

@@ -857,21 +857,29 @@ impl Roster {
     /// touched, so the person stopping it is a decision `bravebot sessions stop` makes and this
     /// call never does by removing a directory a live process still writes to.
     ///
+    /// Checking `seen.live` and then removing the directory would leave a gap between the two in
+    /// which a reply, an attach, or a supervisor restarting a dead entry could claim the lock and
+    /// start writing to a directory this call is about to delete out from under it. [`Self::claim`]
+    /// is taken instead, after the entry is found to exist, and held until `remove_dir_all` has
+    /// returned: a process that was about to start finds the lock already gone with it and fails to
+    /// claim it, rather than running in a directory that no longer exists.
+    ///
     /// The record a session resumes from is kept where `sessions.md` describes it and not in the
     /// roster (BG-4), so removing the entry never touches it: `--resume` goes on finding and
     /// reading what it did before. An id that never named an entry, and one this call just
     /// removed, both read `Missing`.
     pub fn remove(&self, id: &str) -> std::io::Result<Removed> {
-        let Some(seen) = self.get(id) else {
+        if self.get(id).is_none() {
             return Ok(Removed::Missing);
-        };
-        if seen.live {
-            return Ok(Removed::Running);
         }
         let Some(directory) = self.directory_of(id) else {
             return Ok(Removed::Missing);
         };
+        let Some(lease) = self.claim(id)? else {
+            return Ok(Removed::Running);
+        };
         std::fs::remove_dir_all(&directory)?;
+        drop(lease);
         Ok(Removed::Removed)
     }
 
@@ -1676,8 +1684,8 @@ mod tests {
     /// removing it drops the directory whole, and removing it again, or an id that never was one,
     /// reports there is no such entry.
     ///
-    /// Rejects an implementation that removes a running entry (the regression the issue is about),
-    /// and one that leaves files behind under the directory once it reports `Removed`.
+    /// Rejects an implementation that removes the directory of an entry a process still holds the
+    /// lock on, and one that leaves files behind under the directory once it reports `Removed`.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_live_entry_refuses_removal_and_a_dead_one_is_removed_whole() {
