@@ -1321,22 +1321,21 @@ mod tests {
     fn the_voice_model_is_told_how_long_a_voice_task_has_run_once_the_interval_passes() {
         let (mut session, sent, mut progress, begun) = a_voice_task_that_runs();
         let cancel = bravebot_core::cancel::Cancel::new();
-        let before = crate::indicator::format_elapsed(session.elapsed());
+        let before = session.elapsed().as_secs();
 
         serve_voice_during_a_turn(&mut session, &cancel, &mut progress, begun + PROGRESS_EVERY);
 
-        let after = crate::indicator::format_elapsed(session.elapsed());
+        let after = session.elapsed().as_secs();
         let said = the_first_thing_said_to_the_voice_model(&session, &sent);
-        let expected = |elapsed: &str| {
-            format!(
-                "{} sentinel",
-                t!(voice_task_progress, elapsed = elapsed.to_string())
-            )
-        };
-        assert!(
-            said == expected(&before) || said == expected(&after),
-            "{said}"
-        );
+        // The sentence holds the turn's elapsed time as it was read inside the call, which is some
+        // whole second from `before` to `after`.
+        let expected: Vec<String> = (before..=after)
+            .map(|seconds| {
+                let elapsed = crate::indicator::format_elapsed(Duration::from_secs(seconds));
+                format!("{} sentinel", t!(voice_task_progress, elapsed = elapsed))
+            })
+            .collect();
+        assert!(expected.contains(&said), "{said} is not one of {expected:?}");
         stop_voice(&mut session);
     }
 
