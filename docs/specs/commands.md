@@ -2599,6 +2599,12 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_voice::session::microphone_audio_is_forwarded_while_a_task_runs_and_not_while_muted`
 `verified-by: bravebot_voice::session::a_cancel_call_is_surfaced_and_a_status_sentence_is_sent`
 `verified-by: bravebot_voice::session::a_status_sentence_waits_for_the_active_response_to_end`
+`verified-by: bravebot_tui::app::voice::the_voice_model_is_told_how_long_a_voice_task_has_run_once_the_interval_passes`
+`verified-by: bravebot_tui::app::voice::nothing_is_said_about_a_voice_task_before_the_interval_has_passed`
+`verified-by: bravebot_tui::app::voice::a_typed_turn_is_not_reported_on_to_the_voice_model`
+`verified-by: bravebot_tui::app::voice::a_question_waiting_on_the_screen_is_said_to_the_voice_model_during_a_voice_task`
+`verified-by: bravebot_tui::app::voice::a_message_that_asks_nothing_is_not_said_to_the_voice_model`
+`verified-by: bravebot_tui::app::voice::the_stopped_turn_of_a_voice_task_never_puts_the_voice_models_words_in_the_box`
 `verified-by: bravebot_voice::openai::cancel_task_is_declared_and_its_call_is_read`
 `verified-by: bravebot_voice::openai::encodes_an_announcement_as_a_system_message_and_a_response_request`
 

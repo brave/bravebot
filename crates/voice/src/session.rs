@@ -906,7 +906,7 @@ fn run_voice_loop<S: Sink>(
                     waiting_for_task = false;
                     emit_state(event_tx, &mut state, VoiceState::Thinking);
                     let output = release_task_result(policy.as_mut(), summary);
-                    talk.announcements.push_result(call_id, output);
+                    talk.announcements.push_task_result(call_id, output);
                 }
                 Some(VoiceCommand::Answer { call_id, output }) => {
                     talk.announcements.push_result(call_id, output);
@@ -994,6 +994,12 @@ fn run_voice_loop<S: Sink>(
             audio.clear_playback();
             waiting_for_task = false;
             lost_calls.append(&mut open_calls);
+            // A result or an answer held back by an active response or the gap between sentences
+            // has left `open_calls` but belongs to the session that ended, as one still in the
+            // command queue does ([`wait_out`]). The new session never made the call.
+            for _ in 0..talk.announcements.drop_for_a_replaced_session() {
+                event_tx.send(VoiceEvent::Error(TASK_RESULT_LOST.to_string()));
+            }
             mic_buf.clear();
             emit_state(event_tx, &mut state, VoiceState::Connecting);
             match reconnect(
@@ -1413,7 +1419,7 @@ mod tests {
     /// Rejects a loop that discards microphone audio while a task is running.
     #[test]
     fn microphone_audio_is_forwarded_while_a_task_runs_and_not_while_muted() {
-        struct Mic(Arc<Mutex<Vec<i16>>>);
+        struct Mic(Arc<Mutex<Vec<i16>>>, Arc<AtomicBool>);
         impl AudioIO for Mic {
             fn drain_mic(&mut self, out: &mut Vec<i16>) {
                 out.append(&mut self.0.lock().unwrap());
@@ -1423,10 +1429,13 @@ mod tests {
             fn pending_playback(&self) -> usize {
                 0
             }
-            fn set_muted(&mut self, _muted: bool) {}
+            fn set_muted(&mut self, muted: bool) {
+                self.1.store(muted, Ordering::SeqCst);
+            }
         }
         let sent = Arc::new(Mutex::new(Vec::new()));
         let mic = Arc::new(Mutex::new(Vec::new()));
+        let applied = Arc::new(AtomicBool::new(false));
         let mut handle = VoiceHandle::start_with(
             Box::new(MockProvider {
                 incoming: VecDeque::from([ProviderEvent::TaskRequested {
@@ -1435,7 +1444,7 @@ mod tests {
                 }]),
                 sent: Arc::clone(&sent),
             }),
-            Box::new(Mic(Arc::clone(&mic))),
+            Box::new(Mic(Arc::clone(&mic), Arc::clone(&applied))),
             "gpt-realtime".to_string(),
             "alloy".to_string(),
         );
@@ -1459,10 +1468,22 @@ mod tests {
             "audio was discarded while the task ran"
         );
 
+        // The loop applies a mute on the microphone before it reads the next samples, and a task
+        // that is waiting emits no state for it, so the stub's flag is the signal to wait for.
         handle.set_muted(true);
-        thread::sleep(Duration::from_millis(50));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !applied.load(Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the mute was not applied to the microphone"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
         let before = sent.lock().unwrap().len();
         mic.lock().unwrap().extend([5_i16; 64]);
+        // Nothing is sent for muted audio, so no event says the loop read and dropped these
+        // samples. This delay is several passes of the loop (it sleeps `IDLE_SLEEP` between idle
+        // passes), and the first half of the test shows the same loop does forward audio.
         thread::sleep(Duration::from_millis(100));
         assert_eq!(sent.lock().unwrap().len(), before, "muted audio was sent");
         handle.stop_and_join();
@@ -1520,29 +1541,140 @@ mod tests {
         );
     }
 
-    /// A status sentence is held while a response is being generated and sent after it ends.
+    /// A provider whose events arrive through a channel, so a test decides when each one is
+    /// delivered. It records what it was sent.
+    struct FedProvider {
+        incoming: Receiver<ProviderEvent>,
+        sent: Arc<Mutex<Vec<ClientCommand>>>,
+    }
+
+    impl VoiceProvider for FedProvider {
+        fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
+            self.sent.lock().unwrap().push(cmd);
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+            Ok(self.incoming.try_recv().ok())
+        }
+
+        fn close(&mut self) {}
+    }
+
+    /// A status sentence is held while a response is being generated and sent once it ends.
     ///
-    /// Rejects a loop that asks for a response while another is active, which the API refuses.
+    /// Rejects a loop that asks for a response while another is active, which the API refuses, and
+    /// one that holds the sentence and never sends it.
     #[test]
     fn a_status_sentence_waits_for_the_active_response_to_end() {
         let sent = Arc::new(Mutex::new(Vec::new()));
+        let (events, incoming) = mpsc::channel();
         let mut handle = VoiceHandle::start_with(
-            Box::new(MockProvider {
-                incoming: VecDeque::from([created("r1")]),
+            Box::new(FedProvider {
+                incoming,
                 sent: Arc::clone(&sent),
             }),
             Box::new(NullAudio::default()),
             "gpt-realtime".to_string(),
             "alloy".to_string(),
         );
-        thread::sleep(Duration::from_millis(50));
+        // The response is started before the sentence is asked for, and the loop takes commands
+        // before it polls the provider and sends after both, so the sentence is held at every pass.
+        events.send(created("r1")).unwrap();
         handle.announce("Working.".to_string());
+        // Nothing is sent while the response is active, so no event says the loop considered the
+        // sentence and held it. This delay is several passes of the loop, which sleeps
+        // `IDLE_SLEEP` between idle passes; the sentence going out below shows it was held and
+        // not lost.
         thread::sleep(Duration::from_millis(300));
         assert!(
             sent.lock().unwrap().is_empty(),
             "announced during a response"
         );
+
+        events
+            .send(ProviderEvent::ResponseDone {
+                response_id: "r1".to_string(),
+            })
+            .unwrap();
+        wait_until_sent(
+            &sent,
+            |c| *c == ClientCommand::Announce("Working.".to_string()),
+            "the status sentence was not sent after the response ended",
+        );
         handle.stop_and_join();
+    }
+
+    /// A task's result that the session holds back while a response is being generated belongs to
+    /// the connection that made the call. When the connection is replaced it is dropped and the
+    /// person is told it was not spoken, and the new session is sent nothing for the call.
+    ///
+    /// Rejects a reconnect that leaves the held result in the queue, which sends the new session a
+    /// result for a call it never made as soon as its first response is idle.
+    #[test]
+    fn a_task_result_held_back_by_a_response_is_not_sent_to_the_replacement_session() {
+        let replacement_sent = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replacement_sent);
+        let released = Arc::new(AtomicBool::new(false));
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(HeldFailure {
+                inner: EndingProvider {
+                    // The response never ends, so the result is held when the task completes.
+                    events: VecDeque::from([
+                        created("r1"),
+                        ProviderEvent::TaskRequested {
+                            call_id: "call_old".to_string(),
+                            task: "list crates".to_string(),
+                        },
+                    ]),
+                    end: Some(VoiceError::Dropped),
+                    sent: Arc::default(),
+                },
+                released: Arc::clone(&released),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
+        handle.complete_task("call_old".to_string(), "Found 38 crates.".to_string());
+        // `Thinking` is emitted as the completion is taken into the queue.
+        drain_until(&handle, |e| {
+            matches!(e, VoiceEvent::StateChanged(VoiceState::Thinking))
+        });
+        released.store(true, Ordering::SeqCst);
+        let seen = drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+
+        assert!(
+            seen.contains(&VoiceEvent::Error(TASK_RESULT_LOST.to_string())),
+            "{seen:?}"
+        );
+        // A result held across the reconnect would go first, and the first send of a queue is not
+        // held by the gap, so this answer being sent first shows nothing was ahead of it.
+        handle.answer_call("call_new".to_string(), "Stopped.".to_string());
+        wait_until_sent(
+            &replacement_sent,
+            |c| matches!(c, ClientCommand::SendToolResult { call_id, .. } if call_id == "call_new"),
+            "the new session was not sent its own answer",
+        );
+        handle.stop_and_join();
+        assert_eq!(
+            *replacement_sent.lock().unwrap(),
+            [ClientCommand::SendToolResult {
+                call_id: "call_new".to_string(),
+                output: "Stopped.".to_string(),
+            }],
+            "the new session was sent a result for a call it never made"
+        );
     }
 
     /// A barge-in cancels the reply and clears playback.

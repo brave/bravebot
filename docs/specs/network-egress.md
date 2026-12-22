@@ -693,7 +693,9 @@ lines, each cut to 4000 characters, as the voice model's own transcripts of the 
 delegated task's result is not among them, because it passed the release gate once, to the session it was
 sent to, and a replay is not a release. A task the voice model handed over before the connection ended is
 not answered into the new session, whose model never made the call: the person is told that the result was
-not spoken. The replay asks for no reply, so the new session does not speak before the person does.
+not spoken. That holds for a result the session had already taken from its command queue and was holding
+until no response was being generated, as for one still in the queue. The replay asks for no reply, so the
+new session does not speak before the person does.
 
 `verified-by: bravebot_net::websocket::a_close_frame_reaches_the_caller_with_its_code_and_reason`
 `verified-by: bravebot_net::websocket::the_end_of_the_connection_with_no_close_frame_is_not_a_close_frame`
@@ -708,6 +710,8 @@ not spoken. The replay asks for no reply, so the new session does not speak befo
 `verified-by: bravebot_voice::session::a_server_close_with_a_refusing_code_is_shown_with_its_code_and_is_not_retried`
 `verified-by: bravebot_voice::session::a_dropped_connection_is_reopened_and_the_conversation_is_replayed_into_it`
 `verified-by: bravebot_voice::session::a_task_result_for_a_replaced_session_is_not_sent_to_the_new_one`
+`verified-by: bravebot_voice::session::a_task_result_held_back_by_a_response_is_not_sent_to_the_replacement_session`
+`verified-by: bravebot_voice::heard::answers_held_for_a_replaced_session_are_dropped_and_task_results_counted`
 `verified-by: bravebot_voice::session::a_session_that_cannot_reconnect_gives_up_after_its_attempts_and_says_so`
 `verified-by: bravebot_voice::session::a_stop_while_waiting_to_reconnect_ends_the_session_without_another_attempt`
 `verified-by: bravebot_voice::session::the_attempt_count_starts_again_after_a_connection_stays_up`

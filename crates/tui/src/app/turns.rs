@@ -810,9 +810,7 @@ pub(super) fn run_turn_animated(
             // A question held on the person at the keyboard is said to the voice model before it
             // is drawn, so a person using voice only is told one is waiting on the screen. The
             // sentence is the program's and holds nothing of the question.
-            if title_state_during(&message) == crate::title::State::Waiting {
-                session.say_to_voice_about_the_task(t!(voice_task_approval_pending).to_string());
-            }
+            super::voice::tell_voice_a_question_waits(session, &message);
             answer_in_a_turn(terminal, session, &replying, message);
         };
         let carrying_on =

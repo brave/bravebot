@@ -75,7 +75,7 @@ pub(super) fn serve_voice_during_a_turn(
     if let Some(task) = delegated
         && let Some(handle) = session.voice_handle()
     {
-        handle.complete_task(task.call_id, t!(voice_task_busy).to_string());
+        handle.answer_call(task.call_id, t!(voice_task_busy).to_string());
     }
     for call_id in session.take_voice_cancels() {
         let sentence = if session.voice_task_running() {
@@ -92,6 +92,19 @@ pub(super) fn serve_voice_during_a_turn(
         progress.next = now + PROGRESS_EVERY;
         let elapsed = crate::indicator::format_elapsed(session.elapsed());
         session.say_to_voice_about_the_task(t!(voice_task_progress, elapsed = elapsed).to_string());
+    }
+}
+
+/// Have the voice model say that a question is waiting on the screen, when `message` is a question
+/// the person has to answer. A person using voice only is told before the question is drawn. The
+/// sentence is the program's and holds nothing of the question, and nothing is said for a turn
+/// the person typed.
+pub(super) fn tell_voice_a_question_waits(
+    session: &Session,
+    message: &crate::remote_confirm::ToMain,
+) {
+    if super::title_state_during(message) == crate::title::State::Waiting {
+        session.say_to_voice_about_the_task(t!(voice_task_approval_pending).to_string());
     }
 }
 
@@ -1252,7 +1265,202 @@ mod tests {
         );
         assert_eq!(session.turns, turns, "the second task started a turn");
         assert!(!cancel.is_cancelled());
+        // The busy answer is not the first task's completion: the voice session is still waiting
+        // for that task, so it has not gone on to thinking. The completion's state change is queued
+        // before its result is sent, so it is drained by this pass if it was made.
+        serve_voice_during_a_turn(&mut session, &cancel, &mut progress, Instant::now());
+        assert_eq!(
+            session.voice().state,
+            VoiceState::DelegatedTask,
+            "the busy answer ended the wait for the running task"
+        );
         stop_voice(&mut session);
+    }
+
+    /// Every message a voice task's turn can be told, said by the program, that the tests below
+    /// compare with: the sentence the voice model is sent first after `session` has had its chance
+    /// to say something. A sentence is held until nothing is being generated and every sentence
+    /// waiting goes as one, in the order asked for, so a sentinel asked for last comes back alone
+    /// when nothing was asked for before it and joined to it when something was.
+    fn the_first_thing_said_to_the_voice_model(session: &Session, sent: &Sent) -> String {
+        let sentinel = "sentinel";
+        if let Some(handle) = session.voice_handle() {
+            handle.announce(sentinel.to_string());
+        }
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let said = sent.lock().unwrap().iter().find_map(|c| match c {
+                ClientCommand::Announce(text) => Some(text.clone()),
+                _ => None,
+            });
+            if let Some(said) = said {
+                return said;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "nothing was said to the voice model"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A voice task's turn is begun and confirmed, and the session is ready to be served.
+    fn a_voice_task_that_runs() -> (Session, Sent, TaskProgress, Instant) {
+        let (mut session, delegated, sent) = a_session_asked_for("read Cargo.toml");
+        settle_voice_task(&mut session, delegated, crate::confirm::Answer::Approve);
+        assert!(session.voice_task_running());
+        let begun = Instant::now();
+        (session, sent, TaskProgress::begin(begun), begun)
+    }
+
+    /// Once the interval has passed, the voice model is sent a sentence saying how long the task
+    /// has run.
+    ///
+    /// Rejects a pump that never says anything while a task runs.
+    #[test]
+    fn the_voice_model_is_told_how_long_a_voice_task_has_run_once_the_interval_passes() {
+        let (mut session, sent, mut progress, begun) = a_voice_task_that_runs();
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let before = crate::indicator::format_elapsed(session.elapsed());
+
+        serve_voice_during_a_turn(&mut session, &cancel, &mut progress, begun + PROGRESS_EVERY);
+
+        let after = crate::indicator::format_elapsed(session.elapsed());
+        let said = the_first_thing_said_to_the_voice_model(&session, &sent);
+        let expected = |elapsed: &str| {
+            format!(
+                "{} sentinel",
+                t!(voice_task_progress, elapsed = elapsed.to_string())
+            )
+        };
+        assert!(
+            said == expected(&before) || said == expected(&after),
+            "{said}"
+        );
+        stop_voice(&mut session);
+    }
+
+    /// Before the interval has passed the voice model is sent nothing, and a sentence due is not
+    /// asked for twice in one interval.
+    ///
+    /// Rejects a pump that says something on every pass.
+    #[test]
+    fn nothing_is_said_about_a_voice_task_before_the_interval_has_passed() {
+        let (mut session, sent, mut progress, begun) = a_voice_task_that_runs();
+        let cancel = bravebot_core::cancel::Cancel::new();
+
+        serve_voice_during_a_turn(&mut session, &cancel, &mut progress, begun);
+        serve_voice_during_a_turn(
+            &mut session,
+            &cancel,
+            &mut progress,
+            begun + PROGRESS_EVERY - Duration::from_secs(1),
+        );
+
+        assert_eq!(
+            the_first_thing_said_to_the_voice_model(&session, &sent),
+            "sentinel"
+        );
+        stop_voice(&mut session);
+    }
+
+    /// A turn the person typed is never reported on to the voice model, however long it has run and
+    /// whatever question it asks, since a status of the person's own turn is not what the voice
+    /// model was handed.
+    ///
+    /// Rejects a gate that reports every turn, and one that reports a typed turn once voice is on.
+    #[test]
+    fn a_typed_turn_is_not_reported_on_to_the_voice_model() {
+        let (mut session, _delegated, sent) = a_session_asked_for("read Cargo.toml");
+        session.paste("read the readme");
+        assert!(session.submit().is_some());
+        assert!(!session.voice_task_running());
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let begun = Instant::now();
+        let mut progress = TaskProgress::begin(begun);
+
+        serve_voice_during_a_turn(&mut session, &cancel, &mut progress, begun + PROGRESS_EVERY);
+        tell_voice_a_question_waits(
+            &session,
+            &crate::remote_confirm::ToMain::Ask(bravebot_core::ask::Asking::default()),
+        );
+
+        assert_eq!(
+            the_first_thing_said_to_the_voice_model(&session, &sent),
+            "sentinel"
+        );
+        stop_voice(&mut session);
+    }
+
+    /// A question put to the person during a voice task's turn is announced to the voice model with
+    /// the program's sentence.
+    ///
+    /// Rejects a turn loop that never says a question is waiting, so a person using voice only
+    /// does not know the task has stopped for them.
+    #[test]
+    fn a_question_waiting_on_the_screen_is_said_to_the_voice_model_during_a_voice_task() {
+        let (mut session, sent, _progress, _begun) = a_voice_task_that_runs();
+
+        tell_voice_a_question_waits(
+            &session,
+            &crate::remote_confirm::ToMain::Ask(bravebot_core::ask::Asking::default()),
+        );
+
+        assert_eq!(
+            the_first_thing_said_to_the_voice_model(&session, &sent),
+            format!("{} sentinel", t!(voice_task_approval_pending))
+        );
+        stop_voice(&mut session);
+    }
+
+    /// A message that asks the person nothing is not announced as a question.
+    ///
+    /// Rejects an announcement made for every message the worker sends.
+    #[test]
+    fn a_message_that_asks_nothing_is_not_said_to_the_voice_model() {
+        let (mut session, sent, _progress, _begun) = a_voice_task_that_runs();
+
+        tell_voice_a_question_waits(
+            &session,
+            &crate::remote_confirm::ToMain::Streaming("text".into()),
+        );
+
+        assert_eq!(
+            the_first_thing_said_to_the_voice_model(&session, &sent),
+            "sentinel"
+        );
+        stop_voice(&mut session);
+    }
+
+    /// Stopping the turn a voice task began, before anything has been recorded, records the stop
+    /// and leaves the box empty, where stopping a typed prompt's turn in the same state returns the
+    /// prompt to the box. The voice model's words are never put there for the person to send.
+    ///
+    /// Rejects a stop path that treats a voice task's turn as an un-sent typed prompt.
+    #[test]
+    fn the_stopped_turn_of_a_voice_task_never_puts_the_voice_models_words_in_the_box() {
+        let mut typed = test_session();
+        typed.paste("read the readme");
+        let prompt = typed.submit().unwrap();
+        assert!(typed.restore(prompt), "a typed prompt was not un-sent");
+        assert_eq!(typed.input(), "read the readme");
+
+        let mut session = test_session();
+        let prompt = session.start_voice_task("read Cargo.toml".to_string());
+
+        let un_sent = session.restore(prompt);
+
+        assert!(!un_sent, "a voice task's prompt was un-sent");
+        assert_eq!(
+            session.input(),
+            "",
+            "the voice model's words were put in the box"
+        );
+        assert_eq!(
+            session.transcript.last().map(|entry| entry.speaker),
+            Some(Speaker::Stopped),
+            "the stop was not recorded"
+        );
     }
 
     /// The planner receives the voice model's task and then the tail of the conversation under a

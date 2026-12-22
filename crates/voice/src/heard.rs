@@ -94,10 +94,19 @@ pub(crate) enum Due {
     Say(String),
 }
 
+/// The answer to a tool call, held until it can be sent.
+#[derive(Debug)]
+struct Held {
+    call_id: String,
+    output: String,
+    /// Whether it is the result of a delegated task and not the answer to another call.
+    of_task: bool,
+}
+
 /// Tool results and status sentences waiting to be sent.
 #[derive(Debug, Default)]
 pub(crate) struct Announcements {
-    results: VecDeque<(String, String)>,
+    results: VecDeque<Held>,
     waiting: VecDeque<String>,
     last: Option<Instant>,
 }
@@ -110,10 +119,32 @@ impl Announcements {
         self.waiting.push_back(text);
     }
 
-    /// Hold the answer to a call until a response is not being generated. Every call is answered,
-    /// so none is dropped.
+    /// Hold the answer to a call other than a task's until a response is not being generated.
+    /// Every call is answered, so none is dropped.
     pub(crate) fn push_result(&mut self, call_id: String, output: String) {
-        self.results.push_back((call_id, output));
+        self.results.push_back(Held {
+            call_id,
+            output,
+            of_task: false,
+        });
+    }
+
+    /// Hold the result of a delegated task, as [`Announcements::push_result`] holds an answer.
+    pub(crate) fn push_task_result(&mut self, call_id: String, output: String) {
+        self.results.push_back(Held {
+            call_id,
+            output,
+            of_task: true,
+        });
+    }
+
+    /// Drop every held answer, because the session whose calls they answer has been replaced and
+    /// the new one never made them. Returns how many were a task's result, which the person is told
+    /// was not spoken.
+    pub(crate) fn drop_for_a_replaced_session(&mut self) -> usize {
+        let tasks = self.results.iter().filter(|held| held.of_task).count();
+        self.results.clear();
+        tasks
     }
 
     /// The next thing to send, if a response is not being generated and the last send was long
@@ -140,7 +171,10 @@ impl Announcements {
             return None;
         }
         self.last = Some(now);
-        if let Some((call_id, output)) = self.results.pop_front() {
+        if let Some(Held {
+            call_id, output, ..
+        }) = self.results.pop_front()
+        {
             return Some(Due::Result { call_id, output });
         }
         Some(Due::Say(
@@ -249,6 +283,26 @@ mod tests {
             announcements.take_due(false, false, now + ANNOUNCE_GAP),
             Some(Due::Say(_))
         ));
+    }
+
+    /// Answers held for a session that was replaced are dropped, and only a task's result is
+    /// counted, since that is the one the person is told was not spoken. Sentences are kept.
+    ///
+    /// Rejects a queue that keeps an answer for the new session, and one that counts an answer to
+    /// `cancel_task` as a lost task result.
+    #[test]
+    fn answers_held_for_a_replaced_session_are_dropped_and_task_results_counted() {
+        let mut announcements = Announcements::default();
+        announcements.push_result("call_c".to_string(), "stopped".to_string());
+        announcements.push_task_result("call_t".to_string(), "done".to_string());
+        announcements.push("working".to_string());
+
+        assert_eq!(announcements.drop_for_a_replaced_session(), 1);
+
+        assert_eq!(
+            announcements.take_due(false, false, Instant::now()),
+            Some(Due::Say("working".to_string()))
+        );
     }
 
     /// The queue is bounded: the oldest sentence is dropped.
