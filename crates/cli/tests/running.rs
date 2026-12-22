@@ -4082,8 +4082,9 @@ fn a_command_run_in_the_checkouts_root_starts_no_program_from_its_bin() {
 
 /// SANDBOX-30 over the process: the list `bravebot auth login` offers when no way is named marks a
 /// way as held by asking the AWS CLI whether the account is signed in, and that is the installed
-/// one, not one in a `bin` of the checkout or of the directory it runs in. Nothing answers the
-/// question, so the command ends at it.
+/// one, not one in a `bin` of the checkout or of the directory it runs in. The test types `q` once
+/// the list is drawn, which cancels it. An end of input that `script` writes into the terminal
+/// after the list has entered raw mode reaches the list as no key, so the run cannot end on one.
 ///
 /// Rejects an implementation that records the directory only in the commands that name a way:
 /// the planted `aws` is started and its marker made, or the Bedrock way is not shown as held.
@@ -4100,21 +4101,19 @@ fn the_auth_way_list_asks_no_aws_from_the_checkout_it_runs_in() {
     let mut environment = NOTHING_CONFIGURED.to_vec();
     environment.extend([("PATH", path.as_str()), ("BRAVEBOT_USE_BEDROCK", "1")]);
 
-    let output = in_a_terminal_command(
+    let (_, transcript) = in_a_terminal_stepping_started_in(
         &scratch.path,
         Some(&planted.here),
         &environment,
         &["auth", "login"],
-    )
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
+        &[("Enter select", "q")],
+        false,
+    );
 
-    let (stdout, stderr) = said(&output);
-    planted.assert_none_started(&format!("{stdout}{stderr}"));
+    planted.assert_none_started(&transcript);
     assert!(
-        stdout.contains("(signed in)"),
-        "the installed aws did not report the account signed in: {stdout}{stderr}"
+        transcript.contains("(signed in)"),
+        "the installed aws did not report the account signed in: {transcript}"
     );
 }
 
@@ -11321,8 +11320,6 @@ fn wait_for_terminal_text(
 /// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
 /// the process to exit and drain its output within a bounded deadline.
 #[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_stepping(
     home: &Path,
     environment: &[(&str, &str)],
@@ -11330,7 +11327,29 @@ fn in_a_terminal_stepping(
     steps: &[(&str, &str)],
     stop_after_last_step: bool,
 ) -> (Option<i32>, String) {
-    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    in_a_terminal_stepping_started_in(
+        home,
+        None,
+        environment,
+        arguments,
+        steps,
+        stop_after_last_step,
+    )
+}
+
+/// The same, started in a directory of the test's choosing, for [`bravebot_started_in`]'s reason.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_stepping_started_in(
+    home: &Path,
+    cwd: Option<&Path>,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    steps: &[(&str, &str)],
+    stop_after_last_step: bool,
+) -> (Option<i32>, String) {
+    let mut terminal = in_a_terminal_command(home, cwd, environment, arguments);
     let mut child = terminal
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
