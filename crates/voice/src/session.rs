@@ -937,6 +937,13 @@ fn run_voice_loop<S: Sink>(
                 break;
             };
             provider.close();
+            // The reply the lost connection was making is over, as it is when the session ends:
+            // record the part that was heard and clear the active response, so the first
+            // barge-in on the new connection does not cancel a response that session never had.
+            replies.barge_in(audio.pending_playback());
+            for text in replies.take_said() {
+                event_tx.send(VoiceEvent::AssistantSaid(text));
+            }
             audio.clear_playback();
             waiting_for_task = false;
             lost_calls.append(&mut open_calls);
@@ -1814,25 +1821,73 @@ mod tests {
         assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
     }
 
+    /// An [`EndingProvider`] that reports its failure only once `released` is set, so a test can
+    /// act on the connection while it is still up and have it fail afterwards.
+    struct HeldFailure {
+        inner: EndingProvider,
+        released: Arc<AtomicBool>,
+    }
+
+    impl VoiceProvider for HeldFailure {
+        fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
+            self.inner.send(cmd)
+        }
+
+        fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
+            if self.inner.events.is_empty() && !self.released.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            self.inner.poll()
+        }
+
+        fn close(&mut self) {}
+    }
+
+    /// Wait until `sent` holds a command `wanted` accepts, and fail with `what` at the deadline.
+    fn wait_until_sent(
+        sent: &Mutex<Vec<ClientCommand>>,
+        wanted: fn(&ClientCommand) -> bool,
+        what: &str,
+    ) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(wanted)
+            {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// A dropped connection is reopened and what was said is sent into the new session, in order,
-    /// as the voice model's own transcripts. A delegated task's result is not among it. An
-    /// implementation that reconnects without replaying starts the new session with no memory of
-    /// the conversation, and one that replays the task result releases text past the gate.
+    /// as the voice model's own transcripts. A delegated task's result, completed and sent on the
+    /// first connection before it dropped, is not among it. An implementation that reconnects
+    /// without replaying starts the new session with no memory of the conversation, and one that
+    /// replays the task result releases text past the gate.
     #[test]
     fn a_dropped_connection_is_reopened_and_the_conversation_is_replayed_into_it() {
         let replayed = Arc::new(Mutex::new(Vec::new()));
         let into_next = Arc::clone(&replayed);
         let first_sent = Arc::new(Mutex::new(Vec::new()));
+        let released = Arc::new(AtomicBool::new(false));
         let mut events = spoken("what is in the repo", "There are 38 crates.");
         events.push_back(ProviderEvent::TaskRequested {
             call_id: "call_1".to_string(),
             task: "list crates".to_string(),
         });
         let mut handle = VoiceHandle::start_with_reconnect(
-            Box::new(EndingProvider {
-                events,
-                end: Some(VoiceError::Dropped),
-                sent: Arc::clone(&first_sent),
+            Box::new(HeldFailure {
+                inner: EndingProvider {
+                    events,
+                    end: Some(VoiceError::Dropped),
+                    sent: Arc::clone(&first_sent),
+                },
+                released: Arc::clone(&released),
             }),
             Box::new(NullAudio::default()),
             "gpt-realtime".to_string(),
@@ -1847,6 +1902,14 @@ mod tests {
             }),
             quick_backoff(3),
         );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
+        handle.complete_task("call_1".to_string(), "Found 38 crates.".to_string());
+        wait_until_sent(
+            &first_sent,
+            |c| matches!(c, ClientCommand::SendToolResult { .. }),
+            "the task result was not sent on the first connection",
+        );
+        released.store(true, Ordering::SeqCst);
         let seen = drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnected));
         handle.stop_and_join();
 
@@ -1871,6 +1934,51 @@ mod tests {
                     text: "There are 38 crates.".to_string()
                 },
             ])]
+        );
+    }
+
+    /// A response that was being generated when the connection dropped is over, so the first
+    /// barge-in on the new connection sends no cancel: the new session has no response, and the
+    /// API answers a cancel for one with an error that the person would be shown. An
+    /// implementation that keeps the reply state across the reconnect cancels a response the new
+    /// session never had.
+    #[test]
+    fn a_response_cut_off_by_a_dropped_connection_is_not_cancelled_on_the_new_one() {
+        let replacement_sent = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replacement_sent);
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(EndingProvider {
+                events: VecDeque::from([created("r1")]),
+                end: Some(VoiceError::Dropped),
+                sent: Arc::default(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::from([ProviderEvent::UserSpeechStarted, user_said_done()]),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        let seen = drain_until(&handle, is_user_said_done);
+        handle.stop_and_join();
+
+        assert!(seen.contains(&VoiceEvent::Reconnected), "{seen:?}");
+        assert!(
+            seen.iter().any(is_user_said_done),
+            "the new connection's events were not handled: {seen:?}"
+        );
+        assert!(
+            !replacement_sent
+                .lock()
+                .unwrap()
+                .contains(&ClientCommand::CancelResponse),
+            "the new session was asked to cancel a response it never had"
         );
     }
 
@@ -2042,7 +2150,11 @@ mod tests {
                 stable_after: Duration::ZERO,
             },
         );
-        let seen = drain_until(&handle, |e| matches!(e, VoiceEvent::Stopped));
+        let mut reconnections = 0;
+        let seen = drain_until(&handle, |e| {
+            reconnections += usize::from(matches!(e, VoiceEvent::Reconnected));
+            reconnections == 3
+        });
         let reconnected = seen
             .iter()
             .filter(|e| matches!(e, VoiceEvent::Reconnected))
