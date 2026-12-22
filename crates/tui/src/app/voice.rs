@@ -1335,7 +1335,10 @@ mod tests {
                 format!("{} sentinel", t!(voice_task_progress, elapsed = elapsed))
             })
             .collect();
-        assert!(expected.contains(&said), "{said} is not one of {expected:?}");
+        assert!(
+            expected.contains(&said),
+            "{said} is not one of {expected:?}"
+        );
         stop_voice(&mut session);
     }
 
