@@ -110,11 +110,13 @@ mod tests {
         queue.fill(&mut [0; CHUNK], now)
     }
 
-    /// `take_into` hands over at most `max` samples, from the front, and leaves the rest queued.
+    /// The ALSA loop passes `CHUNK_SAMPLES` as `max` and writes the chunk to the device in order,
+    /// so a chunk that held more than its size would overrun the buffer, and one taken from the
+    /// back would play the audio out of order.
     ///
     /// Rejects: a take that ignores `max`, or that takes from the back.
     #[test]
-    fn take_into_takes_at_most_max_from_the_front() {
+    fn a_worker_chunk_never_holds_more_than_its_size_or_reorders_audio() {
         let start = Instant::now();
         let mut queue = PlaybackQueue::new();
         let audio: Vec<i16> = (0..i16::try_from(PRE_ROLL_SAMPLES).unwrap()).collect();
@@ -227,9 +229,9 @@ mod tests {
         assert!(out[MAX_PLAYBACK_SAMPLES - 50..].iter().all(|s| *s == 2));
     }
 
-    /// The queue holds a reply well past the half minute it used to.
+    /// A long spoken reply fits in the queue, so its end is not lost.
     ///
-    /// Rejects: a cap that is back at 30 seconds.
+    /// Rejects: a cap under two minutes, which drops the end of a long reply.
     #[test]
     fn the_queue_holds_more_than_a_minute_of_audio() {
         assert!(MAX_PLAYBACK_SAMPLES >= (SAMPLE_RATE as usize) * 60 * 2);
