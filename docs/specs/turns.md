@@ -832,9 +832,18 @@ asked at the end.
 
 **Conditional in its wording, not in its firing.** The driver cannot tell a list the planner
 finished from one it left open on purpose, and must not try. It knows how many tasks are open, and
-the planner knows whether that is wrong, as with [TURN-3](#TURN-3). The line also asks the planner
-to give its answer again in full, since the answer after the list is the one shown as the reply and
-the first is drawn between the calls.
+the planner knows whether that is wrong, as with [TURN-3](#TURN-3).
+
+**The answer is not written twice.** The driver holds the answer the planner gave and does not draw
+it between the calls. The line tells the planner the answer is kept and shown to the person as the
+start of its reply, so it is not to be written again, and asks for one short closing line after the
+list, such as what is left. The reply the person is shown is the held answer, a blank line, and the
+planner's next answer. Both are released for display only, and joined with no test of either. A
+turn that ends with no next answer, because it failed or was stopped, draws the held answer between
+the calls as an answer given then is drawn. A run whose reply is held to an output schema, or
+checked against the quiet marker of [SCHEDULE-9](schedule.md#SCHEDULE-9), is shown the last answer
+alone, so there the line asks for the answer again in full and the first is drawn between the
+calls. The session record and the conversation keep each answer as it was given.
 
 **Read only where the list is trusted.** Whether to ask is a decision. The kernel counts the open
 tasks where it can read the statuses and labels the count as the list is labelled, and the driver
@@ -878,6 +887,8 @@ carries a list forward only from the next `todo_write`.
 `verified-by: bravebot_agent::turn::a_trusted_count_of_open_tasks_is_acted_on`
 `verified-by: bravebot_agent::turn::the_question_about_open_tasks_says_how_many_are_waiting`
 `verified-by: bravebot_agent::turn::a_list_whose_open_tasks_are_all_waiting_is_not_asked_about`
+`verified-by: bravebot_agent::turn::the_planner_is_not_asked_to_write_its_answer_again_and_the_answer_is_drawn_once`
+`verified-by: bravebot_agent::turn::a_run_held_to_a_schema_or_the_quiet_marker_is_asked_for_its_answer_in_full`
 `verified-by: bravebot_agent::turn::trusted_counts_saying_every_open_task_is_waiting_are_acted_on`
 `verified-by: bravebot_agent::turn::an_untrusted_count_of_waiting_tasks_is_refused_by_the_gate`
 `verified-by: bravebot_agent::turn::a_list_the_planner_was_not_shown_ends_the_question_about_the_list_before_it`
