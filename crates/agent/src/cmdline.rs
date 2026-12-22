@@ -427,7 +427,7 @@ fn write_name_not_text(f: &mut fmt::Formatter<'_>) -> fmt::Result {
 const COMMAND_SUBSTITUTION: &str = "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`";
 const PROCESS_SUBSTITUTION: &str =
     "process substitution names a file descriptor nobody named. Use a pipe, or a file";
-const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`.";
+const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`. To run a script that uses its own variables, pass the whole script as one single-quoted argument to `sh -c`";
 const EXIT_STATUS: &str = "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes";
 const SPECIAL_PARAMETER: &str = "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument";
 const DOLLAR_QUOTE: &str = "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input";
@@ -3548,6 +3548,25 @@ mod tests {
     fn a_variable_is_refused() {
         assert_eq!(refused("ls $HOME").reason, Reason::Variable);
         assert_eq!(refused("ls ${HOME}").reason, Reason::Variable);
+    }
+
+    /// A loop variable inside a double-quoted `sh -c` script is refused, and the refusal names the
+    /// route that works, as the refusals for a substitution and for arithmetic do. Without it the
+    /// planner dropped the loop or sent each command on its own.
+    #[test]
+    fn the_variable_refusal_says_to_single_quote_a_script_for_sh() {
+        let said = refused(r#"sh -c "for t in a b; do echo $t; done""#).to_string();
+        assert!(
+            said.ends_with(
+                "To run a script that uses its own variables, pass the whole script as one single-quoted argument to `sh -c`"
+            ),
+            "{said}"
+        );
+        // The route it names is one this grammar accepts.
+        assert_eq!(
+            argv("sh -c 'for t in a b; do echo $t; done'"),
+            ["sh", "-c", "for t in a b; do echo $t; done"]
+        );
     }
 
     /// A `$` that names nothing is an ordinary character, as in a POSIX shell, so a regex end
