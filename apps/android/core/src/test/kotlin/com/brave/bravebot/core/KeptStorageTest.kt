@@ -135,4 +135,25 @@ class KeptStorageTest {
         val expected = (0 until 8).flatMap { t -> (0 until 40).filter { it % 2 == 1 }.map { "t$t-$it" } }.toSet()
         assertEquals(expected, kept)
     }
+
+    /** A new pairing drops the sends kept for the host before it. */
+    @Test
+    fun a_new_pairing_drops_the_kept_sends() {
+        storage.keepPairing(record)
+        storage.keepSend(send)
+        storage.keepPairing(PairingRecord(record.address, record.pin, record.label, "other"))
+        assertEquals(emptyList<PendingSend>(), storage.keptSends())
+        assertEquals(setOf(KeptStorage.PAIRING), blobs.held.keys)
+    }
+
+    /** Pairing again over sends that cannot be opened leaves a storage that keeps sends, not one that fails every one. */
+    @Test
+    fun pairing_again_over_an_unreadable_sends_blob_lets_sends_be_kept() {
+        storage.keepPairing(record)
+        blobs.held[KeptStorage.SENDS] = byteArrayOf(9, 9, 9)
+        assertThrows(StorageRefused::class.java) { storage.keepSend(send) }
+        storage.keepPairing(record)
+        storage.keepSend(send)
+        assertEquals(listOf(send), storage.keptSends())
+    }
 }

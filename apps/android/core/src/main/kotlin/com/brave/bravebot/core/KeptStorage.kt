@@ -28,6 +28,9 @@ class KeptStorage(private val blobs: SecureBlobStore, private val lock: SecureLo
     fun keepPairing(record: PairingRecord) {
         require(lock.mayPair())
         blobs.write(PAIRING, RecordCodec.encode(record))
+        // A new pairing drops every send kept for the host before it, whether or not they can be
+        // read: a send the storage cannot open would otherwise fail every later keepSend.
+        blobs.delete(SENDS)
     }
 
     @Synchronized
