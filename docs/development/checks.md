@@ -507,7 +507,7 @@ does CI. It carries a `--selftest`, which `make check-refused-locations` runs fi
 with no comment at the call or whose file has no row in the table of empty-list starts in
 `docs/specs/sandboxing.md`, and holds each variable in a `CODE_SELECTORS` list, in
 `crates/sandbox/src/programs.rs` (the generic table), `crates/agent/src/gcloud.rs`,
-`crates/bedrock/src/credentials.rs`, `crates/cli/src/push_identity.rs`, the browser opener's in
+`crates/bedrock/src/credentials.rs`, `crates/cli/src/push_identity.rs`, `crates/sandbox/src/openshell.rs`, the browser opener's in
 `crates/tui/src/opener.rs`, the Windows `powershell` starts' (and `osascript`'s, `systemd-inhibit`'s and `wl-copy`'s, in lists named `OSASCRIPT_CODE_SELECTORS`, `SYSTEMD_INHIBIT_CODE_SELECTORS` and `WL_COPY_CODE_SELECTORS`) in `crates/tui/src/powershell.rs`, the `systemctl --user` starts' (`SYSTEMCTL_CODE_SELECTORS`) in `crates/schedule/src/schedule.rs` and
 the sandbox usability suite's in `crates/agent/src/usability.rs`, to
 a test that keeps a safe value and a test that removes one a stage may write. It fails when the
@@ -528,7 +528,11 @@ no row, a row that says a variable is removed when no list holds it, a row that 
 kept, fails or not checked when a list removes it, and a row that says fails or not checked with no
 issue. The variables that choose where a request carrying a credential goes are in the lists as the
 variables that choose code are, and the register says which of them each start has been reviewed
-for. It also reads
+for. It also fails a file with a production start that is in neither `CREDENTIALED` nor
+`NOT_CREDENTIALED` in the script, a file in both, an entry of `NOT_CREDENTIALED` with no reason or
+with no production start, so a start added to a file the hand-written `CREDENTIALED` list does not
+name is decided in the change that adds it. A reason in `NOT_CREDENTIALED` is a claim the script
+cannot check. It also reads
 `LOADER_PREFIXES` in `crates/sandbox/src/programs.rs` and `HOST_VARIABLES` in
 `crates/agent/src/usability.rs`, which are not `CODE_SELECTORS` lists. A list that serves one
 program of a file that holds another is named `<PROGRAM>_CODE_SELECTORS` and read with the first. The generic
