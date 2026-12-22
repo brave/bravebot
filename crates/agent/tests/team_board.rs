@@ -1143,6 +1143,108 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
     assert_eq!(again[0].report.as_deref(), Some(FIRST_WORDS));
 }
 
+/// DELEGATE-41. A task that finished with a private or untrusted report is written with no report.
+/// A resumed session restores it `finished`, so an unrelated prompt starts no delegate for it, and
+/// the task that was waiting for it starts once and is told in the driver's words that the report
+/// was not kept, with none of the words the report held.
+///
+/// Rejects: a restore that turns the finished task into `waiting`, which starts its delegate again
+/// at the first round of the next turn whatever the prompt says, and a dependent started with no
+/// word about the report or left waiting for ever.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_board_does_not_start_a_finished_task_whose_report_was_not_kept() {
+    const PROMPT: &str = "RESUME-AFTER-A-PRIVATE-REPORT";
+    let task = |id: &str, status: &str| StoredTask {
+        id: id.to_string(),
+        title: id.to_string(),
+        instruction: if id == "first" { FIRST } else { SECOND }.to_string(),
+        dependencies: if id == "second" {
+            vec!["first".to_string()]
+        } else {
+            Vec::new()
+        },
+        kind: "reader".to_string(),
+        isolation: None,
+        pool: None,
+        status: status.to_string(),
+        attempt: u32::from(status == "finished"),
+        previous: vec![],
+        board_target: None,
+        board_revision: None,
+        open_work: None,
+        shared_goal: false,
+        groups: Vec::new(),
+        remaining_rounds: None,
+        remaining_tokens: None,
+        report: None,
+    };
+    let mut saved = Conversation::new().snapshot();
+    saved.board = vec![task("first", "finished"), task("second", "waiting")];
+    let record = serde_json::to_string(&saved).expect("written");
+    let mut conversation =
+        Conversation::restored(serde_json::from_str(&record).expect("read back"));
+    let (bodies, trail) = run_recorded(
+        "team-board-resume-no-report",
+        true,
+        None,
+        Integrity::Trusted,
+        PROMPT,
+        &mut conversation,
+        vec![
+            (
+                PROMPT,
+                vec![
+                    reply_with("waiting"),
+                    reply_with("waiting"),
+                    reply_with("waiting"),
+                    reply_with("the team is done"),
+                ],
+            ),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+    );
+    assert_eq!(
+        started_tasks(&trail),
+        ["second"],
+        "only the task that had not started starts: {trail:?}"
+    );
+    let delegate_bodies: Vec<_> = bodies
+        .iter()
+        .filter(|body| !body.contains(PROMPT))
+        .collect();
+    assert!(
+        delegate_bodies.iter().all(|body| !body.contains(FIRST)),
+        "a delegate was started again for the finished task"
+    );
+    let second: Vec<_> = delegate_bodies
+        .iter()
+        .filter(|body| body.contains(SECOND))
+        .collect();
+    assert!(!second.is_empty(), "the waiting task never started");
+    assert!(
+        second.iter().all(|body| {
+            body.contains("The report of task first (label (T,pub)):")
+                && body.contains(bravebot_core::board::REPORT_NOT_KEPT)
+        }),
+        "the dependent was not told the report was not kept"
+    );
+    let statuses: Vec<_> = conversation
+        .snapshot()
+        .board
+        .into_iter()
+        .map(|task| (task.id, task.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("first".to_string(), "finished".to_string()),
+            ("second".to_string(), "finished".to_string())
+        ]
+    );
+}
+
 const NOTE: &str = "NOTE-FROM-THE-FIRST-TASK";
 
 /// Run one turn in swarm mode with the person's `swarmMessageAllowance` set to `allowance`, and
