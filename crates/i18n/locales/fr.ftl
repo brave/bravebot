@@ -686,6 +686,10 @@ doctor-settings-processor-ignored =
 doctor-settings-commit-message-ignored =
     commitMessage dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-voice-ignored =
+    voice dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc aucun
+    fournisseur, point de terminaison, modèle ni voix indiqué là n'est utilisé pour une session vocale
 doctor-settings-agent-ignored =
     agent dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -3237,10 +3241,15 @@ command-sidebar = Choisir les sections que le panneau d'informations affiche
 command-diff = Lister les fichiers écrits par la session et afficher chaque modification de celui qui est sélectionné
 command-todos = Afficher le plan en entier, chaque tâche avec son état
 command-caffeinate = Garder l'ordinateur éveillé tant qu'un tour ou une boucle est en attente
-command-voice = Activer ou désactiver le mode vocal en direct (on, off, mute, status)
+command-voice = Mode vocal (on, off, mute, status) ou choix du fournisseur, du modèle, de la voix
 voice-already-active = Le mode vocal est déjà actif (F8 pour couper le micro, F7 ou /voice off pour arrêter).
 voice-already-off = Le mode vocal est déjà désactivé.
-voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status]
+voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status | provider | model | voice | voices]
+voice-choice-set = Réglage vocal { $setting } défini sur { $value } pour le prochain démarrage vocal.
+voice-choice-needs-value = Indiquez une valeur après /voice { $setting }.
+voice-choice-refused = Réglage vocal inchangé : { $error }
+voice-providers-listed = Fournisseurs vocaux : { $providers }
+voice-voices-listed = Voix pour { $provider } : { $voices }
 voice-off-hint = Le mode vocal est désactivé. Lancez /voice ou appuyez sur F7 pour l'activer.
 voice-muted = Microphone vocal coupé (F8 pour réactiver).
 voice-unmuted = Microphone vocal réactivé.
@@ -3250,6 +3259,7 @@ voice-stopped = Mode vocal arrêté.
 voice-status-active = Mode vocal : { $state } (modèle : { $model }, voix : { $voice }, muet : { $muted })
 voice-status-off = Mode vocal : désactivé (lancez /voice ou appuyez sur F7 pour l'activer).
 voice-error = Erreur vocale : { $error }
+voice-audio-unavailable = Le mode vocal a besoin d'un microphone et d'un haut-parleur en état de marche : { $error }. Le mode vocal est désactivé et cette session continue en texte ; saisissez un message, ou lancez /voice pour réessayer.
 voice-muted-yes = oui
 voice-muted-no = non
 command-redraw = Redessiner tout l'écran, pour un terminal qui a été effacé ou réinitialisé
@@ -5694,6 +5704,25 @@ phone-link-waiting = Hôte injoignable. Nouvelle tentative…
 phone-link-waiting-long = L'hôte ne répond plus depuis un moment. Vérifiez qu'il est lancé, puis réessayez.
 phone-link-not-the-paired-host = Ce n'est pas l'hôte auquel ce téléphone est appairé.
 phone-link-no-longer-accepted = L'hôte n'accepte plus ce téléphone.
+phone-pairing-invitation-label = Invitation de l'ordinateur
+phone-pairing-invitation-hint = Saisissez ou collez le lien que l'ordinateur affiche quand vous tapez pair.
+phone-pairing-invitation-unreadable = Ceci n'est pas une invitation de l'ordinateur. Copiez le lien entier qu'il affiche.
+phone-pairing-host-address = Adresse de l'ordinateur
+phone-pairing-host-key = Début de l'empreinte de la clé de l'ordinateur, que l'ordinateur affiche aussi
+phone-pairing-pair = Associer
+phone-pairing-code-instruction = Saisissez ce code sur l'ordinateur
+phone-pairing-waiting = En attente de la saisie du code sur l'ordinateur…
+phone-pairing-paired = Associé à l'ordinateur.
+phone-pairing-refused = L'ordinateur a refusé l'association. Il en indique la raison là où vous avez tapé pair.
+phone-pairing-key-differs = La clé de l'ordinateur n'est pas celle de l'invitation, donc rien ne lui a été envoyé.
+phone-pairing-no-secure-lock = Ce téléphone n'a pas de verrouillage d'écran sécurisé. Définissez un code PIN, un schéma ou un mot de passe dans les réglages du téléphone, puis réessayez.
+phone-pairing-no-route = Le téléphone n'a pas pu joindre l'ordinateur. Vérifiez qu'il est lancé avec --listen et que le téléphone est sur le même réseau.
+phone-pairing-local-network-denied = Bravebot n'est pas autorisé à joindre les appareils du réseau local. Autorisez-le dans les réglages de l'application, puis réessayez.
+phone-pairing-key-unavailable = Le téléphone n'a pas pu créer ou utiliser sa clé pour l'ordinateur.
+phone-pairing-failed = L'association n'a pas abouti. Réessayez avec une nouvelle invitation.
+phone-pairing-replace-question = Ce téléphone est déjà associé à un ordinateur. Une nouvelle association remplace l'ancienne et supprime tout message sans réponse. Associer de nouveau ?
+phone-pairing-replace-confirm = Remplacer l'association
+phone-pairing-replace-cancel = Garder l'association
 phone-not-here-title = Réponse impossible ici
 phone-not-here-kind = Type de question
 phone-not-here-unreadable = La requête n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.

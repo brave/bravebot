@@ -1927,6 +1927,22 @@ fn table(
                                         request counts the whole conversation, so 2m is about \
                                         thirty requests, not 2m tokens of reading."
                     },
+                    "model": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}}
+                        ],
+                        "description": "Model for every delegate of the call, in place of \
+                                        the definition's, or a list as long as each."
+                    },
+                    "effort": {
+                        "anyOf": [
+                            {"type": "string", "enum": effort_words()},
+                            {"type": "array", "items": {"type": "string"}}
+                        ],
+                        "description": "Effort level for every delegate of the call, in \
+                                        place of the definition's, or a list as long as each."
+                    },
                     "wake_after": {
                         "type": "integer",
                         "minimum": 1,
@@ -2281,6 +2297,16 @@ pub fn for_delegate(
         }
     }
     tools
+}
+
+/// The words `spawn_agent`'s `effort` takes: the five levels the driver sends, in the order they
+/// rise, and `inherit`, which names none (AGENT-9).
+fn effort_words() -> Vec<&'static str> {
+    bravebot_aichat::protocol::Effort::ALL
+        .iter()
+        .map(|level| level.as_str())
+        .chain(["inherit"])
+        .collect()
 }
 
 /// What `spawn_agent`'s `wake_after` is told (DELEGATE-17). `typed_lines_wake` is false for a

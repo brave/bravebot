@@ -1425,3 +1425,23 @@ replace: && names_a_drive_from(bytes, 4); => && false;
 mutation: is_network_path lets the native form of a share through, as a name on this machine
 file: crates/sandbox-rules/src/network_text.rs
 replace: && !names_a_drive_from(bytes, 4) => && false
+
+mutation: private_delegate_choice lets a call's private model through
+file: crates/core/src/policy.rs
+replace: let model_is_private = !label.is_public(); => let model_is_private = label.is_public();
+
+mutation: private_delegate_choice lets a call's private effort through
+file: crates/core/src/policy.rs
+replace: let effort_is_private = !label.is_public(); => let effort_is_private = false;
+
+mutation: private_delegate_choice lets a private model named for another delegate of the call through
+file: crates/core/src/policy.rs
+replace: let listed_is_private = !label.is_public(); => let listed_is_private = false;
+
+mutation: private_delegate_choice lets a private effort named for another delegate of the call through
+file: crates/core/src/policy.rs
+replace: let listed_effort_is_private = !label.is_public(); => let listed_effort_is_private = false;
+
+mutation: private_delegate_choice names a private label the call did not give
+file: crates/core/src/policy.rs
+replace: return Some(PrivateChoice::Model(label)); => return Some(PrivateChoice::Model(crate::label::Label { integrity: crate::label::Integrity::Untrusted, confidentiality: crate::label::Confidentiality::Private }));

@@ -9,7 +9,10 @@
 //!   from a voice model), then
 //!   hands the resulting summary back to the voice session to speak aloud.
 
-use crate::command_table::{VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_STATUS};
+use crate::command_table::{
+    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_PROVIDER, VOICE_STATUS, VOICE_VOICE,
+    VOICE_VOICES,
+};
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
 use bravebot_i18n::t;
@@ -95,10 +98,24 @@ fn ready_voice_task(
     }
 }
 
-/// Handle `/voice [on | off | mute | status]`.
+/// Handle `/voice [on | off | mute | status | provider | model | voice | voices]`.
 pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argument: &str) {
-    let word = argument.trim().to_ascii_lowercase();
+    let argument = argument.trim();
+    let (first, value) = argument
+        .split_once(char::is_whitespace)
+        .map_or((argument, ""), |(first, rest)| (first, rest.trim()));
+    let word = first.to_ascii_lowercase();
     match word.as_str() {
+        VOICE_PROVIDER | VOICE_MODEL | VOICE_VOICE | VOICE_VOICES => {
+            let file = bravebot_config::Settings::load().voice().clone();
+            choose_or_list(
+                session,
+                &file,
+                &|name| std::env::var(name).ok(),
+                &word,
+                value,
+            );
+        }
         "" => toggle_voice(session, config),
         VOICE_ON => {
             if session.voice_handle().is_some() {
@@ -126,6 +143,73 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
                 .push(Entry::system(t!(voice_unknown_option, option = other)));
         }
     }
+}
+
+/// Handle `/voice provider`, `model`, `voice` and `voices`: list what can be chosen, or keep a
+/// choice for the next voice start.
+///
+/// A provider or a voice is checked against what the build can speak before it is kept, so a name
+/// the provider does not have is refused here with the list rather than at the next start. The voice
+/// is checked against the provider that start would use, which a provider chosen now changes. A
+/// model is any non-empty word, since the models a service runs are the service's to say.
+/// `/voice provider` reads no configured provider, so it lists and chooses even when the settings or
+/// `BRAVEBOT_VOICE_PROVIDER` name one that does not exist.
+fn choose_or_list(
+    session: &mut Session,
+    file: &bravebot_config::voice::VoiceSettings,
+    lookup: &impl Fn(&str) -> Option<String>,
+    word: &str,
+    value: &str,
+) {
+    if word == VOICE_PROVIDER {
+        let line = if value.is_empty() {
+            let names: Vec<String> = bravebot_voice::VoiceProviderKind::ALL
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            t!(voice_providers_listed, providers = names.join(", "))
+        } else {
+            match bravebot_voice::VoiceProviderKind::named(value) {
+                Ok(kind) => {
+                    let name = kind.to_string();
+                    session.choose_voice(|chosen| chosen.provider = Some(name.clone()));
+                    t!(voice_choice_set, setting = word, value = name)
+                }
+                Err(err) => t!(voice_choice_refused, error = err),
+            }
+        };
+        session.transcript.push(Entry::system(line));
+        return;
+    }
+    let provider = match bravebot_voice::provider_in(file, session.voice_chosen(), lookup) {
+        Ok(provider) => provider,
+        Err(err) => {
+            session
+                .transcript
+                .push(Entry::failure(t!(voice_choice_refused, error = err)));
+            return;
+        }
+    };
+    let line = match (word, value.is_empty()) {
+        (VOICE_VOICES, _) => t!(
+            voice_voices_listed,
+            provider = provider,
+            voices = provider.voices().join(", ")
+        ),
+        (_, true) => t!(voice_choice_needs_value, setting = word),
+        (VOICE_VOICE, false) => match provider.voice_named(value) {
+            Ok(known) => {
+                session.choose_voice(|chosen| chosen.voice = Some(known.to_string()));
+                t!(voice_choice_set, setting = word, value = known)
+            }
+            Err(err) => t!(voice_choice_refused, error = err),
+        },
+        _ => {
+            session.choose_voice(|chosen| chosen.model = Some(value.to_string()));
+            t!(voice_choice_set, setting = word, value = value)
+        }
+    };
+    session.transcript.push(Entry::system(line));
 }
 
 /// Toggle voice mode on or off (`F7` or bare `/voice`).
@@ -179,7 +263,8 @@ pub(super) fn try_carry_out_while_working(
 
 /// Start a live voice-to-voice session asynchronously (never blocks the event loop).
 fn start_voice(session: &mut Session, config: &Config) {
-    start_voice_with(session, config, |name| std::env::var(name).ok());
+    let file = bravebot_config::Settings::load().voice().clone();
+    start_voice_with(session, config, &file, |name| std::env::var(name).ok());
 }
 
 /// Give the voice connection the rules the session is under now. The event loop calls this on
@@ -193,19 +278,25 @@ pub(super) fn hand_the_rules_to_voice(
     session.set_voice_permissions(rules);
 }
 
-fn start_voice_with<F>(session: &mut Session, config: &Config, lookup: F)
-where
+fn start_voice_with<F>(
+    session: &mut Session,
+    config: &Config,
+    file: &bravebot_config::voice::VoiceSettings,
+    lookup: F,
+) where
     F: Fn(&str) -> Option<String>,
 {
-    let voice_config = match bravebot_voice::config::resolve_voice_config_with(config, lookup) {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            session
-                .transcript
-                .push(Entry::failure(t!(voice_start_failed, error = err)));
-            return;
-        }
-    };
+    let voice_config =
+        match bravebot_voice::resolve_voice_config_in(config, file, session.voice_chosen(), lookup)
+        {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                session
+                    .transcript
+                    .push(Entry::failure(t!(voice_start_failed, error = err)));
+                return;
+            }
+        };
     begin_voice(session, voice_config, VoiceHandle::start_live);
 }
 
@@ -302,6 +393,28 @@ pub(super) fn drain_voice_events(
                     .transcript
                     .push(Entry::failure(t!(voice_error, error = message)));
             }
+            VoiceEvent::AudioUnavailable(message) => {
+                session
+                    .transcript
+                    .push(Entry::failure(t!(voice_audio_unavailable, error = message)));
+            }
+            VoiceEvent::Reconnecting {
+                attempt,
+                of,
+                reason,
+            } => {
+                session.transcript.push(Entry::system(t!(
+                    voice_reconnecting,
+                    attempt = attempt,
+                    of = of,
+                    reason = reason
+                )));
+            }
+            VoiceEvent::Reconnected => {
+                session
+                    .transcript
+                    .push(Entry::system(t!(voice_reconnected)));
+            }
             VoiceEvent::Stopped => {
                 stopped = true;
             }
@@ -328,6 +441,7 @@ pub(super) fn drain_voice_events(
 mod tests {
     use super::*;
     use crate::app::{Action, handle_key, handle_key_while_working};
+    use crate::command_table::{VOICE_MODEL, VOICE_PROVIDER, VOICE_VOICE, VOICE_VOICES};
     use crate::state::{Speaker, Status};
     use bravebot_core::permissions::{Anchors, Decision, Permissions, Ruling};
     use bravebot_voice::{
@@ -746,6 +860,48 @@ mod tests {
         );
     }
 
+    /// A machine whose audio cannot be opened shows the person why, says voice is off and the
+    /// session goes on as text, and leaves no voice handle or indicator behind.
+    ///
+    /// Rejects: an open failure that stops voice with a bare error, leaving the person to guess
+    /// that typing still works, and one that leaves the voice indicator or the handle behind.
+    #[test]
+    fn a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so() {
+        let mut session = test_session();
+        begin_voice(&mut session, voice_config_for(9), |config, rules, trail| {
+            VoiceHandle::start_live_with(config, rules, trail, || {
+                Err(bravebot_voice::AudioError::NoInputDevice)
+            })
+        });
+
+        let mut needs_draw = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.voice_handle().is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "the voice session did not end within ten seconds"
+            );
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let shown = session
+            .transcript
+            .iter()
+            .find(|e| e.speaker == Speaker::Failure)
+            .map(|e| e.text.clone());
+        assert!(shown.is_some(), "the failure was not shown");
+        let shown = shown.unwrap_or_default();
+        assert!(
+            shown.contains("no default microphone device found"),
+            "{shown}"
+        );
+        assert!(shown.contains("continues as text"), "{shown}");
+        assert!(!session.voice_active());
+        assert!(session.voice_handle().is_none());
+        assert!(session.voice().indicator().is_none());
+    }
+
     /// A voice config for a plain WebSocket endpoint on `port` of this machine.
     fn voice_config_for(port: u16) -> bravebot_voice::VoiceConfig {
         bravebot_voice::VoiceConfig {
@@ -963,6 +1119,174 @@ mod tests {
         assert!(!buffer_text(&terminal).contains("voice:"));
     }
 
+    fn system_lines(session: &Session) -> Vec<String> {
+        session
+            .transcript
+            .iter()
+            .filter(|e| e.speaker == Speaker::System)
+            .map(|e| e.text.clone())
+            .collect()
+    }
+
+    /// `/voice voice <name>` keeps a voice the provider speaks with, in the provider's spelling, and
+    /// refuses one it does not, naming what is available and keeping nothing. The regression it
+    /// rejects is a choice kept without a check, which fails only at the next start.
+    #[test]
+    fn a_voice_choice_is_kept_when_the_provider_has_it_and_refused_with_the_list_when_not() {
+        let file = bravebot_config::voice::VoiceSettings::default();
+        let mut session = test_session();
+
+        choose_or_list(&mut session, &file, &|_| None, VOICE_VOICE, "MARIN");
+        assert_eq!(session.voice_chosen().voice.as_deref(), Some("marin"));
+
+        choose_or_list(&mut session, &file, &|_| None, VOICE_VOICE, "nobody");
+        assert_eq!(
+            session.voice_chosen().voice.as_deref(),
+            Some("marin"),
+            "a refused voice replaced the kept one"
+        );
+        let said = system_lines(&session).join("\n");
+        assert!(said.contains("nobody") && said.contains("ballad"), "{said}");
+    }
+
+    /// `/voice voices` and `/voice provider` with no value list what can be chosen and keep
+    /// nothing; `/voice model` takes any word and a bare `/voice model` asks for one.
+    #[test]
+    fn the_lists_keep_nothing_and_a_model_is_kept_as_typed() {
+        let file = bravebot_config::voice::VoiceSettings::default();
+        let mut session = test_session();
+
+        choose_or_list(&mut session, &file, &|_| None, VOICE_VOICES, "");
+        choose_or_list(&mut session, &file, &|_| None, VOICE_PROVIDER, "");
+        let said = system_lines(&session).join("\n");
+        assert!(said.contains("cedar"), "{said}");
+        assert!(said.contains("openai-realtime"), "{said}");
+        assert!(session.voice_chosen().is_empty());
+
+        choose_or_list(&mut session, &file, &|_| None, VOICE_MODEL, "");
+        assert!(session.voice_chosen().is_empty());
+        choose_or_list(
+            &mut session,
+            &file,
+            &|_| None,
+            VOICE_MODEL,
+            "gpt-realtime-mini",
+        );
+        assert_eq!(
+            session.voice_chosen().model.as_deref(),
+            Some("gpt-realtime-mini")
+        );
+    }
+
+    /// A provider the build cannot speak is refused and not kept, even when the file named a bad one
+    /// that would otherwise stop the listing.
+    #[test]
+    fn an_unknown_provider_is_refused_and_not_kept() {
+        let file = bravebot_config::voice::VoiceSettings {
+            provider: Some("gemini-live".to_string()),
+            ..Default::default()
+        };
+        let mut session = test_session();
+        choose_or_list(&mut session, &file, &|_| None, VOICE_PROVIDER, "nope");
+        assert!(session.voice_chosen().provider.is_none());
+        choose_or_list(
+            &mut session,
+            &file,
+            &|_| None,
+            VOICE_PROVIDER,
+            "openai-realtime",
+        );
+        assert_eq!(
+            session.voice_chosen().provider.as_deref(),
+            Some("openai-realtime")
+        );
+    }
+
+    /// A provider the file or the environment names that the build cannot speak refuses every word
+    /// that would be checked against it, and keeps nothing. The regression it rejects is a refusal
+    /// that falls through to OpenAI, so `/voice voice` accepts names the next start refuses.
+    #[test]
+    fn a_bad_provider_in_force_refuses_voice_model_and_listing_words() {
+        let file = bravebot_config::voice::VoiceSettings {
+            provider: Some("gemini-live".to_string()),
+            ..Default::default()
+        };
+        for (word, value) in [
+            (VOICE_VOICE, "marin"),
+            (VOICE_MODEL, "gpt-realtime-mini"),
+            (VOICE_VOICES, ""),
+        ] {
+            let mut session = test_session();
+            choose_or_list(&mut session, &file, &|_| None, word, value);
+            assert!(session.voice_chosen().is_empty(), "{word} kept a choice");
+            assert!(
+                session
+                    .transcript
+                    .iter()
+                    .any(|e| e.speaker == Speaker::Failure && e.text.contains("gemini-live")),
+                "{word} did not refuse naming the provider"
+            );
+            assert!(
+                !system_lines(&session).iter().any(|l| l.contains("cedar")),
+                "{word} listed OpenAI voices under a provider that is refused"
+            );
+        }
+    }
+
+    /// With a provider in the file that the build cannot speak, a bare `/voice provider` still lists
+    /// the providers, since choosing one of them is how the person gets past the bad name. The
+    /// regression it rejects is the listing refused because the configured provider was read first.
+    #[test]
+    fn a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one() {
+        let file = bravebot_config::voice::VoiceSettings {
+            provider: Some("gemini-live".to_string()),
+            ..Default::default()
+        };
+        let mut session = test_session();
+        choose_or_list(&mut session, &file, &|_| None, VOICE_PROVIDER, "");
+        let said = system_lines(&session).join("\n");
+        assert!(said.contains("openai-realtime"), "{said}");
+        assert!(
+            !session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::Failure),
+            "the listing was refused"
+        );
+        assert!(session.voice_chosen().is_empty());
+    }
+
+    /// The session's choice has to reach the resolver at the next start and outrank the settings
+    /// file, or a voice chosen with `/voice voice` would be ignored. The session's unknown `nobody`
+    /// is refused over the file's valid `coral`, with a key present so nothing else stops the start.
+    #[test]
+    fn a_start_uses_the_sessions_choice_over_the_file() {
+        let config = Config::from_lookup(|name| match name {
+            "SERVICES_KEY_AICHAT" => Some("test-key".to_string()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".to_string()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".to_string()),
+            _ => None,
+        })
+        .unwrap();
+        let file = bravebot_config::voice::VoiceSettings {
+            voice: Some("coral".to_string()),
+            ..Default::default()
+        };
+        let mut session = test_session();
+        session.choose_voice(|chosen| chosen.voice = Some("nobody".to_string()));
+        start_voice_with(&mut session, &config, &file, |name| {
+            (name == "OPENAI_API_KEY").then(|| "sk-test".to_string())
+        });
+        assert!(session.voice_handle().is_none());
+        assert!(
+            session
+                .transcript
+                .iter()
+                .any(|e| e.speaker == Speaker::Failure && e.text.contains("nobody")),
+            "the session's voice was not the one resolved"
+        );
+    }
+
     #[test]
     fn voice_command_refusal_paths_leave_handle_unchanged() {
         let config = Config::from_lookup(|name| match name {
@@ -1032,7 +1356,12 @@ mod tests {
         // Missing API key when starting voice (with explicit lookup returning None) does not
         // start voice or keep a handle and logs a failure entry through `start_voice_with`.
         let mut session = test_session();
-        start_voice_with(&mut session, &config, |_| None);
+        start_voice_with(
+            &mut session,
+            &config,
+            &bravebot_config::voice::VoiceSettings::default(),
+            |_| None,
+        );
         assert!(session.voice_handle().is_none());
         assert!(!session.voice_active());
         assert!(

@@ -40,12 +40,21 @@ mod audio_macos;
 mod audio_windows;
 pub mod config;
 pub mod openai;
+pub(crate) mod playback;
 pub mod provider;
 pub(crate) mod queue;
+mod reply;
 pub mod session;
 
 pub use audio::{AudioError, AudioIO, CpalAudio, NativeAudio, NullAudio, SAMPLE_RATE};
-pub use config::{VoiceConfig, VoiceProviderKind, resolve_voice_config};
+pub use config::{
+    VoiceConfig, VoiceConfigError, VoiceProviderKind, provider_in, resolve_voice_config,
+    resolve_voice_config_in,
+};
 pub use openai::OpenAiRealtime;
-pub use provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
-pub use session::{VoiceCommand, VoiceEvent, VoiceHandle, VoiceState};
+pub use provider::{
+    ClientCommand, ContextItem, ContextRole, ProviderEvent, VoiceError, VoiceProvider,
+};
+pub use session::{
+    Backoff, Reconnect, TASK_RESULT_LOST, VoiceCommand, VoiceEvent, VoiceHandle, VoiceState,
+};

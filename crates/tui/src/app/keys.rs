@@ -87,7 +87,8 @@ pub enum Action {
     /// Say whether crash reports are on and what holds them off, or save the person's own choice
     /// for the next start. Empty says.
     CrashReports(String),
-    /// Toggle or control live voice-to-voice mode (`/voice [on | off | mute | status]`).
+    /// Toggle or control live voice-to-voice mode
+    /// (`/voice [on | off | mute | status | provider | model | voice | voices]`).
     Voice(String),
     /// Toggle live voice-to-voice mode via hotkey (`Alt+R`).
     ToggleVoice,

@@ -918,7 +918,7 @@ fn adopt(
                     definition = definition
                 ));
             }
-        } else if let Some((file, why)) = config.model_refused(written) {
+        } else if let Some((file, why)) = config.model_refused(&resolved) {
             // Before the sign-in question, which would send somebody to fix the wrong thing
             // (BACKEND-48).
             said.push(t!(
@@ -3362,6 +3362,10 @@ where
     notices.extend(crate::agents::spawns_not_found(&delegates));
     notices.extend(style_notice.take().map(crate::skills::Notice::from_message));
     policy.install_delegates(delegates);
+    // The model names a call may name that the person wrote in their own settings: the tier words
+    // and the keys of `modelNames`. The kernel adds the models the definitions above name
+    // (AGENT-9).
+    policy.install_model_names(config.model_names_a_call_may_name());
     // What the kernel holds, which is the set narrowed by every `spawns:` line above this run, so
     // the kinds the planner is offered are the ones it may select (DELEGATE-30).
     let delegates = policy.delegates().clone();
@@ -7014,6 +7018,7 @@ mod tests {
                         rounds: 0,
                         took: Duration::ZERO,
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     crate::outcome::Spent {
                         tokens: 17,
@@ -7108,6 +7113,7 @@ mod tests {
                         rounds: 12,
                         took: Duration::from_millis(4_200),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -7273,6 +7279,7 @@ mod tests {
                             own_scratch,
                             ..Worked::default()
                         },
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -7720,6 +7727,7 @@ mod tests {
                         rounds: 1,
                         took: Duration::from_millis(900),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -7838,6 +7846,7 @@ mod tests {
                             rounds: 1,
                             took: measured,
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -7959,6 +7968,7 @@ mod tests {
                             rounds: rounds_made,
                             took: Duration::from_millis(900),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8108,6 +8118,7 @@ mod tests {
                             rounds: rounds_made,
                             took: Duration::from_millis(10),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8246,6 +8257,7 @@ mod tests {
                             rounds: 1,
                             took: Duration::from_millis(900),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8357,6 +8369,7 @@ mod tests {
                         rounds: 1,
                         took: Duration::from_millis(900),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -8460,6 +8473,7 @@ mod tests {
                                 rounds: 1,
                                 took: Duration::from_millis(900),
                                 worked: Default::default(),
+                                ran_on: None,
                             },
                             Default::default(),
                             Vec::new(),
@@ -8582,6 +8596,7 @@ mod tests {
                                     rounds: 1,
                                     took: Duration::from_millis(5),
                                     worked: Default::default(),
+                                    ran_on: None,
                                 },
                                 Default::default(),
                                 Vec::new(),
@@ -8749,6 +8764,7 @@ mod tests {
                             rounds: 1,
                             took: Duration::from_millis(5),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8920,6 +8936,7 @@ mod tests {
                             rounds: 1,
                             took: Duration::from_millis(900),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -9074,6 +9091,7 @@ mod tests {
                         rounds: 1,
                         took: Duration::from_millis(5),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),

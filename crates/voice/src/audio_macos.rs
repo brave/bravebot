@@ -1,12 +1,14 @@
 //! macOS native audio I/O via CoreAudio `AudioToolbox` (`AudioQueueNewInput` /
 //! `AudioQueueNewOutput`) natively at 24 kHz mono PCM16.
 
-use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, MAX_PLAYBACK_SAMPLES, SAMPLE_RATE};
+use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE};
+use crate::playback::PlaybackQueue;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 type OsStatus = i32;
 type AudioQueueRef = *mut c_void;
@@ -96,15 +98,33 @@ unsafe extern "C" {
     ) -> OsStatus;
 
     fn AudioQueueStart(in_aq: AudioQueueRef, in_start_time: *const c_void) -> OsStatus;
+    fn AudioQueueReset(in_aq: AudioQueueRef) -> OsStatus;
     fn AudioQueueStop(in_aq: AudioQueueRef, in_immediate: u8) -> OsStatus;
     fn AudioQueueDispose(in_aq: AudioQueueRef, in_immediate: u8) -> OsStatus;
 }
 
 struct SharedState {
     capture: Mutex<VecDeque<i16>>,
-    playback: Mutex<VecDeque<i16>>,
+    playback: Mutex<PlaybackQueue>,
+    /// Samples of real audio in the output buffers the device holds. Each buffer's count is kept
+    /// in its `user_data` until the device returns it.
+    in_flight: AtomicUsize,
     muted: AtomicBool,
     stopping: AtomicBool,
+}
+
+/// Take `count` samples out of `in_flight`, never below zero.
+// A compare-and-swap loop: `fetch_update` is deprecated for `try_update` in current Rust, which
+// the minimum supported version does not have.
+fn release_in_flight(in_flight: &AtomicUsize, count: usize) {
+    let mut held = in_flight.load(Ordering::Acquire);
+    loop {
+        let left = held.saturating_sub(count);
+        match in_flight.compare_exchange_weak(held, left, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return,
+            Err(seen) => held = seen,
+        }
+    }
 }
 
 unsafe extern "C" fn input_callback(
@@ -163,18 +183,22 @@ unsafe extern "C" fn output_callback(
     }
     // SAFETY: `in_buffer` is a valid non-null `AudioQueueBuffer` exclusively owned by this callback until enqueued.
     let buf = unsafe { &mut *in_buffer };
+    // The device has played this buffer, so its real samples are no longer pending.
+    release_in_flight(&state.in_flight, buf.user_data as usize);
+    buf.user_data = ptr::null_mut();
     let cap_samples = (buf.audio_data_bytes_capacity as usize) / 2;
     if cap_samples > 0 && !buf.audio_data.is_null() {
         // SAFETY: CoreAudio allocated `audio_data` with `audio_data_bytes_capacity` writable bytes.
         let out =
             unsafe { std::slice::from_raw_parts_mut(buf.audio_data as *mut i16, cap_samples) };
+        let mut real = 0;
         if let Ok(mut q) = state.playback.lock() {
-            for slot in out.iter_mut() {
-                *slot = q.pop_front().unwrap_or(0);
-            }
+            real = q.fill(out, Instant::now());
         } else {
             out.fill(0);
         }
+        state.in_flight.fetch_add(real, Ordering::AcqRel);
+        buf.user_data = real as *mut c_void;
         buf.audio_data_byte_size =
             u32::try_from(cap_samples * 2).unwrap_or(buf.audio_data_bytes_capacity);
     }
@@ -275,6 +299,7 @@ fn enqueue_output_buffers(out_queue: AudioQueueRef) -> Result<(), AudioError> {
             }
         }
         b.audio_data_byte_size = BUFFER_BYTES;
+        b.user_data = ptr::null_mut();
         // SAFETY: `buf` was allocated for `out_queue` and initialized with `BUFFER_BYTES` of silence.
         let _ = unsafe { AudioQueueEnqueueBuffer(out_queue, buf, 0, ptr::null()) };
     }
@@ -285,7 +310,8 @@ impl MacOsAudio {
     pub(crate) fn open() -> Result<Self, AudioError> {
         let state = Arc::new(SharedState {
             capture: Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)),
-            playback: Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)),
+            playback: Mutex::new(PlaybackQueue::new()),
+            in_flight: AtomicUsize::new(0),
             muted: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
         });
@@ -370,17 +396,8 @@ impl AudioIO for MacOsAudio {
     }
 
     fn queue_playback(&mut self, samples: &[i16]) {
-        if samples.is_empty() {
-            return;
-        }
         if let Ok(mut q) = self.state.playback.lock() {
-            if q.len() + samples.len() > MAX_PLAYBACK_SAMPLES {
-                let drop_n = (q.len() + samples.len())
-                    .saturating_sub(MAX_PLAYBACK_SAMPLES)
-                    .min(q.len());
-                q.drain(..drop_n);
-            }
-            q.extend(samples);
+            q.push(samples);
         }
     }
 
@@ -388,6 +405,19 @@ impl AudioIO for MacOsAudio {
         if let Ok(mut q) = self.state.playback.lock() {
             q.clear();
         }
+        // Discard what the device holds. The reset flushes every enqueued buffer; the output
+        // callback is the only thing that enqueues a buffer, and it refills each one from the
+        // software queue that was just cleared, so the speaker carries on with silence.
+        // SAFETY: `out_queue` is an open output queue, reset from a thread that is not its callback.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            let _ = AudioQueueReset(self.out_queue);
+        }
+    }
+
+    fn pending_playback(&self) -> usize {
+        let queued = self.state.playback.lock().map_or(0, |q| q.len());
+        queued + self.state.in_flight.load(Ordering::Acquire)
     }
 
     fn set_muted(&mut self, muted: bool) {
