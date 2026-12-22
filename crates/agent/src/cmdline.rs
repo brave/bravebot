@@ -427,7 +427,7 @@ fn write_name_not_text(f: &mut fmt::Formatter<'_>) -> fmt::Result {
 const COMMAND_SUBSTITUTION: &str = "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`";
 const PROCESS_SUBSTITUTION: &str =
     "process substitution names a file descriptor nobody named. Use a pipe, or a file";
-const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`";
+const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`.";
 const EXIT_STATUS: &str = "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes";
 const SPECIAL_PARAMETER: &str = "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument";
 const DOLLAR_QUOTE: &str = "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input";
@@ -918,12 +918,19 @@ impl<'a> Scan<'a> {
         let mut target = false;
         loop {
             // Every whitespace `ends_word` counts separates words here too, line breaks aside:
-            // those are refused just below, as more than one line.
-            while matches!(
-                self.peek(),
-                Some(c) if c.is_whitespace() && !matches!(c, '\n' | '\r')
-            ) {
-                self.bump();
+            // those are refused just below, as more than one line. A backslash before a line
+            // break is no break at all: a shell removes both and reads the lines as one.
+            loop {
+                match self.peek() {
+                    Some(c) if c.is_whitespace() && !matches!(c, '\n' | '\r') => {
+                        self.bump();
+                    }
+                    Some('\\') if self.ahead(1) == Some('\n') => {
+                        self.bump();
+                        self.bump();
+                    }
+                    _ => break,
+                }
             }
             let start = self.offset();
             let Some(c) = self.peek() else { break };
@@ -1201,6 +1208,9 @@ impl<'a> Scan<'a> {
                             Some('\\') => {
                                 self.bump();
                                 match self.bump() {
+                                    // A backslash before a line break joins the lines, which is
+                                    // what a shell does inside double quotes.
+                                    Some('\n') => {}
                                     Some(c @ ('"' | '\\' | '$' | '`')) => text.push(c),
                                     // A backslash before anything else is a backslash, which is
                                     // what a shell does inside double quotes.
@@ -1232,6 +1242,9 @@ impl<'a> Scan<'a> {
                 '\\' => {
                     self.bump();
                     match self.bump() {
+                        // A backslash before a line break joins the lines and leaves nothing in
+                        // the word, as in a shell.
+                        Some('\n') => {}
                         Some(c) => text.push(c),
                         None => {
                             return Err(self.refuse(
@@ -3311,6 +3324,51 @@ mod tests {
     #[test]
     fn a_backslash_makes_the_next_character_ordinary() {
         assert_eq!(argv(r"echo a\;b"), ["echo", "a;b"]);
+    }
+
+    /// A shell removes a backslash that comes right before a line break and joins the two lines, so
+    /// a command wrapped over several lines reaches the program as the words the planner wrote. Read
+    /// as an ordinary escaped character it became an extra argument holding a line break between
+    /// every pair of words.
+    #[test]
+    fn a_backslash_before_a_line_break_joins_the_lines() {
+        assert_eq!(argv("printf '%s|' a \\\n b"), ["printf", "%s|", "a", "b"]);
+        assert_eq!(argv("echo a \\\n\\\n  b"), ["echo", "a", "b"]);
+        assert_eq!(argv("echo \\\nb"), ["echo", "b"]);
+        assert_eq!(argv("echo a\\\nb"), ["echo", "ab"]);
+        assert_eq!(argv("echo \"a\\\nb\""), ["echo", "ab"]);
+        // Joining happens at every position a word can start, so a continuation after an operator
+        // or in front of a redirection reads as the line a shell sees.
+        let joined = parsed("echo a && \\\n echo b");
+        assert!(
+            matches!(
+                &joined,
+                Node::Join { joiner: Joiner::And, right, .. }
+                    if matches!(&**right, Node::Command(command) if command.words.len() == 2)
+            ),
+            "not an and-join of two commands: {joined:?}"
+        );
+        assert_eq!(
+            command("echo a \\\n > out.txt").redirections.len(),
+            1,
+            "the redirection survives the continuation"
+        );
+    }
+
+    /// Only a backslash directly before a line break joins lines. One before a space, and a line
+    /// break with no backslash, keep their meaning.
+    #[test]
+    fn only_a_backslash_directly_before_a_line_break_joins_lines() {
+        assert_eq!(argv("echo a\\ b"), ["echo", "a b"]);
+        assert_eq!(argv("echo 'a\\\nb'"), ["echo", "a\\\nb"]);
+        assert!(matches!(
+            refused("echo a\necho b").reason,
+            Reason::Syntax(_)
+        ));
+        assert!(matches!(
+            refused("echo a \\\n\necho b").reason,
+            Reason::Syntax(_)
+        ));
     }
 
     /// A command given an empty argument and a command given none are different commands, so an
