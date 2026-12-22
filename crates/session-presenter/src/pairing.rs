@@ -39,6 +39,10 @@ pub enum Progress {
 }
 
 /// What the platform knows about the pairing screen.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact the platform reports about the screen"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     /// Whether anything but blanks is typed in the field.
@@ -76,6 +80,10 @@ pub struct Question {
 }
 
 /// What to draw.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about the screen that the platform draws"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
     /// The line under the buttons, none where there is nothing to say.
@@ -326,10 +334,17 @@ mod tests {
             ..held.clone()
         };
         let screen = screen(&asking);
-        let question = screen.question.expect("a question");
-        assert_eq!(question.ask, PairingNote::ReplaceQuestion);
-        assert_eq!(question.confirm, PairingNote::ReplaceConfirm);
-        assert_eq!(question.cancel, PairingNote::ReplaceCancel);
+        let asked = screen
+            .question
+            .map(|question| (question.ask, question.confirm, question.cancel));
+        assert_eq!(
+            asked,
+            Some((
+                PairingNote::ReplaceQuestion,
+                PairingNote::ReplaceConfirm,
+                PairingNote::ReplaceCancel
+            ))
+        );
         assert!(!screen.can_pair);
         // A second tap while the question waits starts nothing, and the yes starts the pairing.
         assert_eq!(tap_pair(&asking), Step::Nothing);

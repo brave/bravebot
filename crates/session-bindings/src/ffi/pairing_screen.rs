@@ -35,6 +35,10 @@ pub enum PairingProgress {
 }
 
 /// What the platform knows about the pairing screen.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact the platform reports about the screen"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PairingInput {
     pub typed: bool,
@@ -68,6 +72,10 @@ pub struct PairingQuestion {
 }
 
 /// What to draw.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about the screen that the platform draws"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PairingScreen {
     pub line: Option<PairingLine>,
