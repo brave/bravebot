@@ -1632,11 +1632,11 @@ question and not this one. The name of a definition that keeps a memory also nam
 ### DELEGATE-22: a definition may name the model its delegate runs on
 
 `model:` is optional. A definition naming one runs its delegate on that model, resolved the way any
-named model is, so a tier alias such as `haiku` means that tier's configured model and anything
-else is sent as written. A definition naming none, or naming `inherit`, runs on the model of the
-turn that spawned it. A `spawn_agent` call's `model` comes before the definition's
-([AGENT-9](tools/spawn-agent.md#AGENT-9)), and a call naming none or `inherit` leaves the
-definition's model.
+named model is, so a key of `modelNames` means the model it maps to, a tier alias such as `haiku`
+means that tier's configured model, and anything else is sent as written. A definition naming none,
+or naming `inherit`, runs on the model of the turn that spawned it. A `spawn_agent` call's `model`
+comes before the definition's ([AGENT-9](tools/spawn-agent.md#AGENT-9)), and a call naming none or
+`inherit` leaves the definition's model.
 
 The name is configuration, not content. A definition loads only from a source somebody vouched for
 ([DELEGATE-20](#DELEGATE-20)), so the file is the endorsement for the request field the name lands

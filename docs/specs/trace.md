@@ -472,14 +472,15 @@ failure (`unavailable`, `refused`, `transport` and the rest); or it ended withou
 back, so its time and rounds are not known.
 
 ```
-ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds: it did not finish (unavailable)
+ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds on claude-sonnet-4-5 at effort medium: it did not finish (unavailable)
 ```
 
 A delegate that sent a request has its entry name, after its rounds, the model and effort level the
 driver resolved for its requests: `on claude-opus-4-1 at effort high`, with `the configured model`
 where it ran on the model the backend is configured with and `no effort level` where none was
 asked for. The driver writes these from the spec and the spawning turn's values, not from what the
-service answered. A delegate refused before its first request has neither named.
+service answered. A delegate refused before its first request has neither named, and neither has
+one that ended without handing anything back.
 
 ```
 ok      delegate: d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effort xhigh: it answered
