@@ -2197,7 +2197,10 @@ front of the last one are identical to a round ago.
 **Rolling rather than fixed.** Each request writes the round before it into the cache and reads
 back everything older, which is what makes the second breakpoint worth a cache write. A conversation
 ending in an image or a tool call is left with the breakpoints on the schemas and the system prompt,
-and costs a cache write and nothing else. A request whose conversation no later request sends is
+and costs a cache write and nothing else. The message that attaches a picture `vet_content` let
+through puts the picture first and the driver's words after it ([VET-4](tools/vet-content.md#VET-4)),
+so the conversation after a picture ends in text and the breakpoint lands there. A request whose
+conversation no later request sends is
 left the same way: the write on the end of that exchange is charged above the tokens it covers and
 buys a cache nothing reads back, while the prompt in front of it is the same bytes every time such a
 request is made. Which requests those are is the caller's to say, and

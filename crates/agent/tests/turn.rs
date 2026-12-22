@@ -50727,6 +50727,35 @@ fn a_picture_a_person_opens_and_lets_through_is_attached_after_the_results() {
     assert_no_paste_was_recorded(&sink);
 }
 
+/// BACKEND-27: the message that attaches a vetted picture ends in the driver's words and not in the
+/// picture. A request ending in a picture gets no breakpoint on the end of its conversation, so
+/// every round that carried one sent the whole conversation uncached and the next round wrote it
+/// to the cache. The words after the picture are where the rolling breakpoint lands.
+#[test]
+fn a_vetted_picture_is_attached_before_the_words_that_describe_it() {
+    let cache = Scratch::new("vet-picture-ends-in-words-cache");
+    let mut confirmer = ShownAfterAVet::new(true);
+    let (sent, _sink, _conversation) = vet_a_picture(
+        "vet-picture-ends-in-words",
+        ("shot.png", a_png()),
+        A_SAFE_VERDICT,
+        Task::new("look at the screenshot"),
+        Some(cache.path.clone()),
+        &mut confirmer,
+        |_| {},
+    );
+
+    let answered = sent.last().cloned().unwrap_or_default();
+    let picture = answered.find("data:image/png;base64,iVBORw0KGgo");
+    let words = answered.find("Attached above is");
+    assert!(
+        matches!((picture, words), (Some(picture), Some(words)) if picture < words),
+        "the attached message does not hold the picture and then the words naming it, so it ends \
+         in the picture and leaves the end of the conversation without a cache breakpoint: \
+         {answered}"
+    );
+}
+
 /// VET-2: a reference to a file nothing has read yet is opened rather than refused, and a picture
 /// among them is opened as one. The listing of a directory nobody vouched for hands the planner one
 /// deferred reference per file, so this is the planner's ordinary way of asking about a screenshot
