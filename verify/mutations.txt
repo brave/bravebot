@@ -1445,3 +1445,15 @@ replace: let listed_effort_is_private = !label.is_public(); => let listed_effort
 mutation: private_delegate_choice names a private label the call did not give
 file: crates/core/src/policy.rs
 replace: return Some(PrivateChoice::Model(label)); => return Some(PrivateChoice::Model(crate::label::Label { integrity: crate::label::Integrity::Untrusted, confidentiality: crate::label::Confidentiality::Private }));
+
+mutation: kept_of keeps the words of an answer whose label is untrusted
+file: crates/core/src/swarm_record.rs
+replace: (trusted, !trusted, trusted) => (true, !trusted, trusted)
+
+mutation: kept_of keeps the tool calls of an answer whose label is untrusted
+file: crates/core/src/swarm_record.rs
+replace: (trusted, !trusted, trusted) => (trusted, !trusted, true)
+
+mutation: kept_of keeps the reference of an answer whose label is trusted
+file: crates/core/src/swarm_record.rs
+replace: (trusted, !trusted, trusted) => (trusted, true, trusted)

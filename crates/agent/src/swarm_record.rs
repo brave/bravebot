@@ -111,8 +111,10 @@ impl SwarmRecord {
 /// starts a delegate in a swarm and kept in `held` for the rest of the turn.
 ///
 /// `None` for a turn that is itself a delegate (it takes its parent's, which `held` already holds
-/// from the task), where `swarm` is off, and where the state directory is unknown or cannot hold
-/// the file. Decided from the configuration, the task and the path, none of which a model wrote.
+/// from the task), where `swarm` is off, where the session is incognito (it writes nothing into the
+/// state directory, so it makes no record and takes no replay, INCOG-3), and where the state
+/// directory is unknown or cannot hold the file. Decided from the configuration, the task and the
+/// path, none of which a model wrote.
 ///
 /// `unopened` is set where the file could not be made, so the caller that holds the policy tells
 /// the trail once ([`trace_an_unopened_record`]).
@@ -128,6 +130,7 @@ pub(crate) fn for_run<'h>(
         && !*tried
         && swarm
         && !is_a_delegate
+        && !bravebot_core::incognito::engaged()
         && let Some(state) = state
     {
         *tried = true;
@@ -340,11 +343,9 @@ impl Replay {
         if !canonical.starts_with(&directory) {
             return None;
         }
-        let file = std::fs::File::open(&canonical).ok()?;
-        // Checked on the open file, so what was checked is what is read.
-        if !file.metadata().ok()?.is_file() {
-            return None;
-        }
+        // Opened without waiting and checked on the open file, so what was checked is what is
+        // read and a pipe in the directory is refused and never waited on.
+        let file = crate::recall::store::open_regular(&canonical).ok()?;
         let mut bytes = Vec::new();
         file.take(LARGEST_REPLAY).read_to_end(&mut bytes).ok()?;
         Some(Self::from_lines(&String::from_utf8_lossy(&bytes)))
@@ -724,6 +725,22 @@ mod tests {
             );
             std::os::unix::fs::symlink(runs.join("a.jsonl"), runs.join("in")).expect("link");
             assert!(Replay::read(&runs.join("in"), &state).is_some());
+            // A pipe with no writer is refused and not waited on.
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "mkfifo makes the pipe the test reads; it is not a program bravebot starts"
+            )]
+            let made = std::process::Command::new("mkfifo")
+                .arg(runs.join("pipe"))
+                .status();
+            if made.is_ok_and(|status| status.success()) {
+                assert!(
+                    Replay::read(&runs.join("pipe"), &state).is_none(),
+                    "a pipe was read"
+                );
+            } else {
+                eprintln!("mkfifo is not installed, so a pipe is not tried");
+            }
         }
         let _ = std::fs::remove_dir_all(&state);
     }

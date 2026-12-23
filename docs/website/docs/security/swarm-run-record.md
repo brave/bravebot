@@ -14,7 +14,8 @@ it, or replay the answers to test a change with fixed delegate output.
 ## Turning it on
 
 There is nothing to turn on. Every run with `swarm` on that starts delegates writes a record. A run
-with `swarm` off writes none.
+with `swarm` off writes none, and neither does an [incognito](../using/incognito.md) session, which
+also does not make the directory.
 
 ## Where it is
 

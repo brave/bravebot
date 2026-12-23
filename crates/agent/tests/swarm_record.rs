@@ -14,7 +14,7 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::{Integrity, Label};
 use bravebot_core::programs::TrustedPrograms;
-use mock_model::{Scratch, answers, config_for, serve_by_marker, tool_request};
+use mock_model::{Scratch, answers, config_for, reply_with, serve_by_marker, tool_request};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -683,4 +683,129 @@ fn a_replay_record_outside_the_state_directory_is_refused() {
             "{id} took words from a record outside the state"
         );
     }
+}
+
+/// The context, request and answer lines of one reply carry one round, so a reader that joins
+/// them by delegate and round pairs each request with its own answer. The first delegate asks for
+/// a tool and then answers, so its two replies are in rounds 0 and 1, and the answer of the
+/// reply that asked for the tool is in round 0 with its request.
+///
+/// Rejects: an answer written after the round counter was raised, which pairs a request with the
+/// answer of the next reply.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_lines_of_one_reply_carry_the_same_round() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-rounds");
+    let (first, _) = recorded(&scratch, Integrity::Trusted);
+    let record = first.record.expect("the recorded run wrote a record");
+    let lines = lines_of(&record);
+    for kind in ["context", "request", "answer"] {
+        let rounds: Vec<_> = lines
+            .iter()
+            .filter(|line| line["kind"] == kind && line["delegate"] == "d1")
+            .map(|line| line["round"].as_u64())
+            .collect();
+        assert_eq!(rounds, [Some(0), Some(1)], "{kind} lines of d1: {lines:?}");
+    }
+    let asked = lines
+        .iter()
+        .find(|line| line["kind"] == "answer" && line["delegate"] == "d1" && line["round"] == 0)
+        .expect("the answer of the first reply");
+    assert_eq!(asked["tool_calls"][0]["name"], "list_files", "{asked}");
+}
+
+const SOLO: &str = "RUN-ALONE-AND-DELEGATE";
+const SOLO_TASK: &str = "SOLO-DELEGATE-TASK";
+
+/// A run that is not a swarm run writes no record, though it starts a delegate and the delegate
+/// answers. The directory for records is not made either.
+///
+/// Rejects: a record made whatever `swarm` says, and a gate that checks the setting after the
+/// directory is made.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_that_is_not_a_swarm_run_writes_no_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-solo");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let arguments = format!(r#"{{"kind":"reader","task":"{SOLO_TASK}"}}"#);
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            SOLO,
+            vec![
+                tool_request("spawn_agent", &arguments),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (SOLO_TASK, vec![reply_with(WORDS)]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = false;
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut conversation = Conversation::new();
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(SOLO),
+        &mut conversation,
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    let delegate_requests = received
+        .try_iter()
+        .filter(|body| body.contains(SOLO_TASK) && !body.contains(SOLO))
+        .count();
+    assert_eq!(
+        delegate_requests, 1,
+        "the control: the delegate did not run, so the test shows nothing"
+    );
+    assert!(records(&state).is_empty(), "{:?}", records(&state));
+    assert!(
+        !state.join("swarm-runs").exists(),
+        "a run that is not a swarm run made the directory for records"
+    );
+}
+
+/// A swarm run whose state directory cannot hold the record finishes anyway, and the trail says
+/// once that the record could not be made.
+///
+/// Rejects: a run that fails because the file cannot be made, one that says nothing, and one that
+/// says it once for each delegate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_whose_record_cannot_be_made_finishes_and_says_so_once() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-unopenable");
+    let state = state_in(&scratch);
+    // A file where the directory of records belongs, so the directory cannot be made.
+    std::fs::write(state.join("swarm-runs"), "not a directory").expect("a file");
+    set_environment(&state, None);
+    let ran = swarm(
+        "swarm-record-unopenable-run",
+        Integrity::Trusted,
+        Some([
+            vec![answer_with_usage(WORDS, DELEGATE_USAGE)],
+            vec![answer_with_usage(WORDS, DELEGATE_USAGE)],
+        ]),
+    );
+    assert_eq!(ran.delegate_requests, 2, "{}", ran.said);
+    let statuses: Vec<_> = ran.board.iter().map(|task| task.1.as_str()).collect();
+    assert_eq!(statuses, ["finished", "finished"], "{}", ran.said);
+    assert_eq!(
+        ran.said.matches("the run goes on without it").count(),
+        1,
+        "{}",
+        ran.said
+    );
 }

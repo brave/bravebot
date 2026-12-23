@@ -2985,7 +2985,8 @@ A limit that lived in a board would be a limit per board, which the person did n
 
 **The record.** A swarm run ([DELEGATE-36](#DELEGATE-36)) writes one file,
 `<state directory>/swarm-runs/<unix seconds>-<16 hex>.jsonl`, as the run proceeds. A run that is
-not a swarm run writes none. The file is private: mode 0600 in a directory of mode 0700
+not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
+which does not make the directory either. The file is private: mode 0600 in a directory of mode 0700
 ([STATE-1](state-directory.md#STATE-1)). Every delegate of the run, at any depth, appends to the
 one file through one shared writer. Each line is one JSON object with `"v":1`. A key is only
 ever added within version 1. The kinds are:
@@ -3000,11 +3001,18 @@ ever added within version 1. The kinds are:
   planner's requests are not in the file.
 - `answer`: `delegate`, `round`, `label`, `text`, `tool_calls`, `reference` and `calls`.
 
+The `context`, `request` and `answer` lines of one reply carry the same `round`, counted from 0 for
+each delegate, so a reader that joins them by delegate and round pairs each request with its own
+answer.
+
 **What the record never holds.** The text and the tool calls of an answer (as JSON text) are
 stored only when the answer's label is trusted. Otherwise the line holds the label, the count of
 calls and the quarantine reference, and no content, as [DELEGATE-47](#DELEGATE-47) does for a
 message and [TRACE-2](trace.md#TRACE-2) requires of the trail. The driver reads the label and does
-not branch on the bytes. A write that fails is traced once and never fails the run.
+not branch on the bytes. The choice of what an answer line keeps is `kept_of` in `bravebot-core`,
+which has a Verus contract: the words and the calls are kept exactly where the integrity is
+trusted, and the reference exactly where it is not. A write that fails is traced once and never
+fails the run.
 
 **Replay.** The environment variable `BRAVEBOT_SWARM_REPLAY`, set to the path of a record, makes
 the delegates of the run take their answers from it. The planner still calls its model. No model
@@ -3018,6 +3026,7 @@ ends with a refusal. The file named must be a regular file whose canonical path 
 ([STATE-1](state-directory.md#STATE-1)). A path anywhere else, a link out of that directory, a
 directory, a pipe or a file that cannot be read is refused: each delegate ends with a message that
 says the record named by `BRAVEBOT_SWARM_REPLAY` could not be used, and no model request is sent.
+The file is opened without waiting, so a pipe with no writer is refused and not waited on.
 The trust assumption is that whoever can write the state directory is the person, so a
 file there is state a run wrote. The replayed text takes the label the kernel computes from the
 delegate's own context, bounded above by the stored label. The file is read as data and is never
@@ -3034,6 +3043,10 @@ fixed delegate output, needs to know what each delegate was sent and answered, a
 Keeping the words only of trusted answers keeps the file within the rule that untrusted bytes
 reach no record the planner or the trail reads as content.
 
+`verified-by: bravebot_agent::swarm_record::a_run_that_is_not_a_swarm_run_writes_no_record`
+`verified-by: bravebot_agent::swarm_record::the_lines_of_one_reply_carry_the_same_round`
+`verified-by: bravebot_agent::swarm_record::a_run_whose_record_cannot_be_made_finishes_and_says_so_once`
+`verified-by: bravebot_agent::swarm_record_incognito::an_incognito_swarm_run_writes_no_record`
 `verified-by: bravebot_agent::swarm_record::a_swarm_run_records_each_delegate_request_and_answer_and_keeps_no_untrusted_words`
 `verified-by: bravebot_agent::swarm_record::a_recorded_run_replays_its_answers_with_no_model_call`
 `verified-by: bravebot_agent::swarm_record::a_replayed_answer_never_carries_a_better_label`

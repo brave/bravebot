@@ -5185,8 +5185,13 @@ where
 
         // The answer this round's calls came with, in the swarm run's record where this is a
         // delegate. Its label and its reference are the kernel's.
+        // `steps` was raised for this round's calls above, and the context and request lines of
+        // this reply carry the round before it, so the answer does too.
         crate::swarm_record::note_answer(
-            state.answering(&completion.calls),
+            crate::swarm_record::Answering {
+                round: state.steps.saturating_sub(1),
+                ..state.answering(&completion.calls)
+            },
             policy,
             &spoken,
             &presented,

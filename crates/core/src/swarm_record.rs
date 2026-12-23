@@ -53,8 +53,11 @@
 //! A reader takes the label back with [`crate::label::Label::named`] only as the label an answer
 //! had, never as a better one (LABEL-7), and never reads the file as a person's instruction.
 
-use crate::label::Label;
+use crate::label::{Integrity, Label};
 use std::fmt::Write as _;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 /// The version written in every line's `"v"`.
 pub const VERSION: u32 = 1;
@@ -173,6 +176,23 @@ fn calls_json(calls: &[RecordedCall<'_>]) -> String {
     out
 }
 
+/// What an answer line keeps of an answer labelled `label`: its words, its quarantine reference
+/// and its tool calls.
+///
+/// This is the gate between untrusted words and the file. It is decided from the label alone, so
+/// the words and the calls are kept exactly where the integrity is trusted, and the reference
+/// exactly where it is not.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.0 == (label.integrity == Integrity::Trusted),
+        r.1 == (label.integrity != Integrity::Trusted),
+        r.2 == (label.integrity == Integrity::Trusted),
+))]
+fn kept_of(label: Label) -> (bool, bool, bool) {
+    let trusted = label.integrity == Integrity::Trusted;
+    (trusted, !trusted, trusted)
+}
+
 /// The line for one answer.
 ///
 /// `text` is the answer's words and `reference` the name its quarantine slot has. The words are
@@ -190,12 +210,14 @@ pub fn answer_line(
     reference: Option<&str>,
     calls: &[RecordedCall<'_>],
 ) -> String {
-    let (text, reference, kept) = if label.is_trusted() {
-        (text, None, Some(calls_json(calls)))
+    let (keep_text, keep_reference, keep_calls) = kept_of(label);
+    let text = if keep_text { text } else { None };
+    let reference = if keep_reference { reference } else { None };
+    let tool_calls = if keep_calls {
+        format!(",\"tool_calls\":{}", calls_json(calls))
     } else {
-        (None, reference, None)
+        String::new()
     };
-    let tool_calls = kept.map_or_else(String::new, |kept| format!(",\"tool_calls\":{kept}"));
     format!(
         "{{\"v\":{VERSION},\"kind\":\"answer\",\"delegate\":{},\"round\":{round},\"label\":{},\"text\":{},\"reference\":{},\"calls\":{}{tool_calls}}}",
         quoted(delegate),
