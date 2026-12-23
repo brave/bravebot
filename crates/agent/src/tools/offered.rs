@@ -593,6 +593,10 @@ fn read_description(beside: &dyn Fn(&str) -> bool, where_offered: &str) -> Strin
 
 /// The paragraph of the `read_file` description on pictures and PDFs, naming `spawn_processor`
 /// only where `beside` says it is on the list.
+///
+/// A picture or PDF in a directory the person vouched for is attached to the next message for the
+/// planner to look at (READ-5), so the paragraph says that. Any other comes back as a reference,
+/// and so does one the model is listed as not taking.
 fn read_file_pictures(beside: &dyn Fn(&str) -> bool) -> String {
     let and_then = if beside("spawn_processor") {
         "; give it to spawn_processor with a question"
@@ -600,8 +604,9 @@ fn read_file_pictures(beside: &dyn Fn(&str) -> bool) -> String {
         ""
     };
     format!(
-        "A picture or PDF (.png, .jpg, .gif, .webp, .pdf) comes back as a reference you cannot \
-         look at, whoever vouched for it{and_then}."
+        "A picture or PDF (.png, .jpg, .gif, .webp, .pdf) in a directory the user vouched for is \
+         attached to the next message for you to look at. Any other, or one your model cannot \
+         take, comes back as a reference you cannot look at{and_then}."
     )
 }
 
