@@ -574,7 +574,8 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_account
 }
 
 /// What a one-shot run says where AWS would not resolve the sign-in of the account it was given
-/// (BACKEND-37, CLI-12).
+/// (BACKEND-37, CLI-12). Only the Unix tests run a stand-in AWS CLI, so only they use it.
+#[cfg(unix)]
 const AWS_SIGN_IN_REFUSED: &str =
     "Run `bravebot auth login bedrock` to sign in to the AWS account again";
 
