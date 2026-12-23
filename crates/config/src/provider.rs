@@ -832,9 +832,11 @@ pub fn env_reference(value: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// The path a whole-value `{file:path}` reference names, still as written.
+/// The path a whole-value `{file:path}` reference names.
 ///
-/// An empty path is not a reference. A reference inside a longer string is not one either.
+/// An empty path is not a reference. A reference inside a longer string is not one either. Space
+/// around the path is dropped, as the import reader drops it, so `{file:/k}` and `{file:/k }` name
+/// the same file. A name that ends in a space is not one this notation can name.
 pub(crate) fn file_reference(value: &str) -> Option<&str> {
     let inner = value.strip_prefix('{')?.strip_suffix('}')?;
     if inner.contains(['{', '}']) {
@@ -861,10 +863,6 @@ pub(crate) fn embedded_substitution(value: &str) -> bool {
         .any(|opening| value.contains(opening))
 }
 
-/// Whether a model id is a substitution this program does not make, and why.
-///
-/// A whole-value `{env:NAME}` is resolved for a host and for the top-level `model`. A model listed
-/// under a provider is sent as written, so the same form there would leave as the braces.
 /// Why a host or a model was refused, when it was.
 ///
 /// A whole-value `{file:path}` is a key file and nothing else. A whole-value `{env:NAME}` is a host
@@ -879,6 +877,10 @@ fn refused_value(value: &str) -> Option<ValueFault> {
     }
 }
 
+/// Whether a model id is a substitution this program does not make, and why.
+///
+/// A whole-value `{env:NAME}` is resolved for a host and for the top-level `model`. A model listed
+/// under a provider is sent as written, so the same form there would leave as the braces.
 pub(crate) fn refused_model_id(value: &str) -> Option<ValueFault> {
     if env_reference(value).is_some() || file_reference(value).is_some() {
         Some(ValueFault::Whole)
@@ -7145,6 +7147,15 @@ mod tests {
         assert_eq!(
             token(&provider.credential(|_| None)),
             Some("the-replaced-key")
+        );
+        // Space around the path is dropped, so the two spellings name one file. The file whose
+        // name ends in a space is a different file, and neither spelling reads it.
+        let padded = format!("{{file:{} }}", file.display());
+        let same = gateway_with(&[], None, Some(&padded));
+        assert_eq!(
+            token(&same.credential(|_| None)),
+            Some("the-replaced-key"),
+            "space after the path named a different file"
         );
         let _ = std::fs::remove_dir_all(&directory);
     }

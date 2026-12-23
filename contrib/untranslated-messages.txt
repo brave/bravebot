@@ -237,6 +237,7 @@ fr:doctor-openshell-too-old
 fr:doctor-openshell-unsupported
 fr:doctor-openshell-version
 fr:doctor-provider-substitution
+fr:doctor-provider-whole
 fr:doctor-retrieval
 fr:doctor-retrieval-off
 fr:doctor-retrieval-off-from

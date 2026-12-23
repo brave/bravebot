@@ -836,7 +836,9 @@ open is the one the next request reads, as a variable is. Where a variable or a 
 token, the file is not read.
 
 **A whole-value `{file:path}` in `options.apiKey` is that file.** It is stored in the key file
-field with the braces kept, and read by the same reader when a request needs the key. `~` and
+field with the braces kept, and read by the same reader when a request needs the key. Space around
+the path is dropped, so `{file:/k}` and `{file:/k }` name the same file, and a name that ends in a
+space is not one this notation can name. `~` and
 `~/` in that notation expand then to the profile directory (`HOME`, then `USERPROFILE` on
 Windows). `options.keyFile` does not expand `~`. Where both are written, `options.keyFile` is the
 file and the `{file:path}` is not a second file and is not read. After expansion the path must be

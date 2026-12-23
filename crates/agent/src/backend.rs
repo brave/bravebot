@@ -438,9 +438,9 @@ impl BackendError {
             Self::GoogleAccount(_) => return Diagnosis::of(Category::Unauthorized).after(0),
             Self::Aichat(error) => match error {
                 // Callers handle cancellation separately; its fallback diagnosis stays internal.
-                ChatError::Encode(_) | ChatError::Cancelled | ChatError::UnresolvedHost => {
-                    Category::Internal
-                }
+                ChatError::Encode(_) | ChatError::Cancelled => Category::Internal,
+                // An unset or non-URL host is a missing configuration value, as a missing token is.
+                ChatError::UnresolvedHost => Category::Unconfigured,
                 ChatError::Account(failure) => category_of_account(failure),
                 ChatError::Decode { .. } | ChatError::NoContent => Category::Undecodable,
                 ChatError::Incomplete => Category::Incomplete,
@@ -1168,13 +1168,13 @@ fn serving_with(
         };
     }
 
-    // Before the service is selected, which would turn the name into a request to Brave's endpoint
-    // whether or not a premium key is held (BACKEND-3). The name is the person's own configuration.
     // An empty name that was never a reference is not an unset variable: the variable is named
     // only where the text still is `{env:NAME}` and that variable holds nothing.
     if let Some(name) = config.model_variable_unset(model) {
         return Serving::ModelVariableUnset { name };
     }
+    // Before the service is selected, which would turn the name into a request to Brave's endpoint
+    // whether or not a premium key is held (BACKEND-3). The name is the person's own configuration.
     if let Some(id) = config.unconfigured_service(model) {
         return Serving::Unconfigured { id: id.to_string() };
     }
@@ -8301,6 +8301,12 @@ mod tests {
         let why = refused.diagnosis();
         assert_eq!(why.category, Category::Unauthorized, "{why:?}");
         assert_eq!(why.status, Some(403), "{why:?}");
+        let unset = BackendError::from(ChatError::UnresolvedHost);
+        assert_eq!(
+            unset.diagnosis().category,
+            Category::Unconfigured,
+            "an unset host was told as a fault in the program: {unset}"
+        );
         let said = refused.to_string();
         assert!(said.contains("AWS_BEARER_TOKEN_BEDROCK"), "{said}");
         assert!(!said.to_lowercase().contains("sign in"), "{said}");

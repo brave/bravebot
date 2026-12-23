@@ -1441,6 +1441,8 @@ fn reference(value: &str) -> Option<Reference> {
     }
     inner
         .strip_prefix("file:")
+        // Space around the path is dropped, as `provider::file_reference` drops it. The two
+        // readers name one file for one spelling.
         .map(|path| Reference::File(path.trim().to_string()))
 }
 
@@ -3961,6 +3963,18 @@ mod tests {
         match &relative.key {
             Key::File(path) => assert_eq!(path, "key.txt"),
             other => panic!("a relative path was expanded: {other:?}"),
+        }
+
+        // Space around the path is dropped, so `{file:key.txt}` and `{file:key.txt }` are one path.
+        home.write(
+            ".config/opencode/opencode.json",
+            "{\"provider\": {\"openrouter\": {\"options\": {\"apiKey\": \"{file:key.txt }\"}}}}",
+        );
+        let found_padded = one(&home.path, &[], Source::Opencode);
+        let padded = gateway(&found_padded, "openrouter");
+        match &padded.key {
+            Key::File(path) => assert_eq!(path, "key.txt"),
+            other => panic!("space after the path was kept: {other:?}"),
         }
 
         // `~/` is the profile directory the lookup names, written as `options.keyFile`.
