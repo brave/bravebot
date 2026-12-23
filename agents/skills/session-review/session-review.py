@@ -675,6 +675,7 @@ def render_prompts(summary):
         f"{summary['sessions']} sessions ({summary['sessions_with_trail']} with an audit trail), {summary['turns']} turns; "
         f"turns by mode: {summary['turns_by_mode'] or 'none'}",
         f"{total} approval decisions, {summary['prompts_asked']} asked a person",
+        *([f"{summary['sessions_skipped']} sessions could not be read and are not counted"] if summary["sessions_skipped"] else []),
         "",
         "asked a person, by reason:",
         *table(asked, total),
@@ -692,6 +693,7 @@ def render_prompts(summary):
         *table(list(summary["run_shapes_overall"].items()), sum(summary["run_shapes_overall"].values())),
         "",
         "This holds counts, program names and one word after a few well-known programs. It holds no arguments, paths or session ids.",
+        "Each prompt is counted once, under the reason it was asked. A prompt a mode answered is counted under that mode.",
         "Not counted: turns in bypass mode (nobody is asked), incognito sessions (no trail), and sessions older than the store keeps.",
     ]
     return "\n".join(lines)

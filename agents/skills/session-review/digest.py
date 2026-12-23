@@ -17,8 +17,9 @@ What it counts, and from where:
   no messages in the record, so it has no counts from them.
 - Tool calls are in `tool_calls` on assistant messages, not in the audit trail. The trail's
   `action_field` events cover a few file tools only.
-- Permission mode, approvals and refusals are gates in the trail. Each approval is also counted
-  under a fixed word for its reason (`prompt_reasons`), matched from the sentence and never copied.
+- Permission mode, approvals and refusals are gates in the trail. Each prompt writes two `approval`
+  entries, the reason it was asked and then its answer. They are counted once, under a fixed word
+  for the reason (`prompt_reasons`), matched from the sentence and never copied.
 - `run_shapes` counts each program a `run` call started, and for a few well-known programs the first
   word after it (`git commit`, `npm test`); any other program is `other`.
 - A turn's `activity` is copied from the record's `timing` entry for it (docs/specs/sessions.md
@@ -254,9 +255,20 @@ def serial_read_rounds(rounds):
     return total
 
 
+# The entries `Policy::record_answer` writes after the entry that gave the reason for asking. They
+# answer that prompt and are not a decision of their own.
+ANSWER_REASONS = frozenset({"auto", "bypass", "left_to_confirmer"})
+
+
 def audit_by_turn(events):
-    """Mode, approvals and refusals per turn, and the trail's event counts."""
+    """Mode, approvals and refusals per turn, and the trail's event counts.
+
+    A prompt writes two `approval` entries: the reason it was asked, then the answer. They are one
+    decision in `reasons`. A prompt left to the confirmer is counted under its reason, and one a mode
+    answered is counted under that mode, since nobody was asked.
+    """
     turns = {}
+    pending = {}
     kinds = Counter()
     for entry in events:
         event = entry["event"]
@@ -269,7 +281,19 @@ def audit_by_turn(events):
             row["mode"] = MODE.search(detail).group(1)
         elif kind == "gate_passed" and gate == "approval":
             row["approvals"]["bypass" if BYPASS_ANSWER in detail else "asked" if LEFT_TO_PERSON in detail else "other"] += 1
-            row["reasons"][approval_reason(kind, event)[0]] += 1
+            word, asked = approval_reason(kind, event)
+            turn = entry["turn"]
+            waiting = pending.pop(turn, None)
+            if word in ANSWER_REASONS:
+                # The answer to the reason before it, when that reason asked.
+                row["reasons"][waiting if word == "left_to_confirmer" and waiting else word] += 1
+            else:
+                if waiting:
+                    row["reasons"][waiting] += 1
+                if asked:
+                    pending[turn] = word
+                else:
+                    row["reasons"][word] += 1
         elif kind == "gate_blocked":
             reason = event.get("reason")
             row["refusals"][gate if isinstance(gate, str) else "unknown"] += 1
@@ -279,6 +303,9 @@ def audit_by_turn(events):
                 row["reasons"][approval_reason(kind, event)[0]] += 1
         elif kind == "declassified":
             row["declassified"] += 1
+    # A reason with no answer after it, as a fetch outside auto mode writes.
+    for turn, word in pending.items():
+        turns[turn]["reasons"][word] += 1
     return turns, kinds
 
 

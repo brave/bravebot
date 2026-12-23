@@ -659,7 +659,6 @@ class Digest(unittest.TestCase):
             row["prompt_reasons"],
             {
                 "run_unprovable": 1,
-                "fetch_host_unknown": 1,
                 "auto": 1,
                 "vouched": 1,
                 "other_asked": 1,
@@ -667,10 +666,25 @@ class Digest(unittest.TestCase):
                 "refused_other": 1,
             },
         )
-        self.assertEqual(row["prompts_asked"], 3)
+        self.assertEqual(row["prompts_asked"], 2)
         text = json.dumps(digest)
         for word in ("SECRET", "SECRET-MESSAGE", "git commit"):
             self.assertNotIn(word, text)
+
+    def test_a_prompt_is_one_decision_whether_it_was_left_to_a_person_or_answered_by_a_mode(self):
+        asking = "nothing can establish that a program changes nothing, and not every step was vouched for, asking"
+        events = [
+            audit_line(1, "gate_passed", gate="permission_mode", detail="the turn began in ask mode"),
+            audit_line(1, "gate_passed", gate="approval", detail=asking),
+            audit_line(1, "gate_passed", gate="approval", detail="no mode answered, left to the confirmer"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="answered by auto mode, nobody was asked"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+        ]
+        row = sr.digest.build({"history": [turn_of(1, 0, 0)]}, events, 0)["rows"][0]
+        # Asked and answered by a person; asked and answered by auto; asked with no answer entry.
+        self.assertEqual(row["prompt_reasons"], {"run_unprovable": 1, "auto": 1, "fetch_host_unknown": 1})
+        self.assertEqual(row["prompts_asked"], 2)
 
     def test_a_run_call_is_counted_by_program_and_a_known_first_word_and_anything_else_is_other(self):
         line = 'FOO=1 git commit -m "a && b | c" && npm test 2>&1 | tail -5; ./internal-tool --x; git secret-alias; make build'
