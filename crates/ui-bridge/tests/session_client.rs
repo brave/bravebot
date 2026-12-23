@@ -1059,11 +1059,14 @@ fn a_question_the_test_client_can_answer_stays_open_there_when_the_phone_leaves_
     );
     // An update the client was sent before the question came is held in its inbox, so only a later one counts.
     let asked_at = seen["data"]["sequence"].as_u64().unwrap();
-    let cleared = client.within(Duration::from_secs(3), |message| {
+    let question_cleared = |message: &serde_json::Value| {
         message["event"] == "session.view.update"
             && message["data"]["sequence"].as_u64() > Some(asked_at)
             && message["data"]["pending"].is_null()
-    });
+    };
+    // The host sends no event for a question that stays open, so a bounded wait is the only check there is. The
+    // same update is waited for below once the client answers, which shows this wait could have seen it.
+    let cleared = client.within(Duration::from_secs(3), question_cleared);
     assert!(
         cleared.is_none(),
         "the question was taken away from the client that could answer it: {cleared:?}"
@@ -1074,6 +1077,7 @@ fn a_question_the_test_client_can_answer_stays_open_there_when_the_phone_leaves_
         "confirm.reply",
         serde_json::json!({"session": id, "request": request, "decision": "approve"}),
     );
+    client.until(question_cleared);
     let until = Instant::now() + support::PATIENCE;
     while !written.exists() {
         assert!(
