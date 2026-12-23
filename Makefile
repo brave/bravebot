@@ -467,7 +467,7 @@ check-deps:
 FUZZ_TOOLCHAIN = nightly-2026-10-01
 # The cargo-fuzz CI installs, and the one `make fuzz-install` installs for a person.
 CARGO_FUZZ_VERSION = 0.13.2
-FUZZ_TARGETS = regex diff event_stream sse
+FUZZ_TARGETS = regex diff event_stream sse ws_frame ws_head
 FUZZ_SECONDS = 20
 FUZZ_FLAGS = -timeout=10 -rss_limit_mb=2048
 FUZZ_ENV = BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1

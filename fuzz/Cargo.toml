@@ -65,3 +65,17 @@ path = "fuzz_targets/sse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ws_frame"
+path = "fuzz_targets/ws_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_head"
+path = "fuzz_targets/ws_head.rs"
+test = false
+doc = false
+bench = false

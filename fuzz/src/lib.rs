@@ -14,3 +14,4 @@ pub mod frames;
 pub mod lines;
 pub mod pattern;
 pub mod splits;
+pub mod ws;

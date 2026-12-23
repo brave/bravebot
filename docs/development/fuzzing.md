@@ -31,6 +31,8 @@ Cargo added only `libfuzzer-sys`, `arbitrary` and what they need.
 | `regex` | `agent::regex` | A pattern rendered from a syntax tree of the supported subset and a text, or raw pattern text | The engine agrees with an evaluator that reads the tree and shares no code with it, `matches` agrees with `matches_by_automaton`, a pattern over 1,000 characters or 50 groups deep is refused with the matching `PatternError`, and the answer does not depend on what the engine's buffers last held |
 | `diff` | `agent::diff`, `agent::replace` | Two texts, or a text and edits that derive the second from it, or an edit | The lines a diff keeps are the same in both texts, its rows account for every line, its hunks put `before` back byte for byte, and `replace` refuses what its documentation says it refuses |
 | `event_stream` | `bedrock::eventstream::FrameDecoder` | Raw bytes, or frames with correct checksums, the last of them damaged, and in either case cut into reads | Any cutting into reads gives the same events, a frame that claims an impossible size or ends in a wrong checksum is refused, a claim past 16 MiB makes the decoder allocate less than a sixteenth of that, and an undamaged stream gives the events its frames hold |
+| `ws_frame` | `net::websocket::read_frame_from` | Raw bytes, or frames built from fields that need not be allowed (reserved bits, wrong masking, a fragmented or long control frame, a stated length at or past a cap), read as a client or as a server with a message cap and a count of bytes held, cut into reads | A frame is refused for a reserved bit, wrong masking, a fragmented control frame or a control frame over 125 bytes if and only if an evaluator of RFC 6455 sections 5.1, 5.2 and 5.5 says it is invalid, a claim past the frame or message cap (NET-16) is refused from its length field, the allocation stays under a sixteenth of 16 MiB, and any cutting into reads gives the same frames and the same bytes taken |
+| `ws_head` | `net::websocket::read_http_head`, `check_upgrade_response` | Raw bytes, or an upgrade answer from a status and headers in varied spellings, or a head a byte either side of 32 KiB, followed by frame bytes, cut into reads | The head is the bytes to the first `\r\n\r\n` and no more is read, never over 32 KiB, an answer is accepted if and only if it has status 101, the right accept key, `Upgrade: websocket` and `Connection` listing `upgrade` (RFC 6455 section 4.1, NET-16), and any cutting into reads gives the same result |
 | `sse` | `aichat::protocol::SseDecoder`, `ChatChunk`, `StreamAccumulator` | Lines of known meaning, or raw bytes, cut into reads, with a limit from a few bytes to a few kibibytes | Any cutting into reads gives the same payloads, the decoder holds no more than its limit, a line over the limit ends the decoding, and the accumulator holds what the chunks say |
 
 `regex` and `sse` need three functions that only the targets use from outside their crates.
@@ -38,6 +40,10 @@ Cargo added only `libfuzzer-sys`, `arbitrary` and what they need.
 with a small limit, and was private to the module that builds the default one. `SseDecoder::held`
 reads how much a decoder holds. At the limit every caller gets, 16 MiB, no input a fuzzer makes
 could reach the bound. All three are `#[doc(hidden)]`.
+
+`ws_frame` and `ws_head` use `read_frame_from`, `FramePeer`, `Room`, `read_http_head` and
+`check_upgrade_response` in `bravebot_net::websocket`, which are `#[doc(hidden)] pub` because the
+parsers take a `Read` and need no socket. Their evaluators are in `fuzz/src/ws.rs`.
 
 `event_stream` measures what the decoder allocates with `allocation::Counting`, which wraps the
 system allocator and counts the bytes the calling thread holds. A global allocator is an `unsafe`
