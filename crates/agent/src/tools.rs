@@ -2752,6 +2752,54 @@ pub(crate) fn file_wait_tag(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `name` matches one of the tools this program dispatches on at all, whether or not this
+/// turn offers it. A name outside this set falls through the match below to the final arm, which
+/// answers it with "no such tool". Checked before `refused_to_delegate` so a name no tool has gets
+/// that answer instead of a DELEGATE-35 refusal, which says a kind may not call a tool and so
+/// implies the name is real.
+fn is_a_dispatched_tool_name(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "list_files"
+            | "search"
+            | "read_git"
+            | "repo_map"
+            | "lsp"
+            | "write_file"
+            | "edit_file"
+            | "apply_checkout"
+            | "todo_write"
+            | "spawn_processor"
+            | "spawn_agent"
+            | "load_skill"
+            | "search_skills"
+            | "ask_user"
+            | "propose_plan"
+            | "request_path"
+            | "run"
+            | "read_output"
+            | "vet_content"
+            | "fetch_url"
+            | "download_url"
+            | "image_generate"
+            | "web_search"
+            | "job_output"
+            | "schedule_next"
+            | "watch_file"
+            | "advisor"
+            | "remember"
+            | "propose_rule"
+            | "set_link"
+            | "recall"
+            | "message_session"
+            | "wait_for_message"
+            | "work_items"
+            | "team_board"
+            | "load_tool"
+    )
+}
+
 /// Which argument names what a call is about.
 ///
 /// Chosen from the tool's own name, which dispatch already matches on, so this decides nothing
@@ -3795,6 +3843,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         Some(delegate)
             if server_tool.is_none()
                 && !loads_a_tool
+                && is_a_dispatched_tool_name(&name)
                 && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
                     && !delegate
                         .capabilities
