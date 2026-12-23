@@ -1935,8 +1935,8 @@ impl Conversation {
         let mut walked = Vec::new();
         for stored in self.archive.iter().chain(self.messages.iter()) {
             let message = &stored.message;
-            // A vetted answer sent by id is placed as the result it is, as it was before it was
-            // tagged.
+            // A vetted answer sent by id is placed by its call id through the `(None, Role::Tool)`
+            // arm, like any result answered by id, so its place does not depend on the tag.
             let composed = stored.composed.as_ref().filter(|why| {
                 **why != Composed::Imported
                     && !(**why == Composed::VettedText && message.role == Role::Tool)
@@ -8256,7 +8256,12 @@ mod tests {
             "reading two",
             vec![calling("call-a"), calling("call-b")],
         ));
-        conversation.push(Message::tool_result("call-a", "one"));
+        // A text answer from `vet_content` is tagged, and is placed by its call id like the plain
+        // result beside it.
+        conversation.push_vetted_text_result(
+            Message::tool_result("call-a", "one"),
+            Provenance::Released("ref:1".into()),
+        );
         conversation.push(Message::tool_result("call-b", "two"));
         conversation.push(Message::assistant("read them"));
 
@@ -8266,10 +8271,11 @@ mod tests {
             said,
         };
         assert_eq!(
-            conversation.places(&[6, 5, 0, 3, 5, 40]),
+            conversation.places(&[6, 5, 4, 0, 3, 5, 40]),
             vec![
                 place(0, 0, Spoken::Prompt),
                 place(3, 1, Spoken::Reply { nth: 0 }),
+                place(4, 1, Spoken::Tool { nth: Some(0) }),
                 place(5, 1, Spoken::Tool { nth: Some(1) }),
                 place(6, 1, Spoken::Reply { nth: 1 }),
             ],
