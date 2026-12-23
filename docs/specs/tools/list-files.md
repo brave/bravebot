@@ -406,6 +406,14 @@ listing is quarantined, since a sentence inside that body reaches nobody. The to
 the planner that a link is not entered and that the directory a link points to is listed by its own
 name to see what is behind it.
 
+On Unix the walk lists each directory from a descriptor held on it. The listed directory is opened
+with no link at any component, and each subdirectory is opened from its parent's descriptor without
+following a link. This holds for the main walk and for the walk that checks whether a covered
+directory holds a file the pattern selects. A directory replaced by a link after the walk listed
+it as a directory is not entered and is counted as a directory that could not be read
+([LIST-4](#LIST-4)), and no name beneath the link is listed. Elsewhere each directory is read by
+path, and such a link is followed ([TRUST-10](../trust-map.md#TRUST-10), Known costs).
+
 **Why.** A project's `.bravebot/skills` holds links to skills kept elsewhere, and a listing of it
 read `(no files)`. The planner took that for an empty directory and looked elsewhere for files that
 were one listing away. Following the link instead would put a walk's reach in the hands of whoever
@@ -415,6 +423,7 @@ count: [repo-map.md](repo-map.md).
 `verified-by: bravebot_agent::workspace::a_listing_counts_every_symbolic_link_it_did_not_enter`
 `verified-by: bravebot_agent::workspace::a_directory_skipped_for_the_pattern_does_not_add_its_links_to_the_count`
 `verified-by: bravebot_agent::tools::tests::editing::a_listing_counts_the_links_it_did_not_enter_and_does_not_name_them`
+`verified-by: bravebot_agent::tools::tests::editing::a_directory_swapped_for_a_link_while_a_listing_walks_is_not_entered`
 `verified-by: bravebot_agent::tools::tests::editing::a_quarantined_listing_carries_the_link_count_beside_its_references`
 `verified-by: bravebot_agent::turn::a_quarantined_listing_tells_the_model_how_many_links_it_did_not_enter`
 `verified-by: bravebot_agent::turn::sentences::links_not_entered_are_counted_beside_the_reference_and_no_note_means_none`
