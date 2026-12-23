@@ -16787,18 +16787,17 @@ five
     /// A reading pipeline built from the programs the audit added runs unasked over a vouched
     /// tree, and a step that names an output file or a link-following option makes the line ask.
     #[test]
-    fn a_pipeline_of_sort_uniq_cat_and_ls_over_vouched_paths_does_not_ask() {
+    fn a_pipeline_of_grep_uniq_cat_and_ls_over_vouched_paths_does_not_ask() {
         let mut sink = RecordingSink::new();
         let mut policy = in_a_project(&mut sink, &["src/vendor"]);
 
         let reading = plan_of(vec![
             step_named("grep", &["-rh", "TODO", "src/handlers"]),
-            step_named("sort", &["-u"]),
             step_named("uniq", &["-c"]),
         ]);
         assert!(
             !policy.plan_needs_approval(&reading),
-            "a sort and uniq pipeline over a vouched tree asked"
+            "a grep and uniq pipeline over a vouched tree asked"
         );
         for line in [
             vec![step_named("cat", &["-n", "README.md"])],
@@ -16815,7 +16814,6 @@ five
         }
 
         for line in [
-            vec![step_named("sort", &["-o", "out.txt", "in.txt"])],
             vec![step_named("uniq", &["in.txt", "out.txt"])],
             vec![step_named("ls", &["-L", "src/handlers"])],
             vec![step_named("diff", &["-r", "a", "b"])],
@@ -16826,6 +16824,37 @@ five
                 "{} {:?} ran unasked",
                 line[0].program,
                 line[0].args
+            );
+        }
+    }
+
+    /// `sort` can write an intermediate file in the shared temporary directory and open it again by
+    /// name, and a stage that can write that directory replaces it in between. What the last merge
+    /// reads is then not a vouched path, so a line with a `sort` step is not read-proven and asks
+    /// however many vouched paths it names, alone or in a pipeline.
+    #[test]
+    fn a_sort_line_over_vouched_paths_asks() {
+        let mut sink = RecordingSink::new();
+        let mut policy = in_a_project(&mut sink, &[]);
+
+        let names: Vec<String> = (0..17).map(|n| format!("in{n}.txt")).collect();
+        let mut merge = vec!["-m", "-u"];
+        merge.extend(names.iter().map(String::as_str));
+
+        for line in [
+            vec![step_named("sort", &merge)],
+            vec![step_named("sort", &["-u", "README.md"])],
+            vec![
+                step_named("grep", &["-rh", "TODO", "src/handlers"]),
+                step_named("sort", &["-u"]),
+            ],
+        ] {
+            assert!(
+                policy.plan_needs_approval(&plan_of(line.clone())),
+                "{:?} ran unasked",
+                line.iter()
+                    .map(|step| step.program.clone())
+                    .collect::<Vec<_>>()
             );
         }
     }

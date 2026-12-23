@@ -28,9 +28,10 @@
 //! languages, which is the same trap as parsing a shell string: a parser racing an interpreter it
 //! does not control. Neither is eligible, and neither ever becomes eligible.
 //!
-//! `sort` and `uniq` are ordinary filters with an output file (`sort -o`, and `uniq`'s second
-//! operand). They are in the table because the allowlist refuses those shapes: `sort` lists no
-//! option that writes or runs a program, and `uniq` admits one operand, so a second is refused.
+//! `uniq` is an ordinary filter with an output file (its second operand). It is in the table
+//! because the allowlist refuses that shape: `uniq` admits one operand, so a second is refused.
+//! `sort` is not in the table. It writes intermediate files under `TMPDIR` and opens them again
+//! by name, so what it reads is not only stdin and the paths of the call ([`NEVER`]).
 //!
 //! # What a proof establishes
 //!
@@ -621,60 +622,6 @@ pub const FILTERS: &[Filter] = &[
         most_paths: None,
         environment: &[],
     },
-    // Without -o, --output, --compress-program, -T, --temporary-directory, --files0-from or
-    // --random-source, which write a file, run a program, or name a file of names. -S is left out
-    // because the two implementations read its unit suffixes differently. The scratch files sort
-    // spills to under TMPDIR hold bytes it was given and are named by the program, never by the call.
-    Filter {
-        program: "sort",
-        flags: &[
-            plain("-b"),
-            plain("-c"),
-            plain("-C"),
-            plain("-d"),
-            plain("-f"),
-            plain("-g"),
-            plain("-h"),
-            plain("-i"),
-            plain("-M"),
-            plain("-m"),
-            plain("-n"),
-            plain("-r"),
-            plain("-s"),
-            plain("-u"),
-            plain("-V"),
-            plain("-z"),
-            takes("-k"),
-            takes("-t"),
-            plain("--ignore-leading-blanks"),
-            plain("--ignore-case"),
-            plain("--numeric-sort"),
-            plain("--reverse"),
-            plain("--stable"),
-            plain("--unique"),
-            takes("--key"),
-            takes("--field-separator"),
-        ],
-        excluded: &[
-            "-o",
-            "--output",
-            "--compress-program",
-            "-T",
-            "--temporary-directory",
-            "--files0-from",
-            "--random-source",
-            "-S",
-            "--buffer-size",
-        ],
-        spelling: Spelling::Getopt,
-        numeric: false,
-        operands: 0,
-        reads_files: true,
-        dash_is_stdin: true,
-        with_no_path: WithNoPath::Stdin,
-        most_paths: None,
-        environment: &[],
-    },
     // The second operand of `uniq INPUT OUTPUT` is a file it writes, so at most one operand is
     // admitted. -D, -w and -z exist under one implementation only and are left out.
     Filter {
@@ -965,6 +912,13 @@ const DIGEST: Filter = Filter {
 /// Held explicitly rather than left absent so the reason survives, and so a test can assert they
 /// stay out. Absence is easy to reverse by accident; a named exclusion is not.
 ///
+/// `sort` writes an intermediate file under `TMPDIR` once a merge has more inputs than it merges at
+/// a time (GNU: 16), closes it, and opens it again by name. The temporary directory is writable by
+/// every stage by default, so a stage that outlives its line can replace the file between the write
+/// and the second open, and the bytes the last merge reads are in no answer. A large input to a
+/// plain sort spills the same way. No option of the call decides the directory, since `TMPDIR` is
+/// inherited, so no call of `sort` is proven.
+///
 /// `jq` is an interpreter like `sed` and `awk`: its program is an argument, and `env` and `$ENV`
 /// read every variable the program inherits, so what it prints can hold a credential from the
 /// environment. `rg` reads `.gitignore`, `.ignore` and `.rgignore` in each directory it walks, and
@@ -973,7 +927,7 @@ const DIGEST: Filter = Filter {
 /// adds options the line does not show.
 pub const NEVER: &[&str] = &[
     "sed", "awk", "gawk", "perl", "python", "python3", "ruby", "sh", "bash", "zsh", "tee", "dd",
-    "xargs", "find", "jq", "rg",
+    "xargs", "find", "jq", "rg", "sort",
 ];
 
 /// The paths a resolved program with these arguments reads, or `None` where nothing here can say.
@@ -1556,9 +1510,12 @@ mod tests {
     /// where a deny or ask rule folds it (PERM-5).
     #[test]
     fn a_program_spelled_with_a_folded_letter_is_not_in_the_table() {
-        assert_eq!(read_set("sort", &args(&["-rn"])), Some(vec![]));
-        assert_eq!(read_set("\u{17f}ort", &args(&["-rn"])), None);
-        assert_eq!(read_set("/usr/bin/\u{17f}ort", &args(&["-rn"])), None);
+        assert_eq!(
+            read_set("stat", &args(&["a.md"])),
+            Some(vec!["a.md".to_string()])
+        );
+        assert_eq!(read_set("\u{17f}tat", &args(&["a.md"])), None);
+        assert_eq!(read_set("/usr/bin/\u{17f}tat", &args(&["a.md"])), None);
         assert_eq!(read_set("Wc", &args(&["-l"])), None);
         assert_eq!(read_set("\u{212a}at", &args(&["a.md"])), None);
         assert_eq!(
@@ -1618,22 +1575,11 @@ mod tests {
         assert!(!is_pure_filter("awk", &args(&["{system(\"rm -rf /\")}"])));
     }
 
-    /// `sort` and `uniq` take an output file, `sort` through `-o` and `uniq` through a second
-    /// operand. Each shape is refused by the entry, so the call is unproven however the file is
-    /// spelled, and `tee` stays out of the table altogether.
+    /// `uniq` takes an output file through a second operand. The entry refuses that shape, so the
+    /// call is unproven however the file is spelled, and `tee` stays out of the table altogether.
     #[test]
-    fn a_sort_or_uniq_call_that_names_an_output_file_proves_nothing() {
+    fn a_uniq_call_that_names_an_output_file_proves_nothing() {
         let calls: &[(&str, &[&str])] = &[
-            ("sort", &["-o", "out.txt", "in.txt"]),
-            ("sort", &["-oout.txt", "in.txt"]),
-            ("sort", &["--output=out.txt", "in.txt"]),
-            ("sort", &["--output", "out.txt", "in.txt"]),
-            ("sort", &["-ro", "out.txt", "in.txt"]),
-            ("sort", &["--compress-program=sh", "in.txt"]),
-            ("sort", &["-T", "/tmp", "in.txt"]),
-            ("sort", &["--temporary-directory=/tmp", "in.txt"]),
-            ("sort", &["--files0-from=list"]),
-            ("sort", &["--out=out.txt", "in.txt"]),
             ("uniq", &["in.txt", "out.txt"]),
             ("uniq", &["-c", "in.txt", "out.txt"]),
             // A dash as the input leaves the second operand as the output file.
@@ -1652,15 +1598,7 @@ mod tests {
 
     /// The point of adding them: the ordinary reading shapes answer with the paths they read.
     #[test]
-    fn sort_and_uniq_reading_one_input_answer_with_it() {
-        assert_eq!(read_set("sort", &args(&["-rn"])), Some(vec![]));
-        assert_eq!(
-            read_set(
-                "sort",
-                &args(&["-t", ",", "-k", "2,2", "-u", "rows.csv", "more.csv"])
-            ),
-            Some(vec!["rows.csv".to_string(), "more.csv".to_string()])
-        );
+    fn uniq_reading_one_input_answers_with_it() {
         assert_eq!(read_set("uniq", &args(&["-c"])), Some(vec![]));
         assert_eq!(
             read_set("uniq", &args(&["-f", "1", "names.txt"])),
@@ -1668,6 +1606,39 @@ mod tests {
         );
         // A second operand is an output position whatever it is spelled, `-` included.
         assert_eq!(read_set("uniq", &args(&["names.txt", "-"])), None);
+    }
+
+    /// GNU `sort` writes an intermediate file under `TMPDIR` once a merge has more inputs than it
+    /// merges at a time, closes it, and opens it again by name. A stage that can write the temporary
+    /// directory replaces the file in between, so the bytes the final merge reads are not in any
+    /// answer. `sort` is in [`NEVER`], and no call of it proves anything, whatever it names.
+    #[test]
+    fn sort_proves_nothing_however_it_is_called() {
+        assert!(NEVER.contains(&"sort"), "sort is not named in NEVER");
+        let mut merge = args(&["-m", "-u"]);
+        merge.extend((0..17).map(|n| format!("in{n}.txt")));
+        let calls: Vec<Vec<String>> = vec![
+            merge,
+            args(&["-rn"]),
+            args(&["-u", "rows.csv"]),
+            args(&["-m", "a.txt", "b.txt"]),
+            args(&["-c", "a.txt"]),
+            args(&["-t", ",", "-k", "2,2", "-u", "rows.csv", "more.csv"]),
+            args(&["-o", "out.txt", "in.txt"]),
+        ];
+        for program in ["sort", "/usr/bin/sort", "/bin/sort"] {
+            for call in &calls {
+                assert_eq!(
+                    read_set(program, call),
+                    None,
+                    "{program} {call:?} was proven"
+                );
+                assert!(
+                    !is_pure_filter(program, call),
+                    "{program} {call:?} was a pure filter"
+                );
+            }
+        }
     }
 
     /// `diff` compares two paths. A tree walk follows a link to a directory under GNU, and `-l`
@@ -2280,11 +2251,6 @@ mod tests {
             ("du", &["--summarize", "dir"], &["--summar", "dir"]),
             ("du", &["--max-depth=1", "dir"], &["--max-dep=1", "dir"]),
             (
-                "sort",
-                &["--key", "1", "notes.txt"],
-                &["--ke", "1", "notes.txt"],
-            ),
-            (
                 "grep",
                 &["--recursive", "TODO", "src"],
                 &["--recursi", "TODO", "src"],
@@ -2315,11 +2281,6 @@ mod tests {
             ("cut", &["-f1", "rows.csv"], &["-f", "1", "rows.csv"]),
             ("cut", &["-d,", "rows.csv"], &["-d", ",", "rows.csv"]),
             ("head", &["-n20", "notes.txt"], &["-n", "20", "notes.txt"]),
-            (
-                "sort",
-                &["--key=1", "notes.txt"],
-                &["--key", "1", "notes.txt"],
-            ),
             (
                 "du",
                 &["--max-depth=1", "dir"],
