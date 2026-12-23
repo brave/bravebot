@@ -28,7 +28,7 @@ guards:
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
-      - crates/agent/src/workspace.rs: 45
+      - crates/agent/src/workspace.rs: 47
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/workspace.rs: 48

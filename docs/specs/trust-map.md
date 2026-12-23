@@ -1292,10 +1292,12 @@ any new file is made. The new file is made only where nothing is at its name, so
 there is not followed, and a link put at the destination after it was resolved is replaced by the
 rename and not followed. A write that fails leaves a file at the destination as it was and removes
 the new file. A file whose other names cannot all be found, and on hosts other than Unix every file
-already at the destination, is written in place instead, in the same confined directory. On Unix
+already at the destination, is written in place instead, in the same confined directory: the body
+is put in a new file there first and copied into the destination once it is complete. On Unix
 the name is then opened without following a link, as
 [write-file.md](tools/write-file.md#WRITE-10) says.
 
+`verified-by: bravebot_agent::workspace::a_link_put_at_a_name_written_in_place_fails_the_write_and_is_not_followed`
 `verified-by: bravebot_agent::workspace::a_write_through_a_link_out_of_the_workspace_makes_no_stage_anywhere`
 `verified-by: bravebot_agent::workspace::no_stage_exists_before_the_bytes_are_released`
 `verified-by: bravebot_agent::workspace::a_write_through_a_link_stages_beside_the_target_and_keeps_the_link`

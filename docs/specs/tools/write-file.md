@@ -386,22 +386,25 @@ This holds for `write_file`, for `edit_file` ([EDIT-1](edit-file.md#EDIT-1)), fo
 the destination resolves to, under a name no other file has, and that file is then renamed over
 the destination. A write that fails before the rename leaves a file that was at the destination
 with the bytes it had, leaves a destination that held no file still without one, and removes the
-new file. A directory where no new file can be made fails a write that is staged, even where the
-file in it could be written. A file written in place, as the next paragraph says, needs no new
-file and is not failed for that. A file at the destination that this account may not write is
-refused before any new file is made, and keeps its bytes.
+new file. A directory where no new file can be made fails the write, even where the file in it
+could be written, and that holds for a file written in place too, as the next paragraph says. A
+file at the destination that this account may not write is refused before any new file is made,
+and keeps its bytes.
 
-**A file whose other names cannot all be found is written in place.** A file is written in place,
-as it was before writes were staged, where it may have a hard link that the write does not know of.
+**A file whose other names cannot all be found is written in place.** A file is written in place
+where it may have a hard link that the write does not know of.
 On Unix that is a file with more than one link whose names the walk of
 [TRUST-4](../trust-map.md#TRUST-4) could not all find, because it reached its cap or could not
 list a directory. The decision is made from the link count and the walk alone, and no byte of the
-file is read. Every name of the file then holds the new bytes, and the write is recorded and
-completed as [trust-map.md](../trust-map.md) says for a lookup that did not finish. A write in
-place that fails part way leaves the file holding part of the new bytes, so such a file does not
-keep its old bytes after a failed write. A file this account may not write is still refused first,
-and the write keeps every other check. On Unix the name is opened without following a link, so a
-link put at it after it was resolved fails the write. On Windows and every other host that is not
+file is read. The whole body is first written to a new file in the same directory, as above, and
+only once it is complete are its bytes copied into the file at the destination, opened in place and
+truncated, and the new file is removed. Every name of the file then holds the new bytes, and the
+write is recorded and completed as [trust-map.md](../trust-map.md) says for a lookup that did not
+finish. A body that fails before it is complete leaves the file and every one of its names with
+the bytes they had. A copy into the file that fails part way leaves the file holding part of the
+new bytes. A file this account may not write is still refused first, and the write keeps every
+other check. On Unix the name is opened without following a link, so a link put at it after it was
+resolved fails the write. On Windows and every other host that is not
 Unix, the standard library gives no link count and no hard link is looked for, so the write cannot
 know of other links. Every file already at the destination is written in place, and only a name
 that holds no file gets a new file by rename. On Unix:
@@ -457,6 +460,8 @@ Syncing would make every approved write wait for the disk.
 `verified-by: bravebot_agent::workspace::a_hard_link_a_staged_write_left_holding_untrusted_bytes_stays_untrusted`
 `verified-by: bravebot_agent::workspace::a_hard_link_stays_untrusted_when_a_second_walk_of_the_links_would_stop`
 `verified-by: bravebot_agent::workspace::a_file_whose_hard_links_cannot_all_be_found_is_written_in_place`
+`verified-by: bravebot_agent::workspace::a_streamed_body_that_fails_leaves_a_file_written_in_place_as_it_was`
+`verified-by: bravebot_agent::workspace::a_link_put_at_a_name_written_in_place_fails_the_write_and_is_not_followed`
 `verified-by: bravebot_agent::workspace::a_link_put_at_the_resolved_name_gives_the_stage_no_mode`
 `verified-by: bravebot_core::file_authority::a_name_left_holding_the_old_bytes_is_completed_with_their_integrity`
 `verified-by: bravebot_agent::workspace::a_staged_replacement_keeps_the_mode_of_the_file_it_replaces`
