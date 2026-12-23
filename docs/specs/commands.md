@@ -2538,7 +2538,9 @@ the task began, as the stop key does, and no other turn: the program decides fro
 its own record of which turn that is, and the call is answered with a sentence the program wrote. A
 call made while no task runs is answered that nothing is running, and one made while a task waits to
 be asked about drops that task and answers both calls. A second `run_task` call while a task runs is
-answered that the program is busy and starts nothing. While a task runs the program has the voice
+answered that the program is busy and starts nothing. A `run_task` call made during a turn the person
+typed is answered that the program is busy, starts nothing, and is answered as the call's completion so
+the voice session leaves its waiting state. While a task runs the program has the voice
 model tell the person, with sentences it wrote, how long the task has run, and that a question is
 waiting on the screen when one is. Those sentences hold nothing the task read or the question
 asked. They are sent when no response is being generated and the person is not speaking, and at
