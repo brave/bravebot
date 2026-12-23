@@ -38,6 +38,11 @@ overrides:
   "ws@>=7.0.0 <7.5.14": "^7.5.14"
   "websocket-driver@<0.8.3": "^0.8.3"
   "http-proxy-middleware@<2.0.12": "^2.0.12"
+  # css-select and htmlparser2 reach domutils 2.8.0 and 3.2.2, which carry GHSA-42h4-gpjh-8xhf
+  # (excessive CPU use in removeSubsets() on deeply nested or wide documents) and
+  # GHSA-67qx-9g9r-35qr (nested feed items multiply media objects). 4.1.0 fixes both.
+  # Remove this once they depend on 4.1.0 or later.
+  "domutils@<4.1.0": "^4.1.0"
 
 # Known high and critical advisories in build-time tooling that is not shipped; braces has no
 # patched release, and neither has picomatch (GHSA-fc5q-39xc-vjpf, a ReDoS in extglob matching).
