@@ -331,7 +331,7 @@ pub struct Workspace {
     clock_runs_out_after: Arc<Mutex<Option<usize>>>,
     /// How many walks for the names of a hard-linked file finish before every later one stops as
     /// at the search cap, for a test.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     link_walks_left: Arc<Mutex<Option<usize>>>,
     root: PathBuf,
     /// Absolute directories the user named, each canonical.
@@ -652,7 +652,7 @@ impl Workspace {
             while_descending: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             clock_runs_out_after: Arc::new(Mutex::new(None)),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             link_walks_left: Arc::new(Mutex::new(None)),
             root_made: ScratchDirectory::observed(canonical.clone()),
             root: canonical,
@@ -2746,7 +2746,7 @@ impl Workspace {
     /// Let the next `walks` walks for the names of a hard-linked file finish, and stop every one
     /// after them as at the search cap, so a test can have one lookup of a write finish and a
     /// later one not.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn stop_link_walks_after(&self, walks: usize) {
         *locked(&self.link_walks_left) = Some(walks);
     }
