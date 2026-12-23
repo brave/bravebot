@@ -18,7 +18,6 @@ pub mod aside;
 pub mod attached;
 pub mod backend;
 pub mod bedrock_refusals;
-mod beneath;
 pub mod bots;
 pub mod breakdown;
 pub mod calendar;

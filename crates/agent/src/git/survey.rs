@@ -126,7 +126,7 @@ pub fn survey(git_dir: &Path, query: Query, deadline: Instant) -> Result<Vec<Pat
 
     let refs = git_dir.join("refs");
     let mut found = Vec::new();
-    walk(&refs, &mut found, deadline)?;
+    walk(git_dir, Path::new("refs"), &mut found, deadline)?;
     let under = |file: &Path, root: &Path| -> Option<Vec<String>> {
         file.strip_prefix(root)
             .ok()?
@@ -155,7 +155,7 @@ pub fn survey(git_dir: &Path, query: Query, deadline: Instant) -> Result<Vec<Pat
 
     let objects = git_dir.join("objects");
     let mut found = Vec::new();
-    walk(&objects, &mut found, deadline)?;
+    walk(git_dir, Path::new("objects"), &mut found, deadline)?;
     for file in found {
         let loose = under(&file, &objects).is_some_and(|parts| match parts.as_slice() {
             [dir, name] => dir.len() == 2 && is_hex(dir) && name.len() == 38 && is_hex(name),
@@ -235,11 +235,35 @@ pub(super) fn pack_indexes(objects: &Path) -> Result<Vec<PathBuf>, Declined> {
     Ok(indexes)
 }
 
-pub(super) fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>, Declined> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(Declined::Unreadable),
+/// The file `relative` beneath `git_dir`, or none where it is not there.
+///
+/// The file is opened beneath a descriptor held on `git_dir`, so a directory on the way or the file
+/// replaced with a link after [`survey`] checked it by name is declined as a link rather than
+/// followed (GIT-8). On a platform other than Unix such a link is followed.
+pub(super) fn read_if_present(git_dir: &Path, relative: &str) -> Result<Option<Vec<u8>>, Declined> {
+    Ok(read_beneath(git_dir, relative)?.map(|(bytes, _)| bytes))
+}
+
+/// [`read_if_present`] with the `fstat` of the file read.
+pub(super) fn read_beneath(
+    root: &Path,
+    relative: &str,
+) -> Result<Option<(Vec<u8>, std::fs::Metadata)>, Declined> {
+    use bravebot_sandbox::beneath::Refused;
+    use std::io::Read as _;
+    match bravebot_sandbox::beneath::open(root, Path::new(relative)) {
+        Ok((mut file, meta)) => {
+            if !meta.is_file() {
+                return Err(Declined::Unreadable);
+            }
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)
+                .map_err(|_| Declined::Unreadable)?;
+            Ok(Some((bytes, meta)))
+        }
+        Err(Refused::Missing) => Ok(None),
+        Err(Refused::Linked) => Err(Declined::Linked),
+        Err(Refused::NotNormal | Refused::Unreadable(_)) => Err(Declined::Unreadable),
     }
 }
 
@@ -258,35 +282,44 @@ fn is_pseudo_ref(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
 }
 
+/// The files beneath `relative` under `git_dir`, each as `git_dir` joined with its path, declined
+/// where a link stands anywhere beneath `git_dir`.
+///
+/// Each directory is listed from a descriptor opened beneath one held on `git_dir`, one name at a
+/// time with no link followed, so a directory replaced by a link after its parent listed it is
+/// declined as a link rather than listed wherever the link points (GIT-8).
 pub(super) fn walk(
-    root: &Path,
+    git_dir: &Path,
+    relative: &Path,
     files: &mut Vec<PathBuf>,
     deadline: Instant,
 ) -> Result<(), Declined> {
-    let mut pending = vec![root.to_path_buf()];
+    use bravebot_sandbox::beneath::{Kind, Listed};
+    let mut pending = vec![relative.to_path_buf()];
     while let Some(dir) = pending.pop() {
         if Instant::now() >= deadline {
             return Err(Declined::TooSlow);
         }
-        let meta = match std::fs::symlink_metadata(&dir) {
-            Ok(meta) => meta,
+        #[cfg(test)]
+        super::status::before_listing(&dir.to_string_lossy());
+        let listed = match Listed::beneath(git_dir, &dir) {
+            Ok(listed) => listed,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(Declined::Unreadable),
-        };
-        if meta.file_type().is_symlink() {
-            return Err(Declined::Linked);
-        }
-        let entries = std::fs::read_dir(&dir).map_err(|_| Declined::Unreadable)?;
-        for entry in entries {
-            let entry = entry.map_err(|_| Declined::Unreadable)?;
-            let kind = entry.file_type().map_err(|_| Declined::Unreadable)?;
-            if kind.is_symlink() {
-                return Err(Declined::Linked);
+            // A refused open is told apart as a link by looking at the name without following it;
+            // nothing is opened through it.
+            Err(_) => {
+                return match std::fs::symlink_metadata(git_dir.join(&dir)) {
+                    Ok(meta) if meta.file_type().is_symlink() => Err(Declined::Linked),
+                    _ => Err(Declined::Unreadable),
+                };
             }
-            if kind.is_dir() {
-                pending.push(entry.path());
-            } else if kind.is_file() {
-                files.push(entry.path());
+        };
+        for (name, kind) in listed.entries().map_err(|_| Declined::Unreadable)? {
+            match kind {
+                Kind::Link => return Err(Declined::Linked),
+                Kind::Directory => pending.push(dir.join(name)),
+                Kind::File => files.push(git_dir.join(&dir).join(name)),
+                Kind::Other => {}
             }
         }
     }

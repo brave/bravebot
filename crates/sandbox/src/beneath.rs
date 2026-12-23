@@ -17,7 +17,7 @@ use std::path::{Component, Path};
 
 /// Why a path beneath a root was not opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refused {
+pub enum Refused {
     /// The path holds something other than plain names (`..`, `.`, a root or a prefix), or it holds
     /// no name at all.
     NotNormal,
@@ -66,10 +66,7 @@ const LAST: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
 ///
 /// `root` is a directory the caller has already judged, so a link in `root` itself is followed,
 /// as opening it by name always did. Only the part beneath it is held to no links.
-pub(crate) fn open(
-    root: &Path,
-    relative: &Path,
-) -> Result<(std::fs::File, std::fs::Metadata), Refused> {
+pub fn open(root: &Path, relative: &Path) -> Result<(std::fs::File, std::fs::Metadata), Refused> {
     #[cfg(unix)]
     {
         plain_names(relative)?;
@@ -87,7 +84,7 @@ pub(crate) fn open(
 
 /// Open `root` as the directory a walk starts from. A link in `root` itself is followed.
 #[cfg(unix)]
-pub(crate) fn hold(root: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
+pub fn hold(root: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
     use rustix::fs::{Mode, OFlags};
     Ok(rustix::fs::open(
         root,
@@ -98,7 +95,7 @@ pub(crate) fn hold(root: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
 
 /// [`open`] beneath the directory open as `held`.
 #[cfg(unix)]
-pub(crate) fn open_in(
+pub fn open_in(
     held: &rustix::fd::OwnedFd,
     relative: &Path,
 ) -> Result<(std::fs::File, std::fs::Metadata), Refused> {
@@ -144,9 +141,11 @@ fn resolve_beneath(
 /// `held` after the directory it is in was opened and before the name is opened.
 ///
 /// Production passes a function that does nothing. A test passes one that changes the entry, as a
-/// program writing in the directory could.
+/// program writing in the directory could. Public for the agent's swap tests; callers open with
+/// [`open`] or [`open_in`].
 #[cfg(unix)]
-pub(crate) fn walk_with(
+#[doc(hidden)]
+pub fn walk_with(
     held: &rustix::fd::OwnedFd,
     relative: &Path,
     before_open: &mut dyn FnMut(&Path),
@@ -228,7 +227,7 @@ fn described(opened: rustix::fd::OwnedFd) -> Result<(std::fs::File, std::fs::Met
 /// absolute path and from the working directory otherwise. `..` is refused, and `.`, a root and a
 /// prefix are passed over.
 #[cfg(unix)]
-pub(crate) fn directory(directory: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
+pub fn directory(directory: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
     let start = rustix::fs::open(
         if directory.is_absolute() { "/" } else { "." },
         DIRECTORY,
@@ -255,6 +254,267 @@ pub(crate) fn directory(directory: &Path) -> std::io::Result<rustix::fd::OwnedFd
         &mut |_, _, error| std::io::Error::from(error),
     )?;
     Ok(opened.unwrap_or(start))
+}
+
+/// The regular file at `resolved`, a path a resolve answered with every link on it followed, and
+/// its `fstat`.
+///
+/// On Unix no component is followed where it is a link, so a directory on the way, or the file,
+/// replaced by a link since the resolve is refused rather than read through. The last name is
+/// opened without waiting for a writer, and a directory is refused as a read of one is, with
+/// `EISDIR`, and anything else that is not a regular file is refused too. Elsewhere the file is
+/// opened by path, and such a link is followed (TRUST-10, Known costs).
+pub fn open_file(resolved: &Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
+    #[cfg(unix)]
+    {
+        let (Some(parent), Some(name)) = (resolved.parent(), resolved.file_name()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        };
+        let held = directory(parent)?;
+        let file = std::fs::File::from(rustix::fs::openat(
+            &held,
+            name,
+            LAST,
+            rustix::fs::Mode::empty(),
+        )?);
+        let found = file.metadata()?;
+        if found.is_dir() {
+            return Err(rustix::io::Errno::ISDIR.into());
+        }
+        if !found.is_file() {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        Ok((file, found))
+    }
+    #[cfg(not(unix))]
+    {
+        let file = std::fs::File::open(resolved)?;
+        let found = file.metadata()?;
+        Ok((file, found))
+    }
+}
+
+/// Write `contents` to `path`, a path a resolve answered with every link on it followed, creating
+/// the file where nothing is there and replacing what a file there held.
+///
+/// On Unix the directory holding it is opened with no link at any component, and the file is
+/// opened beneath that descriptor without following a link at its name, so a directory on the way
+/// or the file replaced by a link since the resolve is refused rather than written through. A file
+/// that is there keeps its mode, and a new one is made as `std::fs::write` makes one.
+/// Elsewhere the file is written by path, and such a link is followed (TRUST-10, Known costs).
+pub fn write_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags};
+        use std::io::Write as _;
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        };
+        let held = directory(parent)?;
+        let mut file = std::fs::File::from(rustix::fs::openat(
+            &held,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o666),
+        )?);
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        file.set_len(0)?;
+        file.write_all(contents)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents)
+    }
+}
+
+/// Remove the name `path`, a path a resolve answered for the directory holding it with every link
+/// followed. A link at the name is removed and not what it points at.
+///
+/// On Unix the directory holding it is opened with no link at any component and the name is
+/// unlinked beneath that descriptor, so a directory on the way replaced by a link since the resolve
+/// is refused rather than removed through. Elsewhere the name is removed by path, and such a link
+/// is followed (TRUST-10, Known costs).
+pub fn remove_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        };
+        let held = directory(parent)?;
+        Ok(rustix::fs::unlinkat(
+            &held,
+            name,
+            rustix::fs::AtFlags::empty(),
+        )?)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::remove_file(path)
+    }
+}
+
+/// What a directory entry is, read from the entry and never from what a link there points to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Directory,
+    Link,
+    /// A pipe, a socket, a device, or an entry whose kind could not be read.
+    Other,
+}
+
+/// A directory open for listing.
+///
+/// On Unix its names are read from a descriptor held on it, and a directory beneath it is opened
+/// relative to that descriptor without following a link, so a directory replaced by a link after
+/// it was listed as a directory is refused rather than listed. Elsewhere the directory is read by
+/// path, and such a link is followed (TRUST-10, Known costs).
+pub struct Listed {
+    #[cfg(unix)]
+    held: rustix::fd::OwnedFd,
+    #[cfg(not(unix))]
+    path: std::path::PathBuf,
+}
+
+impl Listed {
+    /// `root`, a directory a resolve answered with every link on it followed, opened with no link
+    /// at any component, so a directory on the way replaced by a link since the resolve is refused.
+    pub fn root(root: &Path) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                held: directory(root)?,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Self {
+                path: root.to_path_buf(),
+            })
+        }
+    }
+
+    /// The directory `relative` beneath `root`, opened one name at a time from a descriptor held on
+    /// `root` with no link followed, so a directory on the way replaced by a link after it was
+    /// listed is refused. `root` is a directory the caller has already judged, and a link in it is
+    /// followed, as [`open`] follows one. An empty `relative` is `root` itself.
+    pub fn beneath(root: &Path, relative: &Path) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        let mut listed = Self { held: hold(root)? };
+        #[cfg(not(unix))]
+        let mut listed = Self {
+            path: root.to_path_buf(),
+        };
+        for component in relative.components() {
+            let Component::Normal(name) = component else {
+                return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+            };
+            listed = listed.child(name)?;
+        }
+        Ok(listed)
+    }
+
+    /// The names in this directory other than `.` and `..`, each with its kind.
+    pub fn entries(&self) -> std::io::Result<Vec<(std::ffi::OsString, Kind)>> {
+        #[cfg(unix)]
+        {
+            use rustix::fs::{AtFlags, FileType};
+            use std::os::unix::ffi::OsStrExt as _;
+            let kind = |found: FileType| match found {
+                FileType::RegularFile => Kind::File,
+                FileType::Directory => Kind::Directory,
+                FileType::Symlink => Kind::Link,
+                _ => Kind::Other,
+            };
+            let mut found = Vec::new();
+            for entry in rustix::fs::Dir::read_from(&self.held)? {
+                // An entry that cannot be read ends the listing of this directory.
+                let Ok(entry) = entry else { break };
+                let name = entry.file_name().to_bytes();
+                if matches!(name, b"." | b"..") {
+                    continue;
+                }
+                let name = OsStr::from_bytes(name);
+                // A file system that does not give an entry's kind in the listing has it read from
+                // the entry, without following it.
+                let listed = match entry.file_type() {
+                    FileType::Unknown => {
+                        rustix::fs::statat(&self.held, name, AtFlags::SYMLINK_NOFOLLOW)
+                            .map_or(Kind::Other, |stat| {
+                                kind(FileType::from_raw_mode(stat.st_mode))
+                            })
+                    }
+                    listed => kind(listed),
+                };
+                found.push((name.to_os_string(), listed));
+            }
+            Ok(found)
+        }
+        #[cfg(not(unix))]
+        {
+            let mut found = Vec::new();
+            for entry in std::fs::read_dir(&self.path)?.flatten() {
+                let Ok(listed) = entry.file_type() else {
+                    continue;
+                };
+                let kind = if listed.is_symlink() {
+                    Kind::Link
+                } else if listed.is_dir() {
+                    Kind::Directory
+                } else if listed.is_file() {
+                    Kind::File
+                } else {
+                    Kind::Other
+                };
+                found.push((entry.file_name(), kind));
+            }
+            Ok(found)
+        }
+    }
+
+    /// The `stat` of `name` in this directory, read from the entry without following a link there.
+    /// A name that is not exactly one plain name is refused before anything is read.
+    #[cfg(unix)]
+    pub fn stat(&self, name: &OsStr) -> std::io::Result<rustix::fs::Stat> {
+        one_name(name)?;
+        Ok(rustix::fs::statat(
+            &self.held,
+            name,
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )?)
+    }
+
+    /// The directory `name` in this one, refused where a link or anything other than a directory
+    /// is there, and where `name` is not exactly one plain name.
+    pub fn child(&self, name: &OsStr) -> std::io::Result<Self> {
+        one_name(name)?;
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                held: rustix::fs::openat(&self.held, name, DIRECTORY, rustix::fs::Mode::empty())?,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let path = self.path.join(name);
+            if !std::fs::symlink_metadata(&path)?.is_dir() {
+                return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+            }
+            Ok(Self { path })
+        }
+    }
+}
+
+/// Refuses `name` unless it is exactly one plain name: not empty, not `.` or `..`, not absolute,
+/// and with no separator, so a [`Listed`] opens or reads nothing outside its directory.
+fn one_name(name: &OsStr) -> std::io::Result<()> {
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(only)), None) if only == name => Ok(()),
+        _ => Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+    }
 }
 
 /// [`open`] where no descriptor can be held: each name is checked by path without following it,
@@ -527,6 +787,33 @@ mod tests {
             );
             assert_eq!(opened, 0, "{relative} was walked");
         }
+        remove(&made);
+    }
+
+    /// A name given to a listed directory's `stat` or `child` that is not exactly one plain name is
+    /// refused before anything is opened. Rejects a `child` that passes the name to `openat`
+    /// unchecked, which opens `..`, `.`, `a/b` and an absolute directory outside the root.
+    #[test]
+    fn a_listed_directory_refuses_a_name_that_is_not_one_plain_name() {
+        let made = trees("listed-names");
+        let (root, elsewhere) = &made;
+        let listed = Listed::root(root).expect("root");
+        let absolute = elsewhere.to_string_lossy().into_owned();
+        for name in ["..", "a/b", absolute.as_str(), "", ".", "a/"] {
+            let name = OsStr::new(name);
+            assert_eq!(
+                listed.child(name).err().map(|error| error.kind()),
+                Some(std::io::ErrorKind::InvalidInput),
+                "child {name:?}"
+            );
+            assert_eq!(
+                listed.stat(name).err().map(|error| error.kind()),
+                Some(std::io::ErrorKind::InvalidInput),
+                "stat {name:?}"
+            );
+        }
+        assert!(listed.child(OsStr::new("a")).is_ok());
+        assert!(listed.stat(OsStr::new("a")).is_ok());
         remove(&made);
     }
 }

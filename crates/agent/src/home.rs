@@ -554,7 +554,7 @@ pub fn replace_in(
 ) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        let held = crate::beneath::directory(directory)?;
+        let held = bravebot_sandbox::beneath::directory(directory)?;
         let (temporary, file) = create_temporary_in(&held, name)?;
         let written = std::fs::File::from(file)
             .write_all(text.as_ref())
@@ -1757,7 +1757,7 @@ mod tests {
         std::os::unix::fs::symlink(&victim, scratch.path.join("to-a-file")).expect("link");
         std::os::unix::fs::symlink(scratch.path.join("absent"), scratch.path.join("to-nothing"))
             .expect("link");
-        let held = crate::beneath::directory(&scratch.path).expect("directory");
+        let held = bravebot_sandbox::beneath::directory(&scratch.path).expect("directory");
 
         let mut offered = ["to-a-file", "to-nothing", "plain", "fresh"].into_iter();
         let (name, file) = create_temporary_in_named(&held, || {
@@ -1782,7 +1782,7 @@ mod tests {
         let victim = scratch.path.join("victim");
         std::fs::write(&victim, "keep").expect("victim");
         std::os::unix::fs::symlink(&victim, scratch.path.join("taken")).expect("link");
-        let held = crate::beneath::directory(&scratch.path).expect("directory");
+        let held = bravebot_sandbox::beneath::directory(&scratch.path).expect("directory");
 
         let mut tried = 0;
         let refused = create_temporary_in_named(&held, || {

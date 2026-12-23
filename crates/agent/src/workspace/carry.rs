@@ -8,10 +8,10 @@
 //! status's to say, and the status is git's own algorithm over a tree the map vouches for.
 
 use super::{CHECKOUT_FILE_CEILING, Workspace, locked};
-use crate::beneath::Refused;
 use crate::git::checkout::{Carry, carry, uncarry};
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
+use bravebot_sandbox::beneath::Refused;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
@@ -378,9 +378,9 @@ fn deleted(found: &Opened) -> Deleted {
 /// no link on the way or at the name. Where `root` cannot be held, no path is readable.
 #[cfg(unix)]
 fn opener(root: &Path) -> impl FnMut(&Path) -> Opened {
-    let held = crate::beneath::hold(root).map_err(|error| error.kind());
+    let held = bravebot_sandbox::beneath::hold(root).map_err(|error| error.kind());
     move |relative| match &held {
-        Ok(held) => crate::beneath::open_in(held, relative),
+        Ok(held) => bravebot_sandbox::beneath::open_in(held, relative),
         Err(kind) => Err(Refused::Unreadable(*kind)),
     }
 }
@@ -390,7 +390,7 @@ fn opener(root: &Path) -> impl FnMut(&Path) -> Opened {
 /// Unix alone").
 #[cfg(not(unix))]
 fn opener(root: &Path) -> impl FnMut(&Path) -> Opened + '_ {
-    move |relative| crate::beneath::open(root, relative)
+    move |relative| bravebot_sandbox::beneath::open(root, relative)
 }
 
 fn why_not(refused: Carry) -> NotCarried {
@@ -506,9 +506,13 @@ mod tests {
         relative: &str,
         swap: &mut dyn FnMut(&Path),
     ) -> Result<u64, NotCarried> {
+        // A test helper: a working directory that cannot be opened is a broken fixture.
+        // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
         let workspace = Workspace::new(&trees.root).expect("workspace");
-        let held = crate::beneath::hold(&trees.root).expect("held");
-        let mut open = |relative: &Path| crate::beneath::walk_with(&held, relative, &mut *swap);
+        // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
+        let held = bravebot_sandbox::beneath::hold(&trees.root).expect("held");
+        let mut open =
+            |relative: &Path| bravebot_sandbox::beneath::walk_with(&held, relative, &mut *swap);
         let mut sink = RecordingSink::new();
         let policy = policy(&mut sink);
         workspace.carry_one(
@@ -614,10 +618,10 @@ mod tests {
     #[test]
     fn a_present_path_whose_directory_is_swapped_for_a_link_is_not_taken_for_gone() {
         let trees = Trees::new("plan-swap");
-        let held = crate::beneath::hold(&trees.root).expect("held");
+        let held = bravebot_sandbox::beneath::hold(&trees.root).expect("held");
         let relative = Path::new("race/pivot/gone.txt");
         std::fs::write(trees.root.join(relative), "there").expect("there");
-        let found = crate::beneath::walk_with(&held, relative, &mut |next| {
+        let found = bravebot_sandbox::beneath::walk_with(&held, relative, &mut |next| {
             if next == Path::new("race/pivot") {
                 swap_for_link(&trees.root.join("race/pivot"), &trees.outside);
             }
@@ -626,9 +630,10 @@ mod tests {
 
         // Without a swap, the same walk tells a removed file from a present one.
         let trees = Trees::new("plan-plain");
-        let held = crate::beneath::hold(&trees.root).expect("held");
-        let open =
-            |relative: &str| crate::beneath::walk_with(&held, Path::new(relative), &mut |_| {});
+        let held = bravebot_sandbox::beneath::hold(&trees.root).expect("held");
+        let open = |relative: &str| {
+            bravebot_sandbox::beneath::walk_with(&held, Path::new(relative), &mut |_| {})
+        };
         assert_eq!(deleted(&open("race/pivot/gone.txt")), Deleted::Gone);
         assert_eq!(deleted(&open("race/pivot")), Deleted::Gone);
         assert_eq!(deleted(&open("race/pivot/secret.txt/under")), Deleted::Gone);
