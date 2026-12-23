@@ -605,8 +605,8 @@ fn read_file_pictures(beside: &dyn Fn(&str) -> bool) -> String {
     };
     format!(
         "A picture or PDF (.png, .jpg, .gif, .webp, .pdf) in a directory the user vouched for is \
-         attached to the next message for you to look at. Any other, or one the model is listed \
-         as not taking, comes back as a reference you cannot look at{and_then}."
+         attached to the next message for you to look at. Any other, or one your model cannot \
+         take, comes back as a reference you cannot look at{and_then}."
     )
 }
 

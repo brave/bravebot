@@ -1167,7 +1167,7 @@ fn the_read_file_description_names_only_the_tools_the_list_holds() {
     let to_the_processor = "; give it to spawn_processor with a question";
     let to_edit = "; edit_file edits a cell by number";
     assert!(
-        full.contains(&format!("as not taking, comes back as a reference you cannot look at{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
+        full.contains(&format!("cannot take, comes back as a reference you cannot look at{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
         "a list holding both lost the words it had: {full}"
     );
     let output_of = |offered: &[bravebot_aichat::protocol::Tool]| {
