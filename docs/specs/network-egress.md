@@ -747,6 +747,18 @@ is allocated or read, and a fragment is appended only after the sum is checked, 
 at most 64 KiB, so a frame that states 15 MiB and sends nothing allocates one piece. The voice
 connection uses the default.
 
+The HTTP head of the handshake is read a byte at a time, never past `\r\n\r\n`, within one deadline
+for the whole head, `HANDSHAKE_HEAD_DEADLINE` (15 seconds, the same as `MID_FRAME_DEADLINE` and
+`WRITE_DEADLINE`, since no handshake constant existed), started at the first read and checked after
+each. The socket's read timeout restarts at every byte, so a peer that sends a byte inside it would
+otherwise hold the handshake until 32 KiB had arrived. A head that is not complete at the deadline
+is refused with an error that says so. The client, the proxy's answer to CONNECT and the stand-in
+server's `accept_loopback` all read a head with `read_http_head`. A 101 answer is accepted only
+with the right `Sec-WebSocket-Accept`, `Upgrade: websocket` and a `Connection` header that lists
+`upgrade` ([RFC 6455 section 4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1)). Header
+names, the `Upgrade` value and the `Connection` tokens are compared without case, and `Connection`
+is a comma separated list.
+
 **Why.** A peer that sends a frame no conforming peer sends has left the byte stream in a state the
 reader cannot interpret, and the length it states comes from outside. Reading on would give it a
 chosen allocation or a wait, and joining the frames into a message would pass off what is not one.
@@ -760,6 +772,9 @@ chosen allocation or a wait, and joining the frames into a message would pass of
 `verified-by: bravebot_net::websocket::a_message_of_exactly_the_cap_is_read`
 `verified-by: bravebot_net::websocket::the_message_cap_setter_is_clamped_to_the_frame_limit`
 `verified-by: bravebot_net::websocket::a_payload_is_read_in_pieces_that_grow_with_what_arrived`
+`verified-by: bravebot_net::websocket::a_head_that_dribbles_in_past_the_deadline_is_refused_and_one_in_time_is_read_to_its_end`
+`verified-by: bravebot_net::websocket::a_101_without_upgrade_websocket_and_connection_upgrade_is_refused`
+`verified-by: bravebot_net::websocket::the_client_refuses_an_upgrade_answered_without_a_connection_header`
 
 ## Known costs
 

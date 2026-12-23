@@ -49,6 +49,12 @@ const PAYLOAD_CHUNK_BYTES: usize = 64 * 1024;
 /// Maximum HTTP upgrade response/request header block size.
 const MAX_HANDSHAKE_BYTES: usize = 32 * 1024;
 
+/// How long the whole HTTP head of an upgrade request, an upgrade response or a proxy's answer to
+/// CONNECT may take to arrive, from the first read. The socket's own read timeout restarts at each
+/// byte, so without this a peer that sends one byte just inside it holds the handshake for as long
+/// as 32 KiB of such bytes take. No other constant bounds a handshake.
+const HANDSHAKE_HEAD_DEADLINE: Duration = Duration::from_secs(15);
+
 const OP_CONT: u8 = 0x0;
 const OP_TEXT: u8 = 0x1;
 const OP_BINARY: u8 = 0x2;
@@ -416,12 +422,26 @@ fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsError> 
     Ok(buf)
 }
 
-/// Read HTTP headers until `\r\n\r\n`, returning the header text. Public for the fuzz targets,
-/// which read a head from a byte slice.
+/// Read HTTP headers until `\r\n\r\n`, returning the header text, within
+/// [`HANDSHAKE_HEAD_DEADLINE`] of the first read. Public for the fuzz targets, which read a head
+/// from a byte slice. The client and `accept_loopback` both read a head with it.
 #[doc(hidden)]
 pub fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
+    read_http_head_within(stream, HANDSHAKE_HEAD_DEADLINE, &Instant::now)
+}
+
+/// [`read_http_head`] with the whole-head `deadline` and the clock handed in, so a test drives
+/// the deadline without waiting. The bytes are read one at a time and never past `\r\n\r\n`, since
+/// what follows the head is the frame stream. The deadline is checked after every read, so a peer
+/// that sends one byte per read timeout is cut off when it passes.
+fn read_http_head_within(
+    stream: &mut impl Read,
+    deadline: Duration,
+    now: &dyn Fn() -> Instant,
+) -> Result<String, WsError> {
     let mut buf = Vec::with_capacity(512);
     let mut byte = [0u8; 1];
+    let started = now();
     while buf.len() < MAX_HANDSHAKE_BYTES {
         let n = stream
             .read(&mut byte)
@@ -436,14 +456,21 @@ pub fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
             return String::from_utf8(buf)
                 .map_err(|_| WsError::Handshake("non-UTF-8 handshake headers".to_string()));
         }
+        if now().saturating_duration_since(started) >= deadline {
+            return Err(WsError::Handshake(format!(
+                "handshake headers not complete within {deadline:?}"
+            )));
+        }
     }
     Err(WsError::Handshake(
         "handshake headers too large".to_string(),
     ))
 }
 
-/// Check the head of a server's answer to the upgrade request: status 101 and a
-/// `Sec-WebSocket-Accept` header equal to `expected_accept`. Public for the fuzz targets.
+/// Check the head of a server's answer to the upgrade request: status 101, a
+/// `Sec-WebSocket-Accept` header equal to `expected_accept`, `Upgrade: websocket` and a
+/// `Connection` header that lists `upgrade` (RFC 6455 section 4.1). Header names and the values
+/// of `Upgrade` and `Connection` are compared without case. Public for the fuzz targets.
 #[doc(hidden)]
 pub fn check_upgrade_response(head: &str, expected_accept: &str) -> Result<(), WsError> {
     let mut lines = head.split("\r\n");
@@ -455,17 +482,36 @@ pub fn check_upgrade_response(head: &str, expected_accept: &str) -> Result<(), W
     }
 
     let mut accept_ok = false;
+    let mut upgrade_ok = false;
+    let mut connection_ok = false;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("sec-websocket-accept")
-            && v.trim() == expected_accept
-        {
-            accept_ok = true;
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let name = k.trim();
+        if name.eq_ignore_ascii_case("sec-websocket-accept") {
+            accept_ok |= v.trim() == expected_accept;
+        } else if name.eq_ignore_ascii_case("upgrade") {
+            upgrade_ok |= v.trim().eq_ignore_ascii_case("websocket");
+        } else if name.eq_ignore_ascii_case("connection") {
+            connection_ok |= v
+                .split(',')
+                .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
         }
     }
     if !accept_ok {
         return Err(WsError::Handshake(
             "missing or invalid Sec-WebSocket-Accept header".to_string(),
+        ));
+    }
+    if !upgrade_ok {
+        return Err(WsError::Handshake(
+            "missing or invalid Upgrade header: expected websocket".to_string(),
+        ));
+    }
+    if !connection_ok {
+        return Err(WsError::Handshake(
+            "missing or invalid Connection header: expected upgrade".to_string(),
         ));
     }
     Ok(())
@@ -3055,5 +3101,166 @@ mod tests {
         );
         assert_eq!(read.unwrap(), Some((true, OP_BINARY, sent)));
         assert!(src.largest_buffer <= PAYLOAD_CHUNK_BYTES);
+    }
+
+    /// A reader that hands out one byte per read and moves a test clock on by `step` at each
+    /// read, standing in for a peer that sends a byte just inside the socket's read timeout.
+    struct Dribble<'a> {
+        data: &'a [u8],
+        clock: &'a std::cell::Cell<Instant>,
+        step: Duration,
+        reads: usize,
+    }
+
+    impl Read for Dribble<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.reads += 1;
+            self.clock.set(self.clock.get() + self.step);
+            let n = buf.len().min(self.data.len()).min(1);
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            Ok(n)
+        }
+    }
+
+    /// NET-16. A head that does not finish within the deadline is refused with an error that says
+    /// so, however slowly each byte arrives, and the reads stop at the deadline. An implementation
+    /// with no overall deadline reads the whole head and returns it, or reads on until the 32 KiB
+    /// limit. A head that finishes in time is read whole, and the bytes after `\r\n\r\n` are left
+    /// in the stream for the frame reader: an implementation that reads past the head takes them.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_head_that_dribbles_in_past_the_deadline_is_refused_and_one_in_time_is_read_to_its_end() {
+        let head = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n";
+        let clock = std::cell::Cell::new(Instant::now());
+        let now = || clock.get();
+
+        let mut slow = Dribble {
+            data: head,
+            clock: &clock,
+            step: Duration::from_secs(1),
+            reads: 0,
+        };
+        let err = read_http_head_within(&mut slow, Duration::from_secs(5), &now);
+        let Err(WsError::Handshake(message)) = err else {
+            panic!("a head that took longer than the deadline was returned: {err:?}");
+        };
+        assert!(message.contains("not complete within"), "{message}");
+        assert_eq!(slow.reads, 5, "the reads continued past the deadline");
+
+        let mut framed = head.to_vec();
+        framed.extend_from_slice(b"\x81\x02hi");
+        let mut quick = Dribble {
+            data: &framed,
+            clock: &clock,
+            step: Duration::from_millis(1),
+            reads: 0,
+        };
+        let read = read_http_head_within(&mut quick, Duration::from_secs(5), &now).unwrap();
+        assert_eq!(read.as_bytes(), head);
+        assert_eq!(quick.data, b"\x81\x02hi", "bytes after the head were read");
+    }
+
+    const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+
+    fn response(headers: &str) -> String {
+        format!("HTTP/1.1 101 Switching Protocols\r\n{headers}\r\n")
+    }
+
+    /// NET-16. A 101 with the right accept value is refused when `Upgrade: websocket` or a
+    /// `Connection` that lists `upgrade` is missing or says something else. An implementation that
+    /// checks the accept value alone passes each of these. Header names and the two values are
+    /// compared without case and `Connection` is a comma separated list, so an implementation that
+    /// compares the whole `Connection` value to `Upgrade` refuses `keep-alive, Upgrade`, and one
+    /// that compares case-sensitively refuses `WebSocket`.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_101_without_upgrade_websocket_and_connection_upgrade_is_refused() {
+        let accept = format!("Sec-WebSocket-Accept: {ACCEPT}\r\n");
+        for (what, headers, named) in [
+            (
+                "no Upgrade",
+                format!("Connection: Upgrade\r\n{accept}"),
+                "Upgrade header",
+            ),
+            (
+                "no Connection",
+                format!("Upgrade: websocket\r\n{accept}"),
+                "Connection header",
+            ),
+            (
+                "Upgrade of another protocol",
+                format!("Upgrade: h2c\r\nConnection: Upgrade\r\n{accept}"),
+                "Upgrade header",
+            ),
+            (
+                "Connection without the token",
+                format!("Upgrade: websocket\r\nConnection: keep-alive\r\n{accept}"),
+                "Connection header",
+            ),
+            (
+                "Connection naming a longer token",
+                format!("Upgrade: websocket\r\nConnection: upgraded\r\n{accept}"),
+                "Connection header",
+            ),
+        ] {
+            let err = check_upgrade_response(&response(&headers), ACCEPT);
+            let Err(WsError::Handshake(message)) = err else {
+                panic!("{what}: a response missing a required header was accepted: {err:?}");
+            };
+            assert!(message.contains(named), "{what}: {message}");
+        }
+        for headers in [
+            format!("Upgrade: websocket\r\nConnection: Upgrade\r\n{accept}"),
+            format!("upgrade: WebSocket\r\nCONNECTION: keep-alive, Upgrade\r\n{accept}"),
+        ] {
+            check_upgrade_response(&response(&headers), ACCEPT).unwrap();
+        }
+    }
+
+    /// NET-16. The client refuses a server that answers a real upgrade with the accept value
+    /// computed from the key it sent and no `Connection` header. The stand-in reads the request
+    /// with `read_http_head`, as `accept_loopback` does. An implementation that does not check
+    /// the header in the connect path completes the handshake.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_client_refuses_an_upgrade_answered_without_a_connection_header() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let head = read_http_head(&mut tcp).unwrap();
+            let key = head
+                .split("\r\n")
+                .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+                .unwrap()
+                .to_string();
+            let reply = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                 Sec-WebSocket-Accept: {}\r\n\r\n",
+                compute_accept_key(&key)
+            );
+            drop(tcp.write_all(reply.as_bytes()));
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        );
+        let Err(WsError::Handshake(message)) = err else {
+            panic!(
+                "an upgrade without a Connection header was accepted: {:?}",
+                err.err()
+            );
+        };
+        assert!(message.contains("Connection header"), "{message}");
+        server.join().unwrap();
     }
 }
