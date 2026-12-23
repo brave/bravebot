@@ -570,6 +570,10 @@ fn grammar_for(word: &str) -> Option<&'static Grammar> {
 /// The word after a fence's backticks or tildes, up to the first character that is not a letter,
 /// a digit, or one of `+ # -`, so `rust,ignore` and `js {1,3}` still name their language and a
 /// title or an attribute after a space does not run into the lookup.
+#[expect(
+    clippy::string_slice,
+    reason = "end is a char index from find or the string's own length, never mid-character"
+)]
 fn fence_word(info: &str) -> &str {
     let trimmed = info.trim_start();
     let end = trimmed
@@ -604,6 +608,10 @@ fn tokenize(text: &str, grammar: Option<&Grammar>, base: Style) -> Vec<Span<'sta
 /// including a multi-byte character, joins the plain run being built and is advanced over by its
 /// own width, so a line is never sliced through one. Every span pushed is an exact slice of
 /// `text`: nothing here can turn one character into another or drop one.
+#[expect(
+    clippy::string_slice,
+    reason = "every index this function slices by is one it has just advanced to a char boundary"
+)]
 fn scan(text: &str, grammar: &Grammar, base: Style) -> Vec<Span<'static>> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
@@ -757,6 +765,10 @@ fn word_end(bytes: &[u8], start: usize) -> usize {
     at
 }
 
+#[expect(
+    clippy::string_slice,
+    reason = "from and to are char boundaries scan already advanced to before calling this"
+)]
 fn flush(text: &str, from: usize, to: usize, base: Style, out: &mut Vec<Span<'static>>) {
     if to > from {
         out.push(Span::styled(text[from..to].to_string(), base));
@@ -791,6 +803,7 @@ mod tests {
     /// everything else keeps the caller's style, which is what a wrong implementation that
     /// colours the whole line one colour, or colours nothing, would fail.
     #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_known_language_colours_its_keyword_string_and_number() {
         let _held = theme::exclusive();
         let spans = fenced("rust", "let x = \"hi\" + 2;", base());
@@ -817,6 +830,7 @@ mod tests {
     /// keyword, so it has to stay in the caller's own style the way an unrecognised word does.
     /// Rejects an implementation that folds every grammar's case the way SQL's needs to.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_capitalised_type_name_stays_plain_outside_sql() {
         let _held = theme::exclusive();
         let spans = fenced("java", "Boolean b = true;", base());
@@ -845,6 +859,7 @@ mod tests {
     /// SQL alone folds a keyword's case, since a query's author is free to write one in whatever
     /// case they chose.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn sql_keywords_are_recognised_whatever_case_they_are_written_in() {
         let _held = theme::exclusive();
         let spans = fenced("sql", "SELECT * FROM t", base());
@@ -885,6 +900,7 @@ mod tests {
     /// mistake. Rejects an implementation that drops `'` from Rust's quotes without also telling a
     /// character literal from a lifetime.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_character_literal_holding_a_quote_is_not_read_as_an_unterminated_string() {
         let _held = theme::exclusive();
         for line in [
@@ -929,6 +945,7 @@ mod tests {
     /// A comment runs to the end of the line and takes its own ink, and nothing after it is
     /// rescanned as code.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_line_comment_runs_to_the_end_of_the_line() {
         let _held = theme::exclusive();
         let spans = fenced("python", "x = 1  # let not a keyword here", base());
@@ -989,6 +1006,7 @@ mod tests {
     /// The extension a write's path is read by resolves through the same table a fence's
     /// language word does, case-insensitively, and an unrecognised one draws plain.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_extension_resolves_case_insensitively_and_an_unknown_one_is_plain() {
         let _held = theme::exclusive();
         let spans = by_extension("RS", "let x = 1;", base());

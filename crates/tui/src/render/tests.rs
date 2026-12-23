@@ -4420,6 +4420,7 @@ mod progress {
     /// Rejects an implementation that recolours the sign along with the body, and one that
     /// changes a byte while colouring it.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_writes_hunks_are_tokenized_by_extension_and_the_sign_keeps_its_ink() {
         let _held = theme::exclusive();
         let activity = Activity::running("Write", "a.rs")
@@ -4490,6 +4491,7 @@ mod progress {
     /// like a directory listing whose target happens to end in `.rs` still draws plain. Rejects an
     /// implementation that reads an extension off the target string on its own.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_writes_hunks_are_not_tokenized_where_the_target_does_not_name_a_file() {
         let _held = theme::exclusive();
         let activity = Activity::running("Write", "a.rs")
@@ -4540,6 +4542,7 @@ mod progress {
     /// this is the proof that no per-token colour appears beside it that a reader could mistake
     /// for that marking.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_quarantined_writes_hunks_are_not_tokenized() {
         let _held = theme::exclusive();
         let changes = vec![

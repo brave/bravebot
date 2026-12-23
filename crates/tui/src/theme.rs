@@ -947,6 +947,10 @@ fn named(
 /// The midpoint of two colours, channel by channel, rounded down: a shade that belongs to neither
 /// input's own role, used where a named scheme's nine author-chosen colours leave no free role for
 /// a string or a number to borrow without colliding with ok, fail or running.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each sum is of two u8 channels widened to u16, so halving it always fits back in a u8"
+)]
 fn mix(a: Rgb, b: Rgb) -> Rgb {
     (
         ((a.0 as u16 + b.0 as u16) / 2) as u8,
@@ -1838,6 +1842,7 @@ mod tests {
     /// and resolves by the sensed background exactly as the nine roles that came before them do,
     /// and a key a file leaves out inherits `brave`'s own mixed shade rather than `none`.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_user_theme_sets_its_syntax_roles_and_they_pair_by_background() {
         let _held = exclusive();
         let file = concat!(

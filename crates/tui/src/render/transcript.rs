@@ -3283,6 +3283,7 @@ mod tests {
     /// implementation that colours the whole block one ink regardless of its language, and one
     /// that drops or reorders a character while colouring it.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_fenced_blocks_recognised_language_colours_its_tokens() {
         let _held = crate::theme::exclusive();
         let lines = assistant_lines("```sh\necho \"$HOME\"\n```", 60, Marks::references(false));
