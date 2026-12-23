@@ -847,10 +847,10 @@ mod keys {
 
         let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
         trust.trust(".");
-        session.note_the_sessions_map(trust);
-        handle_key(&mut session, key(KeyCode::Tab));
-        handle_key(&mut session, key(KeyCode::Tab));
-        let kept = handle_key(&mut session, key(KeyCode::Char('e')));
+        handle_key_with_the_sessions_map(&mut session, key(KeyCode::Tab), Some(&trust));
+        handle_key_with_the_sessions_map(&mut session, key(KeyCode::Tab), Some(&trust));
+        let kept =
+            handle_key_with_the_sessions_map(&mut session, key(KeyCode::Char('e')), Some(&trust));
         let Action::EditMemory(kept) = kept else {
             panic!("the kept memory was not offered: {kept:?}");
         };
@@ -867,8 +867,11 @@ mod keys {
         let mut withheld = bravebot_agent::workspace::trust_store(workspace.root());
         withheld.trust(".");
         withheld.distrust(&key_path);
-        session.note_the_sessions_map(withheld);
-        let shown = handle_key(&mut session, key(KeyCode::Char('e')));
+        let shown = handle_key_with_the_sessions_map(
+            &mut session,
+            key(KeyCode::Char('e')),
+            Some(&withheld),
+        );
         std::fs::remove_dir_all(&folder).ok();
         let Action::EditMemory(shown) = shown else {
             panic!("the withheld memory was not offered: {shown:?}");
