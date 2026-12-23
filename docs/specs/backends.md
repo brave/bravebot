@@ -3314,7 +3314,12 @@ not told to split the task, since smaller replies do not help a connection that 
 incomplete ending whose reply began and then went quiet past the gap says so. The sentence is
 chosen from the closed category name the trail records and the closed name of the cause, which the
 trail does not record ([TRACE-8](trace.md#TRACE-8)), so no word of the service's answer is carried,
-and every other category is still not named to the planner. A delegate ends transport when a request did not
+and every other category is still not named to the planner. A delegate that was stopped, or whose
+thread the driver lost, did not fail in this sense, and
+[DELEGATE-26](delegation.md#DELEGATE-26) says which fixed sentence the planner is told for it. A
+delegate the person stopped whose last request then failed is told that the person stopped it
+([DELEGATE-25](delegation.md#DELEGATE-25)), before the failure's own sentence where its category
+has one. A delegate ends transport when a request did not
 reach the service, when the connection was dropped or went silent before any of the reply's body
 arrived (including the Bedrock case below), when the time to begin a reply that was streamed ran
 out, and when a redirect chain did not end or named no location. It ends incomplete when any of the
@@ -3508,15 +3513,41 @@ nor an incomplete reply that went quiet past the gap ([TURN-13](turns.md#TURN-13
 
 A failure of the category unauthorized is said with the commands to run after its status and its count
 of tries: `bravebot auth status` shows the sign-in or key in use and `bravebot doctor` shows the
-endpoint. Every source of that category says it the same way: a status of 401 or 403, a token the
-Google Cloud CLI would not give, a sign-in AWS would not resolve, and a refusal the service reported
-as one of authentication, permission or billing. A failure of a request that carried the stored
-premium key reports that as a closed flag beside its category, set by the step that made the
-request and never read from a reply, and its line names the commands of
-[PREM-10](premium-credentials.md#PREM-10) in place of the pair. The words are the
-driver's own, so no text from a reply, header, URL or credential is in them, and a failure of the
-account of a ChatGPT or an xAI sign-in keeps its own sentence. The flag and the commands are for the
-person only: the planner is told the category and the request count and no more.
+endpoint. A status of 401 or 403, a token the Google Cloud CLI would not give, and a refusal the
+service reported as one of authentication or permission are said that way. A failure of a request
+that carried the stored premium key reports that as a closed flag beside its category, set by the
+step that made the request and never read from a reply, and its line names the commands of
+[PREM-10](premium-credentials.md#PREM-10) in place of the pair. A failure that signing in to the AWS
+account again mends reports that as a second closed flag, `Diagnosis::aws_sign_in`, set from the
+variant of the Bedrock error and the status the network layer parsed: `CredentialError::Refused`,
+where the AWS CLI would not resolve the sign-in, and a status of 401 or 403 on a request signed with
+the AWS credentials. It is never set for `KeyRefused`, a refused Bedrock API key, whose holder has no session
+to sign in to ([BACKEND-77](#BACKEND-77)), nor for an AWS CLI that is missing, a profile that does
+not exist or an answer that was not credentials, which no sign-in mends. Its line names
+`bravebot auth login bedrock`, which signs in to the AWS account again, and `bravebot auth status`
+in place of the pair, and leaves out `bravebot doctor`, since the endpoint is not at fault. The
+premium key keeps priority: a failure that carries both flags names the commands that replace or
+forget the premium key. The words are the driver's own, so no text from a reply, header, URL,
+credential or the AWS CLI is in them, and a failure of the account of a ChatGPT or an xAI sign-in
+keeps its own sentence. The terminal and the one-shot run say the same words. The desktop window's
+live card is titled and worded from the category for every unauthorized failure, since the window
+has no place to run a terminal command, and the reason the desktop stores for the turn is the
+terminal's line, so it names the AWS sign-in where the flag is set. The flags and the commands are
+for the person only: the planner is told the category and the request count and no more.
+
+A failure of the category billing is a status of 402 from any backend, chosen by the status alone,
+and a refusal the service reported as one of billing. It is said as the account behind the key having
+no credit or having reached a spending limit, with the status and the count of tries, and ends with
+the next step: add credit or raise the spending limit on the billing or credit page of the account at
+the provider, and run `bravebot auth status` to see the key in use. The line names no provider, model
+or backend, and does not name `/model`, `bravebot doctor` or the diagnostic log, since another model
+on the same account meets the same limit and the log does not hold the service's text
+([DIAG-1](diagnostic-log.md#DIAG-1)). The category is chosen from the status the network layer parsed
+and from the closed failure the client reported, never from a body, a header, a URL or a credential,
+so none of them is in the words. The terminal, the one-shot run and the window say the same words:
+the window is sent the line, in its one-sentence form, as it is for a transport failure. A billing
+failure is not sent to the fallback model ([BACKEND-53](#BACKEND-53)). The planner is told the
+category and the request count and no more ([TURN-13](turns.md#TURN-13)).
 
 A failure of the category refused whose status is 404 and whose request was sent to a gateway the
 settings configure is said as the gateway having no endpoint available for the model and account,
@@ -3528,11 +3559,12 @@ not choose. The choice is made from the closed category, the status the network 
 variant of the backend that sent the request, which the driver set, and never from a header, a
 body or an address, so none of them is in the words and [NET-12](network-egress.md#NET-12) is
 unchanged. No other status is chosen: a 400 or a 422 from the same gateway, and a 404 from the Brave
-endpoint, AWS Bedrock or an account, keep the refused request's sentence, and a 401 or a 403, a 429
-and a 5xx keep their own. The terminal, the one-shot run and the window build the choice with
+endpoint, AWS Bedrock or an account, keep the refused request's sentence, and a 401 or a 403, a 402,
+a 429 and a 5xx keep their own. The terminal, the one-shot run and the window build the choice with
 `names_no_endpoint_at_the_gateway`, so each says the same words. The window is sent the line, in
-its one-sentence form, as it is for a transport failure. Only a 404 is chosen. A 402 and the other
-4xx statuses a gateway gives are not, because they do not say that no endpoint exists. The words
+its one-sentence form, as it is for a transport failure. Only a 404 is chosen. The other 4xx statuses a
+gateway gives are not, because they do not say that no endpoint exists, and a 402 is the billing
+category above. The words
 are for the person only: the planner is told the category and the request count and no more.
 
 A failure of the category rate-limited ends with its next step after the status and the count. The
@@ -3562,12 +3594,19 @@ planner.
 `verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_gateways_404`
 `verified-by: bravebot_cli::main::a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not`
 `verified-by: bravebot_cli::running::a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account`
+`verified-by: bravebot_agent::backend::a_402_and_a_reported_billing_failure_are_the_billing_category`
+`verified-by: bravebot_session::sessions::an_account_with_no_credit_is_told_where_to_add_it`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_an_account_with_no_credit`
+`verified-by: bravebot_cli::main::a_402_is_worded_as_an_account_with_no_credit`
 `verified-by: bravebot_agent::backend::each_source_of_a_refused_credential_is_diagnosed_as_unauthorized`
 `verified-by: bravebot_agent::backend::a_refusal_of_the_premium_key_is_marked_through_the_count_of_attempts`
 `verified-by: bravebot_agent::backend::a_401_from_the_premium_host_is_marked_as_the_premium_keys_through_the_backend`
 `verified-by: bravebot_aichat::client::a_client_reports_the_premium_key_only_when_a_request_carried_it`
 `verified-by: bravebot_session::sessions::an_unauthorized_failure_names_the_commands_that_show_the_credential_and_the_endpoint`
 `verified-by: bravebot_session::sessions::a_refused_premium_key_names_the_commands_that_replace_or_forget_it`
+`verified-by: bravebot_agent::backend::a_refused_aws_sign_in_is_marked_as_mended_by_signing_in_and_a_refused_key_is_not`
+`verified-by: bravebot_session::sessions::a_refused_aws_sign_in_names_the_command_that_signs_in_again`
+`verified-by: bravebot_cli::main::a_refused_aws_sign_in_is_worded_with_the_command_that_signs_in_again`
 `verified-by: bravebot_session::sessions::a_failure_with_no_account_in_it_keeps_its_category_line_its_status_and_its_count`
 `verified-by: bravebot_session::sessions::a_refused_request_names_its_backend_and_the_fields_the_retries_left_out`
 `verified-by: bravebot_session::sessions::a_refused_request_names_the_model_the_turn_ran_on`
@@ -4916,6 +4955,7 @@ as the `model` key is, and the switch is decided by a category the driver derive
 `verified-by: bravebot_config::lib::a_fallback_the_managed_layer_refuses_is_not_used`
 `verified-by: bravebot_agent::backend::two_models_share_a_service_only_where_one_account_answers_for_both`
 `verified-by: bravebot_agent::backend::a_refusal_that_names_the_account_never_falls_back_to_another_model_of_it`
+`verified-by: bravebot_agent::backend::a_402_and_a_reported_billing_failure_are_the_billing_category`
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_fallback_model_is_not_obeyed`
 
 <a id="BACKEND-54"></a>

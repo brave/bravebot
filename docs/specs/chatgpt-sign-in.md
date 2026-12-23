@@ -757,8 +757,8 @@ for a refused refresh, whether its error code is one of the six that end the sig
 request, whether its error code is one of a closed list or is the code of a model not offered. None holds
 text taken from a reply, a request, a
 callback or a settings file. A request to either host that did not succeed reports one
-of the backends spec's failure categories: refused, rate-limited, unavailable, incomplete or a transport
-failure. The rest are these, each saying which it is:
+of the backends spec's failure categories: refused, billing, rate-limited, unavailable, incomplete or a
+transport failure. The rest are these, each saying which it is:
 
 - **Signing in again is the remedy,** and the sentence names `bravebot auth login chatgpt`: not signed in,
   the sign-in has ended, the service refused the token. Not signed in is said where no sign-in is stored and

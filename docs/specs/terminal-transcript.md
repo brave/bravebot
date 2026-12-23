@@ -719,7 +719,9 @@ that sent it, the model the turn ran on and the request fields the retries left 
 with the next step ([BACKEND-37](backends.md#BACKEND-37)); those words are the program's own,
 except the model, which is the name the person configured and is written with control characters
 made visible. A rate-limited request also ends with the next step ([BACKEND-37](backends.md#BACKEND-37)), in the
-program's own words. A request that did not get through says whether it could not connect, its
+program's own words. A billing failure, where the account has no credit or has reached a spending
+limit, also ends with the next step ([BACKEND-37](backends.md#BACKEND-37)), in the program's own
+words. A request that did not get through says whether it could not connect, its
 reply did not begin, or its reply went quiet past the gap in force, names the settings that change
 it where the backend has a place for them, and ends by saying that a new message continues from what
 was already done ([BACKEND-37](backends.md#BACKEND-37)), in the program's own words. It remains visible with the audit expanded

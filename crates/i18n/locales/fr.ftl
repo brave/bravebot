@@ -3749,6 +3749,8 @@ shell-stopped-not-sent = ce qu'elle a affiché avant de s'arrêter n'a pas été
 ## Pourquoi un tour a échoué
 
 failure-unauthorized = le service a refusé les identifiants
+# Dit pour un 402 et pour un refus de facturation, avec le statut après.
+failure-billing = le compte derrière la clé n'a plus de crédit ou a atteint une limite de dépenses
 failure-rate-limited = le service a demandé moins de requêtes
 failure-rate-limited-for =
     { $minutes ->
@@ -3794,7 +3796,9 @@ failure-with-attempts = { $what }, après { $attempts } tentatives
 failure-with-next = { $what }. { $next }
 failure-with-next-in-one = { $what } ; { $next }
 failure-unauthorized-next = Lancez `bravebot auth status` pour voir la connexion ou la clé utilisée, et `bravebot doctor` pour voir le point d'accès
+failure-billing-next = Ajoutez du crédit ou relevez la limite de dépenses sur la page de facturation ou de crédit du compte chez le fournisseur, et lancez `bravebot auth status` pour voir la clé utilisée
 failure-premium-key-next = Lancez `bravebot auth login brave` pour remplacer la clé premium, ou `bravebot auth logout brave` pour envoyer les requêtes au point d'accès gratuit à la place. `bravebot auth status` montre la clé utilisée
+failure-aws-sign-in-next = Lancez `{ $command }` pour vous reconnecter au compte AWS, et `bravebot auth status` pour voir la connexion utilisée
 # Dit en dernier après une limite de débit. La première phrase est pour une requête vers une entrée
 # `provider`, qui peut indiquer `maxRetries` dans ses options, la deuxième pour un compte AWS atteint
 # par les variables de niveau, qui indique le nombre dans `BRAVEBOT_BEDROCK_MAX_RETRIES`, et la

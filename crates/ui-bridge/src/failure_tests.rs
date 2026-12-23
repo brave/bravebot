@@ -771,6 +771,57 @@ fn the_window_is_sent_the_agents_line_for_a_gateways_404() {
     }
 }
 
+/// BACKEND-37: a 402 reaches the window as the agent's own line, the one the terminal says, joined
+/// into one sentence, with the status, the billing page and `bravebot auth status` as code, and no
+/// backtick, address or word of the service, whichever backend sent it.
+///
+/// The faults this rejects: no line sent for billing, which leaves the window to word a 402 from a
+/// category it has no row for, and the line sent in the terminal's two-sentence form.
+#[test]
+fn the_window_is_sent_the_agents_line_for_an_account_with_no_credit() {
+    for backend in [Some(BackendKind::Gateway), Some(BackendKind::Aichat), None] {
+        let billed = failed_with(BackendError::Attempted {
+            attempts: 1,
+            usage: None,
+            cache_misses: Default::default(),
+            context_tokens: None,
+            conceded: Default::default(),
+            backend,
+            retry_setting: RetrySetting::None,
+            idle_gap: None,
+            cause: Box::new(BackendError::from(ChatError::Egress(
+                bravebot_net::EgressError::Status {
+                    url: "https://gateway.example.invalid/v1/chat".to_string(),
+                    status: 402,
+                    retry_after: None,
+                    body: None,
+                },
+            ))),
+        });
+        assert_eq!(billed["category"], "billing", "{billed}");
+        assert_eq!(billed["status"], 402, "{billed}");
+        let said = billed["failureMessage"].as_str().unwrap_or_default();
+        assert!(
+            said.starts_with(
+                "The account behind the key has no credit or has reached a spending limit \
+                 (HTTP 402); add credit"
+            ),
+            "{billed}"
+        );
+        assert_eq!(said.matches('.').count(), 1, "not one sentence: {billed}");
+        assert!(
+            !said.contains('`') && !said.contains("invalid") && !said.contains("doctor"),
+            "{billed}"
+        );
+        assert_eq!(
+            billed["failureCodes"],
+            json!(["bravebot auth status"]),
+            "{billed}"
+        );
+        assert_eq!(billed["backend"], Value::Null, "{billed}");
+    }
+}
+
 /// BACKEND-37: the model a refused failure names is the configured name spelled and pictured the
 /// way every front end shows a name it did not choose (LAYER-3), never the person's own bytes
 /// unchanged, since a model name holding a right-to-left override or a zero-width character would

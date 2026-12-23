@@ -1477,7 +1477,9 @@ that sent the requests, the model the turn ran on, the request fields the retrie
 next step [BACKEND-37](backends.md#BACKEND-37) names, for the same reason. A recorded rate-limited
 failure ends with the next step [BACKEND-37](backends.md#BACKEND-37) names, which is `maxRetries` and `fallbackModel` for a
 request to a `provider` entry and `fallbackModel` alone for any other backend and for a wait past
-the two minutes the client sits through. A recorded transport failure says which part of the
+the two minutes the client sits through. A recorded billing failure ends with the next step
+[BACKEND-37](backends.md#BACKEND-37) names, which is to add credit or raise the spending limit on
+the billing or credit page of the account at the provider and to run `bravebot auth status`. A recorded transport failure says which part of the
 request it ended, the gap in force where the reply went quiet past it, the settings that change it
 where the backend has a place for them, and that a new message continues from what was already
 done, as [BACKEND-37](backends.md#BACKEND-37) names them. The model is the name

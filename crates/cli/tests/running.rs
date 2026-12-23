@@ -573,13 +573,19 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_account
     );
 }
 
+/// What a one-shot run says where AWS would not resolve the sign-in of the account it was given
+/// (BACKEND-37, CLI-12). Only the Unix tests run a stand-in AWS CLI, so only they use it.
+#[cfg(unix)]
+const AWS_SIGN_IN_REFUSED: &str =
+    "Run `bravebot auth login bedrock` to sign in to the AWS account again";
+
 /// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
 /// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
 /// which ends the run on the AWS sign-in of an account whose session has lapsed.
 ///
 /// Rejects a check that stops every Bedrock configuration, not only one with no model, and a named
-/// tier that never reaches Bedrock: the second run ends on the AWS CLI's own failure, which no
-/// early exit or empty diagnostic produces.
+/// tier that never reaches Bedrock: the second run ends on the refused AWS sign-in, which no early
+/// exit or empty diagnostic produces.
 #[cfg(unix)]
 #[test]
 fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
@@ -614,7 +620,7 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
         "{stdout}{stderr}"
     );
     assert!(
-        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        stderr.contains(AWS_SIGN_IN_REFUSED),
         "the run did not end on the AWS sign-in: {stdout}{stderr}"
     );
 }
@@ -652,7 +658,7 @@ fn a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_acc
     );
     assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
     assert!(
-        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        stderr.contains(AWS_SIGN_IN_REFUSED),
         "the run did not go on to the named account: {stdout}{stderr}"
     );
     assert_eq!(

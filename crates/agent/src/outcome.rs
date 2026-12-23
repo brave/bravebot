@@ -60,6 +60,10 @@ impl BackendKind {
 pub enum Category {
     /// The service would not accept the credentials the request was signed with.
     Unauthorized,
+    /// The account behind the credential has no credit or has reached a spending limit: a status
+    /// 402, or the billing failure a service reports by its code. Chosen from the status the
+    /// network layer parsed or from a closed list of codes, so nothing the service wrote is in it.
+    Billing,
     /// The service asked for fewer requests.
     RateLimited,
     /// The service was reached and could not answer.
@@ -93,6 +97,7 @@ impl Category {
     pub fn name(self) -> &'static str {
         match self {
             Self::Unauthorized => "unauthorized",
+            Self::Billing => "billing",
             Self::RateLimited => "rate-limited",
             Self::Unavailable => "unavailable",
             Self::Refused => "refused",
@@ -152,6 +157,15 @@ pub struct Diagnosis {
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). False for every failure of a
     /// request that carried no premium key, and never given to the planner.
     pub premium_key: bool,
+    /// Whether signing in to the AWS account again is what mends this failure: AWS would not
+    /// resolve the sign-in, or answered a request signed with its credentials with a 401 or 403.
+    ///
+    /// Set from the error variant and the status the network layer parsed, and never from the
+    /// text of the AWS CLI, a reply, a header or an address. False for a refused Bedrock API key,
+    /// which has no session to sign in to ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    /// A front end uses it to name the AWS sign-in in the failure line
+    /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Never given to the planner.
+    pub aws_sign_in: bool,
     /// The request fields the call left out of its later requests after the service refused them,
     /// in the order it gave them up
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -278,6 +292,7 @@ impl Diagnosis {
             retry_after: None,
             account: None,
             premium_key: false,
+            aws_sign_in: false,
             conceded: Conceded::default(),
             backend: None,
             retry_setting: RetrySetting::None,
@@ -389,6 +404,12 @@ impl Diagnosis {
     /// The same, marked as a failure of a request that carried the premium key.
     pub fn with_premium_key(mut self) -> Self {
         self.premium_key = true;
+        self
+    }
+
+    /// The same, marked as a failure that signing in to the AWS account again mends.
+    pub fn with_aws_sign_in(mut self) -> Self {
+        self.aws_sign_in = true;
         self
     }
 
@@ -1189,6 +1210,7 @@ mod tests {
     fn every_category_is_written_down_distinctly() {
         let all = [
             Category::Unauthorized,
+            Category::Billing,
             Category::RateLimited,
             Category::Unavailable,
             Category::Refused,
