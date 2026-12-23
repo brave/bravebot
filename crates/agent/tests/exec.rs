@@ -655,7 +655,7 @@ fn the_gateway_still_authenticates() {
         .iter()
         .find(|provider| provider.id == "acme")
         .expect("the block was read");
-    match acme.credential(|name| std::env::var(name).ok()) {
+    match acme.credential_reading(|name| std::env::var(name)) {
         Credential::Token(token) => assert_eq!(token.expose(), "a-live-gateway-token"),
         _ => panic!("the gateway lost its token, so withholding it broke the request"),
     }

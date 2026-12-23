@@ -1353,9 +1353,9 @@ impl Provider {
     /// The one answer `auth status`, the window and `doctor` give, so none of them can differ.
     pub fn credential_as_reported(
         &self,
-        lookup: impl Fn(&str) -> Option<String>,
+        lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     ) -> (Credential, Option<Source>) {
-        match self.credential_and_source(lookup) {
+        match self.credential_and_source_reading(lookup) {
             (Credential::NotNeeded, _) if self.is_vertex_express() => (Credential::Absent, None),
             found => found,
         }
@@ -2597,7 +2597,7 @@ impl Provider {
         })
     }
 
-    fn credential_and_source_reading(
+    pub(crate) fn credential_and_source_reading(
         &self,
         lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     ) -> (Credential, Option<Source>) {
@@ -3896,7 +3896,7 @@ mod tests {
         let express = one_entry("{}");
         assert!(express.is_vertex_express());
         assert!(matches!(
-            express.credential_as_reported(|_| None),
+            express.credential_as_reported(|_| Err(std::env::VarError::NotPresent)),
             (Credential::Absent, None)
         ));
         for header in ["authorization", "X-Goog-Api-Key"] {
@@ -3906,7 +3906,7 @@ mod tests {
             assert!(!own.is_vertex_express(), "{header}");
             assert!(
                 matches!(
-                    own.credential_as_reported(|_| None),
+                    own.credential_as_reported(|_| Err(std::env::VarError::NotPresent)),
                     (Credential::NotNeeded, None)
                 ),
                 "{header}"
@@ -3915,7 +3915,7 @@ mod tests {
         let mut stored = one_entry("{}");
         stored.stored_key = Some(Secret::new("stored-placeholder"));
         assert!(matches!(
-            stored.credential_as_reported(|_| None),
+            stored.credential_as_reported(|_| Err(std::env::VarError::NotPresent)),
             (Credential::Token(_), Some(Source::Stored))
         ));
         let project = one_entry(&format!(

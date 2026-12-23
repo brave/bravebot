@@ -1858,7 +1858,7 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
     fact(t!(doctor_endpoint), gateway_endpoint(provider));
     fact(
         t!(doctor_key_name),
-        gateway_credential(provider, |name| std::env::var(name).ok()),
+        gateway_credential(provider, |name| std::env::var(name)),
     );
     // A header the block asked for and this build does not send. Worth a line, because a gateway
     // that routes on a header it never receives answers about the request rather than about the
@@ -1956,10 +1956,10 @@ pub(crate) fn gateway_models(provider: &bravebot_config::provider::Provider) -> 
 /// wrong field is the key itself, so neither it nor any text of the file reaches the report.
 pub(crate) fn gateway_credential(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> String {
     use bravebot_config::provider::{Credential, Source};
-    if provider.needs_google_cloud_token(&lookup) {
+    if provider.needs_google_cloud_token(|name| lookup(name).ok()) {
         return t!(doctor_gateway_token_google_cloud).to_string();
     }
     match provider.credential_as_reported(lookup) {
@@ -5286,13 +5286,13 @@ mod tests {
         );
 
         let from_variable = gateway_credential(&provider, |name| match name {
-            "A_TOKEN_VARIABLE" => Some("secret-from-the-environment".to_string()),
-            _ => None,
+            "A_TOKEN_VARIABLE" => Ok("secret-from-the-environment".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
         });
         assert!(!from_variable.contains("secret-from-the-environment"));
 
         // A token written into the file is found too, and is withheld on the same footing.
-        let from_file = gateway_credential(&provider, |_| None);
+        let from_file = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
         assert!(!from_file.contains("in-the-file"));
         assert_eq!(from_variable, from_file);
     }
@@ -5325,7 +5325,7 @@ mod tests {
         let provider = configured_gateway(&block(""));
 
         std::fs::write(&file, format!("{KEY}\n")).expect("a file");
-        let found = gateway_credential(&provider, |_| None);
+        let found = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
         assert_eq!(found, t!(doctor_gateway_token_key_file));
 
         let mut said = vec![found];
@@ -5338,7 +5338,7 @@ mod tests {
                 Some(text) => std::fs::write(&file, text).expect("a file"),
                 None => std::fs::remove_file(&file).expect("a file to remove"),
             }
-            let line = gateway_credential(&provider, |_| None);
+            let line = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
             assert!(line.contains("options.keyFile"), "{line}");
             assert!(line.contains(reason), "{line}");
             assert_ne!(line, t!(doctor_gateway_token_key_file), "{line}");
@@ -5348,7 +5348,9 @@ mod tests {
         std::fs::write(&file, format!("{KEY}\n")).expect("a file");
         let with_variable = configured_gateway(&block(r#""env": ["A_TOKEN_VARIABLE"],"#));
         let from_variable = gateway_credential(&with_variable, |name| {
-            (name == "A_TOKEN_VARIABLE").then(|| "placeholder-variable-text".to_string())
+            (name == "A_TOKEN_VARIABLE")
+                .then(|| "placeholder-variable-text".to_string())
+                .ok_or(std::env::VarError::NotPresent)
         });
         assert_eq!(from_variable, t!(doctor_gateway_token));
         said.push(from_variable);
@@ -5393,8 +5395,8 @@ mod tests {
         );
 
         assert_ne!(
-            gateway_credential(&provider, |_| None),
-            gateway_credential(&provider, |_| Some("anything".to_string()))
+            gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent)),
+            gateway_credential(&provider, |_| Ok("anything".to_string()))
         );
     }
 
@@ -5416,11 +5418,11 @@ mod tests {
         );
 
         assert_eq!(
-            gateway_credential(&needs_none, |_| None),
+            gateway_credential(&needs_none, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_not_needed)
         );
         assert_eq!(
-            gateway_credential(&names_one, |_| None),
+            gateway_credential(&names_one, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "gw")
         );
     }
@@ -5433,14 +5435,14 @@ mod tests {
             r#"{"provider": {"google-vertex": {"options": {"project": "example-project-1"}}}}"#,
         );
         assert_eq!(
-            gateway_credential(&project, |_| None),
+            gateway_credential(&project, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_google_cloud)
         );
         let express = configured_gateway(
             r#"{"provider": {"google-vertex": {"env": ["GOOGLE_API_KEY"], "options": {}}}}"#,
         );
         assert_eq!(
-            gateway_credential(&express, |_| None),
+            gateway_credential(&express, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "google-vertex")
         );
     }
@@ -5453,13 +5455,13 @@ mod tests {
     fn doctor_reports_a_bare_express_block_as_missing_a_key_as_status_does() {
         let bare = configured_gateway(r#"{"provider": {"google-vertex": {}}}"#);
         assert_eq!(
-            gateway_credential(&bare, |_| None),
+            gateway_credential(&bare, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "google-vertex")
         );
         let mut stored = configured_gateway(r#"{"provider": {"google-vertex": {}}}"#);
         stored.stored_key = Some(bravebot_config::Secret::new("placeholder-stored-key"));
         assert_eq!(
-            gateway_credential(&stored, |_| None),
+            gateway_credential(&stored, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_stored)
         );
     }
@@ -5470,7 +5472,7 @@ mod tests {
     fn a_known_gateway_naming_no_credential_is_reported_as_missing_one() {
         let bare = configured_gateway(r#"{"provider": {"openai": {}}}"#);
         assert_eq!(
-            gateway_credential(&bare, |_| None),
+            gateway_credential(&bare, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "openai")
         );
     }
@@ -5642,11 +5644,11 @@ mod tests {
         );
         provider.stored_key = Some(bravebot_config::Secret::new("placeholder-stored-key"));
 
-        let stored = gateway_credential(&provider, |_| None);
+        let stored = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
         assert_eq!(stored, t!(doctor_gateway_token_stored));
         assert!(!stored.contains("placeholder-stored-key"));
         assert_eq!(
-            gateway_credential(&provider, |_| Some("from-the-environment".to_string())),
+            gateway_credential(&provider, |_| Ok("from-the-environment".to_string())),
             t!(doctor_gateway_token)
         );
     }

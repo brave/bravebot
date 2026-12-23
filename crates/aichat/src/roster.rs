@@ -88,7 +88,7 @@ pub fn ask<'config, S: Sink, U>(
         } else if !provider.models.is_empty() || provider.has_no_roster() {
             places.push(Place::Settled(Entry::Named(provider)));
         } else if scope.asks_gateway(provider) {
-            let credential = provider.credential(|name| std::env::var(name).ok());
+            let credential = provider.credential_reading(|name| std::env::var(name));
             if matches!(
                 credential,
                 Credential::Absent | Credential::KeyFileUnusable(_)
@@ -181,7 +181,7 @@ pub fn ask_streaming<'config, S: Sink, U>(
             on_settle(slot, Settled::Entry(Entry::Named(provider)));
             slot += 1;
         } else if scope.asks_gateway(provider) {
-            let credential = provider.credential(|name| std::env::var(name).ok());
+            let credential = provider.credential_reading(|name| std::env::var(name));
             if matches!(
                 credential,
                 Credential::Absent | Credential::KeyFileUnusable(_)

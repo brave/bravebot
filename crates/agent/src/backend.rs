@@ -2332,7 +2332,7 @@ fn gateway_client<'a>(
 ) -> Result<GatewayClient<'a>, BackendError> {
     let ((token, headers), access_token) = gateway_parts_or_google_token(
         provider,
-        |name| std::env::var(name).ok(),
+        |name| std::env::var(name),
         crate::google::bearer_token,
     )?;
     let client = match provider.protocol_for(model_key) {
@@ -2403,10 +2403,10 @@ type GatewayRequestParts = (
 /// [BACKEND-60]: ../../../docs/specs/backends.md#BACKEND-60
 fn gateway_request_parts(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<GatewayRequestParts, BackendError> {
     let token = gateway_token(provider, &lookup)?;
-    let headers = provider.request_headers(&lookup);
+    let headers = provider.request_headers(|name| lookup(name).ok());
     Ok((token, headers))
 }
 
@@ -2423,12 +2423,13 @@ fn gateway_request_parts(
 /// [BACKEND-65]: ../../../docs/specs/backends.md#BACKEND-65
 fn gateway_parts_or_google_token(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     google_token: impl FnOnce() -> Result<bravebot_config::Secret, BackendError>,
 ) -> Result<(GatewayRequestParts, bool), BackendError> {
-    if provider.needs_google_cloud_token(&lookup) {
+    let present = |name: &str| lookup(name).ok();
+    if provider.needs_google_cloud_token(present) {
         let token = google_token()?;
-        return Ok(((Some(token), provider.request_headers(&lookup)), true));
+        return Ok(((Some(token), provider.request_headers(present)), true));
     }
     Ok((gateway_request_parts(provider, &lookup)?, false))
 }
@@ -2537,9 +2538,9 @@ impl GatewayClient<'_> {
 /// service that reads the empty value as a bad token refuses it.
 fn gateway_token(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<Option<bravebot_config::Secret>, BackendError> {
-    match provider.credential(lookup) {
+    match provider.credential_reading(lookup) {
         Credential::Token(token) => Ok(Some(token)),
         Credential::NotNeeded => Ok(None),
         Credential::Absent => Err(BackendError::NoGatewayToken {
@@ -7367,7 +7368,7 @@ mod tests {
             let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((token, _), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || Ok(bravebot_config::Secret::new("placeholder-t")),
             )
             .expect("resolved");
@@ -7381,11 +7382,12 @@ mod tests {
     fn a_vertex_project_with_a_key_never_asks_the_cli() {
         let config = vertex_config(A_PROJECT_AND_A_KEY_VARIABLE);
         let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
-        let ((token, _), access_token) =
-            gateway_parts_or_google_token(provider, a_key_in_the_environment, || {
-                panic!("the CLI was asked although a key resolved")
-            })
-            .expect("resolved");
+        let ((token, _), access_token) = gateway_parts_or_google_token(
+            provider,
+            |name| a_key_in_the_environment(name).ok_or(std::env::VarError::NotPresent),
+            || panic!("the CLI was asked although a key resolved"),
+        )
+        .expect("resolved");
         assert_eq!(token.expect("a key").expose(), "a-key");
         assert!(!access_token);
     }
@@ -7410,7 +7412,7 @@ mod tests {
             assert!(provider.base_url.starts_with(host), "{}", provider.base_url);
             let ((token, _), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || {
                     crate::google::route_token(
                         crate::google::Held::Stored,
@@ -7460,7 +7462,7 @@ mod tests {
             let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((token, headers), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || panic!("{state}: the held account was asked"),
             )
             .expect("resolved without it");
@@ -7491,7 +7493,7 @@ mod tests {
         ] {
             let failure = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || Err(BackendError::GoogleCloud(refusal)),
             )
             .expect_err("refused");
@@ -7523,7 +7525,7 @@ mod tests {
             let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((_, _), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || panic!("{state}: the CLI was asked"),
             )
             .expect("resolved without it");
@@ -7534,8 +7536,12 @@ mod tests {
             .provider_for("z-ai/glm-4.6")
             .expect("offered")
             .provider;
-        let failure = gateway_parts_or_google_token(provider, |_| None, || panic!("asked"))
-            .expect_err("refused");
+        let failure = gateway_parts_or_google_token(
+            provider,
+            |_| Err(std::env::VarError::NotPresent),
+            || panic!("asked"),
+        )
+        .expect_err("refused");
         assert!(matches!(failure, BackendError::NoGatewayToken { .. }));
     }
 
@@ -7555,7 +7561,11 @@ mod tests {
             provider.base_url,
             "https://aiplatform.googleapis.com/v1/projects/example-project-1/locations/global/endpoints/openapi"
         );
-        let exported = |name: &str| (name == env_var::GOOGLE_API_KEY).then(|| "a-key".to_string());
+        let exported = |name: &str| {
+            (name == env_var::GOOGLE_API_KEY)
+                .then(|| "a-key".to_string())
+                .ok_or(std::env::VarError::NotPresent)
+        };
         let ((token, _), access_token) = gateway_parts_or_google_token(provider, exported, || {
             Ok(bravebot_config::Secret::new("placeholder-t"))
         })
@@ -7610,7 +7620,7 @@ mod tests {
             .expect("offered");
 
         assert!(
-            gateway_token(route.provider, |_| Some("in-the-environment".to_string()))
+            gateway_token(route.provider, |_| Ok("in-the-environment".to_string()))
                 .expect("not refused")
                 .is_none(),
             "a gateway that names no credential was given one anyway"
@@ -7640,9 +7650,61 @@ mod tests {
             .expect("offered")
             .provider;
         assert!(matches!(
-            gateway_token(provider, |_| None),
+            gateway_token(provider, |_| Err(std::env::VarError::NotPresent)),
             Err(BackendError::NoGatewayToken { .. })
         ));
+    }
+
+    /// BACKEND-16: a `{file:~/...}` whose profile directory is not text refuses the request as
+    /// that, through the same read a request uses. The text U+FFFD makes of the same bytes is a
+    /// directory, and it is not that refusal.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_profile_directory_that_is_not_text_refuses_the_request() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let config = with_providers(
+            r#"{"provider": {"gw": {
+                "options": {
+                    "baseURL": "https://example.invalid/v1",
+                    "apiKey": "{file:~/key.txt}"
+                },
+                "models": {"a-model": {}}
+            }}}"#,
+        );
+        let provider = config.provider_for("a-model").expect("offered").provider;
+        let bytes = vec![0x66, 0xff, 0x6f];
+        let not_text = |name: &str| {
+            if name == "HOME" {
+                Err(std::env::VarError::NotUnicode(
+                    std::ffi::OsString::from_vec(bytes.clone()),
+                ))
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        };
+        assert!(matches!(
+            gateway_token(provider, not_text),
+            Err(BackendError::NoGatewayKeyFile {
+                fault: bravebot_config::provider::KeyFileFault::NotText,
+                ..
+            })
+        ));
+        let lookalike = |name: &str| {
+            (name == "HOME")
+                .then(|| "f\u{fffd}o".to_string())
+                .ok_or(std::env::VarError::NotPresent)
+        };
+        assert!(
+            !matches!(
+                gateway_token(provider, lookalike),
+                Err(BackendError::NoGatewayKeyFile {
+                    fault: bravebot_config::provider::KeyFileFault::NotText,
+                    ..
+                })
+            ),
+            "the lossy rendering was refused as bytes that are not text"
+        );
     }
 
     /// BACKEND-60: a header value may be a whole-value `{env:NAME}` reference, read from the
@@ -7673,9 +7735,9 @@ mod tests {
 
         let built = |held: &'static str| {
             let (token, headers) = gateway_request_parts(provider, move |name| match name {
-                "A_TOKEN_VARIABLE" => Some("a-token".to_string()),
-                "A_HEADER_VARIABLE" => Some(held.to_string()),
-                _ => None,
+                "A_TOKEN_VARIABLE" => Ok("a-token".to_string()),
+                "A_HEADER_VARIABLE" => Ok(held.to_string()),
+                _ => Err(std::env::VarError::NotPresent),
             })
             .expect("not refused");
             let token = token

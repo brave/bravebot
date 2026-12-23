@@ -963,6 +963,7 @@ offering its models is not offering rows that fail when picked.
 `verified-by: bravebot_config::provider::a_file_reference_in_api_key_is_read_as_the_key_file`
 `verified-by: bravebot_config::provider::a_file_reference_expands_home_and_a_key_file_setting_does_not`
 `verified-by: bravebot_config::provider::a_profile_directory_that_is_not_text_is_refused_apart_from_its_lookalike`
+`verified-by: bravebot_agent::backend::a_profile_directory_that_is_not_text_refuses_the_request`
 `verified-by: bravebot_config::provider::an_env_reference_in_api_key_is_read_from_the_environment`
 `verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned`
 

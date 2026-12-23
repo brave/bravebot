@@ -1346,7 +1346,7 @@ fn unset_gateways<'a>(config: &'a Config, written: &[String]) -> Vec<&'a Provide
         .filter(|provider| written.contains(&provider.id))
         .filter(|provider| {
             matches!(
-                provider.credential(|name| std::env::var(name).ok()),
+                provider.credential_reading(|name| std::env::var(name)),
                 Credential::Absent
             )
         })
