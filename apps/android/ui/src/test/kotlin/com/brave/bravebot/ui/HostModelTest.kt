@@ -366,9 +366,15 @@ class HostModelTest {
     @Test
     fun a_connection_the_host_never_serves_does_not_hold_the_screen_from_following_the_link() {
         val harness = Harness(unserved = Int.MAX_VALUE)
+        // The model asks again while the link is Connected, which shows it would have gone on asking.
+        val until = System.nanoTime() + 5_000_000_000
+        while (harness.asked <= 1 && System.nanoTime() < until) Thread.sleep(5)
+        assertTrue("the connection was never asked for a drawer again while Connected", harness.asked > 1)
         harness.link.value = LinkState.Waiting(1000uL, false)
         assertEquals("link:Waiting", harness.state.link.status.plain())
         assertNotNull(harness.state.link.retry)
+        // The asking that was under way when the link changed may still finish. Nothing is raised when the loop
+        // stops asking, so these delays only give the 5 ms retry loop time to ask again if it were going to.
         Thread.sleep(50)
         val asked = harness.asked
         Thread.sleep(100)
