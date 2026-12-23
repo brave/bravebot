@@ -196,7 +196,7 @@ fn a_save_from_the_view_leaves_the_session_record_as_it_was() {
         named,
         "the save rewrote the untrusted record"
     );
-    let trusting = trust_everything(&folder);
+    let trusting = trust_everything(workspace.root());
     let loaded = |home: Option<&Path>| {
         memory_view::load(
             &row(Some("keeper"), folder.to_str().unwrap(), Vec::new()),
