@@ -225,6 +225,53 @@ fn inline_link(rest: &str) -> Option<(&str, &str, usize)> {
     None
 }
 
+/// Draw the destination itself so the label cannot supply a separate click target.
+/// Return the first byte after the link, leaving images and escaped brackets alone.
+fn draw_inline_link(
+    text: &str,
+    at: usize,
+    base: Style,
+    marks: Marks,
+    plain: &mut String,
+    out: &mut Vec<Span<'static>>,
+) -> Option<usize> {
+    if text.get(..at)?.ends_with(['!', '\\']) {
+        return None;
+    }
+    let (label, target, length) = inline_link(text.get(at..)?)?;
+    let path = is_one_path(target);
+    let address = !path && is_one_address(target);
+    if !path && !address {
+        // An unsupported destination must not turn a plausible label into a link.
+        plain.push_str(between(text, at, at + length));
+        return Some(at + length);
+    }
+    flush(plain, base, out);
+    let quoted = label.strip_prefix('`').and_then(|s| s.strip_suffix('`'));
+    let label = quoted.unwrap_or(label);
+    let distinct = !label.is_empty() && label != target;
+    if distinct {
+        out.push(Span::styled(format!("{label} ("), base));
+    }
+    let mut style = if path || quoted.is_some() {
+        base.fg(code())
+    } else {
+        base
+    };
+    if (path && marks.paths) || (address && marks.addresses) {
+        style = style.add_modifier(LINK_MARK);
+    }
+    out.push(Span::styled(target.to_string(), style));
+    let end = at + length;
+    if distinct {
+        out.push(Span::styled(")", base));
+    } else if text.as_bytes().get(end) == Some(&b'[') {
+        // Two adjacent destinations must not become one run on the screen.
+        plain.push(' ');
+    }
+    Some(end)
+}
+
 fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut Vec<Span<'static>>) {
     if depth == MAX_DEPTH {
         out.push(Span::styled(text.to_string(), base));
@@ -261,56 +308,18 @@ fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut Vec<Spa
                 Err(run_end) => no_address_before = run_end,
             }
         }
+        if bytes[at] == b'['
+            && let Some(end) = draw_inline_link(text, at, base, marks, &mut plain, out)
+        {
+            at = end;
+            continue;
+        }
         match bytes[at] {
-            b'[' if !text[..at].ends_with(['!', '\\'])
-                && let Some((label, target, length)) = inline_link(&text[at..]) =>
-            {
-                let path = is_one_path(target);
-                let address = !path && is_one_address(target);
-                if !path && !address {
-                    // An unsupported destination must not turn a plausible label into a link.
-                    plain.push_str(between(text, at, at + length));
-                    at += length;
-                    continue;
-                }
-                flush(&mut plain, base, out);
-                let quoted = label.strip_prefix('`').and_then(|s| s.strip_suffix('`'));
-                let label = quoted.unwrap_or(label);
-                let distinct = !label.is_empty() && label != target;
-                if distinct {
-                    out.push(Span::styled(format!("{label} ("), base));
-                }
-                let mut style = if path || quoted.is_some() {
-                    base.fg(code())
-                } else {
-                    base
-                };
-                if (path && marks.paths) || (address && marks.addresses) {
-                    style = style.add_modifier(LINK_MARK);
-                }
-                out.push(Span::styled(target.to_string(), style));
-                at += length;
-                if distinct {
-                    out.push(Span::styled(")", base));
-                } else if text[at..].starts_with('[') {
-                    // Two adjacent destinations must not become one run on the screen.
-                    plain.push(' ');
-                }
-                continue;
-            }
             b'`' => {
                 if let Some(end) = closing(text, at + 1, "`") {
                     flush(&mut plain, base, out);
-                    // Code is verbatim: markers inside it are the text, not formatting. A span
-                    // that is nothing but an address is one a click opens.
                     let quoted = between(text, at + 1, end);
-                    let mut style = base.fg(code());
-                    if marks.addresses && is_one_address(quoted) {
-                        style = style.add_modifier(ADDRESS_MARK);
-                    } else if marks.paths && is_one_path(quoted) {
-                        style = style.add_modifier(PATH_MARK);
-                    }
-                    out.push(Span::styled(quoted.to_string(), style));
+                    out.push(code_span(quoted, base, marks));
                     at = end + 1;
                     continue;
                 }
@@ -373,6 +382,17 @@ fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut Vec<Spa
     }
 
     flush(&mut plain, base, out);
+}
+
+/// Code is verbatim. Only a span consisting entirely of an address or path is clickable.
+fn code_span(quoted: &str, base: Style, marks: Marks) -> Span<'static> {
+    let mut style = base.fg(code());
+    if marks.addresses && is_one_address(quoted) {
+        style = style.add_modifier(ADDRESS_MARK);
+    } else if marks.paths && is_one_path(quoted) {
+        style = style.add_modifier(PATH_MARK);
+    }
+    Span::styled(quoted.to_string(), style)
 }
 
 /// Whether `code` is a file path and nothing else.

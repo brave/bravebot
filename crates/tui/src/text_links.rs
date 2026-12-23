@@ -454,22 +454,7 @@ pub fn scan(buffer: &mut Buffer, area: Rect, continued: &[(u16, bool)]) -> Vec<F
                 Target::Path(path)
             }
         };
-        if chain.kind != Kind::Path {
-            for &(row, from, to) in &chain.cells {
-                for column in from..to {
-                    buffer[(column, row)]
-                        .set_style(Style::default().add_modifier(Modifier::UNDERLINED));
-                }
-                // OSC 8 repeats the URL in every cell. Bound that cost, and only send
-                // validated web URLs. File clicks must go through the workspace checks.
-                if chain.kind == Kind::Markdown
-                    && matches!(target, Target::Address(_))
-                    && chain.text.len() <= 1024
-                {
-                    crate::hyperlink::link(buffer, from, row, to - from, &chain.text);
-                }
-            }
-        }
+        style_link(buffer, &chain, &target);
         found.push(Found {
             target,
             drawn: chain.text,
@@ -477,6 +462,26 @@ pub fn scan(buffer: &mut Buffer, area: Rect, continued: &[(u16, bool)]) -> Vec<F
         });
     }
     found
+}
+
+/// Style only a link whose entire destination survived wrapping and validation.
+fn style_link(buffer: &mut Buffer, chain: &Chain, target: &Target) {
+    if chain.kind == Kind::Path {
+        return;
+    }
+    for &(row, from, to) in &chain.cells {
+        for column in from..to {
+            buffer[(column, row)].set_style(Style::default().add_modifier(Modifier::UNDERLINED));
+        }
+        // OSC 8 repeats the URL in every cell. Bound that cost, and only send
+        // validated web URLs. File clicks must go through the workspace checks.
+        if chain.kind == Kind::Markdown
+            && matches!(target, Target::Address(_))
+            && chain.text.len() <= 1024
+        {
+            crate::hyperlink::link(buffer, from, row, to - from, &chain.text);
+        }
+    }
 }
 
 /// What the mark on a cell says, if it carries one.
