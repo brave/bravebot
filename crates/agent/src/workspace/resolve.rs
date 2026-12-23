@@ -898,9 +898,10 @@ impl Workspace {
     /// The directory to open is `resolved` itself where it is a directory, and the directory it is
     /// in for a file or for a name nothing is at yet. A directory that is or lies inside a
     /// credential location or a persistence location is refused by
-    /// [`Workspace::resolve_directory`], so none is offered, and the remedy says which of the two it
-    /// is ([`Remedy::Credential`], [`Remedy::Persistence`]). The warning about checkouts is asked
-    /// of that directory.
+    /// [`Workspace::resolve_directory`], so none is offered, and the remedy says which of the two
+    /// it is, and whether `resolved` names the location itself ([`Remedy::Credential`],
+    /// [`Remedy::CredentialItself`], [`Remedy::Persistence`], [`Remedy::PersistenceItself`]). The
+    /// warning about checkouts is asked of that directory.
     fn remedy_outside(&self, resolved: &Path) -> Remedy {
         if resolved.starts_with(&self.root) {
             return Remedy::Inside;
@@ -920,14 +921,22 @@ impl Workspace {
                 home,
                 self.state.as_deref(),
             ) {
-                Some(Remedy::Credential)
+                Some(if itself {
+                    Remedy::CredentialItself
+                } else {
+                    Remedy::Credential
+                })
             } else if bravebot_sandbox::rules::inside_a_persistence_location(directory, home) {
-                Some(Remedy::Persistence)
+                Some(if itself {
+                    Remedy::PersistenceItself
+                } else {
+                    Remedy::Persistence
+                })
             } else {
                 None
             };
             if let Some(held_back) = held_back {
-                return if itself { Remedy::Nothing } else { held_back };
+                return held_back;
             }
         }
         let ends_checkouts = to_open.is_some_and(|directory| self.ends_checkouts(directory));
