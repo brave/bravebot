@@ -510,10 +510,9 @@ mod tests {
     /// of a long file or of a log still being written. A fixed page of 100,000 characters sent whole
     /// is carried by every later request of the turn.
     ///
-    /// Rejects: the unconditional "read a whole file" the prompt used to give, which sends the planner
-    /// to read a file of any size whole; a size limit left out of the copy a turn with a shorter tool
-    /// list gets; and a prompt that gives the limit without naming `offset` and `limit` as the way
-    /// to read less.
+    /// Rejects: a prompt that tells the planner to read a whole file at any size; a size limit left
+    /// out of the copy a turn with a shorter tool list gets; and a prompt that gives the limit
+    /// without naming `offset` and `limit` as the way to read less.
     #[test]
     fn the_planner_is_told_to_read_a_long_file_or_a_growing_log_by_range() {
         use super::planning;

@@ -1195,10 +1195,8 @@ any size. A turn not offered `read_file` is given neither sentence
 
 **Why.** A page of [READ-2](tools/read-file.md#READ-2) holds up to 100,000 characters, and a
 conversation is sent whole with every request, so one page read when a range would answer is paid for
-again on every later round of the turn. A planner told to read whole files read an 87,642-character
-script after a search had already found the lines it needed, and a log that a build was still writing
-in 67,027 characters; each stayed in 27 and 37 later requests. The limit is a sentence in the prompt
-and not a refusal, so a planner may still read a long file whole where it needs all of it.
+again on every later round of the turn. The limit is a sentence in the prompt and not a refusal, so a
+planner may still read a long file whole where it needs all of it.
 
 **Known costs.** 300 lines is chosen and not measured. The prompt gives no size, so the planner
 learns a file's length only by reading it, searching it or listing it, and may still read a long file
