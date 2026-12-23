@@ -694,7 +694,10 @@ delegated task's result is not among them, because it passed the release gate on
 sent to, and a replay is not a release. A task the voice model handed over before the connection ended is
 not answered into the new session, whose model never made the call: the person is told that the result was
 not spoken. That holds for a result the session had already taken from its command queue and was holding
-until no response was being generated, as for one still in the queue. The replay asks for no reply, so the
+until no response was being generated, as for one still in the queue. An answer to a `cancel_task` call of the
+lost session is not sent to the new one either, for the same reason: the new session never made the call. The
+flag that the person is speaking is cleared on reconnect, since the speech-stopped event of the lost connection
+never arrives and a stale flag would hold every status sentence on the new one. The replay asks for no reply, so the
 new session does not speak before the person does.
 
 `verified-by: bravebot_net::websocket::a_close_frame_reaches_the_caller_with_its_code_and_reason`
@@ -711,6 +714,8 @@ new session does not speak before the person does.
 `verified-by: bravebot_voice::session::a_dropped_connection_is_reopened_and_the_conversation_is_replayed_into_it`
 `verified-by: bravebot_voice::session::a_task_result_for_a_replaced_session_is_not_sent_to_the_new_one`
 `verified-by: bravebot_voice::session::a_task_result_held_back_by_a_response_is_not_sent_to_the_replacement_session`
+`verified-by: bravebot_voice::session::an_answer_to_a_cancel_call_of_a_replaced_session_is_not_sent_to_the_new_one`
+`verified-by: bravebot_voice::session::a_status_sentence_is_said_on_a_new_connection_after_a_drop_mid_speech`
 `verified-by: bravebot_voice::heard::answers_held_for_a_replaced_session_are_dropped_and_task_results_counted`
 `verified-by: bravebot_voice::session::a_session_that_cannot_reconnect_gives_up_after_its_attempts_and_says_so`
 `verified-by: bravebot_voice::session::a_stop_while_waiting_to_reconnect_ends_the_session_without_another_attempt`
