@@ -2020,7 +2020,7 @@ in it is not a tool, so a typo is not read as a smaller list than its author mea
 twice, the last is used. Both are refused with `--mode manifest`, whose steps are planned and run
 from the plan, with `--bg`, which starts the session in another process that would not carry them,
 and with `doctor`, `update`, `auth`, `mcp`, `permissions`, `sessions`, `stats`, `schedule`, `skill`, `trigger`,
-`attach`, `reply`, `import-leo-creds`,
+`attach`, `reply`, `logs`, `import-leo-creds`,
 `import-providers`, `completion`, `shell-init` and `acp`, which start neither a session nor a task.
 `bug-report` is not refused beside either flag.
 
@@ -3174,7 +3174,7 @@ The `bravebot-acp` program stays, because the tests of the loop start it.
 `verified-by: bravebot_cli::acp::acp_treats_an_option_never_offered_as_a_refusal`
 `verified-by: bravebot_cli::acp::acp_ending_its_input_with_a_question_waiting_writes_nothing_and_exits`
 `verified-by: bravebot_cli::acp::acp_waits_for_the_end_of_an_open_session_before_it_exits`
-`verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+`verified-by: bravebot_cli::flags::exactly_the_nineteen_commands_that_start_no_session_are_named`
 
 <a id="CLI-40"></a>
 ### CLI-40: `--issue <url>` and `--pr <url>` give the session the command line opens its links
@@ -3318,7 +3318,7 @@ program named at `add`, and nothing is sent back to a run.
 `verified-by: bravebot_schedule::calendar::a_day_and_a_weekday_that_are_both_restricted_run_on_either`
 `verified-by: bravebot_schedule::calendar::a_plist_for_more_times_than_the_limit_is_refused`
 `verified-by: bravebot_schedule::calendar::a_service_quotes_the_program_and_doubles_what_systemd_would_expand`
-`verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+`verified-by: bravebot_cli::flags::exactly_the_nineteen_commands_that_start_no_session_are_named`
 
 <a id="CLI-43"></a>
 ### CLI-43: `trigger` registers a prompt for an event and runs it when a signed delivery arrives
@@ -3340,7 +3340,7 @@ do or what it is told.
 `verified-by: bravebot_cli::trigger::add_takes_the_prompt_after_double_dash_and_no_payload_filter`
 `verified-by: bravebot_cli::running::trigger_add_prints_the_secret_once_and_list_and_remove_keep_to_it`
 `verified-by: bravebot_cli::running::a_signed_delivery_starts_the_prompt_and_the_planner_never_sees_the_body`
-`verified-by: bravebot_cli::flags::exactly_the_eighteen_commands_that_start_no_session_are_named`
+`verified-by: bravebot_cli::flags::exactly_the_nineteen_commands_that_start_no_session_are_named`
 
 <a id="CLI-44"></a>
 ### CLI-44: `stats compare` sets recorded runs of different swarm sizes side by side, for the same confirmed milestone

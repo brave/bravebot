@@ -39,6 +39,7 @@ mod audio_macos;
 )]
 mod audio_windows;
 pub mod config;
+mod heard;
 pub mod openai;
 pub(crate) mod playback;
 pub mod provider;
@@ -51,6 +52,7 @@ pub use config::{
     VoiceConfig, VoiceConfigError, VoiceProviderKind, provider_in, resolve_voice_config,
     resolve_voice_config_in,
 };
+pub use heard::{HEARD_MAX_CHARS, Said};
 pub use openai::OpenAiRealtime;
 pub use provider::{
     ClientCommand, ContextItem, ContextRole, ProviderEvent, VoiceError, VoiceProvider,

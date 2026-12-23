@@ -584,6 +584,7 @@ fn said(said: &Said) -> Value {
         Said::Composed {
             why:
                 Composed::ToolResult
+                | Composed::VettedText
                 | Composed::Resumed
                 | Composed::Summary
                 | Composed::Imported

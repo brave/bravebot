@@ -1289,16 +1289,23 @@ or at the start of the line, or after `*`, `_`, `~`, `(`, `[`, `<`, `"` or `'`. 
 blank, `<`, `>`, `"` or backtick, or to the `](` that ends the text of a markdown link and opens its
 target, less the punctuation a sentence puts after it (`.`, `,`, `:`, `;`, `!`, `?`, `'`, `*`, `_`, `~`)
 and a closing bracket with no opening one before it. So `(https://example.test/a)` is the address
-inside the brackets, `https://example.test/a_(b)` is the whole, and
-`[https://example.test/a](https://example.test/a)` holds two addresses, the text and the target. It has
-a host, which starts with a letter or a digit, and is printable ASCII throughout, with no
-backslash: a run with any other character in it, such as a letter with an accent or a direction
+inside the brackets and `https://example.test/a_(b)` is the whole. An address has a host that starts
+with a letter or a digit. It uses printable ASCII throughout and excludes backslashes. A run
+with any other character in it, such as a letter with an accent or a direction
 override, is not an address at all, since what follows could be a lookalike of the host or hide it. A
 browser reads a backslash as a slash, so the host of `https://evil.test\.github.com/` is `evil.test`
 and not what it reads like. An address naming a user,
 as in `https://github.com@example.test/`, is not one, because the part a person reads first is not the
 host. A span of inline code is an address when it holds nothing else. What is inside an address is not
 markdown.
+
+A simple inline Markdown link shows its destination once. A different label precedes the
+destination, as in `guide (https://example.test/guide)`. Only the destination is a target.
+Two destinations that would touch after formatting are separated by a space so each stays
+a separate click target and a separate entry in `/open`.
+A label that looks like a path or address adds no target of its own, even when the destination
+is refused. A complete, accepted web destination of at most 1024 bytes also gets an OSC 8 link
+to the visible URL. The limit bounds the cost of repeating the URL in each terminal cell.
 
 What opens is what the cells show. The matcher marks the characters of an address as it styles a
 line, the frame is drawn, and the marks are read off the cells the widget put them in. The address is
@@ -1350,6 +1357,9 @@ they read or the exact address, and nothing in the address.
 `verified-by: bravebot_tui::link_clicks::an_address_outside_the_assistants_words_is_not_a_link`
 `verified-by: bravebot_tui::link_clicks::an_address_in_a_table_cell_is_not_a_link`
 `verified-by: bravebot_tui::link_clicks::an_address_the_opener_would_refuse_is_not_a_link`
+`verified-by: bravebot_tui::link_clicks::a_long_markdown_address_loses_only_the_terminal_link_above_1024_bytes`
+`verified-by: bravebot_tui::link_clicks::a_markdown_label_cannot_redirect_a_click_or_add_a_second_target`
+`verified-by: bravebot_tui::link_clicks::unsupported_markdown_targets_do_not_link_the_label_or_emit_terminal_links`
 `verified-by: bravebot_tui::link_clicks::an_address_is_underlined_and_no_mark_reaches_the_terminal`
 `verified-by: bravebot_tui::link_clicks::what_a_click_opens_is_what_the_screen_shows_underlined_everywhere`
 `verified-by: bravebot_tui::link_clicks::a_link_that_is_covered_or_whose_screen_is_something_else_opens_nothing`
@@ -1447,8 +1457,11 @@ lines are shown at the end of the transcript and a running turn is drawing there
 
 A path is text on the screen, found as an address is ([MOUSE-40](#MOUSE-40)): the matcher marks it,
 the scan reads the marks off the cells, and what a click acts on is the characters those cells show,
-joined across the rows of one wrapped line, and none of it underlined, since whether a name is a file
-is not known until it is opened. A row the wrap left one cell short because the next character is wide
+joined across the rows of one wrapped line. An explicit Markdown file link is underlined.
+`[README.md](README.md)` draws one `README.md` and gives `/open` one entry. A different label stays
+visible as for a web link. File clicks go through the session's path checks, with no terminal
+`file:` URI. A path inferred from prose stays unadorned, since whether it names a file is only
+known when it is opened. A row the wrap left one cell short because the next character is wide
 goes on into the next row as a row that ends in the last column does. A span of inline code is one when it holds nothing else. A path is
 made of letters and digits, `_`, `-`, `.`, `/`, `+` and `@`, in at most 1024 bytes, with a character
 that is not printable ASCII allowed where it is a letter or a digit. It has no `..` anywhere in it
@@ -1514,6 +1527,8 @@ click reads the place after it and otherwise whole, so one a click could not rea
 with a blank in it, can be shown too. `@src/main.rs` in a prompt sends the file to the planner
 ([NAME-1](naming-files.md#NAME-1)), which is a different act.
 
+`verified-by: bravebot_tui::link_clicks::a_markdown_filename_is_one_visible_link_for_preview_edit_and_open`
+`verified-by: bravebot_tui::markdown::inline_links_keep_the_destination_visible_in_plain_text_too`
 `verified-by: bravebot_tui::link_clicks::a_click_on_a_path_waits_for_a_second_press_and_then_asks_for_the_file`
 `verified-by: bravebot_tui::link_clicks::a_double_click_on_a_path_selects_a_word_and_shows_nothing`
 `verified-by: bravebot_tui::link_clicks::a_click_that_waited_far_too_long_is_not_carried_out`

@@ -34,6 +34,7 @@ round are run when the planner asks for several together. What the note under a 
 about refusals. What a turn that answers with tasks still open in the planner's list does about
 them. What the planner is told when a turn ends in a failure. What a limit a person gave a run does to it.
 What the prompt tells a person-watched turn about asking only what the request itself does not already answer.
+What the prompt tells a planner about reading a whole file against reading a range of it.
 
 ## Clauses
 
@@ -1182,3 +1183,23 @@ sentences where the parent has them, as the shared request prefix
 [DELEGATE-35](delegation.md#DELEGATE-35) describes.
 
 `verified-by: bravebot_agent::turn::the_planner_is_told_not_to_ask_what_the_request_already_answered`
+
+<a id="TURN-18"></a>
+### TURN-18: the planner is told to read a whole file only while it is short
+
+The batching paragraph of the system prompt, in `PLANNING` and in the copy `planning` builds for a
+turn offered `read_file`, says to read a file of up to 300 lines whole, and to read a longer file, or a
+log still being written, by `offset` and `limit`. It does not tell the planner to read a whole file at
+any size. A turn not offered `read_file` is given neither sentence
+([TOOL-6](tools/tool-surface.md#TOOL-6)).
+
+**Why.** A page of [READ-2](tools/read-file.md#READ-2) holds up to 100,000 characters, and a
+conversation is sent whole with every request, so one page read when a range would answer is paid for
+again on every later round of the turn. The limit is a sentence in the prompt and not a refusal, so a
+planner may still read a long file whole where it needs all of it.
+
+**Known costs.** 300 lines is chosen and not measured. The prompt gives no size, so the planner
+learns a file's length only by reading it, searching it or listing it, and may still read a long file
+whole when it has not looked first.
+
+`verified-by: bravebot_agent::turn::prompts::the_planner_is_told_to_read_a_long_file_or_a_growing_log_by_range`
