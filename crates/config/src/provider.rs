@@ -3079,6 +3079,7 @@ fn bedrock_entries(value: Option<&serde_json::Value>) -> Vec<crate::bedrock::Ent
     };
     block
         .iter()
+        .filter(|(id, _)| refused_model_id(id).is_none())
         .map(|(id, entry)| {
             // A value met while iterating the block, with no key to look it up by.
             let entry = entry.as_object();
@@ -3105,6 +3106,7 @@ fn bedrock_rates(value: Option<&serde_json::Value>) -> Vec<(String, RequestsPerM
     };
     block
         .iter()
+        .filter(|(id, _)| refused_model_id(id).is_none())
         .filter_map(|(id, entry)| {
             // A value met while iterating the block, with no key to look it up by.
             let entry = entry.as_object();
@@ -4712,14 +4714,18 @@ mod tests {
     }
 
     /// BACKEND-80: a model id an AWS entry refuses is still named. The block loads, so the gateway
-    /// report is the only place that fault is printed.
+    /// report is the only place that fault is printed. The account does not offer the braces.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_aws_block_names_a_refused_model() {
         let provider = one(r#"{"provider": {"amazon-bedrock": {
                 "options": {"region": "us-west-2"},
                 "models": {"{env:MODEL}": {}}
             }}}"#);
         assert!(provider.models.is_empty());
+        let bedrock = provider.bedrock.as_ref().expect("an AWS account");
+        assert!(bedrock.models().is_empty());
+        assert!(!bedrock.offers("{env:MODEL}"));
         assert!(
             provider
                 .value_faults
