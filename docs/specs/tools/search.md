@@ -604,6 +604,7 @@ result that found matches says the answer may be partial. `repo_map` does not re
 `verified-by: bravebot_agent::tools::tests::editing::a_search_counts_the_links_it_did_not_enter_and_does_not_name_them`
 `verified-by: bravebot_agent::turn::sentences::links_not_entered_are_counted_beside_the_reference_and_no_note_means_none`
 `verified-by: bravebot_agent::tools::tests::glob_arguments::list_files_names_every_directory_its_walk_skips`
+`verified-by: bravebot_agent::workspace::a_search_does_not_follow_a_directory_swapped_for_a_link_after_the_walk`
 
 <a id="SEARCH-15"></a>
 ### SEARCH-15: a directory that matches nothing is searched as the one that differs from it in the kind of space

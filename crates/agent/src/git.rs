@@ -341,11 +341,11 @@ impl Repository {
             &["config", "config.worktree"]
         };
         for name in configs {
-            if let Some(bytes) = read_if_present(&git_dir.join(name))? {
+            if let Some(bytes) = read_if_present(git_dir, name)? {
                 check_config(&bytes)?;
             }
         }
-        if let Some(bytes) = read_if_present(&git_dir.join("packed-refs"))?
+        if let Some(bytes) = read_if_present(git_dir, "packed-refs")?
             && bytes
                 .split(|b| *b == b'\n')
                 .any(|line| line.windows(14).any(|w| w == b" refs/replace/"))
@@ -363,7 +363,7 @@ impl Repository {
         };
         let objects = Objects::open(git_dir)?;
         let mut shallow = HashSet::new();
-        if let Some(bytes) = read_if_present(&git_dir.join("shallow"))? {
+        if let Some(bytes) = read_if_present(git_dir, "shallow")? {
             for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
                 let id = ObjectId::from_hex(line).map_err(|_| Declined::Unreadable)?;
                 shallow.insert(id);
@@ -938,6 +938,93 @@ mod tests {
             survey(&whole.repo.git, Query::Log, later()),
             Err(Declined::Linked)
         );
+    }
+
+    /// GIT-8. A directory under `.git` the survey checked, replaced with a link to a directory
+    /// outside after the survey and before the read, is declined as a link and not read through:
+    /// the stash reflog under `logs`, `info/exclude` under `info`, and the index. Rejects a read of
+    /// the joined path by name, which follows the link and lists the stash message from outside.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_under_git_swapped_for_a_link_after_the_survey_is_declined() {
+        let outside = crate::testutil::scratch_dir(&format!(
+            "bravebot-git-swap-outside-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&outside).ok();
+        std::fs::create_dir_all(outside.join("refs")).expect("outside");
+
+        let h = history("swap-logs");
+        stash(&h.repo, &[(h.first, "On main: inside")]);
+        survey(&h.repo.git, Query::Stashes, later()).expect("surveyed");
+        let first = h.first.to_hex().to_string();
+        std::fs::write(
+            outside.join("refs/stash"),
+            format!(
+                "{} {first} t <t@t> {T1} +0000\tSECRET outside\n",
+                "0".repeat(40)
+            ),
+        )
+        .expect("outside stash");
+        std::fs::rename(h.repo.git.join("logs"), h.repo.root.join("logs.moved")).expect("moved");
+        std::os::unix::fs::symlink(&outside, h.repo.git.join("logs")).expect("link");
+        let answer = Repository::open(&h.repo.git)
+            .and_then(|repo| repo.answer(&request(Query::Stashes, None, None), &|_| false));
+        assert_eq!(answer.map(|a| a.text), Err(Declined::Linked));
+
+        let h = history("swap-info");
+        h.repo.put("info/exclude", "nothing\n");
+        survey(&h.repo.git, Query::Status, later()).expect("surveyed");
+        std::fs::write(outside.join("exclude"), "*\n").expect("outside exclude");
+        std::fs::rename(h.repo.git.join("info"), h.repo.root.join("info.moved")).expect("moved");
+        std::os::unix::fs::symlink(&outside, h.repo.git.join("info")).expect("link");
+        let answer = Repository::open(&h.repo.git)
+            .and_then(|repo| repo.answer(&request(Query::Status, None, None), &|_| false));
+        assert_eq!(answer.map(|a| a.text), Err(Declined::Linked));
+
+        let h = history("swap-index");
+        survey(&h.repo.git, Query::Status, later()).expect("surveyed");
+        std::fs::write(outside.join("index"), "DIRC outside").expect("outside index");
+        std::os::unix::fs::symlink(outside.join("index"), h.repo.git.join("index")).expect("link");
+        let answer = Repository::open(&h.repo.git)
+            .and_then(|repo| repo.answer(&request(Query::Status, None, None), &|_| false));
+        assert_eq!(answer.map(|a| a.text), Err(Declined::Linked));
+
+        std::fs::remove_dir_all(&outside).ok();
+    }
+
+    /// GIT-8. A directory under `refs` the survey listed, replaced with a link to a directory
+    /// outside before the read lists it, is declined as a link, and no tag from outside is
+    /// listed. Rejects a walk that lists the joined path by name, which follows the link.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_under_refs_swapped_for_a_link_before_the_walk_lists_it_is_declined() {
+        let h = history("swap-refs-walk");
+        survey(&h.repo.git, Query::Tags, later()).expect("surveyed");
+        let outside = h.repo.root.with_file_name("swap-refs-walk-outside");
+        std::fs::remove_dir_all(&outside).ok();
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(
+            outside.join("v9-outside"),
+            format!("{}\n", h.first.to_hex()),
+        )
+        .expect("outside tag");
+        std::fs::create_dir_all(h.repo.git.join("refs/tags")).expect("tags");
+        let git = h.repo.git.clone();
+        let target = outside.clone();
+        let swapped = std::cell::Cell::new(false);
+        let _held = crate::git::status::hold_listings(move |dir| {
+            if dir == "refs/tags" && !swapped.replace(true) {
+                std::fs::rename(git.join("refs/tags"), git.join("tags.moved")).expect("moved");
+                std::os::unix::fs::symlink(&target, git.join("refs/tags")).expect("link");
+            }
+        });
+        let answer = Repository::open(&h.repo.git)
+            .and_then(|repo| repo.answer(&request(Query::Tags, None, None), &|_| false));
+        std::fs::remove_dir_all(&outside).ok();
+        assert_eq!(answer.map(|a| a.text), Err(Declined::Linked));
     }
 
     /// git reads these keys to decide what a repository means: another file's configuration, a
@@ -4768,6 +4855,38 @@ mod tests {
             assert_eq!(text(&repo), "?? notes/\n?? vendor/\n");
         }
 
+        /// GIT-8. A tracked directory the status walk listed as a directory, replaced with a link to a
+        /// directory outside before the walk lists it, is declined as a link, and no name from
+        /// outside is listed. Rejects a listing of the joined path by name, which follows the link
+        /// and prints `?? dir/secret.txt` from outside.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_directory_swapped_for_a_link_before_the_status_lists_it_is_declined() {
+            let repo = Repo::new("status-list-swap");
+            let outside = repo.root.with_file_name("status-list-swap-outside");
+            std::fs::remove_dir_all(&outside).ok();
+            std::fs::create_dir_all(&outside).expect("outside");
+            std::fs::write(outside.join("secret.txt"), "outside\n").expect("outside file");
+            let four = repo.blob("four\n");
+            commit(&repo, &[("dir/d.txt", four)]);
+            write(&repo, "dir/d.txt", "four\n");
+            index(&repo, &[("dir/d.txt", FILE, four, 0, false)]);
+            assert_eq!(text(&repo), CLEAN);
+
+            let root = repo.root.clone();
+            let target = outside.clone();
+            let swapped = std::cell::Cell::new(false);
+            let _held = crate::git::status::hold_listings(move |dir| {
+                if dir == "dir" && !swapped.replace(true) {
+                    std::fs::rename(root.join("dir"), root.join("dir.moved")).expect("moved");
+                    std::os::unix::fs::symlink(&target, root.join("dir")).expect("link");
+                }
+            });
+            let answer = status(&repo, None).map(|answer| answer.text);
+            std::fs::remove_dir_all(&outside).ok();
+            assert_eq!(answer, Err(Declined::Linked));
+        }
+
         #[test]
         fn a_changed_executable_bit_is_a_change() {
             use std::os::unix::fs::PermissionsExt;
@@ -6723,6 +6842,97 @@ mod tests {
             );
         }
 
+        /// CHECKOUT-23. A directory of a new checkout replaced with a link to a directory outside
+        /// after the checkout made it and before the file under it is created is not written
+        /// through: the checkout is refused and nothing is created outside. The regression it
+        /// rejects: an entry created by its joined path, which follows the link.
+        #[cfg(unix)]
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_directory_swapped_for_a_link_while_a_checkout_is_written_is_not_written_through() {
+            use crate::git::checkout::make_with;
+            let repo = Repo::new("checkout-put-swapped");
+            let lib = repo.blob("pub fn f() {}\n");
+            let src = repo.tree(&[("100644", "lib.rs", lib)]);
+            committed(&repo, &[("40000", "src", src)]);
+            let out = target(&repo);
+            let elsewhere = repo.root.join("elsewhere");
+            std::fs::create_dir(&elsewhere).expect("elsewhere");
+            let src_dir = out.join("src");
+            let mut swapped = false;
+            survey(&repo.git, Query::Status, later()).expect("surveyed");
+            let made = make_with(
+                (&repo.git, &out, "c1"),
+                (&|_| false, &|_| true),
+                Bound::FIXED,
+                false,
+                &mut |at| {
+                    if at == src_dir.join("lib.rs") && !swapped {
+                        std::fs::remove_dir(&src_dir).expect("remove src");
+                        std::os::unix::fs::symlink(&elsewhere, &src_dir).expect("link src");
+                        swapped = true;
+                    }
+                },
+            );
+            assert!(swapped, "the checkout never came to src/lib.rs");
+            assert!(made.is_err(), "the checkout was made through a link");
+            let outside: Vec<_> = std::fs::read_dir(&elsewhere)
+                .expect("listed")
+                .flatten()
+                .map(|entry| entry.file_name())
+                .collect();
+            assert!(outside.is_empty(), "written through a link: {outside:?}");
+        }
+
+        /// CHECKOUT-23. A directory of the checkout replaced by a link to a directory outside after
+        /// a carry checked it and before it went in is not written through, and a file is not taken
+        /// out through it. The regression it rejects: a carry or a removal made by path, which
+        /// follows the link.
+        #[cfg(unix)]
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_directory_swapped_for_a_link_during_a_carry_is_not_written_or_removed_through() {
+            use crate::git::checkout::{carry_with, uncarry_with};
+            let repo = made_with_files("carry-swapped");
+            let out = target(&repo);
+            let elsewhere = repo.root.join("elsewhere");
+            std::fs::create_dir(&elsewhere).expect("elsewhere");
+            std::fs::write(elsewhere.join("page.md"), "kept").expect("kept");
+            let docs = out.join("docs");
+            let swap = |at: &std::path::Path| {
+                if at == docs && !docs.is_symlink() {
+                    std::fs::remove_dir_all(&docs).expect("remove docs");
+                    std::os::unix::fs::symlink(&elsewhere, &docs).expect("link docs");
+                }
+            };
+            let carried = carry_with(
+                &out,
+                "docs/new.md",
+                &mut "x".as_bytes(),
+                false,
+                100,
+                &mut |at| swap(at),
+            );
+            assert!(carried.is_err(), "the carry answered {carried:?}");
+            let outside: Vec<_> = std::fs::read_dir(&elsewhere)
+                .expect("listed")
+                .flatten()
+                .map(|entry| entry.file_name())
+                .collect();
+            assert_eq!(outside, ["page.md"], "a file was written through a link");
+
+            std::fs::remove_file(&docs).expect("unlink");
+            std::fs::create_dir(&docs).expect("docs again");
+            std::fs::write(docs.join("page.md"), "page").expect("page again");
+            let removed = uncarry_with(&out, "docs/page.md", &mut |at| swap(at));
+            assert!(removed.is_err(), "the removal answered {removed:?}");
+            assert_eq!(
+                std::fs::read_to_string(elsewhere.join("page.md")).expect("outside file"),
+                "kept",
+                "a file was removed through a link"
+            );
+        }
+
         /// Removing a checkout takes its directory and its entry and no other entry, and goes
         /// through no link.
         #[test]
@@ -7198,6 +7408,36 @@ mod tests {
                     );
                 }
             }
+        }
+
+        /// CHECKOUT-15. A directory in a checkout that the walk listed as a directory, replaced
+        /// with a link to a large directory outside before the walk lists it, is not measured, and
+        /// the size says it is a lower bound. Rejects a listing of the joined path by name, which
+        /// follows the link and counts the four megabytes outside as whole.
+        #[cfg(unix)]
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_directory_in_a_checkout_swapped_for_a_link_before_it_is_measured_is_not_counted() {
+            let repo = Repo::new("measured-swap");
+            let checkout = target(&repo);
+            std::fs::create_dir_all(checkout.join("dir")).expect("dir");
+            std::fs::write(checkout.join("dir/small"), "x").expect("small");
+            let outside = repo.root.join("outside");
+            std::fs::create_dir_all(&outside).expect("outside");
+            std::fs::write(outside.join("big"), incompressible(4 * MEGABYTE)).expect("big");
+
+            let at = checkout.clone();
+            let target = outside.clone();
+            let swapped = std::cell::Cell::new(false);
+            let _held = crate::git::status::hold_listings(move |dir| {
+                if dir == "dir" && !swapped.replace(true) {
+                    std::fs::rename(at.join("dir"), at.join("dir.moved")).expect("moved");
+                    std::os::unix::fs::symlink(&target, at.join("dir")).expect("link");
+                }
+            });
+            let swapped = measured(&checkout);
+            assert!(swapped.bytes < MEGABYTE, "{swapped:?}");
+            assert!(!swapped.whole, "{swapped:?}");
         }
 
         /// CHECKOUT-18. A size is spelled in kilobytes, rounded up, under a megabyte, megabytes

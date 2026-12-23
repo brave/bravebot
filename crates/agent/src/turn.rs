@@ -5457,6 +5457,7 @@ where
             // Set where a skill's text was shown, so the result is tagged with it.
             let mut skill_shown: Option<String> = None;
             let mut message_sent: Option<Composed> = None;
+            let mut vetted_text = false;
             // Set in each arm below, where the presentation that decides it is in scope.
             let result_from: Provenance;
             // A listing whose call asked to read, where the mode or a check answers vet_content,
@@ -6054,6 +6055,7 @@ where
                         shown_window = true;
                         skill_shown = output.skill.clone();
                         message_sent = output.message_sent.clone();
+                        vetted_text = output.vetted_text;
                         // After the sample rather than in the middle of it, where the
                         // notice naming what went is: what wrote that notice dropped the
                         // bytes and does not know the slot they were kept in.
@@ -6404,6 +6406,9 @@ where
                         (None, Some(sent)) => {
                             conversation.push_message_result(result, sent, result_from)
                         }
+                        (None, None) if vetted_text => {
+                            conversation.push_vetted_text_result(result, result_from)
+                        }
                         (None, None) => conversation.push_from(result, result_from),
                     }
                     if shown_window && let Some(window) = output.window.take() {
@@ -6415,7 +6420,10 @@ where
                 }
                 None => conversation.push_composed_from(
                     Message::user(body),
-                    Composed::ToolResult,
+                    match vetted_text {
+                        true => Composed::VettedText,
+                        false => Composed::ToolResult,
+                    },
                     result_from,
                 ),
             }

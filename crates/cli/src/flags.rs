@@ -57,7 +57,7 @@ pub(crate) const TASK_FLAGS: [&str; 22] = [
 
 /// The commands that start neither a session nor a task, so a flag that shapes one is refused
 /// beside them rather than taken and ignored, for the reason CLI-13 gives about a settings file.
-const NON_SESSION_COMMANDS: [&str; 18] = [
+const NON_SESSION_COMMANDS: [&str; 19] = [
     "acp",
     "doctor",
     "update",
@@ -72,6 +72,7 @@ const NON_SESSION_COMMANDS: [&str; 18] = [
     "trigger",
     "attach",
     "reply",
+    "logs",
     "import-leo-creds",
     "import-providers",
     "completion",
@@ -482,6 +483,7 @@ pub(crate) fn starts_no_program(first: Option<&str>) -> bool {
                 | "sessions"
                 | "stats"
                 | "attach"
+                | "logs"
                 | "completion"
                 | "import-leo-creds"
                 | "import-providers"
@@ -834,11 +836,11 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_eighteen_commands_that_start_no_session_are_named() {
+    fn exactly_the_nineteen_commands_that_start_no_session_are_named() {
         for command in NON_SESSION_COMMANDS {
             assert_eq!(starts_neither_a_session_nor_a_task(command), Some(command));
         }
-        assert_eq!(NON_SESSION_COMMANDS.len(), 18);
+        assert_eq!(NON_SESSION_COMMANDS.len(), 19);
         for other in ["", "-p", "--resume", "resume", "Doctor", "doctor "] {
             assert_eq!(
                 starts_neither_a_session_nor_a_task(other),

@@ -119,6 +119,8 @@ would be shown the translation rather than the file.
 `verified-by: bravebot_config::plugin::a_part_the_manifest_does_not_name_is_none`
 `verified-by: bravebot_config::plugin::hooks_and_servers_are_named_parts_like_the_others`
 `verified-by: bravebot_config::plugin::a_part_file_that_is_a_link_is_not_followed`
+`verified-by: bravebot_config::plugin::a_directory_swapped_for_a_link_before_a_part_is_opened_is_not_followed`
+`verified-by: bravebot_config::plugin::a_manifest_swapped_for_a_link_before_the_open_is_not_followed`
 `verified-by: bravebot_config::plugin::a_file_that_cannot_be_used_is_a_fault_naming_why`
 `verified-by: bravebot_agent::plugins::a_named_part_file_that_is_missing_is_refused_and_one_that_is_unusable_is_a_fault`
 `verified-by: bravebot_agent::plugins::a_staged_plugin_reads_its_hooks_and_servers_with_the_path_it_will_have`
@@ -925,12 +927,16 @@ work lands, in the same commit as the code.
   [PLUGIN-3](#PLUGIN-3) excludes.
 - Some reads of a plugin are by path. The first `plugin::read`, the link check and the part check
   of the source run before the copy and race with it, which is why the same three run again on the copy
-  and the listing comes from that second read. The second read, the link check, the digest and the
-  hooks and servers lists read the staged tree by path. That directory is made inside the state
+  and the listing comes from that second read. On Unix `plugin::read` and the reads of the hooks and
+  servers files open the file beneath a descriptor held on the plugin's directory, following no link
+  on the way or at the file, and take its kind and size from the opened descriptor, so a directory or
+  file swapped for a link after it was checked is refused and its target is not read. On a platform
+  other than Unix those reads open the file by path and such a link is followed. The link check,
+  the part check and the digest read the staged tree by path. That directory is made inside the state
   directory by this account's own staging and holds no link, so only a writer running as the same
   account could race those reads. The copy itself is by path on a platform with no `openat`, where a
-  link swapped in after its entry was read is followed. On Windows the copy is by path and no test
-  covers it.
+  link swapped in after its entry was read is followed. On Windows the copy and these reads are by
+  path and no test covers them.
 - An `https` URL is a git source only when its path ends in `.git`, because deciding otherwise would
   take a request before the host question. A host that serves git at another path is reached with an
   `ssh` URL or with `.git` added.

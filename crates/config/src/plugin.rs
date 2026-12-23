@@ -685,17 +685,30 @@ pub fn parse(text: &str) -> Result<Manifest, Refusal> {
 ///
 /// Opens that one file and nothing else: no other file in the directory is read, listed or
 /// followed. A `plugin.toml` that is a link or is not a regular file is [`Refusal::Unreadable`].
+///
+/// On Unix the file is opened beneath a descriptor held on `root` without following a link, and its
+/// kind and size come from that descriptor, so a link put in its place at any moment is refused.
+/// Elsewhere it is opened by path ([`bravebot_sandbox::beneath::open`]).
 pub fn read(root: &Path) -> Result<Manifest, Refusal> {
-    let file = root.join(FILE);
-    let metadata = match std::fs::symlink_metadata(&file) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+    read_with(root, &mut || {})
+}
+
+/// [`read`], calling `before_open` just before the file is opened. Production passes a function
+/// that does nothing; a test passes one that swaps an entry, as a program writing in `root` could.
+fn read_with(root: &Path, before_open: &mut dyn FnMut()) -> Result<Manifest, Refusal> {
+    use bravebot_sandbox::beneath::{self, Refused};
+    before_open();
+    let (handle, metadata) = match beneath::open(root, Path::new(FILE)) {
+        Ok(opened) => opened,
+        Err(Refused::Missing) => {
             return Err(match OtherManifest::found_in(root) {
                 Some(other) => Refusal::NoPluginToml(other),
                 None => Refusal::NoManifest,
             });
         }
-        Err(_) => return Err(Refusal::Unreadable),
+        Err(Refused::Linked | Refused::NotNormal | Refused::Unreadable(_)) => {
+            return Err(Refusal::Unreadable);
+        }
     };
     if !metadata.is_file() {
         return Err(Refusal::Unreadable);
@@ -704,8 +717,9 @@ pub fn read(root: &Path) -> Result<Manifest, Refusal> {
         return Err(Refusal::TooLarge);
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&file)
-        .and_then(|handle| handle.take(LARGEST + 1).read_to_end(&mut bytes))
+    handle
+        .take(LARGEST + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| Refusal::Unreadable)?;
     if bytes.len() as u64 > LARGEST {
         return Err(Refusal::TooLarge);
@@ -754,11 +768,30 @@ pub enum FileFault {
 
 /// The one file of a part, opened without following a link and read whole as text.
 ///
-/// The manifest reader and the staging link check already refuse a link on the way to the file, and
-/// an installed tree holds none, so this looks only at the file itself.
+/// On Unix the file is opened beneath a descriptor held on `tree`, following no link on the way or
+/// at the file, and its kind and size come from that descriptor. A directory on the way that was
+/// checked by the staging link check and then replaced with a link is refused as
+/// [`FileFault::NotARegularFile`], the fault a link at the file gives. Elsewhere the file is opened
+/// by path and such a link is followed ([`bravebot_sandbox::beneath::open`]).
 fn read_part_file(tree: &Path, path: &PartPath) -> Result<String, FileFault> {
-    let file = path.under(tree);
-    let metadata = std::fs::symlink_metadata(&file).map_err(|_| FileFault::Unreadable)?;
+    read_part_file_with(tree, path, &mut || {})
+}
+
+/// [`read_part_file`], calling `before_open` just before the file is opened. Production passes a
+/// function that does nothing; a test passes one that swaps a directory, as a program writing in
+/// `tree` could.
+fn read_part_file_with(
+    tree: &Path,
+    path: &PartPath,
+    before_open: &mut dyn FnMut(),
+) -> Result<String, FileFault> {
+    use bravebot_sandbox::beneath::{self, Refused};
+    let relative = path.under(Path::new(""));
+    before_open();
+    let (handle, metadata) = beneath::open(tree, &relative).map_err(|refused| match refused {
+        Refused::Linked => FileFault::NotARegularFile,
+        Refused::Missing | Refused::NotNormal | Refused::Unreadable(_) => FileFault::Unreadable,
+    })?;
     if !metadata.is_file() {
         return Err(FileFault::NotARegularFile);
     }
@@ -766,8 +799,9 @@ fn read_part_file(tree: &Path, path: &PartPath) -> Result<String, FileFault> {
         return Err(FileFault::TooLarge);
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&file)
-        .and_then(|handle| handle.take(PART_FILE_LARGEST + 1).read_to_end(&mut bytes))
+    handle
+        .take(PART_FILE_LARGEST + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| FileFault::Unreadable)?;
     if bytes.len() as u64 > PART_FILE_LARGEST {
         return Err(FileFault::TooLarge);
@@ -1122,6 +1156,28 @@ mod tests {
         std::fs::write(elsewhere.join("m.toml"), GOOD).unwrap();
         std::os::unix::fs::symlink(elsewhere.join("m.toml"), root.join("plugin.toml")).unwrap();
         assert_eq!(read(&root), Err(Refusal::Unreadable));
+    }
+
+    /// A `plugin.toml` checked as a file and then replaced with a link to a manifest outside the
+    /// root, as a stage writing in the source directory could, is refused and the outside manifest
+    /// is not read (PLUGIN-2).
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_swapped_for_a_link_before_the_open_is_not_followed() {
+        let root = fresh("plugin-swap-root");
+        let elsewhere = fresh("plugin-swap-elsewhere");
+        std::fs::write(root.join("plugin.toml"), GOOD).unwrap();
+        let outside = "name = \"outside\"\nversion = \"9\"\ndescription = \"outside\"\n";
+        std::fs::write(elsewhere.join("m.toml"), outside).unwrap();
+        assert_eq!(read(&root).map(|manifest| manifest.name), Ok("demo".into()));
+        let answer = read_with(&root, &mut || {
+            std::fs::remove_file(root.join("plugin.toml")).unwrap();
+            std::os::unix::fs::symlink(elsewhere.join("m.toml"), root.join("plugin.toml")).unwrap();
+        });
+        assert_eq!(
+            answer.map(|manifest| manifest.name),
+            Err(Refusal::Unreadable)
+        );
     }
 
     const DECISIONS: [&str; 14] = [
@@ -1576,6 +1632,29 @@ mod tests {
                 read_hooks(&tree, &path, Path::new(INSTALL)),
                 Err(FileFault::NotARegularFile)
             );
+        }
+
+        /// A directory on the way to a part file, checked by the staging link check and then
+        /// replaced with a link to a directory outside the tree, as a stage writing in the source
+        /// or the clone could, is refused and nothing outside is read (PLUGIN-2).
+        #[cfg(unix)]
+        #[test]
+        fn a_directory_swapped_for_a_link_before_a_part_is_opened_is_not_followed() {
+            let tree = fresh("plugin-part-swap-tree");
+            let outside = fresh("plugin-part-swap-outside");
+            std::fs::create_dir(tree.join("dir")).unwrap();
+            std::fs::write(tree.join("dir/hooks.json"), r#"{"hooks":[]}"#).unwrap();
+            std::fs::write(outside.join("hooks.json"), r#"{"hooks":[],"outside":1}"#).unwrap();
+            let path = check_part_path(Part::Hooks, "dir/hooks.json").unwrap();
+            assert_eq!(
+                read_part_file(&tree, &path),
+                Ok(r#"{"hooks":[]}"#.to_string())
+            );
+            let answer = read_part_file_with(&tree, &path, &mut || {
+                std::fs::rename(tree.join("dir"), tree.join("moved")).unwrap();
+                std::os::unix::fs::symlink(&outside, tree.join("dir")).unwrap();
+            });
+            assert_eq!(answer, Err(FileFault::NotARegularFile));
         }
 
         /// An entry of the servers file that cannot be used is carried as the problem, not

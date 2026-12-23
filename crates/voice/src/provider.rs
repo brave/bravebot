@@ -25,6 +25,9 @@ pub enum ClientCommand {
     /// Put what was already said into a new realtime session, so the conversation goes on after a
     /// reconnect. Sends no request for a reply.
     ReplayContext(Vec<ContextItem>),
+    /// Give the voice model a status sentence the program wrote and have it said aloud. The text
+    /// is never derived from content a task read.
+    Announce(String),
 }
 
 /// Who said a line of the conversation that is replayed into a new session.
@@ -68,6 +71,8 @@ pub enum ProviderEvent {
     AssistantAudioDone,
     /// The voice model requested that bravebot's planner run a task.
     TaskRequested { call_id: String, task: String },
+    /// The voice model asked to stop the running task, with the `cancel_task` tool.
+    CancelRequested { call_id: String },
     /// A model response ended: it finished, or it was cancelled.
     ResponseDone { response_id: String },
     /// A protocol or server-reported error.

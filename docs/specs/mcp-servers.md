@@ -37,6 +37,9 @@ governs:
   - crates/ui-bridge/src/connectors.rs
   - crates/ui-bridge/src/bridge.rs
   - crates/ui-bridge/src/turn.rs
+  - ui/src/renderer/components/Connectors.tsx
+  - ui/src/shared/connectors.ts
+  - ui/scripts/connectors.test.mjs
 documented-by:
   - docs/website/docs/customize/mcp-servers.md
   - docs/website/docs/customize/mcp/gmail.md
@@ -454,9 +457,14 @@ because a file or the form changed, connects nothing. Connecting cannot write ov
 declaration of the same name unless the page that sent it is that connector's own, and a stored
 value is never sent back to the window, so a settings page that leaves a secret blank keeps the
 stored one rather than resending it. The form has no field for a server's tool filters
-([SERVERS-17](#SERVERS-17)), the headers a remote one sends ([SERVERS-18](#SERVERS-18)) or the
-hosts a local one may reach, so editing a connector keeps them, on the transport that can hold
-them. Disconnecting takes the request out of the home settings file
+([SERVERS-17](#SERVERS-17)), the headers a remote one sends ([SERVERS-18](#SERVERS-18)), the
+hosts a local one may reach, the `apply_arguments` and `covered_tools` of a local one
+([SERVERS-26](#SERVERS-26)), or the OpenShell sandbox a local one runs in and its image
+([SERVERS-23](#SERVERS-23)), so editing a connector keeps them, on the transport that can hold
+them. A connector edited in a sandbox is built as `add --openshell` builds it: its program is given
+no `PATH`, and a form that gives it a variable, a stored value, a directory or a file on this
+machine is refused with the reason a session gives ([SERVERS-24](#SERVERS-24)), and nothing is
+written. Disconnecting takes the request out of the home settings file
 and keeps the declaration and its approval, as `disable -s user` does; removing deletes both, as
 `remove` does. Removing refuses, and changes nothing, when the approvals file is there and cannot be
 read, since writing it back would lose every approval it holds. In an incognito session each of
@@ -467,6 +475,10 @@ these is refused.
 `verified-by: bravebot_ui_bridge::connectors::a_connector_of_the_same_name_is_replaced_only_when_asked`
 `verified-by: bravebot_ui_bridge::connectors::a_stored_value_is_kept_and_never_shown`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_keeps_its_tool_filters_headers_and_hosts`
+`verified-by: bravebot_ui_bridge::connectors::editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path`
+`verified-by: bravebot_ui_bridge::connectors::an_openshell_connector_edited_to_share_a_variable_or_directory_is_refused`
+`verified-by: bravebot_ui_bridge::connectors::an_openshell_connector_edited_to_be_reached_by_url_drops_its_sandbox`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_covers`
 `verified-by: bravebot_ui_bridge::connectors::a_form_the_declarations_cannot_hold_is_refused`
 `verified-by: bravebot_ui_bridge::connectors::a_connector_turned_on_again_from_its_listing_is_the_same_declaration`
 `verified-by: bravebot_ui_bridge::connectors::removing_a_connector_leaves_an_approvals_file_it_cannot_read`
@@ -2842,7 +2854,8 @@ sent. A reference that already carries a digest is written as typed. Where the r
 reached, refuses, or the image is private, the add stops and says to give the image with its digest.
 
 The question, `get` and `list` say that the server runs in an OpenShell sandbox, from what image, and
-that its tools are offered to manifest runs only, under its row and no other's.
+that its tools are offered to manifest runs only, under its row and no other's. The Connectors page
+says the same on a connector's page and on the review before Connect.
 
 **Why.** The image is the server's filesystem and its program, so it is part of what the person
 approves. A tag names whatever its registry points it at, so an approval of a tag would cover an image
@@ -2854,6 +2867,9 @@ the person never saw once the tag moved.
 `verified-by: bravebot_cli::mcp::the_openshell_flag_names_the_image_of_a_local_server_and_asks_for_no_path`
 `verified-by: bravebot_cli::mcp::an_openshell_server_whose_arguments_name_a_file_here_is_refused_before_anything_is_written`
 `verified-by: bravebot_cli::mcp::list_and_get_say_which_server_runs_in_openshell_and_from_what_image`
+`verified-by: bravebot_ui_bridge::connectors::editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path`
+`verified-by: bravebot_ui_bridge::connectors::an_openshell_connector_edited_to_share_a_variable_or_directory_is_refused`
+`verified-by: by-construction (ui/scripts/connectors.test.mjs asserts that the declaration a connector page draws names the OpenShell sandbox, its image and that its tools are offered to plan runs only when the agent reports an image, and says nothing of a sandbox when it does not; it runs with the rest of the node tests in ui/scripts)`
 `verified-by: bravebot_agent::images::a_reference_is_read_as_a_registry_reads_it`
 `verified-by: bravebot_agent::images::what_is_not_a_reference_is_refused`
 `verified-by: bravebot_agent::images::a_pinned_reference_is_kept_and_nothing_is_fetched`
@@ -2983,7 +2999,8 @@ one or more kinds it may take: `entry`, `entries`, `new` or `row`
 ([manifest.md](manifest.md#MANIFEST-16)). `--plan-covers tool` marks a tool with such an argument
 whose calls may run on a person's approval of the plan ([manifest.md](manifest.md#MANIFEST-17)).
 Only a local stdio server that does not ask every call may hold either, both are part of what the
-person approves for the server, and `mcp get`, `mcp list` and the approval question show them.
+person approves for the server, and `mcp get`, `mcp list`, the approval question and the Connectors
+page show them.
 
 **Why.** Every argument a row fills is one a processor chose, so which arguments it may fill, and
 whether a tool's calls may run without a list nobody reads, are the person's to say about each tool.
@@ -2998,6 +3015,8 @@ A server asking every call has said each of its calls is put on its own, which n
 `verified-by: bravebot_agent::servers::a_control_character_in_what_a_row_may_fill_is_drawn_escaped`
 `verified-by: bravebot_cli::mcp::add_writes_the_plan_covers_marks_and_the_question_and_get_say_them`
 `verified-by: bravebot_browser::install::the_declaration_of_bookmarks_write_names_the_arguments_a_row_may_fill`
+`verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_covers`
+`verified-by: by-construction (ui/scripts/connectors.test.mjs asserts that the declaration a connector page draws names the arguments a row may fill with their kinds and the tools that run on the plan's approval when the agent reports them, and says neither when it does not; it runs with the rest of the node tests in ui/scripts)`
 
 <a id="SERVERS-27"></a>
 ### SERVERS-27: a server an installed plugin carries is read beside `mcp.json`, asked about at first use, and stopped when the plugin's directory changed

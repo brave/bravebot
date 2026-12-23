@@ -10,7 +10,7 @@ use std::io::Write;
 pub(crate) const SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 
 /// The subcommands, as the usage table lists them.
-pub(crate) const COMMANDS: [&str; 17] = [
+pub(crate) const COMMANDS: [&str; 18] = [
     "acp",
     "doctor",
     "update",
@@ -25,6 +25,7 @@ pub(crate) const COMMANDS: [&str; 17] = [
     "trigger",
     "attach",
     "reply",
+    "logs",
     "import-providers",
     "completion",
     "shell-init",

@@ -326,10 +326,26 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
     assert!(events.contains(&VoiceEvent::AssistantSaid(
         "On it, running the workspace check now.".to_string()
     )));
-    assert!(events.contains(&VoiceEvent::RunTask {
-        call_id: "call_e2e_7".to_string(),
-        task: "check git status".to_string(),
-    }));
+    // The task carries the tail of the conversation as the session heard it: the person's words
+    // as transcribed, so the planner is not left with the voice model's paraphrase alone.
+    let requested = events.iter().find_map(|e| match e {
+        VoiceEvent::RunTask {
+            call_id,
+            task,
+            said,
+            said_cut,
+        } => Some((call_id.clone(), task.clone(), said.clone(), *said_cut)),
+        _ => None,
+    });
+    let (call_id, task, said, said_cut) = requested.unwrap();
+    assert_eq!(call_id, "call_e2e_7");
+    assert_eq!(task, "check git status");
+    assert!(!said_cut);
+    assert!(
+        said.iter()
+            .any(|line| line.by_person && line.text == "check the workspace status"),
+        "the person's words were not handed over: {said:?}"
+    );
     assert_eq!(*played.lock().unwrap(), assistant_pcm);
     assert!(*clears.lock().unwrap() >= 1);
 

@@ -75790,6 +75790,32 @@ fn apply_after_a_worker_wrote_files(
     let home = Scratch::new(&format!("{tag}-home"));
     repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (asked, confirmer, sink) = apply_after_a_worker_wrote_files_in(
+        tag,
+        &workspace,
+        &home.path,
+        worker_writes,
+        writes_before,
+        writes_after,
+        applies,
+        confirmer,
+    );
+    (asked, confirmer, scratch, sink)
+}
+
+/// As [`apply_after_a_worker_wrote_files`], in a repository and a state directory the caller made,
+/// so the caller keeps the workspace and what its writes backed up.
+#[expect(clippy::too_many_arguments, reason = "a test fixture")]
+fn apply_after_a_worker_wrote_files_in(
+    tag: &str,
+    workspace: &Workspace,
+    home: &std::path::Path,
+    worker_writes: &[(&str, &str)],
+    writes_before: Vec<&'static str>,
+    writes_after: Vec<&'static str>,
+    applies: Vec<&'static str>,
+    confirmer: RecordingConfirmer,
+) -> (Vec<String>, RecordingConfirmer, RecordingSink) {
     let writes_before_count = writes_before.len();
     let mut planner: Vec<String> = writes_before
         .into_iter()
@@ -75840,8 +75866,8 @@ fn apply_after_a_worker_wrote_files(
         },
     );
     let (asked, confirmer, sink) = run_in_a_repository_answering(
-        &workspace,
-        &home.path,
+        workspace,
+        home,
         &endpoint,
         &received,
         "HAVE-A-DELEGATE-WRITE-TO-APPLY",
@@ -75851,7 +75877,7 @@ fn apply_after_a_worker_wrote_files(
         held.load(Ordering::SeqCst),
         "{tag}: the worker had ended before the planner answered \"waiting\""
     );
-    (asked, confirmer, scratch, sink)
+    (asked, confirmer, sink)
 }
 
 /// CHECKOUT-14, PROMPT-12. Each file of an apply is its own question, and the note typed at one is
@@ -75987,6 +76013,57 @@ fn a_kept_checkouts_file_comes_back_through_a_question_the_table_would_not_ask()
             .iter()
             .any(|body| body.contains("brings the files it names back into the working directory")),
         "the planner was not told how to bring a kept checkout's files back"
+    );
+}
+
+/// CHECKOUT-17. A file brought back from a checkout over a file of the person's is a write the
+/// session's rewind puts back: the working directory holds the person's bytes again afterwards.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_brought_back_from_a_checkout_is_put_back_by_a_rewind() {
+    let scratch = Scratch::new("checkout-apply-rewound");
+    let home = Scratch::new("checkout-apply-rewound-home");
+    repository::commit_files(
+        &scratch.path,
+        &[("README", "committed\n"), ("out.txt", "the person's own\n")],
+        "first",
+    );
+    // The fixture writes the commit's objects only, so the person's file is put in the working
+    // tree as well.
+    std::fs::write(scratch.path.join("out.txt"), "the person's own\n").expect("the person's file");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (_asked, confirmer, _sink) = apply_after_a_worker_wrote_files_in(
+        "checkout-apply-rewound",
+        &workspace,
+        &home.path,
+        &[("out.txt", "from the delegate")],
+        vec![],
+        vec![],
+        vec![r#"{"checkout":"c1"}"#],
+        RecordingConfirmer::approving(),
+    );
+    assert_eq!(confirmer.seen.len(), 1, "{:#?}", confirmer.seen);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("out.txt")).expect("brought back"),
+        "from the delegate"
+    );
+
+    let mut current = bravebot_agent::workspace::trust_store(workspace.root());
+    let target = current.clone();
+    let refused = bravebot_agent::rewind::restore(
+        &workspace,
+        workspace.take_backups(),
+        &mut current,
+        &target,
+        &mut None,
+        Some(&home.path),
+        &mut bravebot_agent::confirm::Unattended,
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("out.txt")).expect("put back"),
+        "the person's own\n",
+        "the rewind did not put back the file the apply replaced"
     );
 }
 
@@ -127126,6 +127203,193 @@ fn an_unscreened_unattended_fetch_that_asks_to_read_is_handed_the_page_in_the_sa
         releases_of_output(&fetched.sink).is_empty(),
         "the release was credited to read_output: {:?}",
         releases_of_output(&fetched.sink)
+    );
+}
+
+/// COMPACT-18: the text `vet_content` released is tagged where the turn pushes it, so masking old
+/// tool results leaves it whole while a plain result of the same age is dropped. Run through the
+/// real route (a fetch that leaves a reference, then `vet_content` on it) because the tag is set by
+/// the turn from the tool that produced the result: a unit test that pushes a tagged message cannot
+/// tell an implementation that never sets it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_text_answer_from_vet_content_is_kept_when_old_results_are_dropped() {
+    use bravebot_agent::conversation::Composed;
+    use bravebot_aichat::protocol::{Message, Role};
+
+    let scratch = Scratch::new("vetted-text-kept");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, _count) = serve_raw(a_text_page(&"VETTED-PAGE-WORDS ".repeat(1_500)));
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/docs"}}"#)),
+        tool_request_2("vet_content", r#"{"ref":"ref:1","expects":"a page"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let mode = bravebot_agent::PermissionMode::Bypass;
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut inner = ApprovesFetchesAndWrites::default();
+    {
+        let mut confirmer = bravebot_agent::Confining::new(&mut inner, mode, false);
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("read the page").with_permission_mode(mode),
+            &mut conversation,
+            &mut confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn runs");
+    }
+
+    let released: Vec<_> = conversation
+        .messages()
+        .iter()
+        .filter(|stored| stored.message.content.text().contains("VETTED-PAGE-WORDS"))
+        .collect();
+    assert_eq!(released.len(), 1, "the page reached the request once");
+    assert_eq!(released[0].message.role, Role::Tool);
+    assert_eq!(
+        released[0].composed,
+        Some(Composed::VettedText),
+        "the released page was pushed as a plain result"
+    );
+
+    // A plain result of the same age and size, then enough exchanges to age both.
+    conversation.push(Message::user("read the log"));
+    let call = bravebot_aichat::protocol::ToolCallRequest {
+        id: "plain-1".to_string(),
+        kind: "function".to_string(),
+        function: bravebot_aichat::protocol::ToolCallRequestFunction {
+            name: "read_file".to_string(),
+            arguments: r#"{"path":"big.log"}"#.to_string(),
+        },
+        extra_content: None,
+    };
+    conversation.push(Message::assistant_calling("reading", vec![call]));
+    conversation.push(Message::tool_result(
+        "plain-1",
+        "PLAIN-LOG-WORDS ".repeat(5_000),
+    ));
+    conversation.push(Message::assistant("read it"));
+    for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+        conversation.push(Message::user(prompt));
+        conversation.push(Message::assistant(answer));
+    }
+    assert!(conversation.mask_old_results().is_some());
+    let sent: String = conversation
+        .with_system("sys")
+        .iter()
+        .map(|message| message.content.text())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!sent.contains("PLAIN-LOG-WORDS"), "a plain result was kept");
+    assert!(
+        sent.contains("VETTED-PAGE-WORDS"),
+        "the released page was dropped from the request"
+    );
+}
+
+/// COMPACT-18, the prose half: calls that carry no id get their results back as user messages, and
+/// the page `vet_content` released in such a round is tagged `VettedText` by the turn, so masking
+/// old tool results leaves it whole. Run through the real route because the tag is chosen where the
+/// turn pushes the result.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_text_answer_from_vet_content_sent_as_prose_is_kept_when_old_results_are_dropped() {
+    use bravebot_agent::conversation::Composed;
+    use bravebot_aichat::protocol::{Message, Role};
+
+    let scratch = Scratch::new("vetted-text-prose-kept");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, _count) = serve_raw(a_text_page(&"VETTED-PAGE-WORDS ".repeat(1_500)));
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/docs"}}"#))
+            .replace(r#""id":"c1","#, ""),
+        tool_request_2("vet_content", r#"{"ref":"ref:1","expects":"a page"}"#)
+            .replace(r#""id":"c1","#, ""),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let mode = bravebot_agent::PermissionMode::Bypass;
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut inner = ApprovesFetchesAndWrites::default();
+    {
+        let mut confirmer = bravebot_agent::Confining::new(&mut inner, mode, false);
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("read the page").with_permission_mode(mode),
+            &mut conversation,
+            &mut confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn runs");
+    }
+
+    let released: Vec<_> = conversation
+        .messages()
+        .iter()
+        .filter(|stored| stored.message.content.text().contains("VETTED-PAGE-WORDS"))
+        .collect();
+    assert_eq!(released.len(), 1, "the page reached the request once");
+    assert_eq!(
+        released[0].message.role,
+        Role::User,
+        "the round with no call ids was not answered as prose"
+    );
+    assert_eq!(
+        released[0].composed,
+        Some(Composed::VettedText),
+        "the released page was pushed as a plain result"
+    );
+
+    // Enough exchanges to age the page, and a plain result of the same age to show the mask drops.
+    conversation.push(Message::user("read the log"));
+    let call = bravebot_aichat::protocol::ToolCallRequest {
+        id: "plain-1".to_string(),
+        kind: "function".to_string(),
+        function: bravebot_aichat::protocol::ToolCallRequestFunction {
+            name: "read_file".to_string(),
+            arguments: r#"{"path":"big.log"}"#.to_string(),
+        },
+        extra_content: None,
+    };
+    conversation.push(Message::assistant_calling("reading", vec![call]));
+    conversation.push(Message::tool_result(
+        "plain-1",
+        "PLAIN-LOG-WORDS ".repeat(5_000),
+    ));
+    conversation.push(Message::assistant("read it"));
+    for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+        conversation.push(Message::user(prompt));
+        conversation.push(Message::assistant(answer));
+    }
+    assert!(conversation.mask_old_results().is_some());
+    let sent: String = conversation
+        .with_system("sys")
+        .iter()
+        .map(|message| message.content.text())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!sent.contains("PLAIN-LOG-WORDS"), "a plain result was kept");
+    assert!(
+        sent.contains("VETTED-PAGE-WORDS"),
+        "the released page was dropped from the request"
     );
 }
 
