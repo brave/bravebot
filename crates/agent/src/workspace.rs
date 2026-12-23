@@ -8326,9 +8326,9 @@ mod tests {
     }
 
     /// An approved write that fails after part of its body is out leaves the file it was
-    /// replacing as it was, creates no file where there was none, and leaves no stage. A write in
-    /// place truncates the file first and leaves the part that was written. Off Unix a file that is
-    /// there is written in place (WRITE-10), from a stage filled first, so it keeps its bytes too.
+    /// replacing as it was, creates no file where there was none, and leaves no stage. Off Unix a
+    /// file that is there is written in place (WRITE-10), from a stage filled first, so it keeps its
+    /// bytes too.
     #[expect(
         clippy::let_underscore_must_use,
         reason = "removing a scratch directory that may not exist is not a failure"
@@ -9396,6 +9396,81 @@ mod tests {
             );
             assert_eq!(names_in(&shut), ["kept.txt"], "{named}");
         }
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// An approved write of a hard-linked file whose link walk did not finish, into a directory
+    /// where no stage can be created, fails with the staging error and does not fall back to writing
+    /// the file in place (WRITE-10). Both names keep their bytes and stay one file, and the
+    /// directory is unchanged. A write that returned to the in-place path before the stage was made
+    /// would write through the open file and succeed.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a scratch directory from an earlier run may not exist, so restoring its mode and removing it are not failures"
+    )]
+    #[test]
+    fn a_file_written_in_place_where_no_stage_can_be_made_fails_and_leaves_both_names() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if rustix::process::geteuid().is_root() {
+            // The superuser may create a file in a directory whatever its mode.
+            return;
+        }
+        let root = crate::testutil::scratch_dir("bravebot-stage-read-only-in-place");
+        let shut = root.join("shut");
+        let _ = std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&shut).unwrap();
+        std::fs::write(shut.join("kept.txt"), "the original\n").unwrap();
+        std::fs::hard_link(shut.join("kept.txt"), root.join("linked.txt")).unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        workspace.stop_link_walks_after(0);
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let named = "shut/kept.txt";
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = endorsed_write(named, &mut sink);
+
+        let result = workspace.write_endorsed(
+            &mut policy,
+            &Labelled::new(named.to_string(), Label::untrusted_public()),
+            &Labelled::trusted("the replacement\n".to_string()),
+        );
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = endorsed_write(named, &mut sink);
+        let streamed = workspace.write_streamed_endorsed(
+            &mut policy,
+            &Labelled::new(named.to_string(), Label::untrusted_public()),
+            Label::trusted_public(),
+            None,
+            None,
+            |file, _| {
+                use std::io::Write;
+                file.write_all(b"the replacement\n")
+            },
+        );
+
+        for result in [&result, &streamed] {
+            assert!(
+                matches!(result, Err(WorkspaceError::Io { detail, .. })
+                    if detail.contains("no file could be made in the directory")),
+                "{result:?}"
+            );
+        }
+        for name in ["shut/kept.txt", "linked.txt"] {
+            assert_eq!(
+                std::fs::read_to_string(root.join(name)).unwrap(),
+                "the original\n",
+                "{name}"
+            );
+        }
+        assert_eq!(
+            std::fs::metadata(shut.join("kept.txt")).unwrap().ino(),
+            std::fs::metadata(root.join("linked.txt")).unwrap().ino(),
+            "the two names are no longer one file"
+        );
+        assert_eq!(names_in(&shut), ["kept.txt"]);
+        assert_eq!(names_in(&root), ["linked.txt", "shut"]);
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
