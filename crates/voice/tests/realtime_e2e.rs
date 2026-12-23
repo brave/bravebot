@@ -959,6 +959,63 @@ fn an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close() {
     assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
 }
 
+/// A server that sends a frame RFC 6455 does not allow ends the session with an error that names
+/// the violation, and the session is not reopened: a new connection to the same server would be
+/// refused the same way. The frame is a text frame with the first reserved bit set, written
+/// straight to the socket. An implementation that reports every read failure as a network error
+/// reconnects, so the server sees a second mint request and the person sees no stop.
+#[test]
+fn a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_not_reopened() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_first"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let mut raw = tcp.try_clone().unwrap();
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        read_text_frame(&mut ws);
+        raw.write_all(&[0xC1, 0x01, b'x']).unwrap();
+        raw.flush().unwrap();
+        // A reopened session would dial again within the backoff, which is 50 milliseconds.
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut reopened = false;
+        while Instant::now() < deadline && !reopened {
+            reopened = listener.accept().is_ok();
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(ws);
+        reopened
+    });
+
+    let mut handle = VoiceHandle::start_live_backed_off(
+        config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        Permissions::default(),
+        NullSink,
+        || Ok(Box::new(NullAudio::default()) as Box<dyn AudioIO>),
+        Backoff {
+            delays: vec![Duration::from_millis(50); 2],
+            stable_after: Duration::from_secs(60),
+        },
+    );
+    let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Stopped));
+    let reopened = server.join().unwrap();
+    handle.stop_and_join();
+
+    assert!(!reopened, "the session dialed the server again");
+    assert!(!events.contains(&VoiceEvent::Reconnected), "{events:?}");
+    let shown = the_error_shown(&events);
+    assert!(shown.contains("protocol error"), "{shown}");
+    assert!(shown.contains("reserved bits"), "{shown}");
+    assert!(!shown.contains("network error"), "{shown}");
+    assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+}
+
 /// A dropped connection is reopened against the same endpoint, and what was said in the first
 /// session is sent into the second as conversation items, so the conversation goes on. The second
 /// connection is a new mint request and a new upgrade, both on the wire here.

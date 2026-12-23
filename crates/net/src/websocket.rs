@@ -123,6 +123,10 @@ pub enum WsError {
     Tls(String),
     Handshake(String),
     Io(String),
+    /// The peer sent a frame, or frames in an order, that RFC 6455 does not allow. A new connection
+    /// to the same peer would be refused the same way, so a caller does not retry on it as it does
+    /// on [`WsError::Io`].
+    Protocol(String),
     Closed,
     /// The peer answered none of the keepalive pings sent to it.
     KeepaliveTimeout,
@@ -138,6 +142,7 @@ impl fmt::Display for WsError {
             Self::Tls(msg) => write!(f, "WebSocket TLS error: {msg}"),
             Self::Handshake(msg) => write!(f, "WebSocket handshake failed: {msg}"),
             Self::Io(msg) => write!(f, "WebSocket I/O error: {msg}"),
+            Self::Protocol(msg) => write!(f, "WebSocket protocol error: {msg}"),
             Self::Closed => write!(f, "WebSocket closed"),
             Self::KeepaliveTimeout => write!(f, "WebSocket peer did not answer a keepalive ping"),
         }
@@ -1123,7 +1128,7 @@ pub enum FramePeer {
 /// The error for a frame or a sequence of frames that RFC 6455 does not allow. The connection is
 /// closed after it, since the position in the byte stream no longer means anything.
 fn protocol_error(what: &str) -> WsError {
-    WsError::Io(format!("WebSocket protocol error: {what}"))
+    WsError::Protocol(what.to_string())
 }
 
 /// How much of a message is already held, and the most it may hold, as a frame is about to be
@@ -2655,10 +2660,30 @@ mod tests {
             Duration::from_millis(50),
             Room::EMPTY,
         ) {
-            Err(WsError::Io(msg)) => Some(msg),
+            Err(WsError::Protocol(msg)) => Some(msg),
             Err(other) => Some(format!("unexpected error {other:?}")),
             Ok(_) => None,
         }
+    }
+
+    /// A protocol violation is its own error, with the text it had as an I/O error, so a caller
+    /// tells it from a failure of the network by the variant and a person still reads the cause.
+    /// An implementation that returns it as `WsError::Io` fails the match below.
+    #[test]
+    fn a_protocol_violation_is_its_own_error_and_reads_as_before() {
+        let err = read_frame_from(
+            &mut &[0xC1, 0x01, b'x'][..],
+            FramePeer::Server,
+            false,
+            Duration::ZERO,
+            Room::EMPTY,
+        )
+        .unwrap_err();
+        assert!(matches!(err, WsError::Protocol(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "WebSocket protocol error: reserved bits set and no extension negotiated"
+        );
     }
 
     /// A frame RFC 6455 does not allow is refused from its two header bytes, so a length the peer
@@ -2805,7 +2830,7 @@ mod tests {
                 outcome = client.read();
             }
             assert!(
-                matches!(&outcome, Err(WsError::Io(msg)) if msg.contains(expected)),
+                matches!(&outcome, Err(WsError::Protocol(msg)) if msg.contains(expected)),
                 "{name}: expected a protocol error for {expected}, got {outcome:?}"
             );
             assert!(
@@ -2863,7 +2888,7 @@ mod tests {
         let (first, second) = server.join().unwrap();
         assert_eq!(first, Some(WsMessage::Text("masked".to_string())));
         assert!(
-            matches!(&second, Err(WsError::Io(msg)) if msg.contains("unmasked frame from the client")),
+            matches!(&second, Err(WsError::Protocol(msg)) if msg.contains("unmasked frame from the client")),
             "{second:?}"
         );
     }
