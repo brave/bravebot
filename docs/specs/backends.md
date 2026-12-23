@@ -840,12 +840,13 @@ field with the braces kept, and read by the same reader when a request needs the
 the path is dropped, so `{file:/k}` and `{file:/k }` name the same file, and a name that ends in a
 space is not one this notation can name. `~` and
 `~/` in that notation expand then to the profile directory (`HOME`, then `USERPROFILE` on
-Windows). `options.keyFile` does not expand `~`. Where both are written, `options.keyFile` is the
-file and the `{file:path}` is not a second file and is not read. After expansion the path must be
-absolute. A relative path, `~` with no profile variable set, and `~user` are not absolute and are
-refused as a non-absolute `options.keyFile` is. A profile directory that is not text is refused as
-that, not as a relative path. The path and the file's bytes are printed
-nowhere.
+Windows). The first of those that is set is the directory, and one that is set and is not text is
+refused as that. A later variable is not read in its place. `options.keyFile` does not expand `~`.
+Where both are written, `options.keyFile` is the file and the `{file:path}` is not a second file
+and is not read. After expansion the path must be absolute. A relative path, `~` with no profile
+variable set, and `~user` are not absolute and are refused as a non-absolute `options.keyFile` is.
+A profile directory that is not text is refused as that, not as a relative path. The path and the
+file's bytes are printed nowhere.
 
 **A whole-value `{env:NAME}` in `options.apiKey` names that variable.** `NAME` is appended to the
 block's `env` list when it is not already there, and `options.apiKey` holds no token. The variable
@@ -963,6 +964,7 @@ offering its models is not offering rows that fail when picked.
 `verified-by: bravebot_config::provider::a_file_reference_in_api_key_is_read_as_the_key_file`
 `verified-by: bravebot_config::provider::a_file_reference_expands_home_and_a_key_file_setting_does_not`
 `verified-by: bravebot_config::provider::a_profile_directory_that_is_not_text_is_refused_apart_from_its_lookalike`
+`verified-by: bravebot_config::provider::the_first_profile_variable_that_is_set_decides`
 `verified-by: bravebot_agent::backend::a_profile_directory_that_is_not_text_refuses_the_request`
 `verified-by: bravebot_config::provider::an_env_reference_in_api_key_is_read_from_the_environment`
 `verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned`

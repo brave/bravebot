@@ -920,24 +920,21 @@ pub enum ValueFault {
 ///
 /// `HOME`, then `USERPROFILE` on Windows, which is the profile a settings file is read from. Not
 /// `BRAVEBOT_HOME`: that variable moves this program's own state directory. `Ok(None)` is no
-/// variable. `Err` is a value that is not text, which a text-only lookup would have dropped and
-/// then refused as a path that is not absolute.
+/// variable. The first variable that is set decides. A value that is not text is
+/// [`KeyFileFault::NotText`], and a later variable is not read in its place. A text-only lookup
+/// would have dropped that value and then refused the path as one that is not absolute.
 fn profile_directory(
+    names: &[&str],
     lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<Option<std::path::PathBuf>, KeyFileFault> {
-    let mut not_text = false;
-    for name in crate::settings::PROFILE_VARIABLES {
+    for name in names {
         match lookup(name) {
             Ok(value) if !value.is_empty() => return Ok(Some(std::path::PathBuf::from(value))),
             Ok(_) | Err(std::env::VarError::NotPresent) => {}
-            Err(std::env::VarError::NotUnicode(_)) => not_text = true,
+            Err(std::env::VarError::NotUnicode(_)) => return Err(KeyFileFault::NotText),
         }
     }
-    if not_text {
-        Err(KeyFileFault::NotText)
-    } else {
-        Ok(None)
-    }
+    Ok(None)
 }
 
 /// `path` with a leading `~` or `~/` replaced by the profile directory `lookup` names.
@@ -956,7 +953,7 @@ pub(crate) fn expand_file_reference(
     } else {
         return Ok(path.to_string());
     };
-    match profile_directory(lookup) {
+    match profile_directory(crate::settings::PROFILE_VARIABLES, lookup) {
         Ok(Some(home)) => Ok(match tilde {
             Some(rest) => home.join(rest).display().to_string(),
             None => home.display().to_string(),
@@ -7309,6 +7306,34 @@ mod tests {
                 Credential::KeyFileUnusable(KeyFileFault::NotText)
             ),
             "the lossy rendering was refused as bytes that are not text"
+        );
+    }
+
+    /// PATH-002: the first profile variable that is set decides. A `HOME` that is not text is
+    /// refused, and a later text `USERPROFILE` is not the directory `~` expands to. An empty
+    /// `HOME` names nothing, so the later variable is the directory.
+    #[test]
+    fn the_first_profile_variable_that_is_set_decides() {
+        let names = ["HOME", "USERPROFILE"];
+        let not_text = |name: &str| match name {
+            "HOME" => Err(std::env::VarError::NotUnicode(std::ffi::OsString::from(
+                "not-text",
+            ))),
+            "USERPROFILE" => Ok("C:/Users/later".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        };
+        assert!(matches!(
+            profile_directory(&names, not_text),
+            Err(KeyFileFault::NotText)
+        ));
+        let empty = |name: &str| match name {
+            "HOME" => Ok(String::new()),
+            "USERPROFILE" => Ok("C:/Users/later".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        };
+        assert_eq!(
+            profile_directory(&names, empty).ok().flatten(),
+            Some(std::path::PathBuf::from("C:/Users/later"))
         );
     }
 

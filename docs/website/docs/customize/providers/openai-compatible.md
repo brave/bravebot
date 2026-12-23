@@ -215,8 +215,10 @@ blank and is not an absolute path, `~/key` included, is refused as [below](#the-
 `options.apiKey` is read too, because it is opencode's field. A whole value of `{env:NAME}` is the
 variable `NAME`: it is added to the block's `env` list and read when a request needs the token. A
 whole value of `{file:path}` is the key file `options.keyFile` names. `~` and `~/` in that path
-expand to your profile directory (`HOME`, and `USERPROFILE` on Windows). `options.keyFile` itself
-does not expand `~`. Where both are written, `options.keyFile` is the file and the `{file:path}`
+expand to your profile directory (`HOME`, and `USERPROFILE` on Windows). The first of those that
+is set is the directory, and one that is set and is not text is refused as that. A later variable
+is not read in its place. `options.keyFile` itself does not expand `~`. Where both are written,
+`options.keyFile` is the file and the `{file:path}`
 is not read. After expansion the path has to be absolute. A path that is not, including `~` when
 no profile directory is set and `~user`, is refused the way a non-absolute `options.keyFile` is.
 A profile directory that is not text is refused as that, not as a relative path.
