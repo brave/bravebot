@@ -34918,6 +34918,7 @@ fn a_scheduled_retirement_is_said_on_stderr_and_changes_nothing_the_run_sends_or
         "the retirement date reached the structured report: {stdout}"
     );
     let sent: Vec<String> = requests(&gateway);
+    assert!(!sent.is_empty(), "the run reached no gateway");
     assert!(
         sent.iter().all(|body| {
             let parsed: serde_json::Value = serde_json::from_str(body).expect("a JSON request");

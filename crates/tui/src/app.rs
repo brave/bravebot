@@ -2618,6 +2618,10 @@ fn say_dropped_keys(session: &mut Session, settings: &bravebot_config::Settings)
 
 /// The notes said once the trust answer is in: a newer release, the crash report notice, why a
 /// server the checkout asked for is absent, and the keys of the settings that nothing read.
+///
+/// Not the scheduled-retirement notice (BACKEND-80): a standing definition settled after this
+/// point can still name the model a turn actually asks for ([`settle_under`]), so that notice is
+/// said once the session's model is final, not here.
 fn say_startup_notes(
     session: &mut Session,
     config: &Config,
@@ -2654,12 +2658,15 @@ fn say_startup_notes(
         session.note(note);
     }
     say_dropped_keys(session, settings);
-    say_scheduled_retirement(session, config);
 }
 
 /// The note said once, in the transcript, when the model a turn would ask for has a row in the
 /// shipped retirement schedule ([BACKEND-80](../../../docs/specs/backends.md#BACKEND-80)). Nothing
 /// where `config` holds no row for the model in force.
+///
+/// Called once the session's model is final, after [`settle_under`] has had its chance to make a
+/// standing definition's own model the one a turn actually asks for: called any earlier, a
+/// definition naming a model gets the notice for the saved pick it replaces, not its own.
 fn say_scheduled_retirement(session: &mut Session, config: &Config) {
     let model = session
         .model()
@@ -2925,6 +2932,10 @@ fn begin_session(
     ) {
         return Err(Ended::Refused(refused));
     }
+
+    // After `settle_under`, so a standing definition's own model, not the saved pick it replaces,
+    // is the one checked against the shipped schedule (BACKEND-80).
+    say_scheduled_retirement(&mut session, config);
 
     // After the record is open, so a link the command line gave replaces one a resumed record held,
     // as `/issue` and `/pr` would (PANEL-12).

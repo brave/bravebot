@@ -7571,9 +7571,11 @@ name is resolved to a provider id and a model id the way [`Config::serves`] rout
 ([BACKEND-76](#BACKEND-76)), not the key a gateway's block lists the entry under. That pair is then
 looked up in the table. Where the pair is in the table, a sentence naming the model and the date
 is said once: in the terminal's transcript, before the first slot can reach the planner, and on
-stderr beside the other notices a one-shot run or a run reading lines says there. A model the aichat
-endpoint Brave runs serves, naming no configured gateway or account, is not looked up: that roster
-is Brave's own to keep current.
+stderr beside the other notices a one-shot run or a run reading lines says there. A model served
+by the ChatGPT account, by the xAI account, or by the aichat endpoint Brave runs, naming no
+configured gateway or Bedrock account, is not looked up: the table holds no row for any of the
+three, which are rosters kept current by the account or by Brave rather than by a release's own
+table.
 
 Nothing about the table is fetched. A developer reads a provider's own published deprecation page
 and writes the row into the source before a release, the way the Responses-only list and the
@@ -7614,4 +7616,5 @@ model keeps a Bedrock account's own schedule from being read off Anthropic's API
 `verified-by: bravebot_config::retirement::a_configured_model_the_table_reviewed_answers_with_its_row`
 `verified-by: bravebot_cli::running::a_scheduled_retirement_is_said_on_stderr_and_changes_nothing_the_run_sends_or_reports`
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_in_the_schedule_says_so_once_at_the_top_of_the_transcript`
+`verified-by: bravebot_tui::app::tests::scheduled_retirement::a_definitions_own_model_is_what_the_notice_is_read_for_not_the_saved_pick_it_replaces`
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_not_in_the_schedule_says_nothing_about_one`
