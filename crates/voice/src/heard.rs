@@ -305,16 +305,24 @@ mod tests {
         );
     }
 
-    /// The queue is bounded: the oldest sentence is dropped.
+    /// The queue is bounded, so a long task that is announced about every interval does not have
+    /// the voice model read a backlog of stale sentences at once, and the newest ones are the ones
+    /// kept.
+    ///
+    /// Rejects a queue that grows without bound, and one that drops the newest sentence.
     #[test]
     fn the_announcement_queue_is_bounded() {
         let mut announcements = Announcements::default();
         for n in 0..(MOST_ANNOUNCEMENTS + 3) {
             announcements.push(format!("s{n}"));
         }
-        let Some(Due::Say(said)) = announcements.take_due(false, false, Instant::now()) else {
-            return;
-        };
-        assert!(!said.contains("s0 ") && said.contains("s10"), "{said}");
+        let expected = (3..MOST_ANNOUNCEMENTS + 3)
+            .map(|n| format!("s{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(
+            announcements.take_due(false, false, Instant::now()),
+            Some(Due::Say(expected))
+        );
     }
 }

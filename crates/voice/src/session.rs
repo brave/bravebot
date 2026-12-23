@@ -909,6 +909,12 @@ fn run_voice_loop<S: Sink>(
                     talk.announcements.push_task_result(call_id, output);
                 }
                 Some(VoiceCommand::Answer { call_id, output }) => {
+                    // An answer to a call of a session that was replaced has no call to answer.
+                    if lost_calls.contains(&call_id) {
+                        lost_calls.retain(|lost| *lost != call_id);
+                        continue;
+                    }
+                    open_calls.retain(|open| *open != call_id);
                     talk.announcements.push_result(call_id, output);
                 }
                 Some(VoiceCommand::Announce(text)) => talk.announcements.push(text),
@@ -958,7 +964,9 @@ fn run_voice_loop<S: Sink>(
             Ok(Some(event)) => {
                 did_work = true;
                 remember(&mut history, &event);
-                if let ProviderEvent::TaskRequested { call_id, .. } = &event {
+                if let ProviderEvent::TaskRequested { call_id, .. }
+                | ProviderEvent::CancelRequested { call_id } = &event
+                {
                     open_calls.push(call_id.clone());
                 }
                 handle_provider_event(
@@ -994,6 +1002,9 @@ fn run_voice_loop<S: Sink>(
             audio.clear_playback();
             waiting_for_task = false;
             lost_calls.append(&mut open_calls);
+            // The speech-stopped event of the lost connection never arrives, and a stale flag
+            // would hold every status sentence until the person spoke again.
+            talk.person_speaking = false;
             // A result or an answer held back by an active response or the gap between sentences
             // has left `open_calls` but belongs to the session that ended, as one still in the
             // command queue does ([`wait_out`]). The new session never made the call.
@@ -1680,7 +1691,6 @@ mod tests {
         );
     }
 
-    /// A barge-in cancels the reply and clears playback.
     #[test]
     fn barge_in_cancels_assistant_response_and_clears_playback() {
         let sent = Arc::new(Mutex::new(Vec::new()));
@@ -1752,9 +1762,13 @@ mod tests {
         );
         drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
         handle.complete_task("call_9".to_string(), summary.to_string());
-        drain_until(&handle, |e| {
-            matches!(e, VoiceEvent::StateChanged(VoiceState::Thinking))
-        });
+        // The result is sent on a later pass of the loop than the state change, so a stop after
+        // the state change alone can end the session before it is written.
+        wait_until_sent(
+            &sent,
+            |c| matches!(c, ClientCommand::SendToolResult { .. }),
+            "the task result was not sent",
+        );
         handle.stop_and_join();
         sent.lock().unwrap().clone()
     }
@@ -2381,6 +2395,103 @@ mod tests {
                 .any(|c| matches!(c, ClientCommand::SendToolResult { .. })),
             "the new session was sent a result for a call it never made"
         );
+    }
+
+    /// A reply to a `cancel_task` call of a replaced session is not sent to the new one, which
+    /// never made the call, and a reply to a call of the new session still is. An implementation
+    /// that tracks only `run_task` call ids forwards a function call output for an unknown call.
+    #[test]
+    fn an_answer_to_a_cancel_call_of_a_replaced_session_is_not_sent_to_the_new_one() {
+        let replacement_sent = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replacement_sent);
+        let released = Arc::new(AtomicBool::new(false));
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(HeldFailure {
+                inner: EndingProvider {
+                    events: VecDeque::from([ProviderEvent::CancelRequested {
+                        call_id: "call_old".to_string(),
+                    }]),
+                    end: Some(VoiceError::Dropped),
+                    sent: Arc::default(),
+                },
+                released: Arc::clone(&released),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        drain_until(&handle, |e| matches!(e, VoiceEvent::CancelTask { .. }));
+        released.store(true, Ordering::SeqCst);
+        drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+        handle.answer_call("call_old".to_string(), "Stopped.".to_string());
+        handle.answer_call("call_new".to_string(), "Stopped.".to_string());
+        wait_until_sent(
+            &replacement_sent,
+            |c| matches!(c, ClientCommand::SendToolResult { call_id, .. } if call_id == "call_new"),
+            "the answer to the new session's call was not sent",
+        );
+        handle.stop_and_join();
+
+        assert!(
+            !replacement_sent.lock().unwrap().iter().any(|c| matches!(
+                c,
+                ClientCommand::SendToolResult { call_id, .. } if call_id == "call_old"
+            )),
+            "the new session was sent an answer for a call it never made"
+        );
+    }
+
+    /// A connection that dropped while the person was speaking never reports that they stopped, so
+    /// a status sentence is still said on the new one. An implementation that keeps the flag holds
+    /// every sentence until the person speaks again.
+    #[test]
+    fn a_status_sentence_is_said_on_a_new_connection_after_a_drop_mid_speech() {
+        let replacement_sent = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replacement_sent);
+        let released = Arc::new(AtomicBool::new(false));
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(HeldFailure {
+                inner: EndingProvider {
+                    events: VecDeque::from([ProviderEvent::UserSpeechStarted]),
+                    end: Some(VoiceError::Dropped),
+                    sent: Arc::default(),
+                },
+                released: Arc::clone(&released),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        drain_until(&handle, |e| {
+            matches!(e, VoiceEvent::StateChanged(VoiceState::UserSpeaking))
+        });
+        released.store(true, Ordering::SeqCst);
+        drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+        handle.announce("Still working.".to_string());
+        wait_until_sent(
+            &replacement_sent,
+            |c| matches!(c, ClientCommand::Announce(text) if text == "Still working."),
+            "the status sentence was held for a person who had stopped speaking",
+        );
+        handle.stop_and_join();
     }
 
     /// When every attempt fails the session stops, says why it ended and that it gave up, and made
