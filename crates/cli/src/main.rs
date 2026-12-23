@@ -969,6 +969,7 @@ fn background_start(
         "--json",
         "--json-stream",
         "--output-schema",
+        "--answer-shape",
         "--max-rounds",
         "--max-tokens",
         "--max-seconds",
@@ -1213,6 +1214,7 @@ fn prepare_the_run(
         stream: as_stream,
         resume,
         output_schema,
+        answer_shapes,
         goal,
         input_lines,
         trust_input_lines,
@@ -1298,6 +1300,18 @@ fn prepare_the_run(
             ));
         }
     };
+    // Read and vetted before anything is sent, as the output schema is: a shape the grammar cannot
+    // read is a refused argument, not a delegate whose whole report reaches the planner (CLI-45).
+    match load_answer_shapes(&answer_shapes) {
+        Ok(declared) => config.delegate_answers = declared,
+        Err(complaint) => {
+            return Err(stopped_before_the_turn(
+                as_json,
+                Ending::Argument,
+                complaint,
+            ));
+        }
+    }
 
     // Before anything runs, because nothing here is configured to serve a turn yet: what a person
     // would conclude from whatever came back is that the agent is poor rather than that nothing has
@@ -2606,6 +2620,27 @@ fn task_from_the_settings(
         // any of the three again. A run nobody is watching has no prompt to fall back to, so
         // without this every check on this path ends in a refusal.
         .with_auto_vetting(bravebot_session::store::auto_vetting(settings))
+}
+
+/// The answer shapes `--answer-shape` named, each as its definition's name and the canonical text
+/// of the shape its file holds, or the sentence that says why one cannot be used (CLI-45).
+fn load_answer_shapes(named: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+    named
+        .iter()
+        .map(|(name, path)| {
+            let text = std::fs::read_to_string(path).map_err(|err| {
+                t!(
+                    cli_answer_shape_unreadable,
+                    path = path.as_str(),
+                    problem = err.to_string()
+                )
+                .to_string()
+            })?;
+            let shape = bravebot_config::shape::Shape::parse_text(text.trim())
+                .map_err(|_| t!(cli_answer_shape_not_a_shape, path = path.as_str()).to_string())?;
+            Ok((name.clone(), shape.to_value().to_string()))
+        })
+        .collect()
 }
 
 /// The schema a path names, read and vetted, or the sentence that says why it cannot be used.
@@ -5838,6 +5873,85 @@ mod tests {
         assert_eq!(parsed.prompt, "do a thing");
         let none = parse_invocation(&args(&["do a thing"])).expect("parses");
         assert_eq!(none.output_schema, None);
+    }
+
+    /// CLI-45. `--answer-shape name=path` is kept as the name and the path, may be given more than
+    /// once, and a value with no `=`, no name or no path is refused naming the flag. Rejects a
+    /// parser that keeps only the last one or takes `name=` as a shape for nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_answer_shape_flag_names_a_definition_and_a_file() {
+        let parsed = parse_invocation(&args(&[
+            "--answer-shape",
+            "verdict=verdict.json",
+            "--answer-shape",
+            "score = score.json",
+            "do a thing",
+        ]))
+        .expect("parses");
+        assert_eq!(
+            parsed.answer_shapes,
+            [
+                ("verdict".to_string(), "verdict.json".to_string()),
+                ("score".to_string(), "score.json".to_string()),
+            ]
+        );
+        assert_eq!(parsed.prompt, "do a thing");
+        assert!(
+            parse_invocation(&args(&["do a thing"]))
+                .expect("parses")
+                .answer_shapes
+                .is_empty()
+        );
+        for typed in [
+            args(&["--answer-shape"]),
+            args(&["--answer-shape", "verdict.json", "do a thing"]),
+            args(&["--answer-shape", "=verdict.json", "do a thing"]),
+            args(&["--answer-shape", "verdict=", "do a thing"]),
+            args(&["--answer-shape", "  =  ", "do a thing"]),
+        ] {
+            let err = parse_invocation(&typed).expect_err("refused");
+            assert!(err.contains("--answer-shape"), "{typed:?}: {err}");
+        }
+    }
+
+    /// CLI-45. A shape file is read as its canonical text, and a file the grammar cannot read or
+    /// that is not there is refused naming its path. Rejects passing the file's bytes on unread.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_answer_shape_file_is_read_as_its_canonical_text_or_refused() {
+        let scratch = crate::test_support::Scratch::new("cli-answer-shape");
+        let dir = &scratch.path;
+        let good = dir.join("good.json");
+        let bad = dir.join("bad.json");
+        std::fs::write(
+            &good,
+            "{\"verdict\": {\"values\": [\"pass\", \"fail\"], \"type\": \"enum\"}}\n",
+        )
+        .expect("write");
+        std::fs::write(&bad, "free text").expect("write");
+        let good = good.to_string_lossy().into_owned();
+        let bad = bad.to_string_lossy().into_owned();
+        let read = load_answer_shapes(&[("verdict".to_string(), good.clone())]).expect("a shape");
+        let canonical = bravebot_config::shape::Shape::parse_text(
+            "{\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}",
+        )
+        .expect("a shape")
+        .to_value()
+        .to_string();
+        assert_eq!(read, [("verdict".to_string(), canonical)]);
+        let err = load_answer_shapes(&[("verdict".to_string(), bad.clone())]).expect_err("refused");
+        assert!(
+            err.contains(&bad) && err.contains("not an answer shape"),
+            "{err}"
+        );
+        let missing = dir.join("missing.json").to_string_lossy().into_owned();
+        let err =
+            load_answer_shapes(&[("verdict".to_string(), missing.clone())]).expect_err("refused");
+        assert!(
+            err.contains(&missing) && err.contains("--answer-shape"),
+            "{err}"
+        );
     }
 
     #[test]

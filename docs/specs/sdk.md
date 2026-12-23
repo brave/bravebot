@@ -242,3 +242,20 @@ the planner's output reaches. A callback that received it would hand that conten
 branches on it.
 
 `verified-by: by-construction (packages/sdk/tests/args.test.ts holds the exact option list, so a new callback is a diff to that list and to this clause; tests/real-binary.test.ts holds against a real bravebot that no callback receives the words of an unvouched prompt; tests/public-surface.test.ts holds the exported names; make check-sdk runs them)`
+
+<a id="SDK-11"></a>
+### SDK-11: a program gives a delegate definition an answer shape only as the command line's `--answer-shape`
+
+The option `answerShapes` maps a delegate definition's name to the path of a file holding an answer
+shape. Each entry becomes one `--answer-shape name=path` ([CLI-45](cli.md#CLI-45)), in the order
+given. That definition's delegate is then sent one request with no tools and no servers, and the
+caller is shown only the driver's text of what fit the shape
+([DELEGATE-64](delegation.md#DELEGATE-64), [DELEGATE-65](delegation.md#DELEGATE-65)). An empty map,
+a value that is not a map, an empty name or path, a name or path that starts with `-`, and a name
+holding `=` are refused before any process is started.
+
+**Why.** The program that starts a run is the person's, as the command line is, so a shape it passes
+is the person's declaration. The planner has no way to set one: the shape reaches the run only
+through the command line, before the first request, and no tool argument names it.
+
+`verified-by: by-construction (packages/sdk/tests/args.test.ts holds the flags answerShapes becomes and faults each refused value before any process is started; make check-sdk runs it)`

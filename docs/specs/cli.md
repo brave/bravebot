@@ -3424,3 +3424,34 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_cli::compare::a_baseline_that_never_reached_the_milestone_is_said_and_an_id_is_cleaned`
 `verified-by: bravebot_cli::running::stats_compare_shows_the_speedup_and_token_ratio_and_lists_the_runs_it_left_out`
 `verified-by: bravebot_cli::running::stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures`
+
+<a id="CLI-45"></a>
+### CLI-45: `--answer-shape name=path` gives a delegate definition an answer shape the person declared
+
+`--answer-shape <name>=<path>` names a delegate definition and a file holding an answer shape, a JSON
+object in the result-shape grammar of [SERVERS-33](mcp-servers.md#SERVERS-33). It may be given more
+than once, one definition each. The file is the person's, trusted as `--output-schema`'s is, and the
+planner never holds its path or its text. The shape is read and vetted before anything is sent, and
+is set on the definition of that name after every definition file is read, so it replaces any
+`answer:` line that definition's file declares. The definition's delegate is then sent one request
+with no tools and no servers, and its caller is shown only the driver's text of what fit the shape
+([DELEGATE-64](delegation.md#DELEGATE-64), [DELEGATE-65](delegation.md#DELEGATE-65)). The shape holds
+for every turn of the run, a delegate's own included.
+
+The flag is refused, with the status for an argument and before anything is sent, when no value
+follows it, when the value has no `=`, an empty name or an empty path, when the file cannot be read,
+and when what it holds is not a shape the grammar reads. A name that matches no definition of the
+run is said once as a notice and sets nothing.
+
+**Why.** A definition's own file declares a shape only where it is in the person's own
+`~/.bravebot/agents` ([delegation.md](delegation.md#DELEGATE-64)).
+A script that starts a run is the person's too, and has no other way to declare a shape for a
+definition it did not write. The value reaches the run from the command line, before the first
+request, and no tool argument names it, so the planner cannot set or change a shape.
+
+`verified-by: bravebot_cli::main::an_answer_shape_flag_names_a_definition_and_a_file`
+`verified-by: bravebot_cli::main::an_answer_shape_file_is_read_as_its_canonical_text_or_refused`
+`verified-by: bravebot_agent::turn::a_shape_from_the_command_line_makes_a_definition_answer_through_it`
+`verified-by: bravebot_cli::running::an_answer_shape_on_the_command_line_makes_a_definition_answer_once_through_it`
+`verified-by: bravebot_agent::turn::a_shape_from_the_command_line_replaces_the_shape_the_definition_file_declares`
+`verified-by: bravebot_agent::turn::a_shape_from_the_command_line_holds_for_a_delegate_a_coordinator_starts`

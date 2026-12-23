@@ -60,7 +60,7 @@ lands.
 |---|---|
 | Tools | its parent's list, as built when the delegate was spawned ([DELEGATE-35](#DELEGATE-35)); what it may call is what its capabilities reach, and a way to delegate only above the bottom of the tree. A call outside that is refused at dispatch |
 | Memory | none of its parent's exchange: it begins with the task it was given, and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
-| Conversation | a loop of its own, bounded |
+| Conversation | a loop of its own, bounded; one request with no tools and no servers where its definition declares an answer shape ([DELEGATE-65](#DELEGATE-65)) |
 | Reads | whatever its capabilities and the paths a person vouched for allow |
 | Writes | files, each shown to a person first, and slots in a quarantine of its own |
 
@@ -1271,6 +1271,10 @@ A delegate run with no inherited system prompt is given a fallback system prompt
 the order above. The order above is the one a delegate that inherits its parent's system prompt is
 sent, and `brief_for` builds it.
 
+A delegate whose definition declares an `answer` shape is the exception to this clause. It is sent
+no tool list and not the parent's system message, and its own prefix is the same on every call of
+its definition ([DELEGATE-65](#DELEGATE-65)).
+
 The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
 may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
 or removed from a list to make two lists alike, and a nested delegate or a delegate of another
@@ -1436,6 +1440,10 @@ A definition may not take a kind's own name. `reader`, `checker` and `worker` ar
 and mean what they have always meant, because a file free to claim one could rename the narrowest
 kind to the widest, and the planner picking the narrowest thing that can do the job would be
 picking from a list whose order had stopped being true.
+
+A definition of the person's own may also hold `answer:`, the shape its delegate's answer must fit.
+It narrows too: such a delegate holds no tools and no servers and is sent one request
+([DELEGATE-64](#DELEGATE-64), [DELEGATE-65](#DELEGATE-65)).
 
 A definition may then name `tools:`, and that is a narrowing and only a narrowing. What it selects
 is intersected with its kind's reach and with the parent's own set, so the intersection
@@ -3081,6 +3089,119 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_core::swarm_record::an_untrusted_answer_has_no_text_and_keeps_its_label_and_reference`
 `verified-by: bravebot_core::swarm_record::a_trusted_answer_keeps_its_words_and_the_label_it_was_given`
 `verified-by: bravebot_core::swarm_record::a_request_line_holds_each_count_it_was_given`
+
+<a id="DELEGATE-65"></a>
+### DELEGATE-65: a definition of the person's own may declare the shape of its delegate's answer, and an answer is released through that shape only, as the driver's own text of what fit
+
+A definition file may hold the key `answer`, whose value is one shape in the grammar of
+[SERVERS-33](mcp-servers.md#SERVERS-33): an object of field names, each an enum, a number or integer
+in a range, a boolean, an id, or a short list of these. The driver keeps the canonical text of the
+shape on the definition. A value the grammar cannot read refuses the file, with a notice naming it.
+A shape is read only from a definition in `~/.bravebot/agents`. A definition from a plugin or from
+the project's `.bravebot/agents` that declares one is not loaded, and the notice says the shape is
+read only from the person's own directory. A later definition of the same name that declares no
+shape keeps the shape the person wrote.
+
+The session mints a grant of the kind `delegate_answer`, spent on `definition` and bound to the
+definition's name, from the declaration alone. `Policy::read_a_delegate_answer` spends it, hands the
+answer's text, the shape and the name to the shape reader `bravebot_mcp::shape::read_under`, and
+branches on nothing but whether the reader returned a text ([LABEL-5](labels.md#LABEL-5)). The text
+released is the reader's, written from the shape's words and the driver's digits. It is trusted, and
+keeps the confidentiality of the context the answer was written in, so an answer from a private
+context stays private. An answer that does not fit releases nothing of itself, and the trail names
+the definition and the labels and nothing of the answer.
+
+The trail entry for the call also names how many outcomes the shape allows: the product, over the
+shape's fields, of the values each field can be written as, counted from the shape alone by
+`Shape::outcomes` in `crates/config/src/shape.rs`. It is the same number whether the answer fit or
+not, and it is an upper bound on what one answer tells the caller (log2 of it, in bits). No branch
+reads it yet. A later change that weighs a release by it is
+[#3498](https://github.com/brave/bravebot/issues/3498) and is not built.
+
+The answer is labelled from the context it was written in ([LABEL-8](labels.md#LABEL-8)), so the
+answer of a delegate whose context met untrusted content is untrusted. Such an answer that does not
+fit stays at that label and is not shown. One that fits is released only by this gate, trusted, at
+the confidentiality the context had, and as the reader's text and nothing else of the answer.
+
+A delegate whose answer does not fit gives its caller one fixed sentence,
+`ANSWER_REFUSED_SENTENCE` in `crates/agent/src/turn/result.rs`, after "The delegate dN did not
+finish.", and the person the note `delegate-answer-refused` from the catalog. Both are the same for
+every answer that does not fit, whatever it held, since the refusal travels as
+`TurnError::AnswerRefused`, which carries nothing. The delegate's end is recorded
+([TRACE-8](trace.md#TRACE-8)) with the fixed cause `answer-refused`, one entry per refused answer, so
+the trail counts refused answers apart from every other failure and holds no byte of any of them.
+
+The turn that asks a delegate for such an answer is [DELEGATE-66](#DELEGATE-66).
+
+`verified-by: bravebot_core::policy::a_delegate_answer_is_read_by_its_shape_only_through_the_grant_for_its_definition`
+`verified-by: bravebot_core::policy::a_delegate_answer_keeps_the_confidentiality_of_the_context_it_was_written_in`
+`verified-by: bravebot_core::policy::the_trail_entry_for_a_delegate_answer_records_the_outcomes_its_shape_allows`
+`verified-by: bravebot_config::shape::the_outcomes_of_a_shape_are_the_product_of_its_fields`
+`verified-by: bravebot_agent::delegate::a_delegate_that_met_untrusted_content_gets_only_the_readers_text_back_and_stays_private`
+`verified-by: bravebot_agent::turn::two_answers_that_do_not_fit_give_the_caller_one_fixed_sentence_and_are_each_counted`
+`verified-by: bravebot_agent::agents::an_answer_line_is_read_as_the_canonical_text_of_its_shape`
+`verified-by: bravebot_agent::agents::an_answer_line_that_is_not_a_shape_is_not_a_definition`
+`verified-by: bravebot_agent::agents::an_answer_shape_from_a_file_that_is_not_the_persons_is_refused`
+`verified-by: bravebot_agent::plugin_sources::a_plugin_definition_that_declares_an_answer_shape_is_refused`
+`verified-by: bravebot_agent::delegate::an_answer_that_fits_its_definitions_shape_is_released_as_the_readers_text`
+`verified-by: bravebot_agent::delegate::an_answer_that_reads_as_an_instruction_releases_nothing_of_itself`
+`verified-by: bravebot_agent::delegate::a_definition_without_a_shape_releases_no_answer_by_one`
+`verified-by: bravebot_agent::turn::a_shaped_delegate_of_a_private_planner_answers_private`
+
+<a id="DELEGATE-66"></a>
+### DELEGATE-66: a delegate whose definition declares an answer shape is sent one request with no tools and no servers, and its prefix is the same on every call
+
+A delegate whose definition declares an `answer` shape ([DELEGATE-65](#DELEGATE-65)) does not run
+the planner loop. `answer_once` in `crates/agent/src/delegate.rs` sends it one model request and
+makes no round after it, so a reply that asks for a tool is not answered. The request has no tool
+list and offers no MCP server's tools. Its policy holds only the capability the send needs. The
+request is sent through the same backend client as any other request, so where the model is served
+by a gateway that sets a requests-per-minute limit, the request counts against that limit (#5093).
+The decision to take this path is made from the person's definition file and from nothing the
+delegate read.
+
+The request has two messages. The system message is a fixed driver sentence, the definition's
+body and the shape, built from the definition alone, so every call of one definition sends the
+same bytes there and the service's prompt cache matches them. The task follows in the user
+message. The parent's tool list and system message are not sent, because a request with no tools
+shares no prefix with the parent's.
+
+The reply is labelled from the delegate's context by `adopt_model_output` and is read only through
+`read_typed_answer`, which makes the one label decision of the call ([DELEGATE-65](#DELEGATE-65)).
+An answer that fits reaches the caller as the reader's text. An answer that does not fit ends the
+delegate with an error and none of its text reaches the caller. The request asks for no response
+format: the shape is read after the reply, and a service's JSON mode is not relied on.
+
+Starting such a delegate passes the same gate as any other. A delegate that holds such a
+definition among its kinds may start one, and each start takes a place under the turn's ceiling on
+the delegates running at once ([DELEGATE-7](#DELEGATE-7)), so a start past that ceiling is refused
+as the tree being full. No question is put to the person for the start, as none is for any other
+kind.
+
+The one request is sent as a planner loop's request is in four ways. It presents the premium key
+from the source the turn lent the delegate, so it is counted with the turn's. The person's stop of
+this delegate ([DELEGATE-25](#DELEGATE-25)) and of the turn both end it while it waits, and the
+delegate is then recorded as stopped. A request that fails is recorded under the same category as a
+planner loop's, so the caller is told an outage or a rate limit in the sentence
+[DELEGATE-26](#DELEGATE-26) gives it. Where the definition names a model and the service answers
+with another, the person is told, as [DELEGATE-22](#DELEGATE-22) says. The request runs no tool
+calls, so it is recorded as 0 rounds, as a planner loop's delegate that answers its first request
+is. A definition whose round limit is 1 therefore does not mark a fitting answer as one that spent
+its limit.
+
+`verified-by: bravebot_agent::turn::a_delegate_with_an_answer_shape_sends_one_request`
+`verified-by: bravebot_agent::mcp::a_delegate_with_an_answer_shape_is_offered_no_tools`
+`verified-by: bravebot_agent::turn::a_fitting_answer_reaches_the_caller_as_the_gates_text`
+`verified-by: bravebot_agent::turn::an_answer_that_does_not_fit_does_not_reach_the_caller`
+`verified-by: bravebot_agent::turn::two_calls_of_one_shaped_definition_share_their_prefix`
+`verified-by: bravebot_agent::turn::a_delegate_may_start_a_shaped_delegate_and_it_counts_against_the_ceiling`
+`verified-by: bravebot_agent::turn::a_shaped_delegate_starts_with_nobody_asked`
+`verified-by: bravebot_agent::turn::a_shaped_delegate_spends_the_wallet_the_turn_lent_it`
+`verified-by: bravebot_agent::turn::stopping_a_shaped_delegate_ends_its_request_and_is_recorded_as_stopped`
+`verified-by: bravebot_agent::delegate::the_stop_watcher_of_a_shaped_delegate_ends_when_its_request_panics`
+`verified-by: bravebot_agent::turn::a_shaped_delegate_that_met_an_outage_or_a_limit_tells_the_caller_its_category`
+`verified-by: bravebot_agent::turn::a_shaped_delegate_answered_by_another_model_says_so`
+`verified-by: bravebot_agent::turn::a_fitting_answer_of_a_shaped_delegate_with_a_round_limit_of_one_is_recorded_as_answered`
 
 ## Guidance from a person
 

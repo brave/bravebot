@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 14] = [
+const READ: [&str; 15] = [
     "name",
     "description",
     "kind",
@@ -67,6 +67,7 @@ const READ: [&str; 14] = [
     "spawns",
     "rounds",
     "budget",
+    "answer",
     "memory",
     "isolation",
 ];
@@ -119,6 +120,13 @@ enum Read {
     NotACount,
     /// A definition whose `budget:` is not a count of tokens above zero, which is also not loaded.
     NotABudget,
+    /// A definition whose `answer:` is not a shape the SERVERS-33 grammar reads, which is also not
+    /// loaded (DELEGATE-64).
+    NotAShape,
+    /// A definition declaring an `answer:` shape in a file that is not the person's own: a
+    /// plugin's or the project's (DELEGATE-64). Not loaded, since the shape decides what of a
+    /// delegate's answer is released and only the person may decide that.
+    AnswerNotOwned,
 }
 
 /// Why a definition that asked to keep a memory keeps none, which its author is told.
@@ -255,6 +263,21 @@ fn read_definition(text: &str, origin: &str) -> Read {
             return Read::NotABudget;
         };
         definition = definition.with_budget(tokens);
+    }
+
+    // The shape its delegate's answer is read by (DELEGATE-64), kept as the canonical text the
+    // reader is given. Refused whole where the grammar cannot read it, for the reason `rounds:` is:
+    // its author believes the shape is in force. Whether the file may declare one at all is decided
+    // by where it was read, in `owned_only`.
+    if let Some(written) = declared
+        .get("answer")
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+    {
+        let Ok(shape) = bravebot_config::shape::Shape::parse_text(written) else {
+            return Read::NotAShape;
+        };
+        definition = definition.with_answer(shape.to_value().to_string());
     }
 
     // `project` and `local` are one file here, since whether it is committed is the person's to
@@ -667,6 +690,7 @@ pub(crate) fn discover_naming_memories_left<S: Sink>(
             workspace,
             &home.join(AGENTS),
             &format!("~/.bravebot/{AGENTS}"),
+            true,
             &mut definitions,
             &mut notices,
         );
@@ -688,6 +712,7 @@ pub(crate) fn discover_naming_memories_left<S: Sink>(
                 workspace,
                 &root,
                 &label,
+                false,
                 &mut from_plugins,
                 &mut notices,
             );
@@ -847,11 +872,14 @@ pub fn not_vouched_for(workspace: &Workspace, trust: &bravebot_core::trust::Trus
 /// it (DELEGATE-20, SKILL-3). It is the project's, and `discover_workspace` reads it through the
 /// trust map where `~/.bravebot/agents` is the project's definition directory. Those passed over
 /// are counted, except in that case, where `discover_workspace` has said what it did with each.
+/// `owned` is whether the directory is the person's own rather than a plugin's, which decides
+/// whether a definition there may declare an answer shape (DELEGATE-64).
 fn discover_home<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
     root: &Path,
     label: &str,
+    owned: bool,
     definitions: &mut Definitions,
     notices: &mut Vec<Notice>,
 ) {
@@ -878,8 +906,9 @@ fn discover_home<S: Sink>(
             continue;
         };
 
+        let read = read_definition(&text, &origin);
         admit(
-            read_definition(&text, &origin),
+            if owned { read } else { owned_only(read) },
             &origin,
             definitions,
             notices,
@@ -946,11 +975,23 @@ fn discover_workspace<S: Sink>(
         };
 
         admit(
-            read_definition(&text, &relative),
+            owned_only(read_definition(&text, &relative)),
             &relative,
             definitions,
             notices,
         );
+    }
+}
+
+/// What a file read from a directory that is not the person's own turned out to be: the same,
+/// except that a definition declaring an `answer:` shape is refused (DELEGATE-64). The shape decides what of a delegate's answer reaches the planner, so it is taken only
+/// from `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own file.
+fn owned_only(read: Read) -> Read {
+    match read {
+        Read::Definition { definition, .. } if definition.answer().is_some() => {
+            Read::AnswerNotOwned
+        }
+        other => other,
     }
 }
 
@@ -1038,23 +1079,24 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             }
         }
         Read::NotOne => return,
-        Read::NotACount => {
-            notices.push(Notice::from_message(t!(
-                delegate_rounds_not_a_count,
-                definition = origin
-            )));
-            return;
-        }
-        Read::NotABudget => {
-            notices.push(Notice::from_message(t!(
-                delegate_budget_not_a_count,
-                definition = origin
-            )));
+        refused @ (Read::NotACount | Read::NotABudget | Read::NotAShape | Read::AnswerNotOwned) => {
+            notices.extend(refusal(&refused, origin).map(Notice::from_message));
             return;
         }
         Read::Skipped(why) => why,
     };
     notices.push(Notice::from_message(format!("{origin} was skipped: {why}")));
+}
+
+/// What to say about a definition refused for one value it holds, or nothing for any other read.
+fn refusal(read: &Read, origin: &str) -> Option<String> {
+    match read {
+        Read::NotACount => Some(t!(delegate_rounds_not_a_count, definition = origin)),
+        Read::NotABudget => Some(t!(delegate_budget_not_a_count, definition = origin)),
+        Read::NotAShape => Some(t!(delegate_answer_not_a_shape, definition = origin)),
+        Read::AnswerNotOwned => Some(t!(delegate_answer_not_owned, definition = origin)),
+        _ => None,
+    }
 }
 
 /// What to tell whoever wrote a definition asking for more rounds than its kind may make.
@@ -1655,12 +1697,15 @@ mod tests {
         assert_eq!(markdown_files(&files).0, vec!["ok.md"]);
     }
 
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn definition_of(text: &str) -> Definition {
         match read_definition(text, "test") {
             Read::Definition { definition, .. } => *definition,
             Read::NotOne => panic!("not read as a definition at all"),
             Read::NotACount => panic!("skipped: its rounds are not a count"),
             Read::NotABudget => panic!("skipped: its budget is not a count of tokens"),
+            Read::NotAShape => panic!("skipped: its answer is not a shape"),
+            Read::AnswerNotOwned => panic!("skipped: its answer shape is not the person's"),
             Read::Skipped(why) => panic!("skipped: {why}"),
         }
     }
@@ -2424,6 +2469,109 @@ mod tests {
         assert_eq!(read("budget: \"750000\"\n").budget(), Some(750_000));
         assert_eq!(read("budget:\n").budget(), None);
         assert_eq!(read("").budget(), None);
+    }
+
+    /// DELEGATE-64. An `answer:` line in the SERVERS-33 grammar is kept on the definition as the
+    /// canonical text of its shape, the same whatever order the file wrote it in, and a file with
+    /// no such line has none. Rejects a reader that drops the key or keeps the bytes as written.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_answer_line_is_read_as_the_canonical_text_of_its_shape() {
+        let read = |answer: &str| {
+            definition_of(&format!(
+                "---\nname: verdict\ndescription: d\nkind: reader\n{answer}---\n"
+            ))
+        };
+        let declared = read(
+            "answer: {\"score\": {\"type\": \"integer\", \"min\": 0, \"max\": 10}, \"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n",
+        );
+        let reordered = read(
+            "answer: '{\"verdict\":{\"values\":[\"pass\",\"fail\"],\"type\":\"enum\"},\"score\":{\"max\":10,\"min\":0,\"type\":\"integer\"}}'\n",
+        );
+        let shape = declared.answer().expect("a shape");
+        assert_eq!(Some(shape), reordered.answer());
+        assert!(bravebot_config::shape::Shape::parse_text(shape).is_ok());
+        assert_eq!(read("").answer(), None);
+        assert_eq!(read("answer:\n").answer(), None);
+    }
+
+    /// DELEGATE-64. An `answer:` line the grammar cannot read refuses the file, with a notice
+    /// naming it, since its author believes the shape is in force. Rejects a reader that loads the
+    /// definition with no shape in place of the one written.
+    #[test]
+    fn an_answer_line_that_is_not_a_shape_is_not_a_definition() {
+        for written in [
+            "free text",
+            "{}",
+            "{\"verdict\": \"string\"}",
+            "{\"verdict\": {\"type\": \"enum\", \"values\": []}}",
+            "{\"verdict\": {\"type\": \"text\"}}",
+            "[1, 2]",
+        ] {
+            let text = format!(
+                "---\nname: verdict\ndescription: d\nkind: reader\nanswer: '{written}'\n---\n"
+            );
+            assert!(
+                matches!(read_definition(&text, "test"), Read::NotAShape),
+                "'{written}' was read as a shape"
+            );
+        }
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            read_definition(
+                "---\nname: verdict\ndescription: d\nkind: reader\nanswer: free text\n---\n",
+                "~/.bravebot/agents/verdict.md",
+            ),
+            "~/.bravebot/agents/verdict.md",
+            &mut definitions,
+            &mut notices,
+        );
+        assert!(definitions.get("verdict").is_none());
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "~/.bravebot/agents/verdict.md was skipped: its answer must be a shape of fields, \
+                 each an enum, a number or integer in a range, a boolean, an id, or a short list \
+                 of these"
+            ]
+        );
+    }
+
+    /// DELEGATE-64. A definition read from a directory that is not the
+    /// person's own (a plugin's or the project's) is refused where it declares an answer shape,
+    /// with a notice naming it, and kept where it declares none. Rejects a source filter that lets
+    /// a shape through from a file the person did not write.
+    #[test]
+    fn an_answer_shape_from_a_file_that_is_not_the_persons_is_refused() {
+        let shaped = "---\nname: verdict\ndescription: d\nkind: reader\nanswer: \
+                      {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n---\n";
+        let plain = "---\nname: plain\ndescription: d\nkind: reader\n---\n";
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            owned_only(read_definition(shaped, ".bravebot/agents/verdict.md")),
+            ".bravebot/agents/verdict.md",
+            &mut definitions,
+            &mut notices,
+        );
+        admit(
+            owned_only(read_definition(plain, ".bravebot/agents/plain.md")),
+            ".bravebot/agents/plain.md",
+            &mut definitions,
+            &mut notices,
+        );
+        assert!(definitions.get("verdict").is_none());
+        assert!(definitions.get("plain").is_some());
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                ".bravebot/agents/verdict.md was skipped: an answer shape is read only from a \
+                 definition in ~/.bravebot/agents"
+            ]
+        );
     }
 
     /// A value that is no count of tokens above zero, credits included, is refused rather than

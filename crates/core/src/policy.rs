@@ -3435,6 +3435,103 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the person's own definition `definition` declares the shape its delegate's
+    /// answer is read by, so one answer may be read by it (DELEGATE-64). Called only by the
+    /// session, only where the definition holds a shape, which is read only from the person's own
+    /// directory. Bound to the definition's name, and spent by one answer.
+    pub fn endorse_delegate_answer(&mut self, definition: &str) {
+        self.issue_grant("delegate_answer", "definition", definition.to_string());
+    }
+
+    /// Read the answer a delegate of the definition `definition` wrote against the shape the
+    /// person declared in that definition, and give the caller what fits (DELEGATE-64).
+    ///
+    /// A promotion road of its own (LABEL-8), the sibling of [`Policy::read_a_shaped_result`]. The
+    /// grant this consumes was minted from the person's definition, so it is the definition that
+    /// decides whether an answer is read at all. `reader` is handed the shape, the answer's text
+    /// and the definition's name, and returns nothing or a text it built from the shape's own
+    /// words and the driver's own digits (`bravebot_mcp::shape::read_under`). This function does
+    /// not look at the text: the only thing it branches on is whether the reader returned one.
+    ///
+    /// The text the reader wrote is trusted, because the person's shape bounds it, and keeps the
+    /// confidentiality of `answer`, which the caller labels at the context the answer was written
+    /// in, so a delegate whose context held private content cannot carry it out as public. An
+    /// answer that does not fit gives `None`, and nothing of it is released.
+    ///
+    /// Verus has no function pointer type, so the gate is two functions it proves and this one it
+    /// does not read: [`Policy::release_for_its_shape`] spends the grant and releases the text, and
+    /// [`Policy::label_a_delegate_answer`] labels what the reader returned.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn read_a_delegate_answer(
+        &mut self,
+        definition: &str,
+        shape: &str,
+        outcomes: u128,
+        answer: &Labelled<String>,
+        reader: fn(&str, &str, &str) -> Option<String>,
+    ) -> Gated<Option<Labelled<String>>> {
+        let text =
+            self.release_for_its_shape("delegate_answer", "definition", definition, answer)?;
+        let read = reader(shape, &text, definition);
+        Ok(self.label_a_delegate_answer(definition, outcomes, answer.label(), read))
+    }
+
+    /// Label what the reader of a definition's shape returned: nothing where it returned nothing,
+    /// and otherwise the text it built, trusted, at the confidentiality the answer `was`. Nothing
+    /// here looks at the text.
+    #[expect(
+        clippy::question_mark,
+        reason = "the Verus contract on this function reads the match"
+    )]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Some <==> read is Some,
+            r is Some ==> crate::value::spec_label_of(&r->Some_0).integrity == Integrity::Trusted,
+            r is Some ==> crate::value::spec_label_of(&r->Some_0).confidentiality
+                == was.confidentiality,
+    ))]
+    fn label_a_delegate_answer(
+        &mut self,
+        definition: &str,
+        outcomes: u128,
+        was: Label,
+        read: Option<String>,
+    ) -> Option<Labelled<String>> {
+        // A line of its own, so the mutation in verify/mutations.txt can rewrite it.
+        let answer_label = Label::new(Integrity::Trusted, was.confidentiality);
+        self.allow_a_delegate_answer(definition, outcomes, was, answer_label, read.is_some());
+        let Some(fitted) = read else {
+            return None;
+        };
+        Some(Labelled::new(fitted, answer_label))
+    }
+
+    /// The trail line for [`Policy::read_a_delegate_answer`]. The definition, the number of
+    /// outcomes its shape allows, the two labels and whether the answer fit, and nothing of it.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn allow_a_delegate_answer(
+        &mut self,
+        definition: &str,
+        outcomes: u128,
+        was: Label,
+        label: Label,
+        fitted: bool,
+    ) {
+        let said = if fitted {
+            "it fit, so what the driver wrote of it is read at"
+        } else {
+            "it did not fit, so nothing of it is released and it stays at"
+        };
+        self.allow(
+            "delegate_answer",
+            format!(
+                "an answer of a delegate of {definition} was {was}; the person declared a shape \
+                 for its answer in the definition, which allows {outcomes} outcome(s), and {said} {}",
+                if fitted { label } else { was }
+            ),
+        );
+    }
+
     /// Record that a capability produced an observation, returning the label it must
     /// carry. The label comes from the capability, never from the data.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
@@ -19062,6 +19159,135 @@ five
                 .expect("granted")
                 .is_none()
         );
+    }
+
+    /// DELEGATE-64. A delegate's answer is read by the shape its definition declares only through
+    /// the grant minted for that definition: no grant, a grant for another definition, and a grant
+    /// of the MCP kind for the same name are each refused and the reader is not called. Rejects a
+    /// gate that reads without the grant, or that spends a grant minted for a server's result.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_answer_is_read_by_its_shape_only_through_the_grant_for_its_definition() {
+        fn writes(_: &str, text: &str, named: &str) -> Option<String> {
+            Some(format!("{named}:{}", text.len()))
+        }
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let answer = Labelled::new("anything".to_string(), Label::untrusted_public());
+
+        assert!(
+            policy
+                .read_a_delegate_answer("verdict", "{}", 2, &answer, writes)
+                .is_err()
+        );
+        policy.endorse_delegate_answer("other");
+        policy.endorse_mcp_result("verdict");
+        assert!(
+            policy
+                .read_a_delegate_answer("verdict", "{}", 2, &answer, writes)
+                .is_err()
+        );
+        policy.endorse_delegate_answer("verdict");
+        let read = policy
+            .read_a_delegate_answer("verdict", "{}", 2, &answer, writes)
+            .expect("granted")
+            .expect("the reader wrote");
+        assert_eq!(read.into_trusted().expect("trusted"), "verdict:8");
+        // The grant is spent by one answer.
+        assert!(
+            policy
+                .read_a_delegate_answer("verdict", "{}", 2, &answer, writes)
+                .is_err()
+        );
+    }
+
+    /// DELEGATE-64. What the reader wrote of an answer is trusted and keeps
+    /// the confidentiality the answer had, so an answer written in a private context stays private
+    /// and one written in a public context is public. An answer the reader returns nothing for
+    /// releases nothing. Rejects a gate that releases at `(T,pub)` whatever the context held, one
+    /// that keeps the answer's untrusted integrity, and one that releases when the reader gave
+    /// nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_answer_keeps_the_confidentiality_of_the_context_it_was_written_in() {
+        fn writes(_: &str, _: &str, _: &str) -> Option<String> {
+            Some("verdict = pass".to_string())
+        }
+        fn refuses(_: &str, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let private = Labelled::new("anything".to_string(), Label::untrusted_private());
+        let public = Labelled::new("anything".to_string(), Label::untrusted_public());
+
+        policy.endorse_delegate_answer("verdict");
+        let read = policy
+            .read_a_delegate_answer("verdict", "{}", 2, &private, writes)
+            .expect("granted")
+            .expect("the reader wrote");
+        assert_eq!(read.label(), Label::trusted_private());
+
+        policy.endorse_delegate_answer("verdict");
+        let read = policy
+            .read_a_delegate_answer("verdict", "{}", 2, &public, writes)
+            .expect("granted")
+            .expect("the reader wrote");
+        assert_eq!(read.label(), Label::trusted_public());
+
+        policy.endorse_delegate_answer("verdict");
+        assert!(
+            policy
+                .read_a_delegate_answer("verdict", "{}", 2, &private, refuses)
+                .expect("granted")
+                .is_none()
+        );
+        // The trail names the definition and the labels, and nothing of the answer.
+        assert!(sink.events().iter().all(|event| match event {
+            Event::GatePassed { detail, .. } => !detail.contains("anything"),
+            _ => true,
+        }));
+    }
+
+    /// DELEGATE-64. The trail entry for a delegate's answer records how many
+    /// outcomes the definition's shape allows, the same number whether the answer fit or not.
+    /// Rejects an entry that leaves the count out or writes a count taken from the answer.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_trail_entry_for_a_delegate_answer_records_the_outcomes_its_shape_allows() {
+        fn writes(_: &str, _: &str, _: &str) -> Option<String> {
+            Some("verdict = pass".to_string())
+        }
+        fn refuses(_: &str, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let answer = Labelled::new("a b c d e f g".to_string(), Label::untrusted_public());
+        policy.endorse_delegate_answer("verdict");
+        policy
+            .read_a_delegate_answer("verdict", "{}", 6, &answer, writes)
+            .expect("granted");
+        policy.endorse_delegate_answer("verdict");
+        policy
+            .read_a_delegate_answer("verdict", "{}", 6, &answer, refuses)
+            .expect("granted");
+        drop(policy);
+        let entries: Vec<&String> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed {
+                    gate: "delegate_answer",
+                    detail,
+                } if detail.starts_with("an answer of a delegate") => Some(detail),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        for detail in entries {
+            assert!(detail.contains("which allows 6 outcome(s)"), "{detail}");
+        }
     }
 
     /// LABEL-7, LABEL-9, SERVERS-32 (R16, R17, R18). A trusted result is shown to the planner like

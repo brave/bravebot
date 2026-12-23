@@ -557,6 +557,18 @@ mutation: read_a_shaped_result gives a text where the reader returned none
 file: crates/core/src/policy.rs
 replace: let Some(read) = read else { => let Some(read) = Some(String::new()) else {
 
+mutation: read_a_delegate_answer releases an answer at a confidentiality other than the one it was written at
+file: crates/core/src/policy.rs
+replace: let answer_label = Label::new(Integrity::Trusted, was.confidentiality); => let answer_label = Label::new(Integrity::Trusted, Confidentiality::Public);
+
+mutation: read_a_delegate_answer releases an answer the reader returned nothing for
+file: crates/core/src/policy.rs
+replace: let Some(fitted) = read else { => let Some(fitted) = Some(String::new()) else {
+
+mutation: read_a_delegate_answer releases an answer at untrusted integrity
+file: crates/core/src/policy.rs
+replace: let answer_label = Label::new(Integrity::Trusted, was.confidentiality); => let answer_label = Label::new(Integrity::Untrusted, was.confidentiality);
+
 mutation: adopt_edited_body adopts a body that was not trusted
 file: crates/core/src/policy.rs
 replace: let editable = was.is_trusted() && was.is_public(); => let editable = was.is_public();

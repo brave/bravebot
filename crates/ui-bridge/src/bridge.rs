@@ -7567,7 +7567,7 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
         // one-shot run sets (TURN-14), which the bridge never sets, and a stop is what it would be:
         // the ending says `Stopped`.
         TurnError::Cancelled { .. } | TurnError::LimitReached(_) => "cancelled",
-        TurnError::Precommit(_) => "precommit",
+        TurnError::Precommit(_) | TurnError::AnswerRefused => "precommit",
         TurnError::Workspace(_) | TurnError::Named { .. } => "workspace",
         TurnError::Chat(_) => "chat",
         // Only a manifest run fails this way, and `crate::manifest` reports the cause inside

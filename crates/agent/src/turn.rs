@@ -3389,6 +3389,21 @@ where
     // against.
     let (delegates, delegate_notices, memories_left) =
         crate::agents::discover_naming_memories_left(policy, sources, task.home.as_deref());
+    // The answer shapes the person's own command line declared (CLI-45), set on the definitions
+    // they name after every file is read, so the command line outranks a file's `answer:` line.
+    // Read from the configuration only, which no call's arguments reach.
+    let mut delegates = delegates;
+    for (name, shape) in &config.delegate_answers {
+        if !delegates.declare_answer(name, shape) {
+            notices.push(crate::skills::Notice::from_message(
+                t!(
+                    delegate_answer_names_no_definition,
+                    definition = name.as_str()
+                )
+                .to_string(),
+            ));
+        }
+    }
     notices.extend(delegate_notices);
     notices.extend(crate::agents::skills_not_found(&delegates, &catalogue));
     let reached = task

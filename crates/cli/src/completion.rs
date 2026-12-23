@@ -112,6 +112,7 @@ const FLAGS: [Flag; 59] = [
     flag("approve-input-lines", None, false),
     flag("event", None, true),
     flag("output-schema", None, true),
+    flag("answer-shape", None, true),
     flag("goal", None, true),
     flag("max-rounds", None, true),
     flag("max-tokens", None, true),
