@@ -1238,7 +1238,8 @@ mod tests {
         session.stopped(None);
 
         session.paste("read the readme");
-        let prompt = session.submit().expect("the typed prompt starts a turn");
+        let prompt = session.submit().unwrap_or_default();
+        assert!(!prompt.is_empty(), "the typed prompt started no turn");
         assert!(!session.voice_task_running());
         session.voice_cancel_asked("call_a".to_string());
         serve_voice_during_a_turn(&mut session, &cancel, &mut progress, Instant::now());
@@ -1353,7 +1354,10 @@ mod tests {
             "alloy".to_string(),
         ));
         session.paste("read the readme");
-        session.submit().expect("the typed prompt starts a turn");
+        assert!(
+            session.submit().is_some(),
+            "the typed prompt started no turn"
+        );
         assert!(!session.voice_task_running());
         let turns = session.turns;
         let cancel = bravebot_core::cancel::Cancel::new();
