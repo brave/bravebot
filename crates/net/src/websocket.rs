@@ -948,7 +948,12 @@ impl WsReader {
                     })));
                 }
                 OP_TEXT | OP_BINARY => {
-                    if fin && fragmented_op.is_none() {
+                    if fragmented_op.is_some() {
+                        return Err(protocol_error(
+                            "data frame began while a fragmented message was open",
+                        ));
+                    }
+                    if fin {
                         return decode_data_message(opcode, payload);
                     }
                     fragmented_op = Some(opcode);
@@ -960,6 +965,9 @@ impl WsReader {
                     }
                 }
                 OP_CONT => {
+                    if fragmented_op.is_none() {
+                        return Err(protocol_error("continuation frame with no message open"));
+                    }
                     assembled.extend_from_slice(&payload);
                     if assembled.len() > MAX_FRAME_BYTES {
                         return Err(WsError::Io(
@@ -981,8 +989,14 @@ impl WsReader {
         &mut self,
         allow_initial_timeout: bool,
     ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
+        let peer = if self.pong.is_client {
+            FramePeer::Server
+        } else {
+            FramePeer::Client
+        };
         let frame = read_frame_from(
             &mut SharedRead(&self.shared),
+            peer,
             allow_initial_timeout,
             self.mid_frame_deadline,
         )?;
@@ -1040,12 +1054,31 @@ fn read_exact_within(
     Ok(true)
 }
 
+/// Who sent the frames being read. RFC 6455 section 5.1 has a client mask every frame it sends and a
+/// server mask none, so the sender decides whether a frame is well formed.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FramePeer {
+    Client,
+    Server,
+}
+
+/// The error for a frame or a sequence of frames that RFC 6455 does not allow. The connection is
+/// closed after it, since the position in the byte stream no longer means anything.
+fn protocol_error(what: &str) -> WsError {
+    WsError::Io(format!("WebSocket protocol error: {what}"))
+}
+
 /// Read one frame from `src`: `(fin, opcode, unmasked payload)`. `Ok(None)` is a timeout before the
 /// first byte, which `allow_initial_timeout` permits. The end of `src` before the first byte is the
-/// frame `(true, OP_EOF, [])`. Public for the fuzz targets, which read frames from a byte slice.
+/// frame `(true, OP_EOF, [])`. A frame with a reserved bit set, one whose masking is not what
+/// `peer` must send, and a control frame that is fragmented or longer than 125 bytes are refused
+/// from the two header bytes, before the length or the payload is read. Public for the fuzz
+/// targets, which read frames from a byte slice.
 #[doc(hidden)]
 pub fn read_frame_from(
     src: &mut impl Read,
+    peer: FramePeer,
     allow_initial_timeout: bool,
     mid_frame_deadline: Duration,
 ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
@@ -1067,6 +1100,29 @@ pub fn read_frame_from(
     let opcode = head[0] & 0x0F;
     let masked = (head[1] & 0x80) != 0;
     let len_code = head[1] & 0x7F;
+
+    if head[0] & 0x70 != 0 {
+        return Err(protocol_error(
+            "reserved bits set and no extension negotiated",
+        ));
+    }
+    match (peer, masked) {
+        (FramePeer::Server, true) => {
+            return Err(protocol_error("masked frame from the server"));
+        }
+        (FramePeer::Client, false) => {
+            return Err(protocol_error("unmasked frame from the client"));
+        }
+        (FramePeer::Server, false) | (FramePeer::Client, true) => {}
+    }
+    if opcode & 0x08 != 0 {
+        if !fin {
+            return Err(protocol_error("fragmented control frame"));
+        }
+        if len_code > 125 {
+            return Err(protocol_error("control frame longer than 125 bytes"));
+        }
+    }
 
     let payload_len: usize = match len_code {
         0..=125 => usize::from(len_code),
@@ -2459,6 +2515,210 @@ mod tests {
         assert!(
             pings >= 2,
             "the fixture sent {pings} pings, too few to show anything"
+        );
+    }
+
+    /// The error text of a refused frame, or `None` for a frame that was read.
+    fn frame_refusal(peer: FramePeer, bytes: &[u8]) -> Option<String> {
+        let mut src = bytes;
+        match read_frame_from(&mut src, peer, false, Duration::from_millis(50)) {
+            Err(WsError::Io(msg)) => Some(msg),
+            Err(other) => Some(format!("unexpected error {other:?}")),
+            Ok(_) => None,
+        }
+    }
+
+    /// A frame RFC 6455 does not allow is refused from its two header bytes, so a length the peer
+    /// states for it is neither read nor allocated. Every case here is only the two header bytes, so
+    /// an implementation that reads the extended length or the payload first fails with the end of
+    /// the stream and not with the protocol error. A reserved bit is refused whichever of the three
+    /// it is. A masked frame from a server and an unmasked one from a client are each refused, and
+    /// the frames the other direction sends are read. A control frame of 125 bytes is read, and one
+    /// that states 126 or more is refused.
+    #[test]
+    fn a_frame_the_peer_may_not_send_is_refused_from_its_header() {
+        let refused = [
+            (FramePeer::Server, vec![0xC1, 0x00], "reserved bits"),
+            (FramePeer::Server, vec![0xA1, 0x00], "reserved bits"),
+            (FramePeer::Server, vec![0x91, 0x00], "reserved bits"),
+            (FramePeer::Client, vec![0xC1, 0x80], "reserved bits"),
+            (
+                FramePeer::Server,
+                vec![0x81, 0x80],
+                "masked frame from the server",
+            ),
+            (
+                FramePeer::Client,
+                vec![0x81, 0x00],
+                "unmasked frame from the client",
+            ),
+            (FramePeer::Server, vec![0x89, 0x7E], "longer than 125"),
+            (FramePeer::Server, vec![0x89, 0x7F], "longer than 125"),
+            (FramePeer::Server, vec![0x88, 0x7E], "longer than 125"),
+            (FramePeer::Client, vec![0x8A, 0xFE], "longer than 125"),
+            (
+                FramePeer::Server,
+                vec![0x09, 0x00],
+                "fragmented control frame",
+            ),
+            (
+                FramePeer::Server,
+                vec![0x08, 0x00],
+                "fragmented control frame",
+            ),
+            (
+                FramePeer::Server,
+                vec![0x0A, 0x00],
+                "fragmented control frame",
+            ),
+        ];
+        for (peer, bytes, expected) in refused {
+            let refusal = frame_refusal(peer, &bytes);
+            assert!(
+                refusal.as_deref().is_some_and(|msg| msg.contains(expected)),
+                "{peer:?} {bytes:02x?} was answered {refusal:?}, not a refusal for {expected}"
+            );
+        }
+
+        let masked = [0x81, 0x81, 1, 2, 3, 4, b'x' ^ 1];
+        let read = read_frame_from(&mut &masked[..], FramePeer::Client, false, Duration::ZERO);
+        assert_eq!(read.unwrap(), Some((true, OP_TEXT, b"x".to_vec())));
+        let read = read_frame_from(
+            &mut &[0x81, 0x01, b'x'][..],
+            FramePeer::Server,
+            false,
+            Duration::ZERO,
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_TEXT, b"x".to_vec())));
+        let mut ping = vec![0x89, 125];
+        ping.extend_from_slice(&[7; 125]);
+        let read = read_frame_from(&mut &ping[..], FramePeer::Server, false, Duration::ZERO);
+        assert_eq!(read.unwrap(), Some((true, OP_PING, vec![7; 125])));
+    }
+
+    /// A server that sends a frame it must not, or frames in an order RFC 6455 does not allow, ends
+    /// the session: the read fails with a protocol error, the connection is closed, and the peer
+    /// sees the end of the stream. An implementation that reports the error and leaves the socket
+    /// open lets the server keep sending into a stream whose position means nothing, and the peer
+    /// would read no end. A data frame begun while a fragmented message is open and a continuation
+    /// with no message open are each refused, which a reader that joins every frame it is sent into
+    /// one message accepts.
+    #[test]
+    fn a_frame_sequence_that_breaks_the_protocol_ends_the_session_and_closes_the_socket() {
+        let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+            ("reserved bit", vec![0xC1, 0x01, b'x'], "reserved bits"),
+            (
+                "masked server frame",
+                vec![0x81, 0x81, 1, 2, 3, 4, b'x' ^ 1],
+                "masked frame from the server",
+            ),
+            (
+                "oversized ping",
+                vec![0x89, 0x7E, 0x00, 0x7E],
+                "longer than 125",
+            ),
+            (
+                "fragmented ping",
+                vec![0x09, 0x00],
+                "fragmented control frame",
+            ),
+            (
+                "text inside an open message",
+                vec![0x01, 0x01, b'a', 0x81, 0x01, b'b'],
+                "while a fragmented message was open",
+            ),
+            (
+                "binary inside an open message",
+                vec![0x01, 0x01, b'a', 0x82, 0x01, b'b'],
+                "while a fragmented message was open",
+            ),
+            (
+                "continuation with nothing open",
+                vec![0x80, 0x01, b'a'],
+                "continuation frame with no message open",
+            ),
+            (
+                "continuation after a finished message",
+                vec![0x81, 0x01, b'a', 0x80, 0x01, b'b'],
+                "continuation frame with no message open",
+            ),
+        ];
+        for (name, bytes, expected) in cases {
+            let (mut client, server) = connect_to(move |mut ws| {
+                ws.write_raw(&bytes);
+                ws.set_read_timeout(Some(Duration::from_millis(20)))
+                    .unwrap();
+                ws.set_mid_frame_deadline(Duration::from_secs(5));
+                ws.reader.read_frame(false).unwrap()
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut outcome = Ok(None);
+            while Instant::now() < deadline
+                && matches!(outcome, Ok(None | Some(WsMessage::Text(_))))
+            {
+                outcome = client.read();
+            }
+            assert!(
+                matches!(&outcome, Err(WsError::Io(msg)) if msg.contains(expected)),
+                "{name}: expected a protocol error for {expected}, got {outcome:?}"
+            );
+            assert!(
+                client.writer.is_closed(),
+                "{name}: the socket was left open"
+            );
+            assert_eq!(
+                server.join().unwrap(),
+                Some((true, OP_EOF, Vec::new())),
+                "{name}: the peer did not see the connection end"
+            );
+        }
+    }
+
+    /// A message sent in fragments is read whole, with a ping between its fragments answered and
+    /// not mistaken for a new message. An implementation that refuses every control frame inside a
+    /// fragmented message, or any continuation, fails here.
+    #[test]
+    fn a_fragmented_message_with_a_ping_between_its_fragments_is_read_whole() {
+        let (mut client, server) = connect_to(|ws| {
+            ws.write_raw(&[
+                0x01, 0x01, b'a', 0x89, 0x01, b'p', 0x00, 0x01, b'b', 0x80, 0x01, b'c',
+            ]);
+            ws
+        });
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("abc".to_string())
+        );
+        drop(server.join().unwrap());
+    }
+
+    /// The stand-in server reads the frames of a client, which are masked, and refuses one that is
+    /// not, so the server side of the same check is held as the client side is. An implementation
+    /// that applies the client's rule to both ends refuses the masked frames every client sends.
+    #[test]
+    fn the_stand_in_server_reads_a_masked_client_frame_and_refuses_an_unmasked_one() {
+        let (mut client, server) = connect_to(|mut ws| {
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut first = None;
+            while first.is_none() && Instant::now() < deadline {
+                first = ws.read().unwrap();
+            }
+            let mut second = Ok(None);
+            while Instant::now() < deadline && matches!(second, Ok(None)) {
+                second = ws.read();
+            }
+            (first, second)
+        });
+        client.send_text("masked").unwrap();
+        client.write_raw(&[0x81, 0x01, b'u']);
+        let (first, second) = server.join().unwrap();
+        assert_eq!(first, Some(WsMessage::Text("masked".to_string())));
+        assert!(
+            matches!(&second, Err(WsError::Io(msg)) if msg.contains("unmasked frame from the client")),
+            "{second:?}"
         );
     }
 }

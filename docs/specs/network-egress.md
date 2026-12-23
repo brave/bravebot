@@ -726,6 +726,27 @@ new session does not speak before the person does.
 `verified-by: bravebot_voice::realtime_e2e::an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close`
 `verified-by: bravebot_voice::realtime_e2e::a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_new_session`
 
+<a id="NET-16"></a>
+### NET-16: a frame that RFC 6455 does not allow ends the connection
+
+A WebSocket frame is refused, and the connection closed with an error that names the cause, when it
+sets any of the three reserved bits (no extension is negotiated), when a client reads a frame the
+server masked, when the stand-in server reads a frame a client did not mask
+([RFC 6455 section 5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.1)), when a control frame is
+fragmented, or when a control frame states a payload longer than 125 bytes. These are decided from the
+two header bytes, so the length such a frame states is never read, allocated or waited for. A text or
+binary frame that begins while a fragmented message is open, and a continuation frame with no message
+open, are refused the same way. The stand-in server keeps reading the masked frames a client sends.
+
+**Why.** A peer that sends a frame no conforming peer sends has left the byte stream in a state the
+reader cannot interpret, and the length it states comes from outside. Reading on would give it a
+chosen allocation or a wait, and joining the frames into a message would pass off what is not one.
+
+`verified-by: bravebot_net::websocket::a_frame_the_peer_may_not_send_is_refused_from_its_header`
+`verified-by: bravebot_net::websocket::a_frame_sequence_that_breaks_the_protocol_ends_the_session_and_closes_the_socket`
+`verified-by: bravebot_net::websocket::a_fragmented_message_with_a_ping_between_its_fragments_is_read_whole`
+`verified-by: bravebot_net::websocket::the_stand_in_server_reads_a_masked_client_frame_and_refuses_an_unmasked_one`
+
 ## Known costs
 
 - **A voice connection is not asked about, and the session's mode, hooks and capabilities do not reach
