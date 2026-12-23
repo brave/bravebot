@@ -877,17 +877,19 @@ mod tests {
         );
     }
 
-    /// A character literal holding a `"` or an escaped `'` is read as one token and never opens a
+    /// A character literal holding a `"`, bare or escaped, is read as one token and never opens a
     /// real string: `'"'` has only one `"` in the whole line, so a scan that read it as an opening
-    /// quote would run to the end of the line looking for a second one, and `'\''` escapes the
-    /// quote that would otherwise close it one byte early. Rejects an implementation that drops
-    /// `'` from Rust's quotes without also telling a character literal from a lifetime.
+    /// quote would run to the end of the line looking for a second one. `'\"'` hides that same `"`
+    /// behind a backslash, so a scan that consumes a character literal without an escape branch, or
+    /// one with no character literal handling at all, still reaches the `"` and makes the same
+    /// mistake. Rejects an implementation that drops `'` from Rust's quotes without also telling a
+    /// character literal from a lifetime.
     #[test]
     fn a_character_literal_holding_a_quote_is_not_read_as_an_unterminated_string() {
         let _held = theme::exclusive();
         for line in [
             "if c == '\"' { push(x) } // trailing",
-            "if c == '\\'' { push(x) } // trailing",
+            "if c == '\\\"' { push(x) } // trailing",
         ] {
             let spans = fenced("rust", line, base());
             assert_eq!(drawn(&spans), line);

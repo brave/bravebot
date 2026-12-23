@@ -1407,12 +1407,14 @@ the room at the right of the header, so no row of the screen moves when the roun
 the fence gave is cut to what the word leaves.
 
 A line's words are tokenized by the word the fence named, case insensitively and against a closed
-table of languages. A keyword, a string literal and a numeric literal each take their own ink;
-everything else, and every line of a fence whose word names no language in the table, draws in the
-ink of inline code. `NO_SYNTAX_HIGHLIGHT` in the environment turns tokenizing off on its own, the
-way `NO_MOTION` turns off the spinner without turning off every other colour, and under
-`NO_COLOR` ([VIEW-20](#VIEW-20)) all four inks are the terminal's own, like every other role. A
-line longer than the tokenizer's bound draws in the ink of inline code rather than being scanned.
+table of languages. A keyword, a string literal and a numeric literal each take their own ink, and
+a comment, from the marker that opens it to the end of the line, takes the muted ink already used
+for de-emphasised text everywhere else in the interface; everything else, and every line of a
+fence whose word names no language in the table, draws in the ink of inline code. `NO_SYNTAX_HIGHLIGHT`
+in the environment turns tokenizing off on its own, the way `NO_MOTION` turns off the spinner
+without turning off every other colour, and under `NO_COLOR` ([VIEW-20](#VIEW-20)) all five inks
+are the terminal's own, like every other role. A line longer than the tokenizer's bound draws in
+the ink of inline code rather than being scanned.
 
 **Why.** A reply is drawn from its lines one at a time, and a line read as prose changes what it
 says. Read as prose, a `*` or `_` in a command makes words italic and vanishes, a `#` makes a comment
@@ -1433,6 +1435,7 @@ held, in the order it held them, whichever ink each one drew in.
 `verified-by: bravebot_tui::render::transcript::a_fenced_blocks_recognised_language_colours_its_tokens`
 `verified-by: bravebot_tui::syntax::an_unknown_language_draws_the_whole_line_plain`
 `verified-by: bravebot_tui::syntax::a_known_language_colours_its_keyword_string_and_number`
+`verified-by: bravebot_tui::syntax::a_line_comment_runs_to_the_end_of_the_line`
 `verified-by: bravebot_tui::syntax::tokenizing_never_changes_the_bytes_drawn`
 `verified-by: bravebot_tui::syntax::a_line_past_the_bound_draws_unstyled`
 `verified-by: bravebot_tui::syntax::the_off_switch_leaves_every_span_in_the_callers_style`
