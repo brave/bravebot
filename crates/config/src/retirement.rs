@@ -355,4 +355,23 @@ mod tests {
             })
         );
     }
+
+    /// Rejects an implementation that maps the ChatGPT account to the `openai` provider id, which
+    /// would warn about `chatgpt/gpt-4o` from the table's `openai`/`gpt-4o` row even though that
+    /// row was reviewed for a person's own configured gateway, not the account Brave keeps current
+    /// itself.
+    #[test]
+    fn a_chatgpt_account_model_resolves_to_nothing() {
+        let config = blank_config();
+        assert_eq!(config.scheduled_retirement("chatgpt/gpt-4o"), None);
+    }
+
+    /// Rejects an implementation that maps the xAI account to a provider id a row in the table
+    /// happens to spell the same way, for the same reason the ChatGPT account must resolve to
+    /// nothing above.
+    #[test]
+    fn an_xai_account_model_resolves_to_nothing() {
+        let config = blank_config();
+        assert_eq!(config.scheduled_retirement("xai/grok-4.5"), None);
+    }
 }
