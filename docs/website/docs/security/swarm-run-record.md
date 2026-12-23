@@ -66,6 +66,10 @@ With the variable set to the absolute path of a record (a relative path or an em
   `swarm-runs`. Whoever can write the state directory is treated as you, as for the rest of the
   state directory.
 - The planner still calls its model, so it can start the same delegates or others.
+- The replay is taken together with the run's own record, so it does nothing where that record is
+  not made: in an [incognito session](../using/incognito.md), where `swarm` is off, and where the
+  state directory cannot hold the file. The delegates of such a run call their model as they do
+  without the variable.
 - No model request is sent for a delegate. Each delegate takes its recorded answers in order, by
   its number.
 - A replayed answer carries the label the kernel computes from the delegate's own context, and

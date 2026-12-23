@@ -1944,4 +1944,20 @@ mod tests {
             Some(PathBuf::from("/state/swarm-runs/run.jsonl"))
         );
     }
+
+    /// The path is the bytes the environment holds, so a name that is not UTF-8 is not the path of
+    /// the name with its bad byte shown as U+FFFD.
+    #[cfg(unix)]
+    #[test]
+    fn a_replay_value_that_is_not_utf8_is_kept_as_it_is() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+        let stated = replay_stated(Some(OsStr::from_bytes(b"/state/swarm-runs/run-\xff.jsonl")));
+        let lossy = replay_stated(Some(OsStr::new("/state/swarm-runs/run-\u{FFFD}.jsonl")));
+        assert_eq!(
+            stated.as_deref().map(|path| path.as_os_str().as_bytes()),
+            Some(&b"/state/swarm-runs/run-\xff.jsonl"[..])
+        );
+        assert_ne!(stated, lossy);
+    }
 }

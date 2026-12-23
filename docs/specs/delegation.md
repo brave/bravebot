@@ -3027,6 +3027,9 @@ ends with a refusal. The file named must be a regular file whose canonical path 
 directory, a pipe or a file that cannot be read is refused: each delegate ends with a message that
 says the record named by `BRAVEBOT_SWARM_REPLAY` could not be used, and no model request is sent.
 The file is opened without waiting, so a pipe with no writer is refused and not waited on.
+The replay is taken together with the run's own record, so it is not applied where that record is
+not made: in an incognito session, where `swarm` is off, and where the state directory cannot hold
+the file. The delegates of such a run call their model as they do without the variable.
 The trust assumption is that whoever can write the state directory is the person, so a
 file there is state a run wrote. The replayed text takes the label the kernel computes from the
 delegate's own context, bounded above by the stored label. The file is read as data and is never
@@ -3044,6 +3047,8 @@ Keeping the words only of trusted answers keeps the file within the rule that un
 reach no record the planner or the trail reads as content.
 
 `verified-by: bravebot_agent::swarm_record::a_run_that_is_not_a_swarm_run_writes_no_record`
+`verified-by: bravebot_agent::home::a_replay_value_that_is_not_utf8_is_kept_as_it_is`
+`verified-by: bravebot_agent::swarm_record::a_failed_request_line_is_not_paired_with_the_answer_after_it`
 `verified-by: bravebot_agent::swarm_record::the_lines_of_one_reply_carry_the_same_round`
 `verified-by: bravebot_agent::swarm_record::a_run_whose_record_cannot_be_made_finishes_and_says_so_once`
 `verified-by: bravebot_agent::swarm_record_incognito::an_incognito_swarm_run_writes_no_record`

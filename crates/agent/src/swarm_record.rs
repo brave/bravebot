@@ -574,6 +574,42 @@ mod tests {
         )
     }
 
+    /// A request line whose outcome is `failed` is not an answered request, so it is left out of
+    /// the pairing and each answer takes the counts of the answered request that came with it.
+    ///
+    /// Rejects: a reader that pairs by position over every request line, which gives the first
+    /// answer the failed request's provider, model and counts.
+    #[test]
+    fn a_failed_request_line_is_not_paired_with_the_answer_after_it() {
+        let failed = request_line(
+            "d1",
+            0,
+            &Counts {
+                provider: "failed-provider",
+                model: "failed-model",
+                tokens: 99,
+                input_tokens: 90,
+                output_tokens: 9,
+                failed: true,
+            },
+        );
+        assert!(failed.contains("\"outcome\":\"failed\""), "{failed}");
+        let lines = [
+            failed,
+            request("d1", 7, 3),
+            answer_line("d1", 0, Label::trusted_public(), Some("words"), None, &[]),
+        ]
+        .join("\n");
+        let recorded = Replay::from_lines(&lines)
+            .next_for("d1")
+            .expect("an answer for d1");
+        assert_eq!(
+            (recorded.provider.as_str(), recorded.model.as_str()),
+            ("aichat", "the-model")
+        );
+        assert_eq!((recorded.input_tokens, recorded.output_tokens), (7, 3));
+    }
+
     /// A trusted answer that asked for a tool comes back from the record with the call as the
     /// backend would have given it, the words under the transport's label, and the counts of the
     /// request line beside it.
@@ -730,8 +766,18 @@ mod tests {
                 .arg(runs.join("pipe"))
                 .status();
             if made.is_ok_and(|status| status.success()) {
+                // Read on a thread with a deadline, so a read that waits for a writer fails the
+                // test and does not hang it.
+                let pipe = runs.join("pipe");
+                let (sent, received) = std::sync::mpsc::channel();
+                let state_for_read = state.clone();
+                std::thread::spawn(move || {
+                    let _ = sent.send(Replay::read(&pipe, &state_for_read).is_none());
+                });
                 assert!(
-                    Replay::read(&runs.join("pipe"), &state).is_none(),
+                    received
+                        .recv_timeout(std::time::Duration::from_secs(10))
+                        .expect("the read waited on the pipe"),
                     "a pipe was read"
                 );
             } else {

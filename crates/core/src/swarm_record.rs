@@ -18,9 +18,8 @@
 //! {"v":1,"kind":"answer","delegate":"d1","round":0,"label":"(U,priv)","text":"..."|null,"reference":"ref:3"|null,"calls":N,"tool_calls":[{"id":"c1"|null,"name":"read_file","arguments":"{...}"|null}]}
 //! ```
 //!
-//! `tool_calls` was added to version 1 without changing the others: a reader that does not know
-//! the key ignores it, and a record without it holds no calls. It is present only on a trusted
-//! answer, by the rule below.
+//! A reader ignores a key it does not know. `tool_calls` is present only on a trusted answer, by
+//! the rule below, and an answer line without it holds no calls.
 //!
 //! * `delegate` is written once per delegate, before its first request, with the definition and
 //!   the model and effort that run actually used, after the spawning turn's own were applied.
