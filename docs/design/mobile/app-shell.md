@@ -66,7 +66,7 @@ Differences from the desktop: cards carry no elevation shadow, decision cards ha
 
 ### Layout
 
-On a narrow window the sessions list and Calls made are drawers. On a wide window, an iPad or an Android tablet, the sessions list, the conversation and Calls made sit side by side, as the desktop's window does. The composer sits against the keyboard while it is open. Accessibility checks (screen reader labels, text size) and keyboard and scrolling behavior are recorded as the device evidence Q1 requires.
+On a narrow window the sessions list and Calls made are drawers. On a wide window, an iPad or an Android tablet, the sessions list, the conversation and Calls made sit side by side, as the desktop's window does. The Android app locks a phone to portrait, except in split-screen where Android ignores the request, and lets a tablet, an unfolded foldable and a desktop window rotate. A phone is a display whose smaller side is under 600 dp at the user's display size, read from the display and not from the window, which Android may letterbox or split; Android 16 and later ignore an orientation request on a display of 600 dp or more for an app that targets them, and the app asks for no request there. The composer sits against the keyboard while it is open. Accessibility checks (screen reader labels, text size) and keyboard and scrolling behavior are recorded as the device evidence Q1 requires.
 
 ## Words
 
