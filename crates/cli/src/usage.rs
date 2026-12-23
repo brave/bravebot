@@ -93,6 +93,7 @@ pub(crate) fn print_help() {
         ),
         ("bravebot attach <id>", t!(cli_usage_attach)),
         ("bravebot reply <id> <prompt>", t!(cli_usage_reply)),
+        ("bravebot logs <id>", t!(cli_usage_logs)),
         ("bravebot auth login [way]", t!(cli_usage_auth_login)),
         ("bravebot auth logout <way>", t!(cli_usage_auth_logout)),
         ("bravebot auth status [way]", t!(cli_usage_auth_status)),

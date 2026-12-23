@@ -776,6 +776,7 @@ fn main() -> ExitCode {
         },
         Some("attach") => background::attach(&args[1..]),
         Some("reply") => background::reply(&args[1..]),
+        Some("logs") => background::logs(&args[1..]),
         Some("__bg-host") => {
             use bravebot_session::jobs::Mode as HostMode;
             match (args.get(1), args.get(2).map(|word| HostMode::named(word))) {
@@ -3042,6 +3043,7 @@ mod tests {
             "trigger",
             "attach",
             "reply",
+            "logs",
             "import-leo-creds",
             "import-providers",
             "completion",
@@ -5525,6 +5527,7 @@ mod tests {
             "trigger",
             "attach",
             "reply",
+            "logs",
             "import-leo-creds",
             "import-providers",
             "completion",
@@ -5655,6 +5658,7 @@ mod tests {
             "trigger",
             "attach",
             "reply",
+            "logs",
             "import-leo-creds",
             "import-providers",
             "completion",
@@ -7279,6 +7283,7 @@ mod tests {
             "sessions",
             "stats",
             "attach",
+            "logs",
             "completion",
             "import-providers",
         ] {

@@ -65,6 +65,7 @@ fr:cli-disable-quarantine-not-with-resume
 fr:cli-disable-quarantine-pinned
 fr:cli-option-dangerously-disable-quarantine
 fr:cli-usage-acp
+fr:cli-usage-logs
 fr:cli-usage-schedule
 fr:cli-usage-skill-eval
 fr:cli-usage-trigger-add
@@ -240,6 +241,9 @@ fr:import-bedrock-key-question
 fr:inline-select-keys
 fr:keybindings-undeliverable
 fr:keybindings-undeliverable-more
+fr:logs-not-answered
+fr:logs-not-running
+fr:logs-usage
 fr:lsp-none-started
 fr:lsp-server-running
 fr:lsp-started
