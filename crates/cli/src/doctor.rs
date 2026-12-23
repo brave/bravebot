@@ -708,8 +708,8 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
             ),
         );
     }
-    if settings.model_fault() {
-        fact(t!(doctor_settings_ignored), t!(doctor_model_substitution));
+    if let Some(fault) = settings.model_fault() {
+        fact(t!(doctor_settings_ignored), refused_model(fault));
     }
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
@@ -1968,6 +1968,18 @@ pub(crate) fn gateway_credential(
             id = progress::printable(&provider.id)
         ),
         (Credential::NotNeeded, _) => t!(doctor_gateway_token_not_needed).to_string(),
+    }
+}
+
+/// What `doctor` says about a refused top-level `model`. The reason only: the value is never said.
+///
+/// Not [`refused_provider_value`]: that sentence says the field is in the provider block, and the
+/// top-level key is not.
+pub(crate) fn refused_model(fault: bravebot_config::provider::ValueFault) -> String {
+    use bravebot_config::provider::ValueFault;
+    match fault {
+        ValueFault::Substitution => t!(doctor_model_substitution).to_string(),
+        ValueFault::Whole => t!(doctor_model_whole).to_string(),
     }
 }
 
@@ -5508,7 +5520,7 @@ mod tests {
         );
     }
 
-    /// BACKEND-77: a substitution inside a longer `apiKey` or `model` is reported by the field and
+    /// BACKEND-80: a substitution inside a longer `apiKey` or `model` is reported by the field and
     /// the reason, and the value is not in the line.
     #[test]
     fn a_refused_provider_value_is_reported_by_field_and_never_by_value() {
@@ -5526,10 +5538,26 @@ mod tests {
             "{line}"
         );
         let settings = bravebot_config::Settings::parse(r#"{"model": "gpt-{env:SECRET_MODEL}"}"#);
-        assert!(settings.model_fault());
+        assert_eq!(
+            settings.model_fault(),
+            Some(bravebot_config::provider::ValueFault::Substitution)
+        );
         assert!(settings.model().is_none());
-        let model_line = t!(doctor_model_substitution);
-        assert!(!model_line.contains("SECRET_MODEL"));
+        let model_line = refused_model(bravebot_config::provider::ValueFault::Substitution);
+        assert!(
+            model_line.contains("inside a longer one") && !model_line.contains("SECRET_MODEL"),
+            "{model_line}"
+        );
+        let whole_model = bravebot_config::Settings::parse(r#"{"model": "{file:/x}"}"#);
+        assert_eq!(
+            whole_model.model_fault(),
+            Some(bravebot_config::provider::ValueFault::Whole)
+        );
+        let whole_line = refused_model(bravebot_config::provider::ValueFault::Whole);
+        assert!(
+            whole_line.contains("does not read") && !whole_line.contains("/x"),
+            "a whole-value file reference named the wrong reason: {whole_line}"
+        );
 
         let dropped = bravebot_config::Settings::parse(
             r#"{"provider": {"gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1"}}}}"#,

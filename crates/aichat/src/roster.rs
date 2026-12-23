@@ -529,7 +529,7 @@ mod tests {
         );
     }
 
-    /// BACKEND-77: a gateway whose `baseURL` is an unset `{env:NAME}` is not asked. The roster
+    /// BACKEND-80: a gateway whose `baseURL` is an unset `{env:NAME}` is not asked. The roster
     /// records the refusal, and the server the variable would have named receives nothing.
     #[test]
     fn an_unresolved_host_is_not_asked_for_its_models() {

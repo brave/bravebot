@@ -791,8 +791,10 @@ doctor-header-substitution = { $name } in the provider block is not sent: a vari
 # one of options.apiKey, options.baseURL and model. The value is not said.
 doctor-provider-substitution = { $field } in the provider block is not used: a variable or file reference is read as the whole value, not inside a longer one
 doctor-provider-whole = { $field } in the provider block is not used: this field does not read a variable or a file reference
-# The top-level model key, refused for the same reason.
+# The top-level model key. It is not a field of a provider block, so it does not reuse that
+# sentence. A whole-value `{env:NAME}` is kept and resolved later, and is not one of these.
 doctor-model-substitution = model is not used: a variable or file reference is read as the whole value, not inside a longer one
+doctor-model-whole = model is not used: this field does not read a variable or a file reference
 # A turn whose model is a whole-value `{env:NAME}` and the variable holds nothing. The name is the
 # variable, never a secret and never the braces.
 backend-model-variable-unset = no request is made for this model: { $name } holds nothing. Export it, or set model to the id the service knows.

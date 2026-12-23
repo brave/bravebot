@@ -1323,8 +1323,8 @@ keys can share one sent id and still be different requests.
 `verified-by: bravebot_cli::doctor::doctor_shows_a_sent_id_beside_the_key_only_when_they_differ`
 `verified-by: bravebot_config::import::only_the_fields_bravebot_reads_are_written`
 
-<a id="BACKEND-77"></a>
-### BACKEND-77: a whole-value variable reference in a host or a model is read when a request needs it
+<a id="BACKEND-80"></a>
+### BACKEND-80: a whole-value variable reference in a host or a model is read when a request needs it
 
 A whole-value `{env:NAME}` in `options.baseURL`, or in the top-level `model` key, names a variable.
 `NAME` is a non-empty variable name. The variable is read when a request needs the host or the

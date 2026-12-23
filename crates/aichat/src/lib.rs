@@ -1996,7 +1996,7 @@ mod tests {
         }
     }
 
-    /// BACKEND-77: a whole-value `{env:NAME}` host that does not resolve is refused before a
+    /// BACKEND-80: a whole-value `{env:NAME}` host that does not resolve is refused before a
     /// request is built. `prepare` returns `UnresolvedHost` and no `Request`, so an empty URL is
     /// never handed to the transport.
     #[test]

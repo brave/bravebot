@@ -8372,7 +8372,7 @@ mod tests {
         assert_eq!(config.model_named("sonnet"), ARN);
     }
 
-    /// BACKEND-77: a whole-value `{env:NAME}` model is resolved when a request needs the id. An
+    /// BACKEND-80: a whole-value `{env:NAME}` model is resolved when a request needs the id. An
     /// unset variable is an empty id, which is not the braces.
     #[test]
     fn an_env_reference_in_the_model_is_resolved_when_a_request_needs_it() {
@@ -8381,6 +8381,17 @@ mod tests {
             (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string())
         });
         assert_eq!(named, "gateway/chosen");
+        // Whitespace is not a model id. A lookup that returns only spaces is the unset case.
+        assert_eq!(
+            config.model_named_in("{env:CHOSEN_MODEL}", |_| Some("  ".into())),
+            ""
+        );
+        assert_eq!(
+            resolve_model_reference("{env:CHOSEN_MODEL}", |_| Some("  ".into())),
+            Err(ModelFault::MissingVariable {
+                name: "CHOSEN_MODEL".to_string(),
+            })
+        );
         assert_eq!(config.model_named("{env:CHOSEN_MODEL_UNSET}"), "");
         assert_eq!(
             config

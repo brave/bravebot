@@ -3267,33 +3267,6 @@ mod tests {
             Serving::Configured,
             "a name with an unrecognised leading segment was refused"
         );
-        assert_eq!(
-            serving(&premium, &egress, "{env:CHOSEN_MODEL_UNSET}"),
-            Serving::ModelVariableUnset {
-                name: "CHOSEN_MODEL_UNSET".to_string(),
-            },
-            "an unset model variable was not named"
-        );
-        // The name is whatever was written inside the braces. A control character in it is drawn
-        // when the refusal is shown, and the refusal carries the name as written so the drawing
-        // has it.
-        assert_eq!(
-            serving(&premium, &egress, "{env:CHOSEN\u{1b}MODEL}"),
-            Serving::ModelVariableUnset {
-                name: "CHOSEN\u{1b}MODEL".to_string(),
-            }
-        );
-        let drawn = |line: &str| line.contains('␛') && !line.contains('\u{1b}');
-        let refusal = crate::compact::SideModelRefusal::VariableUnset {
-            name: "CHOSEN\u{1b}MODEL".to_string(),
-        };
-        assert!(drawn(&crate::report::summary_model_refusal(&refusal)));
-        assert!(drawn(&crate::report::processor_model_refusal(&refusal)));
-        let empty = serving(&premium, &egress, "");
-        assert!(
-            !matches!(empty, Serving::ModelVariableUnset { .. }),
-            "an empty model was reported as an unset variable: {empty:?}"
-        );
         for id in [
             "deepseek",
             "fireworks-ai",
@@ -3315,6 +3288,39 @@ mod tests {
         assert_eq!(
             pick(&served_default, Some("ollama/some-model".to_string())),
             Pick::SetAside("ollama/some-model".to_string())
+        );
+    }
+
+    /// BACKEND-80: an unset `{env:NAME}` model is refused by the variable's name, and a control
+    /// character in that name is drawn when the refusal is shown. An empty model is not that case.
+    #[test]
+    fn an_unset_model_variable_is_refused_by_its_name_and_drawn_as_a_picture() {
+        let egress = Egress::new();
+        let mut premium = braves_endpoint_with_a_gateway();
+        premium.premium_key = Some(bravebot_config::Secret::new("a-key"));
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN_MODEL_UNSET}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN_MODEL_UNSET".to_string(),
+            },
+            "an unset model variable was not named"
+        );
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN\u{1b}MODEL}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN\u{1b}MODEL".to_string(),
+            }
+        );
+        let drawn = |line: &str| line.contains('␛') && !line.contains('\u{1b}');
+        let refusal = crate::compact::SideModelRefusal::VariableUnset {
+            name: "CHOSEN\u{1b}MODEL".to_string(),
+        };
+        assert!(drawn(&crate::report::summary_model_refusal(&refusal)));
+        assert!(drawn(&crate::report::processor_model_refusal(&refusal)));
+        let empty = serving(&premium, &egress, "");
+        assert!(
+            !matches!(empty, Serving::ModelVariableUnset { .. }),
+            "an empty model was reported as an unset variable: {empty:?}"
         );
     }
 
@@ -8301,16 +8307,21 @@ mod tests {
         let why = refused.diagnosis();
         assert_eq!(why.category, Category::Unauthorized, "{why:?}");
         assert_eq!(why.status, Some(403), "{why:?}");
+        let said = refused.to_string();
+        assert!(said.contains("AWS_BEARER_TOKEN_BEDROCK"), "{said}");
+        assert!(!said.to_lowercase().contains("sign in"), "{said}");
+        assert!(!said.contains("https://"), "{said}");
+    }
+
+    /// BACKEND-80: an unset host is missing configuration, the same class as a missing token.
+    #[test]
+    fn an_unresolved_host_is_diagnosed_as_unconfigured() {
         let unset = BackendError::from(ChatError::UnresolvedHost);
         assert_eq!(
             unset.diagnosis().category,
             Category::Unconfigured,
             "an unset host was told as a fault in the program: {unset}"
         );
-        let said = refused.to_string();
-        assert!(said.contains("AWS_BEARER_TOKEN_BEDROCK"), "{said}");
-        assert!(!said.to_lowercase().contains("sign in"), "{said}");
-        assert!(!said.contains("https://"), "{said}");
     }
 
     /// BACKEND-37, BACKEND-77: a sign-in the AWS CLI refused and a 401 or 403 on a signed request

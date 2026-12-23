@@ -867,7 +867,7 @@ pub(crate) fn embedded_substitution(value: &str) -> bool {
 ///
 /// A whole-value `{file:path}` is a key file and nothing else. A whole-value `{env:NAME}` is a host
 /// and the top-level model, so a host that is not one is a substitution inside a longer value.
-fn refused_value(value: &str) -> Option<ValueFault> {
+pub(crate) fn refused_value(value: &str) -> Option<ValueFault> {
     if file_reference(value).is_some() {
         Some(ValueFault::Whole)
     } else if embedded_substitution(value) {
@@ -4666,7 +4666,7 @@ mod tests {
         assert_eq!(entry.display_name(), "Friendly");
     }
 
-    /// BACKEND-77: a model id an AWS entry refuses is still named. The block loads, so the gateway
+    /// BACKEND-80: a model id an AWS entry refuses is still named. The block loads, so the gateway
     /// report is the only place that fault is printed.
     #[test]
     fn an_aws_block_names_a_refused_model() {
@@ -7246,7 +7246,7 @@ mod tests {
         assert_eq!(token(&both.credential(exported)), Some("from-the-variable"));
     }
 
-    /// BACKEND-77: a whole-value `{env:NAME}` in `baseURL` is read when a URL is asked for. An
+    /// BACKEND-80: a whole-value `{env:NAME}` in `baseURL` is read when a URL is asked for. An
     /// unset variable and a value that is not `http` or `https` give no URL.
     #[test]
     fn an_env_reference_in_base_url_is_read_when_a_url_is_asked_for() {
@@ -7309,7 +7309,7 @@ mod tests {
         assert!(!format!("{provider:?}").contains("stale-api-key"));
     }
 
-    /// BACKEND-77: `{env:` or `{file:` inside a longer `apiKey` or `baseURL` is refused when the
+    /// BACKEND-80: `{env:` or `{file:` inside a longer `apiKey` or `baseURL` is refused when the
     /// block is read. The value is in no fault and in nothing the block prints. The other fields
     /// of the block stay.
     #[test]
@@ -7362,7 +7362,7 @@ mod tests {
 
         let settings = crate::Settings::parse(r#"{"model": "gpt-{env:SECRET_MODEL}"}"#);
         assert!(settings.model().is_none());
-        assert!(settings.model_fault());
+        assert_eq!(settings.model_fault(), Some(ValueFault::Substitution));
         assert!(!format!("{settings:?}").contains("SECRET_MODEL"));
 
         // `{env:}`, `{file:}`, two references and a nested reference are the same refusal.
@@ -7413,7 +7413,7 @@ mod tests {
         }
     }
 
-    /// BACKEND-77: a whole-value `{file:path}` is a key file in `apiKey` and a refusal in a host or
+    /// BACKEND-80: a whole-value `{file:path}` is a key file in `apiKey` and a refusal in a host or
     /// a model. Either of those would otherwise keep the braces.
     #[test]
     fn a_whole_value_file_reference_is_a_key_file_and_a_refused_host_or_model() {
@@ -7467,7 +7467,7 @@ mod tests {
         );
         let as_settings = crate::Settings::parse(&format!(r#"{{"model": {file:?}}}"#));
         assert!(as_settings.model().is_none());
-        assert!(as_settings.model_fault());
+        assert_eq!(as_settings.model_fault(), Some(ValueFault::Whole));
     }
 
     /// A blank value, and one that is not a string, are read as not written, as a blank `apiKey` is,
@@ -7493,7 +7493,7 @@ mod tests {
         ));
     }
 
-    /// BACKEND-77: a model listed under a provider is sent as written, so a whole-value `{env:NAME}`
+    /// BACKEND-80: a model listed under a provider is sent as written, so a whole-value `{env:NAME}`
     /// there would leave as the braces. A host and the top-level `model` still resolve that form.
     #[test]
     fn an_env_reference_as_a_listed_model_is_refused() {

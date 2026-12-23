@@ -990,8 +990,10 @@ pub struct Settings {
     /// Separate from `env` because it is not a variable: nothing exports `model`, and folding it
     /// into that map would make it collide with a name someone's shell already uses.
     model: Option<String>,
-    /// The top-level `model` held `{env:` or `{file:` inside a longer value, so it names no model.
-    model_fault: bool,
+    /// Why the top-level `model` was refused, when it was. A whole-value `{env:NAME}` is kept and
+    /// resolved when a request needs the id. Anything else that holds `{env:` or `{file:` names no
+    /// model.
+    model_fault: Option<crate::provider::ValueFault>,
     /// What the top-level `advisorModel` key named, if it named anything.
     ///
     /// The name as the file spelled it. Resolving a tier word is the configuration's to do.
@@ -2591,8 +2593,8 @@ impl Settings {
         let model_word = word(root, "model");
         settings.model_fault = model_word
             .as_deref()
-            .is_some_and(crate::provider::embedded_substitution);
-        settings.model = model_word.filter(|word| !crate::provider::embedded_substitution(word));
+            .and_then(crate::provider::refused_value);
+        settings.model = model_word.filter(|_| settings.model_fault.is_none());
         settings.advisor_model = word(root, "advisorModel");
         settings.image_model = word(root, IMAGE_MODEL_KEY);
         settings.image_gif = flag(root, IMAGE_GIF_KEY);
@@ -2795,9 +2797,8 @@ impl Settings {
         self.model.as_deref()
     }
 
-    /// Whether the top-level `model` was refused because it held a substitution inside a longer
-    /// value. The value is not kept.
-    pub fn model_fault(&self) -> bool {
+    /// Why the top-level `model` was refused, when it was. The value is not kept.
+    pub fn model_fault(&self) -> Option<crate::provider::ValueFault> {
         self.model_fault
     }
 
@@ -3589,7 +3590,7 @@ impl Settings {
                 .layers_said_no_permissions
                 .unwrap_or_else(|| self.permissions.is_empty())
             && self.model.is_none()
-            && !self.model_fault
+            && self.model_fault.is_none()
             && self.effort.is_none()
             && self.prompt_cache_ttl.is_none()
             && self.editor_mode.is_none()
@@ -12774,8 +12775,17 @@ mod tests {
     fn a_refused_model_alone_is_not_an_empty_settings() {
         let settings = Settings::parse(r#"{"model": "gpt-{env:X}"}"#);
         assert!(settings.model().is_none());
-        assert!(settings.model_fault());
+        assert_eq!(
+            settings.model_fault(),
+            Some(crate::provider::ValueFault::Substitution)
+        );
         assert!(!settings.is_empty());
+        let whole = Settings::parse(r#"{"model": "{file:/x}"}"#);
+        assert_eq!(
+            whole.model_fault(),
+            Some(crate::provider::ValueFault::Whole)
+        );
+        assert!(!whole.is_empty());
     }
 
     /// A file whose only content is a refused key still said something, which `doctor` names, so the

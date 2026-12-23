@@ -227,6 +227,7 @@ fr:doctor-ends-search-key
 fr:doctor-gateway-token-key-file
 fr:doctor-gateway-token-key-file-unusable
 fr:doctor-model-substitution
+fr:doctor-model-whole
 fr:doctor-openshell
 fr:doctor-openshell-gateway
 fr:doctor-openshell-gateway-down
