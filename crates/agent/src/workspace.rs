@@ -559,6 +559,9 @@ fn listed(made: &Mutex<Vec<Made>>) -> Vec<SessionCheckout> {
 /// memory.
 const CHECKOUT_FILE_CEILING: u64 = 16 * 1024 * 1024;
 
+/// A checkout's file opened beneath its root, with its `fstat`, or why it was not.
+type CheckoutOpened = Result<(std::fs::File, std::fs::Metadata), crate::beneath::Refused>;
+
 #[cfg(test)]
 #[derive(Debug)]
 struct WriteInterruption {
@@ -4941,11 +4944,15 @@ impl Workspace {
     /// `relative` has to be one of the checkout's candidates, so what is read is a name a planner
     /// holding nothing untrusted typed, or one `listed` holds, which is what
     /// [`Workspace::checkout_status`] listed. It is read only as a plain file, with no link followed
-    /// anywhere between the checkout's root and the file: a program that ran in the checkout could
-    /// have left a link in its place that reaches a file outside it. Nothing in the answer is
-    /// compared with anything. The label comes from the map's rule for the checkout's path, which
-    /// is the rule the working directory's path has unless a write in the checkout has made it
-    /// untrusted since.
+    /// anywhere between the checkout's root and the file, whether the link was there before the
+    /// read began or a program put it there during the read: a program that ran in the checkout
+    /// could have left a link in its place that reaches a file outside it. The file is opened
+    /// beneath the checkout's root one name at a time ([`crate::beneath`]), its kind and size are
+    /// those of the file opened, and the text is read from that file and no more than
+    /// [`CHECKOUT_FILE_CEILING`] of it, so the file checked is the file read. Nothing in the answer
+    /// is compared with anything. The label comes from the map's rule for the checkout's path,
+    /// which is the rule the working directory's path has unless a write in the checkout has made
+    /// it untrusted since.
     pub fn read_checkout_file<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
@@ -4953,6 +4960,22 @@ impl Workspace {
         relative: &str,
         listed: &std::collections::BTreeSet<String>,
     ) -> Result<Labelled<String>, CheckoutRead> {
+        self.read_checkout_file_through(policy, id, relative, listed, &mut crate::beneath::open)
+    }
+
+    /// [`Workspace::read_checkout_file`], opening the file with `open`, given the checkout's root
+    /// and the path beneath it. Production passes [`crate::beneath::open`]; a test passes a walk
+    /// that changes the checkout between the names it opens.
+    fn read_checkout_file_through<S: Sink>(
+        &self,
+        policy: &Policy<'_, S>,
+        id: &str,
+        relative: &str,
+        listed: &std::collections::BTreeSet<String>,
+        open: &mut dyn FnMut(&Path, &Path) -> CheckoutOpened,
+    ) -> Result<Labelled<String>, CheckoutRead> {
+        use crate::beneath::Refused;
+        use std::io::Read as _;
         let made = self
             .session_checkout(id)
             .ok_or(CheckoutRead::NoSuchCheckout)?;
@@ -4961,11 +4984,11 @@ impl Workspace {
         if !candidate {
             return Err(CheckoutRead::NotACandidate);
         }
-        let (file, metadata) =
-            carry::walk_plain(&made.path, relative).map_err(|walked| match walked {
-                carry::Walked::NotNormal => CheckoutRead::NotACandidate,
-                carry::Walked::Missing | carry::Walked::Unreadable => CheckoutRead::NotAFile,
-                carry::Walked::Linked => CheckoutRead::Linked,
+        let (opened, metadata) =
+            open(&made.path, Path::new(relative)).map_err(|refused| match refused {
+                Refused::NotNormal => CheckoutRead::NotACandidate,
+                Refused::Missing | Refused::Unreadable(_) => CheckoutRead::NotAFile,
+                Refused::Linked => CheckoutRead::Linked,
             })?;
         if !metadata.is_file() {
             return Err(CheckoutRead::NotAFile);
@@ -4973,11 +4996,29 @@ impl Workspace {
         if metadata.len() > CHECKOUT_FILE_CEILING {
             return Err(CheckoutRead::TooLarge);
         }
+        // The open refused every component but a plain name, so this is the path it opened.
+        let file: PathBuf = std::iter::once(made.path.as_os_str())
+            .chain(
+                Path::new(relative)
+                    .components()
+                    .map(|name| name.as_os_str()),
+            )
+            .collect();
         let key = self.trust_key(&file.to_string_lossy());
         if policy.read_is_denied(&key) {
             return Err(CheckoutRead::Denied);
         }
-        let text = std::fs::read_to_string(&file).map_err(|_| CheckoutRead::NotText)?;
+        // One byte past the ceiling is read, so a file that grew after its `fstat` is refused as
+        // too large rather than read to its end or cut short.
+        let mut bytes = Vec::new();
+        opened
+            .take(CHECKOUT_FILE_CEILING + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| CheckoutRead::NotText)?;
+        if bytes.len() as u64 > CHECKOUT_FILE_CEILING {
+            return Err(CheckoutRead::TooLarge);
+        }
+        let text = String::from_utf8(bytes).map_err(|_| CheckoutRead::NotText)?;
         Ok(Labelled::new(text, policy.label_in_force(&key)))
     }
 
@@ -7173,6 +7214,124 @@ mod tests {
             after: 0,
             _claim: None,
         });
+    }
+
+    /// A checkout `c1` holding `docs/a.md` ("inside"), kept by a workspace, beside a directory
+    /// holding `a.md` ("OUTSIDE"), and a policy under which no rule covers anything.
+    #[cfg(unix)]
+    fn checkout_beside_outside(name: &str) -> (PathBuf, Workspace) {
+        let base = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&base).ok();
+        for directory in ["work", "c1/docs", "outside"] {
+            std::fs::create_dir_all(base.join(directory)).unwrap();
+        }
+        std::fs::write(base.join("c1/docs/a.md"), "inside").unwrap();
+        std::fs::write(base.join("outside/a.md"), "OUTSIDE").unwrap();
+        let workspace = Workspace::new(base.join("work")).unwrap();
+        keep_checkout(&workspace, "c1", base.join("c1"));
+        (base, workspace)
+    }
+
+    /// `read_checkout_file` of `docs/a.md` in `c1`, opening through `open`, with the text revealed
+    /// so a test can say whether a byte from outside the checkout is in it.
+    #[cfg(unix)]
+    fn read_through(
+        workspace: &Workspace,
+        open: &mut dyn FnMut(&Path, &Path) -> CheckoutOpened,
+    ) -> Result<String, CheckoutRead> {
+        use bravebot_core::{CapabilitySet, ReleasePlan, Routing};
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "bring a file back");
+        // A test helper: a policy that does not begin is a broken fixture.
+        // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .unwrap();
+        let listed = std::collections::BTreeSet::from(["docs/a.md".to_string()]);
+        let read = workspace.read_checkout_file_through(&policy, "c1", "docs/a.md", &listed, open);
+        read.map(|body| body.declassify(&policy.authorise_display_release("the test")))
+    }
+
+    /// Put a link to `target` where `place` is, moving what was there aside, as a program the
+    /// delegate runs in its checkout could.
+    #[cfg(unix)]
+    fn swap_for_link(place: &Path, target: &Path) {
+        let mut aside = place.as_os_str().to_os_string();
+        aside.push(".moved");
+        std::fs::rename(place, aside).unwrap();
+        std::os::unix::fs::symlink(target, place).unwrap();
+    }
+
+    /// CHECKOUT-14. A directory above a checkout's file, or the file itself, that a program swaps
+    /// for a link to outside the checkout after the read checked the names before it is not
+    /// followed: the read is refused as a link, and no byte from outside is offered as the write.
+    /// Rejects the read #5494 described, which checked each name by path and then read the whole
+    /// path: run with the swap between its check and its read, it returns "OUTSIDE".
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_file_swapped_for_a_link_during_its_read_offers_nothing_from_outside() {
+        for (place, target) in [("docs", ""), ("docs/a.md", "a.md")] {
+            let (base, workspace) = checkout_beside_outside("checkout-read-swap");
+            let outside = base.join("outside").join(target);
+            let mut swapped = false;
+            let read = read_through(&workspace, &mut |root, relative| {
+                let held = crate::beneath::hold(root).unwrap();
+                crate::beneath::walk_with(&held, relative, &mut |next| {
+                    if next == Path::new(place) {
+                        swap_for_link(&root.join(place), &outside);
+                        swapped = true;
+                    }
+                })
+            });
+            assert!(swapped, "the read never came to {place}");
+            assert!(
+                !read.as_ref().is_ok_and(|text| text.contains("OUTSIDE")),
+                "{place}: bytes from outside the checkout were offered"
+            );
+            assert_eq!(read, Err(CheckoutRead::Linked), "{place}");
+            std::fs::remove_dir_all(&base).ok();
+        }
+    }
+
+    /// CHECKOUT-14. Once the file is open, a program that swaps a directory above it for a link
+    /// changes nothing that is read: the text comes from the file the checks were made on. Rejects
+    /// a read that checks the opened file and then reads by path, which returns "OUTSIDE".
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_file_is_read_from_the_file_it_opened() {
+        let (base, workspace) = checkout_beside_outside("checkout-read-opened");
+        let read = read_through(&workspace, &mut |root, relative| {
+            let opened = crate::beneath::open(root, relative);
+            swap_for_link(&root.join("docs"), &base.join("outside"));
+            opened
+        });
+        assert_eq!(read.as_deref(), Ok("inside"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// CHECKOUT-14. A file that grows past the ceiling after its size was taken is refused as too
+    /// large, and the read stops a byte past the ceiling. Rejects a read to the end of the file and
+    /// one that cuts the text at the ceiling and answers it.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_file_that_grows_past_the_ceiling_after_its_size_was_taken_is_too_large() {
+        let (base, workspace) = checkout_beside_outside("checkout-read-grows");
+        let read = read_through(&workspace, &mut |root, relative| {
+            let opened = crate::beneath::open(root, relative);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(root.join(relative))
+                .unwrap();
+            file.set_len(CHECKOUT_FILE_CEILING + 1).unwrap();
+            opened
+        });
+        assert_eq!(read.map(|text| text.len()), Err(CheckoutRead::TooLarge));
+        std::fs::remove_dir_all(&base).ok();
     }
 
     /// OPEN-1. A kept checkout is listed as not applied until its files are brought back, then as

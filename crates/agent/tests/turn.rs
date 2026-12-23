@@ -75790,6 +75790,32 @@ fn apply_after_a_worker_wrote_files(
     let home = Scratch::new(&format!("{tag}-home"));
     repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (asked, confirmer, sink) = apply_after_a_worker_wrote_files_in(
+        tag,
+        &workspace,
+        &home.path,
+        worker_writes,
+        writes_before,
+        writes_after,
+        applies,
+        confirmer,
+    );
+    (asked, confirmer, scratch, sink)
+}
+
+/// As [`apply_after_a_worker_wrote_files`], in a repository and a state directory the caller made,
+/// so the caller keeps the workspace and what its writes backed up.
+#[expect(clippy::too_many_arguments, reason = "a test fixture")]
+fn apply_after_a_worker_wrote_files_in(
+    tag: &str,
+    workspace: &Workspace,
+    home: &std::path::Path,
+    worker_writes: &[(&str, &str)],
+    writes_before: Vec<&'static str>,
+    writes_after: Vec<&'static str>,
+    applies: Vec<&'static str>,
+    confirmer: RecordingConfirmer,
+) -> (Vec<String>, RecordingConfirmer, RecordingSink) {
     let writes_before_count = writes_before.len();
     let mut planner: Vec<String> = writes_before
         .into_iter()
@@ -75840,8 +75866,8 @@ fn apply_after_a_worker_wrote_files(
         },
     );
     let (asked, confirmer, sink) = run_in_a_repository_answering(
-        &workspace,
-        &home.path,
+        workspace,
+        home,
         &endpoint,
         &received,
         "HAVE-A-DELEGATE-WRITE-TO-APPLY",
@@ -75851,7 +75877,7 @@ fn apply_after_a_worker_wrote_files(
         held.load(Ordering::SeqCst),
         "{tag}: the worker had ended before the planner answered \"waiting\""
     );
-    (asked, confirmer, scratch, sink)
+    (asked, confirmer, sink)
 }
 
 /// CHECKOUT-14, PROMPT-12. Each file of an apply is its own question, and the note typed at one is
@@ -75987,6 +76013,57 @@ fn a_kept_checkouts_file_comes_back_through_a_question_the_table_would_not_ask()
             .iter()
             .any(|body| body.contains("brings the files it names back into the working directory")),
         "the planner was not told how to bring a kept checkout's files back"
+    );
+}
+
+/// CHECKOUT-17. A file brought back from a checkout over a file of the person's is a write the
+/// session's rewind puts back: the working directory holds the person's bytes again afterwards.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_brought_back_from_a_checkout_is_put_back_by_a_rewind() {
+    let scratch = Scratch::new("checkout-apply-rewound");
+    let home = Scratch::new("checkout-apply-rewound-home");
+    repository::commit_files(
+        &scratch.path,
+        &[("README", "committed\n"), ("out.txt", "the person's own\n")],
+        "first",
+    );
+    // The fixture writes the commit's objects only, so the person's file is put in the working
+    // tree as well.
+    std::fs::write(scratch.path.join("out.txt"), "the person's own\n").expect("the person's file");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (_asked, confirmer, _sink) = apply_after_a_worker_wrote_files_in(
+        "checkout-apply-rewound",
+        &workspace,
+        &home.path,
+        &[("out.txt", "from the delegate")],
+        vec![],
+        vec![],
+        vec![r#"{"checkout":"c1"}"#],
+        RecordingConfirmer::approving(),
+    );
+    assert_eq!(confirmer.seen.len(), 1, "{:#?}", confirmer.seen);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("out.txt")).expect("brought back"),
+        "from the delegate"
+    );
+
+    let mut current = bravebot_agent::workspace::trust_store(workspace.root());
+    let target = current.clone();
+    let refused = bravebot_agent::rewind::restore(
+        &workspace,
+        workspace.take_backups(),
+        &mut current,
+        &target,
+        &mut None,
+        Some(&home.path),
+        &mut bravebot_agent::confirm::Unattended,
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("out.txt")).expect("put back"),
+        "the person's own\n",
+        "the rewind did not put back the file the apply replaced"
     );
 }
 

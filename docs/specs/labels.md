@@ -74,7 +74,7 @@ guards:
       - crates/agent/src/turn.rs: 6
       - crates/agent/src/turn/round_steps.rs: 1
       - crates/agent/src/vet.rs: 2
-      - crates/agent/src/workspace.rs: 4
+      - crates/agent/src/workspace.rs: 5
       - crates/voice/src/session.rs: 2
       - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 76

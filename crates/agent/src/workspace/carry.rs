@@ -13,7 +13,7 @@ use crate::git::checkout::{Carry, carry, uncarry};
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 /// How much of the working directory's changes one checkout is given.
@@ -393,48 +393,6 @@ fn opener(root: &Path) -> impl FnMut(&Path) -> Opened + '_ {
     move |relative| crate::beneath::open(root, relative)
 }
 
-/// Why a path could not be walked to a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Walked {
-    /// It holds a component that is not a plain name: `..`, a root or a prefix.
-    NotNormal,
-    /// Something on the way, or the path itself, is not there.
-    Missing,
-    /// Something on the way could not be looked at.
-    Unreadable,
-    /// A link stands on the way or at the end.
-    Linked,
-}
-
-/// Walk `relative` down from `root` one name at a time, following no link, and answer the path and
-/// what the last name is, as a `symlink_metadata` of it says.
-///
-/// Each name is checked by path, so a directory on the way that a program swaps for a link after
-/// its check is followed by the next one. A carry opens through [`crate::beneath`] instead, and only
-/// `read_checkout_file` still walks this way (#5494).
-pub(super) fn walk_plain(
-    root: &Path,
-    relative: &str,
-) -> Result<(PathBuf, std::fs::Metadata), Walked> {
-    let mut at = root.to_path_buf();
-    let mut last = None;
-    for component in Path::new(relative).components() {
-        let Component::Normal(part) = component else {
-            return Err(Walked::NotNormal);
-        };
-        at.push(part);
-        let found = std::fs::symlink_metadata(&at).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Walked::Missing,
-            _ => Walked::Unreadable,
-        })?;
-        if found.file_type().is_symlink() {
-            return Err(Walked::Linked);
-        }
-        last = Some(found);
-    }
-    last.map(|found| (at, found)).ok_or(Walked::NotNormal)
-}
-
 fn why_not(refused: Carry) -> NotCarried {
     match refused {
         Carry::Name(_) => NotCarried::Refused,
@@ -458,7 +416,9 @@ fn runnable(_found: &std::fs::Metadata) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
     use super::*;
+    use std::path::PathBuf;
 
     use bravebot_core::capability::{Capability, CapabilitySet};
     use bravebot_core::event::RecordingSink;
@@ -676,40 +636,5 @@ mod tests {
         std::os::unix::fs::symlink(&trees.outside, trees.root.join("race/link")).expect("link");
         assert_eq!(deleted(&open("race/link/missing.txt")), Deleted::There);
         assert_eq!(deleted(&open("race/link")), Deleted::There);
-    }
-
-    /// CHECKOUT-23. A walk follows no link, on the way or at the end, and takes only plain names.
-    #[test]
-    fn a_walk_refuses_a_link_wherever_it_stands() {
-        use std::os::unix::fs::symlink;
-        let root = crate::testutil::scratch_dir("carry-walk");
-        let elsewhere = crate::testutil::scratch_dir("carry-walk-elsewhere");
-        for directory in [&root, &elsewhere] {
-            let _ = std::fs::remove_dir_all(directory);
-            std::fs::create_dir_all(directory).expect("scratch");
-        }
-        std::fs::write(elsewhere.join("secret.txt"), "secret").expect("secret");
-        std::fs::create_dir(root.join("real")).expect("real");
-        std::fs::write(root.join("real/file.txt"), "file").expect("file");
-        symlink(&elsewhere, root.join("via")).expect("link to a directory");
-        symlink(elsewhere.join("secret.txt"), root.join("end.txt")).expect("link to a file");
-
-        assert!(walk_plain(&root, "real/file.txt").is_ok());
-        assert_eq!(
-            walk_plain(&root, "via/secret.txt").unwrap_err(),
-            Walked::Linked
-        );
-        assert_eq!(walk_plain(&root, "end.txt").unwrap_err(), Walked::Linked);
-        assert_eq!(
-            walk_plain(&root, "real/none.txt").unwrap_err(),
-            Walked::Missing
-        );
-        assert_eq!(
-            walk_plain(&root, "real/../real/file.txt").unwrap_err(),
-            Walked::NotNormal
-        );
-        assert_eq!(walk_plain(&root, "").unwrap_err(), Walked::NotNormal);
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(elsewhere);
     }
 }

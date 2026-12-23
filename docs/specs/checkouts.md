@@ -319,7 +319,6 @@ each checkout, and the carry holds one capture across copying the rules and the 
 `verified-by: bravebot_agent::workspace::a_carried_script_is_runnable_by_its_owner_alone_and_nothing_else_is`
 `verified-by: bravebot_agent::workspace::moving_the_working_directory_forgets_the_writes_recorded_under_the_old_one`
 `verified-by: bravebot_agent::workspace::carry::a_file_put_in_the_place_since_the_walk_is_not_read`
-`verified-by: bravebot_agent::workspace::carry::a_walk_refuses_a_link_wherever_it_stands`
 `verified-by: bravebot_agent::workspace::carry::a_directory_swapped_for_a_link_during_the_walk_carries_nothing_from_outside`
 `verified-by: bravebot_agent::workspace::carry::a_present_path_whose_directory_is_swapped_for_a_link_is_not_taken_for_gone`
 `verified-by: bravebot_agent::beneath::a_directory_swapped_for_a_link_after_its_parent_was_opened_is_not_followed`
@@ -928,7 +927,13 @@ Half built. `apply_checkout` takes `checkout`, the number the report gave a kept
 `paths`, which are checked against the candidates the driver recorded by name before anything is
 written. A path that is not one, or a number the session keeps nothing for, refuses the whole call.
 Without `paths` it takes every named candidate. Each is read from the checkout only as a plain file
-with no link followed anywhere between the checkout's root and the file, labelled as the map labels
+with no link followed anywhere between the checkout's root and the file. The file is opened beneath
+the checkout's root one name at a time, each name in the directory opened before it, as
+[CHECKOUT-23](#CHECKOUT-23) opens a carried file, and its kind and size are those of the file
+opened. The text is read from that file and no more than 16 MiB of it, so a link a program in the
+checkout puts in place of the file or of a directory on the way during the read is refused as a
+link, and a file that grows past 16 MiB after its size was taken is refused as too large. The file is
+labelled as the map labels
 the checkout's path ([CHECKOUT-8](#CHECKOUT-8)), which is the working directory's rule unless a
 write in the checkout has distrusted it since, and written to the same path in the working
 directory through the gate a `write_file` takes: the credential scan, the permission rules and the
@@ -965,6 +970,9 @@ not text, is named and left.
 `verified-by: bravebot_agent::turn::declining_the_question_brings_nothing_back`
 `verified-by: bravebot_agent::turn::only_a_recorded_path_of_a_kept_checkout_is_brought_back`
 `verified-by: bravebot_agent::workspace::a_checkouts_candidate_is_read_with_its_paths_label_and_nothing_else_is_read`
+`verified-by: bravebot_agent::workspace::a_checkout_file_swapped_for_a_link_during_its_read_offers_nothing_from_outside`
+`verified-by: bravebot_agent::workspace::a_checkout_file_is_read_from_the_file_it_opened`
+`verified-by: bravebot_agent::workspace::a_checkout_file_that_grows_past_the_ceiling_after_its_size_was_taken_is_too_large`
 `verified-by: bravebot_agent::turn::a_typed_checkouts_apply_asks_about_each_recorded_file`
 `verified-by: bravebot_tui::app::tests::remainder::the_checkouts_command_lists_and_removes_by_number`
 `verified-by: bravebot_tui::checkouts_command::apply_a_number_and_paths_brings_back_only_those_paths`
@@ -1169,11 +1177,13 @@ over.
 Built for the rewind. A delegate's checkout has backups of its own, which a rewind never reads, so it
 puts back nothing there. A write in a checkout, and a program run in one, mark the session's
 coverage with a `checkout` gap, which `/undo` names as delegate checkouts beside the other causes.
-A file brought back from a checkout is a write in the working directory
-([CHECKOUT-14](#CHECKOUT-14)), which is not built yet.
+A file brought back from a checkout is written through the gate a `write_file` takes
+([CHECKOUT-14](#CHECKOUT-14)), which keeps what the file held before, so a rewind puts it back as it
+does any write.
 
 `verified-by: bravebot_agent::workspace::a_write_in_a_checkout_is_a_gap_in_the_sessions_rewind_coverage`
 `verified-by: bravebot_agent::workspace::a_command_gap_in_a_checkout_is_also_a_checkout_gap_in_the_sessions_coverage`
+`verified-by: bravebot_agent::turn::a_file_brought_back_from_a_checkout_is_put_back_by_a_rewind`
 
 ## What else changes
 
@@ -1437,8 +1447,9 @@ Built.
   even for a path the map distrusts ([CHECKOUT-23](#CHECKOUT-23)).
 - **The open race is closed on Unix alone.** On Windows each name on the way and the file are
   checked by path and the file is then opened by path, so a link a program puts in the file's place,
-  or in place of a directory on the way to it, between the check and the open is followed
-  ([CHECKOUT-23](#CHECKOUT-23)).
+  or in place of a directory on the way to it, between the check and the open is followed. That
+  holds for a file carried into a checkout ([CHECKOUT-23](#CHECKOUT-23)) and for a checkout's file
+  read to be brought back ([CHECKOUT-14](#CHECKOUT-14)).
 - **A carried file is labelled under the name it is carried by, and its other names are not looked
   up.** The carry copies the rules held under the working directory to the checkout and does not ask
   [TRUST-4](trust-map.md#TRUST-4)'s lookup for the other names of a file. A file reached through a

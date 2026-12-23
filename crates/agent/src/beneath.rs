@@ -66,13 +66,6 @@ const LAST: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
 ///
 /// `root` is a directory the caller has already judged, so a link in `root` itself is followed,
 /// as opening it by name always did. Only the part beneath it is held to no links.
-#[cfg_attr(
-    all(unix, not(test)),
-    expect(
-        dead_code,
-        reason = "read_checkout_file opens through this in the next change; a carry holds the root once and calls open_in"
-    )
-)]
 pub(crate) fn open(
     root: &Path,
     relative: &Path,
