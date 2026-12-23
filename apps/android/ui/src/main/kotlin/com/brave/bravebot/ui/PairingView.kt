@@ -40,6 +40,8 @@ fun PairingView(
     onPair: () -> Unit,
     onReplace: () -> Unit,
     onKeep: () -> Unit,
+    onWorkspace: (String) -> Unit,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     extra: @Composable () -> Unit = {},
 ) {
@@ -61,6 +63,16 @@ fun PairingView(
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         )
         RunsText(state.hint, Type.meta, roles.inkSecondary)
+        val workspaceLabel = state.workspaceLabel.plain()
+        OutlinedTextField(
+            value = state.workspace,
+            onValueChange = onWorkspace,
+            label = { Text(workspaceLabel) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = workspaceLabel },
+        )
+        RunsText(state.workspaceHint, Type.meta, roles.inkSecondary)
         state.host?.let { host ->
             Labelled(host.addressLabel, host.addresses)
             Labelled(host.keyLabel, host.keyStart)
@@ -86,6 +98,7 @@ fun PairingView(
             }
             RunsText(note.words, Type.body, ink)
         }
+        state.settings?.let { OutlinedButton(onClick = onSettings) { RunsText(it, Type.body, roles.inkPrimary) } }
         state.connected?.let { connected ->
             RunsText(connected.status, Type.bodyStrong, roles.inkPrimary)
             Labelled(connected.addressLabel, connected.address)

@@ -54,8 +54,11 @@ enum class OpenFailureKind {
     /** The host's key is not the pinned one. */
     KeyDiffers,
 
-    /** The host refused the connection, reset it, closed it or did not answer in time. */
+    /** No route was found to the host, or it did not answer in time. */
     Unreachable,
+
+    /** The host refused the connection, reset it or closed it before the handshake. */
+    NotAccepted,
 
     /** The platform's TLS stack refused to go on, for a reason other than the pin. */
     Handshake,

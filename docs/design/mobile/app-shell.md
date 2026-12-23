@@ -1,6 +1,6 @@
 # Mobile app shell
 
-Status: the Android transcript and composer are built, and the rest is not. This page is what the native apps of the [remaining work](implementation-plan.md#remaining-work-in-order) implement: Compose on Android, and UIKit on iPhone and iPad, over one Rust core. Where it and the plan differ, the plan governs. A connection whose answers are empty (a `read` grant) offers no send, cancel or answer, and pairing, the kept pairing and pending-send records, and the wide-window layout are in the plan's scope.
+Status: the Android transcript, composer, sessions list, Calls made, the head and Close, and the wide-window layout are built; the iPhone app and the target indicator are not. This page is what the native apps of the [remaining work](implementation-plan.md#remaining-work-in-order) implement: Compose on Android, and UIKit on iPhone and iPad, over one Rust core. Where it and the plan differ, the plan governs. A connection whose answers are empty (a `read` grant) offers no send, cancel or answer, and pairing, the kept pairing and pending-send records, and the wide-window layout are in the plan's scope.
 
 ## Purpose
 

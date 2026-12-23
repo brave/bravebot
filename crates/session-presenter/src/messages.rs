@@ -147,6 +147,15 @@ specs! {
     CHAT_SUGGEST_SUMMARISE = ChatSuggestSummarise "phone-chat-suggest-summarise" [];
     CHAT_SUGGEST_FIND_A_BUG = ChatSuggestFindABug "phone-chat-suggest-find-a-bug" [];
     CHAT_CLOSE = ChatClose "phone-chat-close" [];
+    CHAT_CLOSE_RUNNING = ChatCloseRunning "phone-chat-close-running" [];
+    CHAT_CLOSE_KEEP = ChatCloseKeep "phone-chat-close-keep" [];
+    CHAT_SESSIONS = ChatSessions "phone-chat-sessions" [];
+    CHAT_CALLS_MADE = ChatCallsMade "phone-chat-calls-made" [];
+    CHAT_NO_CALLS = ChatNoCalls "phone-chat-no-calls" [];
+    CHAT_ACTED_LAST = ChatActedLast "phone-chat-acted-last" ["name": Runs];
+    LINK_TRY_AGAIN = LinkTryAgain "phone-link-try-again" [];
+    LINK_DISCARD = LinkDiscard "phone-link-discard" [];
+    LINK_OPEN_SETTINGS = LinkOpenSettings "phone-link-open-settings" [];
     ANNOUNCE_WRITE = AnnounceWrite "phone-announce-write" [];
     ANNOUNCE_RUN = AnnounceRun "phone-announce-run" [];
     ANNOUNCE_FETCH = AnnounceFetch "phone-announce-fetch" [];
@@ -234,6 +243,10 @@ specs! {
     PAIRING_KEY_DIFFERS = PairingKeyDiffers "phone-pairing-key-differs" [];
     PAIRING_NO_SECURE_LOCK = PairingNoSecureLock "phone-pairing-no-secure-lock" [];
     PAIRING_NO_ROUTE = PairingNoRoute "phone-pairing-no-route" [];
+    PAIRING_NOT_ACCEPTED = PairingNotAccepted "phone-pairing-not-accepted" [];
+    PAIRING_CLOSED_BEFORE_HANDSHAKE = PairingClosedBeforeHandshake "phone-pairing-closed-before-handshake" [];
+    PAIRING_WORKSPACE_LABEL = PairingWorkspaceLabel "phone-pairing-workspace-label" [];
+    PAIRING_WORKSPACE_HINT = PairingWorkspaceHint "phone-pairing-workspace-hint" [];
     PAIRING_LOCAL_NETWORK_DENIED = PairingLocalNetworkDenied "phone-pairing-local-network-denied" [];
     PAIRING_KEY_UNAVAILABLE = PairingKeyUnavailable "phone-pairing-key-unavailable" [];
     PAIRING_FAILED = PairingFailed "phone-pairing-failed" [];
@@ -520,6 +533,10 @@ impl PairingNote {
             Self::KeyDiffers => PAIRING_KEY_DIFFERS.plain(),
             Self::NoSecureLock => PAIRING_NO_SECURE_LOCK.plain(),
             Self::NoRoute => PAIRING_NO_ROUTE.plain(),
+            Self::NotAccepted => PAIRING_NOT_ACCEPTED.plain(),
+            Self::ClosedBeforeHandshake => PAIRING_CLOSED_BEFORE_HANDSHAKE.plain(),
+            Self::WorkspaceLabel => PAIRING_WORKSPACE_LABEL.plain(),
+            Self::WorkspaceHint => PAIRING_WORKSPACE_HINT.plain(),
             Self::LocalNetworkDenied => PAIRING_LOCAL_NETWORK_DENIED.plain(),
             Self::KeyUnavailable => PAIRING_KEY_UNAVAILABLE.plain(),
             Self::Failed => PAIRING_FAILED.plain(),
@@ -577,6 +594,14 @@ pub enum Label {
     SuggestSummarise,
     SuggestFindABug,
     Close,
+    CloseRunning,
+    CloseKeep,
+    Sessions,
+    CallsMade,
+    NoCalls,
+    TryAgain,
+    Discard,
+    OpenSettings,
     AnnounceTrust,
     SessionAnswer,
     NotHereTitle,
@@ -650,6 +675,14 @@ impl Label {
             Self::SuggestSummarise => CHAT_SUGGEST_SUMMARISE.plain(),
             Self::SuggestFindABug => CHAT_SUGGEST_FIND_A_BUG.plain(),
             Self::Close => CHAT_CLOSE.plain(),
+            Self::CloseRunning => CHAT_CLOSE_RUNNING.plain(),
+            Self::CloseKeep => CHAT_CLOSE_KEEP.plain(),
+            Self::Sessions => CHAT_SESSIONS.plain(),
+            Self::CallsMade => CHAT_CALLS_MADE.plain(),
+            Self::NoCalls => CHAT_NO_CALLS.plain(),
+            Self::TryAgain => LINK_TRY_AGAIN.plain(),
+            Self::Discard => LINK_DISCARD.plain(),
+            Self::OpenSettings => LINK_OPEN_SETTINGS.plain(),
             Self::AnnounceTrust => ANNOUNCE_TRUST.plain(),
             Self::SessionAnswer => SESSION_ANSWER.plain(),
             Self::NotHereTitle => NOT_HERE_TITLE.plain(),
@@ -720,6 +753,11 @@ pub fn suggested_prompts() -> Vec<Message> {
         Label::SuggestSummarise.message(),
         Label::SuggestFindABug.message(),
     ]
+}
+
+/// The client that acted last, named by the person who named it.
+pub fn acted_last(name: Vec<Segment>) -> Message {
+    CHAT_ACTED_LAST.say(vec![Fill::Runs(name)])
 }
 
 /// How many earlier rows the view no longer keeps, said above the first row kept.
@@ -851,6 +889,7 @@ mod tests {
             Problem::Failed.message(),
             omitted(2),
             ready_in(runs()),
+            acted_last(runs()),
             project(runs()),
             preview(1, 2),
             watch(1, runs()),
@@ -997,6 +1036,10 @@ mod tests {
             PairingNote::KeyDiffers,
             PairingNote::NoSecureLock,
             PairingNote::NoRoute,
+            PairingNote::NotAccepted,
+            PairingNote::ClosedBeforeHandshake,
+            PairingNote::WorkspaceLabel,
+            PairingNote::WorkspaceHint,
             PairingNote::LocalNetworkDenied,
             PairingNote::KeyUnavailable,
             PairingNote::Failed,
@@ -1158,6 +1201,10 @@ mod tests {
 
     /// A card that offers no answer, and the kind of question a card or a row is about. A
     /// question of a kind with no card of its own is called a question, like the agent's.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of each state and the id of its message, which reads as a table"
+    )]
     #[test]
     fn each_reason_a_card_offers_no_answer_and_each_kind_is_said_by_its_own_message() {
         let whys = [
@@ -1202,6 +1249,10 @@ mod tests {
             PairingNote::KeyDiffers,
             PairingNote::NoSecureLock,
             PairingNote::NoRoute,
+            PairingNote::NotAccepted,
+            PairingNote::ClosedBeforeHandshake,
+            PairingNote::WorkspaceLabel,
+            PairingNote::WorkspaceHint,
             PairingNote::LocalNetworkDenied,
             PairingNote::KeyUnavailable,
             PairingNote::Failed,
@@ -1225,6 +1276,10 @@ mod tests {
                 "phone-pairing-key-differs",
                 "phone-pairing-no-secure-lock",
                 "phone-pairing-no-route",
+                "phone-pairing-not-accepted",
+                "phone-pairing-closed-before-handshake",
+                "phone-pairing-workspace-label",
+                "phone-pairing-workspace-hint",
                 "phone-pairing-local-network-denied",
                 "phone-pairing-key-unavailable",
                 "phone-pairing-failed",
@@ -1458,6 +1513,7 @@ mod tests {
         );
         for (message, id) in [
             (ready_in(runs("w")), "phone-chat-ready-in"),
+            (acted_last(runs("w")), "phone-chat-acted-last"),
             (project(runs("w")), "phone-composer-project"),
             (attached(runs("w")), "phone-prompt-attached"),
             (vetted(runs("w")), "phone-prompt-vetted"),
@@ -1508,6 +1564,14 @@ mod tests {
         (Label::SuggestSummarise, "phone-chat-suggest-summarise"),
         (Label::SuggestFindABug, "phone-chat-suggest-find-a-bug"),
         (Label::Close, "phone-chat-close"),
+        (Label::CloseRunning, "phone-chat-close-running"),
+        (Label::CloseKeep, "phone-chat-close-keep"),
+        (Label::Sessions, "phone-chat-sessions"),
+        (Label::CallsMade, "phone-chat-calls-made"),
+        (Label::NoCalls, "phone-chat-no-calls"),
+        (Label::TryAgain, "phone-link-try-again"),
+        (Label::Discard, "phone-link-discard"),
+        (Label::OpenSettings, "phone-link-open-settings"),
         (Label::AnnounceTrust, "phone-announce-trust"),
         (Label::SessionAnswer, "phone-session-answer"),
         (Label::NotHereTitle, "phone-not-here-title"),

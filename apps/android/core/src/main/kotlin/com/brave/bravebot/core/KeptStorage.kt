@@ -18,8 +18,9 @@ interface SecureBlobStore {
 class StorageRefused(message: String) : Exception(message)
 
 /**
- * The two records the core asks the platform to keep, the pairing and the sends it has not seen
- * answered, over a [SecureBlobStore]. Each call holds one lock, since the core keeps a send from the thread that sends and forgets it from the read queue, and a send is a read, a change and a write of the whole list. They are the only two things kept: a blob is named for each,
+ * The records the phone keeps, over a [SecureBlobStore]: the pairing and the sends the core has not
+ * seen answered, which the core asks the platform to keep, and the folder on the host that sessions
+ * started from this phone open in, which the person typed when pairing. Each call holds one lock, since the core keeps a send from the thread that sends and forgets it from the read queue, and a send is a read, a change and a write of the whole list. They are the only three things kept: a blob is named for each,
  * and nothing else is written. The phone's secure lock decides every call, since a phone with none
  * is never locked and the blobs would be readable by anyone holding it.
  */
@@ -29,8 +30,24 @@ class KeptStorage(private val blobs: SecureBlobStore, private val lock: SecureLo
         require(lock.mayPair())
         blobs.write(PAIRING, RecordCodec.encode(record))
         // A new pairing drops every send kept for the host before it, whether or not they can be
-        // read: a send the storage cannot open would otherwise fail every later keepSend.
+        // read: a send the storage cannot open would otherwise fail every later keepSend. The folder
+        // is the old host's too, so it goes: the person types the new host's folder as they pair.
         blobs.delete(SENDS)
+        blobs.delete(WORKSPACE)
+    }
+
+    /** The folder on the host that sessions started from this phone open in, for the pairing the phone holds. */
+    @Synchronized
+    fun keepWorkspace(directory: String) {
+        require(lock.mayUseKeptPairing())
+        if (directory.isBlank()) blobs.delete(WORKSPACE) else blobs.write(WORKSPACE, RecordCodec.encodeText(directory))
+    }
+
+    @Synchronized
+    fun workspace(): String? {
+        require(lock.mayUseKeptPairing())
+        val bytes = blobs.read(WORKSPACE) ?: return null
+        return decoding { RecordCodec.decodeText(bytes) }
     }
 
     @Synchronized
@@ -79,5 +96,6 @@ class KeptStorage(private val blobs: SecureBlobStore, private val lock: SecureLo
     companion object {
         const val PAIRING = "pairing"
         const val SENDS = "sends"
+        const val WORKSPACE = "workspace"
     }
 }

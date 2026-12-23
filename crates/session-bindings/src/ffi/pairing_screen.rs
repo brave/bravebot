@@ -20,6 +20,8 @@ pub enum PairingEnding {
     NoSecureLock,
     InvitationUnreadable,
     NoRoute,
+    NotAccepted,
+    ClosedBeforeHandshake,
     LocalNetworkDenied,
     KeyUnavailable,
     Failed,
@@ -85,6 +87,7 @@ pub struct PairingScreen {
     pub code: Option<String>,
     pub question: Option<PairingQuestion>,
     pub connected: bool,
+    pub settings: bool,
 }
 
 /// What a tap does.
@@ -114,6 +117,10 @@ impl From<screens::PairingNote> for PairingNote {
             screens::PairingNote::KeyDiffers => Self::KeyDiffers,
             screens::PairingNote::NoSecureLock => Self::NoSecureLock,
             screens::PairingNote::NoRoute => Self::NoRoute,
+            screens::PairingNote::NotAccepted => Self::NotAccepted,
+            screens::PairingNote::ClosedBeforeHandshake => Self::ClosedBeforeHandshake,
+            screens::PairingNote::WorkspaceLabel => Self::WorkspaceLabel,
+            screens::PairingNote::WorkspaceHint => Self::WorkspaceHint,
             screens::PairingNote::LocalNetworkDenied => Self::LocalNetworkDenied,
             screens::PairingNote::KeyUnavailable => Self::KeyUnavailable,
             screens::PairingNote::Failed => Self::Failed,
@@ -141,7 +148,7 @@ macro_rules! both_ways {
 
 both_ways!(PairingEnding <=> pairing::Ending {
     Paired, Refused, KeyDiffers, NoSecureLock, InvitationUnreadable, NoRoute,
-    LocalNetworkDenied, KeyUnavailable, Failed
+    NotAccepted, ClosedBeforeHandshake, LocalNetworkDenied, KeyUnavailable, Failed
 });
 
 impl From<PairingProgress> for pairing::Progress {
@@ -196,6 +203,7 @@ impl From<pairing::Screen> for PairingScreen {
                 cancel: question.cancel.into(),
             }),
             connected: screen.connected,
+            settings: screen.settings,
         }
     }
 }

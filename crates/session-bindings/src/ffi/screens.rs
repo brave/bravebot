@@ -618,6 +618,10 @@ pub enum PairingNote {
     KeyDiffers,
     NoSecureLock,
     NoRoute,
+    NotAccepted,
+    ClosedBeforeHandshake,
+    WorkspaceLabel,
+    WorkspaceHint,
     LocalNetworkDenied,
     KeyUnavailable,
     Failed,
@@ -1062,11 +1066,20 @@ pub struct ConnectionScreen {
     pub discard: bool,
 }
 
-/// The connection screen for `link`, with `kept` the sends kept with no answer.
+/// The connection screen for `link`, with `kept` the sends kept with no answer and
+/// `ended_before_handshake` whether the host ended the last attempt before the handshake.
 #[uniffi::export]
-pub fn connection_screen(link: LinkState, kept: u64) -> ConnectionScreen {
+pub fn connection_screen(
+    link: LinkState,
+    kept: u64,
+    ended_before_handshake: bool,
+) -> ConnectionScreen {
     let read = super::messages::link_of(link);
-    let screen = screens::connection(read, usize::try_from(kept).unwrap_or(usize::MAX));
+    let screen = screens::connection(
+        read,
+        usize::try_from(kept).unwrap_or(usize::MAX),
+        ended_before_handshake,
+    );
     ConnectionScreen {
         link,
         retry: screen.retry,

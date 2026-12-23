@@ -76,6 +76,15 @@ phones!(
     ControlSend,
     ControlCancel,
     ControlCancelHint,
+    ChatCloseRunning,
+    ChatCloseKeep,
+    ChatSessions,
+    ChatCallsMade,
+    ChatNoCalls,
+    ChatActedLast,
+    LinkTryAgain,
+    LinkDiscard,
+    LinkOpenSettings,
     NoteDetached,
     NoteConnectionLost,
     NoteFellOutOfStep,
@@ -172,6 +181,10 @@ phones!(
     PairingKeyDiffers,
     PairingNoSecureLock,
     PairingNoRoute,
+    PairingNotAccepted,
+    PairingClosedBeforeHandshake,
+    PairingWorkspaceLabel,
+    PairingWorkspaceHint,
     PairingLocalNetworkDenied,
     PairingKeyUnavailable,
     PairingFailed,
@@ -336,7 +349,7 @@ reverse!(Intent => questions::Intent { Create, Overwrite, Edit });
 reverse!(NotHereReason => screens::NotHere { Unreadable, TrustUnreadable, NotThisDevice, OnTheComputer });
 reverse!(WayOut => screens::WayOut { CancelTheTurn, NewSession, AnotherDevice });
 reverse!(PairingNote => screens::PairingNote {
-    InvitationLabel, InvitationHint, InvitationUnreadable, HostAddress, HostKey, Pair, CodeInstruction, Waiting, Paired, Refused, KeyDiffers, NoSecureLock, NoRoute, LocalNetworkDenied, KeyUnavailable, Failed, ReplaceQuestion, ReplaceConfirm, ReplaceCancel
+    InvitationLabel, InvitationHint, InvitationUnreadable, HostAddress, HostKey, Pair, CodeInstruction, Waiting, Paired, Refused, KeyDiffers, NoSecureLock, NoRoute, NotAccepted, ClosedBeforeHandshake, WorkspaceLabel, WorkspaceHint, LocalNetworkDenied, KeyUnavailable, Failed, ReplaceQuestion, ReplaceConfirm, ReplaceCancel
 });
 
 impl From<Problem> for local::Problem {
@@ -398,6 +411,14 @@ pub enum Label {
     SuggestSummarise,
     SuggestFindABug,
     Close,
+    CloseRunning,
+    CloseKeep,
+    Sessions,
+    CallsMade,
+    NoCalls,
+    TryAgain,
+    Discard,
+    OpenSettings,
     AnnounceTrust,
     SessionAnswer,
     NotHereTitle,
@@ -496,6 +517,14 @@ labels!(
     SuggestSummarise,
     SuggestFindABug,
     Close,
+    CloseRunning,
+    CloseKeep,
+    Sessions,
+    CallsMade,
+    NoCalls,
+    TryAgain,
+    Discard,
+    OpenSettings,
     AnnounceTrust,
     SessionAnswer,
     NotHereTitle,
@@ -659,6 +688,10 @@ pub(crate) mod given {
 
     pub(crate) fn ready_in_message(workspace: Vec<Segment>) -> Message {
         said::ready_in(segments(workspace)).into()
+    }
+
+    pub(crate) fn acted_last_message(name: Vec<Segment>) -> Message {
+        said::acted_last(segments(name)).into()
     }
 
     pub(crate) fn project_message(workspace: Vec<Segment>) -> Message {
@@ -851,6 +884,12 @@ pub fn suggested_prompt_messages(locale: &str) -> Vec<Text> {
 #[uniffi::export]
 pub fn omitted_message(locale: &str, count: u64) -> Text {
     say(locale, &given::omitted_message(count))
+}
+
+/// The line that names the client that acted last, by the name the person gave it.
+#[uniffi::export]
+pub fn acted_last_message(locale: &str, name: Vec<Segment>) -> Text {
+    say(locale, &given::acted_last_message(name))
 }
 
 /// The empty session's "Ready in" line, with the workspace it works in.

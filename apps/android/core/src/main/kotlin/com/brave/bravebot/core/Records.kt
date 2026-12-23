@@ -25,7 +25,7 @@ data class PendingSend(val messageId: String, val text: String, val instance: St
 class CorruptRecord(message: String) : Exception(message)
 
 /**
- * The bytes of the two records the phone keeps. Each starts with a version, and a record that is
+ * The bytes of the records the phone keeps. Each starts with a version, and a record that is
  * cut short, of another version or followed by more bytes is refused, not read as far as it goes.
  */
 object RecordCodec {
@@ -43,6 +43,17 @@ object RecordCodec {
         val record = PairingRecord(text(), bytes(), optionalText(), text())
         end()
         record
+    }
+
+    fun encodeText(text: String): ByteArray = Writer().run {
+        text(text)
+        finish()
+    }
+
+    fun decodeText(bytes: ByteArray): String = Reader(bytes).run {
+        val text = text()
+        end()
+        text
     }
 
     fun encode(sends: List<PendingSend>): ByteArray = Writer().run {
