@@ -2541,7 +2541,9 @@ be asked about drops that task and answers both calls. A second `run_task` call 
 answered that the program is busy and starts nothing. While a task runs the program has the voice
 model tell the person, with sentences it wrote, how long the task has run, and that a question is
 waiting on the screen when one is. Those sentences hold nothing the task read or the question
-asked. They are sent when no response is being generated and the person is not speaking. A tool
+asked. They are sent when no response is being generated and the person is not speaking, and at
+least 2 seconds after the previous one. Sentences waiting together are sent as one. At most eight
+are held, and the oldest is dropped beyond that. A tool
 result is sent when no response is being generated, whether or not the person is speaking, so a
 speech-stopped event that never arrives cannot leave a call unanswered. The voice session's events
 are drained on every frame of the turn and not only between turns.
@@ -2589,13 +2591,16 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_tui::app::voice::the_planner_prompt_is_the_task_then_the_labelled_tail`
 `verified-by: bravebot_tui::app::voice::a_confirmed_voice_task_starts_the_turn_on_the_task_and_the_tail`
 `verified-by: bravebot_tui::app::voice::the_question_holds_the_tail_and_is_the_text_the_turn_starts_on`
+`verified-by: bravebot_tui::app::voice::a_typed_turn_after_a_voice_task_is_not_the_voice_task`
 `verified-by: bravebot_tui::app::voice::a_cancel_while_a_task_is_held_drops_it_and_answers_both_calls`
 `verified-by: bravebot_tui::app::voice::a_cancel_stops_the_turn_of_a_voice_task_and_no_other`
 `verified-by: bravebot_tui::app::voice::a_task_asked_for_while_one_runs_is_answered_busy_and_starts_nothing`
 `verified-by: bravebot_tui::app::voice::the_summary_is_the_task_turns_own_reply_and_not_a_spoken_line_or_a_later_turn`
 `verified-by: bravebot_tui::state::voice::the_summary_is_the_last_reply_of_the_turn_and_not_its_narration`
+`verified-by: bravebot_tui::state::voice::a_line_typed_into_the_running_turn_does_not_end_the_summary_range`
 `verified-by: bravebot_voice::heard::the_tail_is_bounded_in_characters_and_keeps_the_newest_lines`
 `verified-by: bravebot_voice::heard::an_announcement_waits_for_a_quiet_moment_and_the_gap`
+`verified-by: bravebot_voice::heard::the_announcement_queue_is_bounded`
 `verified-by: bravebot_voice::heard::a_tool_result_goes_before_a_sentence_and_is_never_dropped`
 `verified-by: bravebot_voice::heard::a_result_goes_while_the_person_is_speaking_and_a_sentence_does_not`
 `verified-by: bravebot_voice::session::microphone_audio_is_forwarded_while_a_task_runs_and_not_while_muted`

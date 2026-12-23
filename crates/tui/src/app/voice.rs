@@ -1213,6 +1213,50 @@ mod tests {
         stop_voice(&mut session);
     }
 
+    /// A typed turn that follows a voice task is not the voice task: a `cancel_task` call stops
+    /// nothing and is answered that nothing is running, and stopping the typed turn puts its prompt
+    /// back in the box.
+    ///
+    /// Rejects a turn that keeps the previous voice task's mark, which lets the voice model stop a
+    /// turn the person typed and leaves a stopped typed prompt out of the box.
+    #[test]
+    fn a_typed_turn_after_a_voice_task_is_not_the_voice_task() {
+        let (mut session, delegated, sent) = a_session_asked_for("read Cargo.toml");
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let mut progress = TaskProgress::begin(Instant::now());
+
+        settle_voice_task(&mut session, delegated, crate::confirm::Answer::Approve);
+        assert!(session.voice_task_running());
+        session.stopped(None);
+
+        session.paste("read the readme");
+        let prompt = session.submit().expect("the typed prompt starts a turn");
+        assert!(!session.voice_task_running());
+        session.voice_cancel_asked("call_a".to_string());
+        serve_voice_during_a_turn(&mut session, &cancel, &mut progress, Instant::now());
+        assert!(!cancel.is_cancelled(), "a typed prompt's turn was stopped");
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while tool_results_now(&sent).is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            tool_results_now(&sent).contains(&(
+                "call_a".to_string(),
+                t!(voice_task_none_running).to_string()
+            )),
+            "{:?}",
+            tool_results_now(&sent)
+        );
+
+        assert!(
+            session.restore(prompt.clone()),
+            "the typed prompt stayed sent"
+        );
+        assert_eq!(session.input(), prompt);
+        stop_voice(&mut session);
+    }
+
     /// A second `run_task` call while a task runs is answered that bravebot is busy and starts no
     /// turn, so a voice model that repeats itself does not leave a call unanswered.
     ///
@@ -1574,13 +1618,14 @@ mod tests {
     fn the_summary_is_the_task_turns_own_reply_and_not_a_spoken_line_or_a_later_turn() {
         let mut session = test_session();
         let before = session.transcript.len();
+        session.start_voice_task("list files".to_string());
         session
             .transcript
             .push(Entry::assistant("Working on it.".to_string(), Vec::new()).from_voice());
         session
             .transcript
             .push(Entry::assistant("Found 3 files.".to_string(), Vec::new()));
-        session.transcript.push(Entry::user("and now this"));
+        session.start_voice_task("and now this".to_string());
         session.transcript.push(Entry::assistant(
             "Reply to the typed prompt.".to_string(),
             Vec::new(),
