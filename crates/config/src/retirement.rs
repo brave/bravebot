@@ -368,10 +368,11 @@ mod tests {
 
     /// Rejects an implementation that maps the xAI account to a provider id a row in the table
     /// happens to spell the same way, for the same reason the ChatGPT account must resolve to
-    /// nothing above.
+    /// nothing above. `gpt-4o`, not an xAI model, is the wire name: the table holds a row for it
+    /// under `openai`, so a mapping to that id would answer with its date instead of `None`.
     #[test]
     fn an_xai_account_model_resolves_to_nothing() {
         let config = blank_config();
-        assert_eq!(config.scheduled_retirement("xai/grok-4.5"), None);
+        assert_eq!(config.scheduled_retirement("xai/gpt-4o"), None);
     }
 }
