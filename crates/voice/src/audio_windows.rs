@@ -45,6 +45,11 @@ struct WaveHdr {
     reserved: usize,
 }
 
+// SAFETY: Each declaration gives the argument and return types of the function of the same name
+// in winmm.dll (`mmeapi.h`): `u32` for `UINT`, `DWORD` and `MMRESULT`, `usize` for `DWORD_PTR`, and
+// a raw pointer for each handle and pointer parameter. `WaveFormatEx` and `WaveHdr` are `repr(C)`
+// with the fields of `WAVEFORMATEX` and `WAVEHDR` in order. `run_winmm_loop` makes every call and
+// states what each one relies on.
 #[link(name = "winmm")]
 unsafe extern "system" {
     fn waveInOpen(
@@ -167,13 +172,19 @@ fn run_winmm_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(),
     let mut hwi: HWaveIn = std::ptr::null_mut();
     let mut hwo: HWaveOut = std::ptr::null_mut();
 
+    // SAFETY: `hwi` is a valid out-pointer and `fmt` is a valid `WaveFormatEx` for the call, which
+    // reads it and keeps no reference to it. The callback and instance are 0 and `fdw_open` is 0,
+    // which is `CALLBACK_NULL`, so winmm keeps no callback into this process.
     let in_res = unsafe { waveInOpen(&mut hwi, WAVE_MAPPER, &fmt, 0, 0, 0) };
     if in_res != MMSYSERR_NOERROR || hwi.is_null() {
         let _ = ready_tx.send(Err(AudioError::NoInputDevice));
         return;
     }
+    // SAFETY: Same as `waveInOpen` above, with `hwo` as the out-pointer.
     let out_res = unsafe { waveOutOpen(&mut hwo, WAVE_MAPPER, &fmt, 0, 0, 0) };
     if out_res != MMSYSERR_NOERROR || hwo.is_null() {
+        // SAFETY: `hwi` is the non-null handle `waveInOpen` returned, no header has been prepared
+        // for it, and it is not used after this call.
         unsafe {
             let _ = waveInClose(hwi);
         }
@@ -217,17 +228,26 @@ fn run_winmm_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(),
 
     let mut out_real = vec![0_usize; NUM_BUFFERS];
     for hdr in &mut in_hdrs {
+        // SAFETY: `hwi` is open. `hdr` is a `WaveHdr` in `in_hdrs`, and its `lp_data` is the start of
+        // the matching buffer in `in_bufs`, which holds `dw_buffer_length` bytes. Neither vector is
+        // resized, so header and buffer stay where they are until the unprepare calls at the end of
+        // this function, and `hdr_size` is the size of `WaveHdr`.
         unsafe {
             let _ = waveInPrepareHeader(hwi, hdr, hdr_size);
             let _ = waveInAddBuffer(hwi, hdr, hdr_size);
         }
     }
     for hdr in &mut out_hdrs {
+        // SAFETY: `hwo` is open. `hdr` is a `WaveHdr` in `out_hdrs`, and its `lp_data` is the start
+        // of the matching zeroed buffer in `out_bufs`, which holds `dw_buffer_length` bytes. Neither
+        // vector is resized, so header and buffer stay where they are until the unprepare calls at
+        // the end of this function, and `hdr_size` is the size of `WaveHdr`.
         unsafe {
             let _ = waveOutPrepareHeader(hwo, hdr, hdr_size);
             let _ = waveOutWrite(hwo, hdr, hdr_size);
         }
     }
+    // SAFETY: `hwi` is open and has the buffers added above.
     unsafe {
         let _ = waveInStart(hwi);
     }
@@ -262,6 +282,9 @@ fn run_winmm_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(),
                         q.extend(slice);
                     }
                 }
+                // SAFETY: `hwi` is open and `hdr` is a prepared header of `in_hdrs`. The driver
+                // reported it done, so it no longer holds the header, and the samples were copied
+                // out before the header is added again.
                 unsafe {
                     let _ = waveInAddBuffer(hwi, hdr, hdr_size);
                 }
@@ -278,6 +301,9 @@ fn run_winmm_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(),
                     out_bufs[idx].fill(0);
                 }
                 out_real[idx] = real;
+                // SAFETY: `hwo` is open and `hdr` is a prepared header of `out_hdrs`. The driver
+                // reported it done, so it no longer holds the header, and its buffer was refilled
+                // before the header is written again.
                 unsafe {
                     let _ = waveOutWrite(hwo, hdr, hdr_size);
                 }
@@ -297,6 +323,10 @@ fn run_winmm_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(),
         }
     }
 
+    // SAFETY: `hwi` and `hwo` are the handles opened above and are not used after this block.
+    // `waveInReset` and `waveOutReset` mark every queued buffer done and return it to this thread,
+    // so the driver holds none of the headers when each is unprepared. Headers and buffers stay in
+    // scope until the function returns, after the handles are closed.
     unsafe {
         let _ = waveInReset(hwi);
         let _ = waveOutReset(hwo);

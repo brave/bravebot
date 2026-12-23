@@ -56,8 +56,17 @@ struct AlsaFns {
     close: FnClose,
 }
 
+/// Look up the symbol `name` in the library `handle` and read its address as a `T`.
+///
+/// # Safety
+///
+/// `handle` must be a handle returned by `dlopen` that has not been passed to `dlclose`, and the
+/// result must not be used after it is. `T` must be an `unsafe extern "C" fn` pointer type with the
+/// signature the library gives `name`. Nothing here can check the signature, so a mismatch is a
+/// call through a pointer of the wrong type.
 unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError> {
-    // SAFETY: `handle` is a valid `dlopen` handle and `name` is a NUL-terminated C string.
+    // SAFETY: `handle` is a live `dlopen` handle by this function's contract and `name` is a
+    // NUL-terminated C string.
     let ptr = unsafe { libc::dlsym(handle, name.as_ptr()) };
     if ptr.is_null() {
         return Err(AudioError::Config(format!(
@@ -65,7 +74,9 @@ unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError>
             name.to_string_lossy()
         )));
     }
-    // SAFETY: POSIX guarantees `dlsym` returns a function pointer convertible to `T` for matching C ABI symbols.
+    // SAFETY: `ptr` is the non-null address of the symbol, and `T` is a function pointer type that
+    // matches the symbol, by this function's contract. `transmute_copy` reads `size_of::<T>()`
+    // bytes from `&ptr`, which is as wide as `T` for a function pointer type.
     Ok(unsafe { std::mem::transmute_copy(&ptr) })
 }
 

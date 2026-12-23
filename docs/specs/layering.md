@@ -297,7 +297,17 @@ crates that name sites do not. A test in `bravebot-cli` checks that the attribut
 every root of the sandbox crate that contains `unsafe`, and clippy on the three lint targets
 enforces the comments.
 
+`bravebot-voice` does not deny the lint, because clippy reads only the platform modules of the host it
+runs on and would leave the Windows module unread on a Linux or macOS host. A test in `bravebot-cli`
+reads every file under `crates/voice/src` as text instead. Each `unsafe` block, `unsafe impl` and
+`unsafe extern` block there needs a `// SAFETY:` comment directly above it, and each named
+`unsafe fn` and `unsafe extern "C" fn` needs a `# Safety` section in its docs. The test fails when
+one of the three audio modules has no site it can read.
+
 `verified-by: bravebot_cli::unsafe_code::every_sandbox_root_that_has_unsafe_denies_undocumented_blocks`
+`verified-by: bravebot_cli::unsafe_code::every_unsafe_site_in_the_voice_crate_says_why_it_is_sound`
+`verified-by: bravebot_cli::unsafe_code::a_voice_site_with_no_comment_of_its_own_is_found_in_each_shape_it_takes`
+`verified-by: bravebot_cli::unsafe_code::a_voice_site_with_a_comment_above_it_in_the_shapes_the_modules_use_is_accepted`
 `verified-by: bravebot_cli::unsafe_code::every_crate_root_says_what_it_does_about_unsafe`
 `verified-by: bravebot_cli::unsafe_code::the_rule_reaches_every_example_and_benchmark_beside_a_crate`
 `verified-by: bravebot_cli::unsafe_code::a_crate_that_exempts_nothing_forbids_rather_than_denies`
