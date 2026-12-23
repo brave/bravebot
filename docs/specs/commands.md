@@ -2595,6 +2595,7 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_tui::app::voice::a_cancel_while_a_task_is_held_drops_it_and_answers_both_calls`
 `verified-by: bravebot_tui::app::voice::a_cancel_stops_the_turn_of_a_voice_task_and_no_other`
 `verified-by: bravebot_tui::app::voice::a_task_asked_for_while_one_runs_is_answered_busy_and_starts_nothing`
+`verified-by: bravebot_tui::app::voice::a_task_asked_for_during_a_typed_turn_ends_the_voice_session_wait`
 `verified-by: bravebot_tui::app::voice::the_summary_is_the_task_turns_own_reply_and_not_a_spoken_line_or_a_later_turn`
 `verified-by: bravebot_tui::state::voice::the_summary_is_the_last_reply_of_the_turn_and_not_its_narration`
 `verified-by: bravebot_tui::state::voice::a_line_typed_into_the_running_turn_does_not_end_the_summary_range`

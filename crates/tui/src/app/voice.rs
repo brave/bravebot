@@ -76,7 +76,15 @@ pub(super) fn serve_voice_during_a_turn(
     if let Some(task) = delegated
         && let Some(handle) = session.voice_handle()
     {
-        handle.answer_call(task.call_id, t!(voice_task_busy).to_string());
+        let busy = t!(voice_task_busy).to_string();
+        // During a turn the person typed, no task of the voice model's runs and none will complete,
+        // so the answer is the call's completion, which ends the voice session's wait. During a
+        // voice task, that task's own completion ends it and this is only an answer.
+        if session.voice_task_running() {
+            handle.answer_call(task.call_id, busy);
+        } else {
+            handle.complete_task(task.call_id, busy);
+        }
     }
     for call_id in session.take_voice_cancels() {
         let sentence = if session.voice_task_running() {
@@ -1319,6 +1327,51 @@ mod tests {
             VoiceState::DelegatedTask,
             "the busy answer ended the wait for the running task"
         );
+        stop_voice(&mut session);
+    }
+
+    /// A `run_task` call that arrives during a turn the person typed is answered as a completion,
+    /// so the voice session leaves its delegated state, and no turn starts.
+    ///
+    /// Rejects an answer that leaves the wait set, which holds every speaking and listening change
+    /// until a later task completes or the connection drops.
+    #[test]
+    fn a_task_asked_for_during_a_typed_turn_ends_the_voice_session_wait() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        let sent: Sent = Sent::default();
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(RecordingProvider {
+                events: VecDeque::from([ProviderEvent::TaskRequested {
+                    call_id: "call_1".to_string(),
+                    task: "first".to_string(),
+                }]),
+                sent: sent.clone(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        session.paste("read the readme");
+        session.submit().expect("the typed prompt starts a turn");
+        assert!(!session.voice_task_running());
+        let turns = session.turns;
+        let cancel = bravebot_core::cancel::Cancel::new();
+        let mut progress = TaskProgress::begin(Instant::now());
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while session.voice().state != VoiceState::Thinking && Instant::now() < deadline {
+            serve_voice_during_a_turn(&mut session, &cancel, &mut progress, Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(
+            session.voice().state,
+            VoiceState::Thinking,
+            "the call was answered and the wait for a task was left set"
+        );
+        assert_eq!(session.turns, turns, "the task started a turn");
+        assert!(!cancel.is_cancelled());
         stop_voice(&mut session);
     }
 
