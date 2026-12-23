@@ -1147,11 +1147,11 @@ impl Held<'_> {
         }
     }
 
-    /// A person's prompt goes back to the box. A consolidation was never their turn: the entry
-    /// the choice pushed comes back out, the finished turn's count returns, and the queue and
-    /// the box stay as they were. The note of the refusal stays.
+    /// A person's prompt goes back to the box. A prompt this program wrote was never their turn:
+    /// the entry the choice pushed comes back out, the finished turn's count returns, and the
+    /// queue and the box stay as they were. The note of the refusal stays.
     fn refuse_the_bot_turn(&mut self, prompt: &str, wrote: super::turns::Wrote, why: String) {
-        if wrote == super::turns::Wrote::Consolidation {
+        if wrote != super::turns::Wrote::ThePerson {
             if self.session.a_turn_is_running() {
                 self.session.drop_a_drivers_turn();
             }
@@ -1626,6 +1626,71 @@ mod tests {
             "a refused consolidation left the next typed line marked as the driver's"
         );
         assert_ne!(begun, prompt);
+    }
+
+    /// A goal's carry-on is this program's sentence. A refusal leaves the box empty.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_refused_carry_on_leaves_the_box_empty() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("a profile");
+        let bot_home = profile.join("keeper-home");
+        std::fs::create_dir_all(&bot_home).expect("the bot home");
+        let mut workspace = Workspace::new(&bot_home).expect("a workspace");
+        let home_text = "/tmp/not-the-workspace-this-turn-opened".to_string();
+        write_bots(&serde_json::json!([{
+            "slug": "keeper",
+            "name": "Keeper",
+            "purpose": "Keeps notes.",
+            "home": home_text,
+            "definition": "keeper",
+        }]));
+        let mut session = Session::new("none");
+        session.as_bot("keeper".to_string());
+        session.set_input("remember this");
+        session.submit().expect("the line was sent");
+        session.complete("ok", Vec::new(), 0);
+        session.start_goal("the notes are written".to_string());
+        let state = profile.join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut config = config();
+        let mut held = Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut workspace,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        };
+        let (prompt, wrote) = crate::app::turns::next_after_a_turn(held.session, |session| {
+            Ok(session.goal_not_met("the notes are still missing".to_string()))
+        })
+        .expect("the next prompt")
+        .expect("the carry-on was chosen");
+        assert_eq!(wrote, crate::app::turns::Wrote::TheDriver);
+        assert!(
+            !held.address_the_bot_before_the_turn(&mut config, &prompt, wrote),
+            "the carry-on was sent"
+        );
+        assert!(
+            held.session.input().is_empty(),
+            "the driver's sentence landed in the box: {}",
+            held.session.input()
+        );
+        assert!(
+            !held.session.driver_prompt_is_pending(),
+            "a refused carry-on left the next typed line marked as the driver's"
+        );
     }
 
     /// A consolidation the gate accepts is a turn. The memory pane then refuses an edit of this bot.
