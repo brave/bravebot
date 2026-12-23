@@ -6510,6 +6510,12 @@ processor-model-substituted = A processor asked for { $model } and was answered 
 # the person typed, so it is shown in full.
 set-link-recorded-issue = issue link recorded: { $url }
 set-link-recorded-pull-request = pull request link recorded: { $url }
+# The transcript line for a team message a delegate whose context met untrusted content sent to
+# several tasks at once, with references or typed fields: how many of the tasks it named accepted it.
+team-message-sent-to-many = { $total ->
+    [one] message sent to { $accepted } of { $total } task
+   *[other] message sent to { $accepted } of { $total } tasks
+    }
 
 # The row for a picture the driver holds in a slot, whether a file was read as one or a server's
 # tool result carried it, drawn inside the margin that marks content nobody vouched for. The media

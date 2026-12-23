@@ -4610,6 +4610,10 @@ processor-model-not-served =
 processor-model-substituted = Un processeur a demandé { $model } et un autre modèle a répondu
 set-link-recorded-issue = lien de ticket enregistré : { $url }
 set-link-recorded-pull-request = lien de demande de fusion enregistré : { $url }
+team-message-sent-to-many = { $total ->
+    [one] message envoyé à { $accepted } sur { $total } tâche
+   *[other] message envoyé à { $accepted } sur { $total } tâches
+    }
 
 tool-picture = { $bytes ->
     [one] une image, { $media }, { $bytes } octet, gardée sous { $slot } et tenue hors de portée du modèle

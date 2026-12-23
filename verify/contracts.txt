@@ -175,6 +175,7 @@ crates/core/src/policy.rs::refuse_untrusted: r => ensures r is Ok <==> label.int
 crates/core/src/policy.rs::read_trusted_content: r => ensures r is Ok <==> crate::value::spec_label_of(value).integrity == Integrity::Trusted,
 crates/core/src/policy.rs::promote_reference_for_read: r => ensures r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::release_reference_image: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, path@),
+crates/core/src/policy.rs::label_typed_fields: r => ensures r is Some <==> read is Some, r is Some ==> crate::value::spec_label_of(&r->Some_0).integrity == Integrity::Trusted, r is Some ==> crate::value::spec_label_of(&r->Some_0).confidentiality == was.confidentiality,
 crates/core/src/policy.rs::may_read_an_event: r => ensures r is Err <==> (spec_rules_for_event(*old(self), alias@, question) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny) || (by_rule && spec_rules_for_event(*old(self), alias@, question) != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow))),
 crates/core/src/policy.rs::trusted_label_of_picture: r => ensures r is Ok <==> label.integrity == Integrity::Trusted, r is Ok ==> r->Ok_0 == label,
 crates/core/src/policy.rs::declassify_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
@@ -190,6 +191,10 @@ crates/core/src/policy.rs::read_planner_argument: r => ensures r is Ok <==> crat
 crates/core/src/policy.rs::promote_confined_read: r => ensures r is Ok <==> crate::spec::the_planner_may_decide( crate::value::spec_label_of(proposed), spec_context(*old(self)), ), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::consume_grant: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, concrete@), r is Ok ==> exists|i: int| 0 <= i < spec_grants(*old(self)).len() && grant_is_for( #[trigger] spec_grants(*old(self))[i], tool@, field@, concrete@, ) && spec_grants(*final(self)) == spec_grants(*old(self)).remove(i), r is Err ==> spec_grants(*final(self)) == spec_grants(*old(self)),
 crates/core/src/policy.rs::a_team_may_act: r => ensures r ==> swarm, r ==> integrity == Integrity::Trusted, (swarm && integrity == Integrity::Trusted) ==> r,
+crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
+crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,
+crates/core/src/policy.rs::a_reference_may_be_carried: r => ensures r ==> held, r ==> name.confidentiality == Confidentiality::Public, (held && name.confidentiality == Confidentiality::Public) ==> r,
+crates/core/src/policy.rs::a_carried_reference_keeps: r => ensures r == slot,
 crates/core/src/policy.rs::audited_name: r => ensures r is Some <==> crate::spec::audited_name(*resolved, cfg!(windows)) is Some, r is Some ==> r->Some_0@ == crate::spec::audited_name(*resolved, cfg!(windows))->Some_0,
 crates/core/src/policy.rs::path_as_text: r => ensures r is Some <==> crate::spec::path_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::path_text(*path)->Some_0,
 crates/core/src/policy.rs::file_name_as_text: r => ensures r is Some <==> crate::spec::file_name_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::file_name_text(*path)->Some_0,
@@ -433,6 +438,13 @@ crates/core/src/policy.rs::absorb: assumes external_body
 crates/core/src/policy.rs::allow_promoted_reference: assumes external_body
 crates/core/src/policy.rs::path_of_reference: assumes external_body
 crates/core/src/policy.rs::allow_a_reference_image: assumes external_body
+crates/core/src/policy.rs::before_team_message: assumes external
+crates/core/src/policy.rs::withdraw_board_fields: assumes external
+crates/core/src/policy.rs::decide_team_message: assumes external
+crates/core/src/policy.rs::a_declared_recipient: assumes external
+crates/core/src/policy.rs::a_declared_group: assumes external
+crates/core/src/policy.rs::read_typed_fields: assumes external
+crates/core/src/policy.rs::allow_typed_fields: assumes external_body
 crates/core/src/policy.rs::refuse_an_event_no_rule_allows: assumes external_body
 crates/core/src/policy.rs::allow_an_event_read: assumes external_body
 crates/core/src/policy.rs::refuse_wrong_kind: assumes external_body
@@ -445,6 +457,7 @@ crates/core/src/policy.rs::allow_checkout_into_workspace: assumes external_body
 crates/core/src/policy.rs::record_into_workspace: assumes external_body
 crates/core/src/policy.rs::allow_note: assumes external_body
 crates/core/src/policy.rs::keep_note: assumes external_body
+crates/core/src/policy.rs::accept_reference_for_message: assumes external
 crates/core/src/policy.rs::consume_grant: assumes external_body
 crates/core/src/policy.rs::path_as_text: assumes external_body
 crates/core/src/policy.rs::file_name_as_text: assumes external_body

@@ -98,6 +98,13 @@ held one. A workspace file the planner was shown does not make it private.
 The label is assigned by the sender's policy layer from what its context held. It is not chosen by the
 planner, and no text, including a statement in the text that it is safe, changes it.
 
+This holds for every message that holds text, including one between the tasks of a team. A team
+delegate whose context has met untrusted content may send a message that holds no text, only
+reference ids and the typed fields its board declares, which the driver checks against their shapes
+and draws in a fixed template ([DELEGATE-43](delegation.md#DELEGATE-43)). A session's planner has
+no such message: every `message_session` between sessions holds text and is refused from such a
+context.
+
 **Why.** The text is model output, and model output is as trustworthy as the context it was written
 in. A sender that had quoted a tool result would carry untrusted bytes into another planner, and the
 two places this can be stopped are the sender's context, where nothing untrusted can have entered, and
@@ -108,6 +115,8 @@ for it, because the context already has one.
 `verified-by: bravebot_core::policy::a_message_carries_the_label_of_the_context_that_wrote_it`
 `verified-by: bravebot_agent::tools::tests::session_messages::a_context_that_has_met_something_untrusted_sends_nothing_and_reads_no_roster`
 `verified-by: bravebot_agent::tools::tests::session_messages::the_person_is_shown_the_roster_entry_the_whole_text_and_the_label_and_a_decline_sends_nothing`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_refs_only_message_is_delivered_and_any_text_is_refused`
+`verified-by: bravebot_agent::tools::tests::team_board::typed_fields_that_fit_are_delivered_in_the_template_and_a_misfit_refuses_the_whole_send`
 
 <a id="MSG-3"></a>
 ### MSG-3: the first message to a session is put to a person, with the target and the whole text
@@ -304,6 +313,12 @@ the one it arrived with.
 A private message makes the receiving context private from then on, as a private report from a delegate
 makes its parent's, and a resumed session keeps that.
 
+A reference carried in a team message travels the same way: the label is the slot's own, copied with
+the content into the receiver's quarantine and never composed from a word. The receiver is handed the
+new reference and not the content, it never gives the reference a better label than the slot had, and
+a private one makes the receiving context private from the handover
+([DELEGATE-44](delegation.md#DELEGATE-44), [DELEGATE-45](delegation.md#DELEGATE-45)).
+
 **Why.** [MSG-2](#MSG-2) means a trusted message is the only kind a correct sender sends. The receiver
 does not rely on that, because the sender is a process the receiver cannot inspect, and a label that
 failed to cross would otherwise make the content trusted by moving it.
@@ -314,6 +329,10 @@ failed to cross would otherwise make the content trusted by moving it.
 `verified-by: bravebot_core::policy::a_private_message_from_another_session_is_held`
 `verified-by: bravebot_agent::turn::a_message_that_is_not_labelled_trusted_reaches_the_planner_as_a_reference`
 `verified-by: bravebot_agent::turn::a_private_message_makes_the_receiving_context_private_and_a_withheld_one_does_not`
+`verified-by: bravebot_agent::turn::a_carried_reference_reaches_the_receiver_as_a_fresh_reference_under_its_label`
+`verified-by: bravebot_agent::turn::a_private_reference_makes_the_receiving_context_private_from_the_handover`
+`verified-by: bravebot_agent::turn::a_reference_handed_on_to_a_third_task_keeps_its_label`
+`verified-by: bravebot_core::policy::a_carried_reference_is_never_given_a_better_label_than_its_slot`
 
 <a id="MSG-10"></a>
 ### MSG-10: a session sends a bounded number of messages
@@ -366,9 +385,10 @@ call to it by name is refused at dispatch ([DELEGATE-35](delegation.md#DELEGATE-
 which has no tools, has none to call.
 
 The one exception is a delegate of a swarm ([DELEGATE-36](delegation.md#DELEGATE-36)), which may
-send text to a task on its own team's board and to nothing else
-([DELEGATE-42](delegation.md#DELEGATE-42)). It is refused where its context has met untrusted
-content ([DELEGATE-43](delegation.md#DELEGATE-43)), and a person is not asked for each message
+send to a task on its own team's board and to nothing else
+([DELEGATE-42](delegation.md#DELEGATE-42)). Where its context has met untrusted content it may
+send no text, only reference ids and the typed fields the board declares, to a task or group the
+board declares ([DELEGATE-43](delegation.md#DELEGATE-43)), and a person is not asked for each message
 ([DELEGATE-48](delegation.md#DELEGATE-48)), which departs from [MSG-3](#MSG-3). With `swarm` off,
 and for every delegate not started from a board, the refusal above holds unchanged.
 `a_call_to_message_session_nobody_was_offered_is_answered_as_an_unknown_name`,
@@ -388,6 +408,7 @@ the team's messages, and the board fixes the targets.
 `verified-by: bravebot_agent::tools::tests::team_board::a_message_from_a_delegate_is_refused_where_swarm_is_off`
 `verified-by: bravebot_agent::tools::tests::team_board::a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused`
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_group_send_reaches_only_the_declared_members`
 
 ## What this changes in other specs
 
@@ -395,7 +416,8 @@ None of the following is true of a build that has no such messages, and each is 
 stated.
 
 - **The tool surface.** When the tool is built, the table in [tools/tool-surface.md](tools/tool-surface.md)
-  gains a row for it, with `target` as routing and `text` as content.
+  gains a row for it, with `target` as routing and `text` as content. For a delegate of a team, `refs`
+  and `fields` are content too.
 - **The prompts.** [prompting.md](prompting.md) lists the moments a person is asked. This adds one, and
   it says so beside the list.
 - **The roads in.** [labels.md](labels.md) lists every road a first label is assigned on. A message from

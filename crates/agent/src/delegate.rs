@@ -749,6 +749,12 @@ impl Drop for EndsItsTask<'_> {
                     to: Some(lost.to),
                     label: lost.label,
                     length: lost.length,
+                    references: lost.references,
+                    fields: if lost.typed {
+                        team.mail.fields_counted()
+                    } else {
+                        None
+                    },
                     outcome: "accepted-undelivered",
                 };
                 self.sink.emit(bravebot_core::event::Event::GatePassed {
@@ -1797,6 +1803,92 @@ mod tests {
             !detail.contains("SECRET") && !detail.contains("révise"),
             "the entry carries the words: {detail}"
         );
+        assert_eq!(mail.accounting("one", "two").undelivered, 1);
+        assert!(mail.take("two").is_empty());
+    }
+
+    /// DELEGATE-56, DELEGATE-47. A message of references and typed fields accepted
+    /// for a task whose delegate ends unread is recorded as `accepted-undelivered` with how many
+    /// references it carried and the board's field and outcome counts, and with no id, value or
+    /// field name.
+    ///
+    /// Rejects: an entry that drops the reference count or the field counts, and one that carries
+    /// a slot's bytes, an id or a value.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_undelivered_message_of_references_and_fields_is_recorded_with_its_counts_only() {
+        use bravebot_core::delegate::DelegateId;
+        use bravebot_core::label::Label;
+        let mail = std::sync::Arc::new(crate::messages::TeamMail::new(vec![
+            "one".to_string(),
+            "two".to_string(),
+        ]));
+        mail.declare_fields(Some(
+            r#"{"status":{"type":"enum","values":["found","missing"]},"count":{"type":"integer","min":0,"max":9}}"#,
+        ));
+        let (named, outcomes) = mail.fields_counted().expect("the board declares fields");
+        mail.started("one", DelegateId::nth(1));
+        mail.started("two", DelegateId::nth(2));
+        let mut own = bravebot_core::slot::SlotStore::new();
+        let mut ids = Vec::new();
+        for (n, bytes) in ["SLOT-BYTES-A", "SLOT-BYTES-B"].iter().enumerate() {
+            let id = format!("ref:{n}");
+            own.writer_for(
+                bravebot_core::slot::SlotId::new(id.clone()),
+                Label::untrusted_public(),
+            )
+            .expect("a writer")
+            .write(*bytes)
+            .expect("written");
+            ids.push(Labelled::new(id, Label::untrusted_public()));
+        }
+        let copies = {
+            let mut sender_sink = bravebot_core::event::RecordingSink::new();
+            let mut sender = test_policy(&mut sender_sink).with_swarm(true);
+            sender
+                .accept_reference_for_message(
+                    &bravebot_core::message::CarriedReferences::new(ids),
+                    &own,
+                )
+                .expect("the sender's own slots are carried")
+        };
+        mail.send_shaped(
+            ("one", "two", DelegateId::nth(1)),
+            Label::trusted_public(),
+            copies,
+            Some(Labelled::new(
+                "VALUE-FOUND count = 7".to_string(),
+                Label::trusted_public(),
+            )),
+        );
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        drop(EndsItsTask {
+            team: Some(crate::messages::Team::new(
+                std::sync::Arc::clone(&mail),
+                "two",
+                DelegateId::nth(2),
+            )),
+            stop: &stop,
+            id: DelegateId::nth(2),
+            sink: &mut sink,
+        });
+        let detail = format!(
+            "a message of 0 character(s) carrying 2 reference(s) with typed fields of a shape that \
+             declares {named} field(s) and allows {outcomes} outcome(s) from delegate d1 to \
+             delegate d2, labelled (T,pub): accepted-undelivered"
+        );
+        assert_eq!((named, outcomes), (2, 20));
+        assert_eq!(
+            sink.events(),
+            &[bravebot_core::event::Event::GatePassed {
+                gate: "message",
+                detail: detail.clone(),
+            }]
+        );
+        for word in ["SLOT-BYTES", "ref:", "VALUE", "7", "status", "found"] {
+            assert!(!detail.contains(word), "the entry carries {word}: {detail}");
+        }
         assert_eq!(mail.accounting("one", "two").undelivered, 1);
         assert!(mail.take("two").is_empty());
     }

@@ -1446,6 +1446,46 @@ mutation: a_team_may_act lets a team act from a context that has met something u
 file: crates/core/src/policy.rs
 replace: swarm && integrity == Integrity::Trusted => swarm
 
+mutation: a_team_send_is_allowed lets a context that has met something untrusted send text
+file: crates/core/src/policy.rs
+replace: swarm && fields_fit && (integrity == Integrity::Trusted || !worded) => swarm && fields_fit
+
+mutation: a_team_send_is_allowed sends typed fields that did not fit the board's shape
+file: crates/core/src/policy.rs
+replace: swarm && fields_fit && (integrity == Integrity::Trusted || !worded) => swarm && (integrity == Integrity::Trusted || !worded)
+
+mutation: a_team_message_fits leaves the typed fields out of a message's characters
+file: crates/core/src/policy.rs
+replace: fields <= most && text <= most - fields => text <= most
+
+mutation: a_team_message_fits lets a message one character over the bound through
+file: crates/core/src/policy.rs
+replace: fields <= most && text <= most - fields => fields <= most && text <= most - fields + 1
+
+mutation: label_typed_fields releases typed fields public whatever the sender held
+file: crates/core/src/policy.rs
+replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Trusted, Confidentiality::Public);
+
+mutation: label_typed_fields releases typed fields at untrusted integrity
+file: crates/core/src/policy.rs
+replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Untrusted, was.confidentiality);
+
+mutation: a_reference_may_be_carried carries an id the sender's own store holds nothing under
+file: crates/core/src/policy.rs
+replace: held && name.confidentiality == Confidentiality::Public => name.confidentiality == Confidentiality::Public
+
+mutation: a_reference_may_be_carried carries an id whose name is private
+file: crates/core/src/policy.rs
+replace: held && name.confidentiality == Confidentiality::Public => held
+
+mutation: a_carried_reference_keeps raises the integrity of a carried reference above its slot's
+file: crates/core/src/policy.rs
+replace: integrity: slot.integrity, => integrity: Integrity::Trusted,
+
+mutation: a_carried_reference_keeps makes a private slot's carried reference public
+file: crates/core/src/policy.rs
+replace: confidentiality: slot.confidentiality, => confidentiality: Confidentiality::Public,
+
 mutation: is_network_path reads only a backslash as a separator, so //host/share is a name on this machine
 file: crates/sandbox-rules/src/network_text.rs
 replace: backslash || byte == b'/' => backslash

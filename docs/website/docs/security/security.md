@@ -200,9 +200,9 @@ sets `quarantine.enabled` to `true` refuses it. It is refused beside `--resume`,
 `--fork` and any command that is not a session. A background session does not carry it, and the line
 shown when you leave a session does not include it.
 
-## Fourteen deliberate exceptions
+## Fifteen deliberate exceptions
 
-Brave Bot looks at untrusted bytes to decide something in fourteen places, three in the policy layer,
+Brave Bot looks at untrusted bytes to decide something in fifteen places, three in the policy layer,
 four in the agent, the search, the diagnostics sentence, reading a repository's history and telling
 a text file from a binary one, three in the MCP client, the choice of which parts of a tool
 result are taken, the comparison of the sender of a server's event with the senders the person
@@ -211,7 +211,8 @@ in the listener `bravebot trigger serve` starts, which decides from a request's 
 and never from its body, one in the listener a paired phone connects to, which decides from the
 key a connection shows, its first line, a proof and a code, and gives a phone no way to a session,
 and one in the read of a delegate's answer against the shape its definition declares, which shows
-the caller only what fit the shape,
+the caller only what fit the shape, and one in the read of a team message from a delegate that has
+read something untrusted, which may hold only references and the values the board declared,
 all written down rather than left to be found.
 
 **Splitting a processor's answer.** A processor returns one piece of text holding two things: a remark

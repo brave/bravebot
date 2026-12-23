@@ -2394,17 +2394,57 @@ declared in a context that had met nothing untrusted ([DELEGATE-37](#DELEGATE-37
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 
 <a id="DELEGATE-43"></a>
-### DELEGATE-43: a delegate that has met untrusted content cannot send, and what it sends carries its label
+### DELEGATE-43: a delegate that has met untrusted content sends no text, only reference ids and the board's typed fields, to a declared task
 
-A send is refused to a delegate whose context has met untrusted content, as
+A send that holds text is refused to a delegate whose context has met untrusted content, as
 [MSG-2](session-messages.md#MSG-2) refuses a session's, and the refusal asks nobody. A send from a
 context that has met nothing untrusted carries the label that context held, which the driver
-assigns and the delegate cannot choose. A delegate that has met untrusted content reports instead,
-and its report is labelled ([DELEGATE-40](#DELEGATE-40)).
+assigns and the delegate cannot choose.
+
+A delegate whose context has met untrusted content may send a message that holds no text and only
+these two things:
+
+- reference ids, in the message's reference field ([DELEGATE-45](#DELEGATE-45)), each naming a slot
+  of the sender's own quarantine;
+- typed fields, each one a field the board declares in the shape grammar
+  ([TEAMBOARD-12](tools/team-board.md#TEAMBOARD-12)): a value from a closed list, a number in a
+  range, a boolean, or an id of the alphabet and length the declaration gives.
+
+The gate for such a send decides from the sender's context label, whether `swarm` is on, and the
+shape of the call: which fields are present and whether each typed field fits its declared shape.
+It reads no word of a reference id to decide anything but which of the sender's own slots it names,
+and no word of any field but through the shape reader. A field the board does not declare, a value
+that does not fit, and a call that holds `text` are each refused whole, nothing is kept, and the
+refusal is the driver's own sentence, the same whatever the call held.
+
+The recipient of such a send (`target`, each name in `to`, or `group`) is accepted only as one of the
+tasks or groups the board declares, which a context that had met nothing untrusted wrote
+([DELEGATE-37](#DELEGATE-37)). It is compared with that set as a closed list, and a name outside it
+is refused without being repeated. The sender can choose which declared task receives what it sends
+and cannot add a recipient.
+
+A released typed field is trusted and keeps the confidentiality of the sender's context. A reference
+keeps the label of the slot it names. A delegate that has met untrusted content and has something
+else to say reports it, and its report is labelled ([DELEGATE-40](#DELEGATE-40)).
 
 `verified-by: bravebot_core::policy::a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context`
 `verified-by: bravebot_core::policy::a_team_message_travels_under_the_label_of_the_context_that_sent_it`
+`verified-by: bravebot_core::policy::a_fallen_context_sends_no_text_and_only_reference_ids_and_declared_fields`
+`verified-by: bravebot_core::policy::a_fallen_senders_recipient_is_accepted_only_from_the_boards_declared_set`
+`verified-by: bravebot_agent::tools::tests::team_board::two_fallen_sends_of_one_shape_with_other_words_are_decided_the_same`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_list_or_group_send_reaches_no_later_task_and_carries_only_held_references`
+`verified-by: bravebot_core::policy::a_typed_field_from_a_fallen_context_is_released_trusted_at_its_senders_confidentiality`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_refs_only_message_is_delivered_and_any_text_is_refused`
+`verified-by: bravebot_agent::tools::tests::team_board::typed_fields_that_fit_are_delivered_in_the_template_and_a_misfit_refuses_the_whole_send`
 `verified-by: bravebot_agent::team_board::a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_receiver`
+`verified-by: bravebot_agent::team_board::a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_text`
+`verified-by: bravebot_agent::tools::tests::team_board::an_integer_outside_its_range_and_a_boolean_that_is_not_one_refuse_the_whole_send`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_refusal_is_the_same_whatever_the_call_held`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_reference_keeps_the_label_of_the_slot_it_names`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_recipient_is_from_the_board_and_the_decision_reads_no_word`
+`verified-by: bravebot_agent::turn::the_frame_for_typed_fields_and_references_is_the_drivers_lines_in_order`
+`verified-by: bravebot_core::policy::a_refused_send_leaves_no_grant_to_read_typed_fields`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_empty_group_send_is_answered_without_asking_the_gate`
 
 <a id="DELEGATE-44"></a>
 ### DELEGATE-44: each delegate has an inbox of its own, and a message reaches it at the start of its next request, under the label it was sent under
@@ -2422,19 +2462,51 @@ This version has no step that lowers a team message's label either: the label th
 is the label the message is taken in under. A message sent under a private label makes the
 receiver's context private, and a withheld one stays withheld.
 
+A message holding reference ids or typed fields is drawn in a fixed template the driver writes, in
+this order: the sender's task id and delegate number; the message's text under its label, or the
+line "It holds no text." where it has none; then, where it holds typed fields, a fixed sentence
+giving their label and saying the driver checked them against the board, followed by the fields as
+the shape reader wrote them under its fixed heading, which holds only declared field names and values
+that fit; then, where it holds references, a fixed line giving how many references it hands over and
+one line per reference giving the fresh reference the receiver now holds and its label. No byte of a
+reference's content and no byte of a field that did not fit is in the frame. A reference arrives in the receiver's own quarantine under a name
+minted there, and the receiver's context takes the confidentiality of the reference's label from
+that request on, as it does for a private text message. Its integrity does not fall, since its
+planner is given the name and not the content.
+
 `verified-by: bravebot_agent::turn::a_team_message_is_delivered_under_the_label_it_was_sent_with`
+`verified-by: bravebot_agent::turn::a_carried_reference_reaches_the_receiver_as_a_fresh_reference_under_its_label`
+`verified-by: bravebot_agent::turn::a_private_reference_makes_the_receiving_context_private_from_the_handover`
+`verified-by: bravebot_agent::turn::a_reference_keeps_the_receiver_trusted_and_a_private_field_makes_it_private`
+`verified-by: bravebot_agent::messages::a_reference_or_typed_message_is_drawn_in_the_drivers_fixed_template`
 `verified-by: bravebot_core::policy::a_team_message_is_admitted_under_its_senders_label_and_cannot_be_raised`
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 `verified-by: bravebot_agent::tools::tests::team_board::a_message_to_a_task_whose_delegate_has_ended_is_refused_and_nothing_is_held`
 `verified-by: bravebot_agent::turn::a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected`
+`verified-by: bravebot_agent::turn::a_message_holding_text_and_typed_fields_reaches_the_receiver_with_both`
 
 <a id="DELEGATE-45"></a>
-### DELEGATE-45: a message carries no file, reference or quarantined content, starts nothing and changes nothing of its receiver
+### DELEGATE-45: a message names references in a field of its own and carries no file or content, starts nothing and changes nothing of its receiver
 
-A message is text. It has no field that takes a file, a reference or quarantined content: the call
-holds a target and the text, and nothing is resolved from the text. A text that is written like a
-reference name is carried as the words it is. The driver does not read the text to refuse one, so
-this version does not refuse a text that looks like a reference to its sender (decision D6): a
+A message holds text, reference ids, typed fields, or a mix the sender's context allows
+([DELEGATE-43](#DELEGATE-43)). Reference ids are given in a field of their own, `refs`, a list of
+names apart from the text. The driver carries the list as it carries the text, without reading an id
+for anything but the slot it names, and never searches the text for one: a text that is written like
+a reference name is carried as the words it is, and no reference is resolved from it. No field takes
+a file or a path.
+
+Each id is accepted only for a slot of the sender's own quarantine that is written, by a gate of its
+own beside the one that accepts a reference for a tool. That gate accepts a context that has met
+untrusted content, which the tool's gate refuses, because what it accepts is only ever copied into
+the receiver's quarantine under the slot's own label: it never becomes a destination, a path, an
+argument of another tool or a release. The id is resolved once, when it is accepted, and the content
+and label are copied into the receiver's quarantine under a name minted there, so a name cannot
+reach a slot of another delegate and cannot become a name the receiver already holds for something
+else. The receiver may pass that reference to `spawn_processor` only: `vet_content` stays refused to
+a delegate ([DELEGATE-35](#DELEGATE-35)).
+
+The driver does not read the text to refuse one that looks like a reference, so
+this version does not refuse such a text to its sender (decision D6): a
 refusal would be a decision taken from the words, which [LABEL-5](labels.md#LABEL-5) forbids. It starts no
 delegate and no turn: a task that has not started stays as the board and the driver's statuses say
 ([DELEGATE-38](#DELEGATE-38)). It changes none of the receiver's kind, tools, servers, budget,
@@ -2446,7 +2518,18 @@ has a condition drawn from its words ([LABEL-5](labels.md#LABEL-5)). The label a
 is the one the sending gate returns with it: the inbox takes the gate's message and not a label of
 its caller's choosing.
 
-`verified-by: bravebot_agent::tools::tests::team_board::a_message_is_text_only_and_a_text_written_like_a_reference_is_carried_as_the_words_it_is`
+`verified-by: bravebot_agent::tools::tests::team_board::a_messages_words_are_carried_as_text_and_a_text_written_like_a_reference_is_carried_as_the_words_it_is`
+`verified-by: bravebot_agent::tools::tests::team_board::the_references_of_a_message_are_read_from_their_own_field_and_not_from_the_text`
+`verified-by: bravebot_agent::tools::tests::team_board::a_text_written_like_a_reference_carries_no_reference`
+`verified-by: bravebot_agent::tools::tests::team_board::a_clean_senders_references_are_carried_into_the_message_it_sends`
+`verified-by: bravebot_core::policy::a_reference_is_carried_only_from_the_senders_own_written_slots_by_its_own_gate`
+`verified-by: bravebot_agent::tools::tests::team_board::a_sender_cannot_name_a_slot_it_does_not_hold`
+`verified-by: bravebot_agent::turn::a_receiver_can_pass_a_carried_reference_to_a_processor_and_not_to_vet_content`
+`verified-by: bravebot_agent::tools::tests::team_board::a_carried_reference_starts_nothing_and_changes_nothing_of_its_receiver`
+`verified-by: bravebot_agent::tools::tests::team_board::the_ids_of_a_send_to_several_tasks_are_resolved_once_for_the_whole_send`
+`verified-by: bravebot_agent::tools::tests::team_board::a_path_like_reference_refuses_the_whole_send_and_reads_no_file`
+`verified-by: bravebot_agent::tools::tests::team_board::a_slot_written_after_the_send_leaves_the_receivers_copy_as_sent`
+`verified-by: bravebot_agent::turn::a_carried_reference_leaves_the_receivers_task_and_routing_as_they_were`
 `verified-by: bravebot_agent::turn::a_team_message_is_delivered_under_the_label_it_was_sent_with`
 
 <a id="DELEGATE-46"></a>
@@ -2455,8 +2538,13 @@ its caller's choosing.
 By default a delegate sends at most ten messages to one task in one run, and a message of more than 4,000
 characters is refused whole, the numbers [MSG-10](session-messages.md#MSG-10) and
 [MSG-6](session-messages.md#MSG-6) give for a message between sessions. By default at most eight messages are held unread for one delegate, and a
-ninth is refused to its sender as full. A person may change the three figures for a team
-([DELEGATE-60](#DELEGATE-60) to [DELEGATE-62](#DELEGATE-62)). A refused send asks nobody. A person may also bound the whole
+ninth is refused to its sender as full. A message holding reference ids or typed fields counts as one
+message against the ten and the eight exactly as a text does, and against the board's allowance
+([DELEGATE-54](#DELEGATE-54)). A reference adds nothing to the characters a message holds. Typed
+fields add the characters of the text the shape reader writes for them: its heading line and one
+`name = value` line per declared field, and not the characters of the call's own `fields`. A
+person may change the three figures for a team
+([DELEGATE-60](#DELEGATE-60) to [DELEGATE-62](#DELEGATE-62)). A refused send asks nobody, whatever it held. A person may also bound the whole
 board ([DELEGATE-54](#DELEGATE-54)), and the traffic across it is watched
 ([DELEGATE-55](#DELEGATE-55)).
 
@@ -2465,13 +2553,21 @@ board ([DELEGATE-54](#DELEGATE-54)), and the traffic across it is watched
 `verified-by: bravebot_agent::tools::tests::team_board::a_task_sends_at_most_ten_messages_to_one_task_and_no_text_over_the_bound`
 `verified-by: bravebot_agent::tools::tests::team_board::at_most_eight_messages_are_held_unread_for_one_task`
 `verified-by: bravebot_core::policy::a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context`
+`verified-by: bravebot_agent::tools::tests::team_board::a_reference_or_typed_message_counts_against_the_same_bounds_as_text`
+`verified-by: bravebot_agent::tools::tests::team_board::a_typed_field_adds_the_characters_the_shape_reader_wrote`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_group_send_carries_typed_fields_under_the_bounds_and_its_label`
+`verified-by: bravebot_agent::tools::tests::team_board::a_refused_or_taken_reference_or_typed_send_asks_nobody`
+`verified-by: bravebot_core::policy::a_private_fallen_senders_typed_fields_are_held_to_the_character_bound`
 
 <a id="DELEGATE-47"></a>
 ### DELEGATE-47: the trail records each message by its sender's and receiver's task numbers, and each board write
 
 The audit trail records, for each message, the sender's delegate number, the receiver's delegate
 number, the label and the length, and no text ([DELEGATE-13](#DELEGATE-13),
-[MSG-11](session-messages.md#MSG-11)). It records each board write with the number of tasks and a
+[MSG-11](session-messages.md#MSG-11)). A message that carried references records how many it
+carried, and never an id. A message that held typed fields records how many fields the board's
+shape declares and how many outcomes that shape allows, both read from the board's declaration,
+and never a field value or a field name. It records each board write with the number of tasks and a
 refusal with its kind. It records each accepted retry confirmation with the task id, even if the
 delegate cannot start. It records each start the driver makes from the board with the task id and
 the delegate number.
@@ -2484,6 +2580,8 @@ this name.
 `verified-by: bravebot_agent::team_board::retry_under_read_only_sandbox_starts_no_checkout_delegate`
 
 `verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
+`verified-by: bravebot_agent::tools::tests::team_board::the_trail_counts_a_messages_references_and_fields_and_holds_no_id_or_value`
+`verified-by: bravebot_agent::delegate::an_undelivered_message_of_references_and_fields_is_recorded_with_its_counts_only`
 `verified-by: bravebot_agent::team_board::the_trail_records_the_board_write_and_each_start_by_task_id_and_delegate_number`
 `verified-by: bravebot_core::policy::a_start_is_recorded_with_the_task_id_and_the_delegate_number_and_no_words`
 `verified-by: bravebot_session::audit::the_number_a_server_is_sent_for_a_run_is_the_name_the_trail_records_it_under`
@@ -2492,13 +2590,15 @@ this name.
 ### DELEGATE-48: swarm on and a declared board are the approval of a message route, and nobody is asked per message
 
 A person who turns `swarm` on ([DELEGATE-36](#DELEGATE-36)) agrees that the delegates of a team may
-send each other text along the routes the board declares (decision D1). The first message to a task
+send each other messages along the routes the board declares: text from a delegate whose context
+has met nothing untrusted, and from one that has, no text, only reference ids and the board's typed
+fields, to a task or group the board declares ([DELEGATE-43](#DELEGATE-43)). The first message to a task
 is not put to a person, and no later one is. This departs from the prompt a message to another
 session gets ([MSG-3](session-messages.md#MSG-3)) and from a delegate asking nobody and sending
 nothing of its own ([DELEGATE-12](#DELEGATE-12)).
 
-The departure is bounded by what the clauses above fix: the targets are the board's tasks, the text
-is labelled and never raises a label, a sender that met untrusted content cannot send, and the
+The departure is bounded by what the clauses above fix: the targets are the board's tasks, a message
+is labelled and never raises a label, a sender that met untrusted content sends no text, and the
 trail records each message.
 
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
@@ -2699,6 +2799,7 @@ number of pairs.
 `verified-by: bravebot_agent::messages::with_no_allowance_only_the_bounds_of_delegate_46_apply`
 `verified-by: bravebot_agent::messages::a_refusal_for_another_reason_does_not_spend_the_allowance`
 `verified-by: bravebot_agent::tools::tests::team_board::a_send_past_the_allowance_is_refused_to_the_sender_and_said_once_to_the_person`
+`verified-by: bravebot_agent::tools::tests::team_board::reference_and_typed_sends_count_against_the_board_allowance`
 `verified-by: bravebot_agent::conversation::a_resumed_board_keeps_the_count_of_messages_it_accepted`
 `verified-by: bravebot_agent::conversation::a_board_declared_in_a_turn_keeps_the_allowance_the_turn_set`
 `verified-by: bravebot_agent::team_board::the_allowance_in_the_settings_holds_for_a_board_declared_in_the_same_turn`
@@ -2771,7 +2872,9 @@ none of the words.
 `verified-by: bravebot_agent::tools::tests::team_board::accepted_delivered_and_undelivered_are_counted_for_each_recipient_on_its_own`
 `verified-by: bravebot_agent::tools::tests::team_board::simultaneous_sends_to_one_task_are_all_delivered_once_in_arrival_order`
 `verified-by: bravebot_agent::team_board::a_broadcast_and_a_list_with_a_refused_name_reach_each_peer_once_in_the_drivers_frame`
+`verified-by: bravebot_agent::tools::tests::team_board::reference_and_typed_messages_reach_the_recipients_a_text_reaches`
 `verified-by: bravebot_agent::delegate::a_message_held_for_a_task_that_ends_is_recorded_as_accepted_undelivered_without_its_words`
+`verified-by: bravebot_agent::delegate::an_undelivered_message_of_references_and_fields_is_recorded_with_its_counts_only`
 
 <a id="DELEGATE-57"></a>
 ### DELEGATE-57: a peer may send to a named group it belongs to, and may wait a bounded time for a message
@@ -2787,7 +2890,12 @@ on its own, is counted for each sender and receiver pair as [DELEGATE-56](#DELEG
 keeps the label of the sender's context. A sender that is not a member and a name that is no group
 of the board get the same refusal, `you are not a member of a group of that name on this board`, and
 nothing is delivered, so the refusal does not tell a sender which names are groups. A context that
-has met untrusted content is refused before the groups are read, without naming one. A message
+has met untrusted content sends to a group only reference ids and the board's typed fields, never
+text ([DELEGATE-43](#DELEGATE-43)): its group name is accepted only where it is one of the board's
+declared group names, compared as a closed list, and the members reached are the board's entry for
+that group. A name no group has and a group the sender is not a member of get the refusal above,
+which names no group. Such a context's `to` list is read the same way, each name accepted only as
+another declared task, and `*` is no task the board declares, so it cannot broadcast. A message
 creates no group and changes no membership.
 
 A delegate of such a team is also offered `wait_for_message`, and no other is. It takes one
@@ -2814,7 +2922,12 @@ from the inbox cannot lose or repeat a message.
 
 `verified-by: bravebot_agent::tools::tests::groups::a_task_outside_a_group_cannot_send_to_it_and_nothing_is_delivered`
 `verified-by: bravebot_agent::tools::tests::groups::a_member_reaches_only_the_other_members_that_have_not_ended`
-`verified-by: bravebot_agent::tools::tests::groups::a_group_is_the_only_audience_of_a_send_and_a_fallen_context_cannot_use_one`
+`verified-by: bravebot_agent::tools::tests::groups::a_group_is_the_only_audience_of_a_send_and_a_fallen_context_sends_it_no_text`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_group_send_carries_typed_fields_under_the_bounds_and_its_label`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_group_send_reaches_only_the_declared_members`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_list_reaches_only_declared_peers_and_counts_against_the_bounds`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_list_or_group_send_reaches_no_later_task_and_carries_only_held_references`
+`verified-by: bravebot_core::policy::a_fallen_senders_group_is_accepted_only_from_the_boards_declared_groups`
 `verified-by: bravebot_agent::tools::tests::groups::a_message_cannot_create_a_group_or_change_its_members`
 `verified-by: bravebot_agent::tools::tests::groups::groups_and_the_wait_are_refused_outside_a_team_board`
 `verified-by: bravebot_agent::tools::tests::groups::the_wait_is_offered_and_allowed_to_a_team_task_that_its_definition_names`
@@ -3271,12 +3384,43 @@ is typing or while a correction waits, so they need to know which lines went unr
   and the person hears so afterwards. Checking first would mean the driver holding the endpoint's
   roster, which only the interface fetches.
 
-- **A reference cannot be handed to a delegate.** A parent working in a directory nobody vouched
-  for holds references and no filenames, and there is no argument for passing one on: quarantines
-  do not cross, so a name from one would resolve to nothing or, worse, to something else. A
-  delegate has to list and read its way to the same file itself, which costs a round and the
-  tokens of a listing. Sharing one quarantine between the two would fix that and would put a
-  second place for every reference to resolve, which is the more expensive mistake.
+- **A parent cannot hand a reference to a delegate it starts.** A parent working in a directory
+  nobody vouched for holds references and no filenames, and `spawn_agent` has no argument for
+  passing one on: quarantines do not cross, so a name from one would resolve to nothing or, worse,
+  to something else. A delegate has to list and read its way to the same file itself, which costs a
+  round and the tokens of a listing. Sharing one quarantine between the two would fix that and
+  would put a second place for every reference to resolve, which is the more expensive mistake.
+  Between the tasks of one board a message does carry references ([DELEGATE-45](#DELEGATE-45)),
+  by copying the slot into the receiver's quarantine under a name minted there, so the quarantines
+  stay apart. A parent and the delegate it starts have no such message.
+
+- **A reference from a sender that met untrusted content is accepted by a gate that accepts a
+  fallen context.** The gate that accepts a reference for a tool refuses such a context, because
+  which reference a fallen planner names is untrusted and must not decide anything. The gate that
+  accepts a reference for a message accepts it ([DELEGATE-45](#DELEGATE-45)). An attacker who steers
+  the sender can choose which of the sender's own slots is copied to a peer, and nothing else: the
+  copy keeps the slot's label, lands in the receiver's quarantine, and is never a destination, a
+  path, a tool argument or a release. The receiver can only hand it to a processor. The cost is that
+  a peer may be shown the name of a slot the attacker chose, and a processor the peer starts may read
+  it. The callers of that gate are counted per file in the `guards` of
+  [labels.md](labels.md).
+
+- **A sender that met untrusted content chooses which declared task receives what it sends.** Its
+  recipient is compared with the board's declared tasks and groups as a closed list
+  ([DELEGATE-43](#DELEGATE-43)). An attacker who steers the sender can send a reference or a typed
+  field to any declared task, and to no other. Which task it chose is one of at most 64 names, about
+  six bits, carried with each message. Refusing every recipient from such a sender would leave it no
+  peer to send to, which is the restriction this departs from.
+
+- **A typed field from a sender that met untrusted content is released trusted.** Each field is read
+  against the shape the board declares by the shape reader, and only the reader's text is released,
+  trusted, at the confidentiality the sender's context held ([DELEGATE-43](#DELEGATE-43)). What an
+  attacker buys is the choice among the values the shape allows: log2 of the number of outcomes per
+  message, counted from the shape alone. A field declared as an id of 32 characters of the 64-letter
+  id alphabet is 192 bits, enough to spell short words, so a board that declares an id field gives
+  a steered sender that many bits of its own choosing in front of the receiving planner. The board
+  is written by a context that had met nothing untrusted, so the attacker cannot widen a shape. This
+  is the fifteenth entry of the Known costs in [labels.md](labels.md).
 
 - **A person approving a write cannot see which delegate asked.** The confirmation shows the path
   and the diff, and does not say which of the runs in flight is asking. A person reading only the

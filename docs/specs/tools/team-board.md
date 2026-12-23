@@ -340,3 +340,33 @@ those channels. It is built only where `swarm` is on and a kind can be started
 
 `verified-by: bravebot_agent::tools::tests::team_board::the_team_board_description_tells_the_planner_what_a_boards_delegates_may_send_each_other`
 `verified-by: bravebot_agent::team_board::the_team_board_description_with_its_message_sentence_is_sent_only_with_swarm_on`
+
+<a id="TEAMBOARD-12"></a>
+### TEAMBOARD-12: a board may declare the typed fields its delegates may send, in the shape grammar, and only the board declares them
+
+A board of either form may carry `fields`, an object of field names, each a shape in the grammar a
+person's result shape is written in ([SERVERS-33](../mcp-servers.md#SERVERS-33)): a value from a
+closed list, a number or integer in a range, a boolean, an id of a declared alphabet and length, or a
+short list of these. A value the grammar cannot read refuses the board whole, naming the field. The
+declaration is content of the board call, made only from a context that has met nothing untrusted
+([TEAMBOARD-3](#TEAMBOARD-3)), and it is saved and restored with the board. An append
+([TEAMBOARD-6](#TEAMBOARD-6)) keeps the fields the board was declared with and cannot change them.
+
+The declared fields are the only typed fields a delegate of the board may put in a message, and the
+only content a delegate whose context has met untrusted content may send besides reference ids
+([DELEGATE-43](../delegation.md#DELEGATE-43)). A delegate cannot declare a field, and a message cannot
+widen one. A board that declares no field gives such a delegate reference ids alone.
+
+The description of `message_session` a delegate of the board is offered names each declared field
+and its shape, from the driver's canonical text of the shape.
+
+`verified-by: bravebot_agent::tools::tests::team_board::a_boards_typed_fields_are_read_in_the_shape_grammar`
+`verified-by: bravebot_agent::conversation::the_typed_fields_survive_a_save_and_an_older_record_has_none`
+`verified-by: bravebot_agent::tools::tests::team_board::a_board_with_a_field_the_shape_grammar_cannot_read_is_refused_whole`
+`verified-by: bravebot_agent::tools::tests::team_board::an_append_keeps_the_fields_the_board_was_declared_with`
+`verified-by: bravebot_agent::tools::tests::team_board::a_delegate_is_offered_the_fields_its_board_declares_and_no_other`
+`verified-by: bravebot_agent::tools::tests::team_board::a_board_may_declare_list_and_number_fields_and_a_refusal_names_the_bad_field`
+`verified-by: bravebot_agent::tools::tests::team_board::a_board_declaring_fields_from_a_context_that_has_met_untrusted_content_is_refused`
+`verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_refs_only_message_is_delivered_and_any_text_is_refused`
+`verified-by: bravebot_agent::tools::tests::team_board::typed_fields_that_fit_are_delivered_in_the_template_and_a_misfit_refuses_the_whole_send`
+`verified-by: bravebot_agent::tools::tests::team_board::a_claim_and_a_finding_are_typed_fields_a_board_can_declare_and_a_fallen_sender_can_send`
