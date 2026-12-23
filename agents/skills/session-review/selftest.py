@@ -641,6 +641,49 @@ class Digest(unittest.TestCase):
         self.assertEqual(digest["mode_changes"], [{"turn": 2, "from": "ask", "to": "bypass"}])
         self.assertEqual(digest["audit_events"], {"gate_blocked": 3, "gate_passed": 5})
 
+    def test_each_approval_is_counted_under_a_fixed_word_for_its_reason_and_no_detail_is_copied(self):
+        secret = "/usr/bin/git commit -m SECRET-MESSAGE: the user vouched for this command and its output in /SECRET/DIR, so it runs unasked"
+        events = [
+            audit_line(1, "gate_passed", gate="permission_mode", detail="the turn began in ask mode"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing can establish that a program changes nothing, and not every step was vouched for, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="answered by auto mode, nobody was asked"),
+            audit_line(1, "gate_passed", gate="approval", detail=secret),
+            audit_line(1, "gate_passed", gate="approval", detail="something new the policy now says, asking"),
+            audit_line(1, "gate_blocked", gate="approval", reason="run: the line was not approved and did not run"),
+            audit_line(1, "gate_blocked", gate="approval", reason="Rust: the start was not approved"),
+        ]
+        digest = sr.digest.build({"history": [turn_of(1, 0, 0)]}, events, 0)
+        row = digest["rows"][0]
+        self.assertEqual(
+            row["prompt_reasons"],
+            {
+                "run_unprovable": 1,
+                "fetch_host_unknown": 1,
+                "auto": 1,
+                "vouched": 1,
+                "other_asked": 1,
+                "refused_run": 1,
+                "refused_other": 1,
+            },
+        )
+        self.assertEqual(row["prompts_asked"], 3)
+        text = json.dumps(digest)
+        for word in ("SECRET", "SECRET-MESSAGE", "git commit"):
+            self.assertNotIn(word, text)
+
+    def test_a_run_call_is_counted_by_program_and_a_known_first_word_and_anything_else_is_other(self):
+        line = 'FOO=1 git commit -m "a && b | c" && npm test 2>&1 | tail -5; ./internal-tool --x; git secret-alias; make build'
+        record = {"conversation": {"messages": rounds("run", command=line)}, "history": [turn_of(1, 0, 2)]}
+        shapes = self.rows(record)[1]["run_shapes"]
+        self.assertEqual(shapes, {"git commit": 1, "npm test": 1, "tail": 1, "other": 1, "git": 1, "make": 1})
+        self.assertNotIn("internal-tool", json.dumps(shapes))
+        self.assertNotIn("secret-alias", json.dumps(shapes))
+
+    def test_a_run_call_that_is_not_json_or_has_no_command_has_no_shape(self):
+        for arguments in ("not json", "{}", json.dumps({"command": 5}), json.dumps({"command": 'echo "open'})):
+            self.assertEqual(sr.digest.run_shapes(arguments), [], arguments)
+
     def test_a_session_with_no_trail_says_so_and_has_no_mode(self):
         digest = sr.digest.build({"history": [turn_of(1, 0, 0)]}, None, 0)
         self.assertIn("audit trail", digest["absent"])
@@ -880,6 +923,60 @@ class Prompts(unittest.TestCase):
         ):
             self.assertTrue(phrase in text[name], f"{name} lacks: {phrase}")
         self.assertFalse("or behaviour a spec requires. Verdict `known`" in text["verify.md"], "verify.md calls a required behaviour known")
+
+
+class PromptReport(unittest.TestCase):
+    """`prompts` counts the permission prompts of recent sessions and says nothing of their content."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = Path(temp.name)
+        self.directory = self.store / "-w-project"
+        self.directory.mkdir()
+
+    def session(self, sid, events, updated=NOW - 3600, record=None):
+        base = {"id": sid, "updated": updated, "turns": 1, "directory": "/w/project", "history": [turn_of(1, 0, 2)]}
+        base["conversation"] = {"messages": rounds("run", command="git commit -m SECRET && npm test")}
+        (self.directory / f"{sid}.json").write_text(json.dumps(dict(base, **(record or {}))))
+        if events is not None:
+            (self.directory / f"{sid}.audit.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+
+    def events(self, mode="ask"):
+        return [
+            audit_line(1, "gate_passed", gate="permission_mode", detail=f"the turn began in {mode} mode"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing can establish that a program changes nothing, and not every step was vouched for, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="a rule in the settings file says allow for this line, no prompt"),
+        ]
+
+    def test_it_counts_reasons_and_the_commands_run_in_turns_that_asked(self):
+        self.session("s1", self.events())
+        summary = sr.prompt_summary(self.store, 7, now=NOW)
+        self.assertEqual((summary["sessions"], summary["sessions_with_trail"], summary["turns"]), (1, 1, 1))
+        self.assertEqual(summary["reasons"], {"run_unprovable": 1, "rule_allow": 1})
+        self.assertEqual(summary["prompts_asked"], 1)
+        self.assertEqual(summary["run_shapes_in_turns_that_asked"], {"git commit": 1, "npm test": 1})
+        self.assertEqual(summary["turns_by_mode"], {"ask": 1})
+
+    def test_a_session_older_than_the_window_imported_or_without_turns_is_left_out_and_one_without_a_trail_is_counted_as_such(self):
+        self.session("old", self.events(), updated=NOW - 30 * 86400)
+        self.session("claude-code-1", self.events())
+        self.session("empty", self.events(), record={"turns": 0})
+        self.session("bare", None)
+        summary = sr.prompt_summary(self.store, 7, now=NOW)
+        self.assertEqual((summary["sessions"], summary["sessions_with_trail"]), (1, 0))
+
+    def test_the_output_holds_no_session_id_path_or_argument(self):
+        self.session("session-id-1234", self.events())
+        code, out = quiet(sr.prompts, argparse.Namespace(sessions_root=str(self.store), since=36500, workspace=None, json=False))
+        self.assertEqual(code, 0)
+        for word in ("SECRET", "session-id-1234", "/w/project", str(self.store)):
+            self.assertNotIn(word, out)
+        self.assertIn("run_unprovable", out)
+
+    def test_a_missing_store_is_a_problem(self):
+        with self.assertRaises(sr.Problem):
+            sr.prompts(argparse.Namespace(sessions_root=str(self.store / "none"), since=7, workspace=None, json=False))
 
 
 if __name__ == "__main__":
