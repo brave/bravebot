@@ -3213,7 +3213,9 @@ shape on the definition. A value the grammar cannot read refuses the file, with 
 A shape is read only from a definition in `~/.bravebot/agents`. A definition from a plugin or from
 the project's `.bravebot/agents` that declares one is not loaded, and the notice says the shape is
 read only from the person's own directory. A later definition of the same name that declares no
-shape keeps the shape the person wrote.
+shape keeps the shape the person wrote. The second source of a shape is the command line's
+`--answer-shape name=path` ([CLI-45](cli.md#CLI-45)), which sets the shape on the definition of that
+name after every definition file is read and replaces any `answer` line its file declares.
 
 The session mints a grant of the kind `delegate_answer`, spent on `definition` and bound to the
 definition's name, from the declaration alone. `Policy::read_a_delegate_answer` spends it, hands the
@@ -3255,6 +3257,7 @@ The turn that asks a delegate for such an answer is [DELEGATE-66](#DELEGATE-66).
 `verified-by: bravebot_agent::agents::an_answer_line_is_read_as_the_canonical_text_of_its_shape`
 `verified-by: bravebot_agent::agents::an_answer_line_that_is_not_a_shape_is_not_a_definition`
 `verified-by: bravebot_agent::agents::an_answer_shape_from_a_file_that_is_not_the_persons_is_refused`
+`verified-by: bravebot_agent::agents::a_project_definition_that_declares_an_answer_shape_is_not_discovered`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_definition_that_declares_an_answer_shape_is_refused`
 `verified-by: bravebot_agent::delegate::an_answer_that_fits_its_definitions_shape_is_released_as_the_readers_text`
 `verified-by: bravebot_agent::delegate::an_answer_that_reads_as_an_instruction_releases_nothing_of_itself`
@@ -3270,7 +3273,8 @@ makes no round after it, so a reply that asks for a tool is not answered. The re
 list and offers no MCP server's tools. Its policy holds only the capability the send needs. The
 request is sent through the same backend client as any other request, so where the model is served
 by a gateway that sets a requests-per-minute limit, the request counts against that limit (#5093).
-The decision to take this path is made from the person's definition file and from nothing the
+The decision to take this path is made from the shape, which comes from the person's definition
+file or from the command line's `--answer-shape` ([CLI-45](cli.md#CLI-45)), and from nothing the
 delegate read.
 
 The request has two messages. The system message is a fixed driver sentence, the definition's

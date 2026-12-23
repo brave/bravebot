@@ -54,7 +54,7 @@ pub(super) fn team_message<S: Sink, R: Reporter>(
         );
     };
     let text = shape.string("text");
-    if text.is_none() && !shape.gives("refs") && !shape.gives("fields") {
+    if text.is_none() && !holds_references(arguments) && !shape.gives("fields") {
         return Produced::problem(
             "error: a message needs 'text', 'refs' or 'fields'; this one held none of them",
         );
@@ -140,6 +140,16 @@ fn given(arguments: &Value, key: &str) -> bool {
 fn given_string(arguments: &Value, key: &str) -> Option<Labelled<String>> {
     let raw = arguments.get(key)?.as_str()?.to_string();
     Some(untrusted_argument(raw))
+}
+
+/// Whether the call's `refs` holds at least one id, the entries [`references_named`] carries. An
+/// absent `refs`, an empty list and a list of no strings hold none, so a message of nothing else is
+/// refused as empty. Reads the JSON type and the count of the planner's own argument, never an id.
+fn holds_references(arguments: &Value) -> bool {
+    arguments
+        .get("refs")
+        .and_then(Value::as_array)
+        .is_some_and(|entries| entries.iter().any(Value::is_string))
 }
 
 /// The typed fields a call put in its `fields`, under the shape the board declared, or `None` where
@@ -359,7 +369,7 @@ fn fallen_send_to_each<S: Sink, R: Reporter>(
         let denial = policy.refuse_team_text_from_an_untrusted_context();
         return Produced::problem(format!("refused: {denial}"));
     }
-    if !given(arguments, "refs") && !given(arguments, "fields") {
+    if !holds_references(arguments) && !given(arguments, "fields") {
         // A call with neither text, refs nor fields asks no gate, since none would decide it.
         return Produced::problem(
             "error: a message needs 'refs' or 'fields'; this one held neither",
@@ -479,7 +489,7 @@ fn team_message_to_many<S: Sink, R: Reporter>(
     arguments: &Value,
 ) -> Produced {
     let text = named_argument(arguments, "text");
-    if text.is_none() && !names(arguments, "refs") && !names(arguments, "fields") {
+    if text.is_none() && !holds_references(arguments) && !names(arguments, "fields") {
         return Produced::problem(
             "error: a message needs 'text', 'refs' or 'fields'; this one held none of them",
         );
@@ -577,7 +587,7 @@ fn team_message_to_group<S: Sink, R: Reporter>(
         return fallen_send_to_group(policy, tools, reporter, arguments);
     }
     let text = named_argument(arguments, "text");
-    if text.is_none() && !names(arguments, "refs") && !names(arguments, "fields") {
+    if text.is_none() && !holds_references(arguments) && !names(arguments, "fields") {
         return Produced::problem(
             "error: a message needs 'text', 'refs' or 'fields'; this one held none of them",
         );

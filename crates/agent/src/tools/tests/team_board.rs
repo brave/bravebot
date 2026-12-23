@@ -2144,6 +2144,44 @@ fn a_fallen_senders_empty_group_send_is_answered_without_asking_the_gate() {
     assert!(mail.take("two").is_empty());
 }
 
+/// DELEGATE-43, DELEGATE-56, DELEGATE-57. A message whose only content is an empty `refs` list
+/// holds nothing, so it is refused as empty and nothing is queued, for a send to one task, to a
+/// list and to a group, from a context that has met untrusted content and from one that has not.
+///
+/// Rejects: an emptiness check that counts the presence of the `refs` key as content, so that a
+/// message with no text, no ids and no fields is queued for its receiver.
+#[test]
+fn a_message_holding_only_an_empty_refs_list_is_refused_and_nothing_is_queued() {
+    for met in [Integrity::Trusted, Integrity::Untrusted] {
+        let mail = a_typed_team();
+        mail.declare_groups(vec![(
+            "pair".to_string(),
+            vec!["one".to_string(), "two".to_string()],
+        )]);
+        let (answers, _) = sent_holding(
+            &from_one(&mail),
+            &[
+                json!({"target": "two", "refs": []}),
+                json!({"to": ["two"], "refs": []}),
+                json!({"group": "pair", "refs": []}),
+            ],
+            met,
+            &["ref:0"],
+            bravebot_core::label::Label::untrusted_public(),
+        );
+        for answer in &answers {
+            assert!(
+                answer.starts_with("error: a message needs"),
+                "{met:?}: {answer}"
+            );
+        }
+        assert!(
+            mail.take("two").is_empty(),
+            "{met:?}: an empty message was queued"
+        );
+    }
+}
+
 /// DELEGATE-46. A message of reference ids or typed fields counts against the bounds a text does:
 /// one message against the per-pair figure, a reference adds no characters, the typed fields add
 /// the characters the shape reader wrote and a message over the figure with them is refused whole,
@@ -2834,37 +2872,85 @@ fn a_path_like_reference_refuses_the_whole_send_and_reads_no_file() {
     }
 }
 
-/// DELEGATE-45. A reference is copied when it is sent: a slot the sender writes
-/// again after the send leaves the receiver's copy with the bytes the slot held at the send.
+/// DELEGATE-45. A reference is copied when it is sent: a slot the sender writes again after the
+/// send, to another length, leaves the receiver's copy with the bytes the slot held at the send.
 ///
-/// Rejects: a carried reference that is a handle on the sender's slot rather than a copy of it.
+/// Rejects: a carried reference that is a handle on the sender's slot rather than a copy of it, or
+/// a later send of the same slot that changes a copy the receiver already holds.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_slot_written_after_the_send_leaves_the_receivers_copy_as_sent() {
     let mail = a_team();
-    let (answers, _) = sent_holding(
-        &from_one(&mail),
-        &[
-            json!({"target": "two", "text": "first", "refs": ["ref:0"]}),
-            json!({"target": "two", "text": "second", "refs": []}),
-        ],
-        Integrity::Trusted,
-        &["ref:0"],
-        bravebot_core::label::Label::untrusted_public(),
+    let team = from_one(&mail);
+    let scratch = Scratch::new("team-messages");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let held: &'static CapabilitySet = Box::leak(Box::new(CapabilitySet::from_iter([
+        Capability::FileRead,
+        Capability::WebFetch,
+    ])));
+    let mut sink = RecordingSink::new();
+    let mut answers = Vec::new();
+    {
+        let mut policy = policy(&mut sink, true).resuming(Integrity::Trusted);
+        // A slot store is write-once (`SlotStore::writer_for` refuses a written id), so the slot
+        // written after the send is `ref:0` in the store of the sender's next request. It holds 1
+        // byte at the first send and 5 bytes at the second, which carries it again.
+        for (text, bytes) in [("first", 1), ("second", 5)] {
+            let output = with_tools(&workspace, |tools| {
+                tools
+                    .slots
+                    .writer_for(
+                        bravebot_core::slot::SlotId::new("ref:0"),
+                        bravebot_core::label::Label::untrusted_public(),
+                    )
+                    .expect("a writer")
+                    .write("x".repeat(bytes))
+                    .expect("written");
+                tools.delegated = true;
+                tools.delegate = Some(DelegateCall {
+                    capabilities: held,
+                    may_delegate: false,
+                    in_checkout: false,
+                    kind: "reader",
+                });
+                tools.team = Some(team.clone());
+                dispatch(
+                    &mut policy,
+                    tools,
+                    &mut Unattended,
+                    &mut crate::report::IgnoreReports,
+                    &message_with(&json!({"target": "two", "text": text, "refs": ["ref:0"]})),
+                )
+            });
+            answers.push(told(&mut policy, &output.text));
+        }
+    }
+    assert!(
+        answers
+            .iter()
+            .all(|answer| answer.contains("held for the task")),
+        "{answers:?}"
     );
-    assert!(answers[0].contains("held for the task"), "{answers:?}");
-    // A slot store is write-once (`SlotStore::writer_for` refuses a written id), so a slot written
-    // after the send is the sender's slot in the store of its next request, which the second call
-    // writes afresh. The receiver's copy is read after that write.
-    let held = mail.take("two");
-    let copy = held[0].references.iter().next().expect("one copy").clone();
-    let mut store = bravebot_core::slot::SlotStore::new();
-    let measured = store
-        .writer_for(bravebot_core::slot::SlotId::new("m"), copy.label())
-        .expect("a writer")
-        .write_measured(copy)
-        .expect("measured");
-    assert_eq!(measured.bytes, 1, "the copy is not the bytes at the send");
+    // The receiver's copies are read after the 5-byte write.
+    let measured: Vec<_> = mail
+        .take("two")
+        .iter()
+        .map(|waiting| {
+            let copy = waiting.references.iter().next().expect("one copy").clone();
+            let mut store = bravebot_core::slot::SlotStore::new();
+            store
+                .writer_for(bravebot_core::slot::SlotId::new("m"), copy.label())
+                .expect("a writer")
+                .write_measured(copy)
+                .expect("measured")
+                .bytes
+        })
+        .collect();
+    assert_eq!(
+        measured,
+        [1, 5],
+        "a copy is not the bytes its slot held at its send"
+    );
 }
 
 /// The board's typed fields for the tests of DELEGATE-43: one of each kind the grammar has.

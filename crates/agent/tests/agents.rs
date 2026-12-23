@@ -232,6 +232,52 @@ fn a_definition_in_a_vouched_for_project_is_selectable() {
     );
 }
 
+/// DELEGATE-64. A definition in a vouched-for project's `.bravebot/agents` that declares an
+/// `answer` shape is not loaded by the discovery a session runs, and the notice names the file and
+/// says a shape is read only from the person's own directory. A definition beside it with no shape
+/// loads, so the refusal is the shape's and not the directory's.
+///
+/// Rejects: a discovery path that reads project definitions without the owned-only filter, so a
+/// shape the person did not write decides what of a delegate's answer reaches the planner.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_project_definition_that_declares_an_answer_shape_is_not_discovered() {
+    let scratch = Scratch::new("project-answer-shape");
+    let project = scratch.workspace();
+    write_definition(
+        &project.join(".bravebot"),
+        "verdict",
+        &format!(
+            "{}\nanswer: {{\"verdict\": {{\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}}}",
+            frontmatter("verdict", "gives a verdict", "reader")
+        ),
+        "say pass or fail",
+    );
+    write_definition(
+        &project.join(".bravebot"),
+        "plain",
+        &frontmatter("plain", "reads", "reader"),
+        "read it",
+    );
+    let workspace = Workspace::new(&project).expect("workspace");
+
+    let mut sink = RecordingSink::new();
+    let (definitions, notices) = {
+        let mut policy = policy(&mut sink, &["."]);
+        agents::discover(&mut policy, &workspace, None)
+    };
+
+    assert_eq!(from_disk(&definitions), ["plain"]);
+    let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            ".bravebot/agents/verdict.md was skipped: an answer shape is read only from a \
+          definition in ~/.bravebot/agents"
+        ]
+    );
+}
+
 /// Most specific wins, as it does in the trust map and for skills. A project that ships its own
 /// version of a definition means it, and a global one silently overriding it would be the wrong
 /// way round.
