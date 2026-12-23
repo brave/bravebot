@@ -916,10 +916,14 @@ fn named(
     note: Rgb,
     primary: Rgb,
 ) -> Theme {
-    // A named scheme already gives every role its own shade, so a token class borrows the role
-    // its colour already belongs to by convention rather than taking a tenth hand-picked value
-    // per scheme: accent for a keyword, ok for a string, running for a number. None of the three
-    // is `note`, so VIEW-8's distinctness holds here as it does for `brave`.
+    // A named scheme already gives every role its own shade, so a keyword borrows the role its
+    // colour already belongs to by convention, accent, rather than taking a tenth hand-picked
+    // value per scheme. A string or a number cannot borrow ok, fail or running the same way: VIEW-47
+    // colours a hunk's own sign in ok or fail and the quarantine bar in running, so a token drawn in
+    // either would read as that mark instead of as itself. Each mixes accent with the role closest
+    // to it in convention instead, landing on neither.
+    let syntax_string = mix(ok, accent);
+    let syntax_number = mix(running, accent);
     Theme::builtin(
         name,
         Palette {
@@ -933,10 +937,21 @@ fn named(
             note: rgb(note),
             primary: rgb(primary),
             syntax_keyword: rgb(accent),
-            syntax_string: rgb(ok),
-            syntax_number: rgb(running),
+            syntax_string: rgb(syntax_string),
+            syntax_number: rgb(syntax_number),
             paints_background: true,
         },
+    )
+}
+
+/// The midpoint of two colours, channel by channel, rounded down: a shade that belongs to neither
+/// input's own role, used where a named scheme's nine author-chosen colours leave no free role for
+/// a string or a number to borrow without colliding with ok, fail or running.
+fn mix(a: Rgb, b: Rgb) -> Rgb {
+    (
+        ((a.0 as u16 + b.0 as u16) / 2) as u8,
+        ((a.1 as u16 + b.1 as u16) / 2) as u8,
+        ((a.2 as u16 + b.2 as u16) / 2) as u8,
     )
 }
 
@@ -1518,16 +1533,52 @@ mod tests {
         assert_eq!(syntax_number_on(true), rgb(SYNTAX_NUMBER_ON_LIGHT));
     }
 
-    /// A named scheme gives every role its own shade already, so the three syntax roles take the
-    /// role already closest in convention rather than a tenth hand-picked value: accent for a
-    /// keyword, ok for a string, running for a number.
+    /// A named scheme gives every role its own shade already, so a keyword takes the role already
+    /// closest in convention rather than a tenth hand-picked value: accent. A string or a number
+    /// cannot borrow ok, fail or running the same way, since those are the inks a hunk's own sign
+    /// and the quarantine bar already draw in: a string drawn in ok on an added line would make the
+    /// line's own ink and the token's look like the same mark. Every built-in named theme is
+    /// checked, not just one, since the collision this guards is in the shared formula every one of
+    /// them runs through.
     #[test]
-    fn a_named_schemes_syntax_roles_borrow_its_accent_ok_and_running() {
-        let theme = find("dracula").expect("a builtin theme");
-        let palette = &theme.palette;
-        assert_eq!(palette.syntax_keyword, palette.accent);
-        assert_eq!(palette.syntax_string, palette.ok);
-        assert_eq!(palette.syntax_number, palette.running);
+    fn a_named_schemes_syntax_roles_borrow_accent_and_never_collide_with_oks_fails_or_runnings_ink()
+    {
+        for theme in builtins() {
+            if theme.name == BRAVE {
+                continue;
+            }
+            let palette = &theme.palette;
+            assert_eq!(
+                palette.syntax_keyword, palette.accent,
+                "{}: a keyword did not borrow accent",
+                theme.name
+            );
+            for (role_name, role) in [
+                ("string", palette.syntax_string),
+                ("number", palette.syntax_number),
+            ] {
+                assert_ne!(
+                    role, palette.ok,
+                    "{}: a {role_name} matched ok, the ink an added line's sign draws in",
+                    theme.name
+                );
+                assert_ne!(
+                    role, palette.fail,
+                    "{}: a {role_name} matched fail, the ink a removed line's sign draws in",
+                    theme.name
+                );
+                assert_ne!(
+                    role, palette.running,
+                    "{}: a {role_name} matched running, the quarantine bar's ink",
+                    theme.name
+                );
+            }
+            assert_ne!(
+                palette.syntax_string, palette.syntax_number,
+                "{}: a string and a number took the same ink",
+                theme.name
+            );
+        }
     }
 
     /// A row filled with brand primary is the one place the palette's text ink is wrong: it was

@@ -77,9 +77,12 @@ const QUOTES_CODE: &[u8] = b"\"'`";
 
 /// Rust's own quote set, with no `'`: a lifetime such as `'a` in `fn f<'a>(x: &'a str)` opens with
 /// the same byte a character literal does and never closes, so treating it as a quote reads
-/// everything from there to the next `'` or the end of the line as a string. Dropping `'` here
-/// means a character literal draws as a plain run of text rather than the string ink, which is the
-/// smaller error of the two.
+/// everything from there to the next `'` or the end of the line as a string. [`char_literal_end`]
+/// is what tells the two apart instead: a character literal is consumed and left plain before the
+/// generic quote scan below ever sees its byte, including a `"` inside one such as `'"'`, which
+/// would otherwise open a string that runs past it to the next `"` or the end of the line. A
+/// lifetime, which closes with no following `'`, is left for that scan to pass over one byte at a
+/// time, drawing as a plain run of text rather than the string ink.
 const RUST_QUOTES: &[u8] = b"\"";
 
 const RUST_KEYWORDS: &[&str] = &[
@@ -620,6 +623,11 @@ fn scan(text: &str, grammar: &Grammar, base: Style) -> Vec<Span<'static>> {
         }
 
         let byte = bytes[at];
+        if byte == b'\'' && !grammar.quotes.contains(&byte) {
+            at = char_literal_end(bytes, at).unwrap_or(at + 1);
+            continue;
+        }
+
         if grammar.quotes.contains(&byte) {
             flush(text, plain_from, at, base, &mut out);
             let end = string_end(bytes, at, byte);
@@ -672,6 +680,43 @@ fn scan(text: &str, grammar: &Grammar, base: Style) -> Vec<Span<'static>> {
 
     flush(text, plain_from, bytes.len(), base, &mut out);
     out
+}
+
+/// Where a character literal opening with the `'` at `start` ends, if one closes there: the byte
+/// after its closing `'`, for a single character or a single backslash escape between the two
+/// quotes, so `'"'` and `'\''` both end past their closing `'` rather than leaving the `"` or the
+/// escaped `'` for a later scan to misread. Returns `None` where no closing `'` follows a single
+/// character or escape that near, which is a lifetime such as `'a` or `'static` rather than a
+/// character literal, and is left for the caller to draw as plain text one byte at a time.
+fn char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut at = start + 1;
+    if at >= bytes.len() {
+        return None;
+    }
+    at += if bytes[at] == b'\\' {
+        if at + 1 >= bytes.len() {
+            return None;
+        }
+        2
+    } else {
+        utf8_width(bytes[at])
+    };
+    (bytes.get(at) == Some(&b'\'')).then_some(at + 1)
+}
+
+/// How many bytes the UTF-8 character starting with `byte` occupies, from its leading byte alone.
+fn utf8_width(byte: u8) -> usize {
+    if byte & 0x80 == 0 {
+        1
+    } else if byte & 0xE0 == 0xC0 {
+        2
+    } else if byte & 0xF0 == 0xE0 {
+        3
+    } else if byte & 0xF8 == 0xF0 {
+        4
+    } else {
+        1
+    }
 }
 
 /// Where a string opened by the quote at `start` ends: the byte after its closing quote, or the
@@ -830,6 +875,32 @@ mod tests {
                 .any(|span| span.style.fg == Some(theme::syntax_string())),
             "a lifetime was coloured as a string: {spans:?}"
         );
+    }
+
+    /// A character literal holding a `"` or an escaped `'` is read as one token and never opens a
+    /// real string: `'"'` has only one `"` in the whole line, so a scan that read it as an opening
+    /// quote would run to the end of the line looking for a second one, and `'\''` escapes the
+    /// quote that would otherwise close it one byte early. Rejects an implementation that drops
+    /// `'` from Rust's quotes without also telling a character literal from a lifetime.
+    #[test]
+    fn a_character_literal_holding_a_quote_is_not_read_as_an_unterminated_string() {
+        let _held = theme::exclusive();
+        for line in [
+            "if c == '\"' { push(x) } // trailing",
+            "if c == '\\'' { push(x) } // trailing",
+        ] {
+            let spans = fenced("rust", line, base());
+            assert_eq!(drawn(&spans), line);
+            assert!(
+                !spans
+                    .iter()
+                    .any(|span| span.style.fg == Some(theme::syntax_string())),
+                "a character literal was coloured as a string: {spans:?}"
+            );
+            let comment = spans.last().expect("a span");
+            assert_eq!(comment.content, "// trailing");
+            assert_eq!(comment.style.fg, Some(theme::syntax_comment()));
+        }
     }
 
     /// Whatever the spans draw concatenates back to exactly the text handed in, for a block and
