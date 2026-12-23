@@ -14,12 +14,14 @@ use bravebot_agent::report::{Activity, Landing, Reported, Returned, Shown};
 use bravebot_i18n::t;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::colour_codes;
+use crate::editor;
 use crate::state::{Delegate, Laid, Session};
+use crate::syntax;
 use crate::theme;
 use crate::wrap;
 
@@ -70,8 +72,6 @@ use self::watching::padded;
 use crate::keybindings::Keybindings;
 #[cfg(test)]
 use crate::state::Status;
-#[cfg(test)]
-use ratatui::style::Color;
 #[cfg(test)]
 use ratatui::widgets::Wrap;
 
@@ -700,11 +700,18 @@ fn activity_lines(
         )));
     }
 
+    // The write's own argument for where it landed, read for the extension that chooses a
+    // tokenizer and never for anything that decides an effect: the same string is already drawn
+    // to the person as the call's target.
+    let extension = activity
+        .names_a_file
+        .then(|| editor::scratch_extension(&activity.target));
     lines.extend(diff_lines(
         &activity.changes,
         activity.untrusted,
         expanded,
         width,
+        extension.as_deref(),
     ));
     lines
 }
@@ -853,11 +860,21 @@ fn returned_lines(returned: &Returned, expanded: bool, width: usize) -> Vec<Line
 }
 
 /// The hunks of a write, trimmed to what fits without burying the rest of the transcript.
+///
+/// An added or a removed line is tokenized by `extension`, VIEW-47: the sign that opens it keeps
+/// the same ink the whole line used to draw in, so that ink carries the add-or-remove meaning on
+/// its own, and the body beside it is coloured within that same ink the way a fenced block is.
+/// Kept and elided lines are never tokenized: they are already the quiet half of a hunk, there to
+/// be skimmed past rather than read, and colouring their tokens would work against that. A write
+/// nobody vouched for is not tokenized either, matching the plain hunks the desktop window already
+/// draws for one: the margin bar is what marks it, and nothing here gives a colour a chance to be
+/// read as standing for that bar.
 fn diff_lines(
     changes: &[Change],
     untrusted: bool,
     expanded: bool,
     width: usize,
+    extension: Option<&str>,
 ) -> Vec<Line<'static>> {
     let cap = if expanded { usize::MAX } else { MAX_DIFF_LINES };
     // The same margin the transcript draws down everything the model was not allowed to read. A
@@ -878,19 +895,34 @@ fn diff_lines(
             // Neutralised and broken to the width by [`marked_rows`]: a hunk of a file an attacker
             // wrote is the same bytes as a quarantine preview, and here they sit beside a margin
             // that means something.
-            let body = match change {
+            let body: Vec<Span<'static>> = match change {
+                Change::Added(text) if !untrusted => {
+                    sign_and_body("+ ", text, theme::ok(), extension)
+                }
                 Change::Added(text) => {
-                    Span::styled(format!("+ {text}"), Style::default().fg(theme::ok()))
+                    vec![Span::styled(
+                        format!("+ {text}"),
+                        Style::default().fg(theme::ok()),
+                    )]
+                }
+                Change::Removed(text) if !untrusted => {
+                    sign_and_body("- ", text, theme::fail(), extension)
                 }
                 Change::Removed(text) => {
-                    Span::styled(format!("- {text}"), Style::default().fg(theme::fail()))
+                    vec![Span::styled(
+                        format!("- {text}"),
+                        Style::default().fg(theme::fail()),
+                    )]
                 }
-                Change::Kept(text) => Span::styled(format!("  {text}"), dim()),
+                Change::Kept(text) => vec![Span::styled(format!("  {text}"), dim())],
                 Change::Elided(count) => {
-                    Span::styled(t!(transcript_unchanged, count = *count), dim())
+                    vec![Span::styled(
+                        t!(transcript_unchanged, count = *count),
+                        dim(),
+                    )]
                 }
             };
-            marked_rows(&margin, &[body], width)
+            marked_rows(&margin, &body, width)
         })
         .collect();
 
@@ -909,6 +941,21 @@ fn diff_lines(
     }
 
     lines
+}
+
+/// The sign of a changed line, in `colour`, and its text tokenized by `extension` in that same
+/// colour: an unrecognised extension, or none, leaves the whole line in `colour` exactly as it
+/// drew before tokenizing existed.
+fn sign_and_body(
+    sign: &str,
+    text: &str,
+    colour: Color,
+    extension: Option<&str>,
+) -> Vec<Span<'static>> {
+    let ink = Style::default().fg(colour);
+    let mut spans = vec![Span::styled(sign.to_string(), ink)];
+    spans.extend(syntax::by_extension(extension.unwrap_or(""), text, ink));
+    spans
 }
 
 /// Draw the whole interface, and say what the transcript came to.

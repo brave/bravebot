@@ -89,6 +89,7 @@ pub mod sidebar_prompt;
 pub mod skills;
 pub mod state;
 pub mod status;
+pub mod syntax;
 pub mod table;
 pub mod text_links;
 pub mod theme;

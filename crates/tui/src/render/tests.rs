@@ -4401,7 +4401,7 @@ mod progress {
         let changes: Vec<Change> = (0..MAX_DIFF_LINES + 5)
             .map(|n| Change::Added(format!("line {n}")))
             .collect();
-        let lines = diff_lines(&changes, false, false, 80);
+        let lines = diff_lines(&changes, false, false, 80, None);
 
         assert_eq!(lines.len(), MAX_DIFF_LINES + 1);
         let last = lines.last().expect("a line").to_string();
@@ -4411,8 +4411,164 @@ mod progress {
     /// A short diff is shown whole, with nothing appended to suggest otherwise.
     #[test]
     fn a_short_diff_is_shown_whole_with_no_note() {
-        let lines = diff_lines(&[Change::Added("only line".into())], false, false, 80);
+        let lines = diff_lines(&[Change::Added("only line".into())], false, false, 80, None);
         assert_eq!(lines.len(), 1);
+    }
+
+    /// VIEW-47: an added or a removed line's body is tokenized by the write's extension, with
+    /// its bytes unchanged and its sign kept in the same ink the whole line used to draw in.
+    /// Rejects an implementation that recolours the sign along with the body, and one that
+    /// changes a byte while colouring it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_writes_hunks_are_tokenized_by_extension_and_the_sign_keeps_its_ink() {
+        let _held = theme::exclusive();
+        let activity = Activity::running("Write", "a.rs")
+            .naming_a_file(true)
+            .with_changes(vec![
+                Change::Added("let s = \"hi\";".into()),
+                Change::Removed("let s = \"bye\";".into()),
+            ]);
+        let lines = activity_lines(&activity, None, false, 80);
+        let added = lines
+            .iter()
+            .find(|line| line.to_string().contains("+ let"))
+            .expect("the added line");
+        let removed = lines
+            .iter()
+            .find(|line| line.to_string().contains("- let"))
+            .expect("the removed line");
+
+        assert_eq!(
+            added.to_string(),
+            "     + let s = \"hi\";",
+            "a byte changed while colouring it"
+        );
+        let added_sign = added
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "+ ")
+            .expect("the sign kept its own span");
+        assert_eq!(added_sign.style.fg, Some(theme::ok()));
+        let added_string = added
+            .spans
+            .iter()
+            .find(|span| span.content == "\"hi\"")
+            .expect("the string kept its own span");
+        assert_eq!(added_string.style.fg, Some(theme::syntax_string()));
+
+        assert_eq!(
+            removed.to_string(),
+            "     - let s = \"bye\";",
+            "a byte changed while colouring it"
+        );
+        let removed_sign = removed
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "- ")
+            .expect("the sign kept its own span");
+        assert_eq!(removed_sign.style.fg, Some(theme::fail()));
+        let removed_string = removed
+            .spans
+            .iter()
+            .find(|span| span.content == "\"bye\"")
+            .expect("the string kept its own span");
+        assert_eq!(removed_string.style.fg, Some(theme::syntax_string()));
+    }
+
+    /// Whether a style is one of the three syntax roles [`crate::syntax`] colours a token with.
+    fn is_a_syntax_colour(style: Style) -> bool {
+        matches!(
+            style.fg,
+            Some(colour) if colour == theme::syntax_keyword()
+                || colour == theme::syntax_string()
+                || colour == theme::syntax_number()
+        )
+    }
+
+    /// VIEW-47: a write whose target does not name a file is not tokenized, whatever the target
+    /// string looks like. `names_a_file` is what decides, not the shape of the target, so a call
+    /// like a directory listing whose target happens to end in `.rs` still draws plain. Rejects an
+    /// implementation that reads an extension off the target string on its own.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_writes_hunks_are_not_tokenized_where_the_target_does_not_name_a_file() {
+        let _held = theme::exclusive();
+        let activity = Activity::running("Write", "a.rs")
+            .naming_a_file(false)
+            .with_changes(vec![Change::Added("let s = \"hi\";".into())]);
+        let lines = activity_lines(&activity, None, false, 80);
+        let added = lines
+            .iter()
+            .find(|line| line.to_string().contains("+ let"))
+            .expect("the added line");
+        assert!(
+            !added
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a hunk whose target does not name a file was tokenized: {added:?}"
+        );
+        assert_eq!(added.to_string(), "     + let s = \"hi\";");
+    }
+
+    /// VIEW-47: a kept or an elided line is never tokenized, extension recognised or not, since
+    /// those are the quiet half of a hunk a reviewer skims past rather than reads. Rejects an
+    /// implementation that tokenizes every change alike.
+    #[test]
+    fn kept_and_elided_lines_are_never_tokenized() {
+        let _held = theme::exclusive();
+        let lines = diff_lines(
+            &[Change::Kept("let s = \"hi\";".into()), Change::Elided(3)],
+            false,
+            false,
+            80,
+            Some("rs"),
+        );
+        assert_eq!(
+            lines[0].to_string(),
+            format!("     {}", "  let s = \"hi\";")
+        );
+        for line in &lines {
+            assert!(
+                !line.spans.iter().any(|span| is_a_syntax_colour(span.style)),
+                "a kept or elided line was tokenized: {line:?}"
+            );
+        }
+    }
+
+    /// VIEW-3, VIEW-47: a write nobody vouched for is not tokenized, matching the plain hunks the
+    /// desktop window already draws for one. The margin bar is what marks a quarantined hunk, and
+    /// this is the proof that no per-token colour appears beside it that a reader could mistake
+    /// for that marking.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_quarantined_writes_hunks_are_not_tokenized() {
+        let _held = theme::exclusive();
+        let changes = vec![
+            Change::Added("let s = \"hi\";".into()),
+            Change::Removed("let s = \"bye\";".into()),
+        ];
+        let lines = diff_lines(&changes, true, false, 80, Some("rs"));
+        let added = lines.first().expect("the added line");
+        assert!(
+            !added
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a quarantined added hunk drew a syntax colour beside the bar: {added:?}"
+        );
+        assert!(added.to_string().contains("+ let s = \"hi\";"));
+
+        let removed = lines.get(1).expect("the removed line");
+        assert!(
+            !removed
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a quarantined removed hunk drew a syntax colour beside the bar: {removed:?}"
+        );
+        assert!(removed.to_string().contains("- let s = \"bye\";"));
     }
 
     /// Everything drawn for one call, as one string to look for things in.
@@ -4878,7 +5034,7 @@ mod progress {
             .map(|n| Change::Added(format!("line {n}")))
             .collect();
 
-        let lines = diff_lines(&changes, false, true, 80);
+        let lines = diff_lines(&changes, false, true, 80, None);
         assert_eq!(lines.len(), MAX_DIFF_LINES + 5);
         assert!(!lines.last().expect("a line").to_string().contains("more"));
     }
