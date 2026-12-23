@@ -68,6 +68,12 @@ pub(crate) struct Replies {
 }
 
 impl Replies {
+    /// Whether a response is being generated, from `response.created` until it is done or
+    /// cancelled. A new response asked for now would be refused by the API.
+    pub(crate) fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
     /// A response started. A reply still waiting on its audio is recorded as it stands, since
     /// the new response follows it.
     pub(crate) fn created(&mut self, response_id: String) {

@@ -67,6 +67,7 @@ pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
 pub(crate) use voice::VoiceTrail;
 pub use voice::VoiceUi;
+pub(crate) use voice::voice_task_prompt;
 pub(crate) use watching::GuidanceDraft;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
 
@@ -992,6 +993,13 @@ pub struct Session {
     /// Running voice-to-voice worker handle, owned by the session so both the idle loop and the
     /// mid-turn handler can mute or stop it.
     voice_handle: Option<bravebot_voice::VoiceHandle>,
+    /// Whether the turn in flight, or the last one, was begun for a task a voice model handed over.
+    /// Set by [`Session::start_voice_task`] and cleared by every other beginning of a turn, so
+    /// `cancel_task` stops that turn and no other, and a stopped one does not put the voice model's
+    /// words back in the box.
+    voice_turn: bool,
+    /// `cancel_task` calls the voice model made that nothing has answered yet.
+    voice_cancels: Vec<String>,
     /// The rules the voice connection is made under. Set from the session's own rules before a
     /// voice session starts, so a `deny` rule that covers the endpoint refuses it (NET-14).
     voice_permissions: bravebot_core::permissions::Permissions,
@@ -1676,6 +1684,8 @@ impl Session {
             references: Vec::new(),
             voice: VoiceUi::default(),
             voice_handle: None,
+            voice_turn: false,
+            voice_cancels: Vec::new(),
             voice_permissions: bravebot_core::permissions::Permissions::default(),
             voice_trail: std::sync::Arc::default(),
             voice_trail_shown: 0,
@@ -3127,7 +3137,7 @@ impl Session {
             self.transcript.len() != self.turn_start.transcript_len + 1 + said_by_commands;
         let waiting = !self.queued.is_empty();
         let the_box_is_taken = !self.input.trim().is_empty();
-        if something_was_recorded || waiting || the_box_is_taken {
+        if something_was_recorded || waiting || the_box_is_taken || self.voice_turn {
             // The turn visibly did things, some of which touched the workspace. Putting the
             // prompt back would offer to redo work that is on the screen, and removing what
             // happened would hide it, so both stay and the stop is recorded.
@@ -4510,6 +4520,7 @@ impl Session {
         // typed, so the mark left by the last turn must not describe them.
         self.leave_word_sent = false;
         self.command_sent_as_prompt = false;
+        self.voice_turn = false;
         self.recall = recall;
         (self.sent, self.sent_pasted) = taken;
         self.turn_names = names;
