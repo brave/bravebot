@@ -219,6 +219,7 @@ expand to your profile directory (`HOME`, and `USERPROFILE` on Windows). `option
 does not expand `~`. Where both are written, `options.keyFile` is the file and the `{file:path}`
 is not read. After expansion the path has to be absolute. A path that is not, including `~` when
 no profile directory is set and `~user`, is refused the way a non-absolute `options.keyFile` is.
+A profile directory that is not text is refused as that, not as a relative path.
 `{env:` or `{file:` inside a longer `apiKey` or model id is refused when the file is read, and
 so is a whole value of `{env:NAME}` or `{file:path}` used as a listed model id. The field is not
 used, the rest of the block is, and `bravebot doctor` names the field and not the value. The same
@@ -253,6 +254,7 @@ stored key gives a token, and the file cannot give one, the request is refused a
 The file cannot give a key when any of these holds:
 
 - the value is not an absolute path, or the file is missing;
+- the profile directory `~` expands to is not text;
 - the file is not a regular file, or cannot be read as text;
 - the file holds more than 4,096 bytes;
 - the file holds nothing but whitespace;

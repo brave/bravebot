@@ -1455,7 +1455,8 @@ pub struct Settings {
     azure_entry: Option<serde_json::Map<String, serde_json::Value>>,
     /// The entries under `provider` dropped for a `baseURL` whose port cannot be read, by id.
     providers_refused: Vec<(String, crate::provider::PortFault)>,
-    /// Provider fields refused because the value held `{env:` or `{file:` inside a longer string.
+    /// Provider fields refused because the value held a reference this field does not read, inside
+    /// a longer string or as the whole value.
     ///
     /// Kept beside the providers because a refused `baseURL` drops the block, and the fault on
     /// that block would leave with it.

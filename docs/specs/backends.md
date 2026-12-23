@@ -843,7 +843,8 @@ space is not one this notation can name. `~` and
 Windows). `options.keyFile` does not expand `~`. Where both are written, `options.keyFile` is the
 file and the `{file:path}` is not a second file and is not read. After expansion the path must be
 absolute. A relative path, `~` with no profile variable set, and `~user` are not absolute and are
-refused as a non-absolute `options.keyFile` is. The path and the file's bytes are printed
+refused as a non-absolute `options.keyFile` is. A profile directory that is not text is refused as
+that, not as a relative path. The path and the file's bytes are printed
 nowhere.
 
 **A whole-value `{env:NAME}` in `options.apiKey` names that variable.** `NAME` is appended to the
@@ -858,10 +859,12 @@ is not a regular file, cannot be read as text, holds more than 4,096 bytes, hold
 whitespace, or holds whitespace, a control character or a character outside ASCII inside the key, the
 request is refused and nothing is sent. So is a non-blank value that is not an absolute path, `~/key`
 included, since `~` is not expanded; it names a credential that cannot be used, and the text of the
-value is kept nowhere and printed nowhere. `options.apiKey` is not used in the file's place. The
+value is kept nowhere and printed nowhere. So is a `{file:~/...}` whose profile directory is not
+text. `options.apiKey` is not used in the file's place. The
 refusal is one sentence in the message catalog: `no credential for the <gateway> gateway: the file its
 \`options.keyFile\` names <reason>, so nothing was sent; fix the path, or put the key alone in that file`.
-The reason is one of five: is not an absolute path or is missing; is not a regular file or cannot be
+The reason is one of six: is not an absolute path or is missing; names a profile directory whose
+value is not text; is not a regular file or cannot be
 read as text; holds more than 4,096 bytes; holds nothing but whitespace; holds whitespace, a control
 character or a character outside ASCII inside the key. The sentence carries no path and no byte of the
 file, and no error, trace, log, prompt, `Debug` or `Display` carries the key or any text of the file.
@@ -959,6 +962,7 @@ offering its models is not offering rows that fail when picked.
 `verified-by: bravebot_cli::doctor::a_gateway_needing_no_credential_is_reported_as_needing_none`
 `verified-by: bravebot_config::provider::a_file_reference_in_api_key_is_read_as_the_key_file`
 `verified-by: bravebot_config::provider::a_file_reference_expands_home_and_a_key_file_setting_does_not`
+`verified-by: bravebot_config::provider::a_profile_directory_that_is_not_text_is_refused_apart_from_its_lookalike`
 `verified-by: bravebot_config::provider::an_env_reference_in_api_key_is_read_from_the_environment`
 `verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned`
 
@@ -1349,11 +1353,12 @@ braces. A whole-value `{file:path}` is refused in `options.baseURL` and in a mod
 reason: only `options.apiKey` reads a file, and the braces would otherwise be the host or the model.
 A whole-value `{env:NAME}` is refused as a model id under `provider` for the same reason. A host
 and the top-level `model` resolve that form. A model listed under a provider would send the braces.
-The value is not stored, not logged, and not printed. The rest of the block is still read.
-A refused `options.apiKey` leaves the provider in place with no token from that field. A refused
-`options.baseURL` leaves the block with no usable endpoint, as a `baseURL` that is not a URL does.
-A refused model id is unset and reported, and is not used as a model id. `doctor` names the field
-and the reason, and never the value.
+The value is not stored, not logged, and not printed. For a refused `options.apiKey` and a refused
+model id, the rest of the block is still read. A refused `options.apiKey` leaves the provider in
+place with no token from that field. A refused model id is unset and reported, and is not used as
+a model id. A refused `options.baseURL` means the block is not loaded, as a `baseURL` that is not
+a URL does, and `doctor` names that block. `doctor` names the field and the reason, and never the
+value.
 
 Nothing inside a longer value is substituted. A header already refuses that shape
 ([BACKEND-60](#BACKEND-60)).
