@@ -5376,6 +5376,10 @@ shell-stopped-not-sent = what it printed before it stopped was not sent to the m
 
 # Fixed descriptions keep raw backend error text out of the interface.
 failure-unauthorized = the service would not accept the credentials
+# Said for a status 402 and for the billing failure a service reports by its code (BACKEND-37), with
+# the status after it where it is known. Names no model, backend or provider, since the account is the
+# person's own at whichever provider the key belongs to.
+failure-billing = the account behind the key has no credit or has reached a spending limit
 failure-rate-limited = the service asked for fewer requests
 failure-rate-limited-for =
     { $minutes ->
@@ -5465,6 +5469,13 @@ failure-with-next = { $what }. { $next }
 failure-with-next-in-one = { $what }; { $next }
 failure-unauthorized-next = Run `bravebot auth status` to see the sign-in or key in use, and `bravebot doctor` to see the endpoint
 failure-premium-key-next = Run `bravebot auth login brave` to replace the premium key, or `bravebot auth logout brave` to send requests to the free endpoint instead. `bravebot auth status` shows the key in use
+# Said last after failure-unauthorized where AWS refused the sign-in a request was signed with, in
+# place of failure-unauthorized-next. $command is the command that signs in to the AWS account,
+# `bravebot auth login bedrock`; it is not translated.
+failure-aws-sign-in-next = Run `{ $command }` to sign in to the AWS account again, and `bravebot auth status` to see the sign-in in use
+# Said last after failure-billing. Names the billing page in general words, since the provider is
+# not known here, and no other model, endpoint or log, since none of them changes an account's credit.
+failure-billing-next = Add credit or raise the spending limit on the billing or credit page of the account at the provider, and run `bravebot auth status` to see the key in use
 # Said last after a rate limit. The first is for a request to a provider entry, which can state
 # `maxRetries` in its options, the second for an AWS account reached through the tier variables, which
 # states the count in `BRAVEBOT_BEDROCK_MAX_RETRIES`, and the third for every backend that has no
@@ -7742,6 +7753,12 @@ phone-chat-suggestions-heading = Try one of these
 phone-chat-suggest-summarise = Summarise this project
 phone-chat-suggest-find-a-bug = Find and fix a bug
 phone-chat-close = Close session
+phone-chat-close-running = A turn is running. Closing the session stops it.
+phone-chat-close-keep = Keep it open
+phone-chat-sessions = Sessions
+phone-chat-calls-made = Calls made
+phone-chat-no-calls = No calls yet.
+phone-chat-acted-last = Last acted: { $name }
 phone-announce-write = A file write is waiting for your answer.
 phone-announce-run = A command is waiting for your answer.
 phone-announce-fetch = A page fetch is waiting for your answer.
@@ -7804,6 +7821,9 @@ phone-link-waiting = Could not reach the host. Trying again…
 phone-link-waiting-long = The host has not answered for some time. Check that it is running, then try again.
 phone-link-not-the-paired-host = This is not the host this phone paired with.
 phone-link-no-longer-accepted = The host no longer accepts this phone.
+phone-link-try-again = Try again
+phone-link-discard = Discard messages with no answer
+phone-link-open-settings = Open settings
 phone-pairing-invitation-label = Invitation from the computer
 phone-pairing-invitation-hint = Type or paste the link the computer shows when you type pair.
 phone-pairing-invitation-unreadable = That is not an invitation from the computer. Copy the whole link it shows.
@@ -7816,7 +7836,11 @@ phone-pairing-paired = Paired with the computer.
 phone-pairing-refused = The computer refused the pairing. It shows why where you typed pair.
 phone-pairing-key-differs = The computer's key is not the one in the invitation, so nothing was sent to it.
 phone-pairing-no-secure-lock = This phone has no secure screen lock. Set a PIN, pattern or password in the phone's settings, then try again.
-phone-pairing-no-route = The phone could not reach the computer. Check that it is running with --listen and that the phone is on the same network.
+phone-pairing-no-route = The phone found no route to the computer. Check that the phone and the computer are on the same network or tailnet, and that the address in the invitation is one the phone can reach.
+phone-pairing-not-accepted = The computer running Bravebot did not accept the connection. Check that it is running with --listen, that its firewall allows it (type check on the computer shows), and that the phone and the computer are on the same network or tailnet.
+phone-pairing-closed-before-handshake = The computer running Bravebot ended the connection before the phone could check its key. Check that it is running with --listen, that its firewall allows it (type check on the computer shows), and that the phone and the computer are on the same network or tailnet. A computer that was restarted with a new key, or that no longer holds this phone, ends the connection this way too. Then type pair on the computer and pair this phone again with the link it shows.
+phone-pairing-workspace-label = Folder on the computer
+phone-pairing-workspace-hint = The folder the computer shows when you type pair, which sessions started from this phone open in.
 phone-pairing-local-network-denied = Bravebot is not allowed to reach devices on the local network. Allow it in the app's settings, then try again.
 phone-pairing-key-unavailable = The phone could not make or use its key for the computer.
 phone-pairing-failed = Pairing did not finish. Try again with a new invitation.

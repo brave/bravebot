@@ -35,6 +35,10 @@ private class Calls : ChatActions {
         said += "readToEnd $request"
     }
 
+    override fun edited() {
+        said += "edited"
+    }
+
     override suspend fun decide(request: ULong, approve: Boolean) {
         said += "decide $request $approve"
     }

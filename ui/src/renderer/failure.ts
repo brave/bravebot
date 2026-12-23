@@ -23,6 +23,7 @@ export function failureSummary(category: string, cutOff?: CutOff | null, account
   const rows: Record<string, [string, string]> = {
     cancelled: ['Task stopped', 'Completed changes remain in the project. You can continue from here.'],
     unauthorized: ['Authentication failed', 'Check the model service credentials in Agent settings before continuing.'],
+    billing: ['The account has no credit or has reached a spending limit', 'Add credit or raise the spending limit on the billing or credit page of the account at the provider.'],
     'rate-limited': ['The provider is busy', 'Wait before retrying, or choose another available model.'],
     unavailable: ['The model service is unavailable', 'Try again when the service recovers, or choose another model.'],
     refused: ['The provider refused this request', 'Review the selected model and provider limits before continuing.'],

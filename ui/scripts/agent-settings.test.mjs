@@ -87,6 +87,12 @@ test('stable failure categories do not depend on service wording', () => {
   assert.match(failureSummary('transport').description, /proxy and certificate/)
   assert.equal(failureSummary('cancelled').title, 'Task stopped')
   assert.equal(failureSummary('unauthorized').title, 'Authentication failed')
+  // A 402 or a reported billing failure: the card is titled for the account's credit, over the
+  // agent's line where it was sent.
+  assert.equal(failureSummary('billing').title, 'The account has no credit or has reached a spending limit')
+  const billing = failureSummary('billing', null, null, 'The agent line.')
+  assert.equal(billing.title, failureSummary('billing').title)
+  assert.equal(billing.description, 'The agent line.')
   assert.equal(failureSummary('model-unconfigured').title, 'Choose a model from your configured service')
   assert.match(failureSummary('unknown-future-category').title, /could not finish/)
 })

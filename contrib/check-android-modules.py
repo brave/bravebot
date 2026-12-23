@@ -127,6 +127,12 @@ EXTRACTION_RULES = re.compile(r'android:dataExtractionRules\s*=\s*"@xml/\w+"')
 # The one file of each module that may do what the others may not.
 CONNECTOR = "session/src/main/kotlin/com/brave/bravebot/session/TlsConnector.kt"
 STORE = "session/src/main/kotlin/com/brave/bravebot/session/EncryptedBlobStore.kt"
+# The files that may keep a file, by module. The pairing, the pending sends and the host's folder
+# are kept in `EncryptedBlobStore` of `:session`, and no file of `:ui`, `:app` or `:core` is named,
+# so a listed use in any of those is reported. The application only builds the store
+# (`EncryptedBlobStore.inApp`) and gives it to the code that keeps the records, which names it
+# without calling a listed API. Naming a file here is how a place that keeps one is added.
+MAY_KEEP_A_FILE = {":session": (STORE,)}
 # What opens a socket or a connection of the app's own. The connector is the one class that may.
 SOCKETS = re.compile(
     r"(\bSocket\(|\bcreateSocket\(|\bServerSocket\b|\w*SocketChannel\b|\w*DatagramChannel\b|\bDatagramSocket\b"
@@ -232,7 +238,7 @@ def problems(settings_text, builds, sources, lockfile="", release_policy=False):
             if module == ":session":
                 for line in code_lines(text):
                     for hit in PERSISTING.finditer(line):
-                        allowed = path.endswith(STORE) or (path.endswith(CONNECTOR) and hit.group(1) in SOCKET_STREAMS)
+                        allowed = path in MAY_KEEP_A_FILE.get(module, ()) or (path == CONNECTOR and hit.group(1) in SOCKET_STREAMS)
                         if not allowed:
                             found.append(f"{path} uses {hit.group(1)}, which keeps content or writes it to a log, and only EncryptedBlobStore may keep a file")
                             break
@@ -412,6 +418,14 @@ def selftest():
         ("the connector may not write a file",
          problems(settings, builds, {**clean, **RELEASE, ":session": {CONNECTOR: "file.writeBytes(x)\n"}}),
          [f"{CONNECTOR} uses writeBytes, which keeps content or writes it to a log, and only EncryptedBlobStore may keep a file"]),
+        ("the composition root names the store and writes nothing itself",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/kotlin/Phone.kt": "val store = EncryptedBlobStore.inApp(context)\n"}}), []),
+        ("the composition root may not write a file",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/kotlin/Phone.kt": "File(dir, \"pairing\").writeBytes(x)\n"}}),
+         ["app/src/main/kotlin/Phone.kt uses writeBytes, which keeps content or writes it to a log"]),
+        ("a screen module may not write a file",
+         problems(settings, builds, {**clean, **RELEASE, ":ui": {"ui/A.kt": "File(dir, \"folder\").writeText(x)\n"}}),
+         ["ui/A.kt uses writeText, which keeps content or writes it to a log"]),
         ("the store may write a file",
          problems(settings, builds, {**clean, **RELEASE, ":session": {STORE: "file.writeBytes(x)\nFiles.move(a, b)\n"}}), []),
         ("another class in the session may not write a file",

@@ -42,7 +42,7 @@ import uniffi.bravebot_session_bindings.PairingTone
  */
 private class ScriptedRules : PairingRules {
     var screen: (PairingInput) -> PairingScreen = { input ->
-        PairingScreen(null, input.readable, input.readable, false, null, null, input.paired)
+        PairingScreen(null, input.readable, input.readable, false, null, null, input.paired, false)
     }
     var tap: (PairingInput) -> PairingStep = { if (it.paired) PairingStep.Ask else PairingStep.Start }
     val inputs = mutableListOf<PairingInput>()
@@ -83,6 +83,7 @@ class PairingModelTest {
                 code = "123456",
                 question = PairingQuestion(PairingNote.REPLACE_QUESTION, PairingNote.REPLACE_CONFIRM, PairingNote.REPLACE_CANCEL),
                 connected = true,
+                settings = true,
             )
         }
         val state = pairingState(facts(paired = "10.0.2.2:1"), summary, FakeSaid(), rules)
@@ -104,7 +105,7 @@ class PairingModelTest {
     @Test
     fun what_the_rules_leave_out_is_not_drawn() {
         val rules = ScriptedRules()
-        rules.screen = { PairingScreen(null, false, false, false, null, null, false) }
+        rules.screen = { PairingScreen(null, false, false, false, null, null, false, false) }
         val state = pairingState(facts(paired = "10.0.2.2:1"), summary, FakeSaid(), rules)
         assertNull(state.host)
         assertNull(state.note)
@@ -134,12 +135,14 @@ class PairingModelTest {
             PairingResult.NoSecureLock to PairingEnding.NO_SECURE_LOCK,
             PairingResult.InvitationUnreadable to PairingEnding.INVITATION_UNREADABLE,
             PairingResult.NoRoute to PairingEnding.NO_ROUTE,
+            PairingResult.NotAccepted to PairingEnding.NOT_ACCEPTED,
             PairingResult.LocalNetworkDenied to PairingEnding.LOCAL_NETWORK_DENIED,
             PairingResult.KeyUnavailable to PairingEnding.KEY_UNAVAILABLE,
             PairingResult.Failed to PairingEnding.FAILED,
         )
         for ((result, ending) in expected) assertEquals("$result", ending, endingOf(result))
-        assertEquals(PairingEnding.entries.toSet(), expected.map { it.second }.toSet())
+        // The one ending no pairing has is the connection's own, for a computer that ended it before the handshake.
+        assertEquals(PairingEnding.entries.toSet() - PairingEnding.CLOSED_BEFORE_HANDSHAKE, expected.map { it.second }.toSet())
     }
 
     private class Network(var granted: Boolean, var answer: Boolean) : LocalNetworkAccess {
@@ -181,12 +184,15 @@ class PairingModelTest {
         val link = MutableStateFlow<LinkState>(LinkState.NotPaired)
         val summary = InvitationSummary(listOf(HostEndpoint(byteArrayOf(10, 0, 2, 2), 1)), listOf("10.0.2.2:1"), ByteArray(32), "00000000 00000000")
         val pairedWith = mutableListOf<String>()
+        val workspaces = mutableListOf<String>()
+        var opened = 0
         val model = PairingModel(
             said = FakeSaid(),
             rules = rules,
             read = { if (it == "good") summary else null },
-            pairWith = { text, onCode ->
+            pairWith = { text, workspace, onCode ->
                 pairedWith += text
+                workspaces += workspace
                 if (fails) error("the pairing broke")
                 onCode("654321")
                 result.await()
@@ -194,6 +200,8 @@ class PairingModelTest {
             security = { lock },
             localNetwork = network,
             pairedAddress = { address },
+            keptWorkspace = { "/kept" },
+            openSettings = { opened++ },
             onPaired = {
                 paired++
                 if (pairedFails) error("the link was let go of")
@@ -214,6 +222,30 @@ class PairingModelTest {
         h.result.complete(PairingResult.Paired(PairingRecord("10.0.2.2:1", ByteArray(32), null, "k")))
         assertEquals(PairingProgress.Ended(PairingEnding.PAIRED), h.rules.inputs.last().progress)
         assertEquals(1, h.paired)
+    }
+
+    /** The folder the person types is passed to the pairing, trimmed, and a phone that holds one starts with it in the field. */
+    @Test
+    fun the_hosts_folder_is_typed_and_kept_with_the_pairing() {
+        val h = Harness()
+        assertEquals("/kept", h.model.state.value.workspace)
+        h.model.typed("good")
+        h.model.typedWorkspace("  /work/shop ")
+        assertEquals("  /work/shop ", h.model.state.value.workspace)
+        h.model.pair()
+        assertEquals(listOf("/work/shop"), h.workspaces)
+    }
+
+    /** The settings are offered where the rules say they put the line right, and choosing them opens the phone's settings. */
+    @Test
+    fun the_settings_are_offered_where_the_rules_offer_them() {
+        val h = Harness()
+        assertNull(h.model.state.value.settings)
+        h.rules.screen = { PairingScreen(PairingLine(PairingNote.NO_SECURE_LOCK, PairingTone.BAD), false, false, false, null, null, false, true) }
+        h.model.typed("x")
+        assertEquals("label:OPEN_SETTINGS", h.model.state.value.settings!!.plain())
+        h.model.settings()
+        assertEquals(1, h.opened)
     }
 
     /** A pairing is held and the person is asked: nothing is paired until they say yes, and no leaves it as it was. */

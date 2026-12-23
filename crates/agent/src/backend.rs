@@ -455,9 +455,11 @@ impl BackendError {
                     | Failure::NotFound
                     | Failure::Refusal
                     | Failure::ContextFull => Category::Refused,
-                    Failure::Authentication | Failure::Permission | Failure::Billing => {
-                        Category::Unauthorized
-                    }
+                    Failure::Authentication | Failure::Permission => Category::Unauthorized,
+                    // The account behind the key has no credit or has reached a spending limit,
+                    // which no sign-in changes, so it gets the billing category, as a 402 does
+                    // (BACKEND-37).
+                    Failure::Billing => Category::Billing,
                     Failure::RateLimit => Category::RateLimited,
                     Failure::Api | Failure::Overloaded | Failure::Timeout => Category::Unavailable,
                     // The fallback of the closed list of codes: a failure the service reported
@@ -471,6 +473,12 @@ impl BackendError {
                 ChatError::Egress(egress) => return of_egress(egress),
             },
             Self::Bedrock(error) => match error {
+                // A sign-in the AWS CLI refused is mended by signing in again. A missing CLI, a
+                // profile that does not exist and an answer that was not credentials are not, so
+                // they keep the generic remedy. Chosen from the variant alone (BACKEND-37).
+                BedrockError::Credentials(CredentialError::Refused { .. }) => {
+                    return Diagnosis::of(Category::Unauthorized).with_aws_sign_in();
+                }
                 BedrockError::Credentials(_) => Category::Unauthorized,
                 BedrockError::Encode(_) | BedrockError::Cancelled => Category::Internal,
                 BedrockError::Decode { .. }
@@ -504,6 +512,14 @@ impl BackendError {
                     return Diagnosis::of(Category::TooLong).at_ceiling(cut_off.ceiling);
                 }
                 BedrockError::NoModel => Category::Unconfigured,
+                // A 401 or 403 on a request signed with the AWS credentials, which signing in
+                // again mends. One on a request that carried the API key arrives as `KeyRefused`
+                // and is not marked, since a key has no session (BACKEND-77).
+                BedrockError::Egress(
+                    egress @ bravebot_net::EgressError::Status {
+                        status: 401 | 403, ..
+                    },
+                ) => return of_egress(egress).with_aws_sign_in(),
                 BedrockError::Egress(egress) | BedrockError::KeyRefused(egress) => {
                     return of_egress(egress);
                 }
@@ -840,6 +856,10 @@ fn of_egress(error: &bravebot_net::EgressError) -> Diagnosis {
         } => {
             let diagnosis = Diagnosis::of(match status {
                 401 | 403 => Category::Unauthorized,
+                // Payment required: the account behind the key has no credit or has reached a
+                // spending limit. Chosen from the status alone, for every backend, so no body,
+                // header or address decides it (BACKEND-37).
+                402 => Category::Billing,
                 429 => Category::RateLimited,
                 408 | 500..=599 => Category::Unavailable,
                 _ => Category::Refused,
@@ -8244,6 +8264,78 @@ mod tests {
         assert!(!said.contains("https://"), "{said}");
     }
 
+    /// BACKEND-37, BACKEND-77: a sign-in the AWS CLI refused and a 401 or 403 on a signed request
+    /// are marked as mended by signing in again, through the count of attempts and the backend that
+    /// sent the request. A refused API key, a missing CLI, a profile that does not exist, an answer
+    /// that was not credentials and a status that is not a refusal of the credential are not.
+    ///
+    /// The regressions it rejects are the mark set for a refused API key (whose holder has no
+    /// session to sign in to), for every credential failure of Bedrock, for every status of a
+    /// signed request, or from the backend alone, and the mark lost through `counted` or `sent_by`.
+    #[test]
+    fn a_refused_aws_sign_in_is_marked_as_mended_by_signing_in_and_a_refused_key_is_not() {
+        use bravebot_bedrock::credentials::CredentialError;
+        let status = |status: u16| bravebot_net::EgressError::Status {
+            url: "https://bedrock-runtime.example/model/converse".into(),
+            status,
+            retry_after: None,
+            body: None,
+        };
+        let marked = [
+            (
+                "refused sign-in",
+                BedrockError::Credentials(CredentialError::Refused {
+                    detail: "the session has expired".into(),
+                }),
+            ),
+            ("signed 401", BedrockError::Egress(status(401))),
+            ("signed 403", BedrockError::Egress(status(403))),
+        ];
+        let unmarked = [
+            ("key 401", BedrockError::KeyRefused(status(401))),
+            ("key 403", BedrockError::KeyRefused(status(403))),
+            (
+                "not installed",
+                BedrockError::Credentials(CredentialError::NotInstalled),
+            ),
+            (
+                "no such profile",
+                BedrockError::Credentials(CredentialError::NoSuchProfile {
+                    profile: "work".into(),
+                    available: vec!["home".into()],
+                }),
+            ),
+            (
+                "undecodable",
+                BedrockError::Credentials(CredentialError::Undecodable {
+                    detail: "not json".into(),
+                }),
+            ),
+            ("signed 402", BedrockError::Egress(status(402))),
+            ("signed 429", BedrockError::Egress(status(429))),
+        ];
+        for (expected, cases) in [
+            (true, marked.into_iter().collect::<Vec<_>>()),
+            (false, unmarked.into_iter().collect()),
+        ] {
+            for (case, error) in cases {
+                let why = BackendError::from(error)
+                    .counted(0, None, None)
+                    .sent_by(BackendKind::Bedrock)
+                    .diagnosis();
+                assert_eq!(why.aws_sign_in, expected, "{case}: {why:?}");
+                assert_eq!(why.backend, Some(BackendKind::Bedrock), "{case}");
+                assert!(!why.premium_key, "{case}");
+            }
+        }
+        // The mark is the Bedrock variant's: a 401 from another backend is not marked.
+        let other = BackendError::from(ChatError::Egress(status(401)))
+            .counted(0, None, None)
+            .sent_by(BackendKind::Bedrock)
+            .diagnosis();
+        assert!(!other.aws_sign_in, "{other:?}");
+    }
+
     /// BACKEND-37: every source of a refused credential is diagnosed as unauthorized, which is the
     /// category the remedy sentence is chosen by, and none of them is marked as the premium key's
     /// except the key itself. A source left at another category would show the person a line
@@ -8273,11 +8365,7 @@ mod tests {
             ("bedrock sign-in", bedrock_sign_in),
             ("bedrock status", bedrock_status),
         ];
-        for failure in [
-            Failure::Authentication,
-            Failure::Permission,
-            Failure::Billing,
-        ] {
+        for failure in [Failure::Authentication, Failure::Permission] {
             sources.push((
                 "reported by the service",
                 BackendError::from(ChatError::Reported { failure }),
@@ -8315,6 +8403,74 @@ mod tests {
         assert_eq!(of_status(404).category, Category::Refused);
         assert_eq!(of_status(404).status, Some(404));
         assert_eq!(of_status(503).status, Some(503));
+    }
+
+    /// BACKEND-37, BACKEND-53: a 402 is the billing category, with its status, from either client,
+    /// whatever the body says, and the billing failure a service reports by its code is the same
+    /// category. Neither moves the turn to the fallback model, which a 429 does with the same
+    /// configuration.
+    ///
+    /// The regressions it rejects are a 402 left to fall to a refusal (which is told with the
+    /// `/model` and `bravebot doctor` step that does not apply to an account with no credit), a 402
+    /// told as a refused credential, the category chosen from the body so a 402 with no body or a
+    /// body naming another failure is not billing, the status dropped from the diagnosis, the
+    /// reported billing code left as unauthorized, and billing among the categories a fallback
+    /// model answers for, when another model on the same account meets the same limit.
+    #[test]
+    fn a_402_and_a_reported_billing_failure_are_the_billing_category() {
+        let mut config = with_providers("{}");
+        config.fallback_model = Some("chatgpt/gpt-b".to_string());
+        let limited = BackendError::from(ChatError::Egress(bravebot_net::EgressError::Status {
+            url: "https://api.example.invalid/v1/responses".to_string(),
+            status: 429,
+            retry_after: None,
+            body: None,
+        }));
+        assert_eq!(
+            fallback_after(&config, "chatgpt/gpt-a", &limited),
+            Some(("chatgpt/gpt-b".to_string(), Category::RateLimited))
+        );
+        for body in [
+            None,
+            Some(bravebot_core::value::Labelled::new(
+                b"{\"error\":{\"type\":\"authentication_error\"}}".to_vec(),
+                bravebot_core::label::Label::untrusted_public(),
+            )),
+        ] {
+            let aichat = BackendError::from(ChatError::Egress(bravebot_net::EgressError::Status {
+                url: "https://gateway.example/v1/chat/completions".into(),
+                status: 402,
+                retry_after: None,
+                body: body.clone(),
+            }));
+            let bedrock =
+                BackendError::from(BedrockError::Egress(bravebot_net::EgressError::Status {
+                    url: "https://bedrock-runtime.example/model/invoke".into(),
+                    status: 402,
+                    retry_after: None,
+                    body,
+                }));
+            for (source, error) in [("aichat", aichat), ("bedrock", bedrock)] {
+                let error = error.counted(2, None, None);
+                assert_eq!(
+                    fallback_after(&config, "chatgpt/gpt-a", &error),
+                    None,
+                    "{source} moved to the fallback"
+                );
+                let why = error.diagnosis();
+                assert_eq!(why.category, Category::Billing, "{source}: {why:?}");
+                assert_eq!(why.status, Some(402), "{source}: {why:?}");
+                assert!(!why.premium_key, "{source} was marked as the premium key");
+            }
+        }
+        let reported = BackendError::from(ChatError::Reported {
+            failure: Failure::Billing,
+        });
+        assert_eq!(fallback_after(&config, "chatgpt/gpt-a", &reported), None);
+        let reported = reported.diagnosis();
+        assert_eq!(reported.category, Category::Billing, "{reported:?}");
+        assert_eq!(reported.status, None);
+        assert_eq!(Category::Billing.name(), "billing");
     }
 
     /// The wait a service asked for on a rate limit is kept as a number on the diagnosis when it

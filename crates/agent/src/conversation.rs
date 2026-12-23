@@ -4711,6 +4711,20 @@ mod tests {
             "{before_egress}"
         );
 
+        // A billing failure is told by its category and count. Its status, and the billing page and
+        // command the person's line names, are for the person's screen.
+        let billing = failed_turn(Diagnosis::of(Category::Billing).with_status(402).after(2));
+        assert!(
+            billing.ends_with("Failure category: billing. Requests sent for the failed call: 2."),
+            "{billing}"
+        );
+        for left_out in ["402", "credit", "auth status"] {
+            assert!(
+                !billing.contains(left_out),
+                "{left_out} is in the note: {billing}"
+            );
+        }
+
         // Which failure of the account it was, and the status and wait it came with, are for the
         // person's screen. The planner is told the category, as it is for every other failure.
         let wait = std::time::Duration::from_secs(600);
@@ -4747,6 +4761,18 @@ mod tests {
         assert!(
             !note.contains("Bedrock") && !note.contains("effort"),
             "{note}"
+        );
+
+        // Whether signing in to the AWS account again mends the failure, and the command that does
+        // it, are for the person's screen as well.
+        let signed_out = Diagnosis::of(Category::Unauthorized)
+            .after(0)
+            .on_backend(crate::BackendKind::Bedrock)
+            .with_aws_sign_in();
+        assert_eq!(
+            failed_turn(signed_out),
+            failed_turn(Diagnosis::of(Category::Unauthorized).after(0)),
+            "the AWS sign-in mark reached the planner"
         );
     }
 

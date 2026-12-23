@@ -3749,6 +3749,8 @@ shell-stopped-not-sent = ce qu'elle a affiché avant de s'arrêter n'a pas été
 ## Pourquoi un tour a échoué
 
 failure-unauthorized = le service a refusé les identifiants
+# Dit pour un 402 et pour un refus de facturation, avec le statut après.
+failure-billing = le compte derrière la clé n'a plus de crédit ou a atteint une limite de dépenses
 failure-rate-limited = le service a demandé moins de requêtes
 failure-rate-limited-for =
     { $minutes ->
@@ -3794,7 +3796,9 @@ failure-with-attempts = { $what }, après { $attempts } tentatives
 failure-with-next = { $what }. { $next }
 failure-with-next-in-one = { $what } ; { $next }
 failure-unauthorized-next = Lancez `bravebot auth status` pour voir la connexion ou la clé utilisée, et `bravebot doctor` pour voir le point d'accès
+failure-billing-next = Ajoutez du crédit ou relevez la limite de dépenses sur la page de facturation ou de crédit du compte chez le fournisseur, et lancez `bravebot auth status` pour voir la clé utilisée
 failure-premium-key-next = Lancez `bravebot auth login brave` pour remplacer la clé premium, ou `bravebot auth logout brave` pour envoyer les requêtes au point d'accès gratuit à la place. `bravebot auth status` montre la clé utilisée
+failure-aws-sign-in-next = Lancez `{ $command }` pour vous reconnecter au compte AWS, et `bravebot auth status` pour voir la connexion utilisée
 # Dit en dernier après une limite de débit. La première phrase est pour une requête vers une entrée
 # `provider`, qui peut indiquer `maxRetries` dans ses options, la deuxième pour un compte AWS atteint
 # par les variables de niveau, qui indique le nombre dans `BRAVEBOT_BEDROCK_MAX_RETRIES`, et la
@@ -5645,6 +5649,12 @@ phone-chat-suggestions-heading = Essayez l'une de ces idées
 phone-chat-suggest-summarise = Résumer ce projet
 phone-chat-suggest-find-a-bug = Trouver et corriger un bogue
 phone-chat-close = Fermer la session
+phone-chat-close-running = Un tour est en cours. Fermer la session l'arrête.
+phone-chat-close-keep = La garder ouverte
+phone-chat-sessions = Sessions
+phone-chat-calls-made = Appels effectués
+phone-chat-no-calls = Aucun appel pour l'instant.
+phone-chat-acted-last = Dernière action : { $name }
 phone-announce-write = Une écriture de fichier attend votre réponse.
 phone-announce-run = Une commande attend votre réponse.
 phone-announce-fetch = Le chargement d'une page attend votre réponse.
@@ -5707,6 +5717,9 @@ phone-link-waiting = Hôte injoignable. Nouvelle tentative…
 phone-link-waiting-long = L'hôte ne répond plus depuis un moment. Vérifiez qu'il est lancé, puis réessayez.
 phone-link-not-the-paired-host = Ce n'est pas l'hôte auquel ce téléphone est appairé.
 phone-link-no-longer-accepted = L'hôte n'accepte plus ce téléphone.
+phone-link-try-again = Réessayer
+phone-link-discard = Abandonner les messages sans réponse
+phone-link-open-settings = Ouvrir les réglages
 phone-pairing-invitation-label = Invitation de l'ordinateur
 phone-pairing-invitation-hint = Saisissez ou collez le lien que l'ordinateur affiche quand vous tapez pair.
 phone-pairing-invitation-unreadable = Ceci n'est pas une invitation de l'ordinateur. Copiez le lien entier qu'il affiche.
@@ -5719,7 +5732,11 @@ phone-pairing-paired = Associé à l'ordinateur.
 phone-pairing-refused = L'ordinateur a refusé l'association. Il en indique la raison là où vous avez tapé pair.
 phone-pairing-key-differs = La clé de l'ordinateur n'est pas celle de l'invitation, donc rien ne lui a été envoyé.
 phone-pairing-no-secure-lock = Ce téléphone n'a pas de verrouillage d'écran sécurisé. Définissez un code PIN, un schéma ou un mot de passe dans les réglages du téléphone, puis réessayez.
-phone-pairing-no-route = Le téléphone n'a pas pu joindre l'ordinateur. Vérifiez qu'il est lancé avec --listen et que le téléphone est sur le même réseau.
+phone-pairing-no-route = Le téléphone n'a trouvé aucune route vers l'ordinateur. Vérifiez que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet, et que l'adresse de l'invitation est joignable.
+phone-pairing-not-accepted = L'ordinateur qui exécute Bravebot n'a pas accepté la connexion. Vérifiez qu'il est lancé avec --listen, que son pare-feu l'autorise (la commande check sur l'ordinateur l'indique) et que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet.
+phone-pairing-closed-before-handshake = L'ordinateur qui exécute Bravebot a mis fin à la connexion avant que le téléphone puisse vérifier sa clé. Vérifiez qu'il est lancé avec --listen, que son pare-feu l'autorise (la commande check sur l'ordinateur l'indique) et que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet. Un ordinateur redémarré avec une nouvelle clé, ou qui ne connaît plus ce téléphone, met aussi fin à la connexion de cette façon. Tapez alors pair sur l'ordinateur et associez de nouveau ce téléphone avec le lien qu'il affiche.
+phone-pairing-workspace-label = Dossier sur l'ordinateur
+phone-pairing-workspace-hint = Le dossier que l'ordinateur affiche quand vous tapez pair, dans lequel s'ouvrent les sessions lancées depuis ce téléphone.
 phone-pairing-local-network-denied = Bravebot n'est pas autorisé à joindre les appareils du réseau local. Autorisez-le dans les réglages de l'application, puis réessayez.
 phone-pairing-key-unavailable = Le téléphone n'a pas pu créer ou utiliser sa clé pour l'ordinateur.
 phone-pairing-failed = L'association n'a pas abouti. Réessayez avec une nouvelle invitation.

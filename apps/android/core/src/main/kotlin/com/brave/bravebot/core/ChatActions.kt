@@ -19,6 +19,12 @@ interface ChatActions {
     /** Says the person has read the card of `request` to its end, which opens its yes. */
     fun readToEnd(request: ULong)
 
+    /**
+     * Says the text in the message field changed. The presenter decides what that means: the line
+     * about a send the host refused goes, since it was about the text that was there.
+     */
+    fun edited()
+
     /** Answers the question of `request`: yes to approve it, no to reject it. */
     suspend fun decide(request: ULong, approve: Boolean)
 
@@ -52,6 +58,8 @@ object NoActions : ChatActions {
 
     override fun readToEnd(request: ULong) = Unit
 
+    override fun edited() = Unit
+
     override suspend fun decide(request: ULong, approve: Boolean) = Unit
 
     override fun choose(request: ULong, prompt: ULong, index: ULong) = Unit
@@ -63,4 +71,16 @@ object NoActions : ChatActions {
     override suspend fun decline(request: ULong) = Unit
 
     override suspend fun trust(trusted: Boolean) = Unit
+}
+
+/**
+ * A session of the host the phone holds a view of. Closing it with [close] stops the phone
+ * watching it and nothing more: the host keeps it, and other clients keep it (decision 23).
+ */
+interface HeldSession : Running {
+    /** The host's name for the session. */
+    val id: String
+
+    /** Closes the session on the host, which the person asked for. True where the host closed it. */
+    suspend fun closeOnHost(): Boolean
 }

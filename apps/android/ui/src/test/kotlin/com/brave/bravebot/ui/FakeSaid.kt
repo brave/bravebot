@@ -11,12 +11,15 @@ import uniffi.bravebot_session_bindings.CallState
 import uniffi.bravebot_session_bindings.ComposerControl
 import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Label
+import uniffi.bravebot_session_bindings.ListStatus
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.NotHereReason
 import uniffi.bravebot_session_bindings.PairingNote
 import uniffi.bravebot_session_bindings.Piece
+import uniffi.bravebot_session_bindings.Problem
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
+import uniffi.bravebot_session_bindings.SessionState
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
 import uniffi.bravebot_session_bindings.WayOut
@@ -35,6 +38,16 @@ class FakeSaid : Said {
     override fun suggestedPrompts() = listOf(said("prompt:1"), said("prompt:2"))
 
     override fun link(state: LinkState) = said("link:${state::class.simpleName}")
+
+    override fun sessionState(state: SessionState) = said("session:$state")
+
+    override fun listStatus(status: ListStatus) = if (status == ListStatus.LISTED) null else said("list:$status")
+
+    override fun problem(problem: Problem) = said("problem:${problem::class.simpleName}")
+
+    override fun project(workspace: List<Segment>) = said("project:", workspace)
+
+    override fun actedLast(name: List<Segment>) = said("actedLast:", name)
 
     override fun composerControl(control: ComposerControl) =
         if (control == ComposerControl.NOT_OFFERED) null else said("control:$control")

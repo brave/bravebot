@@ -741,14 +741,24 @@ Where the run failed because the service would not accept the credentials (a 401
 message, and the line on stderr after the identifier, is the sentence the terminal shows for that
 failure ([BACKEND-37](backends.md#BACKEND-37)): that the credentials were not accepted, the status,
 and the commands that show the sign-in or key in use and the endpoint, or the commands that replace
-the premium key or send requests to the free endpoint where the request carried it. It holds no
-address and none of the service's words.
+the premium key or send requests to the free endpoint where the request carried it. Where the run
+failed because AWS would not resolve the sign-in, which happens before a request is sent and has no
+status, the message is the terminal's sentence for that failure too: that the credentials were not
+accepted, and the commands that sign in to the AWS account again and show the sign-in in use. It
+holds no address and none of the service's or the AWS CLI's words.
 
 Where the run failed because a gateway the settings configure answered the request with a 404, the
 message and the line on stderr are the sentence the terminal shows for that failure
 ([BACKEND-37](backends.md#BACKEND-37)): that the gateway has no endpoint available for the model and
 account, the status, and that the model id may be wrong or the account's data-policy or privacy
 settings may exclude the model. It holds no address and none of the service's words.
+
+Where the run failed because the account behind the key has no credit or has reached a spending
+limit (a 402, or a billing refusal the service reported), the message and the line on stderr are the
+sentence the terminal shows for that failure ([BACKEND-37](backends.md#BACKEND-37)): that the account
+has no credit or has reached a spending limit, the status, and the step of adding credit or raising
+the limit on the billing or credit page of the account at the provider, with `bravebot auth status`.
+It holds no address and none of the service's words.
 
 It carries a schema number. Within one number a field may be added, and never removed, renamed or
 given a different meaning, so a caller reading the fields it knows keeps working. `structured`
@@ -807,8 +817,11 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::running::a_run_that_has_spent_max_tokens_sends_no_further_request_and_ends_on_status_eight`
 `verified-by: bravebot_cli::running::a_refused_credential_is_reported_by_the_one_shot_run_as_the_terminal_says_it`
 `verified-by: bravebot_cli::main::a_refused_premium_key_is_worded_with_the_commands_that_replace_it`
+`verified-by: bravebot_cli::main::a_refused_aws_sign_in_is_worded_with_the_command_that_signs_in_again`
+`verified-by: bravebot_cli::running::a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured`
 `verified-by: bravebot_cli::running::a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account`
 `verified-by: bravebot_cli::main::a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not`
+`verified-by: bravebot_cli::main::a_402_is_worded_as_an_account_with_no_credit`
 
 <a id="CLI-13"></a>
 ### CLI-13: `--settings` names a file that outranks every layer found

@@ -1001,6 +1001,93 @@ fn a_question_only_the_phone_can_answer_is_refused_when_the_app_leaves_the_foreg
     );
 }
 
+/// The same question where the host's own test client is attached and answers writes. The question
+/// is not refused when the phone leaves the foreground: it stays open on the test client. The
+/// phone's connection is closed, so it cannot answer it, and the test client's yes writes the file.
+#[test]
+fn a_question_the_test_client_can_answer_stays_open_there_when_the_phone_leaves_the_foreground() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let written = scratch.path("project").join("notes.md");
+    let endpoint = support::a_model_that_writes(std::path::Path::new("notes.md"));
+    let service = [
+        ("BRAVE_AI_CHAT_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVE_AI_CHAT_PREMIUM_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVEBOT_DEFAULT_MODEL", OsStr::new("stub-model")),
+    ];
+    let mut host = listening_host(&scratch, &kept, &service);
+    let mut client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    let served = app.served();
+    let session = block_on(served.create_session("project")).unwrap();
+    block_on(session.answer_trust(false, &[])).unwrap();
+    let id = session.id().to_owned();
+    client.call("session.attach", serde_json::json!({"session": id}));
+    client.event("session.view.snapshot");
+    block_on(app.link.send(&session, "write the notes")).unwrap();
+    app.until("asked about the write", |_| {
+        session.view().is_some_and(|view| {
+            view.pending
+                .as_ref()
+                .is_some_and(|pending| pending.kind == "confirm")
+        })
+    });
+    let request = session
+        .view()
+        .and_then(|view| view.pending.as_ref().map(|pending| pending.request))
+        .unwrap();
+    let seen = client.until(|message| {
+        message["event"] == "session.view.update" && message["data"]["pending"]["kind"] == "confirm"
+    });
+    assert_eq!(seen["data"]["pending"]["request"], request);
+
+    app.link.background();
+    app.until("closed", |app| {
+        app.link.state() == LinkState::Background && served.closed()
+    });
+    assert!(
+        block_on(session.decide(request, Decision::Approve, &[])).is_err(),
+        "the phone answered a question on a connection it had closed"
+    );
+    // An update the client was sent before the question came is held in its inbox, so only a later one counts.
+    let asked_at = seen["data"]["sequence"].as_u64().unwrap();
+    let question_cleared = |message: &serde_json::Value| {
+        message["event"] == "session.view.update"
+            && message["data"]["sequence"].as_u64() > Some(asked_at)
+            && message["data"]["pending"].is_null()
+    };
+    // The host sends no event for a question that stays open, so a bounded wait is the only check there is. The
+    // same update is waited for below once the client answers, which shows this wait could have seen it.
+    let cleared = client.within(Duration::from_secs(3), question_cleared);
+    assert!(
+        cleared.is_none(),
+        "the question was taken away from the client that could answer it: {cleared:?}"
+    );
+    assert!(!written.exists(), "the write was made with nobody's yes");
+
+    client.call(
+        "confirm.reply",
+        serde_json::json!({"session": id, "request": request, "decision": "approve"}),
+    );
+    client.until(question_cleared);
+    let until = Instant::now() + support::PATIENCE;
+    while !written.exists() {
+        assert!(
+            Instant::now() < until,
+            "the test client's yes did not write the file"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// A control phone approves a fetch for its turn, which no ceiling covers. Connected again, its
 /// join of that session is refused as closed while the grant holds, and the link does not try it
 /// again on its own.
@@ -1128,7 +1215,7 @@ fn a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted() {
     let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
     let phone = Arc::new(phone);
     let storage = Arc::new(Memory::default());
-    let message_id = {
+    let (message_id, session_id) = {
         let first = app(&phone, &record, storage.clone(), &scratch);
         first.link.foreground();
         let client = first.served();
@@ -1171,7 +1258,7 @@ fn a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted() {
         // The app is killed: nothing more of it runs, and its connection goes.
         drop(sending);
         wire.close();
-        kept_sends[0].message_id.clone()
+        (kept_sends[0].message_id.clone(), session.id().to_owned())
     };
     let again = app(&phone, &record, storage.clone(), &scratch);
     again.link.foreground();
@@ -1184,4 +1271,28 @@ fn a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted() {
         storage.kept_sends().unwrap().is_empty(),
         "a settled send stayed kept"
     );
+    // The send was settled from its id and not sent again: the session holds the one turn.
+    again.until("joined again", |app| {
+        app.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, LinkEvent::Joined(joined) if joined.id() == session_id))
+    });
+    let joined = again
+        .link
+        .client()
+        .unwrap()
+        .sessions()
+        .into_iter()
+        .find(|held| held.id() == session_id)
+        .unwrap();
+    let prompts = joined
+        .view()
+        .unwrap()
+        .rows
+        .iter()
+        .filter(|row| row.kind == bravebot_session_client::RowKind::Prompt)
+        .count();
+    assert_eq!(prompts, 1, "the settled send made a second turn");
 }

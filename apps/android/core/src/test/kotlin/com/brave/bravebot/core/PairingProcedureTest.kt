@@ -178,6 +178,10 @@ class PairingProcedureTest {
         val all = FakeOpener(listOf(unreachable, unreachable))
         assertEquals(PairingResult.NoRoute, pair(procedure(all, FakeProtocol())))
         assertEquals(2, all.opened.size)
+        val refused = OpenFailure(OpenFailureKind.NotAccepted, "refused")
+        val refusing = FakeOpener(listOf(refused, refused))
+        assertEquals(PairingResult.NotAccepted, pair(procedure(refusing, FakeProtocol())))
+        assertEquals(2, refusing.opened.size)
         val differs = FakeOpener(listOf(OpenFailure(OpenFailureKind.KeyDiffers, "differs"), Unit))
         assertEquals(PairingResult.KeyDiffers, pair(procedure(differs, FakeProtocol())))
         assertEquals(1, differs.opened.size)
@@ -190,6 +194,7 @@ class PairingProcedureTest {
             OpenFailureKind.LocalNetworkDenied to PairingResult.LocalNetworkDenied,
             OpenFailureKind.Handshake to PairingResult.Failed,
             OpenFailureKind.Unreachable to PairingResult.NoRoute,
+            OpenFailureKind.NotAccepted to PairingResult.NotAccepted,
         )) {
             val opener = FakeOpener(listOf(OpenFailure(kind, "x"), OpenFailure(kind, "x")))
             assertEquals(kind.name, expected, pair(procedure(opener, FakeProtocol())))
