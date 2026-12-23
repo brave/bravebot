@@ -766,6 +766,10 @@ chosen allocation or a wait, and joining the frames into a message would pass of
 `verified-by: bravebot_net::websocket::a_frame_the_peer_may_not_send_is_refused_from_its_header`
 `verified-by: bravebot_net::websocket::a_frame_sequence_that_breaks_the_protocol_ends_the_session_and_closes_the_socket`
 `verified-by: bravebot_net::websocket::a_fragmented_message_with_a_ping_between_its_fragments_is_read_whole`
+`verified-by: bravebot_net::websocket::a_binary_message_in_three_fragments_is_joined_with_a_ping_between_them_answered`
+`verified-by: bravebot_net::websocket::a_character_split_across_text_fragments_is_decoded_after_the_fragments_are_joined`
+`verified-by: bravebot_net::websocket::a_wss_connection_to_a_tls_server_it_trusts_carries_frames_both_ways`
+`verified-by: bravebot_net::websocket::a_wss_connection_to_a_certificate_it_does_not_trust_is_refused_before_the_upgrade`
 `verified-by: bravebot_net::websocket::the_stand_in_server_reads_a_masked_client_frame_and_refuses_an_unmasked_one`
 `verified-by: bravebot_net::websocket::a_frame_that_states_more_than_the_message_may_hold_is_refused_before_its_payload_is_read`
 `verified-by: bravebot_net::websocket::fragments_whose_sum_is_over_the_message_cap_are_refused_at_the_one_that_crosses_it`

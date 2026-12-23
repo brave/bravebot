@@ -3263,4 +3263,180 @@ mod tests {
         assert!(message.contains("Connection header"), "{message}");
         server.join().unwrap();
     }
+
+    /// NET-16. A binary message in three fragments is joined in order, with a ping between the
+    /// fragments answered with its own payload ([RFC 6455 section 5.4]). An implementation that
+    /// drops the fragments of a binary message, joins them out of order, or treats the ping as the
+    /// end of the message fails here.
+    ///
+    /// [RFC 6455 section 5.4]: https://www.rfc-editor.org/rfc/rfc6455#section-5.4
+    #[test]
+    fn a_binary_message_in_three_fragments_is_joined_with_a_ping_between_them_answered() {
+        let (mut client, server) = connect_to(|mut ws| {
+            ws.write_raw(&[
+                0x02, 0x02, 1, 2, 0x89, 0x01, b'p', 0x00, 0x02, 3, 4, 0x80, 0x01, 5,
+            ]);
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
+        });
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Binary(vec![1, 2, 3, 4, 5])
+        );
+        client.writer.flush_pong();
+        assert_eq!(
+            server.join().unwrap(),
+            Some((true, OP_PONG, b"p".to_vec())),
+            "the ping between the fragments was not answered with its payload"
+        );
+    }
+
+    /// NET-16. A text message is decoded after its fragments are joined, so a character whose bytes
+    /// are split across two fragments is read whole. An implementation that decodes each fragment
+    /// as it arrives refuses the first fragment here as invalid UTF-8.
+    #[test]
+    fn a_character_split_across_text_fragments_is_decoded_after_the_fragments_are_joined() {
+        let euro = "\u{20ac}".as_bytes();
+        assert_eq!(euro.len(), 3);
+        let (mut client, server) = connect_to(move |ws| {
+            ws.write_raw(&[0x01, 0x02, euro[0], euro[1], 0x80, 0x01, euro[2]]);
+            ws
+        });
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("\u{20ac}".to_string())
+        );
+        drop(server.join().unwrap());
+    }
+
+    /// What the server half of a `wss` test saw: the request head and the first frame.
+    type WssServed = Result<(String, Option<(bool, u8, Vec<u8>)>), String>;
+
+    /// The server half of one connection over TLS: reads the upgrade request, answers it, reads the
+    /// first frame the client sends, answers it with a text frame, and returns the request head and
+    /// that frame. A handshake that fails returns the error text.
+    fn serve_one_wss_connection(
+        listener: std::net::TcpListener,
+    ) -> std::thread::JoinHandle<WssServed> {
+        std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().map_err(|err| err.to_string())?;
+            tcp.set_read_timeout(Some(Duration::from_secs(5)))
+                .map_err(|err| err.to_string())?;
+            let conn = rustls::ServerConnection::new(crate::fixtures::server_config(false))
+                .map_err(|err| err.to_string())?;
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            let head = read_http_head(&mut tls).map_err(|err| err.to_string())?;
+            let key = head
+                .split("\r\n")
+                .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+                .ok_or("no Sec-WebSocket-Key")?;
+            let reply = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                compute_accept_key(key)
+            );
+            tls.write_all(reply.as_bytes())
+                .map_err(|err| err.to_string())?;
+            let frame = read_frame_from(
+                &mut tls,
+                FramePeer::Client,
+                false,
+                Duration::from_secs(5),
+                Room::EMPTY,
+            )
+            .map_err(|err| err.to_string())?;
+            tls.write_all(&[0x81, 5, b'r', b'e', b'p', b'l', b'y'])
+                .map_err(|err| err.to_string())?;
+            tls.flush().map_err(|err| err.to_string())?;
+            // Held open until the client has read its answer and closed, or five seconds pass.
+            drop(read_frame_from(
+                &mut tls,
+                FramePeer::Client,
+                false,
+                Duration::from_secs(5),
+                Room::EMPTY,
+            ));
+            Ok((head, frame))
+        })
+    }
+
+    /// NET-16. A `wss://` connection to a TLS server on loopback whose certificate the transport
+    /// trusts completes the upgrade and carries frames in both directions: the client's masked text
+    /// frame reaches the server unmasked correctly and the server's frame is read. The certificate
+    /// is trusted through `TrustRoots::Named`, so an implementation that ignores the named roots and
+    /// uses the bundled ones refuses the server's certificate, and one that sends the upgrade in the
+    /// clear never reaches a TLS server.
+    #[test]
+    fn a_wss_connection_to_a_tls_server_it_trusts_carries_frames_both_ways() {
+        let dir = tempfile::tempdir().unwrap();
+        let authority = dir.path().join("authority.pem");
+        crate::fixtures::write_authority(&authority);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = serve_one_wss_connection(listener);
+
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(
+            TrustRoots::Named {
+                file: Some(authority),
+                directory: None,
+            },
+            None,
+            None,
+        );
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("wss://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        client.send_text("hello over tls").unwrap();
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("reply".to_string())
+        );
+        drop(client);
+        let (head, frame) = server.join().unwrap().unwrap();
+        assert!(head.starts_with("GET /rt HTTP/1.1\r\n"), "{head}");
+        assert_eq!(frame, Some((true, OP_TEXT, b"hello over tls".to_vec())));
+    }
+
+    /// NET-16. A `wss://` connection to a TLS server whose certificate the transport does not trust
+    /// is refused before any upgrade request is sent. An implementation that does not verify the
+    /// server's certificate completes the upgrade, and the server reads the request.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_wss_connection_to_a_certificate_it_does_not_trust_is_refused_before_the_upgrade() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = serve_one_wss_connection(listener);
+
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("wss://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(5),
+        );
+        let Err(WsError::Handshake(message)) = err else {
+            panic!(
+                "a certificate no root vouches for was accepted: {:?}",
+                err.err()
+            );
+        };
+        assert!(message.contains("UnknownIssuer"), "{message}");
+        let served = server.join().unwrap();
+        assert!(served.is_err(), "the server read an upgrade: {served:?}");
+    }
 }

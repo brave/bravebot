@@ -176,43 +176,49 @@ pub(crate) struct Server {
     thread: Option<JoinHandle<()>>,
 }
 
+/// The TLS configuration of the server: the `SERVER` certificate for `127.0.0.1`, over the same
+/// crypto provider the client uses. With `require` a client certificate from `CA` is required.
+pub(crate) fn server_config(require: bool) -> Arc<rustls::ServerConfig> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(
+            CertificateDer::from_pem_slice(armoured("CERTIFICATE", &CA).as_bytes())
+                .expect("authority"),
+        )
+        .expect("a root");
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider.clone(),
+    );
+    let verifier = if require {
+        verifier
+    } else {
+        verifier.allow_unauthenticated()
+    }
+    .build()
+    .expect("a verifier");
+    let certificate =
+        CertificateDer::from_pem_slice(armoured("CERTIFICATE", &SERVER_CERTIFICATE).as_bytes())
+            .expect("server certificate");
+    let key =
+        PrivateKeyDer::from_pem_slice(key_armoured(&SERVER_KEY).as_bytes()).expect("server key");
+    Arc::new(
+        rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(vec![certificate], key)
+            .expect("a server certificate"),
+    )
+}
+
 impl Server {
     /// Serves `replies` in turn, one per connection, repeating the last. With `require` a client
     /// that presents no certificate acceptable to the server is refused at the handshake.
     /// `before(n)` runs when connection `n` is accepted, before its handshake starts.
     pub(crate) fn start(require: bool, replies: Vec<String>, before: Option<Hook>) -> Self {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut roots = rustls::RootCertStore::empty();
-        roots
-            .add(
-                CertificateDer::from_pem_slice(armoured("CERTIFICATE", &CA).as_bytes())
-                    .expect("authority"),
-            )
-            .expect("a root");
-        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
-            Arc::new(roots),
-            provider.clone(),
-        );
-        let verifier = if require {
-            verifier
-        } else {
-            verifier.allow_unauthenticated()
-        }
-        .build()
-        .expect("a verifier");
-        let certificate =
-            CertificateDer::from_pem_slice(armoured("CERTIFICATE", &SERVER_CERTIFICATE).as_bytes())
-                .expect("server certificate");
-        let key = PrivateKeyDer::from_pem_slice(key_armoured(&SERVER_KEY).as_bytes())
-            .expect("server key");
-        let config = Arc::new(
-            rustls::ServerConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .expect("protocol versions")
-                .with_client_cert_verifier(verifier)
-                .with_single_cert(vec![certificate], key)
-                .expect("a server certificate"),
-        );
+        let config = server_config(require);
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let port = listener.local_addr().expect("address").port();
