@@ -1301,6 +1301,8 @@ markdown.
 
 A simple inline Markdown link shows its destination once. A different label precedes the
 destination, as in `guide (https://example.test/guide)`. Only the destination is a target.
+Two destinations that would touch after formatting are separated by a space so each stays
+a separate click target and a separate entry in `/open`.
 A label that looks like a path or address adds no target of its own, even when the destination
 is refused. A complete, accepted web destination of at most 1024 bytes also gets an OSC 8 link
 to the visible URL. The limit bounds the cost of repeating the URL in each terminal cell.

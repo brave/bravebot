@@ -2037,6 +2037,9 @@ fn the_shapes_the_link_tests_use() -> Vec<(String, Vec<&'static str>)> {
             "HTTP://EXAMPLE.TEST/A and https://example.test/a#frag".to_string(),
             vec!["HTTP://EXAMPLE.TEST/A", "https://example.test/a#frag"],
         ),
+        // Emphasis vanishes on screen, so these links need a visible separator.
+        ("[a.md](a.md)**[b.md](b.md)**".to_string(), vec!["a.md", "b.md"]),
+        ("**[a.md](a.md)**[b.md](b.md)".to_string(), vec!["a.md", "b.md"]),
         (
             "see [README.md](README.md)[docs/notes.md](docs/notes.md)".to_string(),
             vec!["README.md", "docs/notes.md"],

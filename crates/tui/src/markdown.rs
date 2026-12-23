@@ -177,12 +177,30 @@ pub fn spans(text: &str, base: Style, references: bool) -> Vec<Span<'static>> {
 /// A mark is for a caller that scans the cells it ends up in. One that does not asks for no more
 /// than it takes off.
 pub fn spans_with(text: &str, base: Style, marks: Marks) -> Vec<Span<'static>> {
-    let mut out = Vec::new();
+    let mut out = InlineOutput::default();
     match heading(text) {
         Some(rest) => inline(rest, base.add_modifier(Modifier::BOLD), 0, marks, &mut out),
         None => inline(text, base, 0, marks, &mut out),
     }
-    out
+    out.spans
+}
+
+/// Emphasis can put two link destinations next to each other even when their
+/// source brackets are far apart. Track the last visible output across recursive
+/// calls, including when rendering plain text without click marks.
+#[derive(Default)]
+struct InlineOutput {
+    spans: Vec<Span<'static>>,
+    after_link: bool,
+}
+
+impl InlineOutput {
+    fn push(&mut self, span: Span<'static>) {
+        if self.after_link && span.width() > 0 {
+            self.after_link = false;
+        }
+        self.spans.push(span);
+    }
 }
 
 /// The text of an ATX heading, if the line is one.
@@ -233,7 +251,7 @@ fn draw_inline_link(
     base: Style,
     marks: Marks,
     plain: &mut String,
-    out: &mut Vec<Span<'static>>,
+    out: &mut InlineOutput,
 ) -> Option<usize> {
     if text.get(..at)?.ends_with(['!', '\\']) {
         return None;
@@ -247,6 +265,9 @@ fn draw_inline_link(
         return Some(at + length);
     }
     flush(plain, base, out);
+    if out.after_link {
+        out.push(Span::styled(" ", base));
+    }
     let quoted = label.strip_prefix('`').and_then(|s| s.strip_suffix('`'));
     let label = quoted.unwrap_or(label);
     let distinct = !label.is_empty() && label != target;
@@ -262,17 +283,15 @@ fn draw_inline_link(
         style = style.add_modifier(LINK_MARK);
     }
     out.push(Span::styled(target.to_string(), style));
-    let end = at + length;
     if distinct {
         out.push(Span::styled(")", base));
-    } else if text.as_bytes().get(end) == Some(&b'[') {
-        // Two adjacent destinations must not become one run on the screen.
-        plain.push(' ');
+    } else {
+        out.after_link = true;
     }
-    Some(end)
+    Some(at + length)
 }
 
-fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut Vec<Span<'static>>) {
+fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut InlineOutput) {
     if depth == MAX_DEPTH {
         out.push(Span::styled(text.to_string(), base));
         return;
@@ -431,7 +450,7 @@ fn reference(text: &str, at: usize) -> Option<usize> {
     Some(at + 1 + digits)
 }
 
-fn flush(plain: &mut String, style: Style, out: &mut Vec<Span<'static>>) {
+fn flush(plain: &mut String, style: Style, out: &mut InlineOutput) {
     if !plain.is_empty() {
         out.push(Span::styled(std::mem::take(plain), style));
     }
@@ -982,6 +1001,11 @@ mod tests {
             ("[`README.md`](README.md)", "README.md"),
             ("[guide](docs/guide.md)", "guide (docs/guide.md)"),
             ("**[a.md](a.md)**", "a.md"),
+            ("[a.md](a.md)**[b.md](b.md)**.", "a.md b.md."),
+            ("**[a.md](a.md)**[b.md](b.md)", "a.md b.md"),
+            ("[a.md](a.md)*[b.md](b.md)*", "a.md b.md"),
+            ("[a.md](a.md)\u{200b}[b.md](b.md)", "a.md\u{200b} b.md"),
+            ("[a.md](a.md), [b.md](b.md).", "a.md, b.md."),
             ("[a.md](a.md)[b.md](b.md)", "a.md b.md"),
             ("[lib](src/文.rs:5:2)", "lib (src/文.rs:5:2)"),
             (
