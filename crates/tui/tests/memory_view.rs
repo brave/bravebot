@@ -91,7 +91,7 @@ fn drawn(state: &State) -> String {
 }
 
 fn trust_everything(folder: &Path) -> TrustStore {
-    let mut trust = TrustStore::new(folder);
+    let mut trust = bravebot_agent::workspace::trust_store(folder);
     trust.trust(".");
     trust
 }
@@ -104,13 +104,13 @@ fn a_memory_left_untrusted_is_inside_the_margin_and_a_kept_one_is_not() {
     let folder = scratch.path().join("work");
     std::fs::create_dir_all(&folder).unwrap();
     let bytes = "notes the run wrote\nwith a bell \u{7}";
-    let canonical = std::fs::canonicalize(&folder).unwrap();
+    let workspace = bravebot_agent::Workspace::new(&folder).unwrap();
     let key = format!(
         "{}/.bravebot/memory/keeper.md",
-        bravebot_agent::workspace::key_of(&canonical)
+        bravebot_agent::workspace::key_of(workspace.root())
     );
 
-    let mut trusting = trust_everything(&folder);
+    let mut trusting = trust_everything(workspace.root());
     let kept = state_for(&folder, "keeper", bytes, trusting.clone());
     let kept_screen = drawn(&kept);
     assert!(
@@ -344,7 +344,7 @@ fn undo_memory(
     home: Option<&Path>,
     target_trusts: bool,
 ) -> Vec<std::path::PathBuf> {
-    let mut current = TrustStore::new(workspace.root());
+    let mut current = bravebot_agent::workspace::trust_store(workspace.root());
     current.trust(".");
     let mut target = current.clone();
     if !target_trusts {

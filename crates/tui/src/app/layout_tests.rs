@@ -744,6 +744,137 @@ mod keys {
         assert!(the_laid_pane(&session, Pane::Bots).is_none());
     }
 
+    /// BOT-13. With no session, `e` on the memory list asks to edit that file. The no-session
+    /// loop is what hands the terminal over; dropping the action here would leave the key as a
+    /// redraw.
+    #[test]
+    fn e_on_the_memory_list_with_no_session_asks_to_edit_it() {
+        let home = crate::testutil::scratch_dir("bots-memory-e-no-session");
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(home.join(".bravebot/memory")).expect("the memory directory");
+        std::fs::write(home.join(".bravebot/memory/keeper.md"), "notes").expect("the memory");
+        let mut row = row("keeper", "Keeper", "keeps notes", "keeper");
+        row.definition = Some("keeper".to_string());
+        row.home = home.to_str().expect("utf-8").to_string();
+        let mut session = without_a_session(vec![row], 120);
+        drawn(&mut session, 120, 30);
+        handle_key(&mut session, key(KeyCode::Tab));
+        let pressed = handle_key(&mut session, key(KeyCode::Tab));
+        assert_eq!(pressed, Action::Redraw, "the second tab left the panes");
+        let action = handle_key(&mut session, key(KeyCode::Char('e')));
+        std::fs::remove_dir_all(&home).ok();
+        let Action::EditMemory(shown) = action else {
+            panic!("e on the memory list with no session did not ask to edit it: {action:?}");
+        };
+        assert_eq!(shown.path, ".bravebot/memory/keeper.md");
+        assert_eq!(shown.text, "notes");
+        assert!(
+            !session.bots().form_open(),
+            "the memory key opened the bot form"
+        );
+    }
+
+    /// BOT-13. The memory of the conversation picked in Conversations is the one Memory shows
+    /// and edits. Returning to the bots list starts again at the first conversation.
+    #[test]
+    fn memory_follows_the_conversation_picked_and_the_bots_list_starts_again() {
+        let first = crate::testutil::scratch_dir("bots-memory-first");
+        let second = crate::testutil::scratch_dir("bots-memory-second");
+        std::fs::remove_dir_all(&first).ok();
+        std::fs::remove_dir_all(&second).ok();
+        for (folder, text) in [(&first, "first notes"), (&second, "second notes")] {
+            std::fs::create_dir_all(folder.join(".bravebot/memory")).expect("the memory directory");
+            std::fs::write(folder.join(".bravebot/memory/keeper.md"), text).expect("the memory");
+        }
+        let mut row = row("keeper", "Keeper", "keeps notes", "keeper");
+        row.definition = Some("keeper".to_string());
+        row.home = first.to_str().expect("utf-8").to_string();
+        row.conversations = vec![
+            bravebot_agent::bots::Conversation {
+                id: "11111111-1111-4111-8111-111111111111".to_string(),
+                directory: first.to_str().expect("utf-8").to_string(),
+            },
+            bravebot_agent::bots::Conversation {
+                id: "22222222-2222-4222-8222-222222222222".to_string(),
+                directory: second.to_str().expect("utf-8").to_string(),
+            },
+        ];
+        let mut session = without_a_session(vec![row], 120);
+        drawn(&mut session, 120, 30);
+        handle_key(&mut session, key(KeyCode::Tab));
+        handle_key(&mut session, key(KeyCode::Char('j')));
+        handle_key(&mut session, key(KeyCode::Tab));
+        let shown = handle_key(&mut session, key(KeyCode::Char('e')));
+        let Action::EditMemory(shown) = shown else {
+            panic!("the second conversation's memory was not offered: {shown:?}");
+        };
+        assert_eq!(shown.folder, second.to_str().expect("utf-8"));
+        assert_eq!(shown.text, "second notes");
+        handle_key(&mut session, key(KeyCode::Tab));
+        handle_key(&mut session, key(KeyCode::Tab));
+        handle_key(&mut session, key(KeyCode::Tab));
+        let back = handle_key(&mut session, key(KeyCode::Char('e')));
+        std::fs::remove_dir_all(&first).ok();
+        std::fs::remove_dir_all(&second).ok();
+        let Action::EditMemory(back) = back else {
+            panic!("the first conversation's memory was not offered after returning: {back:?}");
+        };
+        assert_eq!(back.folder, first.to_str().expect("utf-8"));
+        assert_eq!(back.text, "first notes");
+    }
+
+    /// BOT-13. The memory pane asks the map the open session holds, through `claim`.
+    #[test]
+    fn the_open_sessions_map_is_what_the_memory_pane_asks() {
+        let folder = crate::testutil::scratch_dir("bots-memory-live-map");
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::create_dir_all(folder.join(".bravebot/memory")).expect("the memory directory");
+        std::fs::write(folder.join(".bravebot/memory/keeper.md"), "notes").expect("the memory");
+        let workspace = bravebot_agent::Workspace::new(&folder).expect("a workspace");
+        let mut row = row("keeper", "Keeper", "keeps notes", "keeper");
+        row.definition = Some("keeper".to_string());
+        row.home = workspace.root().to_str().expect("utf-8").to_string();
+        let mut session = in_a_session(vec![row], 120);
+        session.as_bot("keeper".to_string());
+        session.now_in_workspace(workspace.root());
+        session.bots_mut().set_focus(Focus::Panes);
+        drawn(&mut session, 120, 30);
+
+        let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+        trust.trust(".");
+        session.note_the_sessions_map(trust);
+        handle_key(&mut session, key(KeyCode::Tab));
+        handle_key(&mut session, key(KeyCode::Tab));
+        let kept = handle_key(&mut session, key(KeyCode::Char('e')));
+        let Action::EditMemory(kept) = kept else {
+            panic!("the kept memory was not offered: {kept:?}");
+        };
+        assert_eq!(
+            kept.standing,
+            bravebot_agent::memory::Standing::Kept,
+            "the open session's map was not the one asked"
+        );
+
+        let key_path = format!(
+            "{}/.bravebot/memory/keeper.md",
+            bravebot_agent::workspace::key_of(workspace.root())
+        );
+        let mut withheld = bravebot_agent::workspace::trust_store(workspace.root());
+        withheld.trust(".");
+        withheld.distrust(&key_path);
+        session.note_the_sessions_map(withheld);
+        let shown = handle_key(&mut session, key(KeyCode::Char('e')));
+        std::fs::remove_dir_all(&folder).ok();
+        let Action::EditMemory(shown) = shown else {
+            panic!("the withheld memory was not offered: {shown:?}");
+        };
+        assert_ne!(
+            shown.standing,
+            bravebot_agent::memory::Standing::Kept,
+            "a map that withholds the memory was read as one that keeps it"
+        );
+    }
+
     #[test]
     fn tab_moves_to_the_conversations_and_keeps_the_bot() {
         let mut session = in_the_panes();

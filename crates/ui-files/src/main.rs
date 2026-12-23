@@ -790,7 +790,10 @@ mod tests {
     #[test]
     fn a_save_reaches_a_definitions_memory_and_nothing_else_beside_it() {
         let f = Fixture::new();
-        call(f.root(), "replace", ".bravebot/memory/harbour.md").expect("a definition's memory");
+        assert!(
+            call(f.root(), "replace", ".bravebot/memory/harbour.md").is_ok(),
+            "a definition's memory"
+        );
         assert_eq!(
             fs::read_to_string(f.path.join(".bravebot/memory/harbour.md")).unwrap(),
             "written"
@@ -995,6 +998,7 @@ mod tests {
     /// prefix, so a read through it does not reach the target.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_checkout_under_a_symlinked_temporary_directory_is_read_and_a_link_at_the_root_is_not() {
         let holder = tempfile::tempdir().unwrap();
         let canonical = fs::canonicalize(holder.path()).unwrap();
@@ -1011,7 +1015,8 @@ mod tests {
         );
         let prefix = canonical.join("var/folders");
         let checkout = prefix.join("xx/checkout");
-        let root = descend(checkout.to_str().unwrap(), &prefix).expect("ancestors");
+        let root = descend(checkout.to_str().unwrap(), &prefix)
+            .expect("the ancestors of a checkout under the prefix");
         let (text, truncated) = read_at(&root, "file", 100).expect("the file under the link");
         assert!(!truncated);
         assert_eq!(text, "inside");
@@ -1033,6 +1038,32 @@ mod tests {
             fs::read_to_string(canonical.join("secret")).unwrap(),
             "outside"
         );
+    }
+
+    /// The walk as shipped follows a symlink only when it is part of the temporary directory
+    /// the process names. A checkout under that directory is read. A link that is the directory
+    /// a person named is not part of that prefix, so the same walk refuses it.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_shipped_walk_reads_a_checkout_under_the_temporary_directory_and_refuses_a_linked_root() {
+        let holder = tempfile::tempdir().unwrap();
+        let checkout = holder.path().join("checkout");
+        fs::create_dir_all(&checkout).unwrap();
+        fs::write(checkout.join("file"), "inside").unwrap();
+        let root = root_directory(checkout.to_str().unwrap())
+            .expect("a checkout under the temporary directory");
+        let (text, truncated) = read_at(&root, "file", 100).expect("the file");
+        assert!(!truncated);
+        assert_eq!(text, "inside");
+
+        let linked = holder.path().join("linked");
+        link(&checkout, &linked, Link::Symlink);
+        assert!(
+            root_directory(linked.to_str().unwrap()).is_err(),
+            "a link at the chosen root must not be entered"
+        );
+        assert_eq!(fs::read_to_string(checkout.join("file")).unwrap(), "inside");
     }
 
     /// A root that is not absolute is refused rather than resolved against anything.

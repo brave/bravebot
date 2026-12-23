@@ -259,14 +259,14 @@ pub(super) fn edit_prompt(
 pub(super) fn edit_memory(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     held: &mut Held<'_>,
-    shown: crate::memory_view::Shown,
+    shown: &crate::memory_view::Shown,
 ) -> io::Result<()> {
     let running = held.session.bots().memory_turn_is_running();
     let mouse = held.session.mouse_captured();
     let edited = handed_over(
         terminal,
         give_back_for_a_program,
-        || crate::memory_view::save_from_editor(&shown, running, crate::memory_view::edit),
+        || crate::memory_view::save_from_editor(shown, running, crate::memory_view::edit),
         |terminal| take_again_from_a_program(terminal, mouse),
     )?;
     if let Err(refused) = edited {
@@ -385,7 +385,7 @@ pub(super) fn handed_over<T, R>(
 
 /// What a handover to a program that draws on the terminal gives back: the modes the session asked
 /// for, and then the cursor, which the session hides while it draws.
-fn give_back_for_a_program(
+pub(super) fn give_back_for_a_program(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
 ) -> io::Result<()> {
     hand_back_terminal(terminal.backend_mut())?;
@@ -397,7 +397,7 @@ fn give_back_for_a_program(
 /// The screen is cleared because the alternate screen came back empty while the interface still holds
 /// the frame it drew before leaving. Without it the first redraw sends only what changed, over a
 /// screen that has nothing under it.
-fn take_again_from_a_program(
+pub(super) fn take_again_from_a_program(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     mouse: bool,
 ) -> io::Result<()> {

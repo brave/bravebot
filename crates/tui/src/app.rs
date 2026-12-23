@@ -2382,11 +2382,23 @@ fn ask_which_effort(session: &mut Session, scope: crate::model_prompt::Scope) ->
 
 /// What the idle loop does with one event it has read.
 fn idle_action(session: &mut Session, taken: TermEvent) -> Action {
+    idle_with_the_sessions_map(session, taken, None)
+}
+
+/// [`idle_action`] when the caller holds the map the open turn is using.
+///
+/// The memory pane asks that map, and a key is when it asks. The event loop passes the map a
+/// turn wrote back. A caller that has none leaves the copy already on the session.
+fn idle_with_the_sessions_map(
+    session: &mut Session,
+    taken: TermEvent,
+    sessions_map: Option<&bravebot_core::trust::TrustStore>,
+) -> Action {
     match taken {
         // Presses only. Asking for disambiguated keys asks for releases as well, and a
         // release handled as a press types every character twice.
         TermEvent::Key(key) if key.kind == KeyEventKind::Release => Action::None,
-        TermEvent::Key(key) => handle_key(session, key),
+        TermEvent::Key(key) => handle_key_with_the_sessions_map(session, key, sessions_map),
         TermEvent::Mouse(mouse) => handle_mouse(session, mouse),
         TermEvent::Paste(text) => handle_paste(session, &text),
         // Coming back from copying something is the moment a picture appears on the
@@ -3709,7 +3721,7 @@ fn event_loop(
             Action::EditFile(path) => held.edit_file(terminal, &path)?,
             Action::Paste => take_from_clipboard(held.session, crate::clipboard::paste()),
             Action::Edit => edit_prompt(terminal, held.session)?,
-            Action::EditMemory(shown) => edit_memory(terminal, &mut held, shown)?,
+            Action::EditMemory(shown) => edit_memory(terminal, &mut held, &shown)?,
             #[cfg(unix)]
             Action::Suspend => suspend_session(terminal, held.session)?,
             Action::Export(path) => {
@@ -4053,7 +4065,11 @@ fn next_idle_action(
     }
     let taken = input::read()?;
     took_input(session, &taken);
-    Ok(Some(idle_action(session, taken)))
+    Ok(Some(idle_with_the_sessions_map(
+        session,
+        taken,
+        Some(trust),
+    )))
 }
 
 /// How long the loop at rest waits for a key before it goes round again.

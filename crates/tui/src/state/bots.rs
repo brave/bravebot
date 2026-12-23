@@ -132,6 +132,16 @@ impl Session {
         self.memory_map = trust;
     }
 
+    /// The map a turn of this session is using, copied here for the memory pane.
+    ///
+    /// The pane cannot see the answers the event loop holds. The loop calls this with that map
+    /// on the key the pane is about to read.
+    pub fn note_the_sessions_map(&mut self, trust: TrustStore) {
+        if self.bot.is_some() {
+            self.memory_map = Some(trust);
+        }
+    }
+
     pub fn return_to_the_list(&mut self) {
         self.return_to_the_list = true;
     }

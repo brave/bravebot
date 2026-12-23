@@ -101,6 +101,28 @@ pub(super) fn owes_a_frame(taken: Option<&Step>) -> bool {
     !matches!(taken, None | Some(Step::Stay(Action::None)))
 }
 
+/// Hand the terminal to the editor for a memory chosen before a session.
+///
+/// There is no turn, so the running check the session loop makes is false. A refusal is said on
+/// the pane, as it is once a session is open.
+fn edit_memory_with_no_session(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut Session,
+    shown: &crate::memory_view::Shown,
+) -> io::Result<()> {
+    let mouse = session.mouse_captured();
+    let edited = super::handed_over(
+        terminal,
+        super::give_back_for_a_program,
+        || crate::memory_view::save_from_editor(shown, false, crate::memory_view::edit),
+        |terminal| super::take_again_from_a_program(terminal, mouse),
+    )?;
+    if let Err(refused) = edited {
+        session.bots_mut().say(refused);
+    }
+    Ok(())
+}
+
 fn drive(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     session: &mut Session,
@@ -136,6 +158,9 @@ fn drive(
             }
             #[cfg(unix)]
             Some(Step::Stay(Action::Suspend)) => super::suspend_session(terminal, session)?,
+            Some(Step::Stay(Action::EditMemory(shown))) => {
+                edit_memory_with_no_session(terminal, session, &shown)?;
+            }
             Some(Step::Stay(_)) => {}
         }
         if session.is_quitting() {

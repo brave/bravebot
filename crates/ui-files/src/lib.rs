@@ -2,7 +2,10 @@
 //!
 //! [`replace_memory`] is the one place a memory save is refused for its size, a null, or a file
 //! that is no longer the text the person started from.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+// `deny` rather than `forbid` for the Windows calls, each of which names itself in `windows.rs`.
+// A crate-level `forbid` cannot be lowered by those `allow`s.
+#![cfg_attr(not(windows), forbid(unsafe_code))]
 #![cfg_attr(
     not(feature = "binary"),
     allow(

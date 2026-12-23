@@ -565,12 +565,17 @@ impl State {
     }
 
     fn switch_list(&mut self) {
+        let leaving_conversations = self.list == WhichList::Conversations;
         self.list = match self.list {
             WhichList::Bots => WhichList::Conversations,
             WhichList::Conversations => WhichList::Memory,
             WhichList::Memory => WhichList::Bots,
         };
-        self.back_to_the_first_conversation();
+        // Memory shows the conversation the person picked. Returning to the bots list, or
+        // moving to another bot, is what starts again at the first conversation.
+        if !leaving_conversations {
+            self.back_to_the_first_conversation();
+        }
     }
 
     fn back_to_the_first_conversation(&mut self) {
@@ -1764,6 +1769,37 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// `e` on the memory list asks to edit that file. `e` on the bots list opens the form.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn e_on_the_memory_list_asks_to_edit_the_memory() {
+        let home = crate::testutil::scratch_dir("bots-memory-e");
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(home.join(".bravebot/memory")).expect("the memory directory");
+        std::fs::write(home.join(".bravebot/memory/keeper.md"), "notes").expect("the memory");
+        let mut row = row("keeper", "Keeper", 0.0, Vec::new());
+        row.definition = Some("keeper".to_string());
+        row.home = home.to_str().expect("utf-8").to_string();
+        let mut state = State::listing(
+            Listing {
+                rows: vec![row],
+                ..Listing::default()
+            },
+            None,
+        );
+        state.set_focus(Focus::Panes);
+        state.press(key(KeyCode::Tab));
+        state.press(key(KeyCode::Tab));
+        let pressed = state.press(key(KeyCode::Char('e')));
+        std::fs::remove_dir_all(&home).ok();
+        let Pressed::EditMemory(shown) = pressed else {
+            panic!("e on the memory list did not ask to edit it: {pressed:?}");
+        };
+        assert_eq!(shown.path, ".bravebot/memory/keeper.md");
+        assert_eq!(shown.text, "notes");
+        assert!(state.form.is_none(), "the memory key opened the bot form");
     }
 
     #[test]

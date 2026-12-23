@@ -1145,6 +1145,18 @@ fn peek_key(session: &mut Session, key: KeyEvent) -> Action {
 /// letter belongs to the mode rather than to a box nobody can see. Checked in that order, and then
 /// the open layout's claim.
 pub(super) fn claimed_by_a_mode(session: &mut Session, key: KeyEvent) -> Option<Action> {
+    claimed_with_the_sessions_map(session, key, None)
+}
+
+/// [`claimed_by_a_mode`] when the caller holds the map the open turn is using.
+///
+/// The memory pane asks that map. The event loop passes it on every key. A caller that has none
+/// leaves the copy already on the session.
+pub(super) fn claimed_with_the_sessions_map(
+    session: &mut Session,
+    key: KeyEvent,
+    sessions_map: Option<&bravebot_core::trust::TrustStore>,
+) -> Option<Action> {
     // The menu a right click opened is over everything else, the scroller included.
     if session.menu_open() {
         return Some(menu_key(session, key));
@@ -1174,6 +1186,11 @@ pub(super) fn claimed_by_a_mode(session: &mut Session, key: KeyEvent) -> Option<
     }
     if session.scrolling() {
         return Some(scroller_key(session, key));
+    }
+    // Before the pane reads it. The loop also copies the map between frames; a key is the
+    // moment the pane asks, so the copy has to be here as well.
+    if let Some(trust) = sessions_map {
+        session.note_the_sessions_map(trust.clone());
     }
     if session.searching_history() {
         return Some(history_search_key(session, key));
@@ -1289,12 +1306,21 @@ pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> 
 ///
 /// Separated from the loop so it can be tested without a terminal.
 pub fn handle_key(session: &mut Session, key: KeyEvent) -> Action {
+    handle_key_with_the_sessions_map(session, key, None)
+}
+
+/// [`handle_key`] when the caller holds the map the open turn is using.
+pub fn handle_key_with_the_sessions_map(
+    session: &mut Session,
+    key: KeyEvent,
+    sessions_map: Option<&bravebot_core::trust::TrustStore>,
+) -> Action {
     session.reread_offers();
     // Before the key edits anything: a brief whose box was emptied is no longer being edited.
     session.drop_a_wiped_handoff();
     session.drop_a_wiped_enhancement();
     // At rest, so the modes are the whole of what stands between the key and the box.
-    if let Some(action) = claimed_by_a_mode(session, key) {
+    if let Some(action) = claimed_with_the_sessions_map(session, key, sessions_map) {
         return action;
     }
 

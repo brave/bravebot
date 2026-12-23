@@ -1497,6 +1497,8 @@ mod tests {
     /// A consolidation the gate refuses was never a turn. The finished turn stays, the queued
     /// line stays queued, and the box is not given the driver's sentence.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "the refusal is one sequence")]
     fn a_refused_consolidation_leaves_the_finished_turn_the_queue_and_the_box() {
         if !crate::test_profile::in_isolated_profile() {
             return;
@@ -1526,6 +1528,7 @@ mod tests {
             .collect();
         session.set_input("typed while it ran");
         session.status = crate::state::Status::Working;
+        session.begin_consolidation();
         assert!(session.queue(), "the line was not queued");
         session.status = crate::state::Status::Idle;
         let state = profile.join("answers");
@@ -1612,6 +1615,101 @@ mod tests {
             "a refused consolidation left the next typed turn tagged as one"
         );
         assert_ne!(begun, prompt);
+    }
+
+    /// A consolidation the gate accepts is a turn. The memory pane then refuses an edit of this bot.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_accepted_consolidation_is_a_turn_the_memory_pane_refuses_to_edit() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("a profile");
+        let bot_home = profile.join("keeper-home");
+        std::fs::create_dir_all(&bot_home).expect("the bot home");
+        let mut workspace = Workspace::new(&bot_home).expect("a workspace");
+        write_the_bot(&bot_home);
+        let state = bravebot_agent::home::directory().expect("the state directory");
+        let agents = state.join("agents");
+        std::fs::create_dir_all(&agents).expect("the definitions");
+        std::fs::write(
+            agents.join("keeper.md"),
+            "---\nname: keeper\ndescription: Keeps notes.\nkind: reader\n---\n\nKeeps notes.\n",
+        )
+        .expect("the definition");
+        let mut session = Session::new("none").with_bots(crate::bots_pane::State::listing(
+            bravebot_agent::bots::Listing {
+                rows: vec![bravebot_agent::bots::Row {
+                    slug: "keeper".to_string(),
+                    name: "Keeper".to_string(),
+                    purpose: "Keeps notes.".to_string(),
+                    avatar: "keeper".to_string(),
+                    model: None,
+                    home: bot_home.to_str().expect("utf-8").to_string(),
+                    definition: Some("keeper".to_string()),
+                    session: None,
+                    conversations: Vec::new(),
+                    last_home: None,
+                    archived: 0,
+                    retired: 0.0,
+                    created: 1.0,
+                    updated: 1.0,
+                }],
+                ..bravebot_agent::bots::Listing::default()
+            },
+            None,
+        ));
+        session.as_bot("keeper".to_string());
+        session.set_input("remember this");
+        session.submit().expect("the line was sent");
+        session.complete("ok", Vec::new(), 0);
+        let turns = session.turns;
+        let state = profile.join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut config = config();
+        let mut held = Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut workspace,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        };
+        let prompt = "bring the memory up to date";
+        assert!(
+            held.address_the_bot_before_the_turn(
+                &mut config,
+                prompt,
+                crate::app::turns::Wrote::Consolidation,
+            ),
+            "the home was refused: {}",
+            held.session
+                .transcript
+                .last()
+                .map(|entry| entry.text.as_str())
+                .unwrap_or("")
+        );
+        assert!(
+            !held.session.a_turn_is_running(),
+            "the gate began the consolidation"
+        );
+        held.session.begin_a_drivers_turn(prompt.to_string());
+        assert!(held.session.a_turn_is_running());
+        assert_eq!(held.session.turns, turns + 1);
+        let slug = held.session.bot_slug().map(str::to_string);
+        held.session.bots_mut().set_turn_running_for(slug);
+        assert!(
+            held.session.bots().memory_turn_is_running(),
+            "an edit of this bot's memory would start during the consolidation"
+        );
     }
 
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -2027,6 +2125,23 @@ mod tests {
             keeper_row().archived,
             before,
             "a consolidation end raised archived"
+        );
+
+        let grew = finish_at(
+            &home,
+            &earlier,
+            "remember this after the guards",
+            bravebot_agent::Ending::Done,
+            true,
+            false,
+        );
+        assert!(
+            grew.take_consolidation,
+            "a finished turn whose archive grew owed no consolidation"
+        );
+        assert!(
+            keeper_row().archived > before,
+            "a finished turn whose archive grew left archived where it was"
         );
     }
 }
