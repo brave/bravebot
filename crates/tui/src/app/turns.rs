@@ -340,6 +340,29 @@ pub(super) fn was_stopped(
 
 /// Whether a queued command line ends the goal, or sets, pauses or clears one: `/exit`, `/clear`
 /// and `/goal` in any form.
+fn consolidation_prompt(session: &Session) -> Option<String> {
+    let slug = session.bot_slug()?;
+    let data = super::bot::data_folder_of()?;
+    let row = bravebot_agent::bots::list(&data)
+        .rows
+        .into_iter()
+        .find(|row| row.slug == slug)?;
+    let definition = row.definition.as_deref()?;
+    bravebot_agent::bots::consolidation_turn(definition, bravebot_agent::bots::AFTER_COMPACTION)
+        .ok()
+}
+
+fn carry_over_prompt(session: &Session) -> Option<String> {
+    let slug = session.bot_slug()?;
+    let data = super::bot::data_folder_of()?;
+    let row = bravebot_agent::bots::list(&data)
+        .rows
+        .into_iter()
+        .find(|row| row.slug == slug)?;
+    let definition = row.definition.as_deref()?;
+    bravebot_agent::bots::carry_over_turn(slug, definition).ok()
+}
+
 fn ends_or_changes_a_goal(line: &str) -> bool {
     let line = line.trim();
     line == EXIT_COMMAND || line == CLEAR_COMMAND || argument_to(line, GOAL_COMMAND).is_some()
@@ -359,6 +382,24 @@ pub(super) fn next_after_a_turn(
 ) -> io::Result<Option<(String, Wrote)>> {
     if session.is_quitting() {
         return Ok(None);
+    }
+    if let Some(prompt) = session
+        .take_consolidation()
+        .then(|| consolidation_prompt(session))
+        .flatten()
+    {
+        session.begin_a_drivers_turn(prompt.clone());
+        session.note(t!(bots_asked_to_update));
+        return Ok(Some((prompt, Wrote::Consolidation)));
+    }
+    // Recording the finished turn already cleared the consolidating flag and left this skip.
+    if !session.take_skipped_carry_over()
+        && session.take_carry_over()
+        && let Some(prompt) = carry_over_prompt(session)
+    {
+        session.begin_a_drivers_turn(prompt.clone());
+        session.note(t!(bots_asked_to_update));
+        return Ok(Some((prompt, Wrote::Consolidation)));
     }
     if let Some(queued) = session.send_queued() {
         return Ok(Some((queued, Wrote::ThePerson)));
@@ -1428,6 +1469,9 @@ pub(super) enum Wrote {
     /// key before the turn began. No `@path` in it vouches for a file, as with [`Wrote::TheDriver`],
     /// and the planner is told the words are the voice model's.
     AVoiceModel,
+    /// The consolidation or carry-over turn. The flag is raised only once the bot gate has
+    /// accepted the prompt, so a refusal does not tag the next line the person types.
+    Consolidation,
 }
 
 /// Whose line the prompt `App::submit` was handed is, which decides whether a `@path` in it
@@ -1619,7 +1663,10 @@ pub(super) fn the_turn_task(
         // Taken too, so a pending driver prompt is not left for the next turn.
         let _ = session.take_driver_prompt();
         task = task.from_a_voice_task();
-    } else if session.take_driver_prompt() || wrote == Wrote::TheDriver {
+    } else if session.take_driver_prompt()
+        || wrote == Wrote::TheDriver
+        || wrote == Wrote::Consolidation
+    {
         task = task.written_by_the_driver();
     }
     if std::mem::take(&mut session.board_release) {
@@ -1627,6 +1674,11 @@ pub(super) fn the_turn_task(
     }
     if let Some(retry) = session.confirmed_retry.take() {
         task = task.retry_board_task(retry);
+    }
+    if wrote == Wrote::Consolidation {
+        session.begin_consolidation();
+        task =
+            task.composed_rather_than_typed(bravebot_agent::conversation::Composed::Consolidation);
     }
     task = with_firing_watch(task, session);
     // The jobs the session keeps, so one started here is still running when the next turn begins
@@ -1695,7 +1747,7 @@ pub(super) fn named_by_the_person(
                 sessions: names.sessions(),
             }
         }
-        Wrote::TheDriver | Wrote::AVoiceModel => NamesRead {
+        Wrote::TheDriver | Wrote::AVoiceModel | Wrote::Consolidation => NamesRead {
             files: Vec::new(),
             sessions: Vec::new(),
         },
