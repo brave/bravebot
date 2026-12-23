@@ -3783,8 +3783,9 @@ impl Settings {
             .collect()
     }
 
-    /// Provider fields refused because the value held a substitution inside a longer string, by
-    /// the block's id. A refused `baseURL` drops the block, so this is the report of it.
+    /// Provider fields refused because the value held a reference this field does not read, inside
+    /// a longer string or as the whole value, by the block's id. A refused `baseURL` drops the
+    /// block, so this is the report of it.
     pub fn provider_value_faults(
         &self,
     ) -> &[(

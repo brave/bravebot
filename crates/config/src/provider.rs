@@ -891,7 +891,8 @@ pub(crate) fn refused_model_id(value: &str) -> Option<ValueFault> {
     }
 }
 
-/// A field whose value held a substitution inside a longer string.
+/// A field refused because the value held a reference this field does not read, inside a longer
+/// string or as the whole value.
 ///
 /// The value is not kept: a report names the field and nothing of what was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1201,7 +1202,8 @@ pub struct Provider {
     /// since a gateway that answers 401 says nothing about a line in a settings file.
     pub headers_refused: Vec<(String, HeaderFault)>,
     /// `options.apiKey`, `options.baseURL` or a model id refused because the value held a
-    /// substitution inside a longer string. The value is not kept.
+    /// reference this field does not read, inside a longer string or as the whole value. The value
+    /// is not kept.
     pub value_faults: Vec<(ValueField, ValueFault)>,
     /// The ids of a fetched roster this block offers and no others, where the block has a
     /// `whitelist`. `None` where it has none; `Some` of an empty list offers nothing.
@@ -3341,7 +3343,8 @@ pub(crate) fn account_models(
 /// already-resolved protocol, kept for a model that names none. `aliases` is set for a gateway and
 /// not for AWS. An AWS entry's model id is the key, and `modelID` and `id` do not replace it
 /// ([BACKEND-76](../../../docs/specs/backends.md#BACKEND-76)). The flag is set when a model key or
-/// the id a request would send holds a reference inside a longer value.
+/// the id a request would send holds a reference this field does not read, inside a longer string
+/// or as the whole value.
 fn models(
     value: Option<&serde_json::Value>,
     gateway_id: &str,

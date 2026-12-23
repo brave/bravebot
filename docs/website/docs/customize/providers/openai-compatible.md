@@ -219,9 +219,11 @@ expand to your profile directory (`HOME`, and `USERPROFILE` on Windows). `option
 does not expand `~`. Where both are written, `options.keyFile` is the file and the `{file:path}`
 is not read. After expansion the path has to be absolute. A path that is not, including `~` when
 no profile directory is set and `~user`, is refused the way a non-absolute `options.keyFile` is.
-`{env:` or `{file:` inside a longer `apiKey`, `baseURL` or model id is refused when the file is
-read. The field is not used, the rest of the block is, and `bravebot doctor` names the field and
-not the value.
+`{env:` or `{file:` inside a longer `apiKey` or model id is refused when the file is read, and
+so is a whole value of `{env:NAME}` or `{file:path}` used as a listed model id. The field is not
+used, the rest of the block is, and `bravebot doctor` names the field and not the value. The same
+forms in `baseURL`, and a whole value of `{file:path}` there, are refused the same way, and the
+block is not loaded. `bravebot doctor` names that block and the field, and not the value.
 
 A whole value of `{env:NAME}` in `options.baseURL` or in the top-level `model` key is read from
 that variable when a request needs the host or the model. The value of a host has to be an `http`

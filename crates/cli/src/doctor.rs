@@ -1816,9 +1816,18 @@ fn aws_session_line(answer: Result<(), bravebot_agent::backend::CredentialError>
 }
 
 /// The URL `doctor` gives for a gateway's endpoint for a reply, without the userinfo a `baseURL` may
-/// state.
+/// state. A whole-value `{env:NAME}` is read from the process environment.
 fn gateway_endpoint(provider: &bravebot_config::provider::Provider) -> String {
-    match provider.completion_url_in(|name| std::env::var(name).ok()) {
+    gateway_endpoint_in(provider, |name| std::env::var(name).ok())
+}
+
+/// [`gateway_endpoint`] through `lookup`. An unset variable, or a value that is not an `http` or
+/// `https` URL, is an empty endpoint: `doctor` names the field and sends nothing.
+fn gateway_endpoint_in(
+    provider: &bravebot_config::provider::Provider,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    match provider.completion_url_in(lookup) {
         Ok(url) => bravebot_config::provider::without_userinfo(&url),
         Err(_) => String::new(),
     }
@@ -6161,6 +6170,22 @@ mod tests {
             gateway_endpoint(&provider),
             "https://api.anthropic.com/v1/messages"
         );
+    }
+
+    /// A whole-value `{env:NAME}` host is the URL `doctor` names, and an unset variable is an empty
+    /// endpoint. The regression it rejects is printing the braces, or a URL when the variable holds
+    /// nothing.
+    #[test]
+    fn doctor_resolves_a_variable_host_and_leaves_an_unset_one_blank() {
+        let provider = configured_gateway(
+            r#"{"provider": {"gw": {"options": {"baseURL": "{env:CHOSEN_HOST}"}}}}"#,
+        );
+        assert_eq!(
+            gateway_endpoint_in(&provider, |name| (name == "CHOSEN_HOST")
+                .then(|| "https://user:sk-live-secret@gateway.invalid/v1".to_string())),
+            "https://gateway.invalid/v1/chat/completions"
+        );
+        assert_eq!(gateway_endpoint_in(&provider, |_| None), "");
     }
 
     /// CLI-7: the Brave backend's endpoints are reported without userinfo, for the premium host
