@@ -256,16 +256,27 @@ impl Session {
     /// added after `since_len` transcript entries, to hand back to the voice model after a
     /// delegated `run_task` completes.
     ///
-    /// The first reply, failure or stop the turn itself wrote is the one taken. Lines the voice
-    /// session recorded while the task ran are skipped, and so is anything a later turn wrote, such
-    /// as the reply to a typed prompt that was queued behind the task.
+    /// The last reply, failure or stop the task's own turn wrote is the one taken, since the
+    /// planner's narration before a tool call is recorded as an assistant entry ahead of its final
+    /// answer. The turn ends at the next prompt the person typed. Lines the voice session recorded
+    /// while the task ran are skipped, and so is anything a later turn wrote, such as the reply to a
+    /// typed prompt that was queued behind the task.
     ///
     /// The text of the entry is the planner's reply, which can hold content it read from files,
     /// the web or command output. At most [`VOICE_SUMMARY_MAX_CHARS`] characters of it are
     /// returned, followed by the catalog's notice when there was more.
     pub fn voice_task_summary_since(&self, since_len: usize) -> String {
         let slice = self.transcript.get(since_len..).unwrap_or(&[]);
-        for entry in slice.iter().filter(|entry| !entry.by_voice) {
+        // The turn's own prompt is the first entry, and the next typed prompt starts a later turn.
+        let own = match slice.split_first() {
+            Some((first, rest)) if first.speaker == Speaker::User => rest,
+            _ => slice,
+        };
+        let end = own
+            .iter()
+            .position(|entry| entry.speaker == Speaker::User && !entry.by_voice)
+            .unwrap_or(own.len());
+        for entry in own.iter().take(end).rev().filter(|entry| !entry.by_voice) {
             match entry.speaker {
                 Speaker::Assistant if !entry.text.trim().is_empty() => {
                     return capped_for_voice(entry.text.trim());
@@ -367,6 +378,30 @@ mod tests {
             format!("{} {notice}", "é".repeat(VOICE_SUMMARY_MAX_CHARS))
         );
         assert!(!summary.contains("tail"));
+    }
+
+    /// A task whose planner narrates before a tool call hands the voice model the final reply and
+    /// not the narration.
+    ///
+    /// Rejects a summary that takes the first assistant entry of the turn, which reads "Let me look
+    /// at the files" aloud as the result.
+    #[test]
+    fn the_summary_is_the_last_reply_of_the_turn_and_not_its_narration() {
+        let mut session = Session::new("none");
+        session.transcript.push(Entry::user("list the crates"));
+        session.transcript.push(Entry::assistant(
+            "Let me look at the files.".to_string(),
+            Vec::new(),
+        ));
+        session
+            .transcript
+            .push(Entry::assistant("Found 38 crates.".to_string(), Vec::new()));
+        session.transcript.push(Entry::user("and now this"));
+        session.transcript.push(Entry::assistant(
+            "Reply to the typed prompt.".to_string(),
+            Vec::new(),
+        ));
+        assert_eq!(session.voice_task_summary_since(0), "Found 38 crates.");
     }
 
     /// Rejects a failure or a stop whose text is handed to the voice model uncut, which the cap on

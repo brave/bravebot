@@ -31,8 +31,9 @@ pub(super) struct DelegatedVoiceTask {
 
 impl DelegatedVoiceTask {
     /// The text the person is asked about and the planner receives: the voice model's task, then
-    /// the tail of the conversation under a heading that says it came from audio.
-    pub(super) fn prompt(&self) -> String {
+    /// the tail of the conversation under a heading that says it came from audio. One text for
+    /// both, so the person approves what the planner is given.
+    pub(super) fn question(&self) -> String {
         crate::state::voice_task_prompt(&self.task, &self.said, self.said_cut)
     }
 }
@@ -140,7 +141,7 @@ pub(super) fn settle_voice_task(
 ) -> Option<(String, String)> {
     match crate::confirm::verdict(answer) {
         crate::confirm::Verdict::Run => {
-            let prompt = session.start_voice_task(delegated.prompt());
+            let prompt = session.start_voice_task(delegated.question());
             Some((delegated.call_id, prompt))
         }
         crate::confirm::Verdict::Decline => {
@@ -1539,8 +1540,33 @@ mod tests {
         );
     }
 
+    /// The question the person answers holds the voice model's task and the tail of the
+    /// conversation, and is the text a confirmed task's turn starts on.
+    ///
+    /// Rejects asking about the task alone while the planner is given the tail too, which shows the
+    /// person less than they approve.
+    #[test]
+    fn the_question_holds_the_tail_and_is_the_text_the_turn_starts_on() {
+        let (mut session, delegated, _sent) = a_session_asked_for("tidy up");
+        let delegated = DelegatedVoiceTask {
+            said: vec![bravebot_voice::Said {
+                by_person: true,
+                text: "remove the old build output".to_string(),
+            }],
+            ..delegated
+        };
+        let question = delegated.question();
+        assert!(question.starts_with("tidy up"), "{question}");
+        assert!(
+            question.contains("remove the old build output"),
+            "{question}"
+        );
+        let started = settle_voice_task(&mut session, delegated, crate::confirm::Answer::Approve);
+        assert_eq!(started.map(|(_, prompt)| prompt), Some(question));
+    }
+
     /// What the voice session records while a task runs is not the task's reply, and neither is the
-    /// reply to a prompt that ran after it: the summary is the first reply of the task's own turn.
+    /// reply to a prompt that ran after it: the summary is the last reply of the task's own turn.
     ///
     /// Rejects a summary that returns the last assistant entry, which is a spoken line or the reply
     /// to a queued typed prompt.

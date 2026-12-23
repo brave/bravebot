@@ -2554,7 +2554,7 @@ to a voice model and confirmed by the person, and not what it says. The request 
 message as a voice model's words from audio, confirmed by the person, and not as `typed` or as the
 program's own `driver` sentence.
 
-The reply that goes back to the voice model is the planner's first answer of the task's own turn,
+The reply that goes back to the voice model is the planner's last answer of the task's own turn,
 and not a line the voice session recorded while it ran or the reply to a prompt that ran after it.
 It can hold content the planner read. At most 2000 characters of it are sent, followed by a fixed notice when
 there was more, and the cut counts characters and reads none of them. It passes through the voice
@@ -2588,10 +2588,12 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_voice::session::a_task_result_is_withheld_when_the_session_has_no_policy`
 `verified-by: bravebot_tui::app::voice::the_planner_prompt_is_the_task_then_the_labelled_tail`
 `verified-by: bravebot_tui::app::voice::a_confirmed_voice_task_starts_the_turn_on_the_task_and_the_tail`
+`verified-by: bravebot_tui::app::voice::the_question_holds_the_tail_and_is_the_text_the_turn_starts_on`
 `verified-by: bravebot_tui::app::voice::a_cancel_while_a_task_is_held_drops_it_and_answers_both_calls`
 `verified-by: bravebot_tui::app::voice::a_cancel_stops_the_turn_of_a_voice_task_and_no_other`
 `verified-by: bravebot_tui::app::voice::a_task_asked_for_while_one_runs_is_answered_busy_and_starts_nothing`
 `verified-by: bravebot_tui::app::voice::the_summary_is_the_task_turns_own_reply_and_not_a_spoken_line_or_a_later_turn`
+`verified-by: bravebot_tui::state::voice::the_summary_is_the_last_reply_of_the_turn_and_not_its_narration`
 `verified-by: bravebot_voice::heard::the_tail_is_bounded_in_characters_and_keeps_the_newest_lines`
 `verified-by: bravebot_voice::heard::an_announcement_waits_for_a_quiet_moment_and_the_gap`
 `verified-by: bravebot_voice::heard::a_tool_result_goes_before_a_sentence_and_is_never_dropped`
