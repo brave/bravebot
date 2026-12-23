@@ -1355,6 +1355,7 @@ they read or the exact address, and nothing in the address.
 `verified-by: bravebot_tui::link_clicks::an_address_outside_the_assistants_words_is_not_a_link`
 `verified-by: bravebot_tui::link_clicks::an_address_in_a_table_cell_is_not_a_link`
 `verified-by: bravebot_tui::link_clicks::an_address_the_opener_would_refuse_is_not_a_link`
+`verified-by: bravebot_tui::link_clicks::a_long_markdown_address_loses_only_the_terminal_link_above_1024_bytes`
 `verified-by: bravebot_tui::link_clicks::a_markdown_label_cannot_redirect_a_click_or_add_a_second_target`
 `verified-by: bravebot_tui::link_clicks::unsupported_markdown_targets_do_not_link_the_label_or_emit_terminal_links`
 `verified-by: bravebot_tui::link_clicks::an_address_is_underlined_and_no_mark_reaches_the_terminal`

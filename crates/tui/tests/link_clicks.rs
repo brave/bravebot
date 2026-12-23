@@ -902,6 +902,13 @@ fn a_markdown_filename_is_one_visible_link_for_preview_edit_and_open() {
     let name = start + 4;
     let file = path("README.md", None);
     assert_eq!(session.laid.links, [Target::Path(file.clone())]);
+    // A terminal file URI would bypass the session's workspace checks.
+    assert!(
+        buffer
+            .content
+            .iter()
+            .all(|cell| !cell.symbol().contains("\x1b]8;"))
+    );
     for column in name..name + 9 {
         let cell = &buffer[(column, row)];
         assert!(cell.modifier.contains(Modifier::UNDERLINED));
@@ -927,6 +934,38 @@ fn a_markdown_filename_is_one_visible_link_for_preview_edit_and_open() {
     assert_eq!(session.listed_links(), [Target::Path(file)]);
 }
 
+/// The terminal repeats the URL in every linked cell. Bounding that cost must
+/// leave Bravebot's own click target intact on both sides of the limit.
+#[test]
+fn a_long_markdown_address_loses_only_the_terminal_link_above_1024_bytes() {
+    use ratatui::style::Modifier;
+    for length in [1024u16, 1025] {
+        let prefix = "https://example.test/";
+        let url = format!("{prefix}{}", "a".repeat(usize::from(length) - prefix.len()));
+        let (mut session, buffer) = drawn(vec![reply(&format!("[x]({url})"))], 1200, 12);
+        let (row, start) = find(&buffer, &url);
+        for column in start..start + length {
+            let cell = &buffer[(column, row)];
+            assert!(cell.modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(cell.symbol().contains("\x1b]8;"), length == 1024);
+        }
+        if length == 1025 {
+            assert!(
+                buffer
+                    .content
+                    .iter()
+                    .all(|cell| !cell.symbol().contains("\x1b]8;"))
+            );
+        }
+        assert_eq!(
+            ctrl_click(&mut session, row, start + length - 1),
+            opens(&url)
+        );
+    }
+}
+
+/// A model can choose a misleading label. Only the visible destination should decide
+/// where a click goes and how many targets the reply offers.
 #[test]
 fn a_markdown_label_cannot_redirect_a_click_or_add_a_second_target() {
     let (mut session, buffer) = drawn(
@@ -954,6 +993,8 @@ fn a_markdown_label_cannot_redirect_a_click_or_add_a_second_target() {
     assert_eq!(session.laid.links.len(), 2);
 }
 
+/// A refused destination must leave neither a clickable filename in the label
+/// nor an escape sequence that the terminal itself could follow.
 #[test]
 fn unsupported_markdown_targets_do_not_link_the_label_or_emit_terminal_links() {
     for target in [
