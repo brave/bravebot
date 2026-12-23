@@ -1167,7 +1167,7 @@ fn the_read_file_description_names_only_the_tools_the_list_holds() {
     let to_the_processor = "; give it to spawn_processor with a question";
     let to_edit = "; edit_file edits a cell by number";
     assert!(
-        full.contains(&format!("whoever vouched for it{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
+        full.contains(&format!("as not taking, comes back as a reference you cannot look at{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
         "a list holding both lost the words it had: {full}"
     );
     let output_of = |offered: &[bravebot_aichat::protocol::Tool]| {
@@ -1205,6 +1205,53 @@ fn the_read_file_description_names_only_the_tools_the_list_holds() {
         bare,
         full.replace(to_the_processor, "").replace(to_edit, "")
     );
+}
+
+/// TOOL-6, READ-5. The `read_file` description says a picture or PDF in a directory the user
+/// vouched for is attached for the model to look at, and that only another comes back as a
+/// reference it cannot look at, whichever tools the list holds. A description that calls every
+/// picture a reference nobody can look at tells the model to plan a processor step for a file it
+/// is shown directly.
+#[test]
+fn the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached() {
+    let attached = "in a directory the user vouched for is attached to the next message for you \
+                    to look at";
+    let reference = "comes back as a reference you cannot look at";
+    for gone in [
+        &[][..],
+        &["spawn_processor"][..],
+        &["edit_file"][..],
+        &["spawn_processor", "edit_file"][..],
+    ] {
+        let described = description_of(&the_table_without(gone), "read_file");
+        let pictures = described
+            .split("A picture or PDF")
+            .nth(1)
+            .and_then(|rest| rest.split("A .ipynb").next())
+            .unwrap_or_default();
+        assert!(
+            !pictures.is_empty(),
+            "without {gone:?}, no paragraph on pictures: {described}"
+        );
+        let at = pictures.find(attached);
+        let elsewhere = pictures.find(reference);
+        assert!(
+            at.is_some(),
+            "without {gone:?}, no attached case: {pictures}"
+        );
+        assert!(
+            elsewhere.is_some(),
+            "without {gone:?}, no reference case: {pictures}"
+        );
+        assert!(
+            at < elsewhere,
+            "without {gone:?}, the attached case comes after the reference: {pictures}"
+        );
+        assert!(
+            !pictures.contains("whoever vouched for it"),
+            "without {gone:?}, a vouch is still said to change nothing: {pictures}"
+        );
+    }
 }
 
 /// TOOL-6. The `contents_ref` argument of `write_file` says where a processor's answer may be
