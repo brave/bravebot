@@ -726,10 +726,6 @@ mod tests {
             std::os::unix::fs::symlink(runs.join("a.jsonl"), runs.join("in")).expect("link");
             assert!(Replay::read(&runs.join("in"), &state).is_some());
             // A pipe with no writer is refused and not waited on.
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "mkfifo makes the pipe the test reads; it is not a program bravebot starts"
-            )]
             let made = std::process::Command::new("mkfifo")
                 .arg(runs.join("pipe"))
                 .status();
