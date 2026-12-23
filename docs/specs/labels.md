@@ -28,7 +28,7 @@ guards:
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/turn.rs: 1
-      - crates/agent/src/workspace.rs: 47
+      - crates/agent/src/workspace.rs: 49
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
       - crates/agent/tests/workspace.rs: 48
@@ -113,7 +113,7 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
       - crates/agent/src/turn.rs: 13
-      - crates/agent/src/workspace.rs: 25
+      - crates/agent/src/workspace.rs: 38
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1
       - crates/tui/tests/sessions.rs: 4
