@@ -83,9 +83,9 @@ class MainActivity : ComponentActivity() {
             override fun openSettings() =
                 if (trouble() == ConnectionTrouble.NoSecureLock) settings.openLockSettings() else settings.openAppSettings()
         }
-        // A phone with no folder to open sessions in, such as one paired before the folder was asked for, or one
-        // killed between the two writes of a pairing, starts on the pairing screen, which has the field for it.
-        showPairing = phone.pairedAddress() == null || phone.workspace() == null
+        // A paired phone starts on the host's screens. One with no folder to open sessions in lists and joins
+        // sessions and is offered no New session, so it is not sent back to the pairing screen at every start.
+        showPairing = phone.pairedAddress() == null
         val hostModel = HostModel(
             said = said,
             rules = BindingsConnectionRules,
