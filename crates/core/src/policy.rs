@@ -4079,6 +4079,81 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.tree.swarm()
     }
 
+    /// The delegate this run is, or `None` for a turn's own run. Set only by [`Policy::within`]
+    /// from a spec the kernel built, so nothing a model or a server wrote reaches it.
+    pub fn delegate_id(&self) -> Option<crate::delegate::DelegateId> {
+        self.at
+    }
+
+    /// The record line for the context the next request carries: the context's
+    /// running label and the number of messages in it.
+    pub fn swarm_context_line(&self, round: usize, messages: usize) -> String {
+        crate::swarm_record::context_line(
+            &self.at.map(|id| id.to_string()).unwrap_or_default(),
+            round,
+            self.context_label(),
+            messages,
+        )
+    }
+
+    /// The record line for an answer: its label, and its words only where the label
+    /// is trusted, otherwise `reference` with no words.
+    ///
+    /// The choice is made from the label the kernel gave the answer. The words are read through
+    /// [`Policy::read_trusted_content`], which refuses an untrusted value, so no path here reads an
+    /// untrusted answer, and nothing branches on its bytes.
+    pub fn swarm_answer_line(
+        &mut self,
+        round: usize,
+        answer: &Labelled<String>,
+        reference: Option<&str>,
+        calls: &[crate::swarm_record::RecordedCall<'_>],
+    ) -> String {
+        let label = answer.label();
+        let text = if label.is_trusted() {
+            self.read_trusted_content("swarm_record", answer).ok()
+        } else {
+            None
+        };
+        crate::swarm_record::answer_line(
+            &self.at.map(|id| id.to_string()).unwrap_or_default(),
+            round,
+            label,
+            text.as_deref(),
+            reference,
+            calls,
+        )
+    }
+
+    /// Bound the next answer a replay hands the turn by the label a swarm record stored for it.
+    ///
+    /// A replayed answer is adopted as model output, so its label is the context's, which the
+    /// kernel computed. The record's label is an upper bound and never a source of one: the
+    /// context takes in the stored integrity and confidentiality the way it takes in anything else,
+    /// so the answer is labelled with the meet of the two (LABEL-7) and neither can raise the
+    /// other. What the stored label says was already so of the context the answer was written in,
+    /// so the context has not lost more than the recorded run lost.
+    ///
+    /// Takes the two halves of a label, read from a fixed table of words ([`Label::named`]) and
+    /// not from the answer's bytes.
+    pub fn bound_replayed_answer_by(&mut self, stored: Label) {
+        self.absorb(stored.integrity);
+        self.hold(
+            stored.confidentiality,
+            "a replayed answer was recorded as written with private content in its context",
+        );
+    }
+
+    /// Record that a line of a swarm run's record could not be written. The run goes on, so this
+    /// is the only trace of it.
+    pub fn record_swarm_record_failed(&mut self) {
+        self.allow(
+            "swarm_record",
+            "a line of the swarm run's record could not be written; the run goes on without it"
+                .to_string(),
+        );
+    }
+
     /// Hold the messages the delegates of this turn's team send each other to `characters`
     /// characters, from the person's `swarmMessageCharacters` setting (DELEGATE-46).
     ///

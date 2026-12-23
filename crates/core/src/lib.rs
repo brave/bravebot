@@ -73,6 +73,7 @@ pub mod slot;
 #[cfg(verus_keep_ghost)]
 mod spec;
 pub mod spelling;
+pub mod swarm_record;
 pub mod todo;
 pub mod tool_set;
 pub mod trust;

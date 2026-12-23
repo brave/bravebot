@@ -6657,6 +6657,13 @@ skill-named-without-its-slash = { $skill } was not loaded: that skill loads only
 # gate cannot be. The turn stops rather than goes on without a skill the person asked for. The skill
 # is its file's name, from a vouched-for source.
 turn-named-skill-not-shown = { $skill } was named but could not be shown to the planner
+# A delegate of a swarm run started with BRAVEBOT_SWARM_REPLAY asked for an answer and the record it
+# replays holds none left for it, or none for it at all. The delegate ends with this and sends nothing
+# to a model, so a replay never quietly becomes a live run.
+swarm-replay-exhausted = The swarm record being replayed holds no further answer for this delegate, so it was stopped and nothing was sent to a model
+# BRAVEBOT_SWARM_REPLAY names a file that is not a regular file under the swarm-runs directory of the
+# state directory, or that cannot be read. Delegates end with this and nothing is sent to a model.
+swarm-replay-unusable = The record named by BRAVEBOT_SWARM_REPLAY could not be used, so this delegate was stopped and nothing was sent to a model. A record must be a regular file in the swarm-runs directory of the state directory
 # A skill was loaded and asks the rest of the turn of a model of its own, over whatever the session
 # was running. Said because a switch nobody is told about is the person's money spent on a choice
 # they did not make.

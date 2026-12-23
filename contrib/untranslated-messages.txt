@@ -767,6 +767,8 @@ fr:status-time-file-wait-run
 fr:status-time-file-wait-search
 fr:status-time-file-wait-write-file
 fr:summary-model-unconfigured
+fr:swarm-replay-exhausted
+fr:swarm-replay-unusable
 fr:transcript-copy-block
 fr:trigger-added
 fr:trigger-bad-event

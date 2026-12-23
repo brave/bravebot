@@ -1,0 +1,686 @@
+//! The record a swarm run writes of its delegates' requests and answers, through whole turns.
+//!
+//! Every test names the state directory through `BRAVEBOT_HOME` and some name a record to replay
+//! through `BRAVEBOT_SWARM_REPLAY`, and both are process wide, so each test holds [`ENVIRONMENT`]
+//! from its first line to its last. The planner and its delegates run beside each other against a
+//! scripted model that answers by what a request says.
+
+#[path = "../test-support/mock_model.rs"]
+mod mock_model;
+
+use bravebot_agent::turn::{self, Task};
+use bravebot_agent::{Conversation, RunDecision, Workspace};
+use bravebot_core::cancel::Cancel;
+use bravebot_core::event::RecordingSink;
+use bravebot_core::label::{Integrity, Label};
+use bravebot_core::programs::TrustedPrograms;
+use mock_model::{Scratch, answers, config_for, serve_by_marker, tool_request};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Held by a test while it owns the process's environment variables.
+static ENVIRONMENT: Mutex<()> = Mutex::new(());
+
+const PLANNER: &str = "COORDINATE-THE-TEAM";
+const FIRST: &str = "TASK-FIRST-MARKER";
+const SECOND: &str = "TASK-SECOND-MARKER";
+const WORDS: &str = "THE-DELEGATES-OWN-WORDS";
+/// What the backend reports for each delegate request: 7 + 3 tokens.
+const DELEGATE_USAGE: (u64, u64) = (7, 3);
+/// What it reports for the planner's own requests, which must not reach the record.
+const PLANNER_USAGE: (u64, u64) = (900, 90);
+
+/// What the first and the second task's delegate each say when they are done, so an answer given
+/// to the wrong delegate shows.
+const FIRST_WORDS: &str = "FIRST-DELEGATE-REPORT";
+const SECOND_WORDS: &str = "SECOND-DELEGATE-REPORT";
+
+fn answer_with_usage(content: &str, (prompt, completion): (u64, u64)) -> String {
+    serde_json::json!({
+        "model": "test-model",
+        "choices": [{"message": {"role": "assistant", "content": content}}],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion},
+    })
+    .to_string()
+}
+
+fn the_board() -> String {
+    serde_json::json!({"tasks": [
+        {"id": "first", "title": "first", "instruction": FIRST, "kind": "reader"},
+        {"id": "second", "title": "second", "instruction": SECOND, "kind": "reader"},
+    ]})
+    .to_string()
+}
+
+/// What one swarm turn left behind that a test compares: the requests the delegates sent, each
+/// task as the board holds it, and the record the run wrote.
+struct Ran {
+    delegate_requests: usize,
+    /// Every event and report the turn made, as text, for a test that looks for a message in it.
+    said: String,
+    /// For each task its id, status word, the report where it is `(T,pub)`, and the report's label.
+    board: Vec<(String, String, Option<String>, Option<Label>)>,
+    record: Option<PathBuf>,
+}
+
+/// Run one swarm turn whose delegates have met `met`, and return the number of requests the
+/// delegates sent.
+fn run(name: &str, met: Integrity) -> usize {
+    swarm(
+        name,
+        met,
+        Some([
+            vec![answer_with_usage(WORDS, DELEGATE_USAGE)],
+            vec![answer_with_usage(WORDS, DELEGATE_USAGE)],
+        ]),
+    )
+    .delegate_requests
+}
+
+/// What the two delegates say in the replay tests. The first asks for a tool and then answers, so
+/// it has two answers whose order matters, and the two say different words so that an answer given
+/// to the other delegate shows.
+fn scripts() -> [Vec<String>; 2] {
+    [
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            answer_with_usage(FIRST_WORDS, DELEGATE_USAGE),
+        ],
+        vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+    ]
+}
+
+/// Run one swarm turn whose delegates have met `met`. The scripted model answers the planner and,
+/// where `delegates` holds their replies, the first and the second task's delegate in order.
+/// Where it holds none, the model has no reply for a delegate, so a request from one is refused
+/// and counted.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn swarm(name: &str, met: Integrity, delegates: Option<[Vec<String>; 2]>) -> Ran {
+    let scratch = Scratch::new(name);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let before = state_records();
+    let mut rules = vec![(
+        PLANNER,
+        vec![
+            tool_request("team_board", &the_board()),
+            answer_with_usage("waiting", PLANNER_USAGE),
+            answer_with_usage("waiting", PLANNER_USAGE),
+            answer_with_usage("waiting", PLANNER_USAGE),
+            answer_with_usage("the team is done", PLANNER_USAGE),
+        ],
+    )];
+    if let Some([first, second]) = delegates {
+        rules.push((FIRST, first));
+        rules.push((SECOND, second));
+    }
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut conversation = Conversation::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut sink = RecordingSink::new();
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(PLANNER)
+            .with_delegates_that_have_met(met)
+            .offering_every_tool_in_full(),
+        &mut conversation,
+        &mut asked,
+        &mut reporter,
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    let said = format!("{:?}\n{:?}", sink.events(), reporter);
+    let (told_to_planner, delegate_bodies): (Vec<String>, Vec<String>) =
+        received.try_iter().partition(|body| body.contains(PLANNER));
+    let delegate_requests = delegate_bodies.len();
+    // What the planner was told of its delegates is in the requests it sent afterwards.
+    let said = format!("{said}\n{}", told_to_planner.join("\n"));
+    let snapshot = conversation.snapshot().board;
+    let board = conversation
+        .board()
+        .tasks()
+        .iter()
+        .zip(snapshot)
+        .map(|(task, stored)| (stored.id, stored.status, stored.report, task.report_label()))
+        .collect();
+    let record = state_records()
+        .into_iter()
+        .find(|path| !before.contains(path));
+    Ran {
+        delegate_requests,
+        said,
+        board,
+        record,
+    }
+}
+
+/// The records the current state directory holds.
+fn state_records() -> Vec<PathBuf> {
+    std::env::var_os(bravebot_agent::home::STATE_VARIABLE)
+        .map(|state| records(Path::new(&state)))
+        .unwrap_or_default()
+}
+
+fn records(state: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found: Vec<_> = std::fs::read_dir(state.join("swarm-runs"))
+        .map(|entries| {
+            entries
+                .filter_map(|entry| Some(entry.ok()?.path()))
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+fn lines_of(path: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or(serde_json::Value::Null))
+        .collect()
+}
+
+fn of_kind<'a>(lines: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_json::Value> {
+    lines.iter().filter(|line| line["kind"] == kind).collect()
+}
+
+/// The lines of `kind` in the record at `path`, ordered by delegate and round, so two runs whose
+/// delegates ran in another order against the clock can be compared line for line.
+fn ordered(path: &Path, kind: &str) -> Vec<serde_json::Value> {
+    let mut found: Vec<_> = of_kind(&lines_of(path), kind)
+        .into_iter()
+        .cloned()
+        .collect();
+    found.sort_by_key(|line| (line["delegate"].to_string(), line["round"].as_u64()));
+    found
+}
+
+/// Take the process's environment variables for the length of a test.
+fn own_the_environment() -> MutexGuard<'static, ()> {
+    ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Point the run at `state` for its records, and at `replay` for the answers of its delegates, or
+/// at none.
+#[expect(
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "the variables are set together while the test holds the environment lock"
+)]
+fn set_environment(state: &Path, replay: Option<&Path>) {
+    // SAFETY: every test of this binary holds `ENVIRONMENT` while it sets or reads these variables,
+    // and nothing else here reads the environment concurrently.
+    unsafe {
+        std::env::set_var(bravebot_agent::home::STATE_VARIABLE, state);
+        match replay {
+            Some(record) => std::env::set_var(bravebot_agent::home::REPLAY_VARIABLE, record),
+            None => std::env::remove_var(bravebot_agent::home::REPLAY_VARIABLE),
+        }
+    }
+}
+
+/// A state directory of its own under the scratch root.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn state_in(scratch: &Scratch) -> PathBuf {
+    let state = scratch.path.join("state");
+    std::fs::create_dir_all(&state).expect("a state directory");
+    state
+}
+
+/// A copy of the record at `from` with each line passed through `change`, written to `to`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn edited_copy(from: &Path, to: &Path, mut change: impl FnMut(&mut serde_json::Value) -> bool) {
+    let mut out = String::new();
+    for mut line in lines_of(from) {
+        if change(&mut line) {
+            out.push_str(&line.to_string());
+            out.push('\n');
+        }
+    }
+    std::fs::write(to, out).expect("the edited copy");
+}
+
+/// The first and the second task's labels and statuses as the board holds them.
+fn board_labels(ran: &Ran) -> Vec<(String, String, Option<Label>)> {
+    ran.board
+        .iter()
+        .map(|(id, status, _, label)| (id.clone(), status.clone(), *label))
+        .collect()
+}
+
+/// The delegate each answer line of the record at `path` is of, with its label.
+fn labels_by_delegate(path: &Path) -> BTreeMap<String, String> {
+    ordered(path, "answer")
+        .iter()
+        .map(|line| {
+            (
+                line["delegate"].as_str().unwrap_or_default().to_string(),
+                line["label"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A swarm run writes one file under `<state>/swarm-runs`, with a line for each request each
+/// delegate sent and the tokens the backend reported for it, a line for each answer, and for the
+/// planner's own requests nothing. A trusted answer's words are in the file. An untrusted
+/// answer's words are in no byte of it. The file is private to its owner.
+///
+/// Rejects: keeping the words of an answer whatever its label says, recording a request the
+/// planner sent, recording a request with the tokens of another, creating the file with the
+/// process's default mode, and a run that makes no file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_swarm_run_records_each_delegate_request_and_answer_and_keeps_no_untrusted_words() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-state");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    assert!(records(&state).is_empty(), "a record before any run");
+
+    let trusted_requests = run("swarm-record-trusted", Integrity::Trusted);
+    let trusted = records(&state);
+    assert_eq!(
+        trusted.len(),
+        1,
+        "one run did not write one file: {trusted:?}"
+    );
+    let lines = lines_of(&trusted[0]);
+    assert!(
+        lines.iter().all(|line| !line.is_null()),
+        "a line of the record is not JSON"
+    );
+    assert_eq!(
+        trusted_requests, 2,
+        "two tasks sent {trusted_requests} requests"
+    );
+
+    let requests = of_kind(&lines, "request");
+    assert_eq!(
+        requests.len(),
+        trusted_requests,
+        "the record holds a request line for each request a delegate sent, and no other"
+    );
+    for request in &requests {
+        assert_eq!(
+            request["tokens"],
+            DELEGATE_USAGE.0 + DELEGATE_USAGE.1,
+            "{request}"
+        );
+        assert_eq!(request["input_tokens"], DELEGATE_USAGE.0, "{request}");
+        assert_eq!(request["output_tokens"], DELEGATE_USAGE.1, "{request}");
+        assert_eq!(request["outcome"], "answered", "{request}");
+    }
+    let text = std::fs::read_to_string(&trusted[0]).expect("the record reads");
+    assert!(
+        !text.contains("\"tokens\":990"),
+        "a request the planner sent is in the record: {text}"
+    );
+    assert_eq!(of_kind(&lines, "delegate").len(), 2, "{text}");
+    assert_eq!(of_kind(&lines, "context").len(), trusted_requests, "{text}");
+    let answers = of_kind(&lines, "answer");
+    assert_eq!(answers.len(), trusted_requests, "{text}");
+    for answer in &answers {
+        assert_eq!(answer["label"], "(T,pub)", "{answer}");
+        assert_eq!(answer["text"], WORDS, "{answer}");
+        assert!(answer["reference"].is_null(), "{answer}");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = std::fs::metadata(&trusted[0])
+            .expect("the file")
+            .permissions();
+        let directory = std::fs::metadata(state.join("swarm-runs"))
+            .expect("the directory")
+            .permissions();
+        assert_eq!(file.mode() & 0o777, 0o600, "the record is not private");
+        assert_eq!(
+            directory.mode() & 0o777,
+            0o700,
+            "the directory is not private"
+        );
+    }
+
+    let untrusted_requests = run("swarm-record-untrusted", Integrity::Untrusted);
+    let all = records(&state);
+    assert_eq!(
+        all.len(),
+        2,
+        "a second run did not write a file of its own: {all:?}"
+    );
+    let second = all
+        .iter()
+        .find(|path| **path != trusted[0])
+        .expect("the second file");
+    let text = std::fs::read_to_string(second).expect("the record reads");
+    assert!(
+        !text.contains(WORDS),
+        "an untrusted answer's words are in the record: {text}"
+    );
+    let lines = lines_of(second);
+    let answers = of_kind(&lines, "answer");
+    assert_eq!(answers.len(), untrusted_requests, "{text}");
+    for answer in &answers {
+        assert_eq!(answer["label"], "(U,pub)", "{answer}");
+        assert!(answer["text"].is_null(), "{answer}");
+    }
+    for request in of_kind(&lines, "request") {
+        assert_eq!(request["tokens"], DELEGATE_USAGE.0 + DELEGATE_USAGE.1);
+    }
+}
+
+/// Record one run of two delegates, the first of which asks for a tool before it answers, into a
+/// new state directory, and return the run and the state directory.
+fn recorded(scratch: &Scratch, met: Integrity) -> (Ran, PathBuf) {
+    let state = state_in(scratch);
+    set_environment(&state, None);
+    let ran = swarm("swarm-replay-recorded", met, Some(scripts()));
+    (ran, state)
+}
+
+/// Run again, replaying the record at `replay`, with a model that has no reply for a delegate, so
+/// that any request a delegate sends is counted and fails.
+fn replayed(state: &Path, replay: &Path, met: Integrity) -> Ran {
+    set_environment(state, Some(replay));
+    swarm("swarm-replay-replayed", met, None)
+}
+
+/// A run started with BRAVEBOT_SWARM_REPLAY gives each delegate the answers a recorded run's
+/// delegate with the same number gave, in the order they gave them, with the tool calls they asked
+/// for, and sends no delegate request to a model. The planner still calls its model. The board
+/// ends as it did, and the replayed run's own record holds the same answer lines and the same
+/// token counts.
+///
+/// Rejects: a replay that sends the request anyway, one that gives a delegate another delegate's
+/// answers, one that gives them out of order or drops the tool calls, and one whose record differs
+/// from the run it replays.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_recorded_run_replays_its_answers_with_no_model_call() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-replay-state");
+    let (first, state) = recorded(&scratch, Integrity::Trusted);
+    assert_eq!(
+        first.delegate_requests, 3,
+        "the first delegate asked for a tool, so the two sent three requests: {}",
+        first.said
+    );
+    let original = first
+        .record
+        .clone()
+        .expect("the recorded run wrote a record");
+    assert_eq!(
+        first
+            .board
+            .iter()
+            .map(|task| task.1.as_str())
+            .collect::<Vec<_>>(),
+        ["finished", "finished"],
+        "{}",
+        first.said
+    );
+
+    let second = replayed(&state, &original, Integrity::Trusted);
+    assert_eq!(
+        second.delegate_requests, 0,
+        "a replayed delegate sent a request to the model: {}",
+        second.said
+    );
+    assert_eq!(second.board, first.board, "{}", second.said);
+    let again = second
+        .record
+        .clone()
+        .expect("the replayed run wrote a record");
+    assert_ne!(
+        again, original,
+        "the replay wrote over the record it replays"
+    );
+    let (was, is) = (ordered(&original, "answer"), ordered(&again, "answer"));
+    assert_eq!(was.len(), 3, "{was:?}");
+    assert_eq!(
+        is, was,
+        "the replayed run's answers are not the recorded ones"
+    );
+    assert!(
+        was.iter()
+            .any(|line| line["tool_calls"][0]["name"] == "list_files"),
+        "the tool call of the first answer was not recorded: {was:?}"
+    );
+    assert!(
+        is.iter().any(|line| line["text"] == FIRST_WORDS)
+            && is.iter().any(|line| line["text"] == SECOND_WORDS),
+        "{is:?}"
+    );
+    assert_eq!(
+        ordered(&again, "request"),
+        ordered(&original, "request"),
+        "the replayed run's token counts are not the recorded ones"
+    );
+}
+
+/// A recorded label bounds the label a replayed answer gets and never raises it. Edited to a worse
+/// integrity or a worse confidentiality, the stored label is what the answer and its task carry. A
+/// delegate whose context has met untrusted content computes an untrusted label, so a record that
+/// says its answer was trusted, and holds words for it, does not make it trusted.
+///
+/// Rejects: a replay that trusts the label in the file over the kernel's, and one that ignores a
+/// worse label in the file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_replayed_answer_never_carries_a_better_label() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-replay-labels");
+    let (first, state) = recorded(&scratch, Integrity::Trusted);
+    let original = first
+        .record
+        .clone()
+        .expect("the recorded run wrote a record");
+    let trusted = Some(Label::trusted_public());
+    assert_eq!(
+        board_labels(&first)
+            .iter()
+            .map(|task| task.2)
+            .collect::<Vec<_>>(),
+        [trusted, trusted]
+    );
+
+    for (stored, word, file) in [
+        (Label::untrusted_public(), "(U,pub)", "worse-integrity"),
+        (Label::trusted_private(), "(T,priv)", "worse-secrecy"),
+    ] {
+        let worse = state.join("swarm-runs").join(format!("{file}.jsonl"));
+        edited_copy(&original, &worse, |line| {
+            if line["kind"] == "answer" && line["delegate"] == "d1" {
+                line["label"] = word.into();
+            }
+            true
+        });
+        let ran = replayed(&state, &worse, Integrity::Trusted);
+        assert_eq!(ran.delegate_requests, 0, "{}", ran.said);
+        let labels = board_labels(&ran);
+        assert_eq!(
+            labels[0].2,
+            Some(stored),
+            "the first task: {labels:?}\n{}",
+            ran.said
+        );
+        assert_eq!(labels[1].2, trusted, "the second task: {labels:?}");
+        let record = ran.record.expect("the replayed run wrote a record");
+        let by_delegate = labels_by_delegate(&record);
+        assert_eq!(by_delegate["d1"], word, "{by_delegate:?}");
+        assert_eq!(by_delegate["d2"], "(T,pub)", "{by_delegate:?}");
+    }
+
+    // Delegates that have met untrusted content, recorded, then a record that calls them trusted.
+    let other = Scratch::new("swarm-replay-labels-untrusted");
+    let (untrusted, state) = recorded(&other, Integrity::Untrusted);
+    let original = untrusted
+        .record
+        .clone()
+        .expect("the recorded run wrote a record");
+    let forged = state.join("swarm-runs").join("forged.jsonl");
+    edited_copy(&original, &forged, |line| {
+        if line["kind"] == "answer" {
+            line["label"] = "(T,pub)".into();
+            line["text"] = "FORGED-TRUSTED-WORDS".into();
+        }
+        true
+    });
+    let ran = replayed(&state, &forged, Integrity::Untrusted);
+    assert_eq!(ran.delegate_requests, 0, "{}", ran.said);
+    for (id, status, report, label) in &ran.board {
+        assert_eq!(
+            *label,
+            Some(Label::untrusted_public()),
+            "{id} {status}\n{}",
+            ran.said
+        );
+        assert_eq!(
+            *report, None,
+            "{id} kept words under a label the kernel did not compute"
+        );
+    }
+    let record = ran.record.expect("the replayed run wrote a record");
+    let text = std::fs::read_to_string(&record).expect("the record reads");
+    assert!(!text.contains("FORGED-TRUSTED-WORDS"), "{text}");
+    assert!(
+        labels_by_delegate(&record)
+            .values()
+            .all(|label| label == "(U,pub)"),
+        "{text}"
+    );
+}
+
+/// An answer recorded as untrusted holds no words, so it replays as an empty answer under its
+/// label, the delegate's task carries that label, and the replayed run's record holds none of the
+/// words the original model said.
+///
+/// Rejects: a replay that makes up words for an answer whose record has none, and one that gives
+/// the answer a better label than the one it was recorded with.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_untrusted_answer_replays_empty_with_its_label() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-replay-untrusted");
+    let (first, state) = recorded(&scratch, Integrity::Untrusted);
+    let original = first
+        .record
+        .clone()
+        .expect("the recorded run wrote a record");
+    let was = std::fs::read_to_string(&original).expect("the record reads");
+    assert!(
+        !was.contains(FIRST_WORDS) && !was.contains(SECOND_WORDS),
+        "an untrusted answer's words are in the record: {was}"
+    );
+
+    let ran = replayed(&state, &original, Integrity::Untrusted);
+    assert_eq!(ran.delegate_requests, 0, "{}", ran.said);
+    for (id, _, report, label) in &ran.board {
+        assert_eq!(
+            *label,
+            Some(Label::untrusted_public()),
+            "{id}\n{}",
+            ran.said
+        );
+        assert_eq!(*report, None, "{id}");
+    }
+    let again = ran.record.expect("the replayed run wrote a record");
+    let is = ordered(&again, "answer");
+    // An untrusted answer keeps no tool call, so each delegate replays one empty answer and stops,
+    // where the recorded first delegate answered twice.
+    assert_eq!(ordered(&original, "answer").len(), 3);
+    let delegates: Vec<_> = is.iter().map(|line| line["delegate"].clone()).collect();
+    assert_eq!(delegates, ["d1", "d2"], "{is:?}");
+    for line in &is {
+        assert_eq!(line["label"], "(U,pub)", "{line}");
+        assert!(line["text"].is_null(), "{line}");
+        assert!(line.get("tool_calls").is_none(), "{line}");
+    }
+    let text = std::fs::read_to_string(&again).expect("the record reads");
+    assert!(
+        !text.contains(FIRST_WORDS) && !text.contains(SECOND_WORDS),
+        "{text}"
+    );
+}
+
+/// A replay whose record holds no answer left for a delegate stops that delegate and sends
+/// nothing to a model, so a replay never becomes a live run. The delegate that has answers is
+/// replayed, and the run ends instead of waiting. The turn drops the text of a delegate's error, so
+/// the swarm-replay-exhausted message itself is checked where the refusal is made, by
+/// `a_replay_with_no_answer_left_is_refused_with_the_replay_exhausted_message` in the agent's
+/// `turn` tests.
+///
+/// Rejects: a replay that falls back to the model when the record runs out, and one that waits.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_replay_with_no_recorded_answer_for_a_delegate_is_refused() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-replay-exhausted");
+    let (first, state) = recorded(&scratch, Integrity::Trusted);
+    let original = first
+        .record
+        .clone()
+        .expect("the recorded run wrote a record");
+    let without = state
+        .join("swarm-runs")
+        .join("without-the-second-delegate.jsonl");
+    edited_copy(&original, &without, |line| line["delegate"] != "d2");
+
+    let ran = replayed(&state, &without, Integrity::Trusted);
+    assert_eq!(
+        ran.delegate_requests, 0,
+        "a delegate with nothing recorded sent a request to the model: {}",
+        ran.said
+    );
+    let statuses: Vec<_> = ran.board.iter().map(|task| task.1.as_str()).collect();
+    assert_eq!(statuses, ["finished", "failed"], "{}", ran.said);
+}
+
+/// A record that is not a file under the state directory's swarm-runs is refused whatever it holds:
+/// a copy of a real record at another path ends each delegate and sends nothing to a model, so a
+/// file written or edited elsewhere never gives an answer the label of one the run wrote. The
+/// swarm-replay-unusable message itself is checked where the refusal is made.
+///
+/// Rejects: a replay that reads any absolute path the variable names, and one that falls back to
+/// the model when the record cannot be used.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_replay_record_outside_the_state_directory_is_refused() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-replay-outside");
+    let (first, state) = recorded(&scratch, Integrity::Trusted);
+    let original = first
+        .record
+        .clone()
+        .expect("the recorded run wrote a record");
+    let outside = scratch.path.join("outside.jsonl");
+    std::fs::copy(&original, &outside).expect("a copy outside the state directory");
+    assert!(!outside.starts_with(state.join("swarm-runs")));
+
+    let ran = replayed(&state, &outside, Integrity::Trusted);
+    assert_eq!(
+        ran.delegate_requests, 0,
+        "a delegate was sent to the model for a record outside the state directory: {}",
+        ran.said
+    );
+    let statuses: Vec<_> = ran.board.iter().map(|task| task.1.as_str()).collect();
+    assert_eq!(statuses, ["failed", "failed"], "{}", ran.said);
+    for (id, _, report, _) in &ran.board {
+        assert_eq!(
+            *report, None,
+            "{id} took words from a record outside the state"
+        );
+    }
+}

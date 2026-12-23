@@ -256,6 +256,9 @@ ending, and for the last two that the task should be split into smaller replies 
 Each [checkout](../customize/agents.md#a-checkout-of-its-own) made for a delegate, and each one
 removed, is recorded as well.
 
+The trail has no entry for a delegate's requests. A run with `swarm` on writes them, with each
+answer's label and the token counts, to a [swarm run record](swarm-run-record.md).
+
 ## The model a processor ran on is recorded
 
 Each processor call, in a turn and in a manifest run, gets a `processor_model` line before its request
