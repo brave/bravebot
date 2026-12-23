@@ -199,6 +199,7 @@ fn a_key_file_that_gives_no_key_is_said_with_its_reason_and_a_key_read_from_a_fi
     use bravebot_config::provider::KeyFileFault;
     for fault in [
         KeyFileFault::NotAbsolute,
+        KeyFileFault::NotText,
         KeyFileFault::Unreadable,
         KeyFileFault::TooLarge,
         KeyFileFault::Empty,

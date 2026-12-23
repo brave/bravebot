@@ -1544,7 +1544,13 @@ fn gateway(
                     }
                 }
                 Some(Reference::File(path)) => {
-                    let expanded = provider::expand_file_reference(&path, |name| lookup(name));
+                    // Import writes the path and does not read the file. A profile directory that
+                    // is not text is not a directory, so the path stays relative and is declined
+                    // the way a missing one is. The request that later reads the file says why.
+                    let expanded = provider::expand_file_reference(&path, |name| {
+                        lookup(name).ok_or(std::env::VarError::NotPresent)
+                    })
+                    .unwrap_or(path.clone());
                     key = Key::File(if std::path::Path::new(&expanded).is_absolute() {
                         expanded
                     } else {

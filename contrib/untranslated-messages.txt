@@ -285,6 +285,7 @@ fr:fetch-private-value
 fr:gateway-key-file-empty
 fr:gateway-key-file-not-a-key
 fr:gateway-key-file-not-absolute
+fr:gateway-key-file-not-text
 fr:gateway-key-file-too-large
 fr:gateway-key-file-unreadable
 fr:hover-panel-close-peek

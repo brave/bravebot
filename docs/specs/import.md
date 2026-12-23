@@ -216,7 +216,7 @@ whole-value `{env:NAME}`, is not offered. A host that holds `{env:` or `{file:` 
 value is not offered, because this program makes no substitution inside a longer value and would
 send its requests nowhere. It is listed as left ([IMPORT-4](#IMPORT-4)). A whole-value
 `{env:NAME}` is written as `options.baseURL` and resolved when a request needs the host
-([BACKEND-77](backends.md#BACKEND-77)).
+([BACKEND-80](backends.md#BACKEND-80)).
 
 **An entry with no `npm` is read as opencode reads it.** opencode serves `cohere`, `google`,
 `google-vertex` and `google-vertex-anthropic` through their own SDKs when the entry names none, and

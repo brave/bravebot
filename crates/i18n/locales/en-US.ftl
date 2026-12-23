@@ -770,6 +770,7 @@ doctor-gateway-token-key-file-unusable =
 # sentence per fault, said the same way by a refused request, `doctor`, `auth status` and the window.
 # None holds the path or any text of the file.
 gateway-key-file-not-absolute = is not an absolute path
+gateway-key-file-not-text = names a profile directory whose value is not text
 gateway-key-file-unreadable = is missing, is not a regular file, or cannot be read as text
 gateway-key-file-too-large = holds more than 4,096 bytes
 gateway-key-file-empty = holds nothing but whitespace

@@ -2561,6 +2561,7 @@ pub fn key_file_fault_said(fault: bravebot_config::provider::KeyFileFault) -> &'
     use bravebot_config::provider::KeyFileFault;
     match fault {
         KeyFileFault::NotAbsolute => t!(gateway_key_file_not_absolute),
+        KeyFileFault::NotText => t!(gateway_key_file_not_text),
         KeyFileFault::Unreadable => t!(gateway_key_file_unreadable),
         KeyFileFault::TooLarge => t!(gateway_key_file_too_large),
         KeyFileFault::Empty => t!(gateway_key_file_empty),

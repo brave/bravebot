@@ -4748,6 +4748,7 @@ mod tests {
         let mut sentences = Vec::new();
         for fault in [
             KeyFileFault::NotAbsolute,
+            KeyFileFault::NotText,
             KeyFileFault::Unreadable,
             KeyFileFault::TooLarge,
             KeyFileFault::Empty,

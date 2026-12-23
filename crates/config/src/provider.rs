@@ -918,32 +918,50 @@ pub enum ValueFault {
 /// The profile directory `~` in a `{file:path}` stands for.
 ///
 /// `HOME`, then `USERPROFILE` on Windows, which is the profile a settings file is read from. Not
-/// `BRAVEBOT_HOME`: that variable moves this program's own state directory.
-pub(crate) fn profile_directory(
-    lookup: impl Fn(&str) -> Option<String>,
-) -> Option<std::path::PathBuf> {
-    crate::settings::PROFILE_VARIABLES.iter().find_map(|name| {
-        let value = lookup(name)?;
-        (!value.is_empty()).then(|| std::path::PathBuf::from(value))
-    })
+/// `BRAVEBOT_HOME`: that variable moves this program's own state directory. `Ok(None)` is no
+/// variable. `Err` is a value that is not text, which a text-only lookup would have dropped and
+/// then refused as a path that is not absolute.
+fn profile_directory(
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> Result<Option<std::path::PathBuf>, KeyFileFault> {
+    let mut not_text = false;
+    for name in crate::settings::PROFILE_VARIABLES {
+        match lookup(name) {
+            Ok(value) if !value.is_empty() => return Ok(Some(std::path::PathBuf::from(value))),
+            Ok(_) | Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => not_text = true,
+        }
+    }
+    if not_text {
+        Err(KeyFileFault::NotText)
+    } else {
+        Ok(None)
+    }
 }
 
 /// `path` with a leading `~` or `~/` replaced by the profile directory `lookup` names.
 ///
 /// `~user` is left as written. No profile variable leaves `~` in place, and the result is then not
-/// absolute.
-pub fn expand_file_reference(path: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
-    if path == "~" {
-        return profile_directory(lookup)
-            .map(|home| home.display().to_string())
-            .unwrap_or_else(|| path.to_string());
-    }
-    let Some(rest) = path.strip_prefix("~/") else {
-        return path.to_string();
+/// absolute. A profile directory that is not text is [`KeyFileFault::NotText`] rather than that
+/// relative path: the two causes are not the same refusal.
+pub(crate) fn expand_file_reference(
+    path: &str,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> Result<String, KeyFileFault> {
+    let tilde = if path == "~" {
+        None
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        Some(rest)
+    } else {
+        return Ok(path.to_string());
     };
     match profile_directory(lookup) {
-        Some(home) => home.join(rest).display().to_string(),
-        None => path.to_string(),
+        Ok(Some(home)) => Ok(match tilde {
+            Some(rest) => home.join(rest).display().to_string(),
+            None => home.display().to_string(),
+        }),
+        Ok(None) => Ok(path.to_string()),
+        Err(fault) => Err(fault),
     }
 }
 
@@ -1003,16 +1021,20 @@ impl KeyFile {
     /// name a file relative to wherever the program was started, which is not a place the person
     /// chose. `options.keyFile` does not expand `~`. A `{file:path}` does, and only here, through
     /// `lookup`: `~` and `~/` become the profile directory, and `~user` does not.
-    pub fn read(&self, lookup: impl Fn(&str) -> Option<String>) -> Result<Secret, KeyFileFault> {
+    pub fn read(
+        &self,
+        lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+    ) -> Result<Secret, KeyFileFault> {
         // A `{file:path}` written in `options.apiKey` keeps the braces until this read, so `~`
         // expands here. The same text in `options.keyFile` is a path, braces and all, and is
-        // refused below as any other path that is not absolute.
+        // refused below as any other path that is not absolute. A profile directory that is not
+        // text is refused here, before the path is judged absolute.
         let path = match self
             .from_api_key
             .then(|| file_reference(&self.written))
             .flatten()
         {
-            Some(inner) => expand_file_reference(inner, lookup),
+            Some(inner) => expand_file_reference(inner, lookup)?,
             None => self.written.clone(),
         };
         let path = std::path::PathBuf::from(path);
@@ -1042,6 +1064,8 @@ impl fmt::Debug for KeyFile {
 pub enum KeyFileFault {
     /// The value is not an absolute path.
     NotAbsolute,
+    /// A `{file:~/...}` named a profile directory whose value is not text.
+    NotText,
     /// The file is missing, is not a regular file, cannot be read, or is not text.
     Unreadable,
     /// The file holds more than 4,096 bytes.
@@ -2548,11 +2572,32 @@ impl Provider {
         self.credential_and_source(lookup).0
     }
 
+    /// [`Self::credential`] through a lookup that can say a value is not text.
+    ///
+    /// The text form treats that value as unset. A `{file:~/...}` key needs the difference: a
+    /// profile directory that is not text is refused as that, and one that is unset leaves the
+    /// path relative.
+    pub fn credential_reading(
+        &self,
+        lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+    ) -> Credential {
+        self.credential_and_source_reading(lookup).0
+    }
+
     /// The bearer token with the place it was found, for a report that names the place and never
     /// the value. `None` beside a credential that is not a token.
     pub fn credential_and_source(
         &self,
         lookup: impl Fn(&str) -> Option<String>,
+    ) -> (Credential, Option<Source>) {
+        self.credential_and_source_reading(|name| {
+            lookup(name).ok_or(std::env::VarError::NotPresent)
+        })
+    }
+
+    fn credential_and_source_reading(
+        &self,
+        lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     ) -> (Credential, Option<Source>) {
         if !self.names_a_credential() {
             // A service at the host compiled in for a known id refuses a request with no key, so a
@@ -2574,7 +2619,7 @@ impl Provider {
         let exported = self
             .env
             .iter()
-            .filter_map(|name| lookup(name))
+            .filter_map(|name| lookup(name).ok())
             .find_map(|mut value| {
                 let token = Secret::new(value.trim());
                 // The lookup handed over a `String` of its own and the trimmed token is a second
@@ -7225,6 +7270,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// PATH-002: a profile directory that is not text is refused as that, not as a path that is
+    /// not absolute. The text U+FFFD makes of the same bytes is a directory, and it is not sent
+    /// in place of the bytes.
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_directory_that_is_not_text_is_refused_apart_from_its_lookalike() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let bytes = vec![0x66, 0xff, 0x6f];
+        let not_text = |name: &str| {
+            if name == "HOME" {
+                Err(std::env::VarError::NotUnicode(
+                    std::ffi::OsString::from_vec(bytes.clone()),
+                ))
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        };
+        let provider = one(r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": "{file:~/key.txt}"
+            }}}}"#);
+        assert!(matches!(
+            provider.credential_reading(not_text),
+            Credential::KeyFileUnusable(KeyFileFault::NotText)
+        ));
+        let lookalike = |name: &str| {
+            (name == "HOME")
+                .then(|| "f\u{fffd}o".to_string())
+                .ok_or(std::env::VarError::NotPresent)
+        };
+        assert!(
+            !matches!(
+                provider.credential_reading(lookalike),
+                Credential::KeyFileUnusable(KeyFileFault::NotText)
+            ),
+            "the lossy rendering was refused as bytes that are not text"
+        );
+    }
+
     /// BACKEND-16: a whole-value `{env:NAME}` in `options.apiKey` names that variable. The braces
     /// are not stored as the token, and the variable is read when a request needs it.
     #[test]
@@ -7307,6 +7391,18 @@ mod tests {
             Credential::KeyFileUnusable(_)
         ));
         assert!(!format!("{provider:?}").contains("stale-api-key"));
+        // Both written: the file stays the credential, and the braces in apiKey are a refusal
+        // rather than a second token. Without the fault arm this value is stored as the key.
+        let beside = gateway_with(&[], Some("/tmp/a-key"), Some("Bearer {env:SECRET_TOKEN}"));
+        assert!(beside.key_file.is_some());
+        assert!(beside.api_key.is_none());
+        assert!(
+            beside
+                .value_faults
+                .contains(&(ValueField::ApiKey, ValueFault::Substitution))
+        );
+        assert!(!format!("{beside:?}").contains("SECRET_TOKEN"));
+        assert!(!format!("{beside:?}").contains("Bearer"));
     }
 
     /// BACKEND-80: `{env:` or `{file:` inside a longer `apiKey` or `baseURL` is refused when the
