@@ -685,9 +685,11 @@ definition). That includes typed lines, `/loop` ticks, `/goal` rounds and the tu
 composes. The name comes from the row the person chose, never from the line typed and never from a
 reply. A row whose definition does not resolve runs nothing and says so, naming the definition. A
 row that names no definition runs nothing and says so, naming the bot. A refusal before the turn
-is sent leaves the session idle and counts no turn. The prompt goes back into the box when the box
-is empty, and a picture staged with it goes back with the words, so the next Enter sends that
-prompt. A line already waiting stays in the queue, and the refused prompt is not placed there.
+is sent leaves the session idle and counts no turn. A prompt the person wrote goes back into the
+box when the box is empty, and a picture staged with it goes back with the words, so the next
+Enter sends that prompt. A prompt this program wrote is dropped: the entry it pushed is taken
+back, the finished turn's count returns, and the box and the queue are left as they were. A
+line already waiting stays in the queue, and the refused prompt is not placed there.
 When the box holds a draft, the draft stays and the prompt stays in the transcript, so the next
 Enter sends the draft. The refusal is not recorded as a stopped turn. A
 definition whose model needs a sign-in the machine has not made, or is written for a service that
@@ -726,6 +728,7 @@ the bot.
 `verified-by: bravebot_tui::app::actions::a_bot_definition_that_does_not_resolve_returns_the_prompt_and_leaves_the_session_idle`
 `verified-by: bravebot_tui::app::actions::a_draft_in_the_box_is_kept_when_a_bot_turn_is_refused`
 `verified-by: bravebot_tui::app::actions::a_queued_line_is_kept_when_a_bot_turn_is_refused_and_the_prompt_returns`
+`verified-by: bravebot_tui::app::actions::a_refused_carry_on_leaves_the_box_empty`
 
 <a id="BOT-11"></a>
 ### BOT-11: a conversation is recorded in the row, and either surface can continue it
