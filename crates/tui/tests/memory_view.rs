@@ -196,16 +196,26 @@ fn a_save_from_the_view_leaves_the_session_record_as_it_was() {
         named,
         "the save rewrote the untrusted record"
     );
-    assert_eq!(
+    let trusting = trust_everything(&folder);
+    let loaded = |home: Option<&Path>| {
         memory_view::load(
             &row(Some("keeper"), folder.to_str().unwrap(), Vec::new()),
             &folder,
-            &TrustStore::new(&folder),
-            Some(&home),
+            &trusting,
+            home,
         )
         .unwrap()
-        .standing,
-        Standing::Withheld
+        .standing
+    };
+    assert_eq!(
+        loaded(Some(&home)),
+        Standing::Withheld,
+        "a record that names the path was read as kept"
+    );
+    assert_eq!(
+        loaded(None),
+        Standing::Kept,
+        "withholding did not come from the record"
     );
 }
 

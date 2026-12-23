@@ -4636,7 +4636,12 @@ impl Session {
     /// [`Session::begin_turn`] pushed the prompt as a user entry and counted the turn. The prompt
     /// is this program's, so it does not return to the box, and a queued line or a draft stays.
     /// The system note the choice already wrote stays above the refusal.
+    ///
+    /// [`Session::begin_a_drivers_turn`] marked the next prompt as the driver's before the gate.
+    /// The turn task is the only reader of that mark, and a refused turn never reaches it, so the
+    /// mark is cleared here. Left set, the next line the person types would vouch for no file.
     pub(crate) fn drop_a_drivers_turn(&mut self) {
+        self.driver_prompt_pending = false;
         self.status = Status::Idle;
         self.started = None;
         self.clear_in_progress();

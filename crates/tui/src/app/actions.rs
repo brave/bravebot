@@ -1621,6 +1621,10 @@ mod tests {
             !held.session.consolidating_now(),
             "a refused consolidation left the next typed turn tagged as one"
         );
+        assert!(
+            !held.session.driver_prompt_is_pending(),
+            "a refused consolidation left the next typed line marked as the driver's"
+        );
         assert_ne!(begun, prompt);
     }
 
