@@ -892,6 +892,87 @@ fn path(name: &str, line: Option<u32>) -> bravebot_tui::text_links::PathRef {
 
 const WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// Herdr forwards a mouse press and release to the pane. The filename must look
+/// clickable before any pointer motion, even if the terminal shows no hyperlinks.
+#[test]
+fn a_markdown_filename_is_one_visible_link_for_preview_edit_and_open() {
+    use ratatui::style::Modifier;
+    let (mut session, buffer) = drawn(vec![reply("See [README.md](README.md).")], 80, 12);
+    let (row, start) = find(&buffer, "See README.md.");
+    let name = start + 4;
+    let file = path("README.md", None);
+    assert_eq!(session.laid.links, [Target::Path(file.clone())]);
+    for column in name..name + 9 {
+        let cell = &buffer[(column, row)];
+        assert!(cell.modifier.contains(Modifier::UNDERLINED));
+        assert!(
+            !cell
+                .modifier
+                .intersects(Modifier::SLOW_BLINK | Modifier::RAPID_BLINK)
+        );
+        assert_eq!(path_at(&session, row, column), Some(&file));
+    }
+    assert!(link_at(&session, row, name + 9).is_none());
+    click_with(&mut session, row, name, KeyModifiers::NONE);
+    assert_eq!(
+        session.take_the_click_due(std::time::Instant::now() + WAIT),
+        Some(file.clone())
+    );
+    session.last_click = None;
+    assert_eq!(
+        ctrl_click(&mut session, row, name + 8),
+        Action::EditFile(file.clone())
+    );
+    type_command(&mut session, "/open");
+    assert_eq!(session.listed_links(), [Target::Path(file)]);
+}
+
+#[test]
+fn a_markdown_label_cannot_redirect_a_click_or_add_a_second_target() {
+    let (mut session, buffer) = drawn(
+        vec![reply(
+            "[README.md](docs/other.md:9) [guide](https://example.test/a_(b))",
+        )],
+        100,
+        12,
+    );
+    let (row, label) = find(&buffer, "README.md (docs/other.md:9)");
+    assert!(link_at(&session, row, label).is_none());
+    let (_, file) = find(&buffer, "docs/other.md:9");
+    assert_eq!(
+        ctrl_click(&mut session, row, file),
+        Action::EditFile(path("docs/other.md", Some(9)))
+    );
+    let url = "https://example.test/a_(b)";
+    let (row, address) = find(&buffer, url);
+    assert!(
+        buffer[(address, row)]
+            .symbol()
+            .contains(&format!("\x1b]8;;{url}\x1b\\"))
+    );
+    assert_eq!(ctrl_click(&mut session, row, address), opens(url));
+    assert_eq!(session.laid.links.len(), 2);
+}
+
+#[test]
+fn unsupported_markdown_targets_do_not_link_the_label_or_emit_terminal_links() {
+    for target in [
+        "../secret.md",
+        "file:///tmp/x.md",
+        "javascript:alert(1)",
+        "https://a@b.test/x",
+    ] {
+        let (session, buffer) = drawn(vec![reply(&format!("[README.md]({target})"))], 100, 12);
+        assert!(session.laid.links.is_empty(), "{target}");
+        assert!(
+            !buffer
+                .content
+                .iter()
+                .any(|cell| cell.symbol().contains("\x1b]8;"))
+        );
+    }
+}
+
 /// A click on a path in a reply is not carried out at once: it waits for the time a second press
 /// would take, and then asks for the file at the line the path named.
 #[test]
@@ -1915,23 +1996,31 @@ fn the_shapes_the_link_tests_use() -> Vec<(String, Vec<&'static str>)> {
             "HTTP://EXAMPLE.TEST/A and https://example.test/a#frag".to_string(),
             vec!["HTTP://EXAMPLE.TEST/A", "https://example.test/a#frag"],
         ),
-        // The text of a markdown link ends where the target begins, so a link whose text is its
-        // target is two links and the text is not run together with the target.
+        (
+            "see [README.md](README.md)[docs/notes.md](docs/notes.md)".to_string(),
+            vec!["README.md", "docs/notes.md"],
+        ),
+        (
+            format!("see [the source]({long_path}:7)"),
+            vec!["crates/tui/src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lib.rs:7"],
+        ),
+        // A Markdown link contributes only its visible destination, never a second
+        // target picked out of its label.
         (
             "see [https://example.test/a](https://example.test/a) now".to_string(),
-            vec!["https://example.test/a", "https://example.test/a"],
+            vec!["https://example.test/a"],
         ),
         (
             "see [src/main.rs](src/main.rs) now".to_string(),
-            vec!["src/main.rs", "src/main.rs"],
+            vec!["src/main.rs"],
         ),
         (
             "see [main.rs](src/main.rs:12) now".to_string(),
-            vec!["main.rs", "src/main.rs:12"],
+            vec!["src/main.rs:12"],
         ),
         (
             "see [docs](https://example.test/docs) and [`src/code.rs`](src/code.rs) now".to_string(),
-            vec!["https://example.test/docs", "src/code.rs", "src/code.rs"],
+            vec!["https://example.test/docs", "src/code.rs"],
         ),
     ]
 }

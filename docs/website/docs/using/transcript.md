@@ -548,6 +548,11 @@ says what a click does and what does the same from the keyboard.
 | a file path in the assistant's words | shows the file at the end of the transcript, a moment later so a double click still selects the name | `/open 2`, or `/open` and the path |
 | a file path in the assistant's words, with ctrl held | opens the file in your editor, at the line the path gave | `/open edit 2`, or `/open edit` and the path |
 
+When a reply includes a Markdown link like `[README.md](README.md)`, you see one underlined
+`README.md`. Click the filename to preview it or Ctrl-click to open it in your editor. If the label
+differs, you see both, as in `guide (docs/guide.md)`. Click the underlined destination.
+You can also type `/open README.md` if your terminal keeps the click.
+
 A web address is underlined. A click without ctrl on one only selects, so a click cannot take you away
 from the session by accident. Terminals do not report the Cmd key, so the modifier is ctrl, and a
 terminal that keeps ctrl-click for its own menu never sends it. Shift or alt held with ctrl changes
@@ -558,9 +563,9 @@ quarantined block. The browser is the one your system opens for an address, star
 `xdg-open` or `rundll32` is.
 
 A path is a name with an extension, such as `src/main.rs`, `README.md:3` or
-`crates/tui/src/app.rs:120:5`, in a reply or in a span of code. It is not underlined, since whether it
-names a file is not known until it is opened. It has to name a file in the directory the session works
-in or one added with `/add-dir`. A `deny` rule against reading it is kept for the preview, under any
+`crates/tui/src/app.rs:120:5`, in a reply or in a span of code. A bare path works the same way
+as an explicit file link but has no underline until you hover over it. The file must be in the
+session directory or one added with `/add-dir`. A `deny` rule against reading it applies to the preview under any
 name the file has, and not for the editor, since your editor is the one that reads it. The preview
 shows the first lines, or the lines around `:12` when the path ends in a line number, numbered and
 drawn behind the bar that marks untrusted content whatever you have told bravebot about trusting the
