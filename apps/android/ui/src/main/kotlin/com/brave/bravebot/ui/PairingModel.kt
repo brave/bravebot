@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.PairingEnding
 import uniffi.bravebot_session_bindings.PairingInput
@@ -52,6 +53,8 @@ data class PairingFacts(
     val link: LinkState,
     /** The address of the host the phone is paired with, if it is. */
     val pairedAddress: String?,
+    /** The folder on the host that sessions started from this phone open in, as typed. */
+    val workspace: String = "",
 )
 
 /** What the invitation names, shown before the phone connects. */
@@ -71,6 +74,11 @@ data class ConnectedShown(val status: List<Run>, val addressLabel: List<Run>, va
 /** Everything the pairing screen draws, with every word already said. */
 data class PairingState(
     val text: String,
+    val workspace: String,
+    val workspaceLabel: List<Run>,
+    val workspaceHint: List<Run>,
+    /** The phone's settings, offered where they put right the line the screen says. */
+    val settings: List<Run>?,
     val invitationLabel: List<Run>,
     val hint: List<Run>,
     val host: HostShown?,
@@ -91,6 +99,7 @@ fun endingOf(result: PairingResult): PairingEnding = when (result) {
     PairingResult.NoSecureLock -> PairingEnding.NO_SECURE_LOCK
     PairingResult.InvitationUnreadable -> PairingEnding.INVITATION_UNREADABLE
     PairingResult.NoRoute -> PairingEnding.NO_ROUTE
+    PairingResult.NotAccepted -> PairingEnding.NOT_ACCEPTED
     PairingResult.LocalNetworkDenied -> PairingEnding.LOCAL_NETWORK_DENIED
     PairingResult.KeyUnavailable -> PairingEnding.KEY_UNAVAILABLE
     PairingResult.Failed -> PairingEnding.FAILED
@@ -114,6 +123,10 @@ fun pairingState(facts: PairingFacts, summary: InvitationSummary?, said: Said, r
     val screen = rules.screen(inputOf(facts, summary))
     return PairingState(
         text = facts.text,
+        workspace = facts.workspace,
+        workspaceLabel = words(PairingNote.WORKSPACE_LABEL),
+        workspaceHint = words(PairingNote.WORKSPACE_HINT),
+        settings = if (screen.settings) said.label(Label.OPEN_SETTINGS).runs() else null,
         invitationLabel = words(PairingNote.INVITATION_LABEL),
         hint = words(PairingNote.INVITATION_HINT),
         host = if (screen.host && summary != null) {
@@ -138,24 +151,26 @@ fun pairingState(facts: PairingFacts, summary: InvitationSummary?, said: Said, r
 /**
  * The pairing screen's state and what the person can do on it. The rules are the presenter's: this
  * holds only what is the platform's, which is the field's text, the permission request, and the
- * pairing itself, which [pairWith] does, calling its second argument with the code once the phone
- * has it. A pairing starts only on the step the rules give, so a held pairing is replaced only after
+ * pairing itself, which [pairWith] does with the invitation and the host's folder the person typed,
+ * calling its last argument with the code once the phone has it. A pairing starts only on the step the rules give, so a held pairing is replaced only after
  * the person says yes.
  */
 class PairingModel(
     private val said: Said,
     private val rules: PairingRules,
     private val read: (String) -> InvitationSummary?,
-    private val pairWith: suspend (String, (String) -> Unit) -> PairingResult,
+    private val pairWith: suspend (String, String, (String) -> Unit) -> PairingResult,
     private val security: DeviceSecurity,
     private val localNetwork: LocalNetworkAccess,
     private val pairedAddress: () -> String?,
+    keptWorkspace: () -> String,
+    private val openSettings: () -> Unit,
     private val onPaired: () -> Unit,
     private val scope: CoroutineScope,
     link: StateFlow<LinkState>,
 ) {
     private val facts = MutableStateFlow(
-        PairingFacts("", PairingProgress.Idle, security.hasSecureLock(), link.value, pairedAddress()),
+        PairingFacts("", PairingProgress.Idle, security.hasSecureLock(), link.value, pairedAddress(), keptWorkspace()),
     )
     private val shown = MutableStateFlow(render())
 
@@ -181,6 +196,17 @@ class PairingModel(
             shown.value = render()
         }
     }
+
+    fun typedWorkspace(text: String) {
+        synchronized(this) {
+            if (facts.value.progress is PairingProgress.Pairing) return
+            facts.update { it.copy(workspace = text) }
+            shown.value = render()
+        }
+    }
+
+    /** The person chose to open the phone's settings, where the line the screen says is put right. */
+    fun settings() = openSettings()
 
     /** Looks at the lock screen again, as when the person comes back from the settings that set one. */
     fun refresh() {
@@ -213,7 +239,7 @@ class PairingModel(
     }
 
     private fun step(choose: () -> PairingStep) {
-        val text = synchronized(this) {
+        val typed = synchronized(this) {
             when (val step = choose()) {
                 PairingStep.Nothing -> return
                 PairingStep.Ask -> {
@@ -227,14 +253,14 @@ class PairingModel(
                 PairingStep.Start -> {
                     // Marked at the tap, before the coroutine runs, so a second tap starts nothing.
                     progress(PairingProgress.Pairing(null))
-                    facts.value.text
+                    facts.value.text to facts.value.workspace
                 }
             }
         }
         scope.launch {
             val result = try {
                 if (localNetwork.granted() || localNetwork.request()) {
-                    pairWith(text) { code -> progress(PairingProgress.Pairing(code)) }
+                    pairWith(typed.first, typed.second.trim()) { code -> progress(PairingProgress.Pairing(code)) }
                 } else {
                     PairingResult.LocalNetworkDenied
                 }

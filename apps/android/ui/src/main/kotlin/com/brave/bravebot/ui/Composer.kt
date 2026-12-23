@@ -20,7 +20,9 @@ import androidx.compose.foundation.text.input.delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -28,6 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.brave.bravebot.core.ChatActions
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import uniffi.bravebot_session_bindings.ComposerControl
 
@@ -45,6 +48,8 @@ fun Composer(
 ) {
     val roles = LocalRoles.current
     val scope = rememberCoroutineScope()
+    // The presenter decides what a change to the text means, such as that the line about a refused send was about text that is no longer there.
+    LaunchedEffect(draft) { snapshotFlow { draft.text.toString() }.drop(1).collect { actions.edited() } }
     Column(modifier.fillMaxWidth().padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
         composer.note?.let { RunsText(it, Type.meta, roles.inkSecondary) }
         Row(
