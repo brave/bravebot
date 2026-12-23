@@ -2468,16 +2468,22 @@ fn report_a_failed_turn(
 /// credentials were not accepted, with the commands that replace or drop the premium key where the
 /// request carried it (BACKEND-37). The error's own text for it is the address and the status, which
 /// names no credential and no command, and an address can hold one. The sentence still says the
-/// status, as `(HTTP 401)`. A configured gateway's 404 is said as the terminal says it too: that the
+/// status, as `(HTTP 401)`. A sign-in AWS would not resolve, which has no status, is said as the
+/// terminal says it too, with the command that signs in to the AWS account again, in place of the
+/// AWS CLI's own words. A configured gateway's 404 is said as the terminal says it too: that the
 /// gateway has no endpoint for the model and account, with the status and what to check, in place of
-/// the address and the status. Every other failure keeps the error's own text, which for a missing
-/// gateway key or a refused flag says more than its category does.
+/// the address and the status. An account with no credit or at its spending limit (a 402, or a
+/// billing refusal the service reported) is said as the terminal says it as well. Every other
+/// failure keeps the error's own text, which for a missing gateway key or a refused flag says more
+/// than its category does.
 fn failure_message(error: &bravebot_agent::TurnError) -> String {
     match error.ending() {
         bravebot_agent::Ending::Failed(diagnosis)
             if (diagnosis.category == bravebot_agent::Category::Unauthorized
-                && diagnosis.status.is_some()
+                && (diagnosis.status.is_some() || diagnosis.aws_sign_in)
                 && diagnosis.account.is_none())
+                || (diagnosis.category == bravebot_agent::Category::Billing
+                    && diagnosis.account.is_none())
                 || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis) =>
         {
             // No model and no cut-off: only a refused request names a model, and only a reply
@@ -4815,6 +4821,91 @@ mod tests {
         ] {
             assert_eq!(failure_message(&kept), kept.to_string());
         }
+    }
+
+    /// BACKEND-37, CLI-12: a 402 is worded as the terminal words it, as an account with no credit
+    /// or at its spending limit, with the status, the billing page and `bravebot auth status`, and
+    /// no address, whichever backend sent it.
+    ///
+    /// The regressions it rejects are the error's own text, which holds the address and says
+    /// nothing of credit, and the refused request's next step of `/model` and `bravebot doctor`.
+    #[test]
+    fn a_402_is_worded_as_an_account_with_no_credit() {
+        use bravebot_agent::backend::BackendError;
+        for kind in [
+            bravebot_agent::BackendKind::Gateway,
+            bravebot_agent::BackendKind::Aichat,
+        ] {
+            let failed = bravebot_agent::TurnError::Chat(BackendError::Attempted {
+                attempts: 1,
+                usage: None,
+                cache_misses: Default::default(),
+                context_tokens: None,
+                conceded: Default::default(),
+                backend: Some(kind),
+                retry_setting: bravebot_agent::RetrySetting::None,
+                idle_gap: None,
+                cause: Box::new(BackendError::Aichat(
+                    bravebot_net::EgressError::Status {
+                        url: "https://gateway.example.invalid/v1/chat/completions".to_string(),
+                        status: 402,
+                        retry_after: None,
+                        body: None,
+                    }
+                    .into(),
+                )),
+            });
+            let said = failure_message(&failed);
+            assert!(
+                said.starts_with(
+                    "the account behind the key has no credit or has reached a spending limit \
+                     (HTTP 402). Add credit"
+                ),
+                "{said}"
+            );
+            assert!(said.contains("`bravebot auth status`"), "{said}");
+            for absent in ["invalid", "/model", "doctor", "diagnostic log"] {
+                assert!(!said.contains(absent), "{absent}: {said}");
+            }
+        }
+    }
+
+    /// BACKEND-37, CLI-12: a sign-in AWS would not resolve, which fails before any request is sent
+    /// and so has no status, is worded as the terminal words it: the credentials were not accepted,
+    /// with the command that signs in to the AWS account again and `bravebot auth status`, and none
+    /// of the AWS CLI's words. A credential failure of Bedrock that no sign-in mends, such as a
+    /// missing AWS CLI, keeps the error's own text, which names what to install.
+    ///
+    /// The regressions it rejects are a refused sign-in left with the error's own text, which
+    /// carries what the AWS CLI wrote and a different command from the terminal's, and every
+    /// unauthorized failure with no status worded as a refused sign-in.
+    #[test]
+    fn a_refused_aws_sign_in_is_worded_with_the_command_that_signs_in_again() {
+        use bravebot_agent::backend::{BackendError, CredentialError};
+        let failed = |error: CredentialError| {
+            bravebot_agent::TurnError::Chat(BackendError::Attempted {
+                attempts: 0,
+                usage: None,
+                cache_misses: Default::default(),
+                context_tokens: None,
+                conceded: Default::default(),
+                backend: Some(bravebot_agent::BackendKind::Bedrock),
+                retry_setting: bravebot_agent::RetrySetting::None,
+                idle_gap: None,
+                cause: Box::new(BackendError::Bedrock(error.into())),
+            })
+        };
+        let said = failure_message(&failed(CredentialError::Refused {
+            detail: "AWS-CLI-WORDS".into(),
+        }));
+        assert_eq!(
+            said,
+            "the service would not accept the credentials. Run `bravebot auth login bedrock` to \
+             sign in to the AWS account again, and `bravebot auth status` to see the sign-in in use"
+        );
+
+        let missing = failed(CredentialError::NotInstalled);
+        assert_eq!(failure_message(&missing), missing.to_string());
     }
 
     fn a_question(text: &str) -> bravebot_core::ask::Asking {

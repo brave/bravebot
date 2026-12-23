@@ -1,9 +1,9 @@
 ---
 name: security-audit
 description:
-  'Audit this repository against the rule that untrusted content never enters the
-  driver or the planner. Enumerates the label surface mechanically, then reads the
-  code in fifteen lanes, tries to disprove every candidate, and files one issue per
+  'Audit this repository against the rule that, in a session with quarantine on, untrusted
+  content never enters the driver or the planner. Enumerates the label surface mechanically, then
+  reads the code in fifteen lanes, tries to disprove every candidate, and files one issue per
   finding that survives, through the issue-poster definition, skipping anything the tracker
   already holds.
   Triggers on: security audit, /security-audit, make check-security, find security
@@ -14,10 +14,16 @@ argument-hint: '[lane ...] [changed] [mechanical-only]'
 
 # Audit the guarantee
 
-The rule is in [CLAUDE.md](../../../.claude/CLAUDE.md): **the driver and the planner never have
-untrusted content in their context.** The driver is `bravebot-core` and `bravebot-agent` both.
-The planner is the model. This skill answers one question about that: **does the guarantee
-hold?**
+The rule is in [CLAUDE.md](../../../.claude/CLAUDE.md): **in a session with quarantine on, the
+driver and the planner never have untrusted content in their context.** Quarantine is on for every
+session unless the person turned it off in their own home settings before the session started, or
+typed `--dangerously-disable-quarantine` to start it
+([QUARANTINE-1](../../../docs/specs/quarantine-off.md#QUARANTINE-1) and
+[QUARANTINE-7](../../../docs/specs/quarantine-off.md#QUARANTINE-7)). The driver is
+`bravebot-core` and `bravebot-agent` both. The planner is the model. This skill answers one
+question about that: **does the guarantee hold in the sessions that keep quarantine on?** A path
+that lets anything but the person turn quarantine off is a violation. A session the person started
+with it off is their choice and is not a finding.
 
 A run works in worktrees it makes in step 0 and never in the checkout the session started in, which may
 hold uncommitted changes or be on any branch. Two paths are written below:

@@ -288,6 +288,35 @@ pub enum WayOut {
     AnotherDevice,
 }
 
+/// What the pairing screen says, other than the values it draws: the address and the start of the
+/// key hash of the host an invitation names, and the code the phone shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingNote {
+    InvitationLabel,
+    InvitationHint,
+    InvitationUnreadable,
+    HostAddress,
+    HostKey,
+    Pair,
+    CodeInstruction,
+    Waiting,
+    Paired,
+    Refused,
+    KeyDiffers,
+    NoSecureLock,
+    NoRoute,
+    NotAccepted,
+    ClosedBeforeHandshake,
+    LocalNetworkDenied,
+    KeyUnavailable,
+    Failed,
+    WorkspaceLabel,
+    WorkspaceHint,
+    ReplaceQuestion,
+    ReplaceConfirm,
+    ReplaceCancel,
+}
+
 /// A card's answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
@@ -1121,22 +1150,34 @@ pub struct Connection {
     pub discard: bool,
 }
 
-/// The connection screen for `link`, with `kept` the sends kept with no answer.
-pub fn connection(link: Link, kept: usize) -> Connection {
-    let lost = matches!(
-        link,
-        Link::Waiting { past_bound: true } | Link::NotThePairedHost | Link::NoLongerAccepted
-    );
+/// The connection screen for `link`, with `kept` the sends kept with no answer and
+/// `ended_before_handshake` whether the last attempt was ended by the host before the handshake.
+///
+/// A host that holds no phone and has no pairing open ends every connection before the
+/// handshake, so the phone never sees its key and cannot tell a host that was restarted with a new
+/// key, or that no longer holds this phone, from one that is off. A link that waits or is trying
+/// again on such an end offers to pair again, which asks before it replaces the pairing, and to discard the sends that
+/// will never be answered, as it does once the host is known to differ or to refuse this phone.
+/// A host whose handshake completed is told apart by the link itself, so this changes nothing
+/// there.
+pub fn connection(link: Link, kept: usize, ended_before_handshake: bool) -> Connection {
+    let early = ended_before_handshake && matches!(link, Link::Waiting { .. } | Link::Connecting);
+    let lost = early
+        || matches!(
+            link,
+            Link::Waiting { past_bound: true } | Link::NotThePairedHost | Link::NoLongerAccepted
+        );
     Connection {
         link,
         retry: matches!(
             link,
             Link::Waiting { .. } | Link::NotThePairedHost | Link::NoLongerAccepted
         ),
-        pair: matches!(
-            link,
-            Link::NotPaired | Link::NotThePairedHost | Link::NoLongerAccepted
-        ),
+        pair: early
+            || matches!(
+                link,
+                Link::NotPaired | Link::NotThePairedHost | Link::NoLongerAccepted
+            ),
         discard: lost && kept > 0,
     }
 }

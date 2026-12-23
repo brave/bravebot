@@ -573,13 +573,19 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_account
     );
 }
 
+/// What a one-shot run says where AWS would not resolve the sign-in of the account it was given
+/// (BACKEND-37, CLI-12). Only the Unix tests run a stand-in AWS CLI, so only they use it.
+#[cfg(unix)]
+const AWS_SIGN_IN_REFUSED: &str =
+    "Run `bravebot auth login bedrock` to sign in to the AWS account again";
+
 /// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
 /// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
 /// which ends the run on the AWS sign-in of an account whose session has lapsed.
 ///
 /// Rejects a check that stops every Bedrock configuration, not only one with no model, and a named
-/// tier that never reaches Bedrock: the second run ends on the AWS CLI's own failure, which no
-/// early exit or empty diagnostic produces.
+/// tier that never reaches Bedrock: the second run ends on the refused AWS sign-in, which no early
+/// exit or empty diagnostic produces.
 #[cfg(unix)]
 #[test]
 fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
@@ -614,7 +620,7 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
         "{stdout}{stderr}"
     );
     assert!(
-        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        stderr.contains(AWS_SIGN_IN_REFUSED),
         "the run did not end on the AWS sign-in: {stdout}{stderr}"
     );
 }
@@ -652,7 +658,7 @@ fn a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_acc
     );
     assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
     assert!(
-        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        stderr.contains(AWS_SIGN_IN_REFUSED),
         "the run did not go on to the named account: {stdout}{stderr}"
     );
     assert_eq!(
@@ -4082,8 +4088,9 @@ fn a_command_run_in_the_checkouts_root_starts_no_program_from_its_bin() {
 
 /// SANDBOX-30 over the process: the list `bravebot auth login` offers when no way is named marks a
 /// way as held by asking the AWS CLI whether the account is signed in, and that is the installed
-/// one, not one in a `bin` of the checkout or of the directory it runs in. Nothing answers the
-/// question, so the command ends at it.
+/// one, not one in a `bin` of the checkout or of the directory it runs in. The test types `q` once
+/// the list is drawn, which cancels it. An end of input that `script` writes into the terminal
+/// after the list has entered raw mode reaches the list as no key, so the run cannot end on one.
 ///
 /// Rejects an implementation that records the directory only in the commands that name a way:
 /// the planted `aws` is started and its marker made, or the Bedrock way is not shown as held.
@@ -4100,21 +4107,19 @@ fn the_auth_way_list_asks_no_aws_from_the_checkout_it_runs_in() {
     let mut environment = NOTHING_CONFIGURED.to_vec();
     environment.extend([("PATH", path.as_str()), ("BRAVEBOT_USE_BEDROCK", "1")]);
 
-    let output = in_a_terminal_command(
+    let (_, transcript) = in_a_terminal_stepping_started_in(
         &scratch.path,
         Some(&planted.here),
         &environment,
         &["auth", "login"],
-    )
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
+        &[("Enter select", "q")],
+        false,
+    );
 
-    let (stdout, stderr) = said(&output);
-    planted.assert_none_started(&format!("{stdout}{stderr}"));
+    planted.assert_none_started(&transcript);
     assert!(
-        stdout.contains("(signed in)"),
-        "the installed aws did not report the account signed in: {stdout}{stderr}"
+        transcript.contains("(signed in)"),
+        "the installed aws did not report the account signed in: {transcript}"
     );
 }
 
@@ -9232,6 +9237,37 @@ fn a_run_asks_for_the_recorded_model_ignoring_a_checkouts() {
     );
 }
 
+/// AGENT-9. A key of the person's `modelNames` given to `--model` is sent as the model it maps to.
+///
+/// Rejects: `--model` resolved without reading `modelNames`, which sends `cheap` to Brave's own
+/// endpoint, a port nothing listens on, so the gateway hears nothing.
+#[test]
+fn a_model_names_key_given_to_the_model_flag_is_sent_as_the_model_it_maps_to() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch = Scratch::new("cli-running-model-flag-mapped").with_settings(
+        &settings_for(&gateway).replace(
+            r#""model": "openrouter/reasons-only""#,
+            r#""model": "openrouter/reasons-only",
+            "modelNames": {"cheap": "openrouter/astra-6.3"}"#,
+        ),
+    );
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["-p", "say something", "--model", "cheap"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    let asked = gateway.asked.try_iter().next();
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|asked| asked.contains(r#""model":"astra-6.3""#)),
+        "--model was not read through modelNames: {asked:?}\n{stdout}{stderr}"
+    );
+}
+
 /// The first chat request a finished run made to `gateway`, with the ones it made after it
 /// (retries after the gateway's server error) taken off, so that the next run's first request is
 /// the next one read.
@@ -11290,8 +11326,6 @@ fn wait_for_terminal_text(
 /// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
 /// the process to exit and drain its output within a bounded deadline.
 #[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_stepping(
     home: &Path,
     environment: &[(&str, &str)],
@@ -11299,7 +11333,29 @@ fn in_a_terminal_stepping(
     steps: &[(&str, &str)],
     stop_after_last_step: bool,
 ) -> (Option<i32>, String) {
-    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    in_a_terminal_stepping_started_in(
+        home,
+        None,
+        environment,
+        arguments,
+        steps,
+        stop_after_last_step,
+    )
+}
+
+/// The same, started in a directory of the test's choosing, for [`bravebot_started_in`]'s reason.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_stepping_started_in(
+    home: &Path,
+    cwd: Option<&Path>,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    steps: &[(&str, &str)],
+    stop_after_last_step: bool,
+) -> (Option<i32>, String) {
+    let mut terminal = in_a_terminal_command(home, cwd, environment, arguments);
     let mut child = terminal
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -20317,6 +20373,75 @@ fn sessions_stop_marks_a_dead_entry_stopped_and_refuses_an_unknown_id() {
     let output = bravebot(&home.path, &[], &["sessions", "bogus"]);
     assert!(!output.status.success());
     assert!(said(&output).1.contains("sessions takes"));
+}
+
+/// BG-18: `sessions rm` refuses a running session, naming the stop command to use, and leaves its
+/// directory in place; once nothing is running it, the entry is removed whole, a repeat reports
+/// there is no such session, and an id that never named one is the same usage failure `stop` gives.
+/// The record `--resume` and `sessions import` read is kept under `.bravebot/sessions/`, which `rm`
+/// never touches (BG-4).
+///
+/// Rejects an implementation that removes a running entry's directory and one that reports success
+/// without removing it, and one that deletes the session record along with the roster entry.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
+    const RECORD_ID: &str = "fix-the-build";
+    const RECORD_BODY: &str =
+        r#"{"id":"fix-the-build","title":"work","directory":"/work/project","updated":1700000000}"#;
+    let home = Scratch::new("sessions-rm")
+        .with_file(
+            &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
+            &a_roster_entry_saying_working("fix the build"),
+        )
+        .with_file(
+            &format!(".bravebot/sessions/-work-project/{RECORD_ID}.json"),
+            RECORD_BODY,
+        );
+    let jobs = home.path.join(".bravebot").join("jobs");
+    let record = home
+        .path
+        .join(".bravebot/sessions/-work-project")
+        .join(format!("{RECORD_ID}.json"));
+    let roster = bravebot_session::jobs::Roster::at(jobs.clone());
+    let lease = roster
+        .claim(SESSION_ID)
+        .expect("claim")
+        .expect("nothing else holds it yet");
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(err.contains("is running"), "{err}");
+    assert!(err.contains("bravebot sessions stop 3f2a9c1e"), "{err}");
+    assert!(
+        jobs.join(SESSION_ID).is_dir(),
+        "a running entry was removed"
+    );
+
+    drop(lease);
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{err}");
+    assert!(out.contains("Removed"), "{out}");
+    assert!(
+        !jobs.join(SESSION_ID).exists(),
+        "the roster entry was left behind"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the session record is still readable"),
+        RECORD_BODY,
+        "sessions rm touched the session record"
+    );
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "ffffffff"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
 }
 
 /// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the

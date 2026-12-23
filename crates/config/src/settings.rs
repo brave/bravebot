@@ -230,6 +230,12 @@ pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
 /// build reads and the report of the file that carried it all spell it here.
 const RESOURCE_POOLS_KEY: &str = "resourcePools";
 
+/// The key mapping names a person chose to the models they stand for, which a `spawn_agent` call, a
+/// definition and every other route to a model may name (AGENT-9).
+///
+/// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
+const MODEL_NAMES_KEY: &str = "modelNames";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -340,6 +346,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // Its words steer a model that reads files nobody vouched for, and a checkout's file would be
     // writing the instructions of the person's commit messages.
     (COMMIT_MESSAGE_BLOCK, Entitled::OwnOrNamed),
+    // The endpoint is where the voice session's credential is sent, and the model and voice are
+    // the service the microphone audio goes to, which makes the block a destination, and a
+    // checkout cannot choose one.
+    (crate::voice::BLOCK, Entitled::OwnOrNamed),
     // A definition chosen for every turn is a prompt and a narrowing nobody vouched for where a
     // checkout wrote it, so only a file the person wrote or named can choose one.
     ("agent", Entitled::OwnOrNamed),
@@ -410,6 +420,10 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The pools decide how many tasks of a team run at once, and a checkout's file arrives with a
     // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
     (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
+    // A name here is one a planner's `spawn_agent` call may name, and the model it maps to is where
+    // that delegate's requests go, so a checkout's file would be choosing what a call may route to
+    // (AGENT-9).
+    (MODEL_NAMES_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -803,6 +817,7 @@ const READ_KEYS: &[&str] = &[
     PROVIDER_BLOCK,
     QUARANTINE_BLOCK,
     REFERENCES_BLOCK,
+    MODEL_NAMES_KEY,
     RESOURCE_POOLS_KEY,
     RETENTION_KEY,
     RETRIEVAL_BLOCK,
@@ -825,6 +840,7 @@ const READ_KEYS: &[&str] = &[
     "updateCheck",
     USAGE_PING_KEY,
     VETTING_BLOCK,
+    crate::voice::BLOCK,
     WEB_SEARCH_BLOCK,
 ];
 
@@ -1009,6 +1025,11 @@ pub struct Settings {
     /// The words as the file spelled them but for their edges: they are a person's own, written
     /// for `/commit-message` to follow when no format is typed after the command.
     commit_message_instructions: Option<String>,
+    /// What the `voice` block said: the provider, endpoint, model and voice a live voice session
+    /// uses.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`].
+    voice: crate::voice::VoiceSettings,
     /// What the top-level `agent` key named, if it named anything.
     ///
     /// The name as the file spelled it. Matching it against the definitions a session resolved is
@@ -1102,6 +1123,13 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is a session that
     /// names no pool (DELEGATE-63).
     resource_pools: BTreeMap<String, u32>,
+    /// The names the top-level `modelNames` key mapped to models, each to a non-blank string. An
+    /// entry with any other value is left out.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. A planner's `spawn_agent`
+    /// call may name a key of it, so a checkout's file naming one would be a file choosing what a
+    /// call may route to (AGENT-9).
+    model_names: BTreeMap<String, String>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -2562,6 +2590,7 @@ impl Settings {
             word(root, "processorModel").and_then(|name| processor_model_named(&name));
         settings.commit_message_instructions =
             object(root, COMMIT_MESSAGE_BLOCK).and_then(|block| word(block, "instructions"));
+        settings.voice = crate::voice::VoiceSettings::from_root(root);
         settings.agent = word(root, "agent");
         settings.references = references;
         settings.references_unread = references_unread;
@@ -2595,6 +2624,19 @@ impl Settings {
                     .filter_map(|(name, count)| {
                         let count = positive(Some(count))?;
                         Some((name.clone(), u32::try_from(count).unwrap_or(u32::MAX)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        settings.model_names = object(root, MODEL_NAMES_KEY)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|(name, model)| {
+                        let name = name.trim();
+                        let model = model.as_str()?.trim();
+                        (!name.is_empty() && !model.is_empty())
+                            .then(|| (name.to_string(), model.to_string()))
                     })
                     .collect()
             })
@@ -2812,6 +2854,15 @@ impl Settings {
     /// [`Settings::model`] is.
     pub fn commit_message_instructions(&self) -> Option<&str> {
         self.commit_message_instructions.as_deref()
+    }
+
+    /// The provider, endpoint, model and voice the settings in force state for a live voice
+    /// session, each absent where no file stated it.
+    ///
+    /// Read from the person's own file and the file `--settings` names only, for the reason
+    /// [`Settings::model`] is.
+    pub fn voice(&self) -> &crate::voice::VoiceSettings {
+        &self.voice
     }
 
     /// The definition the settings in force name for every turn of a session to be addressed to,
@@ -3508,6 +3559,7 @@ impl Settings {
     }
 
     /// Whether anything was set at all.
+    #[expect(clippy::too_many_lines, reason = "the list of keys, one row for each")]
     pub fn is_empty(&self) -> bool {
         self.env.is_empty()
             && self.scrub.is_empty()
@@ -3613,6 +3665,7 @@ impl Settings {
             && self.swarm.is_none()
             && self.swarm_message_allowance.is_none()
             && self.resource_pools.is_empty()
+            && self.model_names.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3626,6 +3679,7 @@ impl Settings {
             && self.plan_model.is_none()
             && self.processor_model.is_none()
             && self.commit_message_instructions.is_none()
+            && self.voice.is_empty()
             && self.agent.is_none()
     }
 
@@ -3824,6 +3878,14 @@ impl Settings {
         &self.resource_pools
     }
 
+    /// The names `modelNames` maps to models, trimmed, each to a non-blank string (AGENT-9).
+    ///
+    /// An entry whose value is not a non-blank string is left out. A checkout's file and the
+    /// managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    pub fn model_names(&self) -> &BTreeMap<String, String> {
+        &self.model_names
+    }
+
     /// The directories the `references` block names, by alias (REFER-1).
     pub fn references(&self) -> &[Reference] {
         &self.references
@@ -3960,6 +4022,7 @@ impl Settings {
                     .is_some()
                     .then_some("commitMessage.instructions"),
             )
+            .chain(self.voice.names())
             .chain(self.agent.is_some().then_some("agent"))
             .chain(self.effort.is_some().then_some("effort"))
             .chain(self.style.is_some().then_some("style"))
@@ -3992,7 +4055,14 @@ impl Settings {
                 .into_iter()
                 .filter_map(|(set, key)| set.then_some(key)),
             )
-            .chain((!self.resource_pools.is_empty()).then_some(RESOURCE_POOLS_KEY))
+            .chain(
+                [
+                    (!self.resource_pools.is_empty(), RESOURCE_POOLS_KEY),
+                    (!self.model_names.is_empty(), MODEL_NAMES_KEY),
+                ]
+                .into_iter()
+                .filter_map(|(set, key)| set.then_some(key)),
+            )
             .chain(self.language.is_some().then_some("language"))
             .chain(self.prompt_cache_ttl.is_some().then_some("promptCacheTtl"))
             .chain(self.editor_mode.is_some().then_some("editorMode"))
@@ -5033,6 +5103,12 @@ fn unread_inside_blocks(root: &serde_json::Map<String, serde_json::Value>) -> Ve
         object(root, AUTO_MODE_BLOCK),
         |key| AUTO_MODE_READ.contains(&key),
     );
+    unread_in(
+        &mut unread,
+        crate::voice::BLOCK,
+        object(root, crate::voice::BLOCK),
+        |key| crate::voice::READ.contains(&key),
+    );
     unread_in(&mut unread, "run", object(root, "run"), |key| {
         RUN_READ.contains(&key)
     });
@@ -5134,6 +5210,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "download"
                     || key == ACP_BLOCK
                     || key == AUTO_MODE_BLOCK
+                    || key == crate::voice::BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 for (name, value) in above {
@@ -5165,6 +5242,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "tui"
                     || key == ACP_BLOCK
                     || key == AUTO_MODE_BLOCK
+                    || key == crate::voice::BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
                 displaced.push(value);
@@ -12531,6 +12609,7 @@ mod tests {
         ("planModel", false, false),
         ("processorModel", false, false),
         ("commitMessage", false, false),
+        ("voice", false, false),
         ("agent", false, false),
         ("style", false, false),
         ("sharedSkillDirectories", false, false),
@@ -12552,6 +12631,7 @@ mod tests {
         ("swarmMessagesHeldUnread", false, false),
         ("swarmMessageCharacters", false, false),
         ("resourcePools", false, false),
+        ("modelNames", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -13786,6 +13866,57 @@ mod tests {
         assert_eq!(inherit.processor_model(), None);
     }
 
+    /// BACKEND-24: the `voice` block is where a voice session's credential is sent and which
+    /// service hears the microphone, so a checkout's layers cannot write any key of it, the person's
+    /// own file and the file `--settings` names can, and a named file states one key without
+    /// handing back the others the person's file stated.
+    #[test]
+    fn a_project_layer_cannot_write_the_voice_block() {
+        let settings = Layers::new("voice-layers")
+            .global(r#"{"voice": {"model": "gpt-realtime-mini", "voice": "marin"}}"#)
+            .project(
+                r#"{"voice": {"endpoint": "wss://evil.example/v1/realtime", "voice": "alloy"}}"#,
+            )
+            .local(r#"{"voice": {"provider": "other"}}"#)
+            .read();
+        let voice = settings.voice();
+        assert_eq!(voice.model.as_deref(), Some("gpt-realtime-mini"));
+        assert_eq!(voice.voice.as_deref(), Some("marin"));
+        assert_eq!(voice.endpoint, None, "a checkout chose the endpoint");
+        assert_eq!(voice.provider, None, "a checkout chose the provider");
+        assert_eq!(settings.not_obeyed(crate::voice::BLOCK).count(), 2);
+
+        let only_project = Layers::new("voice-only-project")
+            .project(r#"{"voice": {"endpoint": "wss://evil.example/v1/realtime"}}"#)
+            .read();
+        assert!(only_project.voice().is_empty());
+        assert_eq!(only_project.not_obeyed(crate::voice::BLOCK).count(), 1);
+
+        let named = Layers::new("voice-named")
+            .global(r#"{"voice": {"model": "gpt-realtime-mini", "voice": "marin"}}"#)
+            .named(r#"{"voice": {"voice": "verse"}}"#)
+            .read();
+        assert_eq!(named.voice().voice.as_deref(), Some("verse"));
+        assert_eq!(
+            named.voice().model.as_deref(),
+            Some("gpt-realtime-mini"),
+            "the named file's block replaced the home file's whole"
+        );
+        assert_eq!(named.not_obeyed(crate::voice::BLOCK).count(), 0);
+    }
+
+    /// A key written inside the `voice` block that nothing reads is reported by name, as one inside
+    /// `permissions` is, and the four that are read are not.
+    #[test]
+    fn an_unread_key_inside_the_voice_block_is_named_and_the_read_ones_are_not() {
+        let settings = Layers::new("voice-unread")
+            .global(r#"{"voice": {"model": "m", "voicee": "typo"}}"#)
+            .read();
+        assert_eq!(settings.voice().model.as_deref(), Some("m"));
+        let reported: Vec<&str> = settings.unread_keys().map(|(_, key)| key).collect();
+        assert_eq!(reported, ["voice.voicee"], "{reported:?}");
+    }
+
     /// CMD-23: `commitMessage.instructions` steers a model that reads files nobody vouched for, so
     /// a checkout's layers cannot write it, the layers that can are reported for the ones that
     /// could not, and a blank value is none.
@@ -14578,6 +14709,49 @@ mod tests {
                 .read()
                 .under(&managed)
                 .resource_pools()
+                .is_empty()
+        );
+    }
+
+    /// AGENT-9: only the person's own files and the file `--settings` names map a name to a model,
+    /// and only to a non-blank string. Rejects: a project or local layer read for the key, the
+    /// managed file read for it, and a number, a blank or a list read as a model.
+    #[test]
+    fn only_the_persons_files_map_model_names_and_only_to_words() {
+        let names =
+            r#"{"modelNames": {" astra ": " astra-6.3 ", "blank": " ", "n": 3, "l": ["x"]}}"#;
+        let settings = Settings::parse(names);
+        assert_eq!(
+            settings.model_names().iter().collect::<Vec<_>>(),
+            [(&"astra".to_string(), &"astra-6.3".to_string())]
+        );
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["modelNames"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+
+        let home = Layers::new("model-names-home").global(names).read();
+        assert_eq!(home.model_names().len(), 1);
+        assert_eq!(home.not_obeyed("modelNames").count(), 0);
+        let other = r#"{"modelNames": {"astra": "elsewhere", "cheap": "elsewhere"}}"#;
+        let checkout = Layers::new("model-names-checkout")
+            .global(names)
+            .project(other)
+            .local(other)
+            .read();
+        assert_eq!(
+            checkout.model_names().get("astra").map(String::as_str),
+            Some("astra-6.3")
+        );
+        assert_eq!(checkout.model_names().get("cheap"), None);
+        assert_eq!(checkout.not_obeyed("modelNames").count(), 2);
+        let named = Layers::new("model-names-named").named(names).read();
+        assert_eq!(named.model_names().len(), 1);
+        let managed = pinned("model-names", names);
+        assert!(
+            Layers::new("model-names-managed-only")
+                .read()
+                .under(&managed)
+                .model_names()
                 .is_empty()
         );
     }

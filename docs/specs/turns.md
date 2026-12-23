@@ -907,8 +907,8 @@ continues from what was already done. An incomplete reply that began and then we
 gives the same cause, gap and settings. A request the client does not send again whatever its retry
 count says is given no retry count among the settings. The note and the person's failure line take
 the settings from one choice, so they name the same ones. The backend, the model and the request fields a refused call left out ([BACKEND-37](backends.md#BACKEND-37))
-are for the person alone and are not in the note, and neither is the next step that ends a rate-limited
-or refused failure. A turn that answered, a turn that failed before it added anything to the conversation, and
+are for the person alone and are not in the note, and neither is the next step that ends a rate-limited,
+billing or refused failure. A turn that answered, a turn that failed before it added anything to the conversation, and
 a turn the person stopped add no note. A stop is the person's own pause, and the next prompt usually
 continues the turn ([TURN-3](#TURN-3)).
 

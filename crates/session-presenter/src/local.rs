@@ -146,6 +146,8 @@ pub struct Local {
     /// What is known of each question the person answered or a cancel met, by its row.
     questions: BTreeMap<u64, Asked>,
     problem: Option<Problem>,
+    /// Whether the last problem is the refusal of a send, whose text is still in the field.
+    of_send: bool,
     foreground: bool,
     /// The request whose card the person has read to its end.
     read: Option<u64>,
@@ -171,6 +173,7 @@ impl Local {
             cancelling: false,
             questions: BTreeMap::new(),
             problem: None,
+            of_send: false,
             foreground: true,
             read: None,
             draft: None,
@@ -344,7 +347,23 @@ impl Local {
     /// A failure that did not come from one of the person's own actions here, such as a session
     /// that could not be opened, to say on the screen.
     pub fn report(&mut self, problem: Problem) {
-        self.problem = Some(problem);
+        self.set_problem(Some(problem));
+    }
+
+    /// The person changed the text in the field. The refusal of a send was about the text it left
+    /// there, so its line goes. A problem of another action is not about the field and stays.
+    /// Whether the line went, which is whether the screen needs drawing again.
+    pub fn edited(&mut self) -> bool {
+        let of_send = self.of_send;
+        if of_send {
+            self.set_problem(None);
+        }
+        of_send
+    }
+
+    fn set_problem(&mut self, problem: Option<Problem>) {
+        self.problem = problem;
+        self.of_send = false;
     }
 
     /// A send begins, unless one is already in flight. The last problem goes.
@@ -353,14 +372,15 @@ impl Local {
             return false;
         }
         self.sending = true;
-        self.problem = None;
+        self.set_problem(None);
         true
     }
 
     /// A send ended.
     pub fn end_send(&mut self, ended: Ended) {
         self.sending = false;
-        self.problem = ended.problem();
+        self.set_problem(ended.problem());
+        self.of_send = self.problem.is_some();
     }
 
     /// An answer to the question in `row` begins, unless another is in flight. The answer is held
@@ -372,7 +392,7 @@ impl Local {
             return false;
         }
         self.replying = true;
-        self.problem = None;
+        self.set_problem(None);
         if let Some(row) = row {
             let asked = self.questions.entry(row).or_default();
             asked.tapped = decision;
@@ -399,7 +419,7 @@ impl Local {
             };
             asked.met_a_cancel = cancelling;
         }
-        self.problem = ended.problem();
+        self.set_problem(ended.problem());
     }
 
     /// The agent's `questions` in `row` were all declined and the answer was taken, which is a
@@ -447,16 +467,16 @@ impl Local {
                 for row in met {
                     self.questions.entry(row).or_default().stopped = true;
                 }
-                self.problem = None;
+                self.set_problem(None);
             }
-            Ok(false) => self.problem = Some(Problem::NothingStopped),
+            Ok(false) => self.set_problem(Some(Problem::NothingStopped)),
             Err(ended) => {
                 if matches!(ended, Ended::Unknown(_)) {
                     for row in met {
                         self.questions.entry(row).or_default().cancel_unknown = true;
                     }
                 }
-                self.problem = ended.problem();
+                self.set_problem(ended.problem());
             }
         }
     }

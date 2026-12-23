@@ -21,6 +21,7 @@ use bravebot_listener::pairing::{self, Exporter, Secret};
 
 use crate::error::ClientError;
 
+pub use bravebot_listener::invitation::spoken;
 pub use bravebot_listener::pairing::{BEGIN, EXPORTER_CONTEXT, EXPORTER_LABEL, MAX_LABEL};
 
 /// What the pin check found of the certificate the host showed.

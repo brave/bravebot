@@ -300,8 +300,16 @@ class Comparing(unittest.TestCase):
         root = Path(temp) / "repo"
         (root / "crates/a/src").mkdir(parents=True)
         (root / "crates/a/src/lib.rs").write_text("pub fn a() {}\n")
-        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                                                       "commit", "-q", "-m", "base"]):
+        for args in (
+            ["init", "-q"],
+            ["add", "-A"],
+            [
+                "-c", "user.name=t",
+                "-c", "user.email=t@example.invalid",
+                "-c", "commit.gpgsign=false",
+                "commit", "-q", "-m", "base",
+            ],
+        ):
             git(root, *args)
         return root, git(root, "rev-parse", "HEAD").strip()
 

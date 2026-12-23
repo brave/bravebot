@@ -16318,6 +16318,15 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(budget) => budget,
         Err(refusal) => return Produced::problem(refusal),
     };
+    // One value per delegate, in the order of `tasks` (AGENT-9).
+    let models = match model_asked(arguments, tasks.len()) {
+        Ok(models) => models,
+        Err(refusal) => return Produced::problem(refusal),
+    };
+    let efforts = match effort_asked(arguments, tasks.len()) {
+        Ok(efforts) => efforts,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     let wake_after = match wake_after_asked(arguments) {
         Ok(wake_after) => wake_after,
         Err(refusal) => return Produced::problem(refusal),
@@ -16346,7 +16355,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let mut without: Vec<bravebot_core::capability::Capability> = Vec::new();
     let mut rest_refused: Option<String> = None;
 
-    for task in &tasks {
+    for (n, task) in tasks.iter().enumerate() {
         // Numbered by the kernel, beneath this run's own number in the order this run started
         // them, when it approves the delegate. Everything recorded or reported about this
         // delegate carries the number, which is the only thing saying whose a line is: the
@@ -16363,7 +16372,19 @@ fn spawn_agent<S: Sink, R: Reporter>(
             &kind,
             task,
             keeping.as_ref(),
-            budget.as_ref(),
+            bravebot_core::policy::DelegateChoices {
+                budget: budget.as_ref(),
+                model: models
+                    .as_ref()
+                    .and_then(|models| models.get(n))
+                    .and_then(Option::as_ref),
+                effort: efforts
+                    .as_ref()
+                    .and_then(|efforts| efforts.get(n))
+                    .and_then(Option::as_ref),
+                models_of_the_call: models.as_deref().unwrap_or_default(),
+                efforts_of_the_call: efforts.as_deref().unwrap_or_default(),
+            },
             parent_left,
             // Read for each delegate, not once for the call: a fan-out takes time of its own.
             tools
@@ -16377,9 +16398,12 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     ..Produced::problem(format!("refused: {}", unapproved.denial))
                 };
             }
-            // The tree filling up is the one refusal that can land partway through a fan-out.
-            // The ones before it are started and on the screen, so they run and the planner is
-            // told the rest did not.
+            // Only what changes from one delegate to the next can refuse partway through a
+            // fan-out: the tree filling up, and the time left running down to the reserve. The
+            // gate reads everything else the same way for each delegate, every model and effort
+            // the call names included, so a private one or a model a call may not name refuses
+            // the first and nothing starts (AGENT-9). The ones before it are started and on the
+            // screen, so they run and the planner is told the rest did not.
             Err(unapproved) => {
                 rest_refused = Some(unapproved.denial.to_string());
                 break;
@@ -16893,6 +16917,93 @@ fn servers_kept(arguments: &Value) -> Result<Option<Labelled<Vec<String>>>, Stri
 fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
     Ok(budget_figure(arguments)?
         .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
+}
+
+/// The model a `spawn_agent` call names for each of its `delegates`, where it names one
+/// (AGENT-9).
+fn model_asked(
+    arguments: &Value,
+    delegates: usize,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
+    chosen_for_each(arguments, "model", delegates, |word| Some(word.to_string())).map_err(|()| {
+        format!(
+            "error: 'model' must be the name of a model, such as \"sonnet\", or a list of \
+             {delegates} names, one for each delegate in the order of 'each'"
+        )
+    })
+}
+
+/// The effort level a `spawn_agent` call names for each of its `delegates`, where it names one
+/// (AGENT-9).
+fn effort_asked(
+    arguments: &Value,
+    delegates: usize,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
+    // A word that names none of the levels is refused here, before anything starts (AGENT-9). A
+    // definition's such word is reported and its file still loads (DELEGATE-27), because the
+    // person wrote that file before the turn and is told about it, while the planner is told now
+    // and can call again. The level's own word is labelled, not the spelling the planner wrote, so
+    // the start record and the end record name it the same way (DELEGATE-13, TRACE-8).
+    let level = |word: &str| {
+        bravebot_aichat::protocol::Effort::named(word).map(|level| level.as_str().to_string())
+    };
+    chosen_for_each(arguments, "effort", delegates, level).map_err(|()| {
+        format!(
+            "error: 'effort' must be one of {}, or a list of {delegates} of them, one for each \
+             delegate in the order of 'each'",
+            effort_levels().join(", ")
+        )
+    })
+}
+
+/// The words the `effort` field takes, in the order the levels rise.
+fn effort_levels() -> Vec<&'static str> {
+    bravebot_aichat::protocol::Effort::ALL
+        .iter()
+        .map(|level| level.as_str())
+        .collect()
+}
+
+/// What a call's `field` names for each of its `delegates`, one entry per delegate in the order
+/// of `each`, where it names anything (AGENT-9).
+///
+/// A string applies to every delegate the call starts. An array gives each delegate its own value
+/// and must be as long as `each`, and each of its elements must be a non-empty string. Only the
+/// shape is checked here, and that `value` takes each one: it returns the value that is labelled,
+/// or `None` to refuse the word. `inherit`, as the string or as an element, names no value for its
+/// delegate (`None`), as it does in a definition
+/// (DELEGATE-22, DELEGATE-27), so that delegate keeps its definition's value or the turn's. The
+/// word is read here, in the planner's own argument, so the kernel is handed nothing for it and
+/// compares nothing. Each other value is labelled as the planner's argument and goes to the kernel
+/// with its own delegate, which refuses a private one and reads none of them until the integrity
+/// gate has passed, as it does `budget`.
+fn chosen_for_each(
+    arguments: &Value,
+    field: &str,
+    delegates: usize,
+    value: impl Fn(&str) -> Option<String>,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, ()> {
+    let named = |given: &Value| match given {
+        Value::String(named) if named.trim().eq_ignore_ascii_case("inherit") => Ok(None),
+        Value::String(named) if !named.trim().is_empty() => match value(named) {
+            Some(taken) => Ok(Some(Labelled::new(
+                taken,
+                bravebot_core::label::Label::untrusted_public(),
+            ))),
+            None => Err(()),
+        },
+        _ => Err(()),
+    };
+    match arguments.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(entries)) if entries.len() == delegates => entries
+            .iter()
+            .map(named)
+            .collect::<Result<Vec<_>, ()>>()
+            .map(Some),
+        Some(given @ Value::String(_)) => Ok(Some(vec![named(given)?; delegates])),
+        Some(_) => Err(()),
+    }
 }
 
 /// When the planner is asked again about a call that started `started` delegates and asked to be

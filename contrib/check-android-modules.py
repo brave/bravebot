@@ -16,8 +16,13 @@ The app is split so that the code that calls Android is kept out of the code tha
 - No module depends on `:app`, and `:core` depends on no other module.
 - The two modules that draw released content, `:ui` and `:app`, hold no use of what makes content
   reach out: a link, markup or an image that is fetched ([LAYER-5](docs/specs/layering.md#LAYER-5)),
-  neither asks for the INTERNET permission in a manifest, and the app ships no library that loads
-  an image or makes a request from content.
+  only the `:app` manifest asks for the INTERNET permission, and the app ships no library that
+  loads an image or makes a request from content.
+- Sockets are opened in one class, `TlsConnector` in `:session`, which connects to the one host the
+  person paired the app with. No other source of any module opens a socket or a connection, and
+  `:ui` and `:app` still use none of the words above, so nothing a screen draws makes the app fetch.
+  The INTERNET permission is asked for in the manifest of `:app` only, and no manifest registers a
+  URL scheme or a browsable intent filter, so a link cannot start a pairing.
 - The same two modules hold none of the listed uses of what keeps content after it is drawn: a file
   written, shared preferences, a database, work handed to WorkManager, a content provider, a
   notification, the clipboard, a classic view, a log line, or state the system saves and restores.
@@ -26,8 +31,15 @@ The app is split so that the code that calls Android is kept out of the code tha
   manifest that has an `<application>` element turns backup off and names a data extraction rules
   file.
 
-  This reads the source text of those two modules, so it is a tripwire for the listed uses and not a
-  runtime proof. It does not read `:session` or `:core`, the contents of the data extraction rules
+  `:session` is read for the same listed uses, except in the one file that keeps the pairing and
+  the pending sends (`EncryptedBlobStore.kt`), which may write a file, and in the connector, whose
+  socket streams are not files. Nothing else in `:session` may write a file, keep preferences or log.
+- The option of keeping a key the platform reports as held in software exists in a debug build only:
+  no source that a release build compiles names it, and the release build's own key policy names the
+  hardware-only one. `contrib/check-android-apk.py` reads both APKs for the same.
+
+  This reads the source text of those modules, so it is a tripwire for the listed uses and not a
+  runtime proof. It does not read the contents of the data extraction rules
   file, or what a shipped library does that its name does not show. It does not show what the Rust
   library writes, what native code puts in the process log, or content put in an exception message.
 
@@ -112,6 +124,29 @@ ALLOW_BACKUP_OFF = re.compile(r'android:allowBackup\s*=\s*"false"')
 # For an app that targets Android 12 or later, allowBackup=false stops the cloud backup and the
 # rules file is what governs the transfer to another device. The file is not read here.
 EXTRACTION_RULES = re.compile(r'android:dataExtractionRules\s*=\s*"@xml/\w+"')
+# The one file of each module that may do what the others may not.
+CONNECTOR = "session/src/main/kotlin/com/brave/bravebot/session/TlsConnector.kt"
+STORE = "session/src/main/kotlin/com/brave/bravebot/session/EncryptedBlobStore.kt"
+# The files that may keep a file, by module. The pairing, the pending sends and the host's folder
+# are kept in `EncryptedBlobStore` of `:session`, and no file of `:ui`, `:app` or `:core` is named,
+# so a listed use in any of those is reported. The application only builds the store
+# (`EncryptedBlobStore.inApp`) and gives it to the code that keeps the records, which names it
+# without calling a listed API. Naming a file here is how a place that keeps one is added.
+MAY_KEEP_A_FILE = {":session": (STORE,)}
+# What opens a socket or a connection of the app's own. The connector is the one class that may.
+SOCKETS = re.compile(
+    r"(\bSocket\(|\bcreateSocket\(|\bServerSocket\b|\w*SocketChannel\b|\w*DatagramChannel\b|\bDatagramSocket\b"
+    r"|\bHttpsURLConnection\b|\bHttpURLConnection\b|\bopenConnection\b|\bopenStream\b|\bURLConnection\b|\bURL\("
+    r"|\.toURL\(|\bandroid\.net\.http\b|\bHttpEngine\b|\bOkHttpClient\b|\bHttpClient\b|\bokhttp3\b|\bRetrofit\b)"
+)
+# The socket's own streams, which the connector reads and writes and which are not files.
+SOCKET_STREAMS = ("outputStream",)
+# The option of a key the platform holds in software, which only a debug build has.
+SOFTWARE_KEYS = re.compile(r"(\ballowingSoftware\b|\bSoftwareKeys\b|bravebot-debug-software-keys)")
+CORE_KEYS = "core/src/main/kotlin/com/brave/bravebot/core/Keys.kt"
+RELEASE_KEYS = "app/src/release/kotlin/com/brave/bravebot/Keys.kt"
+# A manifest that lets a link or another app start the app at a screen.
+URL_SCHEME = re.compile(r'(android:scheme\s*=|<data\b|android\.intent\.category\.BROWSABLE)')
 # The tests may name what the app must not use, to say it is not there.
 TESTS = re.compile(r"/src/(test|androidTest)(Debug|Release)?/")
 
@@ -135,10 +170,11 @@ def modules(settings_text):
     return found
 
 
-def problems(settings_text, builds, sources, lockfile=""):
+def problems(settings_text, builds, sources, lockfile="", release_policy=False):
     """What is wrong with the modules, one line each. `builds` maps a module to its build file's
     text, `sources` maps a module to the text of each of its Kotlin files, by path, and `lockfile`
-    is the application's."""
+    is the application's. `release_policy` also requires the release build's key policy, which the real tree has and
+    most layouts the tests make do not."""
     found = []
     names = modules(settings_text)
     for required in (":app", ":core"):
@@ -177,14 +213,44 @@ def problems(settings_text, builds, sources, lockfile=""):
         for path, text in sorted(files.items()):
             if module in CONTENT_SURFACE and "/res/layout" in path and not TESTS.search(path):
                 found.append(f"{path} is a classic layout, whose views save their own state")
-            if path.endswith("AndroidManifest.xml") and "android.permission.INTERNET" in text:
-                found.append(f"{path} asks for the INTERNET permission, and the app makes no connection of its own yet")
+            if path.endswith("AndroidManifest.xml") and not TESTS.search(path):
+                if module != ":app" and "android.permission.INTERNET" in text:
+                    found.append(f"{path} asks for the INTERNET permission, which only the manifest of :app may")
+                scheme = URL_SCHEME.search(text)
+                if scheme:
+                    found.append(f"{path} registers {scheme.group(1)}, so a link could start the app: an invitation is typed into it")
             if module in CONTENT_SURFACE and path.endswith("AndroidManifest.xml") and not TESTS.search(path):
                 for application in APPLICATION_ELEMENT.findall(text):
                     if not ALLOW_BACKUP_OFF.search(application):
                         found.append(f"{path} does not set android:allowBackup to false, and Android backs the app's files up by default")
                     if not EXTRACTION_RULES.search(application):
                         found.append(f"{path} names no android:dataExtractionRules file, which governs the transfer of the app's files to another device")
+    for module, files in sources.items():
+        for path, text in sorted(files.items()):
+            if TESTS.search(path) or not path.endswith((".kt", ".java")):
+                continue
+            if path != CONNECTOR:
+                # In the two modules that draw content, a word the reach-out list already names is reported once, there.
+                hit = next((h for line in code_lines(text) if (h := SOCKETS.search(line))
+                            and not (module in CONTENT_SURFACE and REACHING_OUT.search(line))), None)
+                if hit:
+                    found.append(f"{path} uses {hit.group(1)}, and only TlsConnector may open a socket or a connection")
+            if module == ":session":
+                for line in code_lines(text):
+                    for hit in PERSISTING.finditer(line):
+                        allowed = path in MAY_KEEP_A_FILE.get(module, ()) or (path == CONNECTOR and hit.group(1) in SOCKET_STREAMS)
+                        if not allowed:
+                            found.append(f"{path} uses {hit.group(1)}, which keeps content or writes it to a log, and only EncryptedBlobStore may keep a file")
+                            break
+                    else:
+                        continue
+                    break
+            named = SOFTWARE_KEYS.search(text)
+            if named and "/src/debug/" not in path and not path.endswith(CORE_KEYS):
+                found.append(f"{path} names {named.group(1)}, an option that only a debug build may have")
+    release = sources.get(":app", {}).get(RELEASE_KEYS)
+    if release_policy and (release is None or "KeyPolicy.HARDWARE_ONLY" not in release):
+        found.append(f"{RELEASE_KEYS} does not name KeyPolicy.HARDWARE_ONLY, so the release build's key policy is not the hardware-only one")
     if lockfile is None:
         found.append("apps/android/app/gradle.lockfile is missing, so the libraries the release app ships were not checked")
     for line in (lockfile or "").splitlines():
@@ -220,6 +286,8 @@ def selftest():
         ":session": "alias(libs.plugins.android.library)\nimplementation(project(\":core\"))",
     }
     clean = {":core": {"core/A.kt": "package x\nimport java.util.List\n"}}
+    # The release build's key policy, which every layout this check reads must have.
+    RELEASE = {":app": {RELEASE_KEYS: "fun keyPolicy() = KeyPolicy.HARDWARE_ONLY\n"}}
     cases = (
         ("a clean layout", problems(settings, builds, clean), []),
         ("core importing android", problems(settings, builds, {":core": {"core/A.kt": "import android.os.Bundle\n"}}),
@@ -325,9 +393,62 @@ def selftest():
         ("a java source is read",
          problems(settings, builds, {**clean, ":ui": {"ui/src/main/java/Fetch.java": "new OkHttpClient();\n"}}),
          ["ui/src/main/java/Fetch.java uses OkHttpClient, which lets content reach out or be read as markup"]),
-        ("a manifest that asks for the internet",
-         problems(settings, builds, {**clean, ":app": {"app/src/main/AndroidManifest.xml": '<uses-permission android:name="android.permission.INTERNET" />'}}),
-         ["app/src/main/AndroidManifest.xml asks for the INTERNET permission, and the app makes no connection of its own yet"]),
+        ("the app's manifest may ask for the internet",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/AndroidManifest.xml": '<uses-permission android:name="android.permission.INTERNET" />'}}), []),
+        ("a library's manifest that asks for the internet",
+         problems(settings, builds, {**clean, **RELEASE, ":session": {"session/src/main/AndroidManifest.xml": '<uses-permission android:name="android.permission.INTERNET" />'}}),
+         ["session/src/main/AndroidManifest.xml asks for the INTERNET permission, which only the manifest of :app may"]),
+        ("a manifest that registers a scheme",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/AndroidManifest.xml": '<data android:scheme="bravebot" />'}}),
+         ["app/src/main/AndroidManifest.xml registers <data, so a link could start the app: an invitation is typed into it"]),
+        ("a browsable intent filter",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/AndroidManifest.xml": '<category android:name="android.intent.category.BROWSABLE" />'}}),
+         ["app/src/main/AndroidManifest.xml registers android.intent.category.BROWSABLE, so a link could start the app: an invitation is typed into it"]),
+        ("the connector may open a socket",
+         problems(settings, builds, {**clean, **RELEASE, ":session": {CONNECTOR: "val raw = Socket()\nval t = context.socketFactory.createSocket(raw, h, 1, true)\nval o = socket.outputStream\n"}}), []),
+        ("another class in the session may not open a socket",
+         problems(settings, builds, {**clean, **RELEASE, ":session": {"session/src/main/kotlin/Other.kt": "val raw = Socket()\n"}}),
+         ["session/src/main/kotlin/Other.kt uses Socket(, and only TlsConnector may open a socket or a connection"]),
+        ("a connection opened from a screen's module is reported once, as a reach",
+         problems(settings, builds, {**clean, **RELEASE, ":ui": {"ui/A.kt": "val c = url.openConnection()\n"}}),
+         ["ui/A.kt uses openConnection, which lets content reach out or be read as markup"]),
+        ("a socket in core",
+         problems(settings, builds, {**clean, **RELEASE, ":core": {"core/A.kt": "val s = ServerSocket(0)\n"}}),
+         ["core/A.kt uses ServerSocket, and only TlsConnector may open a socket or a connection"]),
+        ("the connector may not write a file",
+         problems(settings, builds, {**clean, **RELEASE, ":session": {CONNECTOR: "file.writeBytes(x)\n"}}),
+         [f"{CONNECTOR} uses writeBytes, which keeps content or writes it to a log, and only EncryptedBlobStore may keep a file"]),
+        ("the composition root names the store and writes nothing itself",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/kotlin/Phone.kt": "val store = EncryptedBlobStore.inApp(context)\n"}}), []),
+        ("the composition root may not write a file",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/kotlin/Phone.kt": "File(dir, \"pairing\").writeBytes(x)\n"}}),
+         ["app/src/main/kotlin/Phone.kt uses writeBytes, which keeps content or writes it to a log"]),
+        ("a screen module may not write a file",
+         problems(settings, builds, {**clean, **RELEASE, ":ui": {"ui/A.kt": "File(dir, \"folder\").writeText(x)\n"}}),
+         ["ui/A.kt uses writeText, which keeps content or writes it to a log"]),
+        ("the store may write a file",
+         problems(settings, builds, {**clean, **RELEASE, ":session": {STORE: "file.writeBytes(x)\nFiles.move(a, b)\n"}}), []),
+        ("another class in the session may not write a file",
+         problems(settings, builds, {**clean, **RELEASE, ":session": {"session/src/main/kotlin/Other.kt": "File(d, n).writeText(x)\n"}}),
+         ["session/src/main/kotlin/Other.kt uses writeText, which keeps content or writes it to a log, and only EncryptedBlobStore may keep a file"]),
+        ("a log line in the session",
+         problems(settings, builds, {**clean, **RELEASE, ":session": {"session/src/main/kotlin/Other.kt": "Log.d(t, m)\n"}}),
+         ["session/src/main/kotlin/Other.kt uses Log, which keeps content or writes it to a log, and only EncryptedBlobStore may keep a file"]),
+        ("the software key option in a source a release build compiles",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/main/kotlin/Phone.kt": "val p = KeyPolicy.allowingSoftware()\n"}}),
+         ["app/src/main/kotlin/Phone.kt names allowingSoftware, an option that only a debug build may have"]),
+        ("the software key holder in the release source set",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {RELEASE_KEYS: "KeyPolicy.HARDWARE_ONLY\nSoftwareKeys.policy()\n"}}),
+         [f"{RELEASE_KEYS} names SoftwareKeys, an option that only a debug build may have"]),
+        ("the software key option in a debug source set and in the core's own definition",
+         problems(settings, builds, {**clean, **RELEASE, ":app": {**RELEASE[":app"], "app/src/debug/kotlin/Keys.kt": "SoftwareKeys.policy()\n"},
+                                     ":core": {CORE_KEYS: "fun allowingSoftware() = KeyPolicy(true)\n"}}), []),
+        ("a release key policy that is not the hardware-only one",
+         problems(settings, builds, {**clean, ":app": {RELEASE_KEYS: "fun keyPolicy() = other\n"}}, release_policy=True),
+         [f"{RELEASE_KEYS} does not name KeyPolicy.HARDWARE_ONLY, so the release build's key policy is not the hardware-only one"]),
+        ("a missing release key policy",
+         problems(settings, builds, {**clean, ":app": {"app/A.kt": "x\n"}}, release_policy=True),
+         [f"{RELEASE_KEYS} does not name KeyPolicy.HARDWARE_ONLY, so the release build's key policy is not the hardware-only one"]),
         ("a missing lockfile is a problem",
          problems(settings, builds, clean, None),
          ["apps/android/app/gradle.lockfile is missing, so the libraries the release app ships were not checked"]),
@@ -335,7 +456,19 @@ def selftest():
          problems(settings, builds, {**clean, ":ui": {"ui/A.kt": "// never Linkify content\n"}}),
          ["ui/A.kt uses Linkify, which lets content reach out or be read as markup"]),
         ("the session's generated code is not read for links",
-         problems(settings, builds, {**clean, ":session": {"session/G.kt": "val c = OkHttpClient()\n"}}), []),
+         problems(settings, builds, {**clean, ":session": {"session/G.kt": "val c = Linkify.addLinks(v, 1)\n"}}), []),
+        ("a url opened in the session",
+         problems(settings, builds, {**clean, ":session": {"session/G.kt": 'val c = URL("https://x").openStream()\n'}}),
+         ["session/G.kt uses URL(, and only TlsConnector may open a socket or a connection"]),
+        ("a client library in the session",
+         problems(settings, builds, {**clean, ":session": {"session/G.kt": "val c = OkHttpClient()\n"}}),
+         ["session/G.kt uses OkHttpClient, and only TlsConnector may open a socket or a connection"]),
+        ("an asynchronous socket channel",
+         problems(settings, builds, {**clean, ":core": {"core/A.kt": "val c = AsynchronousSocketChannel.open()\n"}}),
+         ["core/A.kt uses AsynchronousSocketChannel, and only TlsConnector may open a socket or a connection"]),
+        ("a file named like the connector elsewhere is not the connector",
+         problems(settings, builds, {**clean, ":session": {"session/src/other/TlsConnector.kt": "val raw = Socket()\n"}}),
+         ["session/src/other/TlsConnector.kt uses Socket(, and only TlsConnector may open a socket or a connection"]),
         ("an image loader in the release app",
          problems(settings, builds, clean, "io.coil-kt:coil:2.0.0=releaseRuntimeClasspath\nnet.java.dev.jna:jna:5.19.1=releaseRuntimeClasspath\n"),
          ["the release app ships io.coil-kt:coil:2.0.0, which loads an image or makes a request"]),
@@ -700,7 +833,7 @@ def selftest():
             failures.append(f"a package named build was skipped, or the build directory was read: {found!r}")
         if sorted(read_builds) != [":app", ":core", ":feature:chat"]:
             failures.append(f"a nested module was not read: {sorted(read_builds)!r}")
-    real = problems(*read())
+    real = problems(*read(), release_policy=True)
     if real:
         failures.append(f"the app's own modules: {real!r}")
     for failure in failures:
@@ -717,7 +850,7 @@ def main():
     args = parser.parse_args()
     if args.selftest:
         return selftest()
-    found = problems(*read())
+    found = problems(*read(), release_policy=True)
     for line in found:
         print(f"check-android-modules: {line}", file=sys.stderr)
     if found:

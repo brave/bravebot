@@ -1,12 +1,14 @@
 //! OpenAI Realtime API (`wss://api.openai.com/v1/realtime`) provider implementation.
 //!
 //! Speaks JSON events over `bravebot_net::websocket::WebSocket` with 24 kHz mono PCM16 audio
-//! base64-encoded in `input_audio_buffer.append` and `response.audio.delta` frames.
+//! base64-encoded in `input_audio_buffer.append` and `response.output_audio.delta` frames.
+//! The session update and the server events are the GA shape of the API, and the beta event names
+//! (`response.audio.delta` and the like) are not read.
 //! Exposes a single `run_task` tool to the voice model so all actual workspace/tool execution
 //! remains in bravebot's existing planner and driver.
 
 use crate::config::{PLAIN_WS_PREFIX, VoiceConfig};
-use crate::provider::{ClientCommand, ProviderEvent, VoiceError, VoiceProvider};
+use crate::provider::{ClientCommand, ContextRole, ProviderEvent, VoiceError, VoiceProvider};
 use crate::queue::{Lane, PushError, Queue};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -16,7 +18,7 @@ use bravebot_core::label::Label;
 use bravebot_core::permissions::{Decision, Permissions, Ruling};
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::url::host_of;
-use bravebot_net::websocket::{WebSocket, WsMessage, WsReader, WsWriter};
+use bravebot_net::websocket::{CloseInfo, WebSocket, WsError, WsMessage, WsReader, WsWriter};
 use bravebot_net::{Egress, EgressError, Request, Zeroizing, names_this_machine};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -51,14 +53,41 @@ const OUTGOING_BOUND: usize = 64;
 /// session with an error.
 const INCOMING_BOUND: usize = 512;
 
+/// How long the connection may be silent before the writer thread sends a keepalive ping. A server
+/// that is sending audio or events is never pinged.
+pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+/// How long a keepalive ping may go unanswered before the server is taken to be gone. It is
+/// shorter than the mid-frame deadline of the connection, which is the only other thing that
+/// notices a peer that has stopped without closing.
+pub const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// When the writer thread pings and when it gives up on an unanswered ping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keepalive {
+    pub interval: Duration,
+    pub timeout: Duration,
+}
+
+impl Default for Keepalive {
+    fn default() -> Self {
+        Self {
+            interval: KEEPALIVE_INTERVAL,
+            timeout: KEEPALIVE_TIMEOUT,
+        }
+    }
+}
+
 impl Lane for ClientCommand {
     fn droppable(&self) -> bool {
         matches!(self, Self::SendAudio(_))
     }
 
-    /// A barge-in cancel is sent before microphone audio that a slow network has not taken yet.
+    /// A barge-in cancel and the truncation that goes with it are sent before microphone audio
+    /// that a slow network has not taken yet. Each goes to the front, so the session queues the
+    /// truncation first and the cancel last, and the cancel is written first.
     fn urgent(&self) -> bool {
-        matches!(self, Self::CancelResponse)
+        matches!(self, Self::CancelResponse | Self::TruncateItem { .. })
     }
 }
 
@@ -73,7 +102,8 @@ impl Lane for Incoming {
         matches!(
             self,
             Self::Event(
-                ProviderEvent::AssistantAudioDelta(_) | ProviderEvent::AssistantTextDelta { .. }
+                ProviderEvent::AssistantAudioDelta { .. }
+                    | ProviderEvent::AssistantTextDelta { .. }
             )
         )
     }
@@ -142,11 +172,11 @@ impl OpenAiRealtime {
         ws.send_text(&update.to_string())
             .map_err(|err| VoiceError::Protocol(err.to_string()))?;
 
-        Ok(Self::over(ws))
+        Ok(Self::over(ws, Keepalive::default()))
     }
 
     /// Run the reader and writer threads for an open connection.
-    fn over(ws: WebSocket) -> Self {
+    fn over(ws: WebSocket, keepalive: Keepalive) -> Self {
         let (reader, writer) = ws.split();
         let outgoing = Arc::new(Queue::new(OUTGOING_BOUND));
         let incoming = Arc::new(Queue::new(INCOMING_BOUND));
@@ -156,7 +186,7 @@ impl OpenAiRealtime {
         }
         {
             let (outgoing, incoming) = (Arc::clone(&outgoing), Arc::clone(&incoming));
-            thread::spawn(move || write_loop(&outgoing, &incoming, &writer));
+            thread::spawn(move || write_loop(&outgoing, &incoming, &writer, keepalive));
         }
         Self { outgoing, incoming }
     }
@@ -193,18 +223,29 @@ fn fail(incoming: &Queue<Incoming>, writer: &WsWriter, error: VoiceError) {
 /// socket, and the reader can see that close before the writer thread has queued the write's error.
 /// The writer records the reason before it closes the socket, so the reader reports that reason
 /// and the session ends with an error and not silently.
-fn closed_error(writer: &WsWriter) -> VoiceError {
-    writer.failure().map_or(VoiceError::Closed, |err| {
-        VoiceError::Protocol(err.to_string())
-    })
+///
+/// With no write failure recorded, a close frame is the server ending the session and says so with
+/// the code and reason it sent, and the end of the TCP connection with no close frame is a drop.
+fn closed_error(writer: &WsWriter, info: &CloseInfo) -> VoiceError {
+    if let Some(err) = writer.failure() {
+        return VoiceError::Network(err.to_string());
+    }
+    if info.frame_received {
+        VoiceError::ServerClosed {
+            code: info.code,
+            reason: info.reason.clone(),
+        }
+    } else {
+        VoiceError::Dropped
+    }
 }
 
 fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter) {
     while !incoming.is_closed() {
         match reader.read() {
             Ok(None) => {}
-            Ok(Some(WsMessage::Close)) => {
-                fail(incoming, writer, closed_error(writer));
+            Ok(Some(WsMessage::Close(info))) => {
+                fail(incoming, writer, closed_error(writer, &info));
                 return;
             }
             // OpenAI Realtime uses JSON text frames.
@@ -232,17 +273,34 @@ fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter
             },
             Err(_) if incoming.is_closed() => return,
             Err(err) => {
-                fail(incoming, writer, VoiceError::Protocol(err.to_string()));
+                fail(incoming, writer, VoiceError::Network(err.to_string()));
                 return;
             }
         }
     }
 }
 
-fn write_loop(outgoing: &Queue<ClientCommand>, incoming: &Queue<Incoming>, writer: &WsWriter) {
+fn write_loop(
+    outgoing: &Queue<ClientCommand>,
+    incoming: &Queue<Incoming>,
+    writer: &WsWriter,
+    keepalive: Keepalive,
+) {
     loop {
         // Answers to pings are written here, so the reader thread never waits on the network.
         writer.flush_pong();
+        match writer.keepalive(keepalive.interval, keepalive.timeout) {
+            Ok(()) => {}
+            Err(_) if incoming.is_closed() || writer.is_closed() => {}
+            Err(WsError::KeepaliveTimeout) => {
+                fail(incoming, writer, VoiceError::Unresponsive);
+                return;
+            }
+            Err(err) => {
+                fail(incoming, writer, VoiceError::Network(err.to_string()));
+                return;
+            }
+        }
         let Some(command) = outgoing.pop_wait(WRITER_WAIT) else {
             if outgoing.is_closed() {
                 drop(writer.send_close());
@@ -256,7 +314,7 @@ fn write_loop(outgoing: &Queue<ClientCommand>, incoming: &Queue<Incoming>, write
         for payload in encode_client_command(command) {
             if let Err(err) = writer.send_text(&payload.to_string()) {
                 if !incoming.is_closed() {
-                    fail(incoming, writer, VoiceError::Protocol(err.to_string()));
+                    fail(incoming, writer, VoiceError::Network(err.to_string()));
                 }
                 return;
             }
@@ -482,6 +540,32 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
         ClientCommand::CommitAudio => vec![json!({ "type": "input_audio_buffer.commit" })],
         ClientCommand::ClearAudio => vec![json!({ "type": "input_audio_buffer.clear" })],
         ClientCommand::CancelResponse => vec![json!({ "type": "response.cancel" })],
+        ClientCommand::TruncateItem {
+            item_id,
+            audio_end_ms,
+        } => vec![json!({
+            "type": "conversation.item.truncate",
+            "item_id": item_id,
+            "content_index": 0,
+            "audio_end_ms": audio_end_ms
+        })],
+        ClientCommand::ReplayContext(items) => items
+            .into_iter()
+            .map(|item| {
+                let (role, kind) = match item.role {
+                    ContextRole::User => ("user", "input_text"),
+                    ContextRole::Assistant => ("assistant", "output_text"),
+                };
+                json!({
+                    "type": "conversation.item.create",
+                    "item": {
+                        "type": "message",
+                        "role": role,
+                        "content": [{ "type": kind, "text": item.text }]
+                    }
+                })
+            })
+            .collect(),
         ClientCommand::SendToolResult { call_id, output } => vec![
             json!({
                 "type": "conversation.item.create",
@@ -502,6 +586,15 @@ fn field_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+/// The id of the response a lifecycle event names: `response.id`, or a top-level `response_id`.
+fn response_id_of(value: &Value) -> String {
+    value
+        .pointer("/response/id")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| field_str(value, "response_id"))
+        .to_string()
+}
+
 fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
     if field_str(value, "name") != RUN_TASK_TOOL_NAME {
         return None;
@@ -518,6 +611,9 @@ fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
     }
     Some(ProviderEvent::TaskRequested { call_id, task })
 }
+
+/// The `error.code` of the realtime event that says the session reached its maximum duration.
+const SESSION_EXPIRED_CODE: &str = "session_expired";
 
 /// Parse an OpenAI Realtime JSON server event into a [`ProviderEvent`].
 ///
@@ -551,7 +647,7 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
+        "response.output_audio_transcript.delta" => {
             let delta = field_str(&value, "delta").to_string();
             if delta.is_empty() {
                 Ok(None)
@@ -562,7 +658,7 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.audio_transcript.done" | "response.output_audio_transcript.done" => {
+        "response.output_audio_transcript.done" => {
             let text = field_str(&value, "transcript").trim().to_string();
             if text.is_empty() {
                 Ok(None)
@@ -573,19 +669,33 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.audio.delta" | "response.output_audio.delta" => {
+        "response.output_audio.delta" => {
             let Some(b64) = value.get("delta").and_then(Value::as_str) else {
                 return Ok(None);
             };
             let samples = decode_pcm16_base64(b64)?;
-            Ok((!samples.is_empty()).then_some(ProviderEvent::AssistantAudioDelta(samples)))
+            Ok(
+                (!samples.is_empty()).then(|| ProviderEvent::AssistantAudioDelta {
+                    response_id: field_str(&value, "response_id").to_string(),
+                    item_id: field_str(&value, "item_id").to_string(),
+                    samples,
+                }),
+            )
         }
-        "response.audio.done" | "response.output_audio.done" => {
-            Ok(Some(ProviderEvent::AssistantAudioDone))
-        }
+        "response.output_audio.done" => Ok(Some(ProviderEvent::AssistantAudioDone)),
         "response.function_call_arguments.done" => Ok(parse_function_call_done(&value)),
-        "response.done" => Ok(Some(ProviderEvent::ResponseDone)),
+        "response.created" => Ok(Some(ProviderEvent::ResponseCreated {
+            response_id: response_id_of(&value),
+        })),
+        // A cancelled response ends with `response.done` and a status of `cancelled`. A server
+        // that reports the cancellation as an event of its own ends it the same way.
+        "response.done" | "response.cancelled" => Ok(Some(ProviderEvent::ResponseDone {
+            response_id: response_id_of(&value),
+        })),
         "error" => {
+            if value.pointer("/error/code").and_then(Value::as_str) == Some(SESSION_EXPIRED_CODE) {
+                return Err(VoiceError::SessionExpired);
+            }
             let message = value
                 .pointer("/error/message")
                 .and_then(Value::as_str)
@@ -774,6 +884,54 @@ mod tests {
         );
         assert_eq!(payload["session"]["audio"]["output"]["voice"], "alloy");
         assert!(payload["session"].get("modalities").is_none());
+        assert_eq!(payload["session"]["output_modalities"], json!(["audio"]));
+        assert_eq!(
+            payload["session"]["audio"]["input"]["format"]["rate"],
+            24000
+        );
+        assert_eq!(
+            payload["session"]["audio"]["input"]["transcription"]["model"],
+            "gpt-4o-mini-transcribe"
+        );
+        for beta in ["input_audio_format", "output_audio_format", "voice"] {
+            assert!(
+                payload["session"].get(beta).is_none(),
+                "the beta field {beta} is in the GA session"
+            );
+        }
+    }
+
+    /// The session shape is GA and so are the events read, so an event the beta API named is not
+    /// read as audio, a transcript or the end of one. The regression it rejects is a parser that
+    /// takes both spellings, which reads a server speaking another protocol version as if the
+    /// session had been configured for it.
+    #[test]
+    fn beta_event_names_are_not_read_and_ga_names_are_() {
+        let audio_b64 = encode_pcm16_base64(&[1, 2, 3]);
+        for beta in [
+            format!(r#"{{"type":"response.audio.delta","delta":"{audio_b64}"}}"#),
+            r#"{"type":"response.audio.done"}"#.to_string(),
+            r#"{"type":"response.audio_transcript.delta","delta":"hi"}"#.to_string(),
+            r#"{"type":"response.audio_transcript.done","transcript":"hi"}"#.to_string(),
+        ] {
+            assert_eq!(parse_server_event(&beta).unwrap(), None, "{beta}");
+        }
+        assert_eq!(
+            parse_server_event(r#"{"type":"response.output_audio.done"}"#).unwrap(),
+            Some(ProviderEvent::AssistantAudioDone)
+        );
+        assert!(
+            parse_server_event(r#"{"type":"response.output_audio_transcript.delta","delta":"hi"}"#)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            parse_server_event(
+                r#"{"type":"response.output_audio_transcript.done","transcript":"hi"}"#
+            )
+            .unwrap()
+            .is_some()
+        );
     }
 
     #[test]
@@ -797,7 +955,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             audio,
-            Some(ProviderEvent::AssistantAudioDelta(vec![10, -20, 30]))
+            Some(ProviderEvent::AssistantAudioDelta {
+                response_id: String::new(),
+                item_id: String::new(),
+                samples: vec![10, -20, 30],
+            })
         );
 
         let call = parse_server_event(
@@ -828,6 +990,36 @@ mod tests {
             audio += 1;
         }
         assert_eq!(audio, OUTGOING_BOUND - 1, "the oldest audio made room");
+    }
+
+    /// On a barge-in the session queues the truncate and then the cancel. Both go ahead of
+    /// microphone audio still waiting for the network, the cancel is written first, and neither
+    /// is dropped when the queue is full of audio. Rejects a truncate queued behind that audio,
+    /// which leaves the server's item holding speech the person did not hear until the audio is
+    /// sent.
+    #[test]
+    fn a_barge_in_cancel_and_truncate_are_written_before_waiting_microphone_audio() {
+        let queue = Queue::new(OUTGOING_BOUND);
+        for _ in 0..OUTGOING_BOUND {
+            queue.push(ClientCommand::SendAudio(vec![1; 4])).unwrap();
+        }
+        let truncate = ClientCommand::TruncateItem {
+            item_id: "item_1".to_string(),
+            audio_end_ms: 100,
+        };
+        queue.push(truncate.clone()).unwrap();
+        queue.push(ClientCommand::CancelResponse).unwrap();
+        assert_eq!(queue.pop(), Some(ClientCommand::CancelResponse));
+        assert_eq!(queue.pop(), Some(truncate));
+        let mut audio = 0;
+        while let Some(command) = queue.pop() {
+            assert!(
+                matches!(command, ClientCommand::SendAudio(_)),
+                "{command:?}"
+            );
+            audio += 1;
+        }
+        assert_eq!(audio, OUTGOING_BOUND - 2, "the oldest audio made room");
     }
 
     /// A write that times out closes the socket before its error is queued, so the reader thread
@@ -865,7 +1057,7 @@ mod tests {
         .unwrap();
         ws.set_read_timeout(Some(POLL_TIMEOUT)).unwrap();
         ws.set_write_deadline(Duration::from_millis(300));
-        let mut provider = OpenAiRealtime::over(ws);
+        let mut provider = OpenAiRealtime::over(ws, Keepalive::default());
         for _ in 0..16 {
             provider
                 .send(ClientCommand::SendAudio(vec![1; 4 * 1024 * 1024]))
@@ -884,8 +1076,168 @@ mod tests {
         drop(release_tx);
         server.join().unwrap();
         assert!(
-            matches!(&outcome, Some(VoiceError::Protocol(msg)) if msg.contains("timed out")),
+            matches!(&outcome, Some(VoiceError::Network(msg)) if msg.contains("timed out")),
             "expected the write timeout, got {outcome:?}"
+        );
+    }
+
+    /// The truncate names the item and the heard duration, and the content part the audio is in.
+    /// Rejects a payload with a wrong type, a missing `content_index` (the API refuses it), or the
+    /// duration under another key.
+    #[test]
+    fn encodes_a_truncate_with_the_item_and_the_heard_milliseconds() {
+        let payloads = encode_client_command(ClientCommand::TruncateItem {
+            item_id: "item_9".to_string(),
+            audio_end_ms: 1250,
+        });
+        assert_eq!(
+            payloads,
+            [json!({
+                "type": "conversation.item.truncate",
+                "item_id": "item_9",
+                "content_index": 0,
+                "audio_end_ms": 1250
+            })]
+        );
+    }
+
+    /// The response lifecycle and the ids on audio are read from the events the API sends.
+    /// Rejects a parser that ignores `response.created` or `response.cancelled`, which leaves no
+    /// way to know whether a response is active, or that drops the ids a truncate needs.
+    #[test]
+    fn parses_the_response_lifecycle_and_the_ids_on_audio() {
+        assert_eq!(
+            parse_server_event(r#"{"type":"response.created","response":{"id":"resp_7"}}"#)
+                .unwrap(),
+            Some(ProviderEvent::ResponseCreated {
+                response_id: "resp_7".to_string()
+            })
+        );
+        for raw in [
+            r#"{"type":"response.done","response":{"id":"resp_7","status":"cancelled"}}"#,
+            r#"{"type":"response.cancelled","response_id":"resp_7"}"#,
+        ] {
+            assert_eq!(
+                parse_server_event(raw).unwrap(),
+                Some(ProviderEvent::ResponseDone {
+                    response_id: "resp_7".to_string()
+                }),
+                "{raw}"
+            );
+        }
+        let b64 = encode_pcm16_base64(&[1, 2]);
+        assert_eq!(
+            parse_server_event(&format!(
+                r#"{{"type":"response.output_audio.delta","response_id":"resp_7","item_id":"item_3","delta":"{b64}"}}"#
+            ))
+            .unwrap(),
+            Some(ProviderEvent::AssistantAudioDelta {
+                response_id: "resp_7".to_string(),
+                item_id: "item_3".to_string(),
+                samples: vec![1, 2],
+            })
+        );
+    }
+
+    #[test]
+    fn the_session_expired_error_is_its_own_error_and_other_codes_are_not() {
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"error","error":{"code":"session_expired","message":"x"}}"#
+            ),
+            Err(VoiceError::SessionExpired)
+        );
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"error","error":{"code":"invalid_value","message":"bad"}}"#
+            ),
+            Ok(Some(ProviderEvent::Error("bad".to_string())))
+        );
+    }
+
+    /// A replay becomes one item per line, in order and with the role it was said in, and asks
+    /// for no reply: a `response.create` would make the new session speak before the person does.
+    #[test]
+    fn a_replay_is_one_message_item_per_line_and_asks_for_no_reply() {
+        use crate::provider::ContextItem;
+        let payloads = encode_client_command(ClientCommand::ReplayContext(vec![
+            ContextItem {
+                role: ContextRole::User,
+                text: "hello".to_string(),
+            },
+            ContextItem {
+                role: ContextRole::Assistant,
+                text: "hi".to_string(),
+            },
+        ]));
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0]["item"]["role"], "user");
+        assert_eq!(payloads[0]["item"]["content"][0]["type"], "input_text");
+        assert_eq!(payloads[0]["item"]["content"][0]["text"], "hello");
+        assert_eq!(payloads[1]["item"]["role"], "assistant");
+        assert_eq!(payloads[1]["item"]["content"][0]["type"], "output_text");
+        assert!(payloads.iter().all(|p| p["type"] != "response.create"));
+    }
+
+    /// A server that stops answering is noticed by the keepalive, long before the mid-frame
+    /// deadline: the provider reports it is unresponsive. A provider with no keepalive reports
+    /// nothing for as long as the peer stays silent, so the poll below reaches its deadline.
+    #[test]
+    fn a_server_that_answers_no_ping_is_reported_unresponsive() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let (_ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+            // Reads nothing, so no ping is answered.
+            release_rx.recv_timeout(Duration::from_secs(30)).ok();
+        });
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "voice test");
+        let mut sink = NullSink;
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .unwrap();
+        let mut ws = WebSocket::connect(
+            &mut policy,
+            &format!("ws://127.0.0.1:{port}/realtime"),
+            &[],
+            CONNECT_TIMEOUT,
+        )
+        .unwrap();
+        ws.set_read_timeout(Some(POLL_TIMEOUT)).unwrap();
+        let mut provider = OpenAiRealtime::over(
+            ws,
+            Keepalive {
+                interval: Duration::from_millis(50),
+                timeout: Duration::from_millis(200),
+            },
+        );
+
+        let started = std::time::Instant::now();
+        let deadline = started + Duration::from_secs(10);
+        let mut outcome = None;
+        while std::time::Instant::now() < deadline && outcome.is_none() {
+            match provider.poll() {
+                Ok(_) => thread::sleep(Duration::from_millis(5)),
+                Err(err) => outcome = Some(err),
+            }
+        }
+        provider.close();
+        drop(release_tx);
+        server.join().unwrap();
+        assert_eq!(outcome, Some(VoiceError::Unresponsive));
+        assert!(
+            started.elapsed() >= Duration::from_millis(250),
+            "given up on after {:?}, before ping plus timeout",
+            started.elapsed()
         );
     }
 

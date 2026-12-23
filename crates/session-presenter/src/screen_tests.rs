@@ -186,6 +186,58 @@ fn a_send_clears_the_last_problem_and_a_refused_one_says_why() {
     assert!(!local.sending());
 }
 
+/// A refused send leaves its text in the field, and its line is about that text, so the line goes
+/// once the person changes the text, and stays until then. A problem of another action is not about
+/// the field, so editing it leaves that problem, and so does a problem a later action replaced it
+/// with.
+#[test]
+fn a_refused_sends_line_goes_when_the_text_is_edited_and_no_other_problem_does() {
+    for ended in [
+        Ended::Refused(Problem::refused("not_allowed")),
+        Ended::Unknown(Problem::not_sent("the line was not written")),
+    ] {
+        let mut local = Local::new();
+        assert!(local.start_send());
+        local.end_send(ended.clone());
+        assert!(local.problem().is_some(), "{ended:?}");
+        let chat = screens::chat(&view(Status::Idle, None, &[]), &local, &context(&answers()));
+        assert!(
+            matches!(chat.composer.note, Some(Note::Problem(_))),
+            "{ended:?}"
+        );
+        assert!(local.edited(), "{ended:?}");
+        assert_eq!(local.problem(), None, "{ended:?}");
+        // Nothing is left to take away, so the screen is not drawn again.
+        assert!(!local.edited(), "{ended:?}");
+        let chat = screens::chat(&view(Status::Idle, None, &[]), &local, &context(&answers()));
+        assert_eq!(chat.composer.note, None, "{ended:?}");
+    }
+    // The refusal of an answer, a failed cancel and a failure the session reports are not about the field.
+    let mut other = Local::new();
+    assert!(other.start_reply(Some(1), Some(Decision::Approved)));
+    other.end_reply(Some(1), Ended::Refused(Problem::NotWaiting), true);
+    assert!(!other.edited());
+    assert_eq!(other.problem(), Some(&Problem::NotWaiting));
+    let mut reported = Local::new();
+    reported.report(Problem::Failed);
+    reported.edited();
+    assert_eq!(reported.problem(), Some(&Problem::Failed));
+    // A send refused and then an answer refused: the line says the answer, which the text does not change.
+    let mut later = Local::new();
+    assert!(later.start_send());
+    later.end_send(Ended::Refused(Problem::TurnRunning));
+    assert!(later.start_reply(Some(1), Some(Decision::Approved)));
+    later.end_reply(Some(1), Ended::Refused(Problem::NotWaiting), true);
+    later.edited();
+    assert_eq!(later.problem(), Some(&Problem::NotWaiting));
+    // A send that was taken has no problem to go.
+    let mut taken = Local::new();
+    assert!(taken.start_send());
+    taken.end_send(Ended::Done);
+    taken.edited();
+    assert_eq!(taken.problem(), None);
+}
+
 // ---------------------------------------------------------------- the composer
 
 /// The composer follows the view: Send while no turn runs, Cancel while one runs or waits, and no
@@ -964,15 +1016,37 @@ fn a_session_row_says_its_state_and_marks_a_waiting_question() {
 /// may have restarted or revoked this phone and some are kept.
 #[test]
 fn the_connection_screen_offers_what_the_link_allows() {
-    let connected = screens::connection(Link::Connected, 2);
+    let connected = screens::connection(Link::Connected, 2, false);
     assert!(!connected.retry && !connected.pair && !connected.discard);
-    let waiting = screens::connection(Link::Waiting { past_bound: false }, 2);
-    assert!(waiting.retry && !waiting.discard);
-    assert!(screens::connection(Link::Waiting { past_bound: true }, 2).discard);
-    assert!(!screens::connection(Link::Waiting { past_bound: true }, 0).discard);
-    let refused = screens::connection(Link::NoLongerAccepted, 1);
+    let waiting = screens::connection(Link::Waiting { past_bound: false }, 2, false);
+    assert!(waiting.retry && !waiting.pair && !waiting.discard);
+    assert!(screens::connection(Link::Waiting { past_bound: true }, 2, false).discard);
+    assert!(!screens::connection(Link::Waiting { past_bound: true }, 0, false).discard);
+    let refused = screens::connection(Link::NoLongerAccepted, 1, false);
     assert!(refused.retry && refused.pair && refused.discard);
-    assert!(screens::connection(Link::NotPaired, 0).pair);
+    assert!(screens::connection(Link::NotPaired, 0, false).pair);
+}
+
+/// A computer that holds no phone and has no pairing open ends a connection before the handshake,
+/// so a phone cannot tell it from one that is off, and a computer restarted with a new key does
+/// just that. The screen then offers what puts either right as well as trying again: pairing again,
+/// which asks before it replaces the pairing, and discarding the sends that will never be answered.
+/// It does so whether or not the waits have run on, and through each attempt, so the buttons do
+/// not go while the phone tries again; it does so for no other link.
+#[test]
+fn a_host_that_ends_the_connection_before_the_handshake_is_offered_pair_and_discard() {
+    for past_bound in [false, true] {
+        let early = screens::connection(Link::Waiting { past_bound }, 2, true);
+        assert!(early.retry && early.pair && early.discard, "{past_bound}");
+        let none_kept = screens::connection(Link::Waiting { past_bound }, 0, true);
+        assert!(none_kept.retry && none_kept.pair && !none_kept.discard);
+    }
+    let trying = screens::connection(Link::Connecting, 2, true);
+    assert!(trying.pair && trying.discard);
+    for link in [Link::Connected, Link::Background, Link::NotPaired] {
+        let unchanged = screens::connection(link, 2, false);
+        assert_eq!(screens::connection(link, 2, true), unchanged, "{link:?}");
+    }
 }
 
 // ---------------------------------------------------------------- the cards

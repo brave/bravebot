@@ -13,13 +13,18 @@ import uniffi.bravebot_session_bindings.ComposerControl
 import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Intent
 import uniffi.bravebot_session_bindings.Label
+import uniffi.bravebot_session_bindings.ListStatus
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.NotHereReason
+import uniffi.bravebot_session_bindings.PairingNote
+import uniffi.bravebot_session_bindings.Problem
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
+import uniffi.bravebot_session_bindings.SessionState
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
 import uniffi.bravebot_session_bindings.WayOut
+import uniffi.bravebot_session_bindings.actedLastMessage
 import uniffi.bravebot_session_bindings.addedLineMessage
 import uniffi.bravebot_session_bindings.ambientEntryMessage
 import uniffi.bravebot_session_bindings.approvalStateMessage
@@ -35,11 +40,15 @@ import uniffi.bravebot_session_bindings.failureMessage
 import uniffi.bravebot_session_bindings.hiddenMessage
 import uniffi.bravebot_session_bindings.intentMessage
 import uniffi.bravebot_session_bindings.keptLineMessage
+import uniffi.bravebot_session_bindings.listStatusMessage
 import uniffi.bravebot_session_bindings.labelMessage
 import uniffi.bravebot_session_bindings.linkMessage
 import uniffi.bravebot_session_bindings.notHereMessage
 import uniffi.bravebot_session_bindings.omittedMessage
+import uniffi.bravebot_session_bindings.pairingMessage
 import uniffi.bravebot_session_bindings.ownAnswerMessage
+import uniffi.bravebot_session_bindings.problemMessage
+import uniffi.bravebot_session_bindings.projectMessage
 import uniffi.bravebot_session_bindings.previewMessage
 import uniffi.bravebot_session_bindings.programsMessage
 import uniffi.bravebot_session_bindings.questionsMessage
@@ -47,6 +56,7 @@ import uniffi.bravebot_session_bindings.reachMessage
 import uniffi.bravebot_session_bindings.readyInMessage
 import uniffi.bravebot_session_bindings.remarkMessage
 import uniffi.bravebot_session_bindings.removedLineMessage
+import uniffi.bravebot_session_bindings.sessionStateMessage
 import uniffi.bravebot_session_bindings.suggestedPromptMessages
 import uniffi.bravebot_session_bindings.unreadableMessage
 import uniffi.bravebot_session_bindings.vettedMessage
@@ -69,6 +79,17 @@ interface Said {
 
     fun link(state: LinkState): Text
 
+    fun sessionState(state: SessionState): Text
+
+    /** The line that says why the list is not shown as sessions, or none where it is. */
+    fun listStatus(status: ListStatus): Text?
+
+    fun problem(problem: Problem): Text
+
+    fun project(workspace: List<Segment>): Text
+
+    fun actedLast(name: List<Segment>): Text
+
     fun composerControl(control: ComposerControl): Text?
 
     fun composerNote(note: ComposerNote): Text
@@ -78,6 +99,8 @@ interface Said {
     fun notHere(reason: NotHereReason): Text
 
     fun wayOut(way: WayOut): Text
+
+    fun pairing(note: PairingNote): Text
 
     fun approvalState(state: ApprovalState): Text
 
@@ -138,6 +161,16 @@ class BindingsSaid(private val language: Language) : Said {
 
     override fun link(state: LinkState) = linkMessage(tag, state)
 
+    override fun sessionState(state: SessionState) = sessionStateMessage(tag, state)
+
+    override fun listStatus(status: ListStatus) = listStatusMessage(tag, status)
+
+    override fun problem(problem: Problem) = problemMessage(tag, problem)
+
+    override fun project(workspace: List<Segment>) = projectMessage(tag, workspace)
+
+    override fun actedLast(name: List<Segment>) = actedLastMessage(tag, name)
+
     override fun composerControl(control: ComposerControl) = composerControlMessage(tag, control)
 
     override fun composerNote(note: ComposerNote) = composerNoteMessage(tag, note)
@@ -147,6 +180,8 @@ class BindingsSaid(private val language: Language) : Said {
     override fun notHere(reason: NotHereReason) = notHereMessage(tag, reason)
 
     override fun wayOut(way: WayOut) = wayOutMessage(tag, way)
+
+    override fun pairing(note: PairingNote) = pairingMessage(tag, note)
 
     override fun approvalState(state: ApprovalState) = approvalStateMessage(tag, state)
 

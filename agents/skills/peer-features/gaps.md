@@ -18,12 +18,14 @@ other tool does and what bravebot would do instead, there is no gap.
 
 ## Limits that apply to both
 
-- **The rule comes first.** The driver and the planner never have untrusted content in their context,
-  and nothing untrusted decides what happens. A capability that depends on the model reading what a
-  web page, a file or a tool result says, and acting on it, is not a gap bravebot can close by
-  copying it. Propose it anyway only when a design that keeps the rule is plain, and put the design
-  in `proposal`. Where the capability is in conflict with the rule or with a clause, still write it
-  down with the conflict in `constraints`: the verifier decides whether it is declined.
+- **The rule comes first.** In a session with quarantine on, neither the driver nor the planner has
+  untrusted content in their context, and nothing untrusted decides what happens. Quarantine is on
+  unless the person turned it off in their own home settings before the session started
+  (`docs/specs/quarantine-off.md`, QUARANTINE-1). A capability that depends on the model reading
+  what a web page, a file or a tool result says, and acting on it, is not a gap bravebot can close
+  by copying it. Propose it anyway only when a design that keeps the rule is plain, and put the
+  design in `proposal`. Where the capability is in conflict with the rule or with a clause, still
+  write it down with the conflict in `constraints`: the verifier decides whether it is declined.
 - **A spec is not yours to change.** Where closing a gap needs a new or changed clause, say so in
   `proposal`. Never edit a file in the tree.
 - **Evidence or nothing.** Every gap cites between one and {{max_sources}} sources at the vendor's own

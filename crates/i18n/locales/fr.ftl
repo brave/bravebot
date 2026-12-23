@@ -686,6 +686,10 @@ doctor-settings-processor-ignored =
 doctor-settings-commit-message-ignored =
     commitMessage dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-voice-ignored =
+    voice dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc aucun
+    fournisseur, point de terminaison, modèle ni voix indiqué là n'est utilisé pour une session vocale
 doctor-settings-agent-ignored =
     agent dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -3237,10 +3241,15 @@ command-sidebar = Choisir les sections que le panneau d'informations affiche
 command-diff = Lister les fichiers écrits par la session et afficher chaque modification de celui qui est sélectionné
 command-todos = Afficher le plan en entier, chaque tâche avec son état
 command-caffeinate = Garder l'ordinateur éveillé tant qu'un tour ou une boucle est en attente
-command-voice = Activer ou désactiver le mode vocal en direct (on, off, mute, status)
+command-voice = Mode vocal (on, off, mute, status) ou choix du fournisseur, du modèle, de la voix
 voice-already-active = Le mode vocal est déjà actif (F8 pour couper le micro, F7 ou /voice off pour arrêter).
 voice-already-off = Le mode vocal est déjà désactivé.
-voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status]
+voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status | provider | model | voice | voices]
+voice-choice-set = Réglage vocal { $setting } défini sur { $value } pour le prochain démarrage vocal.
+voice-choice-needs-value = Indiquez une valeur après /voice { $setting }.
+voice-choice-refused = Réglage vocal inchangé : { $error }
+voice-providers-listed = Fournisseurs vocaux : { $providers }
+voice-voices-listed = Voix pour { $provider } : { $voices }
 voice-off-hint = Le mode vocal est désactivé. Lancez /voice ou appuyez sur F7 pour l'activer.
 voice-muted = Microphone vocal coupé (F8 pour réactiver).
 voice-unmuted = Microphone vocal réactivé.
@@ -3250,6 +3259,7 @@ voice-stopped = Mode vocal arrêté.
 voice-status-active = Mode vocal : { $state } (modèle : { $model }, voix : { $voice }, muet : { $muted })
 voice-status-off = Mode vocal : désactivé (lancez /voice ou appuyez sur F7 pour l'activer).
 voice-error = Erreur vocale : { $error }
+voice-audio-unavailable = Le mode vocal a besoin d'un microphone et d'un haut-parleur en état de marche : { $error }. Le mode vocal est désactivé et cette session continue en texte ; saisissez un message, ou lancez /voice pour réessayer.
 voice-muted-yes = oui
 voice-muted-no = non
 command-redraw = Redessiner tout l'écran, pour un terminal qui a été effacé ou réinitialisé
@@ -3739,6 +3749,8 @@ shell-stopped-not-sent = ce qu'elle a affiché avant de s'arrêter n'a pas été
 ## Pourquoi un tour a échoué
 
 failure-unauthorized = le service a refusé les identifiants
+# Dit pour un 402 et pour un refus de facturation, avec le statut après.
+failure-billing = le compte derrière la clé n'a plus de crédit ou a atteint une limite de dépenses
 failure-rate-limited = le service a demandé moins de requêtes
 failure-rate-limited-for =
     { $minutes ->
@@ -3784,7 +3796,9 @@ failure-with-attempts = { $what }, après { $attempts } tentatives
 failure-with-next = { $what }. { $next }
 failure-with-next-in-one = { $what } ; { $next }
 failure-unauthorized-next = Lancez `bravebot auth status` pour voir la connexion ou la clé utilisée, et `bravebot doctor` pour voir le point d'accès
+failure-billing-next = Ajoutez du crédit ou relevez la limite de dépenses sur la page de facturation ou de crédit du compte chez le fournisseur, et lancez `bravebot auth status` pour voir la clé utilisée
 failure-premium-key-next = Lancez `bravebot auth login brave` pour remplacer la clé premium, ou `bravebot auth logout brave` pour envoyer les requêtes au point d'accès gratuit à la place. `bravebot auth status` montre la clé utilisée
+failure-aws-sign-in-next = Lancez `{ $command }` pour vous reconnecter au compte AWS, et `bravebot auth status` pour voir la connexion utilisée
 # Dit en dernier après une limite de débit. La première phrase est pour une requête vers une entrée
 # `provider`, qui peut indiquer `maxRetries` dans ses options, la deuxième pour un compte AWS atteint
 # par les variables de niveau, qui indique le nombre dans `BRAVEBOT_BEDROCK_MAX_RETRIES`, et la
@@ -5020,7 +5034,7 @@ doctor-direnv-ok = disponible dans le PATH
 doctor-direnv-missing = introuvable dans le PATH ; consultez https://direnv.net/ ou lancez `brew install direnv`
 
 status-undecided = non décidé
-sessions-usage = sessions accepte --json et --cwd suivi d'un répertoire, stop, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
+sessions-usage = sessions accepte --json et --cwd suivi d'un répertoire, stop, rm, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
 sessions-none = Aucune session en arrière-plan.
 sessions-no-home = Il n'y a pas de répertoire d'état où chercher des sessions en arrière-plan.
 sessions-missing = Aucune session en arrière-plan { $id }.
@@ -5028,6 +5042,9 @@ sessions-ambiguous = Plusieurs sessions en arrière-plan commencent par { $id }.
 sessions-stopped = { $name } est arrêtée.
 sessions-not-running = { $name } n'était pas en cours d'exécution.
 sessions-stop-failed = Impossible d'enregistrer l'arrêt : { $problem }
+sessions-removed = { $name } a été supprimée.
+sessions-remove-running = { $name } est en cours d'exécution. Arrêtez-la avec : bravebot sessions stop { $id }
+sessions-remove-failed = Impossible de supprimer la session : { $problem }
 sessions-import-usage = sessions import accepte claude-code ou opencode, puis --project <répertoire> s'il ne s'agit pas de celui-ci, puis --all ou les premiers caractères de chaque session à copier
 sessions-import-opencode = opencode garde ses sessions dans une base de données que cette version ne lit pas, donc rien n'a été copié. Celles de claude-code peuvent l'être.
 sessions-import-no-project = { $path } n'est pas un répertoire.
@@ -5632,6 +5649,12 @@ phone-chat-suggestions-heading = Essayez l'une de ces idées
 phone-chat-suggest-summarise = Résumer ce projet
 phone-chat-suggest-find-a-bug = Trouver et corriger un bogue
 phone-chat-close = Fermer la session
+phone-chat-close-running = Un tour est en cours. Fermer la session l'arrête.
+phone-chat-close-keep = La garder ouverte
+phone-chat-sessions = Sessions
+phone-chat-calls-made = Appels effectués
+phone-chat-no-calls = Aucun appel pour l'instant.
+phone-chat-acted-last = Dernière action : { $name }
 phone-announce-write = Une écriture de fichier attend votre réponse.
 phone-announce-run = Une commande attend votre réponse.
 phone-announce-fetch = Le chargement d'une page attend votre réponse.
@@ -5694,6 +5717,32 @@ phone-link-waiting = Hôte injoignable. Nouvelle tentative…
 phone-link-waiting-long = L'hôte ne répond plus depuis un moment. Vérifiez qu'il est lancé, puis réessayez.
 phone-link-not-the-paired-host = Ce n'est pas l'hôte auquel ce téléphone est appairé.
 phone-link-no-longer-accepted = L'hôte n'accepte plus ce téléphone.
+phone-link-try-again = Réessayer
+phone-link-discard = Abandonner les messages sans réponse
+phone-link-open-settings = Ouvrir les réglages
+phone-pairing-invitation-label = Invitation de l'ordinateur
+phone-pairing-invitation-hint = Saisissez ou collez le lien que l'ordinateur affiche quand vous tapez pair.
+phone-pairing-invitation-unreadable = Ceci n'est pas une invitation de l'ordinateur. Copiez le lien entier qu'il affiche.
+phone-pairing-host-address = Adresse de l'ordinateur
+phone-pairing-host-key = Début de l'empreinte de la clé de l'ordinateur, que l'ordinateur affiche aussi
+phone-pairing-pair = Associer
+phone-pairing-code-instruction = Saisissez ce code sur l'ordinateur
+phone-pairing-waiting = En attente de la saisie du code sur l'ordinateur…
+phone-pairing-paired = Associé à l'ordinateur.
+phone-pairing-refused = L'ordinateur a refusé l'association. Il en indique la raison là où vous avez tapé pair.
+phone-pairing-key-differs = La clé de l'ordinateur n'est pas celle de l'invitation, donc rien ne lui a été envoyé.
+phone-pairing-no-secure-lock = Ce téléphone n'a pas de verrouillage d'écran sécurisé. Définissez un code PIN, un schéma ou un mot de passe dans les réglages du téléphone, puis réessayez.
+phone-pairing-no-route = Le téléphone n'a trouvé aucune route vers l'ordinateur. Vérifiez que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet, et que l'adresse de l'invitation est joignable.
+phone-pairing-not-accepted = L'ordinateur qui exécute Bravebot n'a pas accepté la connexion. Vérifiez qu'il est lancé avec --listen, que son pare-feu l'autorise (la commande check sur l'ordinateur l'indique) et que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet.
+phone-pairing-closed-before-handshake = L'ordinateur qui exécute Bravebot a mis fin à la connexion avant que le téléphone puisse vérifier sa clé. Vérifiez qu'il est lancé avec --listen, que son pare-feu l'autorise (la commande check sur l'ordinateur l'indique) et que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet. Un ordinateur redémarré avec une nouvelle clé, ou qui ne connaît plus ce téléphone, met aussi fin à la connexion de cette façon. Tapez alors pair sur l'ordinateur et associez de nouveau ce téléphone avec le lien qu'il affiche.
+phone-pairing-workspace-label = Dossier sur l'ordinateur
+phone-pairing-workspace-hint = Le dossier que l'ordinateur affiche quand vous tapez pair, dans lequel s'ouvrent les sessions lancées depuis ce téléphone.
+phone-pairing-local-network-denied = Bravebot n'est pas autorisé à joindre les appareils du réseau local. Autorisez-le dans les réglages de l'application, puis réessayez.
+phone-pairing-key-unavailable = Le téléphone n'a pas pu créer ou utiliser sa clé pour l'ordinateur.
+phone-pairing-failed = L'association n'a pas abouti. Réessayez avec une nouvelle invitation.
+phone-pairing-replace-question = Ce téléphone est déjà associé à un ordinateur. Une nouvelle association remplace l'ancienne et supprime tout message sans réponse. Associer de nouveau ?
+phone-pairing-replace-confirm = Remplacer l'association
+phone-pairing-replace-cancel = Garder l'association
 phone-not-here-title = Réponse impossible ici
 phone-not-here-kind = Type de question
 phone-not-here-unreadable = La requête n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.

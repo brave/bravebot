@@ -602,6 +602,34 @@ pub enum WayOut {
     AnotherDevice,
 }
 
+/// What the pairing screen says, other than the values it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PairingNote {
+    InvitationLabel,
+    InvitationHint,
+    InvitationUnreadable,
+    HostAddress,
+    HostKey,
+    Pair,
+    CodeInstruction,
+    Waiting,
+    Paired,
+    Refused,
+    KeyDiffers,
+    NoSecureLock,
+    NoRoute,
+    NotAccepted,
+    ClosedBeforeHandshake,
+    WorkspaceLabel,
+    WorkspaceHint,
+    LocalNetworkDenied,
+    KeyUnavailable,
+    Failed,
+    ReplaceQuestion,
+    ReplaceConfirm,
+    ReplaceCancel,
+}
+
 /// What a card shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum CardBody {
@@ -1038,11 +1066,20 @@ pub struct ConnectionScreen {
     pub discard: bool,
 }
 
-/// The connection screen for `link`, with `kept` the sends kept with no answer.
+/// The connection screen for `link`, with `kept` the sends kept with no answer and
+/// `ended_before_handshake` whether the host ended the last attempt before the handshake.
 #[uniffi::export]
-pub fn connection_screen(link: LinkState, kept: u64) -> ConnectionScreen {
+pub fn connection_screen(
+    link: LinkState,
+    kept: u64,
+    ended_before_handshake: bool,
+) -> ConnectionScreen {
     let read = super::messages::link_of(link);
-    let screen = screens::connection(read, usize::try_from(kept).unwrap_or(usize::MAX));
+    let screen = screens::connection(
+        read,
+        usize::try_from(kept).unwrap_or(usize::MAX),
+        ended_before_handshake,
+    );
     ConnectionScreen {
         link,
         retry: screen.retry,

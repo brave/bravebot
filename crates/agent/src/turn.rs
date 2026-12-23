@@ -918,7 +918,7 @@ fn adopt(
                     definition = definition
                 ));
             }
-        } else if let Some((file, why)) = config.model_refused(written) {
+        } else if let Some((file, why)) = config.model_refused(&resolved) {
             // Before the sign-in question, which would send somebody to fix the wrong thing
             // (BACKEND-48).
             said.push(t!(
@@ -2107,7 +2107,13 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // All of what a delegate did before it failed is the delegate's, whatever its own
                 // requests were for (SESSION-43).
                 account.add_spent(&partial.under(crate::outcome::Purpose::Delegate));
-                let (note, body) = delegate_end::unfinished_account(&finish, ran, limit.rounds, id);
+                let (note, body) = delegate_end::unfinished_account(
+                    &finish,
+                    ran,
+                    limit.rounds,
+                    id,
+                    delegate_end::StoppedBy::of(stop.was_honoured()),
+                );
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
                 let note = match said.is_empty() {
                     true => note,
@@ -3362,6 +3368,10 @@ where
     notices.extend(crate::agents::spawns_not_found(&delegates));
     notices.extend(style_notice.take().map(crate::skills::Notice::from_message));
     policy.install_delegates(delegates);
+    // The model names a call may name that the person wrote in their own settings: the tier words
+    // and the keys of `modelNames`. The kernel adds the models the definitions above name
+    // (AGENT-9).
+    policy.install_model_names(config.model_names_a_call_may_name());
     // What the kernel holds, which is the set narrowed by every `spawns:` line above this run, so
     // the kinds the planner is offered are the ones it may select (DELEGATE-30).
     let delegates = policy.delegates().clone();
@@ -7014,6 +7024,7 @@ mod tests {
                         rounds: 0,
                         took: Duration::ZERO,
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     crate::outcome::Spent {
                         tokens: 17,
@@ -7108,6 +7119,7 @@ mod tests {
                         rounds: 12,
                         took: Duration::from_millis(4_200),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -7273,6 +7285,7 @@ mod tests {
                             own_scratch,
                             ..Worked::default()
                         },
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -7720,6 +7733,7 @@ mod tests {
                         rounds: 1,
                         took: Duration::from_millis(900),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -7838,6 +7852,7 @@ mod tests {
                             rounds: 1,
                             took: measured,
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -7959,6 +7974,7 @@ mod tests {
                             rounds: rounds_made,
                             took: Duration::from_millis(900),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8108,6 +8124,7 @@ mod tests {
                             rounds: rounds_made,
                             took: Duration::from_millis(10),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8246,6 +8263,7 @@ mod tests {
                             rounds: 1,
                             took: Duration::from_millis(900),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8306,6 +8324,152 @@ mod tests {
         );
     }
 
+    /// DELEGATE-26, DELEGATE-25, through the collection of a delegate that ended without a report.
+    /// The planner is told which stop ended it: the person's stop of that one delegate where it was
+    /// honoured, whether the run then came back cancelled or failed, and the turn's stop, not said to
+    /// be the person's, where it was not. Each sentence is the driver's own.
+    ///
+    /// Rejects: a collection that does not pass `stop.was_honoured()` to the account on the
+    /// unanswered path (the person's stop told as the turn's), the person's stop dropped where the
+    /// last request failed, a failure nobody stopped told as a stop, the turn's stop said to be the
+    /// person's, a stop told only as that it did not finish, and a stop told with the rounds the
+    /// delegate made or the seconds it took (DELEGATE-9).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+    fn the_planner_is_told_which_stop_ended_a_delegate_that_did_not_report() {
+        type Joined = (
+            crate::delegate::Ended,
+            crate::outcome::Spent,
+            Vec<crate::timing::Interval>,
+            Vec<bravebot_core::file_authority::Wait>,
+        );
+        let told_after = |error: TurnError, honoured: bool| -> String {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "collect a delegate that stopped");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .expect("policy");
+            let seeded = policy.vouched();
+            let mut conversation = Conversation::new();
+            let stop = bravebot_core::cancel::DelegateStop::new();
+            if honoured {
+                stop.request();
+                stop.honour();
+            }
+            let mut reporter = crate::report::RecordingReporter::default();
+            std::thread::scope(|scope| {
+                let handed = seeded.clone();
+                let ended = scope.spawn(move || -> Joined {
+                    (
+                        crate::delegate::Ended {
+                            delegated: Err(error),
+                            vouched: handed,
+                            notices: Vec::new(),
+                            // Well short of the bound, so no bound sentence is added.
+                            rounds: 1,
+                            took: Duration::from_millis(900),
+                            worked: Default::default(),
+                            ran_on: None,
+                        },
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                });
+                let mut delegates = vec![Working {
+                    join_started: None,
+                    id: DelegateId::nth(1),
+                    seeded: seeded.clone(),
+                    checkout: None,
+                    rounds: 5,
+                    budget: None,
+                    stop,
+                    batch: super::Batch::alone(DelegateId::nth(1)),
+                    handle: ended,
+                }];
+                collect_delegates(
+                    &mut delegates,
+                    &mut policy,
+                    &mut conversation,
+                    &mut reporter,
+                    &mut crate::outcome::Spent::default(),
+                    true,
+                    &mut crate::timing::DelegateWait::default(),
+                    &mut Elapsed::default(),
+                    &mut Vec::new(),
+                    &mut Worked::default(),
+                    0,
+                    tools::Beside::every(),
+                )
+                .expect("collected");
+            });
+            conversation
+                .messages()
+                .iter()
+                .map(|stored| stored.message.content.text())
+                .find(|text| text.contains("The delegate d1 did not finish."))
+                .expect("the planner was never told the delegate did not finish")
+        };
+        let person = " The delegate d1 did not finish. The person stopped it before it reported.";
+        let turn = " The delegate d1 did not finish. The turn was stopped before it reported, \
+                    which stops every delegate in it.";
+        let cancelled = || TurnError::Cancelled { attempts: None };
+        // A request that failed after the person's stop was honoured, as a refusal does.
+        let failed = || {
+            TurnError::Chat(crate::backend::BackendError::from(
+                bravebot_aichat::ChatError::NoContent,
+            ))
+        };
+
+        let told = told_after(cancelled(), true);
+        assert!(
+            told.contains(person),
+            "a delegate the person stopped was not told as stopped by the person: {told}"
+        );
+        let told = told_after(cancelled(), false);
+        assert!(
+            told.contains(turn),
+            "a delegate the turn's stop ended was not told as stopped with the turn: {told}"
+        );
+        assert!(
+            !told.contains("The person stopped"),
+            "the turn's stop was said to be the person's: {told}"
+        );
+        let told = told_after(failed(), true);
+        assert!(
+            told.contains(person),
+            "a delegate the person stopped whose last request failed was not told as stopped by \
+             the person: {told}"
+        );
+        let told = told_after(failed(), false);
+        assert!(
+            !told.contains("stopped"),
+            "a failure nobody stopped was told as a stop: {told}"
+        );
+        // The delegate made 1 round in 900 milliseconds, and no ending tells the planner either
+        // figure (DELEGATE-9).
+        for (error, honoured) in [
+            (cancelled(), true),
+            (cancelled(), false),
+            (failed(), true),
+            (failed(), false),
+        ] {
+            let told = told_after(error, honoured);
+            for figure in ["1 round", "0.9", "900"] {
+                assert!(
+                    !told.contains(figure),
+                    "the planner was told the delegate's rounds or seconds ({figure}): {told}"
+                );
+            }
+        }
+    }
+
     /// DELEGATE-29 where the report is quarantined. The sentence about a spent token budget is
     /// the driver's own and sits beside the report, so the planner reads the same words whether it
     /// is shown the text or handed a reference to it. An untrusted report is given here directly,
@@ -8357,6 +8521,7 @@ mod tests {
                         rounds: 1,
                         took: Duration::from_millis(900),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -8460,6 +8625,7 @@ mod tests {
                                 rounds: 1,
                                 took: Duration::from_millis(900),
                                 worked: Default::default(),
+                                ran_on: None,
                             },
                             Default::default(),
                             Vec::new(),
@@ -8582,6 +8748,7 @@ mod tests {
                                     rounds: 1,
                                     took: Duration::from_millis(5),
                                     worked: Default::default(),
+                                    ran_on: None,
                                 },
                                 Default::default(),
                                 Vec::new(),
@@ -8749,6 +8916,7 @@ mod tests {
                             rounds: 1,
                             took: Duration::from_millis(5),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -8920,6 +9088,7 @@ mod tests {
                             rounds: 1,
                             took: Duration::from_millis(900),
                             worked: Default::default(),
+                            ran_on: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -9074,6 +9243,7 @@ mod tests {
                         rounds: 1,
                         took: Duration::from_millis(5),
                         worked: Default::default(),
+                        ran_on: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -14031,6 +14201,7 @@ mod tests {
     fn the_account_of_an_unfinished_delegate_says_the_limit_only_where_it_was_spent() {
         use bravebot_core::delegate::Finish;
         let id = DelegateId::nth(1);
+        let turn = delegate_end::StoppedBy::Turn;
         let took = std::time::Duration::from_secs(1);
         let failed = Finish::Failed {
             took,
@@ -14039,7 +14210,7 @@ mod tests {
             cause: None,
         };
 
-        let (note, body) = delegate_end::unfinished_account(&failed, Some((took, 3)), 3, id);
+        let (note, body) = delegate_end::unfinished_account(&failed, Some((took, 3)), 3, id, turn);
         assert_eq!(
             note,
             "the delegate could not finish (timeout), having spent its limit of 3 rounds"
@@ -14048,14 +14219,14 @@ mod tests {
             " It had spent its limit of 3 rounds, so the same task will not get further."
         ));
 
-        let (note, body) = delegate_end::unfinished_account(&failed, Some((took, 2)), 3, id);
+        let (note, body) = delegate_end::unfinished_account(&failed, Some((took, 2)), 3, id, turn);
         assert_eq!(note, "the delegate could not finish (timeout)");
         assert!(body.ends_with("did not finish."));
 
         let stopped = Finish::Stopped { took, rounds: 1 };
-        let (note, _) = delegate_end::unfinished_account(&stopped, Some((took, 1)), 3, id);
+        let (note, _) = delegate_end::unfinished_account(&stopped, Some((took, 1)), 3, id, turn);
         assert_eq!(note, "the delegate was stopped");
-        let (note, _) = delegate_end::unfinished_account(&Finish::Lost, None, 3, id);
+        let (note, _) = delegate_end::unfinished_account(&Finish::Lost, None, 3, id, turn);
         assert_eq!(note, "the delegate could not finish");
 
         // A limit or an outage is named to the planner beside the spent bound, and the person's
@@ -14066,7 +14237,7 @@ mod tests {
             why: "rate-limited",
             cause: None,
         };
-        let (note, body) = delegate_end::unfinished_account(&limited, Some((took, 3)), 3, id);
+        let (note, body) = delegate_end::unfinished_account(&limited, Some((took, 3)), 3, id, turn);
         assert_eq!(
             note,
             "the delegate could not finish (rate-limited), having spent its limit of 3 rounds"

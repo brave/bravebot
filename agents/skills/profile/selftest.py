@@ -442,7 +442,9 @@ class Pipeline(unittest.TestCase):
         chunk = [dict(test_row(80.0), id="T1", detail="d")]
         for lane in p.LANES:
             text = p.build_prompt(lane, chunk, "/r.json", "reading", "/root")
-            self.assertIn("never have untrusted content in their context", text, lane)
+            flat = " ".join(text.split())
+            self.assertIn("In a session with quarantine on, neither the driver nor the planner has untrusted content", flat, lane)
+            self.assertIn("unless the person turned it off before the session started", flat, lane)
             self.assertIn("Never recommend an optimization that moves", text, lane)
             self.assertIn("/r.json", text)
         self.assertEqual(sorted(p.prompts.QUESTION), sorted(p.LANES))

@@ -14,7 +14,7 @@ use bravebot_session_presenter::{local, messages as said, questions, rows, scree
 
 use super::screens::{
     ApprovalState, AskedKind, CallState, ComposerControl, ComposerNote, Intent, ListStatus,
-    NotHereReason, Problem, Reach, Segment, SessionState, WayOut, runs,
+    NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut, runs,
 };
 use super::{EndReason, LinkState, NotAccepted, RowKind};
 
@@ -76,6 +76,15 @@ phones!(
     ControlSend,
     ControlCancel,
     ControlCancelHint,
+    ChatCloseRunning,
+    ChatCloseKeep,
+    ChatSessions,
+    ChatCallsMade,
+    ChatNoCalls,
+    ChatActedLast,
+    LinkTryAgain,
+    LinkDiscard,
+    LinkOpenSettings,
     NoteDetached,
     NoteConnectionLost,
     NoteFellOutOfStep,
@@ -159,6 +168,29 @@ phones!(
     LinkWaitingLong,
     LinkNotThePairedHost,
     LinkNoLongerAccepted,
+    PairingInvitationLabel,
+    PairingInvitationHint,
+    PairingInvitationUnreadable,
+    PairingHostAddress,
+    PairingHostKey,
+    PairingPair,
+    PairingCodeInstruction,
+    PairingWaiting,
+    PairingPaired,
+    PairingRefused,
+    PairingKeyDiffers,
+    PairingNoSecureLock,
+    PairingNoRoute,
+    PairingNotAccepted,
+    PairingClosedBeforeHandshake,
+    PairingWorkspaceLabel,
+    PairingWorkspaceHint,
+    PairingLocalNetworkDenied,
+    PairingKeyUnavailable,
+    PairingFailed,
+    PairingReplaceQuestion,
+    PairingReplaceConfirm,
+    PairingReplaceCancel,
     NotHereTitle,
     NotHereKind,
     NotHereUnreadable,
@@ -316,6 +348,9 @@ reverse!(ListStatus => screens::ListStatus { Asking, NotKept, Empty, Listed, Fai
 reverse!(Intent => questions::Intent { Create, Overwrite, Edit });
 reverse!(NotHereReason => screens::NotHere { Unreadable, TrustUnreadable, NotThisDevice, OnTheComputer });
 reverse!(WayOut => screens::WayOut { CancelTheTurn, NewSession, AnotherDevice });
+reverse!(PairingNote => screens::PairingNote {
+    InvitationLabel, InvitationHint, InvitationUnreadable, HostAddress, HostKey, Pair, CodeInstruction, Waiting, Paired, Refused, KeyDiffers, NoSecureLock, NoRoute, NotAccepted, ClosedBeforeHandshake, WorkspaceLabel, WorkspaceHint, LocalNetworkDenied, KeyUnavailable, Failed, ReplaceQuestion, ReplaceConfirm, ReplaceCancel
+});
 
 impl From<Problem> for local::Problem {
     fn from(problem: Problem) -> Self {
@@ -376,6 +411,14 @@ pub enum Label {
     SuggestSummarise,
     SuggestFindABug,
     Close,
+    CloseRunning,
+    CloseKeep,
+    Sessions,
+    CallsMade,
+    NoCalls,
+    TryAgain,
+    Discard,
+    OpenSettings,
     AnnounceTrust,
     SessionAnswer,
     NotHereTitle,
@@ -474,6 +517,14 @@ labels!(
     SuggestSummarise,
     SuggestFindABug,
     Close,
+    CloseRunning,
+    CloseKeep,
+    Sessions,
+    CallsMade,
+    NoCalls,
+    TryAgain,
+    Discard,
+    OpenSettings,
     AnnounceTrust,
     SessionAnswer,
     NotHereTitle,
@@ -541,7 +592,7 @@ pub(crate) mod given {
     use super::{Label, Message, link_of, segments};
     use crate::ffi::screens::{
         ApprovalState, AskedKind, CallState, ComposerControl, ComposerNote, Intent, ListStatus,
-        NotHereReason, Problem, Reach, Segment, SessionState, WayOut,
+        NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut,
     };
     use crate::ffi::{EndReason, LinkState, RowKind};
     use bravebot_session_presenter::{local, messages as said, questions, rows, screens};
@@ -612,6 +663,10 @@ pub(crate) mod given {
         screens::WayOut::from(way).message().into()
     }
 
+    pub(crate) fn pairing_message(note: PairingNote) -> Message {
+        screens::PairingNote::from(note).message().into()
+    }
+
     pub(crate) fn intent_message(intent: Intent) -> Message {
         questions::Intent::from(intent).message().into()
     }
@@ -633,6 +688,10 @@ pub(crate) mod given {
 
     pub(crate) fn ready_in_message(workspace: Vec<Segment>) -> Message {
         said::ready_in(segments(workspace)).into()
+    }
+
+    pub(crate) fn acted_last_message(name: Vec<Segment>) -> Message {
+        said::acted_last(segments(name)).into()
     }
 
     pub(crate) fn project_message(workspace: Vec<Segment>) -> Message {
@@ -795,6 +854,12 @@ pub fn way_out_message(locale: &str, way: WayOut) -> Text {
     say(locale, &given::way_out_message(way))
 }
 
+/// What the pairing screen says, other than the values it draws.
+#[uniffi::export]
+pub fn pairing_message(locale: &str, note: PairingNote) -> Text {
+    say(locale, &given::pairing_message(note))
+}
+
 #[uniffi::export]
 pub fn intent_message(locale: &str, intent: Intent) -> Text {
     say(locale, &given::intent_message(intent))
@@ -819,6 +884,12 @@ pub fn suggested_prompt_messages(locale: &str) -> Vec<Text> {
 #[uniffi::export]
 pub fn omitted_message(locale: &str, count: u64) -> Text {
     say(locale, &given::omitted_message(count))
+}
+
+/// The line that names the client that acted last, by the name the person gave it.
+#[uniffi::export]
+pub fn acted_last_message(locale: &str, name: Vec<Segment>) -> Text {
+    say(locale, &given::acted_last_message(name))
 }
 
 /// The empty session's "Ready in" line, with the workspace it works in.

@@ -423,8 +423,21 @@ names the same cause beside the category, with one catalog message for each caus
 message name is computed ([LOCALE-2](localization.md#LOCALE-2)). The planner's sentence is written by this driver for each of the four
 categories from the closed name the trail records ([TRACE-8](trace.md#TRACE-8)), and for each cause
 from the closed name the network layer chose from the kind of error the transport raised, so nothing the
-service answered is carried ([BACKEND-37](backends.md#BACKEND-37)). Every other category, a stop and
-a lost thread are still told as only that the delegate did not finish. What the delegate had read or
+service answered is carried ([BACKEND-37](backends.md#BACKEND-37)). A stop is told as which stop it
+was: the person stopped the delegate, or the turn was stopped, which stops every delegate in it. The
+second is not said to be the person's, since the turn's stop is also made by a client that cancels
+the turn on its own and by the closing of a session. A delegate the person stopped whose
+last request then failed is told that the person stopped it, then the failure's sentence
+above where its category has one. A lost thread is told as the
+driver having lost the delegate's thread with no record of how it ended or what it did. Each of
+these is a fixed sentence chosen from the `Finish` variant, the closed category name, and whether the
+person's stop of that one delegate was honoured ([DELEGATE-25](#DELEGATE-25)), and never from the
+error's text. A limit the person gave the run ([TURN-14](turns.md#TURN-14)) ends no delegate: a
+delegate's own task carries no run limit, and a run that reaches its limit waits for its delegates
+to end before it returns. None of them says
+whether starting the delegate again gets further, since a run that was stopped can end differently
+when started again. Every other category is still told only as that the delegate did not finish
+([BACKEND-37](backends.md#BACKEND-37)). What the delegate had read or
 written before it failed is not handed back: the planner is told the counts of commands and writes
 and nothing of their content, because only the report crosses back and a delegate that failed
 has none ([DELEGATE-9](#DELEGATE-9)).
@@ -446,6 +459,8 @@ untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 `verified-by: bravebot_agent::turn::a_delegate_that_ended_on_a_limit_an_outage_a_silence_or_a_stopped_reply_is_told_to_the_planner`
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_the_category_only_where_a_repeat_ends_the_same_way`
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_part_of_a_request_a_delegate_s_transport_failure_ended`
+`verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
+`verified-by: bravebot_agent::turn::the_planner_is_told_which_stop_ended_a_delegate_that_did_not_report`
 `verified-by: bravebot_agent::turn::delegate_end::how_a_delegate_ended_carries_the_cause_of_a_transport_failure`
 `verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`
@@ -499,7 +514,9 @@ the whole conversation, so a figure buys a few dozen requests
 The driver says so beside the report, as [DELEGATE-26](#DELEGATE-26) does for rounds. The planner's
 message and the person's note name the budget and say the work may not be finished, and a delegate
 that spent its budget and then did not answer is told of in the same terms as one that spent its
-rounds, with the sentence that the same task will not get further. The trail names the budget a
+rounds, with the sentence that the same task will not get further. The planner is told the budget
+and not the tokens spent, because the delegate's own requests choose the spent count, as they
+choose the minutes in [DELEGATE-9](#DELEGATE-9). The trail names the budget a
 delegate carries when it starts, and says at its end whether the token budget, the round limit or
 both ended it.
 
@@ -772,7 +789,8 @@ bound or the token budget a delegate reached ([DELEGATE-26](#DELEGATE-26),
 [DELEGATE-29](#DELEGATE-29)); that the person stopped the delegate before it reported; that a
 delegate that did not finish did not finish, and for a rate-limited, unavailable, transport or
 incomplete ending the driver's own sentence for that category and no other word of the cause
-([backends.md](backends.md)); for a delegate that ran in a checkout, the checkout's id and either
+([backends.md](backends.md)); for a stopped delegate, which stop ended it, and for one whose thread
+was lost, that the driver lost it ([DELEGATE-26](#DELEGATE-26)); for a delegate that ran in a checkout, the checkout's id and either
 that it was removed because nothing was done in it, or its commit and path, with the advice to
 apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
 made ([grounding.md](grounding.md)); that its scratch directory was removed, where the driver made
@@ -808,6 +826,8 @@ its parent's context would have moved the log rather than absorbed it.
 `verified-by: bravebot_agent::turn::delegate_end::a_duration_is_said_in_whole_minutes_rounded_down`
 `verified-by: bravebot_agent::turn::delegate_end::the_time_sentences_hold_the_delegates_minutes_only_where_it_has_a_duration`
 `verified-by: bravebot_agent::turn::a_delegate_that_ended_on_a_limit_an_outage_a_silence_or_a_stopped_reply_is_told_to_the_planner`
+`verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
+`verified-by: bravebot_agent::turn::the_planner_is_told_which_stop_ended_a_delegate_that_did_not_report`
 `verified-by: bravebot_agent::turn::a_delegate_held_to_its_bound_says_so_to_the_planner_and_the_person`
 `verified-by: bravebot_agent::turn::a_quarantined_report_carries_the_same_sentence_about_the_bound`
 `verified-by: bravebot_agent::turn::a_delegates_report_is_put_beside_how_many_commands_it_ran_and_writes_it_made`
@@ -955,8 +975,15 @@ sent this same number in each call: the path for a delegate and the word `turn` 
 planner, which has no number in the trail. The trail's record of the run is therefore the record
 of what a server was told, and no field is added for it.
 
+The entry that records a delegate's start names the model and effort level its spec holds, where
+the call ([AGENT-9](tools/spawn-agent.md#AGENT-9)) or its definition
+([DELEGATE-22](#DELEGATE-22), [DELEGATE-27](#DELEGATE-27)) named one, as `on model opus at effort
+high`, and names neither where neither did. The driver writes the words from the spec, so the
+entry holds no content.
+
 `verified-by: bravebot_agent::turn::one_trail_records_the_delegate_and_the_turn_that_spawned_it`
 `verified-by: bravebot_core::delegate::a_description_names_what_it_holds_but_never_the_task`
+`verified-by: bravebot_core::delegate::a_description_names_the_model_and_effort_the_spec_holds`
 `verified-by: bravebot_core::event::a_record_says_which_run_took_the_decision`
 `verified-by: bravebot_session::audit::a_delegates_records_are_named_and_the_turns_own_are_not`
 `verified-by: bravebot_session::audit::the_written_record_names_the_delegate_that_took_the_decision`
@@ -1625,9 +1652,11 @@ question and not this one. The name of a definition that keeps a memory also nam
 ### DELEGATE-22: a definition may name the model its delegate runs on
 
 `model:` is optional. A definition naming one runs its delegate on that model, resolved the way any
-named model is, so a tier alias such as `haiku` means that tier's configured model and anything
-else is sent as written. A definition naming none, or naming `inherit`, runs on the model of the
-turn that spawned it.
+named model is, so a key of `modelNames` means the model it maps to, a tier alias such as `haiku`
+means that tier's configured model, and anything else is sent as written. A definition naming none,
+or naming `inherit`, runs on the model of the turn that spawned it. A `spawn_agent` call's `model`
+comes before the definition's ([AGENT-9](tools/spawn-agent.md#AGENT-9)), and a call naming none or
+`inherit` leaves the definition's model.
 
 The name is configuration, not content. A definition loads only from a source somebody vouched for
 ([DELEGATE-20](#DELEGATE-20)), so the file is the endorsement for the request field the name lands
@@ -1674,7 +1703,9 @@ definition could ask for one model and have every delegate it starts answered by
 `verified-by: bravebot_agent::turn::a_delegate_whose_model_names_a_service_with_no_block_does_not_run_and_says_so`
 `verified-by: bravebot_agent::turn::an_addressed_definition_naming_a_service_with_no_block_sends_nothing_and_names_it`
 `verified-by: bravebot_agent::turn::a_delegate_answered_by_a_model_other_than_its_definitions_says_so`
+`verified-by: bravebot_agent::turn::a_calls_model_resolves_through_the_persons_names_and_passes_a_definitions_checks`
 `verified-by: bravebot_agent::turn::a_delegate_on_an_alias_the_reply_resolves_reports_no_substitution`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_calls_model_and_effort_replace_a_definitions_and_inherit_keeps_it`
 
 <a id="DELEGATE-23"></a>
 ### DELEGATE-23: a definition may name the skills its delegate is offered
@@ -1781,7 +1812,10 @@ press changed nothing about how it ended.
 
 Where the delegate acted on it, the driver says so in its own words before the report, as
 [DELEGATE-14](#DELEGATE-14) has it say whose work a report is: that the person stopped delegate
-`dN`. The report keeps the label its own context earned ([DELEGATE-8](#DELEGATE-8)), the vouched
+`dN`. A delegate that acted on it and then ended without a report is told of as stopped by the
+person, whether its run then came back stopped or failed; a failure's own sentence follows where its
+category has one ([DELEGATE-26](#DELEGATE-26)). The
+report keeps the label its own context earned ([DELEGATE-8](#DELEGATE-8)), the vouched
 record still comes home ([DELEGATE-11](#DELEGATE-11)), and nothing is decided from the report's
 bytes. The press is a person's input and is neither read from nor written into any content.
 
@@ -1808,6 +1842,9 @@ every other delegate too.
 `verified-by: bravebot_agent::shared::a_stopped_delegates_question_is_declined_and_a_siblings_is_asked`
 `verified-by: bravebot_agent::shared::a_question_waiting_for_the_person_is_declined_when_its_delegate_is_stopped_meanwhile`
 `verified-by: bravebot_agent::shared::a_stopped_delegate_is_refused_what_the_mode_would_have_approved`
+`verified-by: bravebot_agent::turn::delegate_end::which_stop_it_was_follows_the_delegate_s_own_stop`
+`verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
+`verified-by: bravebot_agent::turn::the_planner_is_told_which_stop_ended_a_delegate_that_did_not_report`
 
 <a id="DELEGATE-27"></a>
 ### DELEGATE-27: a definition may name the effort its delegate asks for
@@ -1815,10 +1852,15 @@ every other delegate too.
 `effort:` is optional and holds one of the five words `/effort` takes, read case-insensitively. A
 definition naming one has its delegate's requests carry that level. A definition naming none, or
 writing an empty line, has its delegate ask for the level the turn that spawned it runs at, so a
-level chosen for a session reaches the delegates started in it.
+level chosen for a session reaches the delegates started in it. A `spawn_agent` call's `effort`
+comes before the definition's ([AGENT-9](tools/spawn-agent.md#AGENT-9)), and a call naming none
+or `inherit` leaves the definition's level, then the turn's.
 
 A word naming none of the five levels is reported, naming the file and the word, and the definition
-still loads with no level of its own. An unrecognised word is never sent as a level.
+still loads with no level of its own. An unrecognised word is never sent as a level. A
+`spawn_agent` call's word naming none of them is refused and starts nothing
+([AGENT-9](tools/spawn-agent.md#AGENT-9)). The two differ because a person wrote the file before
+the turn and is told about it at load, while the planner that wrote a call can call again.
 
 The level is configuration, not content, on the same footing as the model beside it
 ([DELEGATE-22](#DELEGATE-22)): a definition loads only from a source somebody vouched for
@@ -1848,6 +1890,7 @@ a service to send the conversation to.
 `verified-by: bravebot_core::delegate::a_definition_may_name_an_effort_and_the_spec_carries_it`
 `verified-by: bravebot_agent::turn::a_delegate_asks_for_the_effort_its_definition_named`
 `verified-by: bravebot_core::delegate::a_later_definition_takes_over_the_effort_the_one_it_replaces_named`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_calls_model_and_effort_replace_a_definitions_and_inherit_keeps_it`
 
 <a id="DELEGATE-28"></a>
 ### DELEGATE-28: a definition may limit the files its delegate writes
@@ -2175,7 +2218,9 @@ dependency is ready when the board is written. The driver starts ready tasks in 
 number of running delegates and the depth ([DELEGATE-7](#DELEGATE-7)), the budget a delegate may
 be given ([DELEGATE-29](#DELEGATE-29)) and the held set the kind gets ([DELEGATE-4](#DELEGATE-4)).
 A task whose dependency has the status
-`failed` or `stopped` stays `waiting`.
+`failed` or `stopped` stays `waiting`. A task names no model or effort level, so its delegate runs
+on its definition's, or the turn's where the definition names none, as a `spawn_agent` call without
+the two fields does ([AGENT-9](tools/spawn-agent.md#AGENT-9)).
 
 Each board has its own target for running tasks, initially 64. Only the person may change it, to a
 whole number from 0 to 64. Before each start the driver checks that fewer tasks than the target
