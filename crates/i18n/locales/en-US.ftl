@@ -142,6 +142,11 @@ local-host-trust-remember-where =
 # its record (BG-1).
 cli-plain-resumed = Continuing this session's earlier conversation ({ $count }).
 
+# Said by `/mcp` with no words, which lists the prompt each server this session reached offers
+# (CMD-26), since a session in lines draws no menu for them.
+cli-plain-mcp-prompts-heading = This session's MCP servers offer these prompts:
+cli-plain-mcp-prompts-none = No MCP server this session reached offers a prompt
+
 ## How much a session asks before it acts, drawn under the input box
 #
 # The markers are Claude Code's, and deliberately: somebody who has used one of these knows what

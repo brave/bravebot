@@ -2205,6 +2205,21 @@ pub enum Unparsed {
     Ambiguous(String),
 }
 
+/// What to say of a line that names an MCP server's prompt but whose arguments do not parse
+/// (CMD-26), naming the word they went wrong on.
+///
+/// Shared by every caller that reads a line for [`Session::prompt_request`], so a terminal's box,
+/// a plain session and a one-shot run say the same sentence about the same mistake.
+pub fn unparsed_prompt(why: &Unparsed) -> String {
+    match why {
+        Unparsed::NotAPair(word) => t!(mcp_prompt_not_a_pair, word = word).to_string(),
+        Unparsed::BadName(word) => t!(mcp_prompt_bad_name, word = word).to_string(),
+        Unparsed::Twice(name) => t!(mcp_prompt_twice, name = name).to_string(),
+        Unparsed::Quote(name) => t!(mcp_prompt_quote, name = name).to_string(),
+        Unparsed::Ambiguous(word) => t!(mcp_prompt_ambiguous, word = word).to_string(),
+    }
+}
+
 /// The `name=value` pairs of what followed a prompt's name.
 ///
 /// A value is the characters up to the next space, or what is between double quotes, where `\"`

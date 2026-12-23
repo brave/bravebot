@@ -197,6 +197,31 @@ pub(crate) fn quarantine_off_line(quarantine_off: bool) -> Option<String> {
     })
 }
 
+/// What `/mcp` with no words says in a plain session: the prompt each server this session reached
+/// offers (CMD-26), since this mode draws no menu to show them in.
+///
+/// Built from [`bravebot_tui::skills::from_servers`], the same display release a box takes before
+/// it draws a row, so a plain session and a terminal's box say the same words about the same
+/// server. The release is the only thing the scratch policy inside it is for.
+fn server_prompts_said(session: Option<&bravebot_agent::mcp::Session>) -> Vec<String> {
+    let rows = bravebot_tui::skills::from_servers(session);
+    if rows.is_empty() {
+        return vec![t!(cli_plain_mcp_prompts_none).to_string()];
+    }
+    let mut said = vec![t!(cli_plain_mcp_prompts_heading).to_string()];
+    said.extend(rows.into_iter().map(|row| {
+        let word = match &row.argument_hint {
+            Some(hint) => format!("/{} {hint}", row.name),
+            None => format!("/{}", row.name),
+        };
+        match row.description.is_empty() {
+            true => word,
+            false => format!("{word}: {}", row.description),
+        }
+    }));
+    said
+}
+
 /// The prompt line, the answers, what is said beside the work, and where a background session's
 /// turns are kept.
 type Streams = (
@@ -1063,6 +1088,13 @@ fn looking_beside<W: Write + Send + 'static>(
     )
 }
 
+/// The bare word that lists the prompts the session's MCP servers offer (CMD-26).
+///
+/// This mode draws no menu for them, so the word stands in for one. Narrower than the terminal's
+/// `/mcp`, which also starts, stops and changes a server (CMD-8): the plain surface has no command
+/// that does any of that, so the bare word here means only this one reading.
+const MCP_PROMPT_LISTING_COMMAND: &str = "/mcp";
+
 /// Read a prompt, run it, write what it left, until the input ends.
 ///
 /// The turn is behind [`Turns`] rather than called here, so what this decides is a thing a test can
@@ -1078,6 +1110,28 @@ fn lines<R: BufRead + Send, W: Write + Send, T: Turns<Prompting<R, W>>>(
         // A blank line is somebody pressing Enter at the marker, which is not a prompt. Sending it
         // would spend a turn asking the model to answer nothing.
         if prompt.trim().is_empty() {
+            continue;
+        }
+
+        // A line naming an MCP server's prompt whose arguments do not parse is refused rather than
+        // sent, as it is refused at a terminal's box (CMD-26): there is no box here to leave the
+        // line in, so the line is not sent at all and the person is told which word went wrong.
+        // Read from the line the person typed at the marker, or gave `-p`, and never from stdin
+        // or a file.
+        if let Some(said) = turns.mcp_prompt_refusal(&prompt) {
+            writeln!(beside, "{}", crate::progress::printable_lines(&said)).ok();
+            continue;
+        }
+
+        // The second word this mode takes besides a prompt: this mode draws no menu, so the bare
+        // word lists the prompt each server this session reached offers (CMD-26). Nothing is sent
+        // to the planner by it, and words after it are a prompt like any other (CMD-2).
+        if bravebot_core::slash_word::argument_to(&prompt, MCP_PROMPT_LISTING_COMMAND)
+            .is_some_and(str::is_empty)
+        {
+            for line in turns.mcp_prompts_said() {
+                writeln!(beside, "{}", crate::progress::printable_lines(&line)).ok();
+            }
             continue;
         }
 
@@ -1183,6 +1237,15 @@ trait Turns<C: Confirmer + Send> {
         alias: String,
         question: bravebot_core::processor::EventQuestion,
     );
+
+    /// What to say of `prompt` where it names an MCP server's prompt whose arguments do not parse
+    /// (CMD-26), naming the word that is wrong. `None` where `prompt` names no server's prompt, or
+    /// names one whose arguments parse: the turn carries that one from here.
+    fn mcp_prompt_refusal(&self, prompt: &str) -> Option<String>;
+
+    /// What `/mcp` with no words says: the prompt each server this session reached offers
+    /// (CMD-26).
+    fn mcp_prompts_said(&self) -> Vec<String>;
 }
 
 /// A session's turns, against the configured backend.
@@ -1463,6 +1526,17 @@ impl Running<'_> {
     fn task(&self, prompt: &str) -> Task {
         Task::new(prompt.to_string())
             .with_mcp(self.mcp.clone())
+            // The line the person typed at the marker, carried on where it names an MCP server's
+            // prompt whose arguments parse (CMD-26). A line whose arguments do not parse was
+            // already refused in the loop above and never reaches here; `prompt_request`'s `Err`
+            // is read the same way regardless, so a prompt that could not be carried is never
+            // attached.
+            .with_mcp_prompt(
+                self.mcp
+                    .as_ref()
+                    .and_then(|servers| servers.prompt_request(prompt))
+                    .and_then(Result::ok),
+            )
             .with_injected_facts(self.injected_facts.clone())
             .with_loaded_tools(self.loaded_tools.clone())
             .with_home(self.home.clone())
@@ -1519,6 +1593,17 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
         question: bravebot_core::processor::EventQuestion,
     ) {
         self.event_read = Some((alias, question));
+    }
+
+    fn mcp_prompt_refusal(&self, prompt: &str) -> Option<String> {
+        match self.mcp.as_ref()?.prompt_request(prompt)? {
+            Ok(_) => None,
+            Err(why) => Some(bravebot_agent::mcp::unparsed_prompt(&why)),
+        }
+    }
+
+    fn mcp_prompts_said(&self) -> Vec<String> {
+        server_prompts_said(self.mcp.as_ref())
     }
 
     fn take(&mut self, prompt: &str, asking: &mut C) -> Said {
@@ -2828,12 +2913,18 @@ mod tests {
     }
 
     /// A confirmer that needs no backend: it answers with what the test wrote for it.
+    #[derive(Default)]
     struct Canned {
         said: Vec<Said>,
         /// The prompts the loop sent to a turn.
         prompts: Vec<String>,
         /// The event reads the person asked for.
         asked: Vec<(String, bravebot_core::processor::EventQuestion)>,
+        /// What a line naming an unparsable MCP prompt is refused with, where a test wants one
+        /// refused.
+        mcp_refusal: Option<String>,
+        /// What `/mcp` with no words says, where a test wants it to say anything.
+        mcp_listing: Vec<String>,
     }
 
     impl<C: Confirmer + Send> Turns<C> for Canned {
@@ -2847,6 +2938,14 @@ mod tests {
             question: bravebot_core::processor::EventQuestion,
         ) {
             self.asked.push((alias, question));
+        }
+
+        fn mcp_prompt_refusal(&self, _prompt: &str) -> Option<String> {
+            self.mcp_refusal.clone()
+        }
+
+        fn mcp_prompts_said(&self) -> Vec<String> {
+            self.mcp_listing.clone()
         }
 
         fn take(&mut self, prompt: &str, _asking: &mut C) -> Said {
@@ -3319,6 +3418,7 @@ mod tests {
                 said: Vec::new(),
                 prompts: Vec::new(),
                 asked: Vec::new(),
+                ..Default::default()
             };
             lines(&mut asking, &mut Vec::new(), &mut turns, &mut Vec::new());
             let _ = ended.send(());
@@ -3343,6 +3443,7 @@ mod tests {
             said,
             prompts: Vec::new(),
             asked: Vec::new(),
+            ..Default::default()
         };
         lines(&mut asking, &mut reply, &mut turns, &mut beside);
 
@@ -3368,6 +3469,7 @@ mod tests {
             said: Vec::new(),
             prompts: Vec::new(),
             asked: Vec::new(),
+            ..Default::default()
         };
         lines(&mut asking, &mut reply, &mut turns, &mut beside);
         let mut aside = String::from_utf8(asking.output).expect("text");
@@ -3413,6 +3515,79 @@ mod tests {
             beside.contains("is not a question about an event"),
             "{beside}"
         );
+    }
+
+    /// A session over `script` as [`session_over`] drives it, with a canned turns whose
+    /// [`Turns::mcp_prompt_refusal`] says `refusal` and whose [`Turns::mcp_prompts_said`] says
+    /// `listing`: the prompts the loop sent to a turn, and what was said beside the reply.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn session_with_mcp(
+        script: &str,
+        refusal: Option<&str>,
+        listing: &[&str],
+    ) -> (Vec<String>, String) {
+        let mut reply = Vec::new();
+        let mut beside = Vec::new();
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(script.as_bytes().to_vec())),
+            Vec::new(),
+        );
+        let mut turns = Canned {
+            mcp_refusal: refusal.map(str::to_string),
+            mcp_listing: listing.iter().map(|line| (*line).to_string()).collect(),
+            ..Default::default()
+        };
+        lines(&mut asking, &mut reply, &mut turns, &mut beside);
+        let mut aside = String::from_utf8(asking.output).expect("text");
+        aside.push_str(&String::from_utf8(beside).expect("text"));
+        (turns.prompts, aside)
+    }
+
+    /// CMD-26: a line naming an MCP server's prompt whose arguments do not parse is refused rather
+    /// than sent to the planner, as it is refused at a terminal's box, and the person is told why.
+    ///
+    /// Rejects: a plain session that sends the line to the planner as an ordinary sentence instead
+    /// of refusing it, which is the bug this reproduces (the line reached the model as text and no
+    /// prompt was fetched).
+    #[test]
+    fn a_line_naming_an_unparsable_mcp_prompt_is_refused_and_not_sent_as_a_prompt() {
+        let (prompts, beside) = session_with_mcp(
+            "/mcp__weather__forecast not-a-pair\n",
+            Some("the word `not-a-pair` is not a name=value pair"),
+            &[],
+        );
+        assert!(
+            prompts.is_empty(),
+            "the unparsable line was sent to the planner as a prompt: {prompts:?}"
+        );
+        assert!(
+            beside.contains("the word `not-a-pair` is not a name=value pair"),
+            "{beside}"
+        );
+    }
+
+    /// CMD-26: `/mcp` with no words lists the prompts the session's servers offer and sends
+    /// nothing, since a session in lines draws no menu for them.
+    ///
+    /// Rejects: a session that sends `/mcp` to the planner as a prompt because this mode has no
+    /// listing command, which is the gap the issue this closes reports for `--plain`.
+    #[test]
+    fn a_bare_mcp_line_lists_the_prompts_and_sends_nothing() {
+        let (prompts, beside) = session_with_mcp("/mcp\n", None, &["/mcp__weather__forecast"]);
+        assert!(prompts.is_empty(), "{prompts:?}");
+        assert!(beside.contains("/mcp__weather__forecast"), "{beside}");
+    }
+
+    /// CMD-2: `/mcp` is a command with no argument, so words after it make the line a prompt like
+    /// any other, and the listing is not consulted.
+    ///
+    /// Rejects: a loop that keys only on the line starting with `/mcp`, which would swallow a
+    /// sentence such as "/mcp is a protocol" as the listing command instead of sending it.
+    #[test]
+    fn mcp_followed_by_words_is_a_prompt() {
+        let (prompts, _) =
+            session_with_mcp("/mcp is a protocol\n", None, &["/mcp__weather__forecast"]);
+        assert_eq!(prompts, ["/mcp is a protocol"]);
     }
 
     /// SERVERS-29: a bare `/event` is answered from the held events, an alias and a count, and sets
