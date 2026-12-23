@@ -13,6 +13,7 @@ use crate::transport::{ProxyHop, Transport};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bravebot_core::event::Sink;
+use bravebot_core::paging::within;
 use bravebot_core::policy::{Denial, Policy};
 use bravebot_core::url::{host_of, socket_of};
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
@@ -31,8 +32,19 @@ const MID_FRAME_DEADLINE: Duration = Duration::from_secs(15);
 /// RFC 6455 §1.3 WebSocket handshake GUID.
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-/// Maximum WebSocket message size (16 MiB) to bound memory on malformed frames.
+/// Hard limit (16 MiB) on the payload of one WebSocket frame. A connection's message cap is never
+/// above it.
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// Default cap (4 MiB) on one assembled message. An event of the realtime voice protocol is far
+/// smaller, so a connection holds a message to this unless [`WebSocket::set_max_message_bytes`]
+/// changes it, and never above [`MAX_FRAME_BYTES`].
+const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Most bytes of a payload that are allocated and asked of the socket at once. A payload is read in
+/// pieces this size, so the buffer grows with what has arrived and a frame that states a length it
+/// never sends allocates little.
+const PAYLOAD_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Maximum HTTP upgrade response/request header block size.
 const MAX_HANDSHAKE_BYTES: usize = 32 * 1024;
@@ -894,6 +906,8 @@ impl WsWriter {
 pub struct WsReader {
     shared: Arc<Shared>,
     mid_frame_deadline: Duration,
+    /// Most bytes one assembled message may hold. At most [`MAX_FRAME_BYTES`].
+    max_message_bytes: usize,
     /// Answers pings on the connection this reads.
     pong: WsWriter,
 }
@@ -929,7 +943,12 @@ impl WsReader {
         let mut assembled: Vec<u8> = Vec::new();
 
         loop {
-            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none())? else {
+            let room = Room {
+                held: assembled.len(),
+                most: self.max_message_bytes,
+            };
+            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none(), room)?
+            else {
                 return Ok(None);
             };
             match opcode {
@@ -957,23 +976,13 @@ impl WsReader {
                         return decode_data_message(opcode, payload);
                     }
                     fragmented_op = Some(opcode);
-                    assembled.extend_from_slice(&payload);
-                    if assembled.len() > MAX_FRAME_BYTES {
-                        return Err(WsError::Io(
-                            "WebSocket message exceeds size cap".to_string(),
-                        ));
-                    }
+                    append_within(&mut assembled, &payload, self.max_message_bytes)?;
                 }
                 OP_CONT => {
                     if fragmented_op.is_none() {
                         return Err(protocol_error("continuation frame with no message open"));
                     }
-                    assembled.extend_from_slice(&payload);
-                    if assembled.len() > MAX_FRAME_BYTES {
-                        return Err(WsError::Io(
-                            "WebSocket message exceeds size cap".to_string(),
-                        ));
-                    }
+                    append_within(&mut assembled, &payload, self.max_message_bytes)?;
                     if fin && let Some(op) = fragmented_op.take() {
                         return decode_data_message(op, assembled);
                     }
@@ -988,6 +997,7 @@ impl WsReader {
     fn read_frame(
         &mut self,
         allow_initial_timeout: bool,
+        room: Room,
     ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
         let peer = if self.pong.is_client {
             FramePeer::Server
@@ -999,6 +1009,7 @@ impl WsReader {
             peer,
             allow_initial_timeout,
             self.mid_frame_deadline,
+            room,
         )?;
         if let Some((_, opcode, _)) = &frame
             && *opcode != OP_EOF
@@ -1069,18 +1080,77 @@ fn protocol_error(what: &str) -> WsError {
     WsError::Io(format!("WebSocket protocol error: {what}"))
 }
 
+/// How much of a message is already held, and the most it may hold, as a frame is about to be
+/// read. A data frame whose payload would take the message past `most` is refused before the
+/// payload is read.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// Bytes of the message in the frames already read.
+    pub held: usize,
+    /// Most bytes the message may hold. Never taken as more than [`MAX_FRAME_BYTES`].
+    pub most: usize,
+}
+
+impl Room {
+    /// A message with nothing held, at the cap of one frame. Public for the fuzz targets.
+    pub const EMPTY: Room = Room {
+        held: 0,
+        most: MAX_FRAME_BYTES,
+    };
+}
+
+/// Append `payload` to `message` unless the message would hold more than `most` bytes. The sum is
+/// taken by [`within`], so a length from outside cannot overflow it, and nothing is allocated
+/// before the answer.
+fn append_within(message: &mut Vec<u8>, payload: &[u8], most: usize) -> Result<(), WsError> {
+    if within(message.len(), payload.len(), most).is_none() {
+        return Err(message_cap_error());
+    }
+    message.extend_from_slice(payload);
+    Ok(())
+}
+
+fn message_cap_error() -> WsError {
+    WsError::Io("WebSocket message exceeds size cap".to_string())
+}
+
+/// Read `len` bytes of payload from `src`, in pieces of at most [`PAYLOAD_CHUNK_BYTES`]. The buffer
+/// grows as bytes arrive, so a peer that states a length and sends less makes the reader allocate
+/// what arrived and one piece more, not the length it stated. The deadline is for the whole payload.
+fn read_payload(
+    src: &mut impl Read,
+    len: usize,
+    mid_frame_deadline: Duration,
+) -> Result<Vec<u8>, WsError> {
+    let started = Instant::now();
+    let mut payload: Vec<u8> = Vec::new();
+    while payload.len() < len {
+        let held = payload.len();
+        let piece = (len - held).min(PAYLOAD_CHUNK_BYTES);
+        payload.resize(held + piece, 0);
+        let remaining = mid_frame_deadline.saturating_sub(started.elapsed());
+        read_exact_within(src, &mut payload[held..], false, remaining)?;
+    }
+    Ok(payload)
+}
+
 /// Read one frame from `src`: `(fin, opcode, unmasked payload)`. `Ok(None)` is a timeout before the
 /// first byte, which `allow_initial_timeout` permits. The end of `src` before the first byte is the
 /// frame `(true, OP_EOF, [])`. A frame with a reserved bit set, one whose masking is not what
 /// `peer` must send, and a control frame that is fragmented or longer than 125 bytes are refused
-/// from the two header bytes, before the length or the payload is read. Public for the fuzz
-/// targets, which read frames from a byte slice.
+/// from the two header bytes, before the length or the payload is read. A frame that states more
+/// than [`MAX_FRAME_BYTES`], and a data frame that would take the message past `room`, are refused
+/// from the stated length, before any payload is allocated or read. The payload is then read in
+/// pieces, so what is allocated follows what arrives. Public for the fuzz targets, which read
+/// frames from a byte slice.
 #[doc(hidden)]
 pub fn read_frame_from(
     src: &mut impl Read,
     peer: FramePeer,
     allow_initial_timeout: bool,
     mid_frame_deadline: Duration,
+    room: Room,
 ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
     let mut head = [0u8; 2];
     match read_exact_within(
@@ -1144,6 +1214,11 @@ pub fn read_frame_from(
     if payload_len > MAX_FRAME_BYTES {
         return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
     }
+    if opcode & 0x08 == 0
+        && within(room.held, payload_len, room.most.min(MAX_FRAME_BYTES)).is_none()
+    {
+        return Err(message_cap_error());
+    }
 
     let mask = if masked {
         let mut m = [0u8; 4];
@@ -1153,10 +1228,7 @@ pub fn read_frame_from(
         None
     };
 
-    let mut payload = vec![0u8; payload_len];
-    if payload_len > 0 {
-        read_exact_within(src, &mut payload, false, mid_frame_deadline)?;
-    }
+    let mut payload = read_payload(src, payload_len, mid_frame_deadline)?;
     if let Some(m) = mask {
         for (i, byte) in payload.iter_mut().enumerate() {
             *byte ^= m[i & 3];
@@ -1188,6 +1260,7 @@ impl WebSocket {
         let reader = WsReader {
             shared,
             mid_frame_deadline: MID_FRAME_DEADLINE,
+            max_message_bytes: MAX_MESSAGE_BYTES,
             pong: writer.clone(),
         };
         Ok(Self {
@@ -1338,6 +1411,14 @@ impl WebSocket {
     #[cfg(test)]
     fn set_mid_frame_deadline(&mut self, deadline: Duration) {
         self.reader.mid_frame_deadline = deadline;
+    }
+
+    /// Set the most bytes one assembled message may hold on this connection. A larger value is
+    /// lowered to the 16 MiB hard limit of one frame, so no setting lets a peer send more than that.
+    /// The default is 4 MiB. A message over the cap ends the connection with an error, and the
+    /// frame that crosses it is refused before its payload is read.
+    pub fn set_max_message_bytes(&mut self, most: usize) {
+        self.reader.max_message_bytes = most.min(MAX_FRAME_BYTES);
     }
 
     /// Set how long one frame may take to leave before the connection is closed.
@@ -2195,7 +2276,7 @@ mod tests {
             ws.set_read_timeout(Some(Duration::from_millis(20)))
                 .unwrap();
             ws.set_mid_frame_deadline(Duration::from_secs(5));
-            ws.reader.read_frame(false).unwrap()
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
         });
         let mut sink = bravebot_core::event::NullSink;
         let mut policy = fetch_policy(&mut sink);
@@ -2377,7 +2458,7 @@ mod tests {
             ws.set_read_timeout(Some(Duration::from_millis(20)))
                 .unwrap();
             ws.set_mid_frame_deadline(Duration::from_secs(5));
-            ws.reader.read_frame(false).unwrap()
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
         });
         assert!(matches!(
             read_until_message(&mut client),
@@ -2420,7 +2501,7 @@ mod tests {
             ws.set_read_timeout(Some(Duration::from_millis(20)))
                 .unwrap();
             ws.set_mid_frame_deadline(Duration::from_secs(5));
-            ws.reader.read_frame(false).unwrap()
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
         });
         let (_reader, writer) = client.split();
         writer
@@ -2485,7 +2566,7 @@ mod tests {
             ws.set_mid_frame_deadline(Duration::from_secs(5));
             let mut pings = 0;
             while !server_stop.load(std::sync::atomic::Ordering::Acquire) {
-                if let Ok(Some((_, OP_PING, payload))) = ws.reader.read_frame(true) {
+                if let Ok(Some((_, OP_PING, payload))) = ws.reader.read_frame(true, Room::EMPTY) {
                     pings += 1;
                     drop(ws.writer.write_frame(OP_PONG, &payload));
                 }
@@ -2521,7 +2602,13 @@ mod tests {
     /// The error text of a refused frame, or `None` for a frame that was read.
     fn frame_refusal(peer: FramePeer, bytes: &[u8]) -> Option<String> {
         let mut src = bytes;
-        match read_frame_from(&mut src, peer, false, Duration::from_millis(50)) {
+        match read_frame_from(
+            &mut src,
+            peer,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        ) {
             Err(WsError::Io(msg)) => Some(msg),
             Err(other) => Some(format!("unexpected error {other:?}")),
             Ok(_) => None,
@@ -2581,18 +2668,31 @@ mod tests {
         }
 
         let masked = [0x81, 0x81, 1, 2, 3, 4, b'x' ^ 1];
-        let read = read_frame_from(&mut &masked[..], FramePeer::Client, false, Duration::ZERO);
+        let read = read_frame_from(
+            &mut &masked[..],
+            FramePeer::Client,
+            false,
+            Duration::ZERO,
+            Room::EMPTY,
+        );
         assert_eq!(read.unwrap(), Some((true, OP_TEXT, b"x".to_vec())));
         let read = read_frame_from(
             &mut &[0x81, 0x01, b'x'][..],
             FramePeer::Server,
             false,
             Duration::ZERO,
+            Room::EMPTY,
         );
         assert_eq!(read.unwrap(), Some((true, OP_TEXT, b"x".to_vec())));
         let mut ping = vec![0x89, 125];
         ping.extend_from_slice(&[7; 125]);
-        let read = read_frame_from(&mut &ping[..], FramePeer::Server, false, Duration::ZERO);
+        let read = read_frame_from(
+            &mut &ping[..],
+            FramePeer::Server,
+            false,
+            Duration::ZERO,
+            Room::EMPTY,
+        );
         assert_eq!(read.unwrap(), Some((true, OP_PING, vec![7; 125])));
     }
 
@@ -2649,7 +2749,7 @@ mod tests {
                 ws.set_read_timeout(Some(Duration::from_millis(20)))
                     .unwrap();
                 ws.set_mid_frame_deadline(Duration::from_secs(5));
-                ws.reader.read_frame(false).unwrap()
+                ws.reader.read_frame(false, Room::EMPTY).unwrap()
             });
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut outcome = Ok(None);
@@ -2720,5 +2820,240 @@ mod tests {
             matches!(&second, Err(WsError::Io(msg)) if msg.contains("unmasked frame from the client")),
             "{second:?}"
         );
+    }
+
+    /// A reader over `data` that records the longest buffer it was asked to fill and how many
+    /// bytes it handed out, and reports the end of the stream after `data`.
+    struct Recording<'a> {
+        data: &'a [u8],
+        largest_buffer: usize,
+        handed_out: usize,
+    }
+
+    impl<'a> Recording<'a> {
+        fn new(data: &'a [u8]) -> Self {
+            Self {
+                data,
+                largest_buffer: 0,
+                handed_out: 0,
+            }
+        }
+    }
+
+    impl Read for Recording<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.largest_buffer = self.largest_buffer.max(buf.len());
+            let n = buf.len().min(self.data.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            self.handed_out += n;
+            Ok(n)
+        }
+    }
+
+    /// The header of an unmasked frame from a server that states `len` bytes of payload.
+    fn header_stating(opcode: u8, fin: bool, len: usize) -> Vec<u8> {
+        let mut header = vec![if fin { 0x80 } else { 0 } | opcode, 127];
+        header.extend_from_slice(&(len as u64).to_be_bytes());
+        header
+    }
+
+    /// NET-16. A frame that states more than the message may still hold is refused from its stated
+    /// length, before any payload is read: the reader is handed the header and nothing more, and
+    /// has read none of the bytes after it. An implementation that reads the payload and then
+    /// compares ends with the end of the stream here, and not with the cap error. A frame that
+    /// states exactly what fits is read, and one byte more is refused, so the comparison is
+    /// neither `>=` nor off by one. The room left by the fragments already held counts, so a frame
+    /// that fits alone and not beside them is refused.
+    #[test]
+    fn a_frame_that_states_more_than_the_message_may_hold_is_refused_before_its_payload_is_read() {
+        let most = 1000;
+        let over = header_stating(OP_BINARY, true, most + 1);
+        let mut trailing = over.clone();
+        trailing.extend_from_slice(&vec![9; most + 1]);
+        let mut src = Recording::new(&trailing);
+        let refused = read_frame_from(
+            &mut src,
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room { held: 0, most },
+        );
+        assert!(
+            matches!(&refused, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            src.handed_out,
+            over.len(),
+            "payload bytes were read before the length was checked"
+        );
+
+        let mut exact = header_stating(OP_BINARY, true, most);
+        exact.extend_from_slice(&vec![7; most]);
+        let read = read_frame_from(
+            &mut &exact[..],
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room { held: 0, most },
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_BINARY, vec![7; most])));
+
+        let beside = read_frame_from(
+            &mut &exact[..],
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room { held: 1, most },
+        );
+        assert!(
+            matches!(&beside, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{beside:?}"
+        );
+
+        let huge = read_frame_from(
+            &mut &header_stating(OP_BINARY, true, usize::MAX)[..],
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        );
+        assert!(
+            matches!(&huge, Err(WsError::Io(msg)) if msg.contains("frame exceeds size cap")),
+            "{huge:?}"
+        );
+    }
+
+    /// NET-16. Fragments whose sum is over the cap are refused at the fragment that crosses it, with
+    /// the message error and not the frame error, since each fragment is far below the 16 MiB frame
+    /// limit. With the default cap of 4 MiB, two fragments of 3 MiB are refused; an implementation
+    /// that holds the message to the frame limit reads both and returns a 6 MiB message.
+    #[test]
+    fn fragments_whose_sum_is_over_the_message_cap_are_refused_at_the_one_that_crosses_it() {
+        const THREE_MIB: usize = 3 * 1024 * 1024;
+        let (mut client, server) = connect_to(|ws| {
+            let mut bytes = header_stating(OP_TEXT, false, THREE_MIB);
+            bytes.extend_from_slice(&vec![b'a'; THREE_MIB]);
+            bytes.extend_from_slice(&header_stating(OP_CONT, true, THREE_MIB));
+            bytes.extend_from_slice(&vec![b'a'; THREE_MIB]);
+            ws.write_raw(&bytes);
+            ws
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut outcome = Ok(None);
+        while Instant::now() < deadline && matches!(outcome, Ok(None)) {
+            outcome = client.read();
+        }
+        assert!(
+            matches!(&outcome, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{outcome:?}"
+        );
+        assert!(client.writer.is_closed(), "the socket was left open");
+        drop(server.join().unwrap());
+    }
+
+    /// NET-16. A message of exactly the cap is read, in one frame or in fragments, and the cap
+    /// itself is 4 MiB by default. An implementation that refuses a message that reaches the cap
+    /// (`>=`), or one whose default is lower than 4 MiB, fails here.
+    #[test]
+    fn a_message_of_exactly_the_cap_is_read() {
+        const TWO_MIB: usize = 2 * 1024 * 1024;
+        let (mut client, server) = connect_to(|ws| {
+            let mut bytes = header_stating(OP_TEXT, false, TWO_MIB);
+            bytes.extend_from_slice(&vec![b'a'; TWO_MIB]);
+            bytes.extend_from_slice(&header_stating(OP_CONT, true, TWO_MIB));
+            bytes.extend_from_slice(&vec![b'b'; TWO_MIB]);
+            ws.write_raw(&bytes);
+            ws
+        });
+        let message = read_until_message(&mut client);
+        let expected = format!("{}{}", "a".repeat(TWO_MIB), "b".repeat(TWO_MIB));
+        assert!(
+            message == WsMessage::Text(expected),
+            "the 4 MiB message differs"
+        );
+        drop(server.join().unwrap());
+
+        let (mut client, server) = connect_to(|ws| {
+            ws.write_raw(&[
+                0x81, 10, b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9',
+            ]);
+            ws.write_raw(&[
+                0x81, 11, b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'x',
+            ]);
+            ws
+        });
+        client.set_max_message_bytes(10);
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("0123456789".to_string())
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut outcome = Ok(None);
+        while Instant::now() < deadline && matches!(outcome, Ok(None)) {
+            outcome = client.read();
+        }
+        assert!(
+            matches!(&outcome, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{outcome:?}"
+        );
+        drop(server.join().unwrap());
+    }
+
+    /// NET-16. The per-connection setter lowers the cap and cannot raise it past the 16 MiB frame
+    /// limit. An implementation that stores the value as given lets a caller remove the hard limit.
+    #[test]
+    fn the_message_cap_setter_is_clamped_to_the_frame_limit() {
+        let (mut client, server) = connect_to(|ws| ws);
+        assert_eq!(client.reader.max_message_bytes, 4 * 1024 * 1024);
+        client.set_max_message_bytes(10);
+        assert_eq!(client.reader.max_message_bytes, 10);
+        client.set_max_message_bytes(usize::MAX);
+        assert_eq!(client.reader.max_message_bytes, MAX_FRAME_BYTES);
+        client.set_max_message_bytes(MAX_FRAME_BYTES + 1);
+        assert_eq!(client.reader.max_message_bytes, MAX_FRAME_BYTES);
+        drop(server.join().unwrap());
+    }
+
+    /// NET-16. A payload is read in pieces that grow with what arrived. A header that states 15 MiB
+    /// and is followed by the end of the stream fails with the connection closed, and no read was
+    /// asked to fill more than one piece, so nothing near 15 MiB was allocated. An implementation
+    /// that allocates the stated length and reads into it asks for a 15 MiB buffer. A payload that
+    /// does arrive, across several pieces, is returned whole.
+    #[test]
+    fn a_payload_is_read_in_pieces_that_grow_with_what_arrived() {
+        let claimed = 15 * 1024 * 1024;
+        let header = header_stating(OP_BINARY, true, claimed);
+        let mut src = Recording::new(&header);
+        let read = read_frame_from(
+            &mut src,
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        );
+        assert!(matches!(read, Err(WsError::Closed)), "{read:?}");
+        assert!(
+            src.largest_buffer <= PAYLOAD_CHUNK_BYTES,
+            "a read was asked to fill {} bytes",
+            src.largest_buffer
+        );
+
+        let sent: Vec<u8> = (0..3 * PAYLOAD_CHUNK_BYTES + 5)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+        let mut whole = header_stating(OP_BINARY, true, sent.len());
+        whole.extend_from_slice(&sent);
+        let mut src = Recording::new(&whole);
+        let read = read_frame_from(
+            &mut src,
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_BINARY, sent)));
+        assert!(src.largest_buffer <= PAYLOAD_CHUNK_BYTES);
     }
 }

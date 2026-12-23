@@ -738,6 +738,15 @@ two header bytes, so the length such a frame states is never read, allocated or 
 binary frame that begins while a fragmented message is open, and a continuation frame with no message
 open, are refused the same way. The stand-in server keeps reading the masked frames a client sends.
 
+A message is held to 4 MiB (`MAX_MESSAGE_BYTES`) by default, below the 16 MiB (`MAX_FRAME_BYTES`) hard
+limit of one frame. `WebSocket::set_max_message_bytes` sets the cap for one connection and lowers any
+value above 16 MiB to 16 MiB. A text or binary frame whose stated length would take the message past
+the cap, counting the fragments already held, is refused from its header, before any of its payload
+is allocated or read, and a fragment is appended only after the sum is checked, both with
+`bravebot_core::paging::within`. A message of exactly the cap is read. A payload is read in pieces of
+at most 64 KiB, so a frame that states 15 MiB and sends nothing allocates one piece. The voice
+connection uses the default.
+
 **Why.** A peer that sends a frame no conforming peer sends has left the byte stream in a state the
 reader cannot interpret, and the length it states comes from outside. Reading on would give it a
 chosen allocation or a wait, and joining the frames into a message would pass off what is not one.
@@ -746,6 +755,11 @@ chosen allocation or a wait, and joining the frames into a message would pass of
 `verified-by: bravebot_net::websocket::a_frame_sequence_that_breaks_the_protocol_ends_the_session_and_closes_the_socket`
 `verified-by: bravebot_net::websocket::a_fragmented_message_with_a_ping_between_its_fragments_is_read_whole`
 `verified-by: bravebot_net::websocket::the_stand_in_server_reads_a_masked_client_frame_and_refuses_an_unmasked_one`
+`verified-by: bravebot_net::websocket::a_frame_that_states_more_than_the_message_may_hold_is_refused_before_its_payload_is_read`
+`verified-by: bravebot_net::websocket::fragments_whose_sum_is_over_the_message_cap_are_refused_at_the_one_that_crosses_it`
+`verified-by: bravebot_net::websocket::a_message_of_exactly_the_cap_is_read`
+`verified-by: bravebot_net::websocket::the_message_cap_setter_is_clamped_to_the_frame_limit`
+`verified-by: bravebot_net::websocket::a_payload_is_read_in_pieces_that_grow_with_what_arrived`
 
 ## Known costs
 
