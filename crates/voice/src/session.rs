@@ -1185,6 +1185,13 @@ mod tests {
         });
         assert!(after.contains(&VoiceEvent::StateChanged(VoiceState::Thinking)));
 
+        // `Thinking` is emitted as the completion is taken into the queue, before the result is
+        // written, so stopping on the state change alone can end the session first.
+        wait_until_sent(
+            &sent,
+            |c| matches!(c, ClientCommand::SendToolResult { .. }),
+            "the task result was not sent",
+        );
         handle.stop_and_join();
         let recorded = sent.lock().unwrap();
         assert!(recorded.contains(&ClientCommand::SendToolResult {
