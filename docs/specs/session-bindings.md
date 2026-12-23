@@ -117,6 +117,7 @@ The bindings export the presenter's screens as the platform sees them, each valu
 `verified-by: bravebot_session_bindings::tests::a_presenter_left_tells_nothing_more`
 `verified-by: bravebot_session_bindings::tests::a_presenter_left_mid_call_or_mid_telling_tells_nothing_more`
 `verified-by: bravebot_session_bindings::tests::the_drawer_follows_the_session_on_screen_from_the_start`
+`verified-by: bravebot_session_bindings::tests::the_connection_screen_crosses_with_what_a_host_that_ended_the_connection_early_is_offered`
 
 <a id="BIND-8"></a>
 ### BIND-8: only a debug build carries the recorded session
@@ -170,7 +171,6 @@ An address the platform is given, for a connection to make and for each address 
 The platform gives the presenter what it knows about the pairing screen (whether something is typed and reads as an invitation, where the pairing is, whether the phone has a secure lock screen, and whether it holds a pairing) and is given what to draw and what a tap on Pair and a yes to the question do ([PRESENT-17](session-presenter.md#PRESENT-17)). Each value is the presenter's, converted, and the bindings choose no line, tone or step.
 
 `verified-by: bravebot_session_bindings::tests::the_pairing_screen_crosses_as_the_presenter_gives_it`
-`verified-by: bravebot_session_bindings::tests::the_connection_screen_crosses_with_what_a_host_that_ended_the_connection_early_is_offered`
 
 ## Known costs
 
