@@ -268,7 +268,10 @@ fn remote_tips_with(
     let mut looked_at = 0;
     let mut pending = vec![(remotes, String::new())];
     while let Some((directory, prefix)) = pending.pop() {
-        for (entry, kind) in directory.entries().ok()? {
+        // At most what is left of the cap is read from this directory, so a directory a program
+        // filled is not listed whole before the cap is looked at.
+        let left = MOST_REMOTE_ENTRIES.saturating_sub(looked_at);
+        for (entry, kind) in directory.entries_up_to(left).ok()?? {
             looked_at += 1;
             if looked_at > MOST_REMOTE_ENTRIES {
                 return None;

@@ -416,8 +416,28 @@ impl Listed {
         Ok(listed)
     }
 
-    /// The names in this directory other than `.` and `..`, each with its kind.
+    /// The names in this directory other than `.` and `..`, each with its kind. An entry that
+    /// cannot be read is an error, so a listing that is returned is the whole directory.
     pub fn entries(&self) -> std::io::Result<Vec<(std::ffi::OsString, Kind)>> {
+        self.list(None).map(|found| found.unwrap_or_default())
+    }
+
+    /// [`Listed::entries`], stopped as soon as the directory is found to hold more than `limit`
+    /// names, which is `Ok(None)`. Nothing past the first `limit + 1` names is read or held, so a
+    /// directory filled by a program cannot take unbounded time or memory.
+    pub fn entries_up_to(
+        &self,
+        limit: usize,
+    ) -> std::io::Result<Option<Vec<(std::ffi::OsString, Kind)>>> {
+        self.list(Some(limit))
+    }
+
+    /// The listing both [`Listed::entries`] and [`Listed::entries_up_to`] make: `None` where there
+    /// is a limit and the directory holds more names than it.
+    fn list(
+        &self,
+        limit: Option<usize>,
+    ) -> std::io::Result<Option<Vec<(std::ffi::OsString, Kind)>>> {
         #[cfg(unix)]
         {
             use rustix::fs::{AtFlags, FileType};
@@ -430,11 +450,13 @@ impl Listed {
             };
             let mut found = Vec::new();
             for entry in rustix::fs::Dir::read_from(&self.held)? {
-                // An entry that cannot be read ends the listing of this directory.
-                let Ok(entry) = entry else { break };
+                let entry = entry?;
                 let name = entry.file_name().to_bytes();
                 if matches!(name, b"." | b"..") {
                     continue;
+                }
+                if limit.is_some_and(|limit| found.len() >= limit) {
+                    return Ok(None);
                 }
                 let name = OsStr::from_bytes(name);
                 // A file system that does not give an entry's kind in the listing has it read from
@@ -450,15 +472,17 @@ impl Listed {
                 };
                 found.push((name.to_os_string(), listed));
             }
-            Ok(found)
+            Ok(Some(found))
         }
         #[cfg(not(unix))]
         {
             let mut found = Vec::new();
-            for entry in std::fs::read_dir(&self.path)?.flatten() {
-                let Ok(listed) = entry.file_type() else {
-                    continue;
-                };
+            for entry in std::fs::read_dir(&self.path)? {
+                let entry = entry?;
+                if limit.is_some_and(|limit| found.len() >= limit) {
+                    return Ok(None);
+                }
+                let listed = entry.file_type()?;
                 let kind = if listed.is_symlink() {
                     Kind::Link
                 } else if listed.is_dir() {
@@ -470,7 +494,7 @@ impl Listed {
                 };
                 found.push((entry.file_name(), kind));
             }
-            Ok(found)
+            Ok(Some(found))
         }
     }
 
@@ -786,6 +810,49 @@ mod tests {
                 "{relative}"
             );
             assert_eq!(opened, 0, "{relative} was walked");
+        }
+        remove(&made);
+    }
+
+    /// CHECKOUT-15. A listing names every entry with its kind and leaves out `.` and `..`, and a
+    /// bounded listing returns the names where the directory holds no more than the limit and
+    /// `None` where it holds more, without listing the rest. Rejects a bounded listing that
+    /// returns a cut list as if it were the whole directory, and one that reads past the limit.
+    #[test]
+    fn a_bounded_listing_is_whole_or_says_the_directory_is_larger() {
+        let made = trees("bounded-listing");
+        let (root, _) = &made;
+        for name in ["one", "two", "three"] {
+            std::fs::write(root.join("a").join(name), "x").expect("file");
+        }
+        // `a` holds `b`, `one`, `two` and `three`.
+        let listed = Listed::beneath(root, Path::new("a")).expect("a");
+        let mut all = listed.entries().expect("entries");
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            all.iter()
+                .map(|(name, kind)| (name.to_string_lossy().into_owned(), *kind))
+                .collect::<Vec<_>>(),
+            [
+                ("b".to_owned(), Kind::Directory),
+                ("one".to_owned(), Kind::File),
+                ("three".to_owned(), Kind::File),
+                ("two".to_owned(), Kind::File),
+            ]
+        );
+        for limit in [4, 5, 100] {
+            let mut within = listed
+                .entries_up_to(limit)
+                .expect("a listing")
+                .expect("within the limit");
+            within.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(within, all, "limit {limit}");
+        }
+        for limit in [0, 1, 3] {
+            assert!(
+                listed.entries_up_to(limit).expect("a listing").is_none(),
+                "a directory of four names was listed within {limit}"
+            );
         }
         remove(&made);
     }
