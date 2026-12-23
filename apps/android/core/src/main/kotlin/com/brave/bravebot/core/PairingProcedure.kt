@@ -37,8 +37,11 @@ sealed interface PairingResult {
 
     data object InvitationUnreadable : PairingResult
 
-    /** The phone could not reach the host. */
+    /** The phone found no route to the host, or the host did not answer in time. */
     data object NoRoute : PairingResult
+
+    /** The host refused, reset or closed the connection before the handshake. */
+    data object NotAccepted : PairingResult
 
     data object LocalNetworkDenied : PairingResult
 
@@ -95,7 +98,7 @@ class PairingProcedure(
         try {
             for (address in invitation.addresses) {
                 result = pairAt(address, invitationText, invitation, identity, onCode)
-                if (result != PairingResult.NoRoute) break
+                if (result != PairingResult.NoRoute && result != PairingResult.NotAccepted) break
             }
         } finally {
             if (result is PairingResult.Paired) {
@@ -120,6 +123,7 @@ class PairingProcedure(
             return when (failure.kind) {
                 OpenFailureKind.KeyDiffers -> PairingResult.KeyDiffers
                 OpenFailureKind.Unreachable -> PairingResult.NoRoute
+                OpenFailureKind.NotAccepted -> PairingResult.NotAccepted
                 OpenFailureKind.LocalNetworkDenied -> PairingResult.LocalNetworkDenied
                 OpenFailureKind.Handshake -> PairingResult.Failed
             }

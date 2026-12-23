@@ -37,16 +37,55 @@ class KeptStorageTest {
     private val record = PairingRecord("10.0.2.2:47811", ByteArray(32) { 9 }, null, "alias")
     private val send = PendingSend("m", "a typed message", "i", "s")
 
-    /** The phone keeps the pairing and the sends the core hands it, and nothing else. */
+    /**
+     * What the phone keeps is the pairing, the sends the core has not seen answered and the host's
+     * folder, each under a blob of its own and nothing else: no transcript, no answer, no text the
+     * host sent. Each blob holds exactly the fields the record names, so a field added to a record
+     * is a change to this test.
+     */
     @Test
     fun only_the_pairing_and_the_pending_sends_are_kept() {
         storage.keepPairing(record)
         storage.keepSend(send)
-        assertEquals(setOf(KeptStorage.PAIRING, KeptStorage.SENDS), blobs.held.keys)
+        storage.keepWorkspace("/work/shop")
+        assertEquals(setOf(KeptStorage.PAIRING, KeptStorage.SENDS, KeptStorage.WORKSPACE), blobs.held.keys)
+        assertEquals("/work/shop", storage.workspace())
+        val pairing = String(blobs.held.getValue(KeptStorage.PAIRING), Charsets.ISO_8859_1)
+        val sends = String(blobs.held.getValue(KeptStorage.SENDS), Charsets.ISO_8859_1)
+        // The fields of the pairing: the host's address, the key hash it must have, the label and the key's name.
         assertEquals(record, RecordCodec.decodePairing(blobs.held.getValue(KeptStorage.PAIRING)))
+        assertTrue("10.0.2.2:47811" in pairing && "alias" in pairing)
+        // The fields of a send: the message id, the text typed, the host's run and the session. Nothing of a reply.
         assertEquals(listOf(send), RecordCodec.decodeSends(blobs.held.getValue(KeptStorage.SENDS)))
+        assertTrue("a typed message" in sends)
+        // The version byte and each field with its four-byte length, and no byte beyond them.
+        val field = { text: String -> 4 + text.length }
+        assertEquals(1 + field("10.0.2.2:47811") + (4 + 32) + 1 + field("alias"), blobs.held.getValue(KeptStorage.PAIRING).size)
+        assertEquals(1 + 4 + field("m") + field("a typed message") + field("i") + field("s"), blobs.held.getValue(KeptStorage.SENDS).size)
+        assertEquals(1 + field("/work/shop"), blobs.held.getValue(KeptStorage.WORKSPACE).size)
         assertEquals(record, storage.pairing())
         assertEquals(listOf(send), storage.keptSends())
+    }
+
+    /** The folder is kept for the pairing the phone holds only: a new pairing drops it with the sends, and an empty one keeps nothing. */
+    @Test
+    fun the_hosts_folder_goes_with_the_pairing_it_was_typed_for() {
+        storage.keepWorkspace("/work/shop")
+        storage.keepPairing(record)
+        assertNull(storage.workspace())
+        storage.keepWorkspace("/work/shop")
+        storage.keepWorkspace("  ")
+        assertNull(storage.workspace())
+        assertFalse(KeptStorage.WORKSPACE in blobs.held.keys)
+    }
+
+    /** The folder is refused with the rest where the phone has no secure lock screen, since it names a place on the host. */
+    @Test
+    fun the_hosts_folder_is_refused_with_no_secure_lock() {
+        locked = false
+        assertThrows(StorageRefused::class.java) { storage.keepWorkspace("/work") }
+        assertThrows(StorageRefused::class.java) { storage.workspace() }
+        assertTrue(blobs.held.isEmpty())
     }
 
     /** Keeping a send again under its message id replaces it, and forgetting the last one leaves no blob. */

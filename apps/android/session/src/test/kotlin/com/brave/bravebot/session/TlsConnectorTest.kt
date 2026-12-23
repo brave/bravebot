@@ -94,6 +94,37 @@ class TlsConnectorTest {
         return TestKey.loopback(server.localPort)
     }
 
+    /**
+     * The screen says why the phone does not reach its host from how the last attempt ended: a refusal
+     * is not a missing route, and an attempt that connected clears what an earlier one said.
+     */
+    @Test
+    fun each_attempt_tells_how_it_ended_so_the_screen_can_say_why() {
+        val told = java.util.Collections.synchronizedList(mutableListOf<OpenFailureKind?>())
+        val connector = TlsConnector({ phone }, { socket -> socket.session.id.copyOf(32) }, serial, workers, limits) {
+            told += it
+        }
+        val refused = RecordingAttempt()
+        connector.connect(TestKey.loopback(TestKey.closedPort()), refused)
+        assertTrue(refused.next().startsWith("failed: NotAccepted"))
+        val silent = own(ServerSocket(0))
+        val held = mutableListOf<Socket>()
+        Thread { held += silent.accept() }.start()
+        val first = RecordingAttempt()
+        connector.connect(TestKey.loopback(silent.localPort), first)
+        assertTrue(first.next().startsWith("failed: NotAccepted"))
+        val address = serve { client ->
+            client.startHandshake()
+            client.outputStream.write("agent.ready\n".toByteArray())
+            client.outputStream.flush()
+        }
+        val attempt = RecordingAttempt()
+        connector.connect(address, attempt)
+        assertEquals("connected", attempt.next())
+        assertEquals(listOf(OpenFailureKind.NotAccepted, OpenFailureKind.NotAccepted, null), told.toList())
+        held.forEach { it.close() }
+    }
+
     /** A host whose key matches the pin is connected to over TLS 1.3, with the phone's certificate as the client's. */
     @Test
     fun a_pinned_host_is_connected_to_with_the_phones_certificate() {
@@ -138,7 +169,25 @@ class TlsConnectorTest {
     fun a_refused_connection_is_a_failed_attempt() {
         val attempt = RecordingAttempt()
         connector().connect(TestKey.loopback(TestKey.closedPort()), attempt)
-        assertTrue(attempt.next().startsWith("failed: Unreachable"))
+        assertTrue(attempt.next().startsWith("failed: NotAccepted"))
+    }
+
+    /**
+     * The network and the host are told apart by what the platform raised and when: no answer to the
+     * connection, no route and a network that is unreachable are the network, a refusal, a reset, a
+     * close and silence after the connection was made are the host.
+     */
+    @Test
+    fun a_failure_is_the_network_or_the_host_by_what_was_raised_and_when() {
+        val network = OpenFailureKind.Unreachable
+        val host = OpenFailureKind.NotAccepted
+        assertEquals(network, TlsConnector.kindOf(java.net.SocketTimeoutException("connect timed out"), connected = false))
+        assertEquals(host, TlsConnector.kindOf(java.net.SocketTimeoutException("read timed out"), connected = true))
+        assertEquals(network, TlsConnector.kindOf(java.net.NoRouteToHostException("no route"), connected = false))
+        assertEquals(network, TlsConnector.kindOf(java.net.ConnectException("Network is unreachable"), connected = false))
+        assertEquals(host, TlsConnector.kindOf(java.net.ConnectException("ECONNREFUSED (Connection refused)"), connected = false))
+        assertEquals(host, TlsConnector.kindOf(java.net.SocketException("Connection reset"), connected = true))
+        assertEquals(OpenFailureKind.Handshake, TlsConnector.kindOf(javax.net.ssl.SSLProtocolException("bad"), connected = true))
     }
 
     /** A host that accepts the connection and never speaks TLS is given up on at the handshake's limit. */
@@ -150,7 +199,7 @@ class TlsConnectorTest {
         val attempt = RecordingAttempt()
         val started = System.nanoTime()
         connector().connect(TestKey.loopback(silent.localPort), attempt)
-        assertTrue(attempt.next().startsWith("failed: Unreachable"))
+        assertTrue(attempt.next().startsWith("failed: NotAccepted"))
         assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(4))
         held.forEach { it.close() }
     }
@@ -162,7 +211,7 @@ class TlsConnectorTest {
         Thread { quietly { closing.accept().close() } }.start()
         val attempt = RecordingAttempt()
         connector().connect(TestKey.loopback(closing.localPort), attempt)
-        assertTrue(attempt.next().startsWith("failed: "))
+        assertTrue(attempt.next().startsWith("failed: NotAccepted"))
         assertTrue(attempt.certificates.isEmpty())
     }
 
@@ -194,9 +243,13 @@ class TlsConnectorTest {
     /** A phone whose key is gone fails the attempt before it opens a socket. */
     @Test
     fun a_missing_key_fails_the_attempt_before_anything_is_opened() {
+        val told = java.util.Collections.synchronizedList(mutableListOf<OpenFailureKind?>(OpenFailureKind.NotAccepted))
         val attempt = RecordingAttempt()
-        connector(identity = null).connect(TestKey.loopback(TestKey.closedPort()), attempt)
+        TlsConnector({ null }, { socket -> socket.session.id.copyOf(32) }, serial, workers, limits) { told += it }
+            .connect(TestKey.loopback(TestKey.closedPort()), attempt)
         assertEquals("failed: the phone's key is not held", attempt.next())
+        // What an earlier attempt said is not left to be told for this one, which failed for another reason.
+        assertEquals(listOf(OpenFailureKind.NotAccepted, null), told.toList())
     }
 
     /** Bytes that are not an address are refused as a failed handshake, before anything is opened. */
@@ -208,13 +261,16 @@ class TlsConnectorTest {
         }
     }
 
-    /** A 16-byte address is taken as an address, so a refusal there is a refused connection and not a refused address. */
+    /**
+     * A 16-byte address is taken as an address, so what fails is the connection, whichever of the
+     * network ways it fails in on the machine that runs the test, and not the address.
+     */
     @Test
     fun a_sixteen_byte_address_is_taken_as_an_address() {
         val failure = assertThrows(OpenFailure::class.java) {
             connector().open(HostEndpoint(ByteArray(15) + 1, TestKey.closedPort()), phone) { true }
         }
-        assertEquals(OpenFailureKind.Unreachable, failure.kind)
+        assertTrue(failure.kind == OpenFailureKind.Unreachable || failure.kind == OpenFailureKind.NotAccepted)
     }
 
     /** A pairing connection gives the host's certificate and the exporter value, and reads what the host sends. */
@@ -249,13 +305,13 @@ class TlsConnectorTest {
         assertEquals(OpenFailureKind.KeyDiffers, failure.kind)
     }
 
-    /** A pairing to a port nothing listens on fails as unreachable. */
+    /** A pairing to a port nothing listens on fails as a connection the host did not accept. */
     @Test
-    fun a_pairing_connection_that_is_refused_fails_as_unreachable() {
+    fun a_pairing_connection_that_is_refused_fails_as_not_accepted() {
         val failure = assertThrows(OpenFailure::class.java) {
             connector().open(TestKey.loopback(TestKey.closedPort()), phone) { true }
         }
-        assertEquals(OpenFailureKind.Unreachable, failure.kind)
+        assertEquals(OpenFailureKind.NotAccepted, failure.kind)
     }
 
     /** An identity that cannot be read fails the attempt, not the thread that made it. */
