@@ -2316,7 +2316,17 @@ because its delegate does not survive the session, and the driver starts it agai
 [DELEGATE-38](#DELEGATE-38). The saved reports keep the words they had. A record is a file and
 cannot prove the label a report had, so a report read back from it is labelled untrusted and public,
 and a task that depends on it is given a reference and not the words ([DELEGATE-40](#DELEGATE-40)).
-Saving the board again writes the words back as they were read. The board's revision
+Saving the board again writes the words back as they were read.
+
+A report is written only where its label is trusted and public, since the record is a file and
+the driver releases nothing into it. A task that finished with any other label is written
+`finished` with no report. It is restored `finished`, because its delegate ended, and the driver
+does not start it again: a resume that started it would run the whole board again after every
+session, whatever the next prompt says. A task that depends on it starts by
+[DELEGATE-38](#DELEGATE-38) and is told, in a sentence the driver wrote and labelled trusted and
+public, that the report was not kept. The sentence holds no word of the report.
+
+The board's revision
 ([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) is saved with it and read back, so an append written
 against a revision before a resume is judged against the same revision after it. The count of
 messages the board has accepted is saved and read back with it ([DELEGATE-54](#DELEGATE-54)).
@@ -2346,6 +2356,9 @@ recorded `stopped` keeps the allowance the record holds. A selection never survi
 
 `verified-by: bravebot_agent::team_board::targets::an_interrupted_board_without_a_target_resumes_at_full_capacity`
 `verified-by: bravebot_core::board::a_saved_board_restores_with_running_tasks_waiting`
+`verified-by: bravebot_core::board::a_finished_task_whose_report_was_not_kept_stays_finished_and_its_dependent_is_told`
+`verified-by: bravebot_core::board::a_board_that_finished_with_private_reports_has_nothing_ready_after_a_resume`
+`verified-by: bravebot_agent::team_board::a_resumed_board_does_not_start_a_finished_task_whose_report_was_not_kept`
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
 `verified-by: bravebot_core::board::a_restored_report_is_untrusted_and_is_written_back_as_it_was_read`
 `verified-by: bravebot_agent::team_board::a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again`

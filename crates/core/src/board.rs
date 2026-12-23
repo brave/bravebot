@@ -31,6 +31,11 @@ fn has_budget(rounds: Option<usize>, tokens: Option<u64>) -> bool {
     !matches!(rounds, Some(0)) && !matches!(tokens, Some(0))
 }
 
+/// What a task is told of a dependency that finished in an earlier process and whose report the
+/// session record did not keep (DELEGATE-41). The driver wrote it, and it holds no word of a report.
+pub const REPORT_NOT_KEPT: &str =
+    "This task finished in an earlier session and its report was not kept, so it is not available.";
+
 /// The most tasks one board holds, the ceiling on delegates running at once (DELEGATE-7).
 pub const MOST_TASKS: usize = 64;
 
@@ -1011,6 +1016,11 @@ impl Board {
 
     /// The reports of the tasks the task at `index` depends on, each with the id of its task and
     /// the label its delegate's context gave it, in the order the dependencies are listed.
+    ///
+    /// A finished dependency whose report a session record did not keep has no words to give. It
+    /// is given as [`REPORT_NOT_KEPT`], a sentence the driver wrote, so the task that depends on it
+    /// is told the report is not available and is not left to assume the dependency reported
+    /// nothing.
     pub fn reports_for(&self, index: usize) -> Vec<(String, Labelled<String>)> {
         let Some(task) = self.tasks.get(index) else {
             return Vec::new();
@@ -1022,10 +1032,11 @@ impl Board {
                     .iter()
                     .find(|other| other.id == *dependency)
                     .and_then(|other| {
-                        other
-                            .report
-                            .clone()
-                            .map(|report| (other.id.clone(), report))
+                        let report = other.report.clone().or_else(|| {
+                            (other.status == Status::Finished)
+                                .then(|| Labelled::trusted(REPORT_NOT_KEPT.to_string()))
+                        })?;
+                        Some((other.id.clone(), report))
                     })
             })
             .collect()
@@ -1184,8 +1195,9 @@ impl Board {
     /// The record can be edited, so the tasks are checked as a written board is, and a record that
     /// fails any check restores no board. A task written `running` is restored `waiting`, because
     /// its delegate does not survive the session. A `finished` task restores with the report that
-    /// was kept. One with no kept report is restored `waiting`, since a task that depends on it
-    /// would have nothing to read. A status outside the closed set is restored `waiting`. A task
+    /// was kept, and one with no kept report stays `finished` too: its delegate ended, so the
+    /// driver does not start it again, and a task that depends on it is told the report was not
+    /// kept ([`REPORT_NOT_KEPT`]). A status outside the closed set is restored `waiting`. A task
     /// written `failed` or `stopped` stays so.
     ///
     /// **A restored report is labelled untrusted and public.** A record is a file, and the label a
@@ -1261,8 +1273,11 @@ impl Board {
             }
             match Status::named(&row.status) {
                 Some(Status::Finished) => {
+                    // A finished task stays finished whether or not its report was kept. The
+                    // delegate that produced it has ended, so starting it again would repeat
+                    // work the record shows as done.
+                    task.status = Status::Finished;
                     if let Some(report) = row.report {
-                        task.status = Status::Finished;
                         task.report =
                             Some(Labelled::new(report.clone(), Label::untrusted_public()));
                         task.recorded = Some(report);
@@ -1704,8 +1719,8 @@ mod tests {
     }
 
     /// Rejects a restore that keeps a task `running` (its delegate is gone), one that restores a
-    /// finished task with no report as finished, and one that writes an untrusted report into a
-    /// row.
+    /// finished task whose report was private or untrusted as `waiting` so that its delegate runs
+    /// again, and one that writes an untrusted report into a row.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_saved_board_restores_with_running_tasks_waiting() {
@@ -1750,8 +1765,8 @@ mod tests {
         );
         assert_eq!(
             status("c"),
-            Some(Status::Waiting),
-            "a finished task whose report was not kept has nothing for a dependent to read"
+            Some(Status::Finished),
+            "a finished task whose report was not kept was restored as one to run again"
         );
         assert_eq!(status("d"), Some(Status::Failed));
         assert_eq!(
@@ -1759,7 +1774,71 @@ mod tests {
             1,
             "b is given a's kept report again"
         );
-        assert_eq!(restored.next_ready(), Some(1));
+        assert_eq!(
+            restored.ready(),
+            [1],
+            "only the task that was running starts again"
+        );
+    }
+
+    /// DELEGATE-41. A task that finished with a report that was private, untrusted or both is
+    /// written with no report, and a resume restores it `finished` and starts nothing for it. A task
+    /// that depends on it starts, and is told in the driver's own words that the report was not
+    /// kept. The status survives a second save and restore.
+    ///
+    /// Rejects: a restore that turns a finished task with no kept report into `waiting`, which
+    /// starts its delegate again after every resume, one that leaves its dependent blocked for
+    /// ever, and one that gives the dependent an empty report as if the task had said nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_finished_task_whose_report_was_not_kept_stays_finished_and_its_dependent_is_told() {
+        for label in [
+            Label::untrusted_public(),
+            Label::trusted_private(),
+            Label::untrusted_private(),
+        ] {
+            let mut board = Board::declare(vec![task("a", &[]), task("b", &["a"])]).expect("board");
+            run(&mut board, 0, 1, "WORDS THE RECORD DOES NOT KEEP", label);
+            assert_eq!(board.rows()[0].report, None, "{label:?} was written");
+
+            for restored in [
+                Board::restored(board.rows()),
+                Board::restored(Board::restored(board.rows()).rows()),
+            ] {
+                assert_eq!(restored.tasks()[0].status(), Status::Finished, "{label:?}");
+                assert_eq!(restored.tasks()[0].attempt(), 1, "{label:?}");
+                assert_eq!(restored.ready(), [1], "{label:?}: only b may start");
+                let reports = restored.reports_for(1);
+                assert_eq!(reports.len(), 1, "{label:?}: b was given no report");
+                assert_eq!(reports[0].0, "a");
+                assert_eq!(
+                    reports[0].1.label(),
+                    Label::trusted_public(),
+                    "{label:?}: the driver's own sentence is not labelled as the driver's"
+                );
+            }
+        }
+    }
+
+    /// DELEGATE-41. A restored board whose finished tasks lost their reports starts no task of
+    /// their own: with every task finished there is nothing ready, so a resume followed by an
+    /// unrelated prompt starts no delegate.
+    ///
+    /// Rejects: a restore that makes any finished task ready again.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_board_that_finished_with_private_reports_has_nothing_ready_after_a_resume() {
+        let mut board =
+            Board::declare(vec![task("a", &[]), task("b", &["a"]), task("c", &[])]).expect("board");
+        run(&mut board, 0, 1, "a", Label::untrusted_public());
+        run(&mut board, 1, 2, "b", Label::trusted_private());
+        run(&mut board, 2, 3, "c", Label::untrusted_private());
+        let restored = Board::restored(board.rows());
+        assert!(restored.ready().is_empty(), "{:?}", restored.ready());
+        assert!(!restored.has_running());
+        let view = restored.snapshot();
+        assert_eq!(view.groups[0].count(), 0, "a task is waiting");
+        assert_eq!(view.groups[2].count(), 3, "a task is not finished");
     }
 
     /// Rejects a restore that gives an edited record's words the label `(T,pub)`: a report a

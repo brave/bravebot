@@ -114,7 +114,7 @@ guards:
       - crates/session/src/audit.rs: 2
       - crates/agent/src/turn.rs: 13
       - crates/agent/src/workspace.rs: 25
-      - crates/core/src/board.rs: 7
+      - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1
       - crates/tui/tests/sessions.rs: 4
       - crates/agent/tests/incognito.rs: 1
