@@ -679,10 +679,14 @@ mod tests {
             put(&git, &format!("refs/remotes/{name}"), &format!("{AT}\n"));
         }
         let tips = |most| remote_tips_with(&git, &BTreeMap::new(), most, &mut || {});
-        let within = tips(5).expect("within the cap");
         assert_eq!(
-            within.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["origin/a", "origin/b", "upstream/c"]
+            tips(5).map(|within| within.into_keys().collect::<Vec<_>>()),
+            Some(vec![
+                "origin/a".to_owned(),
+                "origin/b".to_owned(),
+                "upstream/c".to_owned()
+            ]),
+            "within the cap"
         );
         assert_eq!(tips(4), None, "over the cap by one entry");
         assert_eq!(tips(1), None, "over the cap in the first directory");
