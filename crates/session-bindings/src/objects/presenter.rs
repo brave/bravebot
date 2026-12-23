@@ -597,6 +597,15 @@ impl ChatPresenter {
         });
     }
 
+    /// The person changed the text in the message field, so the line about the send it refused
+    /// goes, and the line about any other problem stays.
+    pub fn edited(&self) {
+        // The screen is drawn again only where a line went, since this is called for each character typed.
+        if lock(&self.held).local.edited() {
+            self.tell();
+        }
+    }
+
     /// The person took or dropped choice `index` of the question at `prompt` of the agent's
     /// questions the card showed as `request`.
     pub fn choose(&self, request: u64, prompt: u64, index: u64) {

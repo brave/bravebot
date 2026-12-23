@@ -24,15 +24,15 @@ use serde_json::{Value, json};
 
 use crate::bridge::QueueTimer;
 use crate::ffi::given::{
-    added_line_message, ambient_entry_message, approval_state_message, asked_kind_announcement,
-    asked_kind_message, attached_message, call_state_message, composer_control_message,
-    composer_note_message, counts_message, effect_message, elided_message, end_reason_message,
-    failure_message, hidden_message, intent_message, kept_line_message, label_message,
-    link_message, list_status_message, not_here_message, omitted_message, own_answer_message,
-    pairing_message, preview_message, problem_message, programs_message, project_message,
-    questions_message, reach_message, ready_in_message, remark_message, removed_line_message,
-    session_state_message, suggested_prompt_messages, unreadable_message, vetted_message,
-    watch_message, way_out_message,
+    acted_last_message, added_line_message, ambient_entry_message, approval_state_message,
+    asked_kind_announcement, asked_kind_message, attached_message, call_state_message,
+    composer_control_message, composer_note_message, counts_message, effect_message,
+    elided_message, end_reason_message, failure_message, hidden_message, intent_message,
+    kept_line_message, label_message, link_message, list_status_message, not_here_message,
+    omitted_message, own_answer_message, pairing_message, preview_message, problem_message,
+    programs_message, project_message, questions_message, reach_message, ready_in_message,
+    remark_message, removed_line_message, session_state_message, suggested_prompt_messages,
+    unreadable_message, vetted_message, watch_message, way_out_message,
 };
 use crate::ffi::{
     ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
@@ -1828,6 +1828,37 @@ fn a_send_or_reply_the_host_refuses_says_why_and_its_control_works_again() {
     assert!(now(presenter.send("again".into())).expect("answered"));
 }
 
+/// The refusal of a send says why until the person changes the text it left in the field, and a
+/// problem of an answer is left where it is, since the text is not what it is about.
+#[test]
+fn the_line_of_a_refused_send_goes_when_the_text_is_edited() {
+    let writing = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented_with(&writing, &["confirm"], |wire| {
+        *wire.waiting.lock().expect("the question") = ("confirm".into(), waiting_write());
+    });
+    let note = || screens.last().and_then(|screen| screen.composer.note);
+    *wire.refusing.lock().expect("the refusal") = Some("turn_in_flight".into());
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    assert!(matches!(note(), Some(ComposerNote::Problem { .. })));
+    presenter.edited();
+    assert!(
+        note().is_none(),
+        "the refusal stayed after the text changed"
+    );
+    // An answer refused says so, and the text changing leaves that.
+    presenter.read_to_end(7);
+    *wire.refusing.lock().expect("the refusal") = Some("forbidden".into());
+    now(presenter.decide(7, true)).expect("answered");
+    assert!(matches!(note(), Some(ComposerNote::Problem { .. })));
+    presenter.edited();
+    assert!(matches!(note(), Some(ComposerNote::Problem { .. })));
+}
+
 /// The answers to the agent's questions are worked out as the reply starts, under the hold that
 /// starts it: where none of the questions has an answer then, nothing starts, and where one has,
 /// what starts carries the draft as it is at that point.
@@ -2909,6 +2940,10 @@ fn every_other_message_given() -> Vec<(String, Message)> {
         PairingNote::KeyDiffers,
         PairingNote::NoSecureLock,
         PairingNote::NoRoute,
+        PairingNote::NotAccepted,
+        PairingNote::ClosedBeforeHandshake,
+        PairingNote::WorkspaceLabel,
+        PairingNote::WorkspaceHint,
         PairingNote::LocalNetworkDenied,
         PairingNote::KeyUnavailable,
         PairingNote::Failed,
@@ -2927,6 +2962,7 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     add("omitted".into(), omitted_message(3));
     add("ready in".into(), ready_in_message(words("shop")));
     add("project".into(), project_message(words("shop")));
+    add("acted last".into(), acted_last_message(words("desk")));
     add("preview".into(), preview_message(2, 9));
     add("watch".into(), watch_message(4, words("a.txt")));
     add("attached".into(), attached_message(words("a.txt")));
@@ -3298,6 +3334,24 @@ fn an_address_crosses_as_bytes_and_a_port() {
     }
 }
 
+/// The connection screen crosses as the presenter works it out, with the fact the platform knows
+/// about how the last attempt ended: a link that waits on a host that ended the connection before
+/// the handshake offers to pair and, where sends are kept, to discard them.
+#[test]
+fn the_connection_screen_crosses_with_what_a_host_that_ended_the_connection_early_is_offered() {
+    use crate::ffi::connection_screen;
+    let waiting = LinkState::Waiting {
+        after_ms: 1000,
+        past_bound: false,
+    };
+    let plain = connection_screen(waiting, 2, false);
+    assert!(plain.retry && !plain.pair && !plain.discard);
+    let early = connection_screen(waiting, 2, true);
+    assert!(early.retry && early.pair && early.discard);
+    let connected = connection_screen(LinkState::Connected, 2, true);
+    assert!(!connected.retry && !connected.pair && !connected.discard);
+}
+
 /// The pairing screen crosses as the presenter works it out: what to draw, and what a tap and a yes
 /// do, are the presenter's own answers for the same facts, converted and nothing more.
 #[test]
@@ -3339,6 +3393,15 @@ fn the_pairing_screen_crosses_as_the_presenter_gives_it() {
         (line.note, line.tone),
         (PairingNote::KeyDiffers, PairingTone::Bad)
     );
+    let closed = pairing_screen(held(PairingProgress::Ended {
+        ending: PairingEnding::ClosedBeforeHandshake,
+    }));
+    let line = closed.line.expect("a line");
+    assert_eq!(
+        (line.note, line.tone),
+        (PairingNote::ClosedBeforeHandshake, PairingTone::Bad)
+    );
+    assert!(!closed.settings);
     let waiting = pairing_screen(held(PairingProgress::Pairing {
         code: Some("123456".into()),
     }));

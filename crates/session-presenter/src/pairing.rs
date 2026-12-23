@@ -20,6 +20,12 @@ pub enum Ending {
     NoSecureLock,
     InvitationUnreadable,
     NoRoute,
+    /// The computer refused, reset or closed the connection before the handshake.
+    NotAccepted,
+    /// A phone that holds a pairing found its computer ended the connection before the handshake.
+    /// That is also how a computer restarted with a new key, or one that no longer holds this
+    /// phone, answers, so the words name those causes as well as the steps for a computer that is off.
+    ClosedBeforeHandshake,
     LocalNetworkDenied,
     KeyUnavailable,
     Failed,
@@ -100,6 +106,9 @@ pub struct Screen {
     pub question: Option<Question>,
     /// Whether the phone's link to the host it holds is shown.
     pub connected: bool,
+    /// Whether the screen offers to open the phone's settings, which is where the line it says
+    /// is put right: the secure lock screen and the local network permission.
+    pub settings: bool,
 }
 
 /// What a tap on Pair, or on an answer to the question, does.
@@ -123,6 +132,8 @@ fn ending_note(ending: Ending) -> PairingNote {
         Ending::NoSecureLock => PairingNote::NoSecureLock,
         Ending::InvitationUnreadable => PairingNote::InvitationUnreadable,
         Ending::NoRoute => PairingNote::NoRoute,
+        Ending::NotAccepted => PairingNote::NotAccepted,
+        Ending::ClosedBeforeHandshake => PairingNote::ClosedBeforeHandshake,
         Ending::LocalNetworkDenied => PairingNote::LocalNetworkDenied,
         Ending::KeyUnavailable => PairingNote::KeyUnavailable,
         Ending::Failed => PairingNote::Failed,
@@ -172,6 +183,13 @@ pub fn screen(input: &Input) -> Screen {
             cancel: PairingNote::ReplaceCancel,
         }),
         connected: input.paired && input.secure_lock,
+        settings: matches!(
+            line,
+            Some(Line {
+                note: PairingNote::NoSecureLock | PairingNote::LocalNetworkDenied,
+                ..
+            })
+        ),
     }
 }
 
@@ -295,6 +313,12 @@ mod tests {
                 Tone::Bad,
             ),
             (Ending::NoRoute, PairingNote::NoRoute, Tone::Bad),
+            (Ending::NotAccepted, PairingNote::NotAccepted, Tone::Bad),
+            (
+                Ending::ClosedBeforeHandshake,
+                PairingNote::ClosedBeforeHandshake,
+                Tone::Bad,
+            ),
             (
                 Ending::LocalNetworkDenied,
                 PairingNote::LocalNetworkDenied,
@@ -311,6 +335,41 @@ mod tests {
             let screen = screen(&input(Progress::Ended { ending }));
             assert_eq!(note(&screen), Some((expected, tone)), "{ending:?}");
         }
+    }
+
+    /// The phone's settings are where a missing lock screen and a denied local network permission
+    /// are put right, so the screen offers them for those two lines and for no other, which a
+    /// person could not fix there.
+    #[test]
+    fn the_settings_are_offered_for_the_lines_they_put_right_and_no_other() {
+        for ending in [
+            Ending::Paired,
+            Ending::Refused,
+            Ending::KeyDiffers,
+            Ending::InvitationUnreadable,
+            Ending::NoRoute,
+            Ending::NotAccepted,
+            Ending::ClosedBeforeHandshake,
+            Ending::KeyUnavailable,
+            Ending::Failed,
+        ] {
+            assert!(
+                !screen(&input(Progress::Ended { ending })).settings,
+                "{ending:?}"
+            );
+        }
+        for ending in [Ending::NoSecureLock, Ending::LocalNetworkDenied] {
+            assert!(
+                screen(&input(Progress::Ended { ending })).settings,
+                "{ending:?}"
+            );
+        }
+        let no_lock = screen(&Input {
+            secure_lock: false,
+            ..input(Progress::Idle)
+        });
+        assert!(no_lock.settings, "a phone with no secure lock screen");
+        assert!(!screen(&input(Progress::Idle)).settings);
     }
 
     /// A kept pairing is shown as a link only where the phone holds one, so the person is not told they are connected when they are not.
