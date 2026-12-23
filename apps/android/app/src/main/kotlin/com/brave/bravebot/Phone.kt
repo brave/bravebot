@@ -15,6 +15,7 @@ import com.brave.bravebot.core.PairingProcedure
 import com.brave.bravebot.core.PairingResult
 import com.brave.bravebot.core.SecureLockPolicy
 import com.brave.bravebot.core.StorageRefused
+import com.brave.bravebot.core.folderName
 import com.brave.bravebot.session.AndroidDeviceSecurity
 import com.brave.bravebot.session.AndroidTlsExporter
 import com.brave.bravebot.session.BindingsConnector
@@ -68,7 +69,7 @@ class Phone(context: Context) : AutoCloseable {
     )
 
     /** The folder on the host that sessions started here open in, as a workspace the client may open. */
-    private fun workspaces(): List<Workspace> = workspace()?.let { listOf(Workspace(WORKSPACE_ID, it.trimEnd('/').substringAfterLast('/').ifEmpty { it }, it)) }.orEmpty()
+    private fun workspaces(): List<Workspace> = workspace()?.let { listOf(Workspace(WORKSPACE_ID, folderName(it), it)) }.orEmpty()
 
     /** The folder the person typed when pairing, or none. */
     fun workspace(): String? = try {

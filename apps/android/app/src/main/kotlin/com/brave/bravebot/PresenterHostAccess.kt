@@ -6,6 +6,7 @@
 package com.brave.bravebot
 
 import com.brave.bravebot.core.HeldSession
+import com.brave.bravebot.core.folderName
 import com.brave.bravebot.core.untilServed
 import com.brave.bravebot.ui.HostAccess
 import com.brave.bravebot.ui.HostDrawer
@@ -51,8 +52,8 @@ class PresenterHostAccess(private val link: () -> Link, private val workspace: (
         } catch (_: Exception) {
             return null
         }
-        val folder = workspace()
-        return PresenterDrawer(link, connection, answers, folder != null, foreground, sessions)
+        val name = workspace()?.let(::folderName)
+        return PresenterDrawer(link, connection, answers, name, foreground, sessions)
     }
 }
 
@@ -60,13 +61,14 @@ private class PresenterDrawer(
     private val link: Link,
     connection: Connection,
     private val answers: List<String>,
-    private val hasWorkspace: Boolean,
+    /** The name of the folder sessions started here open in, or none where the phone has no folder. */
+    private val workspaceName: String?,
     @Volatile private var foreground: Boolean,
     listener: SessionsListener,
 ) : HostDrawer {
     private val presenter = SessionsPresenter(
         connection,
-        if (hasWorkspace) listOf(WORKSPACE_ID) else emptyList(),
+        if (workspaceName != null) listOf(WORKSPACE_ID) else emptyList(),
         answers,
         null,
         listener,
@@ -95,11 +97,11 @@ private class PresenterDrawer(
     override fun opened() = live(Unit) { presenter.opened() }
 
     override suspend fun pick(id: String, chat: ChatListener): HeldSession? =
-        live(null) { presenter.pick(id)?.let { held(it, chat) } }
+        live(null) { presenter.pick(id)?.let { held(it, chat, null) } }
 
     override suspend fun newSession(fresh: Boolean, chat: ChatListener): HeldSession? {
-        if (!hasWorkspace) return null
-        return live(null) { presenter.newSession(WORKSPACE_ID, fresh)?.let { held(it, chat) } }
+        if (workspaceName == null) return null
+        return live(null) { presenter.newSession(WORKSPACE_ID, fresh)?.let { held(it, chat, workspaceName) } }
     }
 
     override fun setForeground(foreground: Boolean) {
@@ -112,8 +114,11 @@ private class PresenterDrawer(
         presenter.destroy()
     }
 
-    private fun held(handle: SessionHandle, chat: ChatListener): HeldSession {
-        val workspace = if (hasWorkspace) WORKSPACE_ID else null
+    /**
+     * A session on screen. Its project is shown as the [workspace] it is given, which is the folder's name for a
+     * session made here and none for one picked from the list, whose folder the phone does not know.
+     */
+    private fun held(handle: SessionHandle, chat: ChatListener, workspace: String?): HeldSession {
         return PresenterSession(handle, ChatPresenter(link, handle, answers, workspace, null, foreground, chat), scope)
     }
 }
