@@ -404,8 +404,10 @@ fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsError> 
     Ok(buf)
 }
 
-/// Read HTTP headers until `\r\n\r\n`, returning the header text.
-fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
+/// Read HTTP headers until `\r\n\r\n`, returning the header text. Public for the fuzz targets,
+/// which read a head from a byte slice.
+#[doc(hidden)]
+pub fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
     let mut buf = Vec::with_capacity(512);
     let mut byte = [0u8; 1];
     while buf.len() < MAX_HANDSHAKE_BYTES {
@@ -426,6 +428,35 @@ fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
     Err(WsError::Handshake(
         "handshake headers too large".to_string(),
     ))
+}
+
+/// Check the head of a server's answer to the upgrade request: status 101 and a
+/// `Sec-WebSocket-Accept` header equal to `expected_accept`. Public for the fuzz targets.
+#[doc(hidden)]
+pub fn check_upgrade_response(head: &str, expected_accept: &str) -> Result<(), WsError> {
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    if !status_line.starts_with("HTTP/1.1 101") {
+        return Err(WsError::Handshake(format!(
+            "server refused WebSocket upgrade: {status_line}"
+        )));
+    }
+
+    let mut accept_ok = false;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("sec-websocket-accept")
+            && v.trim() == expected_accept
+        {
+            accept_ok = true;
+        }
+    }
+    if !accept_ok {
+        return Err(WsError::Handshake(
+            "missing or invalid Sec-WebSocket-Accept header".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Turns a host and port into the addresses to connect to. [`system_resolver`] in the product; a
@@ -946,98 +977,137 @@ impl WsReader {
         }
     }
 
-    fn read_exact_bytes(
-        &mut self,
-        buf: &mut [u8],
-        allow_initial_timeout: bool,
-    ) -> Result<bool, WsError> {
-        let mut offset = 0;
-        let started = Instant::now();
-        while offset < buf.len() {
-            if self.shared.is_broken() {
-                return Err(WsError::Closed);
-            }
-            let step = self.shared.lock_for_read().read(&mut buf[offset..]);
-            match step {
-                Ok(0) => return Err(WsError::Closed),
-                Ok(n) => offset += n,
-                Err(err) if would_block(&err) => {
-                    if offset == 0 && allow_initial_timeout {
-                        return Ok(false);
-                    }
-                    if started.elapsed() >= self.mid_frame_deadline {
-                        return Err(WsError::Io(
-                            "WebSocket timed out mid-frame waiting for peer".to_string(),
-                        ));
-                    }
-                }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) => return Err(WsError::Io(err.to_string())),
-            }
-        }
-        Ok(true)
-    }
-
     fn read_frame(
         &mut self,
         allow_initial_timeout: bool,
     ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
-        let mut head = [0u8; 2];
-        match self.read_exact_bytes(&mut head[..1], allow_initial_timeout) {
-            Ok(false) => return Ok(None),
-            Ok(true) => {}
-            Err(WsError::Closed) => return Ok(Some((true, OP_EOF, Vec::new()))),
-            Err(err) => return Err(err),
+        let frame = read_frame_from(
+            &mut SharedRead(&self.shared),
+            allow_initial_timeout,
+            self.mid_frame_deadline,
+        )?;
+        if let Some((_, opcode, _)) = &frame
+            && *opcode != OP_EOF
+        {
+            self.shared.note_heard();
         }
-        self.read_exact_bytes(&mut head[1..2], false)?;
-
-        let fin = (head[0] & 0x80) != 0;
-        let opcode = head[0] & 0x0F;
-        let masked = (head[1] & 0x80) != 0;
-        let len_code = head[1] & 0x7F;
-
-        let payload_len: usize = match len_code {
-            0..=125 => usize::from(len_code),
-            126 => {
-                let mut ext = [0u8; 2];
-                self.read_exact_bytes(&mut ext, false)?;
-                usize::from(u16::from_be_bytes(ext))
-            }
-            127 => {
-                let mut ext = [0u8; 8];
-                self.read_exact_bytes(&mut ext, false)?;
-                let len64 = u64::from_be_bytes(ext);
-                usize::try_from(len64)
-                    .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
-            }
-            _ => return Err(WsError::Io("invalid WebSocket length code".to_string())),
-        };
-
-        if payload_len > MAX_FRAME_BYTES {
-            return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
-        }
-
-        let mask = if masked {
-            let mut m = [0u8; 4];
-            self.read_exact_bytes(&mut m, false)?;
-            Some(m)
-        } else {
-            None
-        };
-
-        let mut payload = vec![0u8; payload_len];
-        if payload_len > 0 {
-            self.read_exact_bytes(&mut payload, false)?;
-        }
-        if let Some(m) = mask {
-            for (i, byte) in payload.iter_mut().enumerate() {
-                *byte ^= m[i & 3];
-            }
-        }
-        self.shared.note_heard();
-
-        Ok(Some((fin, opcode, payload)))
+        Ok(frame)
     }
+}
+
+/// The read side of [`Shared`] as a [`Read`]: each call takes `io` for that call alone, and a
+/// connection that is already broken reads as the end of the stream.
+struct SharedRead<'a>(&'a Shared);
+
+impl Read for SharedRead<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.0.is_broken() {
+            return Ok(0);
+        }
+        self.0.lock_for_read().read(buf)
+    }
+}
+
+/// Fill `buf` from `src`. Returns `Ok(false)` when `src` timed out before the first byte and
+/// `allow_initial_timeout` is set, and an error when it times out later than `mid_frame_deadline`
+/// after the call began or ends before `buf` is full.
+fn read_exact_within(
+    src: &mut impl Read,
+    buf: &mut [u8],
+    allow_initial_timeout: bool,
+    mid_frame_deadline: Duration,
+) -> Result<bool, WsError> {
+    let mut offset = 0;
+    let started = Instant::now();
+    while offset < buf.len() {
+        match src.read(&mut buf[offset..]) {
+            Ok(0) => return Err(WsError::Closed),
+            Ok(n) => offset += n,
+            Err(err) if would_block(&err) => {
+                if offset == 0 && allow_initial_timeout {
+                    return Ok(false);
+                }
+                if started.elapsed() >= mid_frame_deadline {
+                    return Err(WsError::Io(
+                        "WebSocket timed out mid-frame waiting for peer".to_string(),
+                    ));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(WsError::Io(err.to_string())),
+        }
+    }
+    Ok(true)
+}
+
+/// Read one frame from `src`: `(fin, opcode, unmasked payload)`. `Ok(None)` is a timeout before the
+/// first byte, which `allow_initial_timeout` permits. The end of `src` before the first byte is the
+/// frame `(true, OP_EOF, [])`. Public for the fuzz targets, which read frames from a byte slice.
+#[doc(hidden)]
+pub fn read_frame_from(
+    src: &mut impl Read,
+    allow_initial_timeout: bool,
+    mid_frame_deadline: Duration,
+) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
+    let mut head = [0u8; 2];
+    match read_exact_within(
+        src,
+        &mut head[..1],
+        allow_initial_timeout,
+        mid_frame_deadline,
+    ) {
+        Ok(false) => return Ok(None),
+        Ok(true) => {}
+        Err(WsError::Closed) => return Ok(Some((true, OP_EOF, Vec::new()))),
+        Err(err) => return Err(err),
+    }
+    read_exact_within(src, &mut head[1..2], false, mid_frame_deadline)?;
+
+    let fin = (head[0] & 0x80) != 0;
+    let opcode = head[0] & 0x0F;
+    let masked = (head[1] & 0x80) != 0;
+    let len_code = head[1] & 0x7F;
+
+    let payload_len: usize = match len_code {
+        0..=125 => usize::from(len_code),
+        126 => {
+            let mut ext = [0u8; 2];
+            read_exact_within(src, &mut ext, false, mid_frame_deadline)?;
+            usize::from(u16::from_be_bytes(ext))
+        }
+        127 => {
+            let mut ext = [0u8; 8];
+            read_exact_within(src, &mut ext, false, mid_frame_deadline)?;
+            let len64 = u64::from_be_bytes(ext);
+            usize::try_from(len64)
+                .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
+        }
+        _ => return Err(WsError::Io("invalid WebSocket length code".to_string())),
+    };
+
+    if payload_len > MAX_FRAME_BYTES {
+        return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
+    }
+
+    let mask = if masked {
+        let mut m = [0u8; 4];
+        read_exact_within(src, &mut m, false, mid_frame_deadline)?;
+        Some(m)
+    } else {
+        None
+    };
+
+    let mut payload = vec![0u8; payload_len];
+    if payload_len > 0 {
+        read_exact_within(src, &mut payload, false, mid_frame_deadline)?;
+    }
+    if let Some(m) = mask {
+        for (i, byte) in payload.iter_mut().enumerate() {
+            *byte ^= m[i & 3];
+        }
+    }
+
+    Ok(Some((fin, opcode, payload)))
 }
 
 impl WebSocket {
@@ -1152,28 +1222,7 @@ impl WebSocket {
             .map_err(|err| WsError::Handshake(err.to_string()))?;
 
         let head = read_http_head(&mut stream)?;
-        let mut lines = head.split("\r\n");
-        let status_line = lines.next().unwrap_or("");
-        if !status_line.starts_with("HTTP/1.1 101") {
-            return Err(WsError::Handshake(format!(
-                "server refused WebSocket upgrade: {status_line}"
-            )));
-        }
-
-        let mut accept_ok = false;
-        for line in lines {
-            if let Some((k, v)) = line.split_once(':')
-                && k.trim().eq_ignore_ascii_case("sec-websocket-accept")
-                && v.trim() == expected_accept
-            {
-                accept_ok = true;
-            }
-        }
-        if !accept_ok {
-            return Err(WsError::Handshake(
-                "missing or invalid Sec-WebSocket-Accept header".to_string(),
-            ));
-        }
+        check_upgrade_response(&head, &expected_accept)?;
 
         Self::from_stream(stream, true, rng, Some(timeout))
     }
