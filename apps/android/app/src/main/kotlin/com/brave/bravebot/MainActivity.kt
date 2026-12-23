@@ -5,6 +5,8 @@
 
 package com.brave.bravebot
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private var running: Running? = null
     private var recording by mutableStateOf<ChatModel?>(null)
     private var pairing: PairingModel? = null
+    private var lockedOrientation: Int? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val localNetwork = ActivityLocalNetwork(this)
     private val said = BindingsSaid(Language { Locale.getDefault().toLanguageTag() })
@@ -51,6 +54,7 @@ class MainActivity : ComponentActivity() {
         if (WindowPolicy.secure(BuildConfig.DEBUG)) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
+        lockPhoneToPortrait()
         enableEdgeToEdge()
         val phone = Phone(applicationContext).also { this.phone = it }
         val model = PairingModel(
@@ -79,6 +83,34 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * A phone stays in portrait and a tablet, an unfolded foldable or a desktop window rotates.
+     * The size is read again whenever the configuration changes, since a foldable opened and
+     * desktop mode change it with no new activity. It is the display's, not the window's: before
+     * Android 16 a request honoured on a large display letterboxes the window, whose own size would
+     * then read as a phone's. From Android 16, an app that targets it has the request ignored on a
+     * display of 600 dp or more.
+     */
+    private fun lockPhoneToPortrait() {
+        val display = windowManager.maximumWindowMetrics.bounds
+        val wanted = if (WindowPolicy.portraitOnly(display.width(), display.height(), resources.displayMetrics.density)) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        // The setter is a call to the system, and the manifest hands this activity many kinds of
+        // change, so it is made only when the answer changed from the last one made here.
+        if (lockedOrientation != wanted) {
+            lockedOrientation = wanted
+            requestedOrientation = wanted
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        lockPhoneToPortrait()
     }
 
     private fun openRecording() {
