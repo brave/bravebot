@@ -810,7 +810,9 @@ and each character that draws as nothing spelled out as an escape, so a name wit
 stays on the entry's one line. The figures are the counts the request's own
 usage stated. A request that moved to the fallback model has its entry under the fallback's names,
 and the `model-fallback` entry of [BACKEND-53](backends.md#BACKEND-53) is written as before.
-A processor's call, a summary, a check and a delegate's requests write no such entry.
+A processor's call, a summary, a check and a delegate's requests write no such entry. A swarm run
+records each delegate's requests, with their usage, in its own file instead
+([DELEGATE-64](delegation.md#DELEGATE-64)).
 
 **Why.** The trail says where a turn moved and which model a processor asked for, and nothing in
 it says which service and model the tokens of the planner's rounds were charged to. Both names are
@@ -830,6 +832,8 @@ chosen by configuration and the figures are numbers, so the entry holds no conte
 - **A prompt sent with dropped pictures or PDFs is one `typed, with dropped files` span.** The
   line and the files go in one message, so the label says the bytes in it are not all typed.
 - **The view is of the planner's request, not of a delegate's, a summariser's or an advisor's.**
+  The trail has no entry for a delegate's request. A swarm run writes them to its own record
+  ([DELEGATE-64](delegation.md#DELEGATE-64)).
 - **A processor call refused for its model is not in the trail.** The refusal comes before the call
   becomes a request ([PROC-13](processors.md#PROC-13)) and reaches the person as a refusal of the
   call, not as a gate decision, so an account of where a file's contents were sent has to read the

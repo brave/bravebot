@@ -37,6 +37,28 @@ pub const PROFILE_VARIABLES: &[&str] = &["HOME"];
 /// a relative one would name a directory under wherever the session happened to start.
 pub const STATE_VARIABLE: &str = "BRAVEBOT_HOME";
 
+/// The variable that names a swarm run's record file to replay the delegates' answers from.
+///
+/// Set in the person's own environment and read from it alone, as [`STATE_VARIABLE`] is: no
+/// settings file, flag or permission mode names it. A value that is empty or is not an absolute
+/// path names nothing and is passed over. It takes effect only in a swarm run, and only for its
+/// delegates: the planner still calls its model. The file is state a run wrote, so it is read as
+/// data and never as an instruction.
+pub const REPLAY_VARIABLE: &str = "BRAVEBOT_SWARM_REPLAY";
+
+/// The record file [`REPLAY_VARIABLE`] names, or `None` where it is unset or names nothing.
+pub fn replay_record() -> Option<PathBuf> {
+    replay_stated(std::env::var_os(REPLAY_VARIABLE).as_deref())
+}
+
+/// [`replay_record`] for a value handed in, so the rule needs no process-wide variable to test.
+fn replay_stated(stated: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    stated
+        .filter(|stated| !stated.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
 /// [`STATE_VARIABLE`] and then [`PROFILE_VARIABLES`]: every variable that can state where the state
 /// directory is, in the order they answer. What `doctor` names when there is no directory.
 #[cfg(windows)]
@@ -1906,5 +1928,36 @@ mod tests {
                 assert!(payloads.contains(&read), "torn: {} bytes", read.len());
             }
         });
+    }
+
+    /// An unset, empty or relative value of the replay variable names no file, so nothing is
+    /// replayed from a path that depends on where the session started. An absolute one is taken.
+    #[test]
+    fn an_empty_or_relative_replay_value_means_no_replay() {
+        use std::ffi::OsStr;
+        assert_eq!(replay_stated(None), None);
+        assert_eq!(replay_stated(Some(OsStr::new(""))), None);
+        assert_eq!(replay_stated(Some(OsStr::new("run.jsonl"))), None);
+        assert_eq!(replay_stated(Some(OsStr::new("./run.jsonl"))), None);
+        assert_eq!(
+            replay_stated(Some(OsStr::new("/state/swarm-runs/run.jsonl"))),
+            Some(PathBuf::from("/state/swarm-runs/run.jsonl"))
+        );
+    }
+
+    /// The path is the bytes the environment holds, so a name that is not UTF-8 is not the path of
+    /// the name with its bad byte shown as U+FFFD.
+    #[cfg(unix)]
+    #[test]
+    fn a_replay_value_that_is_not_utf8_is_kept_as_it_is() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+        let stated = replay_stated(Some(OsStr::from_bytes(b"/state/swarm-runs/run-\xff.jsonl")));
+        let lossy = replay_stated(Some(OsStr::new("/state/swarm-runs/run-\u{FFFD}.jsonl")));
+        assert_eq!(
+            stated.as_deref().map(|path| path.as_os_str().as_bytes()),
+            Some(&b"/state/swarm-runs/run-\xff.jsonl"[..])
+        );
+        assert_ne!(stated, lossy);
     }
 }

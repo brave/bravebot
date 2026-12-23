@@ -37,6 +37,35 @@ use crate::tools;
 use crate::workspace::Workspace;
 use bravebot_aichat::{Completion, Subscription};
 
+/// What a round sends in place of a request where the run is a replay: the next answer recorded for
+/// this delegate, or the refusal where the record holds none, and `None` where the run is no replay
+/// and the request goes to its model as always (BRAVEBOT_SWARM_REPLAY).
+///
+/// The recorded answer is handed back as a completion carrying the transport's label, so the round
+/// adopts it through `adopt_model_output` as it does a real one and the kernel computes its label.
+/// The label the record stored first bounds the context that computation reads, so the answer is
+/// never labelled better than the recorded one was (LABEL-7).
+///
+/// Decided from the delegate's id and whether an answer is left, never from what an answer says.
+pub(super) fn replayed_reply<S: Sink>(
+    record: Option<&crate::swarm_record::SwarmRecord>,
+    sent_to: &mut Option<(String, String)>,
+    policy: &mut Policy<'_, S>,
+    model: &str,
+) -> Result<Option<Completion>, TurnError> {
+    use crate::swarm_record::Replayed;
+    match crate::swarm_record::next_replayed(record, policy) {
+        Replayed::Off => Ok(None),
+        Replayed::Exhausted => Err(TurnError::Precommit(t!(swarm_replay_exhausted).to_string())),
+        Replayed::Unusable => Err(TurnError::Precommit(t!(swarm_replay_unusable).to_string())),
+        Replayed::Answer(recorded) => {
+            *sent_to = Some((recorded.provider.clone(), recorded.model.clone()));
+            policy.bound_replayed_answer_by(recorded.label);
+            Ok(Some(recorded.as_completion(model)))
+        }
+    }
+}
+
 /// What the person is told when a reply reached the output ceiling and the planner is asked again
 /// (TURN-7). A turn with no tools left is asked for a shorter answer rather than for the work, and
 /// a request sent at a lower effort level after a thinking stop names both levels.
@@ -691,6 +720,13 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     // before sending and no reply can change (SESSION-42).
     if let Some((provider, model)) = &state.sent_to {
         let served = crate::outcome::Served::of(provider, model, completion.usage);
+        crate::swarm_record::note_request(
+            state.swarm_record.as_ref(),
+            policy,
+            state.steps,
+            &served,
+            false,
+        );
         policy.record_request_served(
             state.steps,
             &served.provider,
@@ -730,7 +766,12 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         // with none, so this ask lowers nothing.
         let lowered = None;
         record_ceiling_stop(policy, state.steps, cut_off, asked_again(lowered));
-        record_answer(policy, conversation, &completion.content)?;
+        record_answer(
+            policy,
+            conversation,
+            &completion.content,
+            state.answering(&completion.calls),
+        )?;
         narrate_between_calls(policy, reporter, &completion.content);
         ask_after_a_ceiling_stop(
             conversation,
@@ -794,7 +835,12 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             // turn's last, and left as the reply in progress it would be cleared
             // when the next round starts and never reach the transcript.
             narrate_between_calls(policy, reporter, &completion.content);
-            record_answer(policy, conversation, &completion.content)?;
+            record_answer(
+                policy,
+                conversation,
+                &completion.content,
+                state.answering(&completion.calls),
+            )?;
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
@@ -852,7 +898,12 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             && conversation.board().next_ready().is_some()
         {
             narrate_between_calls(policy, reporter, &completion.content);
-            record_answer(policy, conversation, &completion.content)?;
+            record_answer(
+                policy,
+                conversation,
+                &completion.content,
+                state.answering(&completion.calls),
+            )?;
             return Ok(AfterReply::Reschedule);
         }
         // The planner has answered with tasks still open in the list the panel keeps. The
@@ -867,7 +918,12 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 open_tasks_to_ask_about(policy, conversation, state, task)
         {
             narrate_between_calls(policy, reporter, &completion.content);
-            record_answer(policy, conversation, &completion.content)?;
+            record_answer(
+                policy,
+                conversation,
+                &completion.content,
+                state.answering(&completion.calls),
+            )?;
             ask_about_open_tasks(conversation, &mut state.reminded, open, waiting);
             // The line a person typed as the answer arrived is meant for the turn they are
             // watching, and the request this goes on to make is its next round.
@@ -1479,6 +1535,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     turn_model: &Option<String>,
     effort: Option<Effort>,
     inherited: &super::Inherited,
+    swarm_record: Option<&crate::swarm_record::SwarmRecord>,
 ) where
     S: Sink + ?Sized + Send,
     C: Confirmer + ?Sized + Send,
@@ -1513,6 +1570,8 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         // The turn's own switch, which only its caller sets, so a delegate holds back what the
         // turn that started it holds back (TOOL-8).
         seeded.every_tool_in_full = task.every_tool_in_full;
+        // The one file every delegate of this run writes its lines to.
+        seeded.swarm_record = swarm_record.cloned();
         // The tool list and system prompt the turn's own next request sends, so this delegate's
         // request begins with the same bytes (DELEGATE-35). Copied from the turn's lists.
         seeded.inherited = Some(inherited.clone());
@@ -2836,6 +2895,16 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 *id,
             ));
         }
+        let record = crate::swarm_record::for_run(
+            &mut state.swarm_record,
+            &mut state.swarm_record_tried,
+            &mut state.swarm_record_unopened,
+            config.swarm,
+            task.delegate.is_some(),
+            workspace.state_directory(),
+        )
+        .cloned();
+        crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
         start_delegates(
             scope,
             seeded,
@@ -2854,6 +2923,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             &state.turn_model,
             state.effort,
             &inherited,
+            record.as_ref(),
         );
     }
     reporter.board_changed(conversation.board().snapshot());
@@ -3156,6 +3226,15 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         tools: state.offered.clone(),
         system: next_system.without_trusted("kept facts"),
     };
+    let record = crate::swarm_record::for_run(
+        &mut state.swarm_record,
+        &mut state.swarm_record_tried,
+        &mut state.swarm_record_unopened,
+        config.swarm,
+        task.delegate.is_some(),
+        workspace.state_directory(),
+    )
+    .cloned();
     start_delegates(
         scope,
         std::mem::take(&mut output.delegate),
@@ -3174,6 +3253,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         &state.turn_model,
         state.effort,
         &inherited,
+        record.as_ref(),
     );
     state.spent.stalled += stalled;
     // Blocked at the file-authority boundary, which is neither the call's work nor a person's

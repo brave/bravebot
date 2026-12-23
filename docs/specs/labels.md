@@ -21,6 +21,7 @@ guards:
       - crates/agent/src/mcp.rs: 6
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
+      - crates/agent/src/swarm_record.rs: 1
       - crates/agent/src/tools.rs: 36
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/team_board.rs: 2

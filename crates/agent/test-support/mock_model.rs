@@ -205,6 +205,9 @@ pub fn as_sse(reply: &str) -> String {
     }
 
     frame(json!({"choices": [{"finish_reason": "stop"}]}));
+    if let Some(usage) = parsed.get("usage") {
+        frame(json!({"choices": [], "usage": usage}));
+    }
     frames.push_str("data: [DONE]\n\n");
     frames
 }
