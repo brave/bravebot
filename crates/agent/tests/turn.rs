@@ -127129,6 +127129,97 @@ fn an_unscreened_unattended_fetch_that_asks_to_read_is_handed_the_page_in_the_sa
     );
 }
 
+/// COMPACT-18: the text `vet_content` released is tagged where the turn pushes it, so masking old
+/// tool results leaves it whole while a plain result of the same age is dropped. Run through the
+/// real route (a fetch that leaves a reference, then `vet_content` on it) because the tag is set by
+/// the turn from the tool that produced the result: a unit test that pushes a tagged message cannot
+/// tell an implementation that never sets it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_text_answer_from_vet_content_is_kept_when_old_results_are_dropped() {
+    use bravebot_agent::conversation::Composed;
+    use bravebot_aichat::protocol::{Message, Role};
+
+    let scratch = Scratch::new("vetted-text-kept");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (site, _count) = serve_raw(a_text_page(&"VETTED-PAGE-WORDS ".repeat(1_500)));
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/docs"}}"#)),
+        tool_request_2("vet_content", r#"{"ref":"ref:1","expects":"a page"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let mode = bravebot_agent::PermissionMode::Bypass;
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut inner = ApprovesFetchesAndWrites::default();
+    {
+        let mut confirmer = bravebot_agent::Confining::new(&mut inner, mode, false);
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("read the page").with_permission_mode(mode),
+            &mut conversation,
+            &mut confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn runs");
+    }
+
+    let released: Vec<_> = conversation
+        .messages()
+        .iter()
+        .filter(|stored| stored.message.content.text().contains("VETTED-PAGE-WORDS"))
+        .collect();
+    assert_eq!(released.len(), 1, "the page reached the request once");
+    assert_eq!(released[0].message.role, Role::Tool);
+    assert_eq!(
+        released[0].composed,
+        Some(Composed::VettedText),
+        "the released page was pushed as a plain result"
+    );
+
+    // A plain result of the same age and size, then enough exchanges to age both.
+    conversation.push(Message::user("read the log"));
+    let call = bravebot_aichat::protocol::ToolCallRequest {
+        id: "plain-1".to_string(),
+        kind: "function".to_string(),
+        function: bravebot_aichat::protocol::ToolCallRequestFunction {
+            name: "read_file".to_string(),
+            arguments: r#"{"path":"big.log"}"#.to_string(),
+        },
+        extra_content: None,
+    };
+    conversation.push(Message::assistant_calling("reading", vec![call]));
+    conversation.push(Message::tool_result(
+        "plain-1",
+        "PLAIN-LOG-WORDS ".repeat(5_000),
+    ));
+    conversation.push(Message::assistant("read it"));
+    for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+        conversation.push(Message::user(prompt));
+        conversation.push(Message::assistant(answer));
+    }
+    assert!(conversation.mask_old_results().is_some());
+    let sent: String = conversation
+        .with_system("sys")
+        .iter()
+        .map(|message| message.content.text())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!sent.contains("PLAIN-LOG-WORDS"), "a plain result was kept");
+    assert!(
+        sent.contains("VETTED-PAGE-WORDS"),
+        "the released page was dropped from the request"
+    );
+}
+
 /// What a turn that made one `search` or `list_files` call over files nobody vouched for left
 /// behind, in the shape [`fetch_asking_to_read`] leaves it.
 fn walk_asking_to_read(

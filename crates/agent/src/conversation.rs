@@ -85,6 +85,17 @@ pub enum Composed {
         /// Its media type.
         media: String,
     },
+    /// The result of a `vet_content` call that put text in front of the planner, in the API's own
+    /// shape or as prose where the round carried no call ids.
+    ///
+    /// Carries nothing: the call above it is already drawn as a row, and the tag is set by the driver
+    /// from the tool that produced the result and never from a word of it. Masking old tool results
+    /// leaves it whole (COMPACT-18), since the release it holds was a decision somebody made for
+    /// that reference, and sending a stub in its place sends the planner back to ask for the same
+    /// release again.
+    ///
+    /// House-keeping for the planner, drawn and cut around as [`Composed::ToolResult`] is.
+    VettedText,
     /// A tool result sent as prose rather than in the API's own shape, which is the fallback for
     /// a round whose calls carried no ids or whose own account of itself was quarantined.
     ///
@@ -237,6 +248,7 @@ impl Composed {
         matches!(
             self,
             Self::ToolResult
+                | Self::VettedText
                 | Self::Resumed
                 | Self::Summary
                 | Self::Skill { .. }
@@ -1026,6 +1038,12 @@ impl Conversation {
         self.push_composed_from(message, sent, source);
     }
 
+    /// Add the result of a `vet_content` call that put text in front of the planner, tagged so that
+    /// masking old tool results leaves it whole (COMPACT-18).
+    pub fn push_vetted_text_result(&mut self, message: Message, source: Provenance) {
+        self.push_composed_from(message, Composed::VettedText, source);
+    }
+
     /// The same as [`Conversation::push`], for a message whose composer knows whose words it holds.
     ///
     /// Written where the prose is written, by the one caller that knows, for the reason the tag of
@@ -1641,8 +1659,8 @@ impl Conversation {
     /// Found from the role, the tag, the position and the length, never from what the result says.
     /// Small results stay: a reference to quarantined content is one, and a stub would lose the
     /// name. The planner's latest task list stays, since it is sent again only after a compaction.
-    /// A skill, a message sent to another session and anything that is not text are not plain
-    /// results and carry other tags.
+    /// A skill, a message sent to another session, a vetted answer and anything that is not text
+    /// are not plain results and carry other tags.
     ///
     /// The stub is a fixed sentence, the name of the tool and a count. The name is the planner's
     /// own call or the driver's own prefix, and is used only if it is made of the characters a
@@ -1916,13 +1934,17 @@ impl Conversation {
         let mut calls: Vec<&str> = Vec::new();
         let mut walked = Vec::new();
         for stored in self.archive.iter().chain(self.messages.iter()) {
-            let composed = stored
-                .composed
-                .as_ref()
-                .filter(|why| **why != Composed::Imported);
             let message = &stored.message;
+            // A vetted answer sent by id is placed as the result it is, as it was before it was
+            // tagged.
+            let composed = stored.composed.as_ref().filter(|why| {
+                **why != Composed::Imported
+                    && !(**why == Composed::VettedText && message.role == Role::Tool)
+            });
             let said = match (composed, message.role) {
-                (Some(Composed::ToolResult), _) => Spoken::Tool { nth: None },
+                (Some(Composed::ToolResult | Composed::VettedText), _) => {
+                    Spoken::Tool { nth: None }
+                }
                 (Some(_), _) | (None, Role::System) => Spoken::Other,
                 (None, Role::User) => {
                     prompt = Some(prompts);
@@ -3217,6 +3239,7 @@ fn opens_a_round(stored: &Stored) -> bool {
             stored.composed,
             Some(
                 Composed::ToolResult
+                    | Composed::VettedText
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
                     | Composed::Retrieved { .. }
@@ -3235,6 +3258,7 @@ fn opens_an_exchange(stored: &Stored) -> bool {
             stored.composed,
             Some(
                 Composed::ToolResult
+                    | Composed::VettedText
                     | Composed::Resumed
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
@@ -7991,6 +8015,78 @@ mod tests {
                 "the result was dropped and the read is still recorded as shown"
             );
         }
+    }
+
+    /// COMPACT-18: a text answer `vet_content` released is not a plain result. Dropping it sends the
+    /// planner back to `vet_content` for the same reference, which is a repeat of a release and, in
+    /// ask mode, another prompt. A plain result of the same size and age beside it is dropped, so
+    /// the test rejects an implementation that skips every old result, and one that skips none.
+    #[test]
+    fn a_vetted_text_answer_is_not_dropped_from_the_request() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("read the task"));
+        let mut call = a_call("vet_content", r#"{"ref":"ref:1","expects":"the task"}"#);
+        call.id = "vet-1".into();
+        conversation.push(Message::assistant_calling("vetting", vec![call]));
+        conversation.push_vetted_text_result(
+            Message::tool_result("vet-1", "VETTED-TASK ".repeat(8_000)),
+            Provenance::Released("ref:1".into()),
+        );
+        conversation.push(Message::assistant("read it"));
+        a_round_that_read(
+            &mut conversation,
+            "call-2",
+            "read_file",
+            "PLAIN-BULK ".repeat(8_000),
+        );
+        for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+            conversation.push(Message::user(prompt));
+            conversation.push(Message::assistant(answer));
+        }
+
+        assert!(conversation.mask_old_results().is_some());
+        let text = sent_text(&conversation);
+        assert!(!text.contains("PLAIN-BULK"), "a plain result was kept");
+        assert!(
+            text.contains("VETTED-TASK"),
+            "the vetted answer was dropped"
+        );
+        assert!(
+            !text.contains("vet_content: "),
+            "a stub was written for the vetted answer: {text}"
+        );
+    }
+
+    /// The same, for a result sent as prose, which is the shape a round with no call ids takes.
+    #[test]
+    fn a_vetted_text_answer_sent_as_prose_is_not_dropped_from_the_request() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("read the task"));
+        conversation.push_composed(
+            Message::user(format!(
+                "{TOOL_RESULT_PREFIX}vet_content:\n\n{}",
+                "VETTED-TASK ".repeat(8_000)
+            )),
+            Composed::VettedText,
+        );
+        a_round_that_read(
+            &mut conversation,
+            "call-2",
+            "read_file",
+            "PLAIN-BULK ".repeat(8_000),
+        );
+        for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+            conversation.push(Message::user(prompt));
+            conversation.push(Message::assistant(answer));
+        }
+
+        assert!(conversation.mask_old_results().is_some());
+        let text = sent_text(&conversation);
+        assert!(!text.contains("PLAIN-BULK"), "a plain result was kept");
+        assert!(
+            text.contains("VETTED-TASK"),
+            "the vetted answer was dropped"
+        );
     }
 
     /// A result sent as prose is a result too, and is found by its tag.

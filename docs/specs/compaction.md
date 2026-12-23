@@ -536,7 +536,9 @@ driver's own prefix, and is repeated only if it is made of the characters a tool
 result shorter than about 500 tokens stays, which keeps every reference to quarantined content
 ([COMPACT-3](#COMPACT-3)), and so does the planner's latest task list ([COMPACT-16](#COMPACT-16)).
 A skill, a message to another session and a vetted answer are not plain results and are not
-touched.
+touched. A vetted answer is the text `vet_content` released, in the API's own shape or as prose;
+the driver tags it from the tool that produced it, so a plain result is never taken for one by what
+it says. A picture or a PDF it let through is its own message and was never a result.
 
 The message stays, with the stub as its body, so a call is never separated from its result
 ([COMPACT-4](#COMPACT-4)). The request is shortened and the record is not ([COMPACT-6](#COMPACT-6)):
@@ -567,6 +569,10 @@ stubs.
 `verified-by: bravebot_agent::conversation::a_compaction_moves_the_line_with_the_messages`
 `verified-by: bravebot_agent::conversation::a_cut_is_judged_on_what_the_request_holds`
 `verified-by: bravebot_agent::turn::old_tool_results_are_dropped_before_a_summary_is_asked_for`
+
+`verified-by: bravebot_agent::conversation::a_vetted_text_answer_is_not_dropped_from_the_request`
+`verified-by: bravebot_agent::conversation::a_vetted_text_answer_sent_as_prose_is_not_dropped_from_the_request`
+`verified-by: bravebot_agent::turn::a_text_answer_from_vet_content_is_kept_when_old_results_are_dropped`
 
 <a id="COMPACT-19"></a>
 ### COMPACT-19: a delegate's task is sent again after the summary
@@ -719,3 +725,10 @@ asking about. A wrong guess costs one request, bounded by the turn's flag.
 
 - **No byte budget.** The step counts parts and does not sum their lengths, so a request with one
   very large file is not reduced by it, and a 413 over a single file is the turn's error.
+
+- **A vetted answer in a record an earlier build wrote is dropped like a plain result.** The tag
+  that exempts it ([COMPACT-18](#COMPACT-18)) is written when the answer enters the conversation, so
+  a session resumed from a record that predates it has the answer untagged, and masking can still
+  replace it with a stub. A vetted answer released after the resume is tagged. A build that has not
+  heard of the tag refuses a record that holds one, as it refuses any record with a tag it does not
+  know.

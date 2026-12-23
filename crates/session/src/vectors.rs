@@ -187,7 +187,7 @@ fn speaker_of(stored: &Stored) -> Option<Speaker> {
             Role::Tool => Some(Speaker::Tool),
             Role::System => None,
         },
-        Some(Composed::ToolResult) => Some(Speaker::Tool),
+        Some(Composed::ToolResult | Composed::VettedText) => Some(Speaker::Tool),
         Some(Composed::Attached { .. }) => Some(Speaker::File),
         Some(Composed::Skill { .. } | Composed::SkillNamed { .. }) => Some(Speaker::Skill),
         Some(Composed::SessionMessage { label, .. }) => Label::named(label)
