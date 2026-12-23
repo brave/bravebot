@@ -857,6 +857,35 @@ mod tests {
         remove(&made);
     }
 
+    /// PATH-003. A listing returns a name that is not UTF-8 and the name with its replacement
+    /// character beside it as two names, byte for byte. Rejects a listing that renders names
+    /// lossily, which merges the two.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_listing_keeps_a_name_that_is_not_utf8_apart_from_its_lossy_lookalike() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let made = trees("listing-non-utf8");
+        let (root, _) = &made;
+        let raw = OsStr::from_bytes(b"tool-\xff");
+        let lossy = OsStr::new("tool-\u{FFFD}");
+        for name in [raw, lossy] {
+            std::fs::write(root.join("a").join(name), "x").expect("file");
+        }
+        let listed = Listed::beneath(root, Path::new("a")).expect("a");
+        for names in [
+            listed.entries().expect("entries"),
+            listed
+                .entries_up_to(10)
+                .expect("a listing")
+                .expect("within the limit"),
+        ] {
+            let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
+            assert!(names.iter().any(|name| name == raw), "{names:?}");
+            assert!(names.iter().any(|name| name == lossy), "{names:?}");
+        }
+        remove(&made);
+    }
+
     /// A name given to a listed directory's `stat` or `child` that is not exactly one plain name is
     /// refused before anything is opened. Rejects a `child` that passes the name to `openat`
     /// unchecked, which opens `..`, `.`, `a/b` and an absolute directory outside the root.
