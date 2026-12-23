@@ -2,7 +2,8 @@
 //! 1. Full TCP + RFC 6455 WebSocket round-trip through `OpenAiRealtime` and `VoiceHandle`
 //!    (upgrade headers, `session.update`, mic PCM16 upload, assistant audio playback, user and
 //!    assistant transcripts, barge-in `response.cancel`, and `run_task` delegation + tool output).
-//! 2. Native `CpalAudio::open()` device lifecycle smoke test (runs when audio devices are present).
+//! 2. Native audio: `NativeAudio::open()` against the real default devices (an ignored test, since it
+//!    opens the microphone), and the headless `NullAudio` and error text (always run).
 
 #![allow(clippy::unwrap_used, reason = "integration tests unwrap fixture setup")]
 
@@ -10,7 +11,7 @@ use bravebot_config::Secret;
 use bravebot_core::event::{Event, NullSink, RecordingSink};
 use bravebot_core::permissions::{Anchors, Permissions};
 use bravebot_net::websocket::{WebSocket, WsMessage};
-use bravebot_voice::audio::{AudioIO, CpalAudio, NullAudio};
+use bravebot_voice::audio::{AudioError, AudioIO, NativeAudio, NullAudio, SAMPLE_RATE};
 use bravebot_voice::config::{VoiceConfig, VoiceProviderKind};
 use bravebot_voice::openai::{
     OpenAiRealtime, RUN_TASK_TOOL_NAME, decode_pcm16_base64, encode_pcm16_base64,
@@ -1037,25 +1038,111 @@ fn a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_
     );
 }
 
-#[test]
-fn cpal_audio_smoke_or_graceful_no_device() {
-    match CpalAudio::open() {
-        Ok(mut audio) => {
-            let mut captured = Vec::new();
-            audio.drain_mic(&mut captured);
-            audio.queue_playback(&[0_i16; 240]);
-            audio.set_muted(true);
-            audio.clear_playback();
-            drop(audio);
+/// The text of an audio error says what failed, so a person reading a refused voice session knows
+/// whether to look at the microphone, the speaker or the system audio library.
+fn assert_names_its_cause(err: &AudioError) {
+    let text = err.to_string();
+    match err {
+        AudioError::NoInputDevice => assert!(text.contains("microphone"), "{text}"),
+        AudioError::NoOutputDevice => assert!(text.contains("speaker"), "{text}"),
+        AudioError::LibraryUnavailable(why) => {
+            assert!(
+                text.contains("audio library") && text.contains(why),
+                "{text}"
+            );
         }
-        Err(err) => {
-            // Headless CI machines without audio hardware return a clean AudioError.
-            let msg = err.to_string();
-            assert!(!msg.is_empty());
+        AudioError::DeviceLost(why) => {
+            assert!(
+                text.contains("stopped working") && text.contains(why),
+                "{text}"
+            );
         }
+        AudioError::Unsupported => assert!(text.contains("platform"), "{text}"),
+        AudioError::Config(why) => assert!(
+            text.contains("configuration") && text.contains(why),
+            "{text}"
+        ),
+        AudioError::Stream(why) => assert!(text.contains("stream") && text.contains(why), "{text}"),
     }
-    // NullAudio is always available as the headless fallback.
+}
+
+/// Opens the default microphone and speaker, so it asks for microphone permission where the
+/// system does, and is run by name with `--ignored`.
+///
+/// Rejects: a `queue_playback` that counts more than it was given, a `clear_playback` that leaves
+/// samples pending, a `drain_mic` that returns more than the capture cap, a device that reports a
+/// failure straight after the open, and an open that fails with an error that does not say why.
+#[test]
+#[ignore = "opens the real microphone"]
+fn native_audio_opens_the_default_devices_and_clears_what_it_queued() {
+    let mut audio = match NativeAudio::open() {
+        Ok(audio) => audio,
+        Err(err) => {
+            // A machine with no audio hardware refuses the open with an error naming the cause.
+            assert_names_its_cause(&err);
+            return;
+        }
+    };
+    let mut captured = Vec::new();
+    audio.drain_mic(&mut captured);
+    assert!(
+        captured.len() <= 4 * SAMPLE_RATE as usize,
+        "{}",
+        captured.len()
+    );
+
+    audio.queue_playback(&[0_i16; 240]);
+    assert!(
+        audio.pending_playback() <= 240,
+        "{}",
+        audio.pending_playback()
+    );
+
+    audio.set_muted(true);
+    audio.clear_playback();
+    // The device's own count is stored by its worker thread, so poll until it shows the clear.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while audio.pending_playback() != 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        audio.pending_playback(),
+        0,
+        "playback still pending after the clear"
+    );
+    assert_eq!(audio.failure(), None);
+}
+
+/// The headless fallback holds what it is given until it is cleared, and every audio error says
+/// what failed.
+///
+/// Rejects: a `NullAudio` that forgets queued samples or keeps them pending after a clear, one
+/// that returns microphone samples while muted, and an error whose text drops its cause.
+#[test]
+fn the_headless_audio_holds_queued_samples_until_cleared_and_errors_name_their_cause() {
     let mut null = NullAudio::default();
     null.queue_playback(&[1, 2, 3]);
     assert_eq!(null.played, vec![1, 2, 3]);
+    assert_eq!(null.pending_playback(), 3);
+    null.clear_playback();
+    assert_eq!(null.pending_playback(), 0);
+    assert_eq!(null.clear_count, 1);
+
+    null.mic_queue.extend([7, 8]);
+    null.set_muted(true);
+    let mut captured = Vec::new();
+    null.drain_mic(&mut captured);
+    assert!(captured.is_empty(), "{captured:?}");
+
+    for err in [
+        AudioError::NoInputDevice,
+        AudioError::NoOutputDevice,
+        AudioError::LibraryUnavailable("libasound.so.2: not found".into()),
+        AudioError::DeviceLost("unplugged".into()),
+        AudioError::Unsupported,
+        AudioError::Config("no 24 kHz format".into()),
+        AudioError::Stream("xrun".into()),
+    ] {
+        assert_names_its_cause(&err);
+    }
 }
