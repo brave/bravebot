@@ -3648,6 +3648,49 @@ mod tests {
         );
     }
 
+    /// DELEGATE-64: a later definition of the same name that declares no answer shape keeps the
+    /// one the person wrote, so a project or plugin file of that name cannot take the shape away
+    /// and leave a delegate whose answer is released whole.
+    ///
+    /// Rejects: a merge that takes the later definition's absent shape in place of the earlier one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_take_an_answer_shape_away() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("grader", "home", Kind::Reader, None, "", "~/a.md")
+                .with_answer("{\"verdict\":[\"pass\",\"fail\"]}"),
+        );
+
+        definitions.insert(Definition::from_file(
+            "grader",
+            "project",
+            Kind::Reader,
+            None,
+            "",
+            ".b.md",
+        ));
+        assert_eq!(
+            definitions.get("grader").expect("selectable").answer(),
+            Some("{\"verdict\":[\"pass\",\"fail\"]}"),
+            "a later definition declaring no answer shape lifted the earlier one"
+        );
+
+        definitions.insert(Definition::from_file(
+            "grader",
+            "again",
+            Kind::Reader,
+            None,
+            "",
+            ".c.md",
+        ));
+        assert_eq!(
+            definitions.get("grader").expect("selectable").answer(),
+            Some("{\"verdict\":[\"pass\",\"fail\"]}"),
+            "a third definition declaring no answer shape lifted the one the first two kept"
+        );
+    }
+
     /// CHECKOUT-2: a checkout is met as the kind is. A replacement asking for none keeps the one
     /// the definition it replaced asked for, and is reported as narrowed, and one asking for a
     /// checkout its replaced definition did not is admitted as written, because a checkout gives

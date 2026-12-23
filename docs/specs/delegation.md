@@ -2374,11 +2374,15 @@ recorded `stopped` keeps the allowance the record holds. A selection never survi
 `verified-by: bravebot_agent::conversation::a_record_written_before_the_board_was_kept_resumes_with_an_empty_board`
 
 <a id="DELEGATE-42"></a>
-### DELEGATE-42: a delegate of a swarm may send text to a task on its own board, and only text
+### DELEGATE-42: a delegate of a swarm may send text, reference ids or typed fields to a task on its own board
 
-A delegate of a swarm may call `message_session` with a task id as its target, and the driver sends the text to the delegate of that task. Any task on the board may be named, not only a dependency (decision D3).
-A name the board does not declare is refused to the sender and nothing is kept. The text is the only
-content field the call has; the target is its routing field. The sender's own task id is not a
+A delegate of a swarm may call `message_session` with a task id as its target, and the driver sends the message to the delegate of that task. Any task on the board may be named, not only a dependency (decision D3).
+A name the board does not declare is refused to the sender and nothing is kept. The call has three
+content fields, each optional: `text`, `refs` ([DELEGATE-45](#DELEGATE-45)) and `fields`
+([DELEGATE-43](#DELEGATE-43)). A message must hold at least one of them: a text that is not blank, a
+`refs` list with at least one id, or a `fields` value. A call that holds none of them, including one
+whose only content is an empty `refs` list, is refused to the sender and nothing is kept. The target
+is its routing field. The sender's own task id is not a
 valid target.
 
 A delegate that is not part of a swarm, and a processor, may not send ([MSG-12](session-messages.md#MSG-12)).
@@ -2392,6 +2396,8 @@ declared in a context that had met nothing untrusted ([DELEGATE-37](#DELEGATE-37
 `verified-by: bravebot_agent::tools::tests::team_board::a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused`
 `verified-by: bravebot_agent::tools::tests::team_board::a_team_delegate_is_held_to_its_tools_line_for_message_session`
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+`verified-by: bravebot_agent::tools::tests::team_board::reference_and_typed_messages_reach_the_recipients_a_text_reaches`
+`verified-by: bravebot_agent::tools::tests::team_board::a_message_holding_only_an_empty_refs_list_is_refused_and_nothing_is_queued`
 
 <a id="DELEGATE-43"></a>
 ### DELEGATE-43: a delegate that has met untrusted content sends no text, only reference ids and the board's typed fields, to a declared task
@@ -3263,6 +3269,7 @@ The turn that asks a delegate for such an answer is [DELEGATE-66](#DELEGATE-66).
 `verified-by: bravebot_agent::delegate::an_answer_that_reads_as_an_instruction_releases_nothing_of_itself`
 `verified-by: bravebot_agent::delegate::a_definition_without_a_shape_releases_no_answer_by_one`
 `verified-by: bravebot_agent::turn::a_shaped_delegate_of_a_private_planner_answers_private`
+`verified-by: bravebot_core::delegate::a_later_definition_cannot_take_an_answer_shape_away`
 
 <a id="DELEGATE-66"></a>
 ### DELEGATE-66: a delegate whose definition declares an answer shape is sent one request with no tools and no servers, and its prefix is the same on every call
