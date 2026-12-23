@@ -316,6 +316,12 @@ pub struct Workspace {
     while_reading: Arc<Mutex<Option<ReadingHook>>>,
     #[cfg(test)]
     while_backing_up: Arc<Mutex<Option<ReadingHook>>>,
+    /// Called with a subdirectory's name after a walk listed it as a directory and before it is
+    /// opened, with a file's name after a read resolved it and before it is opened, and with a
+    /// path's name after a put back confined it and before it is written or removed, so a test can
+    /// put a link in its place there.
+    #[cfg(test)]
+    while_descending: Arc<Mutex<Option<ReadingHook>>>,
     /// How many entries a listing's walk takes before its clock reads as run out, for a test.
     #[cfg(test)]
     clock_runs_out_after: Arc<Mutex<Option<usize>>>,
@@ -559,6 +565,10 @@ fn listed(made: &Mutex<Vec<Made>>) -> Vec<SessionCheckout> {
 /// memory.
 const CHECKOUT_FILE_CEILING: u64 = 16 * 1024 * 1024;
 
+/// A checkout's file opened beneath its root, with its `fstat`, or why it was not.
+type CheckoutOpened =
+    Result<(std::fs::File, std::fs::Metadata), bravebot_sandbox::beneath::Refused>;
+
 #[cfg(test)]
 #[derive(Debug)]
 struct WriteInterruption {
@@ -628,6 +638,8 @@ impl Workspace {
             while_reading: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             while_backing_up: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            while_descending: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             clock_runs_out_after: Arc::new(Mutex::new(None)),
             root_made: ScratchDirectory::observed(canonical.clone()),
@@ -1267,7 +1279,16 @@ impl Workspace {
         )?;
         let label = measured.label();
 
-        let read = std::fs::read(&resolved)
+        #[cfg(test)]
+        self.hold_while_descending(relative);
+
+        // Opened with no link at any component, so a directory swapped for a link after the
+        // resolve is not followed (TRUST-10).
+        let read = bravebot_sandbox::beneath::open_file(&resolved)
+            .and_then(|(mut file, _)| {
+                let mut raw = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut raw).map(|_| raw)
+            })
             .map_err(|e| read_failure(&e, &resolved, relative, &self.root))
             .and_then(|raw| {
                 let text = match decode {
@@ -1480,11 +1501,21 @@ impl Workspace {
                 path: relative.clone(),
                 limit,
             };
-            let declared = std::fs::metadata(&resolved).map_err(io)?.len();
+            #[cfg(test)]
+            self.hold_while_descending(&relative);
+            // Opened with no link at any component, so a directory swapped for a link after the
+            // resolve is not followed (TRUST-10).
+            let (mut file, metadata) =
+                bravebot_sandbox::beneath::open_file(&resolved).map_err(io)?;
+            let declared = metadata.len();
             if usize::try_from(declared).map_or(true, |declared| declared > limit) {
                 return Err(too_large());
             }
-            let raw = std::fs::read(&resolved).map_err(io)?;
+            // A byte past the limit is enough to refuse a file that grew since its `fstat`.
+            let most = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+            let mut raw = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, most), &mut raw)
+                .map_err(io)?;
             if raw.len() > limit {
                 return Err(too_large());
             }
@@ -1539,9 +1570,10 @@ impl Workspace {
             limit,
         };
 
-        // The length the file system reports bounds the read, so a file over the limit for its
-        // type is refused without a byte of it being read. The length of what was read is checked
-        // again below, since the file can change between the two.
+        // The length read by path only refuses a file over the limit for its type before
+        // anything is opened. The bytes come from the file opened beneath the root, and that
+        // file's own length is checked again, as is the length of what was read, since the file
+        // can change between the checks.
         let limit = if scales && scales_down(media) {
             MAX_SCALABLE_PICTURE_BYTES
         } else {
@@ -1551,7 +1583,19 @@ impl Workspace {
         if usize::try_from(declared).map_or(true, |declared| declared > limit) {
             return Err(too_large(limit));
         }
-        let raw = std::fs::read(resolved).map_err(io)?;
+        #[cfg(test)]
+        self.hold_while_descending(relative);
+        // Opened with no link at any component, so a directory swapped for a link after the
+        // resolve is not followed (TRUST-10).
+        let (file, metadata) = bravebot_sandbox::beneath::open_file(resolved).map_err(io)?;
+        let opened = metadata.len();
+        if usize::try_from(opened).map_or(true, |opened| opened > limit) {
+            return Err(too_large(limit));
+        }
+        // A byte past the limit is enough to refuse a file that grew since its `fstat`.
+        let most = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, most), &mut raw).map_err(io)?;
 
         let over_bytes = raw.len() > MAX_ATTACHMENT_BYTES;
         if scales && scales_down(media) {
@@ -1771,14 +1815,23 @@ impl Workspace {
             .map_err(WorkspaceError::for_a_read)?;
         let io = |e: std::io::Error| read_failure(&e, &resolved, relative, &self.root);
 
+        #[cfg(test)]
+        self.hold_while_descending(relative);
+
         // Before the bytes rather than after them. A file written while it is being read hands back
         // the new content, and a token taken afterwards describes that same new state: the next look
         // matches it and reports that nothing happened, with the planner holding content it never
         // saw the token for. Taken first, the token describes a state at or before the content, so
         // the next look differs and reports a change that did happen.
-        let change_token = change_token(&std::fs::metadata(&resolved).map_err(io)?);
+        //
+        // The file is opened with no link at any component, so a directory on the way replaced by a
+        // link since the resolve and the checks made on it is refused rather than read through, and
+        // the token is the `fstat` of the file that is read (TRUST-10).
+        let (mut file, found) = bravebot_sandbox::beneath::open_file(&resolved).map_err(io)?;
+        let change_token = change_token(&found);
 
-        let raw = std::fs::read(&resolved).map_err(io)?;
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut raw).map_err(io)?;
 
         let (contents, decoding) = match decode {
             Decode::Exact => (exact_text(raw, relative)?, Decoding::Utf8),
@@ -1860,10 +1913,13 @@ impl Workspace {
         let resolved = self.resolve(relative).map_err(WorkspaceError::for_a_read)?;
         let io = |e: std::io::Error| read_failure(&e, &resolved, relative, &self.root);
 
-        let size = std::fs::metadata(&resolved).map_err(io)?.len();
+        // Opened with no link at any component, as a read is (TRUST-10).
+        #[cfg(test)]
+        self.hold_while_descending(relative);
+        let (mut file, found) = bravebot_sandbox::beneath::open_file(&resolved).map_err(io)?;
+        let size = found.len();
 
         let mut head = vec![0u8; SNIFF_BYTES];
-        let mut file = std::fs::File::open(&resolved).map_err(io)?;
         let read = read_up_to(&mut file, &mut head).map_err(io)?;
         head.truncate(read);
         if decode_text(head).is_none() {
@@ -1887,7 +1943,13 @@ impl Workspace {
     /// `None` when the file does not exist or cannot be read as text.
     fn peek_for_review(&self, relative: &str) -> Option<String> {
         let resolved = self.resolve(relative).ok()?;
-        std::fs::read_to_string(resolved).ok()
+        // Opened with no link at any component, as a read is (TRUST-10).
+        #[cfg(test)]
+        self.hold_while_descending(relative);
+        let (mut file, _) = bravebot_sandbox::beneath::open_file(&resolved).ok()?;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut file, &mut text).ok()?;
+        Some(text)
     }
 
     /// Whether the path names a regular file, for deciding whether a question about a file is
@@ -2409,7 +2471,9 @@ impl Workspace {
             relative,
             contents.label(),
             expected,
-            |resolved, proof| std::fs::write(resolved, contents.clone().declassify(proof)),
+            |resolved, proof| {
+                write_beneath(resolved, contents.clone().declassify(proof).as_bytes())
+            },
         )
     }
 
@@ -2545,6 +2609,8 @@ impl Workspace {
             })?;
         }
 
+        #[cfg(test)]
+        self.hold_while_descending(&relative);
         put(&resolved, &proof).map_err(|e| WorkspaceError::Io {
             path: relative,
             detail: e.to_string(),
@@ -2603,6 +2669,21 @@ impl Workspace {
         let hook = locked(&self.while_backing_up).clone();
         if let Some(ReadingHook(hook)) = hook {
             hook(&path.to_string_lossy());
+        }
+    }
+
+    /// Run `hook` with each subdirectory's name after a walk listed it and before it is opened.
+    /// Only the Unix tests that swap a directory for a link use it.
+    #[cfg(all(test, unix))]
+    pub(crate) fn hold_descents(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        *locked(&self.while_descending) = Some(ReadingHook(Arc::new(hook)));
+    }
+
+    #[cfg(test)]
+    fn hold_while_descending(&self, directory: &str) {
+        let hook = locked(&self.while_descending).clone();
+        if let Some(ReadingHook(hook)) = hook {
+            hook(directory);
         }
     }
 
@@ -2777,15 +2858,22 @@ impl Workspace {
 
     /// The second half of [`Workspace::put_back`]: confine the path again and write. Asks nothing,
     /// so it is only for a path [`Workspace::ask_before_put_back`] has passed.
+    ///
+    /// Written where the confinement found the path lands, beneath the directory holding it opened
+    /// with no link at any component, so a directory on the way replaced by a link after the
+    /// confinement is refused rather than written or removed through (TRUST-10).
     pub(crate) fn put_back_asked(&self, path: &Path, was: &Before) -> Result<(), WorkspaceError> {
-        self.confine_put_back(path, matches!(was, Before::Nothing))?;
+        let lands = self.confine_put_back(path, matches!(was, Before::Nothing))?;
         let failed = |detail: String| WorkspaceError::Io {
             path: path.display().to_string(),
             detail,
         };
+        #[cfg(test)]
+        self.hold_while_descending(&self.relative_display(path));
         match was {
-            Before::Bytes(bytes) => std::fs::write(path, bytes).map_err(|e| failed(e.to_string())),
-            Before::Nothing => match std::fs::remove_file(path) {
+            Before::Bytes(bytes) => bravebot_sandbox::beneath::write_file(&lands, bytes)
+                .map_err(|e| failed(e.to_string())),
+            Before::Nothing => match bravebot_sandbox::beneath::remove_file(&lands) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 other => other.map_err(|e| failed(e.to_string())),
             },
@@ -2837,7 +2925,10 @@ impl Workspace {
     /// Refuse a path a rewind may not reach, which is the same question whether it writes the path
     /// or only reads it to put part of it back. `removal` is where the name is unlinked rather than
     /// what it points at, so it is the directory holding the name that is asked.
-    fn confine_put_back(&self, path: &Path, removal: bool) -> Result<(), WorkspaceError> {
+    ///
+    /// Answers where the operation lands: the path with every link on it followed, or for a
+    /// removal the directory holding the name with every link followed, and the name.
+    fn confine_put_back(&self, path: &Path, removal: bool) -> Result<PathBuf, WorkspaceError> {
         let escapes = || WorkspaceError::Escapes {
             path: path.display().to_string(),
             remedy: Remedy::Nothing,
@@ -2849,10 +2940,15 @@ impl Workspace {
         } else {
             lands.starts_with(&self.root)
         };
-        if confined && !self.in_the_stores(&lands) {
-            Ok(())
-        } else {
-            Err(escapes())
+        if !confined || self.in_the_stores(&lands) {
+            return Err(escapes());
+        }
+        match removal {
+            true => path
+                .file_name()
+                .map(|name| lands.join(name))
+                .ok_or_else(escapes),
+            false => Ok(lands),
         }
     }
 
@@ -2862,24 +2958,23 @@ impl Workspace {
     /// not read to decide what to put back into it. Only a file, and only one within what a rewind
     /// keeps: a pipe would be waited on, and a file past the budget has no earlier text to be
     /// compared with.
+    ///
+    /// Read where the confinement found the path lands, beneath the directory holding it opened
+    /// with no link at any component, so a directory on the way replaced by a link after the
+    /// confinement is refused rather than read through (TRUST-10). The file is opened without
+    /// waiting for a writer and asked what it is once it is open, so a pipe put there since a look
+    /// at the path is refused and not waited on.
     pub(crate) fn read_back(&self, path: &Path) -> Result<Vec<u8>, WorkspaceError> {
         use std::io::Read as _;
-        self.confine_put_back(path, false)?;
+        let lands = self.confine_put_back(path, false)?;
         let failed = |detail: String| WorkspaceError::Io {
             path: path.display().to_string(),
             detail,
         };
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        // Opened without waiting for a writer, and asked what it is once it is open, so a pipe put
-        // there since a look at the path is refused and not waited on.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
-        }
-        let file = options.open(path).map_err(|e| failed(e.to_string()))?;
-        let found = file.metadata().map_err(|e| failed(e.to_string()))?;
+        #[cfg(test)]
+        self.hold_while_descending(&self.relative_display(path));
+        let (file, found) =
+            bravebot_sandbox::beneath::open_file(&lands).map_err(|e| failed(e.to_string()))?;
         if !found.is_file() || found.len() > MAX_REWIND_BYTES as u64 {
             return Err(failed("not a file within the rewind budget".to_string()));
         }
@@ -3896,7 +3991,12 @@ impl Workspace {
             let mut truncated = hit_the_cap;
             for (path, key, _) in vouched {
                 let absolute = self.root.join(&path);
-                let size = std::fs::metadata(&absolute).map_or(usize::MAX, |meta| {
+                #[cfg(test)]
+                self.hold_while_descending(&path);
+                // Opened with no link at any component, so a directory swapped for a link after
+                // the walk is not followed, and the size is the open file's (TRUST-10).
+                let opened = bravebot_sandbox::beneath::open_file(&absolute);
+                let size = opened.as_ref().map_or(usize::MAX, |(_, meta)| {
                     usize::try_from(meta.len()).unwrap_or(usize::MAX)
                 });
                 if size > MAX_MAP_FILE_BYTES {
@@ -3907,10 +4007,15 @@ impl Workspace {
                     truncated = true;
                     break;
                 }
-                let Ok(text) = std::fs::read_to_string(&absolute) else {
+                let Ok((mut file, _)) = opened else {
                     skipped += 1;
                     continue;
                 };
+                let mut text = String::new();
+                if std::io::Read::read_to_string(&mut file, &mut text).is_err() {
+                    skipped += 1;
+                    continue;
+                }
                 bytes += text.len();
                 let held = Labelled::new(text, policy.label_in_force(&key));
                 if !policy.scan_a_read("repo_map", &path, 1, &held).is_empty() {
@@ -4225,6 +4330,8 @@ impl Workspace {
                     break;
                 }
                 let absolute = self.root.join(path);
+                #[cfg(test)]
+                self.hold_while_descending(path);
                 let (looked, read) = policy.capture_files_shared(|policy| {
                     let (key, others) = &keyed[index];
                     (
@@ -4232,7 +4339,14 @@ impl Workspace {
                             &Capability::FileRead,
                             [(key.as_str(), others.keys.as_slice(), others.complete)],
                         ),
-                        std::fs::read_to_string(&absolute),
+                        // Opened with no link at any component, so a directory swapped for a link
+                        // after the walk is not followed (TRUST-10).
+                        bravebot_sandbox::beneath::open_file(&absolute).and_then(
+                            |(mut file, _)| {
+                                let mut text = String::new();
+                                std::io::Read::read_to_string(&mut file, &mut text).map(|_| text)
+                            },
+                        ),
                     )
                 });
                 observed = observed.with(looked?);
@@ -4941,11 +5055,15 @@ impl Workspace {
     /// `relative` has to be one of the checkout's candidates, so what is read is a name a planner
     /// holding nothing untrusted typed, or one `listed` holds, which is what
     /// [`Workspace::checkout_status`] listed. It is read only as a plain file, with no link followed
-    /// anywhere between the checkout's root and the file: a program that ran in the checkout could
-    /// have left a link in its place that reaches a file outside it. Nothing in the answer is
-    /// compared with anything. The label comes from the map's rule for the checkout's path, which
-    /// is the rule the working directory's path has unless a write in the checkout has made it
-    /// untrusted since.
+    /// anywhere between the checkout's root and the file, whether the link was there before the
+    /// read began or a program put it there during the read: a program that ran in the checkout
+    /// could have left a link in its place that reaches a file outside it. The file is opened
+    /// beneath the checkout's root one name at a time ([`bravebot_sandbox::beneath`]), its kind and size are
+    /// those of the file opened, and the text is read from that file and no more than
+    /// [`CHECKOUT_FILE_CEILING`] of it, so the file checked is the file read. Nothing in the answer
+    /// is compared with anything. The label comes from the map's rule for the checkout's path,
+    /// which is the rule the working directory's path has unless a write in the checkout has made
+    /// it untrusted since.
     pub fn read_checkout_file<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
@@ -4953,6 +5071,28 @@ impl Workspace {
         relative: &str,
         listed: &std::collections::BTreeSet<String>,
     ) -> Result<Labelled<String>, CheckoutRead> {
+        self.read_checkout_file_through(
+            policy,
+            id,
+            relative,
+            listed,
+            &mut bravebot_sandbox::beneath::open,
+        )
+    }
+
+    /// [`Workspace::read_checkout_file`], opening the file with `open`, given the checkout's root
+    /// and the path beneath it. Production passes [`bravebot_sandbox::beneath::open`]; a test passes a walk
+    /// that changes the checkout between the names it opens.
+    fn read_checkout_file_through<S: Sink>(
+        &self,
+        policy: &Policy<'_, S>,
+        id: &str,
+        relative: &str,
+        listed: &std::collections::BTreeSet<String>,
+        open: &mut dyn FnMut(&Path, &Path) -> CheckoutOpened,
+    ) -> Result<Labelled<String>, CheckoutRead> {
+        use bravebot_sandbox::beneath::Refused;
+        use std::io::Read as _;
         let made = self
             .session_checkout(id)
             .ok_or(CheckoutRead::NoSuchCheckout)?;
@@ -4961,11 +5101,11 @@ impl Workspace {
         if !candidate {
             return Err(CheckoutRead::NotACandidate);
         }
-        let (file, metadata) =
-            carry::walk_plain(&made.path, relative).map_err(|walked| match walked {
-                carry::Walked::NotNormal => CheckoutRead::NotACandidate,
-                carry::Walked::Missing | carry::Walked::Unreadable => CheckoutRead::NotAFile,
-                carry::Walked::Linked => CheckoutRead::Linked,
+        let (opened, metadata) =
+            open(&made.path, Path::new(relative)).map_err(|refused| match refused {
+                Refused::NotNormal => CheckoutRead::NotACandidate,
+                Refused::Missing | Refused::Unreadable(_) => CheckoutRead::NotAFile,
+                Refused::Linked => CheckoutRead::Linked,
             })?;
         if !metadata.is_file() {
             return Err(CheckoutRead::NotAFile);
@@ -4973,11 +5113,29 @@ impl Workspace {
         if metadata.len() > CHECKOUT_FILE_CEILING {
             return Err(CheckoutRead::TooLarge);
         }
+        // The open refused every component but a plain name, so this is the path it opened.
+        let file: PathBuf = std::iter::once(made.path.as_os_str())
+            .chain(
+                Path::new(relative)
+                    .components()
+                    .map(|name| name.as_os_str()),
+            )
+            .collect();
         let key = self.trust_key(&file.to_string_lossy());
         if policy.read_is_denied(&key) {
             return Err(CheckoutRead::Denied);
         }
-        let text = std::fs::read_to_string(&file).map_err(|_| CheckoutRead::NotText)?;
+        // One byte past the ceiling is read, so a file that grew after its `fstat` is refused as
+        // too large rather than read to its end or cut short.
+        let mut bytes = Vec::new();
+        opened
+            .take(CHECKOUT_FILE_CEILING + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| CheckoutRead::NotText)?;
+        if bytes.len() as u64 > CHECKOUT_FILE_CEILING {
+            return Err(CheckoutRead::TooLarge);
+        }
+        let text = String::from_utf8(bytes).map_err(|_| CheckoutRead::NotText)?;
         Ok(Labelled::new(text, policy.label_in_force(&key)))
     }
 
@@ -5263,10 +5421,7 @@ impl Workspace {
     /// the root from a subdirectory.
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "the walk's arguments plus the name a cut directory is reported under; the body \
-                  takes a directory's files and then its subdirectories in order, each counted \
-                  against its own cap after the rules"
+        reason = "the walk's arguments plus the name a cut directory is reported under"
     )]
     fn walk_filtered<S: Sink>(
         &self,
@@ -5278,7 +5433,42 @@ impl Workspace {
         rules: &WalkRules<'_, '_, S>,
         collected: &mut Collected<'_>,
     ) -> Result<bool, WorkspaceError> {
-        let entries = std::fs::read_dir(directory).map_err(|e| WorkspaceError::Io {
+        let unlisted = |e: std::io::Error| WorkspaceError::Io {
+            path: self.relative_display(directory),
+            detail: e.to_string(),
+        };
+        // The directory a resolve answered, opened with no link at any component, so one on the way
+        // replaced by a link since the resolve is refused rather than listed (LIST-6).
+        let listed = bravebot_sandbox::beneath::Listed::root(directory).map_err(unlisted)?;
+        self.walk_listed(
+            &listed, directory, shown, wanted, remaining, limit, rules, collected,
+        )
+    }
+
+    /// [`Workspace::walk_filtered`] of the directory open as `listed`, whose path is `directory`.
+    /// Its names are read from the descriptor, and each subdirectory is opened from it without
+    /// following a link, so a directory replaced by a link after it was listed as one is not
+    /// entered and nothing beneath the link is named (LIST-6).
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the walk's arguments plus the directory it is open on; the body takes a \
+                  directory's files and then its subdirectories in order, each counted against \
+                  its own cap after the rules"
+    )]
+    fn walk_listed<S: Sink>(
+        &self,
+        listed: &bravebot_sandbox::beneath::Listed,
+        directory: &Path,
+        shown: &str,
+        wanted: Option<Wanted<'_>>,
+        remaining: Option<usize>,
+        limit: usize,
+        rules: &WalkRules<'_, '_, S>,
+        collected: &mut Collected<'_>,
+    ) -> Result<bool, WorkspaceError> {
+        use bravebot_sandbox::beneath::Kind;
+        let entries = listed.entries().map_err(|e| WorkspaceError::Io {
             path: self.relative_display(directory),
             detail: e.to_string(),
         })?;
@@ -5287,29 +5477,25 @@ impl Workspace {
         // independently of how the filesystem happened to hand them over.
         let mut files = Vec::new();
         let mut directories = Vec::new();
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            // A link pointing outside the workspace would otherwise pull external files
-            // into a listing. It is counted, so a result can say that links were not entered:
-            // a directory made only of links would otherwise read as an empty one.
-            if kind.is_symlink() {
-                collected.links += 1;
-                continue;
-            }
-            if kind.is_dir() {
-                // Version control, build output and vendored dependencies would dominate a
-                // listing without adding anything a task needs.
-                let name = entry.file_name();
-                if bravebot_filetype::is_ignored_in(directory, name.to_string_lossy().as_ref())
-                    || self.in_the_stores(&entry.path())
-                {
-                    continue;
+        for (name, kind) in entries {
+            let path = directory.join(&name);
+            match kind {
+                // A link pointing outside the workspace would otherwise pull external files
+                // into a listing. It is counted, so a result can say that links were not entered:
+                // a directory made only of links would otherwise read as an empty one.
+                Kind::Link => collected.links += 1,
+                Kind::Directory => {
+                    // Version control, build output and vendored dependencies would dominate a
+                    // listing without adding anything a task needs.
+                    if bravebot_filetype::is_ignored_in(directory, name.to_string_lossy().as_ref())
+                        || self.in_the_stores(&path)
+                    {
+                        continue;
+                    }
+                    directories.push((path, name));
                 }
-                directories.push(entry.path());
-            } else if kind.is_file() && !self.in_the_stores(&entry.path()) {
-                files.push(entry.path());
+                Kind::File if !self.in_the_stores(&path) => files.push(path),
+                Kind::File | Kind::Other => {}
             }
         }
         files.sort();
@@ -5377,7 +5563,7 @@ impl Workspace {
         // sorted names the walk already uses, after the rules below, so the cap is decided from the
         // count alone and a directory a rule fences is neither kept nor counted as left out.
         let mut taken_directories = 0;
-        for path in directories {
+        for (path, name) in directories {
             if collected.len() > limit || collected.clock.ran_out() {
                 return Ok(true);
             }
@@ -5386,7 +5572,13 @@ impl Workspace {
             // descends into it nor names it: a rule reaching one file of a directory is written
             // against the files, and one reaching the directory is written against all of them.
             if rules.covers_directory(self, &path, &relative) {
-                if wanted.is_none_or(|wanted| self.selects_beneath(&path, wanted)) {
+                if wanted.is_none_or(|wanted| {
+                    #[cfg(test)]
+                    self.hold_while_descending(&relative);
+                    listed
+                        .child(&name)
+                        .is_ok_and(|child| self.selects_beneath(&child, &path, wanted))
+                }) {
                     collected.withheld = true;
                 }
                 continue;
@@ -5422,16 +5614,26 @@ impl Workspace {
             // A failure to open this one is not propagated: the error spells the directory's
             // name, an entry out of the walk, and a failure a tool words is trusted text the
             // planner reads as the driver's own (LIST-2). The walk goes on without it and
-            // records only that it did, which a caller says without a name.
-            match self.walk_filtered(
-                &path,
-                &relative,
-                wanted,
-                remaining.map(|left| left - 1),
-                limit,
-                rules,
-                collected,
-            ) {
+            // records only that it did, which a caller says without a name. A link put in its
+            // place since it was listed is such a failure, and is not followed.
+            #[cfg(test)]
+            self.hold_while_descending(&relative);
+            let walked = listed.child(&name).map_err(|e| WorkspaceError::Io {
+                path: relative.clone(),
+                detail: e.to_string(),
+            });
+            match walked.and_then(|child| {
+                self.walk_listed(
+                    &child,
+                    &path,
+                    &relative,
+                    wanted,
+                    remaining.map(|left| left - 1),
+                    limit,
+                    rules,
+                    collected,
+                )
+            }) {
                 Ok(true) => return Ok(true),
                 Ok(false) => {}
                 Err(_) => collected.unreadable = true,
@@ -5444,27 +5646,36 @@ impl Workspace {
     ///
     /// Asked only to decide whether the rule is the reason a search found nothing, so it reads
     /// names and nothing else, reports none of them, and stops at the first one admitted. Walks
-    /// the same entries `walk_filtered` would: no links, no ignored directories.
-    fn selects_beneath(&self, directory: &Path, wanted: Wanted<'_>) -> bool {
-        let Ok(entries) = std::fs::read_dir(directory) else {
+    /// the same entries `walk_filtered` would: no links, no ignored directories, and each
+    /// subdirectory opened from the directory open as `listed` without following a link.
+    fn selects_beneath(
+        &self,
+        listed: &bravebot_sandbox::beneath::Listed,
+        directory: &Path,
+        wanted: Wanted<'_>,
+    ) -> bool {
+        use bravebot_sandbox::beneath::Kind;
+        let Ok(entries) = listed.entries() else {
             return false;
         };
-        entries.flatten().any(|entry| {
-            let Ok(kind) = entry.file_type() else {
-                return false;
-            };
-            if kind.is_symlink() {
-                false
-            } else if kind.is_dir() {
-                !bravebot_filetype::is_ignored_in(
-                    directory,
-                    entry.file_name().to_string_lossy().as_ref(),
-                ) && !self.in_the_stores(&entry.path())
-                    && self.selects_beneath(&entry.path(), wanted)
-            } else {
-                kind.is_file()
-                    && !self.in_the_stores(&entry.path())
-                    && wanted.admits(&self.relative_display(&entry.path()))
+        entries.into_iter().any(|(name, kind)| {
+            let path = directory.join(&name);
+            match kind {
+                Kind::Directory => {
+                    !bravebot_filetype::is_ignored_in(directory, name.to_string_lossy().as_ref())
+                        && !self.in_the_stores(&path)
+                        && {
+                            #[cfg(test)]
+                            self.hold_while_descending(&self.relative_display(&path));
+                            listed
+                                .child(&name)
+                                .is_ok_and(|child| self.selects_beneath(&child, &path, wanted))
+                        }
+                }
+                Kind::File => {
+                    !self.in_the_stores(&path) && wanted.admits(&self.relative_display(&path))
+                }
+                Kind::Link | Kind::Other => false,
             }
         })
     }
@@ -5692,10 +5903,47 @@ impl Workspace {
     }
 }
 
+/// Write `contents` to `resolved` as `std::fs::write` does, truncating what is there and writing
+/// into whatever kind of file the name holds.
+///
+/// On Unix the directory holding it is opened with no link at any component and the name is
+/// opened beneath that descriptor without following a link, so a directory on the way, or the
+/// file, replaced by a link since the resolve is refused rather than written through. Elsewhere
+/// the file is written by path, and such a link is followed (TRUST-10, Known costs).
+fn write_beneath(resolved: &Path, contents: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags};
+        use std::io::Write as _;
+        let (Some(parent), Some(name)) = (resolved.parent(), resolved.file_name()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        };
+        let held = bravebot_sandbox::beneath::directory(parent)?;
+        let mut file = std::fs::File::from(rustix::fs::openat(
+            &held,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o666),
+        )?);
+        file.write_all(contents)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(resolved, contents)
+    }
+}
+
 /// A file being filled beside the one it will replace, so a body that stops half-way leaves no
 /// partial file under the destination's name.
+///
+/// On Unix the directory is opened once with no link at any component, and the file is made,
+/// renamed into place and removed beneath that descriptor, so a directory on the way replaced by a
+/// link after the resolve is refused rather than written through. Elsewhere each step is by path,
+/// and such a link is followed (TRUST-10, Known costs).
 struct Staged {
     file: Option<std::fs::File>,
+    #[cfg(unix)]
+    held: rustix::fd::OwnedFd,
     path: PathBuf,
     kept: bool,
 }
@@ -5708,15 +5956,36 @@ impl Staged {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        Ok(Self {
-            file: Some(file),
-            path,
-            kept: false,
-        })
+        #[cfg(unix)]
+        {
+            use rustix::fs::{Mode, OFlags};
+            let held = bravebot_sandbox::beneath::directory(directory)?;
+            let name = path.file_name().unwrap_or_default();
+            let file = std::fs::File::from(rustix::fs::openat(
+                &held,
+                name,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_raw_mode(0o666),
+            )?);
+            Ok(Self {
+                file: Some(file),
+                held,
+                path,
+                kept: false,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
+            Ok(Self {
+                file: Some(file),
+                path,
+                kept: false,
+            })
+        }
     }
 
     fn file(&mut self) -> &mut std::fs::File {
@@ -5728,14 +5997,38 @@ impl Staged {
     /// Put the staged file where `destination` is, replacing what is there.
     fn keep_as(&mut self, destination: &Path) -> std::io::Result<()> {
         use std::io::Write;
-        if let Some(mut file) = self.file.take() {
-            file.flush()?;
+        #[cfg(unix)]
+        {
+            use rustix::fs::{AtFlags, FileType, Mode};
+            // The staged file is beside `destination`, in the directory held since it was made.
+            let (Some(staged), Some(name)) = (self.path.file_name(), destination.file_name())
+            else {
+                return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+            };
+            if let Some(mut file) = self.file.take() {
+                // Keeps the mode of a file being replaced, as a write in place would. A link at
+                // the name is replaced by the rename and lends no mode.
+                if let Ok(existing) =
+                    rustix::fs::statat(&self.held, name, AtFlags::SYMLINK_NOFOLLOW)
+                    && FileType::from_raw_mode(existing.st_mode) == FileType::RegularFile
+                {
+                    rustix::fs::fchmod(&file, Mode::from_raw_mode(existing.st_mode & 0o7777)).ok();
+                }
+                file.flush()?;
+            }
+            rustix::fs::renameat(&self.held, staged, &self.held, name)?;
         }
-        // Keeps the mode of a file being replaced, as a write in place would.
-        if let Ok(existing) = std::fs::metadata(destination) {
-            let _ = std::fs::set_permissions(&self.path, existing.permissions());
+        #[cfg(not(unix))]
+        {
+            if let Some(mut file) = self.file.take() {
+                file.flush()?;
+            }
+            // Keeps the mode of a file being replaced, as a write in place would.
+            if let Ok(existing) = std::fs::metadata(destination) {
+                let _ = std::fs::set_permissions(&self.path, existing.permissions());
+            }
+            std::fs::rename(&self.path, destination)?;
         }
-        std::fs::rename(&self.path, destination)?;
         self.kept = true;
         Ok(())
     }
@@ -5744,6 +6037,11 @@ impl Staged {
 impl Drop for Staged {
     fn drop(&mut self) {
         if !self.kept {
+            #[cfg(unix)]
+            if let Some(staged) = self.path.file_name() {
+                rustix::fs::unlinkat(&self.held, staged, rustix::fs::AtFlags::empty()).ok();
+            }
+            #[cfg(not(unix))]
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -7173,6 +7471,124 @@ mod tests {
             after: 0,
             _claim: None,
         });
+    }
+
+    /// A checkout `c1` holding `docs/a.md` ("inside"), kept by a workspace, beside a directory
+    /// holding `a.md` ("OUTSIDE"), and a policy under which no rule covers anything.
+    #[cfg(unix)]
+    fn checkout_beside_outside(name: &str) -> (PathBuf, Workspace) {
+        let base = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&base).ok();
+        for directory in ["work", "c1/docs", "outside"] {
+            std::fs::create_dir_all(base.join(directory)).unwrap();
+        }
+        std::fs::write(base.join("c1/docs/a.md"), "inside").unwrap();
+        std::fs::write(base.join("outside/a.md"), "OUTSIDE").unwrap();
+        let workspace = Workspace::new(base.join("work")).unwrap();
+        keep_checkout(&workspace, "c1", base.join("c1"));
+        (base, workspace)
+    }
+
+    /// `read_checkout_file` of `docs/a.md` in `c1`, opening through `open`, with the text revealed
+    /// so a test can say whether a byte from outside the checkout is in it.
+    #[cfg(unix)]
+    fn read_through(
+        workspace: &Workspace,
+        open: &mut dyn FnMut(&Path, &Path) -> CheckoutOpened,
+    ) -> Result<String, CheckoutRead> {
+        use bravebot_core::{CapabilitySet, ReleasePlan, Routing};
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "bring a file back");
+        // A test helper: a policy that does not begin is a broken fixture.
+        // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .unwrap();
+        let listed = std::collections::BTreeSet::from(["docs/a.md".to_string()]);
+        let read = workspace.read_checkout_file_through(&policy, "c1", "docs/a.md", &listed, open);
+        read.map(|body| body.declassify(&policy.authorise_display_release("the test")))
+    }
+
+    /// Put a link to `target` where `place` is, moving what was there aside, as a program the
+    /// delegate runs in its checkout could.
+    #[cfg(unix)]
+    fn swap_for_link(place: &Path, target: &Path) {
+        let mut aside = place.as_os_str().to_os_string();
+        aside.push(".moved");
+        std::fs::rename(place, aside).unwrap();
+        std::os::unix::fs::symlink(target, place).unwrap();
+    }
+
+    /// CHECKOUT-14. A directory above a checkout's file, or the file itself, that a program swaps
+    /// for a link to outside the checkout after the read checked the names before it is not
+    /// followed: the read is refused as a link, and no byte from outside is offered as the write.
+    /// Rejects the read #5494 described, which checked each name by path and then read the whole
+    /// path: run with the swap between its check and its read, it returns "OUTSIDE".
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_file_swapped_for_a_link_during_its_read_offers_nothing_from_outside() {
+        for (place, target) in [("docs", ""), ("docs/a.md", "a.md")] {
+            let (base, workspace) = checkout_beside_outside("checkout-read-swap");
+            let outside = base.join("outside").join(target);
+            let mut swapped = false;
+            let read = read_through(&workspace, &mut |root, relative| {
+                let held = bravebot_sandbox::beneath::hold(root).unwrap();
+                bravebot_sandbox::beneath::walk_with(&held, relative, &mut |next| {
+                    if next == Path::new(place) {
+                        swap_for_link(&root.join(place), &outside);
+                        swapped = true;
+                    }
+                })
+            });
+            assert!(swapped, "the read never came to {place}");
+            assert!(
+                !read.as_ref().is_ok_and(|text| text.contains("OUTSIDE")),
+                "{place}: bytes from outside the checkout were offered"
+            );
+            assert_eq!(read, Err(CheckoutRead::Linked), "{place}");
+            std::fs::remove_dir_all(&base).ok();
+        }
+    }
+
+    /// CHECKOUT-14. Once the file is open, a program that swaps a directory above it for a link
+    /// changes nothing that is read: the text comes from the file the checks were made on. Rejects
+    /// a read that checks the opened file and then reads by path, which returns "OUTSIDE".
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_file_is_read_from_the_file_it_opened() {
+        let (base, workspace) = checkout_beside_outside("checkout-read-opened");
+        let read = read_through(&workspace, &mut |root, relative| {
+            let opened = bravebot_sandbox::beneath::open(root, relative);
+            swap_for_link(&root.join("docs"), &base.join("outside"));
+            opened
+        });
+        assert_eq!(read.as_deref(), Ok("inside"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// CHECKOUT-14. A file that grows past the ceiling after its size was taken is refused as too
+    /// large, and the read stops a byte past the ceiling. Rejects a read to the end of the file and
+    /// one that cuts the text at the ceiling and answers it.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_file_that_grows_past_the_ceiling_after_its_size_was_taken_is_too_large() {
+        let (base, workspace) = checkout_beside_outside("checkout-read-grows");
+        let read = read_through(&workspace, &mut |root, relative| {
+            let opened = bravebot_sandbox::beneath::open(root, relative);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(root.join(relative))
+                .unwrap();
+            file.set_len(CHECKOUT_FILE_CEILING + 1).unwrap();
+            opened
+        });
+        assert_eq!(read.map(|text| text.len()), Err(CheckoutRead::TooLarge));
+        std::fs::remove_dir_all(&base).ok();
     }
 
     /// OPEN-1. A kept checkout is listed as not applied until its files are brought back, then as
@@ -11774,5 +12190,413 @@ mod tests {
                 workspace.paths_reached(Path::new(named))
             );
         }
+    }
+
+    /// A project holding `sub/f.txt`, a directory outside holding a file of the same name, and a
+    /// workspace whose hook replaces `sub` with a link to the outside directory once a read has
+    /// resolved `sub/f.txt` and before it opens it.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn read_with_sub_swapped(name: &str) -> (PathBuf, Workspace) {
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        let (project, outside) = (scratch.join("project"), scratch.join("outside"));
+        std::fs::create_dir_all(project.join("sub")).expect("project");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(project.join("sub").join("f.txt"), "inside\n").expect("inside");
+        std::fs::write(
+            outside.join("f.txt"),
+            "outside secret, longer than inside\n",
+        )
+        .expect("outside file");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let sub = project.join("sub");
+        workspace.hold_descents(move |named| {
+            if named == "sub/f.txt" && !sub.is_symlink() {
+                std::fs::remove_dir_all(&sub).expect("remove sub");
+                std::os::unix::fs::symlink(&outside, &sub).expect("link sub");
+            }
+        });
+        (scratch, workspace)
+    }
+
+    /// TRUST-10: a directory on the way to a file that is replaced by a link to a directory
+    /// outside after `read_file`'s resolve and before its open is not read through. The regression
+    /// it rejects: a page read by the resolved path, which follows the link and hands back the
+    /// outside file's bytes.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_does_not_follow_a_directory_swapped_for_a_link_after_the_resolve() {
+        let (scratch, workspace) = read_with_sub_swapped("read-swapped-page");
+        let read = workspace.page_decoded("sub/f.txt");
+        assert!(
+            read.is_err(),
+            "the read answered through a directory swapped for a link"
+        );
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10: the survey of a quarantined file and the peek shown to a reviewer open the file
+    /// the way a read does, so a directory on the way swapped for a link after the resolve is not
+    /// followed. The regression it rejects: either one opened by the resolved path.
+    #[cfg(unix)]
+    #[test]
+    fn a_survey_and_a_peek_do_not_follow_a_directory_swapped_for_a_link_after_the_resolve() {
+        let (scratch, workspace) = read_with_sub_swapped("read-swapped-survey");
+        let surveyed = workspace.survey("sub/f.txt");
+        assert!(
+            surveyed.is_err(),
+            "the survey measured the file outside: {surveyed:?}"
+        );
+        std::fs::remove_dir_all(scratch).ok();
+
+        let (scratch, workspace) = read_with_sub_swapped("read-swapped-peek");
+        let peeked = workspace.peek_for_review("sub/f.txt");
+        assert_eq!(peeked, None, "the peek read the file outside");
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// A policy that may read and that vouches for every path in `workspace`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn reading_policy<'a>(
+        workspace: &Workspace,
+        sink: &'a mut bravebot_core::RecordingSink,
+    ) -> Policy<'a, bravebot_core::RecordingSink> {
+        use bravebot_core::file_authority::FileAuthority;
+        use bravebot_core::{CapabilitySet, ReleasePlan, Routing, TrustStore};
+        let mut trust = TrustStore::new(workspace.root());
+        trust.trust(".");
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "read beside a swap");
+        Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            sink,
+        )
+        .expect("policy")
+        .with_file_authority(FileAuthority::new(trust))
+    }
+
+    /// TRUST-10: `read` of a workspace file, which goes through `read_text_measured`, does not
+    /// follow a directory on the way that is replaced by a link to a directory outside after the
+    /// resolve. The regression it rejects: the file opened by the resolved path, which follows the
+    /// link and answers the outside file's text.
+    #[cfg(unix)]
+    #[test]
+    fn a_labelled_read_does_not_follow_a_directory_swapped_for_a_link_after_the_resolve() {
+        let (scratch, workspace) = read_with_sub_swapped("read-swapped-labelled");
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = reading_policy(&workspace, &mut sink);
+        let read = workspace.read(&mut policy, &Labelled::trusted("sub/f.txt".to_string()));
+        assert!(
+            read.is_err(),
+            "the read answered through a directory swapped for a link"
+        );
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10, IMAGEGEN-12: a reference image does not follow a directory on the way that is
+    /// replaced by a link to a directory outside after the resolve. The regression it rejects: the
+    /// image opened by the resolved path, which follows the link and hands the outside file's bytes
+    /// on to be sent.
+    #[cfg(unix)]
+    #[test]
+    fn a_reference_image_does_not_follow_a_directory_swapped_for_a_link_after_the_resolve() {
+        let (scratch, workspace) = read_with_sub_swapped("read-swapped-reference");
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = reading_policy(&workspace, &mut sink);
+        let read = workspace.read_reference_image(
+            &mut policy,
+            &Labelled::trusted("sub/f.txt".to_string()),
+            1024,
+        );
+        assert!(
+            read.is_err(),
+            "the reference image was read through a directory swapped for a link"
+        );
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10: a put back whose directory on the way is replaced by a link to a directory outside
+    /// after the confinement neither writes nor removes through the link. The regression it
+    /// rejects: a write or a removal by the path the confinement was asked about, which follows the
+    /// link and changes the outside file.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_put_back_does_not_write_or_remove_through_a_directory_swapped_for_a_link() {
+        for (name, was) in [
+            (
+                "put-back-swapped-write",
+                Before::Bytes(b"put back\n".to_vec()),
+            ),
+            ("put-back-swapped-remove", Before::Nothing),
+        ] {
+            let (scratch, workspace) = read_with_sub_swapped(name);
+            let path = workspace.root().join("sub").join("f.txt");
+            let put = workspace.put_back_asked(&path, &was);
+            assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+            let outside = std::fs::read(scratch.join("outside").join("f.txt"));
+            assert_eq!(
+                outside.as_deref().ok(),
+                Some(&b"outside secret, longer than inside\n"[..]),
+                "{name}: the put back changed the file outside: {put:?}"
+            );
+            assert!(put.is_err(), "{name}: the put back answered {put:?}");
+            std::fs::remove_dir_all(scratch).ok();
+        }
+
+        // Nothing swapped: the put back writes and removes where it was asked to.
+        let scratch = crate::testutil::scratch_dir("put-back-unswapped");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(scratch.join("sub")).expect("project");
+        let workspace = Workspace::new(&scratch).expect("workspace");
+        let path = workspace.root().join("sub").join("f.txt");
+        workspace
+            .put_back_asked(&path, &Before::Bytes(b"put back\n".to_vec()))
+            .expect("written");
+        assert_eq!(std::fs::read(&path).expect("read"), b"put back\n");
+        workspace
+            .put_back_asked(&path, &Before::Nothing)
+            .expect("removed");
+        assert!(!path.exists());
+        workspace
+            .put_back_asked(&path, &Before::Nothing)
+            .expect("already gone counts as removed");
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10: the read a rewind makes of what a path holds now, to compare with what it kept,
+    /// does not follow a directory on the way that is replaced by a link to a directory outside
+    /// after the confinement. The regression it rejects: the file opened by the path the
+    /// confinement was asked about, which follows the link and answers the outside file's bytes.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_read_back_does_not_follow_a_directory_swapped_for_a_link_after_the_confinement() {
+        let (scratch, workspace) = read_with_sub_swapped("read-back-swapped");
+        let path = workspace.root().join("sub").join("f.txt");
+        let read = workspace.read_back(&path);
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        assert!(
+            read.is_err(),
+            "the read back answered through a directory swapped for a link: {read:?}"
+        );
+        std::fs::remove_dir_all(scratch).ok();
+
+        // Nothing swapped: the read back answers what the file holds.
+        let scratch = crate::testutil::scratch_dir("read-back-unswapped");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(scratch.join("sub")).expect("project");
+        std::fs::write(scratch.join("sub").join("f.txt"), b"inside\n").expect("file");
+        let workspace = Workspace::new(&scratch).expect("workspace");
+        let path = workspace.root().join("sub").join("f.txt");
+        assert_eq!(workspace.read_back(&path).expect("read"), b"inside\n");
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// A project holding `sub/<file>` and a directory outside holding a file of the same name,
+    /// with `inside` and `outside` as their bytes, and a workspace whose hook replaces `sub` with a
+    /// link to the outside directory the first time `sub/<file>` is named on the way to an open.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn sub_swapped(name: &str, file: &str, inside: &str, outside: &str) -> (PathBuf, Workspace) {
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        let (project, elsewhere) = (scratch.join("project"), scratch.join("outside"));
+        std::fs::create_dir_all(project.join("sub")).expect("project");
+        std::fs::create_dir_all(&elsewhere).expect("outside");
+        std::fs::write(project.join("sub").join(file), inside).expect("inside");
+        std::fs::write(elsewhere.join(file), outside).expect("outside file");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let sub = project.join("sub");
+        let named = format!("sub/{file}");
+        workspace.hold_descents(move |at| {
+            if at == named && !sub.is_symlink() {
+                std::fs::remove_dir_all(&sub).expect("remove sub");
+                std::os::unix::fs::symlink(&elsewhere, &sub).expect("link sub");
+            }
+        });
+        (scratch, workspace)
+    }
+
+    /// A policy that may read and write and that vouches for every path in `workspace`.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn writing_policy<'a>(
+        workspace: &Workspace,
+        sink: &'a mut bravebot_core::RecordingSink,
+    ) -> Policy<'a, bravebot_core::RecordingSink> {
+        use bravebot_core::file_authority::FileAuthority;
+        use bravebot_core::{CapabilitySet, ReleasePlan, Routing, TrustStore};
+        let mut trust = TrustStore::new(workspace.root());
+        trust.trust(".");
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "write beside a swap");
+        Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+            sink,
+        )
+        .expect("policy")
+        .with_file_authority(FileAuthority::new(trust))
+    }
+
+    /// TRUST-10: the `write_file` tool's write, whose directory on the way is replaced by a link
+    /// to a directory outside after the resolve, does not write through the link. The regression it
+    /// rejects: the bytes written by the resolved path, which follows the link and overwrites the
+    /// outside file.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_does_not_follow_a_directory_swapped_for_a_link_after_the_resolve() {
+        let (scratch, workspace) = sub_swapped("write-swapped", "f.txt", "inside\n", "outside\n");
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = writing_policy(&workspace, &mut sink);
+        let written = workspace.write_after_gates(
+            &mut policy,
+            "sub/f.txt".to_string(),
+            &Labelled::trusted("written\n".to_string()),
+            None,
+        );
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        assert_eq!(
+            std::fs::read_to_string(scratch.join("outside").join("f.txt")).ok(),
+            Some("outside\n".to_string()),
+            "the write changed the file outside: {written:?}"
+        );
+        assert!(written.is_err(), "the write answered {written:?}");
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10: a write whose body arrives in pieces, staged beside the destination and renamed
+    /// into place as `write_streamed_endorsed` does, does not make, fill or rename a file through a
+    /// directory on the way replaced by a link to a directory outside after the resolve. The
+    /// regression it rejects: the staged file made by path, which follows the link, and the rename
+    /// by path, which puts it over the outside file.
+    #[cfg(unix)]
+    #[test]
+    fn a_streamed_write_does_not_follow_a_directory_swapped_for_a_link_after_the_resolve() {
+        use std::io::Write as _;
+        let (scratch, workspace) =
+            sub_swapped("streamed-swapped", "f.txt", "inside\n", "outside\n");
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = writing_policy(&workspace, &mut sink);
+        let written = workspace.write_released(
+            &mut policy,
+            "sub/f.txt".to_string(),
+            bravebot_core::label::Label::trusted_public(),
+            None,
+            |resolved, _| {
+                let parent = resolved.parent().unwrap_or_else(|| Path::new("."));
+                let mut staged = Staged::create_in(parent)?;
+                staged.file().write_all(b"streamed\n")?;
+                staged.keep_as(resolved)
+            },
+        );
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        let outside = scratch.join("outside");
+        assert_eq!(
+            std::fs::read_to_string(outside.join("f.txt")).ok(),
+            Some("outside\n".to_string()),
+            "the streamed write changed the file outside: {written:?}"
+        );
+        let left = std::fs::read_dir(&outside).map_or(0, Iterator::count);
+        assert_eq!(left, 1, "the streamed write left a file outside");
+        assert!(written.is_err(), "the streamed write answered {written:?}");
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10, READ-5: an attachment whose directory on the way is replaced by a link to a
+    /// directory outside after the resolve is not read through the link. The regression it
+    /// rejects: the length and the bytes read by the resolved path, which follow the link and carry
+    /// the outside file's bytes.
+    #[cfg(unix)]
+    #[test]
+    fn an_attachment_does_not_follow_a_directory_swapped_for_a_link_after_the_resolve() {
+        let (scratch, workspace) = sub_swapped(
+            "attachment-swapped",
+            "f.pdf",
+            "inside\n",
+            "outside secret\n",
+        );
+        let read = workspace.attachment_text("sub/f.pdf", bravebot_core::vetting::PDF);
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        assert!(
+            read.is_err(),
+            "the attachment was read through a directory swapped for a link: {read:?}"
+        );
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10, MAP-1: a file the repository map walked, whose directory is replaced by a link to
+    /// a directory outside before the file is opened, contributes nothing from outside. The
+    /// regression it rejects: the size and the text read by path, which follow the link and put the
+    /// outside file's declarations in the map.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_repo_map_does_not_follow_a_directory_swapped_for_a_link_after_the_walk() {
+        let (scratch, workspace) = sub_swapped(
+            "repo-map-swapped",
+            "f.rs",
+            "pub fn inside_only() {}\n",
+            "pub fn outside_secret() {}\n",
+        );
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = reading_policy(&workspace, &mut sink);
+        let map = workspace
+            .repo_map(&mut policy, &Labelled::trusted(".".to_string()), 10_000)
+            .expect("map");
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        let proof = policy.authorise_content_release("test", "map");
+        let body = map.declassify(&proof).body;
+        assert!(
+            !body.contains("outside_secret"),
+            "the map read the file outside: {body}"
+        );
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// TRUST-10, SEARCH-13: a file the search walked, whose directory is replaced by a link to a
+    /// directory outside before the file is opened, contributes no match from outside. The
+    /// regression it rejects: the file read by path, which follows the link and returns the
+    /// outside file's matching line.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_search_does_not_follow_a_directory_swapped_for_a_link_after_the_walk() {
+        let (scratch, workspace) = sub_swapped(
+            "search-swapped",
+            "f.txt",
+            "inside only\n",
+            "outside secret\n",
+        );
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = reading_policy(&workspace, &mut sink);
+        let needles = [Labelled::trusted("secret".to_string())];
+        let found = workspace
+            .grep(
+                &mut policy,
+                &needles,
+                &Labelled::trusted(".".to_string()),
+                None,
+                true,
+                1,
+            )
+            .expect("search");
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        let proof = policy.authorise_display_release("test inspects the search");
+        let matches = found.declassify(&proof).matches;
+        assert!(
+            matches.iter().all(|found| !found.text.contains("secret")),
+            "the search read the file outside: {:?}",
+            matches.iter().map(|found| &found.text).collect::<Vec<_>>()
+        );
+        std::fs::remove_dir_all(scratch).ok();
     }
 }

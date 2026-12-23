@@ -41,7 +41,11 @@ Keep spoken replies concise, natural, and conversational. \
 You do not directly access files, terminals, or the web. Whenever the user asks you to read or \
 edit files, search a codebase, run commands, fetch URLs, or perform any task requiring tools, \
 call the `run_task` tool with a clear, self-contained description of what the user asked for, \
-then concisely summarize the result aloud when it finishes.";
+then concisely summarize the result aloud when it finishes. \
+Put the user's own words into the task rather than a paraphrase of them. \
+A task keeps running while you talk: if the user asks you to stop, cancel or change it, call the \
+`cancel_task` tool, and then `run_task` again with the new task if there is one. \
+Status sentences from bravebot arrive while a task runs: tell the user what they say.";
 
 /// Which voice-to-voice backend protocol to speak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

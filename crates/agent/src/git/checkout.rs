@@ -204,7 +204,7 @@ impl Settings {
             eol: None,
             symlinks: cfg!(unix),
         };
-        let bytes = read_if_present(&git_dir.join("config"))?.unwrap_or_default();
+        let bytes = read_if_present(git_dir, "config")?.unwrap_or_default();
         let entries = parse_config(&bytes).ok_or(Declined::Format)?;
         for entry in entries {
             if entry.subsection.is_some() {
@@ -528,9 +528,33 @@ pub(super) fn make_for(
     bound: Bound,
     windows: bool,
 ) -> Result<Made, Refused> {
+    make_with(
+        (git_dir, target, id),
+        (withheld, trusted),
+        bound,
+        windows,
+        &mut |_| {},
+    )
+}
+
+/// Which paths a checkout withholds and which it trusts, as [`make`] takes them.
+type Judges<'a> = (&'a dyn Fn(&str) -> bool, &'a dyn Fn(&str) -> bool);
+
+/// [`make`] that calls `before_put` with the path of each entry after the directory it goes in was
+/// opened and before the entry is created there.
+///
+/// Production passes a function that does nothing. A test passes one that replaces a directory of
+/// the checkout with a link, as a program writing in the checkout could.
+pub(super) fn make_with(
+    (git_dir, target, id): (&Path, &Path, &str),
+    (withheld, trusted): Judges<'_>,
+    bound: Bound,
+    windows: bool,
+    before_put: &mut dyn FnMut(&Path),
+) -> Result<Made, Refused> {
     let repo = Repository::open(git_dir)?;
     let settings = Settings::read_for(git_dir, windows)?;
-    if let Some(bytes) = read_if_present(&git_dir.join("info").join("attributes"))?
+    if let Some(bytes) = read_if_present(git_dir, "info/attributes")?
         && let Some(found) = conversion(&bytes, settings.text_converts())
     {
         return Err(Refused::Converts(found));
@@ -552,14 +576,9 @@ pub(super) fn make_for(
         let _ = std::fs::remove_dir_all(target);
         return Err(refused);
     }
-    let made = Writing {
-        repo: &repo,
-        target,
-        settings: &settings,
-        trusted,
-        dirs: HashSet::new(),
-    };
-    if let Err(refused) = made.write(&planned, &admin, commit) {
+    let written = Writing::new(&repo, target, &settings, trusted, before_put)
+        .and_then(|made| made.write(&planned, &admin, commit));
+    if let Err(refused) = written {
         let _ = std::fs::remove_dir_all(target);
         let _ = std::fs::remove_dir_all(&admin);
         return Err(refused);
@@ -877,6 +896,11 @@ const CARRYING: &str = ".bravebot-carrying";
 /// that place is replaced. Each directory on the way is made, at the mode a checkout's directories
 /// have, or found to be a directory and not a link, and every name on the way is held to what a
 /// checkout's own names are held to, before anything is made.
+///
+/// On Unix every directory on the way is opened from the one above it without following a link,
+/// and the file is made, moved and removed relative to the directory that holds it, so a directory
+/// replaced by a link after it was checked is refused rather than written through. Elsewhere the
+/// writes are made by path, and such a link is followed (CHECKOUT-23, Known costs).
 pub fn carry(
     target: &Path,
     relative: &str,
@@ -884,13 +908,197 @@ pub fn carry(
     executable: bool,
     limit: u64,
 ) -> Result<u64, Carry> {
+    carry_with(target, relative, source, executable, limit, &mut |_| {})
+}
+
+/// [`carry`] that calls `before_open` with the path of each directory on the way after it is
+/// checked and before it is entered, and with the file's path before it is written. Production
+/// passes a function that does nothing; a test passes one that puts a link in a directory's place.
+pub(crate) fn carry_with(
+    target: &Path,
+    relative: &str,
+    source: &mut impl std::io::Read,
+    executable: bool,
+    limit: u64,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<u64, Carry> {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let parts: Vec<&str> = relative.split('/').collect();
+    for part in &parts {
+        check_name(part.as_bytes(), cfg!(windows)).map_err(Carry::Name)?;
+    }
+    let beside = format!(
+        "{CARRYING}-{}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    );
+    let Some((last, on_the_way)) = parts.split_last() else {
+        return Err(Carry::InTheWay);
+    };
+    #[cfg(unix)]
+    {
+        carry_beneath(
+            target,
+            on_the_way,
+            last,
+            &beside,
+            source,
+            (executable, limit),
+            before_open,
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (on_the_way, last);
+        carry_by_path(
+            target,
+            &parts,
+            &beside,
+            source,
+            executable,
+            limit,
+            before_open,
+        )
+    }
+}
+
+/// What is at `name` in the directory open as `held`, read without following a link.
+#[cfg(unix)]
+fn kind_at(
+    held: &rustix::fd::OwnedFd,
+    name: &str,
+) -> Result<rustix::fs::FileType, rustix::io::Errno> {
+    rustix::fs::statat(held, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+        .map(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode))
+}
+
+/// The directory `name` in the one open as `held`, refused where a link stands there.
+#[cfg(unix)]
+fn enter(held: &rustix::fd::OwnedFd, name: &str) -> Result<rustix::fd::OwnedFd, Carry> {
+    use rustix::fs::OFlags;
+    rustix::fs::openat(
+        held,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| Carry::Unwritable)
+}
+
+/// [`carry_with`] on Unix, through directory descriptors held from `target` down.
+#[cfg(unix)]
+fn carry_beneath(
+    target: &Path,
+    on_the_way: &[&str],
+    last: &str,
+    beside: &str,
+    source: &mut impl std::io::Read,
+    (executable, limit): (bool, u64),
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<u64, Carry> {
+    let mut chain =
+        vec![bravebot_sandbox::beneath::directory(target).map_err(|_| Carry::Unwritable)?];
+    // The depth of each directory made here, which is also the index in `chain` of the one above it.
+    let mut made: Vec<usize> = Vec::new();
+    let done = carry_steps(
+        (&mut chain, &mut made),
+        target,
+        (on_the_way, last, beside),
+        source,
+        (executable, limit),
+        before_open,
+    );
+    if done.is_err() {
+        for depth in made.iter().rev() {
+            if let (Some(parent), Some(name)) = (chain.get(*depth), on_the_way.get(*depth)) {
+                rustix::fs::unlinkat(parent, *name, rustix::fs::AtFlags::REMOVEDIR).ok();
+            }
+        }
+    }
+    done
+}
+
+/// The steps of [`carry_beneath`]: each directory it opens is pushed on `chain`, and the depth of
+/// each one it makes on `made`, so the caller can take the made ones out again where a step fails.
+#[cfg(unix)]
+fn carry_steps(
+    (chain, made): (&mut Vec<rustix::fd::OwnedFd>, &mut Vec<usize>),
+    target: &Path,
+    (on_the_way, last, beside): (&[&str], &str, &str),
+    source: &mut impl std::io::Read,
+    (executable, limit): (bool, u64),
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<u64, Carry> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+    use rustix::io::Errno;
+    let mut at = target.to_path_buf();
+    for (depth, part) in on_the_way.iter().enumerate() {
+        at.push(part);
+        let parent = chain.last().ok_or(Carry::Unwritable)?;
+        match kind_at(parent, part) {
+            Ok(FileType::Directory) => {}
+            Ok(_) => return Err(Carry::InTheWay),
+            Err(Errno::NOENT) => {
+                rustix::fs::mkdirat(parent, *part, Mode::from_raw_mode(0o700))
+                    .map_err(|_| Carry::Unwritable)?;
+                made.push(depth);
+            }
+            Err(_) => return Err(Carry::Unwritable),
+        }
+        before_open(&at);
+        let child = enter(parent, part)?;
+        chain.push(child);
+    }
+    let parent = chain.last().ok_or(Carry::Unwritable)?;
+    match kind_at(parent, last) {
+        Ok(FileType::Directory) => return Err(Carry::InTheWay),
+        Ok(_) | Err(Errno::NOENT) => {}
+        Err(_) => return Err(Carry::Unwritable),
+    }
+    at.push(last);
+    before_open(&at);
+    let mut file = std::fs::File::from(
+        rustix::fs::openat(
+            parent,
+            beside,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(if executable { 0o700 } else { 0o600 }),
+        )
+        .map_err(|_| Carry::Unwritable)?,
+    );
+    let copied = std::io::copy(
+        &mut std::io::Read::take(&mut *source, limit.saturating_add(1)),
+        &mut file,
+    );
+    drop(file);
+    let moved = match copied {
+        Ok(copied) if copied > limit => Err(Carry::TooMuch),
+        Ok(copied) => rustix::fs::renameat(parent, beside, parent, last)
+            .map(|()| copied)
+            .map_err(|_| Carry::Unwritable),
+        Err(_) => Err(Carry::Unwritable),
+    };
+    if moved.is_err() {
+        rustix::fs::unlinkat(parent, beside, AtFlags::empty()).ok();
+    }
+    moved
+}
+
+/// [`carry_with`] where no directory descriptor can be held: by path.
+#[cfg(not(unix))]
+fn carry_by_path(
+    target: &Path,
+    parts: &[&str],
+    beside: &str,
+    source: &mut impl std::io::Read,
+    executable: bool,
+    limit: u64,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<u64, Carry> {
     let mut at = target.to_path_buf();
     // Made only after every name on the way is checked, so a refused name leaves no directory.
     let mut missing = Vec::new();
     for (index, part) in parts.iter().enumerate() {
-        check_name(part.as_bytes(), cfg!(windows)).map_err(Carry::Name)?;
         at.push(part);
         let last = index + 1 == parts.len();
         if !missing.is_empty() {
@@ -902,7 +1110,7 @@ pub fn carry(
         match std::fs::symlink_metadata(&at) {
             Ok(found) if last && !found.file_type().is_dir() => {}
             Ok(found) if !found.file_type().is_dir() || last => return Err(Carry::InTheWay),
-            Ok(_) => {}
+            Ok(_) => before_open(&at),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if !last {
                     missing.push(at.clone());
@@ -917,11 +1125,8 @@ pub fn carry(
         .try_for_each(|directory| create_dir(directory).map(|()| made.push(directory.clone())))
         .map_err(|_| Carry::Unwritable)
         .and_then(|()| {
-            let beside = at.with_file_name(format!(
-                "{CARRYING}-{}-{}",
-                std::process::id(),
-                COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            ));
+            let beside = at.with_file_name(beside);
+            before_open(&at);
             let copied = new_file(&beside, executable).and_then(|mut file| {
                 std::io::copy(
                     &mut std::io::Read::take(&mut *source, limit.saturating_add(1)),
@@ -953,7 +1158,83 @@ pub fn carry(
 ///
 /// Nothing is followed: a link on the way, or a directory where the file is, is left alone and
 /// refused. A path the checkout does not hold is not an error, since it is already as asked.
+///
+/// On Unix each directory on the way is opened from the one above it without following a link,
+/// and the file and the emptied directories are removed relative to the directory that holds
+/// them, so a directory replaced by a link after it was checked is refused rather than removed
+/// through. Elsewhere they are removed by path, and such a link is followed (CHECKOUT-23, Known
+/// costs).
 pub fn uncarry(target: &Path, relative: &str) -> Result<bool, Carry> {
+    uncarry_with(target, relative, &mut |_| {})
+}
+
+/// [`uncarry`] that calls `before_open` with the path of each directory on the way after it is
+/// checked and before it is entered, and with the file's path before it is removed.
+pub(crate) fn uncarry_with(
+    target: &Path,
+    relative: &str,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<bool, Carry> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{AtFlags, FileType};
+        use rustix::io::Errno;
+        let parts: Vec<&str> = relative.split('/').collect();
+        for part in &parts {
+            check_name(part.as_bytes(), cfg!(windows)).map_err(Carry::Name)?;
+        }
+        let Some((last, on_the_way)) = parts.split_last() else {
+            return Ok(false);
+        };
+        let mut at = target.to_path_buf();
+        let mut chain =
+            vec![bravebot_sandbox::beneath::directory(target).map_err(|_| Carry::Unwritable)?];
+        for part in on_the_way {
+            at.push(part);
+            let parent = chain.last().ok_or(Carry::Unwritable)?;
+            match kind_at(parent, part) {
+                Ok(FileType::Directory) => {}
+                Ok(_) => return Err(Carry::InTheWay),
+                Err(Errno::NOENT) => return Ok(false),
+                Err(_) => return Err(Carry::Unwritable),
+            }
+            before_open(&at);
+            let child = enter(parent, part)?;
+            chain.push(child);
+        }
+        let parent = chain.last().ok_or(Carry::Unwritable)?;
+        match kind_at(parent, last) {
+            Ok(FileType::Directory) => return Err(Carry::InTheWay),
+            Ok(_) => {}
+            Err(Errno::NOENT) => return Ok(false),
+            Err(_) => return Err(Carry::Unwritable),
+        }
+        at.push(last);
+        before_open(&at);
+        rustix::fs::unlinkat(parent, *last, AtFlags::empty()).map_err(|_| Carry::Unwritable)?;
+        // Directories only this file held go with it, as they would from a working directory it
+        // was deleted from. One that holds anything else stays, and the checkout itself is never
+        // removed: `chain` without its last entry holds each directory above one on the way.
+        for (above, name) in chain.iter().rev().skip(1).zip(on_the_way.iter().rev()) {
+            if rustix::fs::unlinkat(above, *name, AtFlags::REMOVEDIR).is_err() {
+                break;
+            }
+        }
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        uncarry_by_path(target, relative, before_open)
+    }
+}
+
+/// [`uncarry_with`] where no directory descriptor can be held: by path.
+#[cfg(not(unix))]
+fn uncarry_by_path(
+    target: &Path,
+    relative: &str,
+    before_open: &mut dyn FnMut(&Path),
+) -> Result<bool, Carry> {
     let mut at = target.to_path_buf();
     let mut parts = relative.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -962,6 +1243,7 @@ pub fn uncarry(target: &Path, relative: &str) -> Result<bool, Carry> {
         let last = parts.peek().is_none();
         match std::fs::symlink_metadata(&at) {
             Ok(found) if last && !found.file_type().is_dir() => {
+                before_open(&at);
                 remove_entry(&at, &found)?;
                 // Directories only this file held go with it, as they would from a working
                 // directory it was deleted from. One that holds anything else stays.
@@ -975,7 +1257,7 @@ pub fn uncarry(target: &Path, relative: &str) -> Result<bool, Carry> {
                 return Ok(true);
             }
             Ok(found) if !found.file_type().is_dir() || last => return Err(Carry::InTheWay),
-            Ok(_) => {}
+            Ok(_) => before_open(&at),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(_) => return Err(Carry::Unwritable),
         }
@@ -985,6 +1267,7 @@ pub fn uncarry(target: &Path, relative: &str) -> Result<bool, Carry> {
 
 /// Remove the file or link `found` describes at `path`. A link to a directory is removed as a
 /// directory on Windows, where it is one.
+#[cfg(not(unix))]
 fn remove_entry(path: &Path, found: &std::fs::Metadata) -> Result<(), Carry> {
     std::fs::remove_file(path)
         .or_else(|error| match found.file_type().is_symlink() {
@@ -1074,6 +1357,12 @@ impl Size {
 /// No link is followed, so a link counts as itself and not as what it names, and a link in place
 /// of `target` is not measured at all. Nothing is decided from a name: a build directory is
 /// counted like any other, since that is where the size is.
+///
+/// On Unix each directory is listed from a descriptor opened beneath one held on `target`, one name
+/// at a time with no link followed, so a directory replaced by a link after its parent listed it,
+/// which a stage can do to a checkout in the system temporary directory (CHECKOUT-6), is not
+/// measured and the size is a lower bound. Elsewhere each directory is listed by path, and such a
+/// link is followed.
 pub fn size(target: &Path, deadline: Instant) -> Size {
     let mut size = Size {
         bytes: 0,
@@ -1083,7 +1372,53 @@ pub fn size(target: &Path, deadline: Instant) -> Size {
         size.whole = false;
         return size;
     }
+    #[cfg(unix)]
+    measure_beneath(target, deadline, &mut size);
+    #[cfg(not(unix))]
+    measure_by_path(target, deadline, &mut size);
+    size
+}
+
+/// [`size`] on Unix. A file with two names is counted once, since a build hard-links what it
+/// produces, and each entry counts the blocks given it, which is what `du` counts.
+#[cfg(unix)]
+fn measure_beneath(target: &Path, deadline: Instant, size: &mut Size) {
+    use bravebot_sandbox::beneath::Listed;
+    use rustix::fs::FileType;
     let mut counted = HashSet::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        #[cfg(test)]
+        super::status::before_listing(&relative.to_string_lossy());
+        let Ok((listed, entries)) = Listed::beneath(target, &relative)
+            .and_then(|listed| listed.entries().map(|entries| (listed, entries)))
+        else {
+            size.whole = false;
+            continue;
+        };
+        for (name, _) in entries {
+            if Instant::now() >= deadline {
+                size.whole = false;
+                return;
+            }
+            let Ok(found) = listed.stat(&name) else {
+                size.whole = false;
+                continue;
+            };
+            if FileType::from_raw_mode(found.st_mode) == FileType::Directory {
+                pending.push(relative.join(&name));
+            } else if found.st_nlink >= 2 && !counted.insert((found.st_dev, found.st_ino)) {
+                continue;
+            }
+            let blocks = u64::try_from(found.st_blocks).unwrap_or(0);
+            size.bytes = size.bytes.saturating_add(blocks.saturating_mul(512));
+        }
+    }
+}
+
+/// [`size`] where no descriptor can be held: each directory is listed by path.
+#[cfg(not(unix))]
+fn measure_by_path(target: &Path, deadline: Instant, size: &mut Size) {
     let mut pending = vec![target.to_path_buf()];
     while let Some(directory) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&directory) else {
@@ -1093,9 +1428,9 @@ pub fn size(target: &Path, deadline: Instant) -> Size {
         for entry in entries {
             if Instant::now() >= deadline {
                 size.whole = false;
-                return size;
+                return;
             }
-            // `DirEntry::metadata` does not follow a link, on Unix or on Windows.
+            // `DirEntry::metadata` does not follow a link.
             let Ok((path, meta)) = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?)))
             else {
                 size.whole = false;
@@ -1103,38 +1438,10 @@ pub fn size(target: &Path, deadline: Instant) -> Size {
             };
             if meta.is_dir() {
                 pending.push(path);
-            } else if !first_name(&meta, &mut counted) {
-                continue;
             }
-            size.bytes = size.bytes.saturating_add(on_disk(&meta));
+            size.bytes = size.bytes.saturating_add(meta.len());
         }
     }
-    size
-}
-
-/// Whether this is the first of a file's names the walk has met. A build hard-links what it
-/// produces, so counting each name would count those bytes twice.
-#[cfg(unix)]
-fn first_name(meta: &std::fs::Metadata, counted: &mut HashSet<(u64, u64)>) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    meta.nlink() < 2 || counted.insert((meta.dev(), meta.ino()))
-}
-
-#[cfg(not(unix))]
-fn first_name(_meta: &std::fs::Metadata, _counted: &mut HashSet<(u64, u64)>) -> bool {
-    true
-}
-
-/// The bytes a file takes on disk: the blocks given it, which is what `du` counts.
-#[cfg(unix)]
-fn on_disk(meta: &std::fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt as _;
-    meta.blocks().saturating_mul(512)
-}
-
-#[cfg(not(unix))]
-fn on_disk(meta: &std::fs::Metadata) -> u64 {
-    meta.len()
 }
 
 fn taken_or(error: std::io::Error, taken: Refused) -> Refused {
@@ -1161,11 +1468,30 @@ fn create_dir(path: &Path) -> std::io::Result<()> {
 
 /// A file created rather than adopted, readable by its owner alone, and runnable by its owner
 /// where `executable`, since the owner's execute bit is the one git compares.
+#[cfg(not(unix))]
 fn create_file(path: &Path, executable: bool, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     new_file(path, executable)?.write_all(bytes)
 }
 
+/// [`new_file`] for `name` in the directory open as `held`, refused where anything, a link
+/// included, is already there.
+#[cfg(unix)]
+fn new_file_at(
+    held: &rustix::fd::OwnedFd,
+    name: &str,
+    executable: bool,
+) -> std::io::Result<std::fs::File> {
+    use rustix::fs::{Mode, OFlags};
+    Ok(std::fs::File::from(rustix::fs::openat(
+        held,
+        name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(if executable { 0o700 } else { 0o600 }),
+    )?))
+}
+
+#[cfg(not(unix))]
 fn new_file(path: &Path, executable: bool) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -1178,17 +1504,8 @@ fn new_file(path: &Path, executable: bool) -> std::io::Result<std::fs::File> {
 
 /// A link to `target`, which carries its own path's label, so whether one can be made does not
 /// rest on what it holds: a NUL, which no link holds, is written as `_`, and on Windows bytes that
-/// are not UTF-8 as U+FFFD.
-#[cfg(unix)]
-fn create_link(target: &[u8], path: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let target: Vec<u8> = target
-        .iter()
-        .map(|b| if *b == 0 { b'_' } else { *b })
-        .collect();
-    std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&target), path)
-}
-
+/// are not UTF-8 as U+FFFD. On Unix [`Writing::put`] makes the link beneath the checkout's
+/// descriptor in the same way.
 #[cfg(windows)]
 fn create_link(target: &[u8], path: &Path) -> std::io::Result<()> {
     let target = String::from_utf8_lossy(target).replace('\0', "_");
@@ -1198,10 +1515,16 @@ fn create_link(target: &[u8], path: &Path) -> std::io::Result<()> {
 struct Writing<'a> {
     repo: &'a Repository,
     target: &'a Path,
+    /// The checkout's directory, held open so that each entry is created beneath it one name at a
+    /// time and a directory of the checkout replaced with a link is refused rather than written
+    /// through (CHECKOUT-23).
+    #[cfg(unix)]
+    held: rustix::fd::OwnedFd,
     settings: &'a Settings,
     trusted: &'a dyn Fn(&str) -> bool,
     /// Directories this checkout created, as the tree spells them.
     dirs: HashSet<String>,
+    before_put: &'a mut dyn FnMut(&Path),
 }
 
 /// One index entry: a path, the mode the tree gives it and the stat data of what was written.
@@ -1213,7 +1536,26 @@ struct Row<'a> {
     skip_worktree: bool,
 }
 
-impl Writing<'_> {
+impl<'a> Writing<'a> {
+    fn new(
+        repo: &'a Repository,
+        target: &'a Path,
+        settings: &'a Settings,
+        trusted: &'a dyn Fn(&str) -> bool,
+        before_put: &'a mut dyn FnMut(&Path),
+    ) -> Result<Self, Refused> {
+        Ok(Writing {
+            repo,
+            target,
+            #[cfg(unix)]
+            held: bravebot_sandbox::beneath::hold(target).map_err(|_| Refused::Unwritable)?,
+            settings,
+            trusted,
+            dirs: HashSet::new(),
+            before_put,
+        })
+    }
+
     fn write(mut self, planned: &[Planned], admin: &Path, commit: ObjectId) -> Result<(), Refused> {
         let mut rows = Vec::with_capacity(planned.len());
         for entry in planned {
@@ -1252,20 +1594,93 @@ impl Writing<'_> {
         std::fs::write(admin.join("commondir"), "../..\n").map_err(unwritable)?;
         std::fs::write(admin.join("gitdir"), format!("{checkout}/.git\n")).map_err(unwritable)?;
         std::fs::write(admin.join("index"), index(&rows)?).map_err(unwritable)?;
-        create_file(
-            &self.target.join(".git"),
-            false,
-            format!("gitdir: {entry}\n").as_bytes(),
-        )
-        .map_err(unwritable)
+        let gitdir = format!("gitdir: {entry}\n");
+        #[cfg(unix)]
+        {
+            use std::io::Write as _;
+            new_file_at(&self.held, ".git", false)
+                .and_then(|mut file| file.write_all(gitdir.as_bytes()))
+                .map_err(unwritable)
+        }
+        #[cfg(not(unix))]
+        create_file(&self.target.join(".git"), false, gitdir.as_bytes()).map_err(unwritable)
+    }
+
+    /// Write one entry and the directories above it beneath the checkout's descriptor, answering
+    /// the stat data of what was written, or `None` for a submodule's empty directory.
+    ///
+    /// Each directory is created and then opened relative to the one above it without following a
+    /// link, so a directory replaced with a link after it was made is refused, and nothing is
+    /// created through it.
+    #[cfg(unix)]
+    fn put(&mut self, entry: &Planned) -> Result<Option<Stat>, Refused> {
+        use rustix::fs::{AtFlags, Mode, OFlags};
+        let folded = || Refused::Name(Name::Folded);
+        let taken = |error: rustix::io::Errno| taken_or(error.into(), folded());
+        let (directories, name) = match entry.path.rsplit_once('/') {
+            Some((directories, name)) => (Some(directories), name),
+            None => (None, entry.path.as_str()),
+        };
+        let mut opened: Option<rustix::fd::OwnedFd> = None;
+        let mut spelled = String::new();
+        for part in directories.into_iter().flat_map(|d| d.split('/')) {
+            if !spelled.is_empty() {
+                spelled.push('/');
+            }
+            spelled.push_str(part);
+            let parent = opened.as_ref().unwrap_or(&self.held);
+            if self.dirs.insert(spelled.clone()) {
+                rustix::fs::mkdirat(parent, part, Mode::from_raw_mode(0o700)).map_err(taken)?;
+            }
+            let next = rustix::fs::openat(
+                parent,
+                part,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|_| Refused::Unwritable)?;
+            opened = Some(next);
+        }
+        let parent = opened.as_ref().unwrap_or(&self.held);
+        (self.before_put)(&self.target.join(&entry.path));
+        match entry.kind {
+            EntryKind::Commit => {
+                rustix::fs::mkdirat(parent, name, Mode::from_raw_mode(0o700)).map_err(taken)?;
+                Ok(None)
+            }
+            EntryKind::Link if self.settings.symlinks => {
+                let blob = self.repo.object(&entry.id, Kind::Blob)?;
+                let target: Vec<u8> = blob
+                    .iter()
+                    .map(|b| if *b == 0 { b'_' } else { *b })
+                    .collect();
+                rustix::fs::symlinkat(target.as_slice(), parent, name).map_err(taken)?;
+                let found = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
+                    .map_err(|_| Refused::Unwritable)?;
+                Ok(Some(Stat::of_stat(&found)))
+            }
+            kind => {
+                use std::io::Write as _;
+                let blob = self.repo.object(&entry.id, Kind::Blob)?;
+                let mut file = new_file_at(parent, name, kind == EntryKind::BlobExecutable)
+                    .map_err(|e| taken_or(e, folded()))?;
+                file.write_all(&blob).map_err(|_| Refused::Unwritable)?;
+                let meta = file.metadata().map_err(|_| Refused::Unwritable)?;
+                Ok(Some(Stat::of(&meta)))
+            }
+        }
     }
 
     /// Write one entry and the directories above it, answering the stat data of what was written,
-    /// or `None` for a submodule's empty directory.
+    /// or `None` for a submodule's empty directory. By path: a directory of the checkout replaced
+    /// with a link after it was made is written through (CHECKOUT-23, Known costs "The open race is
+    /// closed on Unix alone").
+    #[cfg(not(unix))]
     fn put(&mut self, entry: &Planned) -> Result<Option<Stat>, Refused> {
         let folded = || Refused::Name(Name::Folded);
         self.parents(&entry.path)?;
         let path = self.target.join(&entry.path);
+        (self.before_put)(&path);
         match entry.kind {
             EntryKind::Commit => create_dir(&path).map_err(|e| taken_or(e, folded()))?,
             EntryKind::Link if self.settings.symlinks => {
@@ -1286,6 +1701,7 @@ impl Writing<'_> {
     }
 
     /// Create each directory above `path` not yet created, refusing one something already holds.
+    #[cfg(not(unix))]
     fn parents(&mut self, path: &str) -> Result<(), Refused> {
         let mut at = 0;
         while let Some(slash) = path[at..].find('/') {

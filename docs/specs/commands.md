@@ -2509,7 +2509,7 @@ mistyped word is visible.
 `verified-by: bravebot_tui::app::tests::commands_effort::a_level_picked_on_a_chatgpt_account_says_the_sentence_of_the_scope_it_was_picked_in`
 
 <a id="CMD-36"></a>
-### CMD-36: a task a voice model hands over runs only after a keypress, is labelled as that model's words, and its reply goes back capped through a one-slot release plan
+### CMD-36: a task a voice model hands over runs only after a keypress, is labelled as that model's words, carries the person's transcribed words, can be cancelled and reported on by voice, and its reply goes back capped through a one-slot release plan
 
 In voice mode the voice model may hand the planner a task. The words come from a model working on
 microphone audio, and the audio need not have come from the person at the keyboard, so the program
@@ -2524,14 +2524,43 @@ one waits is declined the same way. A declined task starts no turn, writes nothi
 to the transcript, and is answered to the voice model with a fixed sentence the program wrote, so the
 voice session leaves its waiting state.
 
+The question shows, and a confirmed task's turn is begun with, the task as the voice model wrote it
+followed by the tail of the conversation as the voice session heard it: the person's lines as the
+speech service transcribed them and the voice model's own lines, each labelled by the event it came
+from, under a heading that says the words came from audio, were not typed and may not be the
+person's. The tail is at most 4096 characters, oldest lines dropped first, and says when earlier
+words were left out. The count reads no word. The tail is part of the same message, so it takes the
+label and the record of the task and routes nothing.
+
+While a task runs, microphone audio still goes to the voice model unless the person muted it, so
+the person can speak to it. The voice model has a `cancel_task` tool. A call to it stops the turn
+the task began, as the stop key does, and no other turn: the program decides from the call and from
+its own record of which turn that is, and the call is answered with a sentence the program wrote. A
+call made while no task runs is answered that nothing is running, and one made while a task waits to
+be asked about drops that task and answers both calls. A second `run_task` call while a task runs is
+answered that the program is busy and starts nothing. A `run_task` call made during a turn the person
+typed is answered that the program is busy, starts nothing, and is answered as the call's completion so
+the voice session leaves its waiting state. While a task runs the program has the voice
+model tell the person, with sentences it wrote, how long the task has run, and that a question is
+waiting on the screen when one is. Those sentences hold nothing the task read or the question
+asked. They are sent when no response is being generated and the person is not speaking, and at
+least 2 seconds after the previous one. Sentences waiting together are sent as one. At most eight
+are held, and the oldest is dropped beyond that. A tool
+result is sent when no response is being generated, whether or not the person is speaking, so a
+speech-stopped event that never arrives cannot leave a call unanswered. The voice session's events
+are drained on every frame of the turn and not only between turns.
+
+The stopped turn of a voice task never puts the voice model's words in the box.
+
 A confirmed task begins a turn that is not the person's typing. A `@path` in it vouches for no
 file, as in a line the driver wrote. The trail records its character count and that it was spoken
 to a voice model and confirmed by the person, and not what it says. The request view labels the
 message as a voice model's words from audio, confirmed by the person, and not as `typed` or as the
 program's own `driver` sentence.
 
-The reply that goes back to the voice model is the planner's last answer of the turn, which can hold
-content the planner read. At most 2000 characters of it are sent, followed by a fixed notice when
+The reply that goes back to the voice model is the planner's last answer of the task's own turn,
+and not a line the voice session recorded while it ran or the reply to a prompt that ran after it.
+It can hold content the planner read. At most 2000 characters of it are sent, followed by a fixed notice when
 there was more, and the cut counts characters and reads none of them. It passes through the voice
 session's own policy, whose release plan names one slot, `task_result`, so the gate records the
 release in the trail and refuses any other slot. Where the gate refuses, the voice model is sent a
@@ -2561,6 +2590,33 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_voice::session::a_task_result_is_released_through_the_plan_and_the_trail_records_it`
 `verified-by: bravebot_voice::session::a_task_result_outside_the_plan_is_refused_and_a_fixed_sentence_is_sent`
 `verified-by: bravebot_voice::session::a_task_result_is_withheld_when_the_session_has_no_policy`
+`verified-by: bravebot_tui::app::voice::the_planner_prompt_is_the_task_then_the_labelled_tail`
+`verified-by: bravebot_tui::app::voice::a_confirmed_voice_task_starts_the_turn_on_the_task_and_the_tail`
+`verified-by: bravebot_tui::app::voice::the_question_holds_the_tail_and_is_the_text_the_turn_starts_on`
+`verified-by: bravebot_tui::app::voice::a_typed_turn_after_a_voice_task_is_not_the_voice_task`
+`verified-by: bravebot_tui::app::voice::a_cancel_while_a_task_is_held_drops_it_and_answers_both_calls`
+`verified-by: bravebot_tui::app::voice::a_cancel_stops_the_turn_of_a_voice_task_and_no_other`
+`verified-by: bravebot_tui::app::voice::a_task_asked_for_while_one_runs_is_answered_busy_and_starts_nothing`
+`verified-by: bravebot_tui::app::voice::a_task_asked_for_during_a_typed_turn_ends_the_voice_session_wait`
+`verified-by: bravebot_tui::app::voice::the_summary_is_the_task_turns_own_reply_and_not_a_spoken_line_or_a_later_turn`
+`verified-by: bravebot_tui::state::voice::the_summary_is_the_last_reply_of_the_turn_and_not_its_narration`
+`verified-by: bravebot_tui::state::voice::a_line_typed_into_the_running_turn_does_not_end_the_summary_range`
+`verified-by: bravebot_voice::heard::the_tail_is_bounded_in_characters_and_keeps_the_newest_lines`
+`verified-by: bravebot_voice::heard::an_announcement_waits_for_a_quiet_moment_and_the_gap`
+`verified-by: bravebot_voice::heard::the_announcement_queue_is_bounded`
+`verified-by: bravebot_voice::heard::a_tool_result_goes_before_a_sentence_and_is_never_dropped`
+`verified-by: bravebot_voice::heard::a_result_goes_while_the_person_is_speaking_and_a_sentence_does_not`
+`verified-by: bravebot_voice::session::microphone_audio_is_forwarded_while_a_task_runs_and_not_while_muted`
+`verified-by: bravebot_voice::session::a_cancel_call_is_surfaced_and_a_status_sentence_is_sent`
+`verified-by: bravebot_voice::session::a_status_sentence_waits_for_the_active_response_to_end`
+`verified-by: bravebot_tui::app::voice::the_voice_model_is_told_how_long_a_voice_task_has_run_once_the_interval_passes`
+`verified-by: bravebot_tui::app::voice::nothing_is_said_about_a_voice_task_before_the_interval_has_passed`
+`verified-by: bravebot_tui::app::voice::a_typed_turn_is_not_reported_on_to_the_voice_model`
+`verified-by: bravebot_tui::app::voice::a_question_waiting_on_the_screen_is_said_to_the_voice_model_during_a_voice_task`
+`verified-by: bravebot_tui::app::voice::a_message_that_asks_nothing_is_not_said_to_the_voice_model`
+`verified-by: bravebot_tui::app::voice::the_stopped_turn_of_a_voice_task_never_puts_the_voice_models_words_in_the_box`
+`verified-by: bravebot_voice::openai::cancel_task_is_declared_and_its_call_is_read`
+`verified-by: bravebot_voice::openai::encodes_an_announcement_as_a_system_message_and_a_response_request`
 
 <a id="CMD-37"></a>
 ### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection

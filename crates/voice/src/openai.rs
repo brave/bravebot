@@ -28,6 +28,9 @@ use std::time::Duration;
 /// Name of the single handoff tool exposed to the voice model.
 pub const RUN_TASK_TOOL_NAME: &str = "run_task";
 
+/// Name of the tool the voice model calls to stop the task that is running.
+pub const CANCEL_TASK_TOOL_NAME: &str = "cancel_task";
+
 /// Path, on the realtime endpoint's origin, that mints an ephemeral client secret.
 pub const CLIENT_SECRETS_PATH: &str = "/v1/realtime/client_secrets";
 
@@ -517,6 +520,12 @@ pub fn build_session_update(config: &VoiceConfig) -> Value {
                         },
                         "required": ["task"]
                     }
+                },
+                {
+                    "type": "function",
+                    "name": CANCEL_TASK_TOOL_NAME,
+                    "description": "Stop the task bravebot is running now. Call it when the user asks to stop, cancel or change the running task; then call run_task with the new task if there is one.",
+                    "parameters": { "type": "object", "properties": {} }
                 }
             ],
             "tool_choice": "auto"
@@ -566,6 +575,17 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
                 })
             })
             .collect(),
+        ClientCommand::Announce(text) => vec![
+            json!({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "system",
+                    "content": [{ "type": "input_text", "text": text }]
+                }
+            }),
+            json!({ "type": "response.create" }),
+        ],
         ClientCommand::SendToolResult { call_id, output } => vec![
             json!({
                 "type": "conversation.item.create",
@@ -596,10 +616,13 @@ fn response_id_of(value: &Value) -> String {
 }
 
 fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
+    let call_id = field_str(value, "call_id").to_string();
+    if field_str(value, "name") == CANCEL_TASK_TOOL_NAME {
+        return (!call_id.is_empty()).then_some(ProviderEvent::CancelRequested { call_id });
+    }
     if field_str(value, "name") != RUN_TASK_TOOL_NAME {
         return None;
     }
-    let call_id = field_str(value, "call_id").to_string();
     let args_raw = value
         .get("arguments")
         .and_then(Value::as_str)
@@ -1137,6 +1160,57 @@ mod tests {
                 samples: vec![1, 2],
             })
         );
+    }
+
+    /// The session declares `cancel_task`, a call to it is read as a cancel request, and a cancel
+    /// call with no call id is refused.
+    ///
+    /// Rejects a session that declares no way to stop a task and a parser that drops the call.
+    #[test]
+    fn cancel_task_is_declared_and_its_call_is_read() {
+        let cfg = VoiceConfig {
+            provider: VoiceProviderKind::OpenAiRealtime,
+            endpoint: "wss://api.openai.com/v1/realtime".to_string(),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: Secret::new("sk-test"),
+            instructions: String::new(),
+        };
+        let tools = build_session_update(&cfg)["session"]["tools"].clone();
+        assert_eq!(tools[1]["name"], CANCEL_TASK_TOOL_NAME);
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.function_call_arguments.done","name":"cancel_task","call_id":"c9","arguments":"{}"}"#
+            )
+            .unwrap(),
+            Some(ProviderEvent::CancelRequested {
+                call_id: "c9".to_string()
+            })
+        );
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.function_call_arguments.done","name":"cancel_task","call_id":"","arguments":"{}"}"#
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    /// A status sentence is a system message the model is asked to say, followed by a request for a
+    /// response.
+    ///
+    /// Rejects an announcement sent as a tool result, which names a call that does not exist, and
+    /// one that does not ask for a response, which leaves it unspoken.
+    #[test]
+    fn encodes_an_announcement_as_a_system_message_and_a_response_request() {
+        let payloads = encode_client_command(ClientCommand::Announce("Still working.".to_string()));
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0]["type"], "conversation.item.create");
+        assert_eq!(payloads[0]["item"]["type"], "message");
+        assert_eq!(payloads[0]["item"]["role"], "system");
+        assert_eq!(payloads[0]["item"]["content"][0]["text"], "Still working.");
+        assert_eq!(payloads[1]["type"], "response.create");
     }
 
     #[test]

@@ -411,6 +411,10 @@ pub struct Output {
     /// Built from the roster's name and id and the label the policy layer gave the words, never from
     /// anything the receiver answered.
     pub message_sent: Option<crate::conversation::Composed>,
+    /// Whether this is text `vet_content` released to the planner, so the turn tags the result and
+    /// masking old tool results leaves it whole (COMPACT-18). Set by the tool from which call it
+    /// is, never from the text.
+    pub vetted_text: bool,
     /// The name of the tool the planner asked to have offered from the next round on: a built-in's
     /// own name (TOOL-8) or a server tool's wire name (SERVERS-16). Carried back because what is
     /// held back is the turn's to hold.
@@ -2221,6 +2225,8 @@ struct Produced {
     skill: Option<String>,
     /// The tag for a `message_session` result whose message was delivered (MSG-11).
     message_sent: Option<crate::conversation::Composed>,
+    /// Set where `vet_content` released text to the planner (COMPACT-18).
+    vetted_text: bool,
     /// The name of the built-in (TOOL-8) or the wire name of the server tool (SERVERS-16) the
     /// planner loaded, for the turn to offer.
     tool_loaded: Option<String>,
@@ -2300,6 +2306,7 @@ impl Produced {
             loaded: None,
             skill: None,
             message_sent: None,
+            vetted_text: false,
             tool_loaded: None,
             board: None,
             appended: false,
@@ -4295,6 +4302,7 @@ fn output_of(
         loaded: produced.loaded,
         skill: produced.skill,
         message_sent: produced.message_sent,
+        vetted_text: produced.vetted_text,
         tool_loaded: produced.tool_loaded,
         board: produced.board,
         appended: produced.appended,
@@ -10713,12 +10721,14 @@ fn vetted_text(
     endorsed: Endorsed,
 ) -> Produced {
     let lines = tally(counted, "line", "lines");
-    Produced::new(
+    let mut produced = Produced::new(
         text,
         format!("what {slot} held"),
         released_note(format!("{lines}, read"), endorsed),
     )
-    .of_content()
+    .of_content();
+    produced.vetted_text = true;
+    produced
 }
 
 /// What a call that asked to read what it returned is handed in the same result, where the answer
