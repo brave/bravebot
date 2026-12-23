@@ -919,7 +919,8 @@ The terminal sends the turn of [BOT-15](#BOT-15) on its own, in a bot's session,
 compaction, whether `/compact` or the automatic one made it. It finds the compaction by the length
 of the conversation's archive, a number the agent computes: the length after a turn, or after
 `/compact`, is compared with the row's `archived`, and the row's figure is raised to it. The row's
-figure only rises, as the GUI treats it, and is set to zero when the session is released. The
+figure only rises, as the GUI treats it, and is set to zero when the session is released or when
+a later note names a different session. The
 terminal records it in the row after each turn, so a compaction the terminal saw is not consolidated
 again by the GUI.
 

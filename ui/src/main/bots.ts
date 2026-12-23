@@ -213,12 +213,21 @@ export async function removeBot(slug: unknown, turnInProgress: boolean | (() => 
   const turnIsRunning = () => (typeof turnInProgress === 'function' ? turnInProgress() : turnInProgress)
   if (turnIsRunning()) throw new Error('Stop this bot’s running conversations before deleting it.')
   const removed = await writeThroughBridge(async () => {
-    const held = await bot(slug)
+    const held = await heldForDelete(slug)
     if (!held) return null
     if (turnIsRunning()) throw new Error('Stop this bot’s running conversations before deleting it.')
     return { method: 'bot.delete', params: { slug: held.slug } }
   })
   return removed === null ? null : slug
+}
+
+async function heldForDelete(slug: string): Promise<Bot | null> {
+  try {
+    return botOf(await usableBots(), slug)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`The bots file could not be read (${reason}), so nothing was removed.`)
+  }
 }
 
 /**

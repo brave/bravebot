@@ -174,6 +174,39 @@ fn a_save_from_the_view_leaves_the_session_record_as_it_was() {
     memory_view::save_from_editor(&shown, false, |_| Ok("after".into())).unwrap();
     assert_eq!(std::fs::read_to_string(&memory).unwrap(), "after");
     assert_eq!(std::fs::read(&record).unwrap(), before);
+
+    let home = scratch.path().join("state");
+    let workspace = bravebot_agent::Workspace::new(&folder).unwrap();
+    let key = format!(
+        "{}/.bravebot/memory/keeper.md",
+        bravebot_agent::workspace::key_of(workspace.root())
+    );
+    let untrusted =
+        memory::Record::new(&home, &bravebot_agent::workspace::key_of(workspace.root()));
+    untrusted.keep(&key).unwrap();
+    let named = untrusted.paths();
+    let withheld = Shown {
+        standing: Standing::Withheld,
+        text: "after".into(),
+        ..shown
+    };
+    memory_view::save_from_editor(&withheld, false, |_| Ok("still after".into())).unwrap();
+    assert_eq!(
+        untrusted.paths(),
+        named,
+        "the save rewrote the untrusted record"
+    );
+    assert_eq!(
+        memory_view::load(
+            &row(Some("keeper"), folder.to_str().unwrap(), Vec::new()),
+            &folder,
+            &TrustStore::new(&folder),
+            Some(&home),
+        )
+        .unwrap()
+        .standing,
+        Standing::Withheld
+    );
 }
 
 /// BOT-13. A save while a turn of the bot runs is refused and writes nothing.

@@ -3878,8 +3878,9 @@ impl Session {
 
     /// Begin a consolidation or a carry-over. The prompt is this program's, so it names nothing.
     ///
-    /// Called after the bot gate has accepted the prompt. A refusal before that leaves the
-    /// previous turn where it was.
+    /// The turn is begun when the prompt is chosen, so a memory edit sees it running before the
+    /// gate. A refusal then calls [`Session::drop_a_drivers_turn`], which takes the entry back
+    /// without putting the prompt in the box.
     pub(crate) fn begin_a_drivers_turn(&mut self, prompt: String) -> String {
         self.driver_prompt_pending = true;
         self.begin_turn(
@@ -4628,6 +4629,32 @@ impl Session {
             None => self.outputs.len(),
         };
         prompt
+    }
+
+    /// Take back a consolidation or carry-over the gate refused.
+    ///
+    /// [`Session::begin_turn`] pushed the prompt as a user entry and counted the turn. The prompt
+    /// is this program's, so it does not return to the box, and a queued line or a draft stays.
+    /// The system note the choice already wrote stays above the refusal.
+    pub(crate) fn drop_a_drivers_turn(&mut self) {
+        self.status = Status::Idle;
+        self.started = None;
+        self.clear_in_progress();
+        self.streaming.clear();
+        self.thinking.clear();
+        self.composing = None;
+        self.turn_in_flight = false;
+        self.finished = None;
+        let at = self.turn_start.transcript_len;
+        if self
+            .transcript
+            .get(at)
+            .is_some_and(|entry| entry.speaker == Speaker::User)
+        {
+            self.transcript.remove(at);
+        }
+        self.turn_places.remove(&(self.turn_start.turns + 1));
+        self.turns = self.turn_start.turns;
     }
 
     /// Where the turn in flight began, for the snapshot `/undo` rewinds to.

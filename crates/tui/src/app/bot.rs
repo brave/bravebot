@@ -500,7 +500,12 @@ mod tests {
         session.as_bot("keeper".to_string());
         assert!(super::note_archive(&mut session, 4));
         session.owe_consolidation();
-        assert!(session.take_consolidation());
+        let next = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
+        let (prompt, wrote) = next.expect("choosing the consolidation began no turn");
+        assert_eq!(wrote, crate::app::turns::Wrote::Consolidation);
+        assert!(session.a_turn_is_running(), "{prompt}");
+        session.complete("ok", Vec::new(), 0);
+        assert!(!session.a_turn_is_running());
         assert_eq!(
             bravebot_agent::bots::list(&data)
                 .rows
@@ -517,7 +522,6 @@ mod tests {
             session.queue(),
             "the line typed during the turn was not queued"
         );
-        session.status = crate::state::Status::Idle;
         let next = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
         let (prompt, wrote) = next.expect("the consolidation went out before the queued line");
         assert!(prompt.contains(".bravebot/memory/keeper.md"), "{prompt}");
@@ -526,6 +530,7 @@ mod tests {
             !session.consolidating_now(),
             "the flag is raised when the turn is built, not when the prompt is chosen"
         );
+        session.complete("ok", Vec::new(), 0);
         assert_eq!(
             session.send_queued().as_deref(),
             Some("typed while it ran"),

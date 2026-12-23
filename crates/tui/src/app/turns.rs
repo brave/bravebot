@@ -388,6 +388,7 @@ pub(super) fn next_after_a_turn(
         .then(|| consolidation_prompt(session))
         .flatten()
     {
+        session.begin_a_drivers_turn(prompt.clone());
         session.note(t!(bots_asked_to_update));
         return Ok(Some((prompt, Wrote::Consolidation)));
     }
@@ -396,6 +397,7 @@ pub(super) fn next_after_a_turn(
         && session.take_carry_over()
         && let Some(prompt) = carry_over_prompt(session)
     {
+        session.begin_a_drivers_turn(prompt.clone());
         session.note(t!(bots_asked_to_update));
         return Ok(Some((prompt, Wrote::Consolidation)));
     }
@@ -1661,7 +1663,9 @@ pub(super) fn the_turn_task(
         // Taken too, so a pending driver prompt is not left for the next turn.
         let _ = session.take_driver_prompt();
         task = task.from_a_voice_task();
-    } else if session.take_driver_prompt() || wrote == Wrote::TheDriver || wrote == Wrote::Consolidation
+    } else if session.take_driver_prompt()
+        || wrote == Wrote::TheDriver
+        || wrote == Wrote::Consolidation
     {
         task = task.written_by_the_driver();
     }

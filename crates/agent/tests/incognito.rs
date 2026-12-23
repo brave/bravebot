@@ -1181,6 +1181,8 @@ fn no_trail_entry_for_incognito() {
         )),
         "an incognito session wrote the quarantine entry: {events:?}"
     );
+}
+
 #[test]
 fn a_private_session_refuses_to_make_edit_or_ensure_a_bot_and_writes_nothing() {
     use bravebot_agent::bots::{Changes, NewBot, Refused};

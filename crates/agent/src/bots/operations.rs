@@ -330,8 +330,6 @@ pub fn record_conversation_in(
         if !is_identifier(id) || !is_absolute_path(directory) {
             return Err(Refused::Conversation);
         }
-        // A new session starts its archive at zero. Keeping the previous session's length
-        // drops every later note until the new archive passes that length.
         if held.session.as_deref() != Some(id) {
             held.archived = 0;
         }
@@ -2324,6 +2322,26 @@ mod tests {
     }
 
     #[test]
+    fn a_slug_that_is_not_one_and_a_slug_with_no_row_are_not_migrated() {
+        let scratch = Scratch::new("migrate-refused");
+        scratch.make("Keeper");
+        let before = scratch.bots_text();
+        for slug in ["Not A Slug", "ghost"] {
+            let refused = migrate_with(
+                &scratch.home(),
+                &scratch.data(),
+                slug,
+                NOW,
+                WAIT,
+                |_, _, _, _, _| panic!("a refused slug was defined"),
+            )
+            .expect_err(slug);
+            assert!(matches!(refused, Refused::NoSuchBot(named) if named == slug));
+        }
+        assert_eq!(scratch.bots_text(), before);
+    }
+
+    #[test]
     fn deleting_a_bot_removes_its_row_and_its_history_folder_and_nothing_else() {
         let scratch = Scratch::new("delete");
         let made = scratch.make("Keeper");
@@ -2538,6 +2556,7 @@ mod tests {
         assert!(noted.row.is_none());
     }
 
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn a_recorded_conversation_sets_the_session_and_is_added_once() {
         let scratch = Scratch::new("record-conversation");
@@ -2572,6 +2591,41 @@ mod tests {
         assert_eq!(first.archived, before.archived);
         assert_eq!(std::fs::read(&definition).unwrap(), bytes);
 
+        let risen = wrote(record_archived_in(
+            &scratch.home(),
+            &scratch.data(),
+            "keeper",
+            4.0,
+            NOW + 1.5,
+            WAIT,
+        ));
+        assert_eq!(risen.archived, 4);
+        let next_session = wrote(record_conversation_in(
+            &scratch.home(),
+            &scratch.data(),
+            "keeper",
+            "s-2",
+            &dir_a,
+            None,
+            NOW + 1.6,
+            WAIT,
+        ));
+        assert_eq!(
+            next_session.archived, 0,
+            "a new session kept the previous archive length"
+        );
+        let same_session = wrote(record_conversation_in(
+            &scratch.home(),
+            &scratch.data(),
+            "keeper",
+            "s-2",
+            &dir_a,
+            None,
+            NOW + 1.7,
+            WAIT,
+        ));
+        assert_eq!(same_session.archived, 0);
+
         let second = wrote(record_conversation_in(
             &scratch.home(),
             &scratch.data(),
@@ -2584,12 +2638,20 @@ mod tests {
         ));
 
         assert_eq!(
-            second.conversations.len(),
-            1,
-            "the conversation was added twice: {:?}",
+            second.conversations,
+            vec![
+                Conversation {
+                    id: "s-1".into(),
+                    directory: dir_a.clone(),
+                },
+                Conversation {
+                    id: "s-2".into(),
+                    directory: dir_a.clone(),
+                },
+            ],
+            "recording the first session again added it a second time: {:?}",
             second.conversations
         );
-        assert_eq!(second.conversations, first.conversations);
         assert_eq!(second.session.as_deref(), Some("s-1"));
         assert_eq!(second.updated, NOW + 2.0);
         assert_ne!(second.updated, first.updated);
@@ -2613,6 +2675,10 @@ mod tests {
             vec![
                 Conversation {
                     id: "s-1".into(),
+                    directory: dir_a.clone(),
+                },
+                Conversation {
+                    id: "s-2".into(),
                     directory: dir_a,
                 },
                 Conversation {
@@ -2825,6 +2891,16 @@ mod tests {
         ));
         assert_eq!(moved.session.as_deref(), Some("s-2"));
         assert_eq!(moved.archived, 0, "a new session kept the previous archive");
+        let risen = wrote(record_archived_in(
+            &scratch.home(),
+            &scratch.data(),
+            "editor",
+            1.0,
+            NOW + 25.0,
+            WAIT,
+        ));
+        assert_eq!(risen.archived, 1);
+        assert_eq!(risen.session.as_deref(), Some("s-2"));
         let again = wrote(record_conversation_in(
             &scratch.home(),
             &scratch.data(),
@@ -2832,23 +2908,13 @@ mod tests {
             "s-2",
             &directory,
             None,
-            NOW + 25.0,
-            WAIT,
-        ));
-        assert_eq!(
-            again.archived, 0,
-            "recording the same session reset the archive"
-        );
-        let risen = wrote(record_archived_in(
-            &scratch.home(),
-            &scratch.data(),
-            "editor",
-            1.0,
             NOW + 26.0,
             WAIT,
         ));
-        assert_eq!(risen.archived, 1);
-        assert_eq!(risen.session.as_deref(), Some("s-2"));
+        assert_eq!(
+            again.archived, 1,
+            "recording the same session reset the archive"
+        );
     }
 
     #[test]

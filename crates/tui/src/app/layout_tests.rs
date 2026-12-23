@@ -762,7 +762,12 @@ mod keys {
         let pressed = handle_key(&mut session, key(KeyCode::Tab));
         assert_eq!(pressed, Action::Redraw, "the second tab left the panes");
         let action = handle_key(&mut session, key(KeyCode::Char('e')));
+        let stepped = bots_screen::step(&mut session, TermEvent::Key(key(KeyCode::Char('e'))));
         std::fs::remove_dir_all(&home).ok();
+        assert!(
+            matches!(stepped, Step::Stay(Action::EditMemory(_))),
+            "the no-session loop dropped the edit: {stepped:?}"
+        );
         let Action::EditMemory(shown) = action else {
             panic!("e on the memory list with no session did not ask to edit it: {action:?}");
         };

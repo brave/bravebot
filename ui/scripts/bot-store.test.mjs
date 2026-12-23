@@ -497,18 +497,20 @@ test('a delete while a turn of that bot is in progress is refused and removes no
   } finally { clean() }
 })
 
-test('a delete while a turn is in progress is refused when the list cannot be read, and removes nothing', async () => {
+test('a delete is refused when the list cannot be read, and removes nothing', async () => {
   const { profile, file, main, clean } = fixture([botRow({ slug: 'custodian' })])
   try {
     const folder = join(profile, 'bots', 'custodian')
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, 'history.json'), '{"at":1}')
     const before = structuredClone(file.rows)
+    const calls = file.calls.length
     main.useBotsBridge(async () => { throw new Error('the agent exited') })
     await assert.rejects(
-      main.removeBot('custodian', true),
-      (error) => error.message === 'Stop this bot’s running conversations before deleting it.',
+      main.removeBot('custodian', false),
+      (error) => error.message === 'The bots file could not be read (the agent exited), so nothing was removed.',
     )
+    assert.equal(file.calls.slice(calls).some(([method]) => method === 'bot.delete'), false)
     assert.deepEqual(file.rows, before)
     assert.equal(readFileSync(join(folder, 'history.json'), 'utf8'), '{"at":1}')
     assert.equal(existsSync(folder), true)

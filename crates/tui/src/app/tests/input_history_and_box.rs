@@ -575,6 +575,7 @@ fn a_finished_compaction_of_a_bot_owes_a_consolidation_and_any_other_end_owes_no
             completion_tokens: 4_000,
             ..Default::default()
         },
+        summary: "a summary".to_string(),
     };
     let mut session = having_sent(&["first question"]);
     session.as_bot("keeper".to_string());
@@ -583,6 +584,14 @@ fn a_finished_compaction_of_a_bot_owes_a_consolidation_and_any_other_end_owes_no
     assert!(
         session.take_consolidation(),
         "a finished compaction of a bot owed no consolidation"
+    );
+
+    let mut ordinary = having_sent(&["first question"]);
+    ordinary.begin_aside();
+    compact_ended(&mut ordinary, 100_000, &Ok(Some(summary())), false);
+    assert!(
+        !ordinary.take_consolidation(),
+        "a session that is not a bot owed a consolidation"
     );
 
     let mut session = having_sent(&["first question"]);

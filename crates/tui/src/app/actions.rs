@@ -1021,11 +1021,6 @@ impl Held<'_> {
             if !self.address_the_bot_before_the_turn(config, &prompt, wrote) {
                 break;
             }
-            // The gate has accepted this prompt. A consolidation was not begun with the previous
-            // turn, so begin it now: the memory pane reads a running turn and refuses an edit.
-            if wrote == super::turns::Wrote::Consolidation && !self.session.a_turn_is_running() {
-                self.session.begin_a_drivers_turn(prompt.clone());
-            }
             // Here as well as at the top of the outer loop, which no turn in this chain
             // goes back round until the last one ends.
             self.session.keep_awake();
@@ -1152,10 +1147,14 @@ impl Held<'_> {
         }
     }
 
-    /// A person's prompt goes back to the box. A consolidation was never their turn, so a refusal
-    /// notes the reason and leaves the finished turn, the queue and the box as they were.
+    /// A person's prompt goes back to the box. A consolidation was never their turn: the entry
+    /// the choice pushed comes back out, the finished turn's count returns, and the queue and
+    /// the box stay as they were. The note of the refusal stays.
     fn refuse_the_bot_turn(&mut self, prompt: &str, wrote: super::turns::Wrote, why: String) {
         if wrote == super::turns::Wrote::Consolidation {
+            if self.session.a_turn_is_running() {
+                self.session.drop_a_drivers_turn();
+            }
             self.session.note(why);
             self.session.end_consolidation();
             return;
@@ -1164,6 +1163,10 @@ impl Held<'_> {
     }
 
     pub(super) fn record_a_finished_bot_turn(&mut self, prompt: &str) {
+        let ended = self.session.end_consolidation();
+        if ended {
+            self.session.skip_carry_over();
+        }
         let Some(id) = self.stored.resumable().map(str::to_string) else {
             return;
         };
@@ -1173,13 +1176,7 @@ impl Held<'_> {
             .is_some_and(|finished| finished.failed());
         let ordinal = super::bot::prompt_ordinal(self.conversation, prompt);
         super::bot::record_finished_turn(self.session, &id, self.workspace.root(), failed, ordinal);
-        // Clearing the flag here is what the next choice of a prompt sees. The skip is the
-        // only trace that this turn was the consolidation.
-        if self.session.end_consolidation() {
-            self.session.skip_carry_over();
-            return;
-        }
-        if failed {
+        if ended || failed {
             return;
         }
         self.note_a_longer_archive();
@@ -1507,13 +1504,23 @@ mod tests {
         let bot_home = profile.join("keeper-home");
         std::fs::create_dir_all(&bot_home).expect("the bot home");
         let mut workspace = Workspace::new(&bot_home).expect("a workspace");
-        let home_text = workspace.root().to_str().expect("utf-8").to_string();
+        let home_text = "/tmp/not-the-workspace-this-turn-opened".to_string();
         write_bots(&serde_json::json!([{
             "slug": "keeper",
             "name": "Keeper",
             "purpose": "Keeps notes.",
             "home": home_text,
+            "definition": "keeper",
         }]));
+        let agents = bravebot_agent::home::directory()
+            .expect("the state directory")
+            .join("agents");
+        std::fs::create_dir_all(&agents).expect("the definitions");
+        std::fs::write(
+            agents.join("keeper.md"),
+            "---\nname: keeper\ndescription: Keeps notes.\nkind: reader\n---\n\nKeeps notes.\n",
+        )
+        .expect("the definition");
         let mut session = Session::new("none");
         session.as_bot("keeper".to_string());
         let sent = "remember this";
@@ -1528,9 +1535,9 @@ mod tests {
             .collect();
         session.set_input("typed while it ran");
         session.status = crate::state::Status::Working;
-        session.begin_consolidation();
         assert!(session.queue(), "the line was not queued");
         session.status = crate::state::Status::Idle;
+        session.owe_consolidation();
         let state = profile.join("answers");
         std::fs::create_dir_all(&state).expect("answers");
         let mut answers = opening_answers(&mut session, &state, workspace.root());
@@ -1550,13 +1557,13 @@ mod tests {
             settings: &settings,
             run_settings: &run_settings,
         };
-        let prompt = "bring the memory up to date";
+        let (prompt, wrote) = crate::app::turns::next_after_a_turn(held.session, |_| Ok(None))
+            .expect("the next prompt")
+            .expect("the consolidation was chosen");
+        assert_eq!(wrote, crate::app::turns::Wrote::Consolidation);
+        assert!(held.session.a_turn_is_running());
         assert!(
-            !held.address_the_bot_before_the_turn(
-                &mut config,
-                prompt,
-                crate::app::turns::Wrote::Consolidation,
-            ),
+            !held.address_the_bot_before_the_turn(&mut config, &prompt, wrote),
             "the consolidation was sent"
         );
         let after: Vec<_> = held
@@ -1571,8 +1578,8 @@ mod tests {
         );
         assert_eq!(
             after.len(),
-            transcript.len() + 1,
-            "the refusal rewound or added more than the note: {after:?}"
+            transcript.len() + 2,
+            "the refusal rewound or added more than the note and the asked line: {after:?}"
         );
         assert_eq!(
             after.last().map(|entry| entry.0),
@@ -1591,7 +1598,7 @@ mod tests {
                 .session
                 .transcript
                 .iter()
-                .any(|entry| entry.text.contains(prompt)),
+                .any(|entry| entry.text.contains(&prompt)),
             "the driver's sentence entered the transcript"
         );
         assert_eq!(held.session.turns, turns, "the finished turn was rewound");
@@ -1627,7 +1634,6 @@ mod tests {
         let profile = bravebot_agent::home::profile().expect("a profile");
         let bot_home = profile.join("keeper-home");
         std::fs::create_dir_all(&bot_home).expect("the bot home");
-        let mut workspace = Workspace::new(&bot_home).expect("a workspace");
         write_the_bot(&bot_home);
         let state = bravebot_agent::home::directory().expect("the state directory");
         let agents = state.join("agents");
@@ -1664,50 +1670,25 @@ mod tests {
         session.submit().expect("the line was sent");
         session.complete("ok", Vec::new(), 0);
         let turns = session.turns;
-        let state = profile.join("answers");
-        std::fs::create_dir_all(&state).expect("answers");
-        let mut answers = opening_answers(&mut session, &state, workspace.root());
-        let mut conversation = Conversation::new();
-        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
-        let mut scratch = None;
-        let settings = Settings::default();
-        let run_settings = RunSettings::from_settings(&settings);
-        let mut config = config();
-        let mut held = Held {
-            session: &mut session,
-            conversation: &mut conversation,
-            stored: &mut stored,
-            answers: &mut answers,
-            workspace: &mut workspace,
-            scratch: &mut scratch,
-            settings: &settings,
-            run_settings: &run_settings,
-        };
-        let prompt = "bring the memory up to date";
         assert!(
-            held.address_the_bot_before_the_turn(
-                &mut config,
-                prompt,
-                crate::app::turns::Wrote::Consolidation,
-            ),
-            "the home was refused: {}",
-            held.session
-                .transcript
-                .last()
-                .map(|entry| entry.text.as_str())
-                .unwrap_or("")
-        );
-        assert!(
-            !held.session.a_turn_is_running(),
+            !session.a_turn_is_running(),
             "the gate began the consolidation"
         );
-        held.session.begin_a_drivers_turn(prompt.to_string());
-        assert!(held.session.a_turn_is_running());
-        assert_eq!(held.session.turns, turns + 1);
-        let slug = held.session.bot_slug().map(str::to_string);
-        held.session.bots_mut().set_turn_running_for(slug);
+        session.owe_consolidation();
+        let (sent, wrote) = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None))
+            .expect("the next prompt")
+            .expect("the consolidation was chosen");
         assert!(
-            held.session.bots().memory_turn_is_running(),
+            sent.contains(".bravebot/memory/keeper.md"),
+            "the consolidation did not name the memory: {sent}"
+        );
+        assert_eq!(wrote, crate::app::turns::Wrote::Consolidation);
+        assert!(session.a_turn_is_running());
+        assert_eq!(session.turns, turns + 1);
+        let slug = session.bot_slug().map(str::to_string);
+        session.bots_mut().set_turn_running_for(slug);
+        assert!(
+            session.bots().memory_turn_is_running(),
             "an edit of this bot's memory would start during the consolidation"
         );
     }
@@ -1941,6 +1922,7 @@ mod tests {
     ) -> FinishedTurn {
         let mut workspace = Workspace::new(directory).expect("a workspace");
         let mut session = Session::new("none");
+        session.as_bot("keeper".to_string());
         let state = bravebot_agent::home::profile()
             .expect("a profile")
             .join("answers");
@@ -2076,6 +2058,7 @@ mod tests {
 
     /// BOT-16. A failed turn, and the end of a consolidation, do not owe another when the
     /// archive grew. The session that recorded the turn is the one the assertion reads.
+    #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
     #[test]
     fn a_failed_turn_and_a_consolidation_end_do_not_owe_another_when_the_archive_grew() {
         if !crate::test_profile::in_isolated_profile() {
@@ -2084,6 +2067,24 @@ mod tests {
         let (home, _, earlier) = bot_places("archive-guards");
         write_the_bot(&home);
         let before = keeper_row().archived;
+        let done = finish_at(
+            &home,
+            &earlier,
+            "remember this after a compaction",
+            bravebot_agent::Ending::Done,
+            true,
+            false,
+        );
+        assert!(
+            done.take_consolidation,
+            "a finished turn whose archive grew owed no consolidation"
+        );
+        let after_done = keeper_row().archived;
+        assert!(
+            after_done > before,
+            "a finished turn whose archive grew left archived at {before}"
+        );
+
         let failed = finish_at(
             &home,
             &earlier,
@@ -2099,10 +2100,16 @@ mod tests {
             "a failed turn owed a consolidation"
         );
         assert!(!failed.skipped_carry_over);
+        let failed_row = keeper_row();
         assert_eq!(
-            keeper_row().archived,
-            before,
-            "a failed turn raised archived"
+            failed_row
+                .conversations
+                .iter()
+                .find(|each| each.id == failed.id)
+                .map(|_| failed_row.archived),
+            Some(0),
+            "a failed turn in a new session kept the earlier archive: {:?}",
+            failed_row.archived
         );
 
         let ended = finish_at(
@@ -2121,10 +2128,16 @@ mod tests {
             ended.skipped_carry_over,
             "the round after a consolidation would still send a carry-over"
         );
+        let ended_row = keeper_row();
         assert_eq!(
-            keeper_row().archived,
-            before,
-            "a consolidation end raised archived"
+            ended_row
+                .conversations
+                .iter()
+                .find(|each| each.id == ended.id)
+                .map(|_| ended_row.archived),
+            Some(0),
+            "a consolidation in a new session kept the earlier archive: {:?}",
+            ended_row.archived
         );
 
         let grew = finish_at(
@@ -2140,8 +2153,68 @@ mod tests {
             "a finished turn whose archive grew owed no consolidation"
         );
         assert!(
-            keeper_row().archived > before,
+            keeper_row().archived > 0,
             "a finished turn whose archive grew left archived where it was"
         );
+
+        let unwritten = finish_without_a_record(&home, &earlier);
+        assert!(
+            unwritten.skipped_carry_over,
+            "a consolidation whose record was not written stayed marked"
+        );
+        assert!(
+            !unwritten.take_consolidation,
+            "a consolidation whose record was not written owed another"
+        );
+    }
+
+    /// The record was never written, which is what `resumable` is none for.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn finish_without_a_record(
+        directory: &std::path::Path,
+        earlier: &std::path::Path,
+    ) -> FinishedTurn {
+        let mut workspace = Workspace::new(directory).expect("a workspace");
+        let mut session = Session::new("none");
+        session.as_bot("keeper".to_string());
+        let state = bravebot_agent::home::profile()
+            .expect("a profile")
+            .join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user(
+            "bring it up to date",
+        ));
+        conversation.compacted(1, "the earlier exchange");
+        session.begin_consolidation();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        session.finished = Some(crate::state::Finished {
+            turn: 1,
+            tokens: 1,
+            took: std::time::Duration::from_secs(1),
+            ending: bravebot_agent::Ending::Done,
+        });
+        let mut held = held_for(
+            earlier,
+            &mut session,
+            &mut workspace,
+            &mut answers,
+            &mut stored,
+            &mut conversation,
+            &settings,
+            &run_settings,
+            &mut scratch,
+        );
+        assert!(held.stored.resumable().is_none(), "a record was written");
+        held.record_a_finished_bot_turn("bring it up to date");
+        FinishedTurn {
+            id: String::new(),
+            take_consolidation: held.session.take_consolidation(),
+            skipped_carry_over: held.session.take_skipped_carry_over(),
+        }
     }
 }
