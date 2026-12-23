@@ -1340,9 +1340,10 @@ one of these: that block is what a gateway credential reads, and a host and a mo
 process the way a header does. A variable exported during an open session is the one the next
 request reads.
 
-The value that comes back for `options.baseURL` must be an `http` or `https` URL. A missing
-variable, a blank value, and a value that is not such a URL refuse the request, and the braces are
-not sent. The value that comes back for `model` is the model id, resolved the way any other
+The value that comes back for `options.baseURL` must be an `http` or `https` URL whose port, where
+one is written, can be read ([BACKEND-62](#BACKEND-62)). A missing variable, a blank value, a value
+that is not such a URL, and a port that cannot be read refuse the request, and the braces are not
+sent. The value that comes back for `model` is the model id, resolved the way any other
 configured model is. A missing variable refuses the turn the way a model that cannot be resolved
 is refused. The refusal names the variable and prints no secret and no braces.
 

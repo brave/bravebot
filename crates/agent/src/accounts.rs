@@ -1220,7 +1220,7 @@ pub fn host_a_key_works_at_in(
             .find(|provider| provider.bedrock.is_none() && provider.id == id)
     });
     match block {
-        Some(provider) => Some(provider.host_in(lookup)),
+        Some(provider) => Some(provider.host_in(lookup)).filter(|host| !host.is_empty()),
         None => Provider::known(id)
             .or_else(|| {
                 (id == GOOGLE_VERTEX_ID)
@@ -2338,7 +2338,7 @@ mod tests {
         );
         assert_eq!(
             host_a_key_works_at_in(&Ok(named), "gw", |_| None).as_deref(),
-            Some("")
+            None
         );
     }
 
