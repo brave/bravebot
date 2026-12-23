@@ -234,14 +234,15 @@ fn remote_tips(
     repository: &Path,
     packed: &BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, String>> {
-    remote_tips_with(repository, packed, &mut || {})
+    remote_tips_with(repository, packed, MOST_REMOTE_ENTRIES, &mut || {})
 }
 
-/// [`remote_tips`], calling `before_open` just before each ref is opened, as
-/// [`read_under_with`] does.
+/// [`remote_tips`] with the most entries it looks at given as `most`, calling `before_open` just
+/// before each ref is opened, as [`read_under_with`] does.
 fn remote_tips_with(
     repository: &Path,
     packed: &BTreeMap<String, String>,
+    most: usize,
     before_open: &mut dyn FnMut(),
 ) -> Option<BTreeMap<String, String>> {
     use bravebot_sandbox::beneath::{Kind, Listed};
@@ -270,10 +271,10 @@ fn remote_tips_with(
     while let Some((directory, prefix)) = pending.pop() {
         // At most what is left of the cap is read from this directory, so a directory a program
         // filled is not listed whole before the cap is looked at.
-        let left = MOST_REMOTE_ENTRIES.saturating_sub(looked_at);
+        let left = most.saturating_sub(looked_at);
         for (entry, kind) in directory.entries_up_to(left).ok()?? {
             looked_at += 1;
-            if looked_at > MOST_REMOTE_ENTRIES {
+            if looked_at > most {
                 return None;
             }
             let entry = entry.into_string().ok()?;
@@ -655,7 +656,7 @@ mod tests {
         );
 
         let mut swapped = false;
-        let tips = remote_tips_with(&git, &BTreeMap::new(), &mut || {
+        let tips = remote_tips_with(&git, &BTreeMap::new(), MOST_REMOTE_ENTRIES, &mut || {
             if !swapped {
                 swapped = true;
                 swap("refs/remotes/origin", "origin");
@@ -663,6 +664,28 @@ mod tests {
         });
         assert!(swapped);
         assert_eq!(tips, None);
+    }
+
+    /// CHECKOUT-15. The walk of `refs/remotes` looks at no more than its cap of entries across
+    /// every directory it lists, and a repository over the cap reads as unread. Here `remotes`
+    /// holds two directories, `origin` two refs and `upstream` one, five entries in all: five is
+    /// within the cap and four is over it. Rejects a cap applied to each directory alone, which
+    /// lists `origin` whole under a cap of four, and one that takes a directory over what is left
+    /// as within it.
+    #[test]
+    fn remote_branches_over_the_cap_read_as_unread() {
+        let git = repository("cap");
+        for name in ["origin/a", "origin/b", "upstream/c"] {
+            put(&git, &format!("refs/remotes/{name}"), &format!("{AT}\n"));
+        }
+        let tips = |most| remote_tips_with(&git, &BTreeMap::new(), most, &mut || {});
+        let within = tips(5).expect("within the cap");
+        assert_eq!(
+            within.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["origin/a", "origin/b", "upstream/c"]
+        );
+        assert_eq!(tips(4), None, "over the cap by one entry");
+        assert_eq!(tips(1), None, "over the cap in the first directory");
     }
 
     /// CHECKOUT-15. A ref, or a directory of remote branches, that is there but cannot be read
