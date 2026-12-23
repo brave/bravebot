@@ -125,7 +125,8 @@ The refusal of an empty `old_text` says what the text to replace must be and, on
 is offered `write_file`, that `write_file` creates or replaces a whole file.
 
 The edit lands on the file whose text was compared, and the file holds either all of the bytes
-that were compared or all of the edit ([WRITE-10](write-file.md#WRITE-10)). An edit that fails
+that were compared or all of the edit, except that a file written in place whose final copy fails
+part way holds part of the edit ([WRITE-10](write-file.md#WRITE-10)). An edit that fails
 before the rename leaves the old bytes in place, but the file is no longer vouched for
 ([TRUST-4](../trust-map.md#TRUST-4): a write that fails after it starts leaves the path untrusted),
 so a later edit of it is refused here until the person vouches for it again. The other hard links
