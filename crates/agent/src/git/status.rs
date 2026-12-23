@@ -989,17 +989,19 @@ pub(super) fn before_listing(dir: &str) {
 
 /// Makes the status walk on this thread call `hook` with each directory before it lists it, until
 /// the returned value is dropped.
-#[cfg(test)]
+///
+/// Only the Unix tests that swap a directory for a link use it, so it is not built elsewhere.
+#[cfg(all(test, unix))]
 pub(crate) fn hold_listings(hook: impl Fn(&str) + 'static) -> HeldListings {
     BEFORE_LISTING.with(|held| *held.borrow_mut() = Some(Box::new(hook)));
     HeldListings
 }
 
 /// What [`hold_listings`] returns.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) struct HeldListings;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Drop for HeldListings {
     fn drop(&mut self) {
         BEFORE_LISTING.with(|held| *held.borrow_mut() = None);

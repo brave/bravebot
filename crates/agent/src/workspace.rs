@@ -2673,7 +2673,8 @@ impl Workspace {
     }
 
     /// Run `hook` with each subdirectory's name after a walk listed it and before it is opened.
-    #[cfg(test)]
+    /// Only the Unix tests that swap a directory for a link use it.
+    #[cfg(all(test, unix))]
     pub(crate) fn hold_descents(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
         *locked(&self.while_descending) = Some(ReadingHook(Arc::new(hook)));
     }
