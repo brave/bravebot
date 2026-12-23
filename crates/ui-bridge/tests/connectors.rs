@@ -948,6 +948,7 @@ fn editing_a_connector_that_lists_event_senders_keeps_them_and_approves_them() {
 /// hold them, and is not refused for it. The regression it rejects is an edit that writes the
 /// connector without them under a new digest.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn editing_a_connector_that_names_apply_arguments_keeps_them_and_what_the_plan_covers() {
     let scratch = Scratch::new("bridge-connectors-apply");
     std::fs::write(
@@ -1055,6 +1056,7 @@ fn openshell(alias: &str, argv: &[&str]) -> String {
 /// no `PATH` is added. The regression it rejects is an edit that writes the connector as a native
 /// server with `PATH` under a new digest, which would start it on this machine.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path() {
     let scratch = Scratch::new("bridge-connectors-openshell");
     std::fs::write(
@@ -1120,6 +1122,7 @@ fn editing_an_openshell_connector_keeps_its_sandbox_and_asks_for_no_path() {
 /// that adds one is refused with the session's own reason, by the preview and by the connect, and
 /// nothing is written.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_openshell_connector_edited_to_share_a_variable_or_directory_is_refused() {
     let scratch = Scratch::new("bridge-connectors-openshell-shared");
     let declared = openshell("boxed", &["notes-server"]);
@@ -1174,6 +1177,7 @@ fn an_openshell_connector_edited_to_share_a_variable_or_directory_is_refused() {
 /// SERVERS-3, SERVERS-23: a connector reached by URL cannot run in a sandbox, so an OpenShell
 /// connector edited to be reached by URL drops the sandbox and is not refused for it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_openshell_connector_edited_to_be_reached_by_url_drops_its_sandbox() {
     let scratch = Scratch::new("bridge-connectors-openshell-remote");
     std::fs::write(
