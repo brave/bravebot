@@ -207,6 +207,9 @@ class TlsConnector(
             }
         }
 
+        /** What a ConnectException says when the network or the route, and not the host, is why there was no connection. */
+        private val NETWORK_WORDS = listOf("unreachable", "timed out", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "No route to host")
+
         /**
          * Where a failure leaves the connection: a protocol or certificate refusal is the handshake, a
          * wait that ran out before the host was reached is the network, and once the host was
@@ -223,9 +226,10 @@ class TlsConnector(
             if (failure is SocketTimeoutException) return if (connected) OpenFailureKind.NotAccepted else OpenFailureKind.Unreachable
             if (failure is NoRouteToHostException) return OpenFailureKind.Unreachable
             if (failure is ConnectException) {
+                // A connect with a limit that fails after it began is raised from the platform as a ConnectException
+                // whose message ends in the errno's own words, such as "isConnected failed: EHOSTUNREACH (No route to host)".
                 val why = failure.message.orEmpty()
-                val network = why.contains("unreachable", ignoreCase = true) || why.contains("timed out", ignoreCase = true) ||
-                    why.contains("ETIMEDOUT")
+                val network = NETWORK_WORDS.any { why.contains(it, ignoreCase = true) }
                 return if (network) OpenFailureKind.Unreachable else OpenFailureKind.NotAccepted
             }
             if (failure is SocketException || failure is EOFException || failure is SSLException) return OpenFailureKind.NotAccepted

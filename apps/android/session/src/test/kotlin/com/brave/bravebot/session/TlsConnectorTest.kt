@@ -185,6 +185,11 @@ class TlsConnectorTest {
         assertEquals(host, TlsConnector.kindOf(java.net.SocketTimeoutException("read timed out"), connected = true))
         assertEquals(network, TlsConnector.kindOf(java.net.NoRouteToHostException("no route"), connected = false))
         assertEquals(network, TlsConnector.kindOf(java.net.ConnectException("Network is unreachable"), connected = false))
+        // A timed connect that fails later is raised as a ConnectException whose message ends in the errno's own words.
+        for (why in listOf("EHOSTUNREACH (No route to host)", "ENETUNREACH (Network is unreachable)", "ETIMEDOUT (Connection timed out)")) {
+            val raised = java.net.ConnectException("failed to connect to /192.168.4.32 (port 47811) after 5000ms: isConnected failed: $why")
+            assertEquals(why, network, TlsConnector.kindOf(raised, connected = false))
+        }
         assertEquals(host, TlsConnector.kindOf(java.net.ConnectException("ECONNREFUSED (Connection refused)"), connected = false))
         assertEquals(host, TlsConnector.kindOf(java.net.SocketException("Connection reset"), connected = true))
         assertEquals(OpenFailureKind.Handshake, TlsConnector.kindOf(javax.net.ssl.SSLProtocolException("bad"), connected = true))
