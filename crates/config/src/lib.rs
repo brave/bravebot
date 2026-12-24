@@ -2824,25 +2824,23 @@ impl Config {
         held
     }
 
-    /// The model a name asks for, resolved the way the configured model is, except that a whole-value
-    /// `{env:NAME}` stays the text it was written as.
+    /// The model a name asks for, resolved the way the configured model is.
     ///
-    /// For every other route to a model: a flag, a remembered choice, a skill, a definition,
-    /// anything a person types. The three tier words and the older spelling of the routing entry
-    /// are configuration's business rather than the settings key's, so a route that resolved names
+    /// For every route to a model: a flag, a remembered choice, a skill, a definition, anything a
+    /// person types. The three tier words and the older spelling of the routing entry are
+    /// configuration's business rather than the settings key's, so a route that resolved names
     /// itself would accept a different set of them, and one that resolved none would send a word
-    /// the service has never heard of and be answered by whatever it substitutes. A variable is
-    /// read only for the configured model ([`Self::default_model_now`]), so this name is never a
-    /// secret a skill or a flag wrote as `{env:NAME}`.
+    /// the service has never heard of and be answered by whatever it substitutes.
+    ///
+    /// A whole-value `{env:NAME}` is read only when this name is the configured model, so a flag or
+    /// a pick that repeats that text asks for the same id the next request would. Any other
+    /// `{env:NAME}` stays the text it was written as, and is never a secret a skill or a flag
+    /// wrote (BACKEND-80).
     ///
     /// A key of `modelNames` is read as the model it maps to first, and that model is then resolved
     /// as any other name is, so a map entry may name a tier word (AGENT-9).
     pub fn model_named(&self, name: &str) -> String {
-        let name = self
-            .model_names
-            .get(name.trim())
-            .map_or(name, String::as_str);
-        self.model_unmapped(name)
+        self.model_named_in(name, |variable| std::env::var(variable).ok())
     }
 
     /// The model a name asks for without reading `modelNames`: a tier word resolved as
@@ -2893,10 +2891,14 @@ impl Config {
 
     /// [`Self::model_named`] through `lookup`.
     ///
-    /// `lookup` resolves a whole-value `{env:NAME}` only when `name` is the configured model. Any
-    /// other route leaves that text as written, so a skill, a definition or a flag cannot make a
-    /// variable's value the model a request sends (BACKEND-80).
+    /// `lookup` resolves a whole-value `{env:NAME}` only when the name, after `modelNames`, is the
+    /// configured model. Any other route leaves that text as written, so a skill, a definition or
+    /// a flag cannot make a different variable's value the model a request sends (BACKEND-80).
     pub fn model_named_in(&self, name: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
+        let name = self
+            .model_names
+            .get(name.trim())
+            .map_or(name, String::as_str);
         if name == self.default_model {
             self.default_model_now_in(lookup)
         } else {
@@ -8434,20 +8436,27 @@ mod tests {
         );
         let resolved = Config::from_lookup(|name| match name {
             env_var::DEFAULT_MODEL => Some("  {env:CHOSEN_MODEL}  ".to_string()),
-            "CHOSEN_MODEL" => Some("gateway/chosen".to_string()),
             other => complete_env(other),
         })
         .expect("configured");
         assert_eq!(resolved.default_model, "{env:CHOSEN_MODEL}");
+        let chosen = |name: &str| (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string());
         assert_eq!(
-            resolved.model_named_in(&resolved.default_model, |name| (name == "CHOSEN_MODEL")
-                .then(|| "gateway/chosen".to_string())),
+            resolved.model_named_in(&resolved.default_model, chosen),
             "gateway/chosen"
         );
-        // The same text from any other route is not that read.
+        // The same text from any other route is that read, because it is the configured model.
+        // A flag or a pick that repeats it asks for the id, not the braces. `model_named` reads
+        // the process, which this test does not set, so the lookup is what shows the value.
         assert_eq!(
-            resolved.model_named("{env:CHOSEN_MODEL}"),
-            "{env:CHOSEN_MODEL}"
+            resolved.model_named_in("{env:CHOSEN_MODEL}", chosen),
+            "gateway/chosen"
+        );
+        assert_eq!(resolved.model_named_in("{env:CHOSEN_MODEL}", |_| None), "");
+        // A different variable stays the braces. The configured model is the only one read.
+        assert_eq!(
+            resolved.model_named("{env:OTHER_MODEL}"),
+            "{env:OTHER_MODEL}"
         );
     }
 

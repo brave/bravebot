@@ -1155,9 +1155,10 @@ pub fn serving(config: &Config, egress: &Egress, model: &str) -> Serving {
 
 /// The variable a whole-value `{env:NAME}` model names when that model is not asked for.
 ///
-/// The configured model is refused only while its variable holds nothing. Any other route is
-/// refused with the variable's name whether or not it is set: that route does not read the
-/// variable, and sending the braces would name them as the model.
+/// The configured model is refused only while its variable holds nothing. A flag or a pick that
+/// repeats that text is resolved before it reaches here, so the braces are not what is compared.
+/// Any other route is refused with the variable's name whether or not it is set: that route does
+/// not read the variable, and sending the braces would name them as the model.
 fn variable_model_refused(config: &Config, model: &str) -> Option<String> {
     let variable = bravebot_config::provider::env_reference(model)?;
     if model == config.default_model {

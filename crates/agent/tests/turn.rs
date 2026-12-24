@@ -110836,6 +110836,60 @@ fn a_set_variable_is_the_configured_model_and_refused_on_every_other_route() {
         },
         "a set variable on another route was asked for: {other:?}"
     );
+    // The configured model while its variable holds nothing. Returning no refusal from that
+    // branch would answer Configured, and the braces would be the model id.
+    let mut unset = config_for("https://gateway.example.invalid");
+    unset.default_model = "{env:SOME_UNSET}".to_string();
+    assert_eq!(
+        bravebot_agent::backend::serving(&unset, &egress, "{env:SOME_UNSET}"),
+        bravebot_agent::backend::Serving::ModelVariableUnset {
+            name: "SOME_UNSET".to_string(),
+        },
+        "the configured model was asked for while its variable held nothing"
+    );
+}
+
+/// BACKEND-80. `--model` that repeats the configured `{env:NAME}` sends the variable's value.
+/// The braces are not the model id.
+#[test]
+fn a_flag_that_repeats_the_configured_model_sends_the_variables_value() {
+    let (endpoint, received) = serve_sequence(vec![reply_with("done")]);
+    let mut config = config_for(&endpoint);
+    config.default_model = "{env:CHOSEN_MODEL}".to_string();
+    let held = std::env::var_os("CHOSEN_MODEL");
+    // SAFETY: this test sets one variable and puts back what it found, and nothing else in the
+    // process reads CHOSEN_MODEL.
+    unsafe { std::env::set_var("CHOSEN_MODEL", "gateway/from-the-variable") };
+    let named = config.model_named("{env:CHOSEN_MODEL}");
+    let scratch = Scratch::new("flag-repeats-configured-model");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let outcome = turns::run_with_trust(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("do the work").with_model(Some(named)),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    );
+    match held {
+        // SAFETY: the same variable this test set, put back before the assertions so a failure
+        // cannot leave it set.
+        Some(value) => unsafe { std::env::set_var("CHOSEN_MODEL", value) },
+        // SAFETY: the same variable this test set, removed before the assertions so a failure
+        // cannot leave it set.
+        None => unsafe { std::env::remove_var("CHOSEN_MODEL") },
+    }
+    outcome.unwrap();
+    let body = received.recv().unwrap();
+    assert!(
+        body.contains(r#""model":"gateway/from-the-variable""#),
+        "the request did not carry the configured model's value: {body}"
+    );
+    assert!(
+        !body.contains("{env:CHOSEN_MODEL}"),
+        "the request carried the braces: {body}"
+    );
 }
 
 /// BACKEND-3. A skill naming a model written for a service bravebot knows, with no `provider` block

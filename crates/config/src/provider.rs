@@ -1532,12 +1532,10 @@ impl Provider {
         // deployment reaches the host it named rather than the one compiled in.
         //
         // The file a token is read from. A blank value or one that is not a string is read as not
-        // written, as a blank `apiKey` is. Any other value names a credential, even one that is not
-        // a path a file can be read from, so that it is refused when a request needs it and never
-        // read as the person saying the gateway wants none.
-        // A value holding `{env:` or `{file:` inside a longer string is still a path that was
-        // named. It is not a file that can be read, and dropping it would make the block look like
-        // it named no credential. The request refuses it as a path that is not absolute.
+        // written, as a blank `apiKey` is. Any other value is kept as written, including one that
+        // holds `{env:` or `{file:` inside a longer string. That value is not a path a file can be
+        // read from, so a request refuses it as a path that is not absolute, and the block still
+        // names a credential.
         let key_file = options
             .and_then(|options| string(options.get("keyFile")))
             .map(|written| KeyFile::new(&written));
