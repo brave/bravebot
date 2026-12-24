@@ -9,6 +9,7 @@
 //
 // Costs nothing: it never sends a prompt. Run `pnpm run package` first.
 import { _electron as electron } from 'playwright-core'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdirSync } from 'node:fs'
 import { acceptsInspect } from './fuses.mjs'
@@ -44,6 +45,16 @@ check(
 )
 
 check(existsSync(`${BUNDLE}/Contents/Resources/bravebot-ui-files`), 'the secure file helper ships beside the app')
+
+// The ACP server an editor starts. Nothing in the app runs it, so it is run here: `--version`
+// answers before the server reads stdin or the store.
+const editor = `${BUNDLE}/Contents/Resources/bravebot-acp`
+check(existsSync(editor), 'the ACP server for editors ships beside the app')
+const answered = existsSync(editor) ? spawnSync(editor, ['--version'], { encoding: 'utf8', timeout: 30000 }) : undefined
+check(
+  answered?.status === 0 && answered.stdout.startsWith('bravebot-acp '),
+  `and its --version exits 0 (${answered ? `${answered.status ?? answered.signal ?? answered.error?.message}: ${(answered.stdout ?? '').trim() || (answered.stderr ?? '').trim()}` : 'not run'})`,
+)
 
 const app = await electron.launch({
   executablePath: `${BUNDLE}/Contents/MacOS/Brave Bot`,

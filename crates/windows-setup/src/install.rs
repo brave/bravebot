@@ -7,6 +7,7 @@
 //! | | |
 //! | --- | --- |
 //! | `Brave Bot.exe` | the launcher, which starts the active version, and which the Start menu entry runs |
+//! | `bravebot-acp.exe` | the active version's server for editors, at a path an editor's settings can keep across updates |
 //! | `active-version` | the active version, such as `0.26.0` |
 //! | `icon.ico` | the icon of the Start menu entry and of a taskbar pin, from the active version |
 //! | `<version>\` | the app of one version, as the release packaged it |
@@ -50,6 +51,10 @@ pub const APP_USER_MODEL_ID: &str = "com.brave.bravebot";
 /// this name.
 pub const EXECUTABLE: &str = "Brave Bot.exe";
 
+/// The server an editor starts. It has this name in the install root and in each version's
+/// `resources`, and it needs no file beside it, so the root holds a copy of the active version's.
+const EDITOR_SERVER: &str = "bravebot-acp.exe";
+
 const ACTIVE_VERSION: &str = "active-version";
 const ICON: &str = "icon.ico";
 const INSTALLER: &str = "Installer";
@@ -61,7 +66,7 @@ const LAUNCHER: &str = "launcher.exe";
 const STAGING: &str = ".staging-";
 const RETIRED: &str = ".retired-";
 const NEW: &str = ".new-";
-const OLD_LAUNCHER: &str = ".launcher-";
+const OLD_EXECUTABLE: &str = ".old-";
 
 pub struct Layout {
     pub root: PathBuf,
@@ -70,6 +75,10 @@ pub struct Layout {
 impl Layout {
     pub fn launcher(&self) -> PathBuf {
         self.root.join(EXECUTABLE)
+    }
+
+    pub fn editor_server(&self) -> PathBuf {
+        self.root.join(EDITOR_SERVER)
     }
 
     pub fn version(&self, version: &str) -> PathBuf {
@@ -134,7 +143,17 @@ where
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
-    replace_launcher(layout, version)?;
+    let directory = layout.version(version);
+    replace_executable(
+        layout,
+        &directory.join(INSTALLER).join(LAUNCHER),
+        &layout.launcher(),
+    )?;
+    replace_executable(
+        layout,
+        &directory.join("resources").join(EDITOR_SERVER),
+        &layout.editor_server(),
+    )?;
     if let Err(error) = replace_icon(layout, version)
         && !layout.icon().is_file()
     {
@@ -162,7 +181,7 @@ pub fn remove_inactive(layout: &Layout, active: &str) {
             let _ = retire(layout, &path);
         } else if is_directory && name.starts_with(RETIRED) {
             let _ = fs::remove_dir_all(&path);
-        } else if !is_directory && (name.starts_with(OLD_LAUNCHER) || name.starts_with(NEW)) {
+        } else if !is_directory && (name.starts_with(OLD_EXECUTABLE) || name.starts_with(NEW)) {
             let _ = fs::remove_file(&path);
         }
     }
@@ -268,17 +287,16 @@ fn commit(layout: &Layout, version: &str, staging: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Windows renames a running executable but does not replace one, so a running launcher is renamed
-/// out of the way first, and removed by a later install.
-fn replace_launcher(layout: &Layout, version: &str) -> Result<(), Error> {
-    let launcher = layout.launcher();
+/// Copies `source` to `target`, an executable in the root. Windows renames a running executable but
+/// does not replace one, so a running `target` is renamed out of the way first, and removed by a
+/// later install.
+fn replace_executable(layout: &Layout, source: &Path, target: &Path) -> Result<(), Error> {
     let new = unused(&layout.root, NEW);
-    let source = layout.version(version).join(INSTALLER).join(LAUNCHER);
-    fs::copy(&source, &new).map_err(Error::at("copy", &source))?;
-    if fs::rename(&new, &launcher).is_err() {
-        let old = unused(&layout.root, OLD_LAUNCHER);
-        fs::rename(&launcher, &old).map_err(Error::at("rename", &launcher))?;
-        fs::rename(&new, &launcher).map_err(Error::at("rename", &new))?;
+    fs::copy(source, &new).map_err(Error::at("copy", source))?;
+    if fs::rename(&new, target).is_err() {
+        let old = unused(&layout.root, OLD_EXECUTABLE);
+        fs::rename(target, &old).map_err(Error::at("rename", target))?;
+        fs::rename(&new, target).map_err(Error::at("rename", &new))?;
     }
     Ok(())
 }
@@ -444,6 +462,10 @@ mod tests {
             "icon of launcher one",
             fs::read_to_string(layout.icon()).unwrap()
         );
+        assert_eq!(
+            "editor server of launcher one",
+            fs::read_to_string(layout.editor_server()).unwrap()
+        );
     }
 
     #[test]
@@ -466,11 +488,15 @@ mod tests {
             "icon of launcher two",
             fs::read_to_string(layout.icon()).unwrap()
         );
+        assert_eq!(
+            "editor server of launcher two",
+            fs::read_to_string(layout.editor_server()).unwrap()
+        );
         assert!(layout.version("1.2.3").is_dir());
         remove_inactive(&layout, "1.10.0");
         assert!(!layout.version("1.2.3").exists());
         assert_eq!(
-            vec!["1.10.0", EXECUTABLE, ACTIVE_VERSION, ICON],
+            vec!["1.10.0", EXECUTABLE, ACTIVE_VERSION, EDITOR_SERVER, ICON],
             names(&layout.root)
         );
     }
@@ -492,7 +518,7 @@ mod tests {
             fs::read_to_string(layout.executable("1.2.3")).unwrap()
         );
         assert_eq!(
-            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, ICON],
+            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, EDITOR_SERVER, ICON],
             names(&layout.root)
         );
     }
@@ -511,7 +537,7 @@ mod tests {
             fs::read_to_string(layout.executable("1.2.3")).unwrap()
         );
         assert_eq!(
-            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, ICON],
+            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, EDITOR_SERVER, ICON],
             names(&layout.root)
         );
     }
@@ -535,7 +561,7 @@ mod tests {
             fs::read_to_string(layout.launcher()).unwrap()
         );
         assert_eq!(
-            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, ICON],
+            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, EDITOR_SERVER, ICON],
             names(&layout.root)
         );
     }
@@ -549,12 +575,19 @@ mod tests {
         .unwrap();
         fs::create_dir(layout.root.join(".staging-1-0")).unwrap();
         fs::create_dir(layout.root.join(".retired-1-0")).unwrap();
-        fs::write(layout.root.join(".launcher-1-0"), "").unwrap();
+        fs::write(layout.root.join(".old-1-0"), "").unwrap();
         fs::write(layout.root.join(".new-1-0"), "").unwrap();
         fs::create_dir(layout.root.join("not a version")).unwrap();
         remove_inactive(&layout, "1.2.3");
         assert_eq!(
-            vec!["1.2.3", EXECUTABLE, ACTIVE_VERSION, ICON, "not a version"],
+            vec![
+                "1.2.3",
+                EXECUTABLE,
+                ACTIVE_VERSION,
+                EDITOR_SERVER,
+                ICON,
+                "not a version"
+            ],
             names(&layout.root)
         );
     }
@@ -664,6 +697,10 @@ mod tests {
         fs::write(
             staging.join("resources").join(ICON),
             format!("icon of {launcher}"),
+        )?;
+        fs::write(
+            staging.join("resources").join(EDITOR_SERVER),
+            format!("editor server of {launcher}"),
         )?;
         Ok(())
     }
