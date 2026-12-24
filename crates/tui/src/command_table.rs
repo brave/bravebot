@@ -98,6 +98,9 @@ pub(crate) const FORGET_TRUST_COMMAND: &str = "/forget-trust";
 /// The line that lists, adds and removes the reach remembered for commands (SANDBOX-23).
 pub(crate) const REACH_COMMAND: &str = "/reach";
 
+/// The line that asks the same prompt of several models and shows each report (CMD-39).
+pub(crate) const BEST_OF_COMMAND: &str = "/best-of";
+
 /// The line that lists the MCP servers, starts one that is not running, or turns one off for the
 /// session (SERVERS-19).
 pub(crate) const MCP_COMMAND: &str = "/mcp";
@@ -743,6 +746,12 @@ pub fn commands() -> Vec<Command> {
             name: REACH_COMMAND,
             argument: "[<where> -- <command>]",
             description: t!(command_reach),
+            mid_turn: MidTurn::Waits,
+        },
+        Command {
+            name: BEST_OF_COMMAND,
+            argument: "<models...> -- <prompt>",
+            description: t!(command_best_of),
             mid_turn: MidTurn::Waits,
         },
         Command {
@@ -2479,6 +2488,7 @@ mod tests {
             (RESUME_COMMAND, true, true, true, true, true),
             (BACKGROUND_COMMAND, true, true, true, true, true),
             (REACH_COMMAND, false, false, false, true, false),
+            (BEST_OF_COMMAND, false, true, true, true, true),
             (CHECKOUTS_COMMAND, false, true, true, true, true),
             (SCHEDULE_COMMAND, false, true, true, true, true),
             (PLAN_COMMAND, false, true, true, true, true),

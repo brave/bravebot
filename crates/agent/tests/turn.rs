@@ -110776,6 +110776,316 @@ fn a_skill_whose_model_names_a_service_with_no_block_keeps_the_sessions_model_an
     );
 }
 
+/// CMD-39. `/best-of` starts one worker per named model, shows each report beside the model the
+/// spec holds, and sends no request of the parent's own.
+///
+/// Rejects: a parent request, a report recovered from the reply text, a report written into a
+/// later planner request, and a subset that starts when one name, the ceiling, the bound of
+/// eight, the time left or a checkout refuses the line.
+#[test]
+#[expect(
+    clippy::expect_used,
+    reason = "the fixture fails the test when the workspace or the line cannot be run"
+)]
+fn a_best_of_line_runs_every_named_worker_and_sends_no_planner_request() {
+    let scratch = Scratch::new("best-of-two");
+    let home = Scratch::new("best-of-two-home");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        ("PARENT-PROMPT", vec![reply_with("the parent was asked")]),
+        (
+            "WORKER-TASK",
+            vec![reply_with("FROM-FIRST"), reply_with("FROM-SECOND")],
+        ),
+    ]);
+    let mut config = config_for(&endpoint);
+    config
+        .model_names
+        .insert("first".to_string(), "model-first".to_string());
+    config
+        .model_names
+        .insert("second".to_string(), "model-second".to_string());
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    trust.trust(".git");
+
+    let outcome = turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-PROMPT")
+            .with_home(Some(home.path.clone()))
+            .best_of("first second -- WORKER-TASK"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the line runs");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert!(
+        bodies.iter().all(|body| !body.contains("PARENT-PROMPT")),
+        "the parent sent a request: {bodies:?}"
+    );
+    assert_eq!(
+        bodies
+            .iter()
+            .filter(|body| body.contains("WORKER-TASK"))
+            .count(),
+        2,
+        "each named model was not asked the task: {bodies:?}"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains(r#""model":"model-first""#))
+            && bodies
+                .iter()
+                .any(|body| body.contains(r#""model":"model-second""#)),
+        "a typed name was not sent as the model it maps to: {bodies:?}"
+    );
+    assert!(outcome.backend.is_none(), "the parent named a backend");
+    assert_eq!(reporter.delegated.len(), 2, "{:?}", reporter.delegated);
+    assert!(
+        reporter
+            .delegated
+            .iter()
+            .all(|one| one.kind == "worker" && one.task.contains("WORKER-TASK")),
+        "{:?}",
+        reporter.delegated
+    );
+    let notes: Vec<&str> = reporter
+        .delegates_finished
+        .iter()
+        .map(|(_, note, _)| note.as_str())
+        .collect();
+    assert!(
+        notes.len() == 2
+            && notes[0].contains("worker")
+            && notes[0].contains("first")
+            && notes[1].contains("worker")
+            && notes[1].contains("second")
+            && notes.iter().all(|note| !note.contains("FROM-")),
+        "the line beside a report did not name the spec's model and the kind: {notes:?}"
+    );
+    let shown: Vec<String> = reporter
+        .delegates_reported
+        .iter()
+        .map(|(_, reported)| match reported {
+            Some(bravebot_agent::report::Reported::Said(text)) => text.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert!(
+        shown.iter().any(|text| text.contains("FROM-FIRST"))
+            && shown.iter().any(|text| text.contains("FROM-SECOND")),
+        "a report was not shown to the person: {shown:?}"
+    );
+    let bodies_text = bodies.join("\n");
+    assert!(
+        bodies_text.contains("working in a checkout of commit"),
+        "a worker was not told it works in a checkout: {bodies_text}"
+    );
+}
+
+/// CMD-39. One name outside the set, a resolved model the checks refuse, a duplicate, a missing
+/// cut, a count past eight, a ceiling of one, a time reserve that cannot cover a worker, or a
+/// workspace that is not a repository starts nothing.
+///
+/// Rejects: the first good name starting while a later one is refused.
+#[test]
+#[expect(
+    clippy::expect_used,
+    reason = "each case fails the test when its workspace, config or managed file cannot be made"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each refusal is one case of the same line, and splitting them would let one case start a worker the others do not see"
+)]
+fn a_best_of_line_that_cannot_start_every_worker_starts_none() {
+    type Prepare = Box<dyn Fn(&mut Config)>;
+    let cases: &[(&str, &str, Prepare)] = &[
+        (
+            "outside-the-set",
+            "opus missing -- WORKER-TASK",
+            Box::new(|_| {}),
+        ),
+        (
+            "denied-after-resolution",
+            "nick -- WORKER-TASK",
+            Box::new(|config| {
+                config
+                    .model_names
+                    .insert("nick".to_string(), "an-expensive-model".to_string());
+            }),
+        ),
+        (
+            "alias-of-an-allowed-model",
+            "nick -- WORKER-TASK",
+            Box::new(|config| {
+                config
+                    .model_names
+                    .insert("nick".to_string(), "model-kept".to_string());
+            }),
+        ),
+        (
+            "unconfigured",
+            "local -- WORKER-TASK",
+            Box::new(|config| {
+                config
+                    .model_names
+                    .insert("local".to_string(), "ollama/some-model".to_string());
+            }),
+        ),
+        ("needs-sign-in", "haiku -- WORKER-TASK", Box::new(|_| {})),
+        ("duplicate", "opus opus -- WORKER-TASK", Box::new(|_| {})),
+        ("no-cut", "opus sonnet WORKER-TASK", Box::new(|_| {})),
+        ("no-prompt", "opus --", Box::new(|_| {})),
+        ("no-model", "-- WORKER-TASK", Box::new(|_| {})),
+        ("unclosed", "opus \"unterminated", Box::new(|_| {})),
+        ("empty-quotes", "\"\" -- WORKER-TASK", Box::new(|_| {})),
+        (
+            "dash-name",
+            "opus --sonnet -- WORKER-TASK",
+            Box::new(|_| {}),
+        ),
+        (
+            "past-eight",
+            "m1 m2 m3 m4 m5 m6 m7 m8 m9 -- WORKER-TASK",
+            Box::new(|config| {
+                for name in ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9"] {
+                    config
+                        .model_names
+                        .insert(name.to_string(), format!("model-{name}"));
+                }
+            }),
+        ),
+        (
+            "ceiling",
+            "opus sonnet -- WORKER-TASK",
+            Box::new(|config| config.max_running_delegates = Some(1)),
+        ),
+        ("time", "opus -- WORKER-TASK", Box::new(|_| {})),
+        ("checkout", "opus -- WORKER-TASK", Box::new(|_| {})),
+    ];
+
+    for (name, argument, prepare) in cases {
+        let scratch = Scratch::new(&format!("best-of-{name}"));
+        let home = Scratch::new(&format!("best-of-{name}-home"));
+        if *name != "checkout" {
+            repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+        }
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_by_marker(vec![
+            ("PARENT-PROMPT", vec![reply_with("the parent was asked")]),
+            ("WORKER-TASK", vec![reply_with("FROM-A-WORKER")]),
+        ]);
+        let (mut config, managed) = if *name == "needs-sign-in" {
+            (
+                Config::from_lookup(|key| match key {
+                    "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+                    "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+                    "BRAVE_AI_CHAT_ENDPOINT" => Some(endpoint.clone()),
+                    bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+                    bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+                    bravebot_config::env_var::BEDROCK_HAIKU_MODEL => Some("haiku-arn".into()),
+                    bravebot_config::env_var::AWS_PROFILE => {
+                        Some("a-profile-no-machine-has".into())
+                    }
+                    _ => None,
+                })
+                .expect("config"),
+                scratch.path.join("managed.json"),
+            )
+        } else {
+            a_config_denying_an_expensive_model(&endpoint, &scratch)
+        };
+        if *name == "alias-of-an-allowed-model" {
+            std::fs::write(&managed, r#"{"models": {"allow": ["model-kept"]}}"#)
+                .expect("rewrite the managed file");
+            config.models = bravebot_config::Managed::at(&managed).models().clone();
+        }
+        prepare(&mut config);
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        trust.trust(".git");
+        let mut task = Task::new("PARENT-PROMPT")
+            .with_home(Some(home.path.clone()))
+            .best_of(*argument);
+        if *name == "time" {
+            task = task.with_run_limits(bravebot_agent::turn::RunLimits {
+                seconds: Some(1),
+                ..bravebot_agent::turn::RunLimits::default()
+            });
+        }
+
+        let outcome = turns::run_cancellable(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut reporter,
+            &mut RecordingSink::new(),
+            trust,
+            &bravebot_core::cancel::Cancel::new(),
+        );
+
+        let bodies: Vec<String> = received.try_iter().collect();
+        let said = outcome
+            .as_ref()
+            .err()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let notices = reporter.notices.join("\n");
+        if *name == "alias-of-an-allowed-model" {
+            assert!(
+                outcome.is_ok() && bodies.iter().any(|body| body.contains("WORKER-TASK")),
+                "{name} was refused though the resolved model is allowed: {said} {notices}"
+            );
+            continue;
+        }
+        assert!(
+            outcome.is_err(),
+            "{name} started a turn that sent a request: {bodies:?}"
+        );
+        assert!(
+            bodies.iter().all(|body| !body.contains("WORKER-TASK")),
+            "{name} started a worker: {bodies:?}"
+        );
+        assert!(
+            reporter.delegated.is_empty(),
+            "{name} announced a delegate: {:?}",
+            reporter.delegated
+        );
+        let text = format!("{said}\n{notices}");
+        match *name {
+            "outside-the-set" | "dash-name" => assert!(
+                text.contains("there is no model called") && text.contains("the names are"),
+                "{name}: {text}"
+            ),
+            "denied-after-resolution" => assert!(
+                text.contains("an-expensive-model") || text.contains("nick"),
+                "{name}: {text}"
+            ),
+            "unconfigured" => assert!(
+                text.contains("ollama") || text.contains("provider"),
+                "{name}: {text}"
+            ),
+            "needs-sign-in" => assert!(text.contains("sign-in"), "{name}: {text}"),
+            "past-eight" | "ceiling" | "time" | "checkout" => {
+                assert!(text.contains("can still start"), "{name}: {text}")
+            }
+            _ => assert!(text.contains("nothing was started"), "{name}: {text}"),
+        }
+    }
+}
+
 /// A config on the test endpoint whose managed layer denies `an-expensive-model`, and the file that
 /// does so, which a refusal has to name.
 fn a_config_denying_an_expensive_model(

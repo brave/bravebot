@@ -1133,6 +1133,10 @@ pub fn run(
     let mut task = Task::delegated(seeded.spec.clone())
         .with_home(home.map(std::path::Path::to_path_buf))
         .with_profile(profile.map(std::path::Path::to_path_buf))
+        // A `/best-of` worker has no definition, so the checkout sentence is not reached through
+        // the spec. The flag only asks the turn to say the checkout the driver already made
+        // (CHECKOUT-7, CMD-39).
+        .best_of_checkout(workspace.checkout().is_some())
         .remembering(seeded.remembering.clone())
         .with_model(delegate_model)
         // Also the level of the delegate's own session for the ChatGPT account, which the task

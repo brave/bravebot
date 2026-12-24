@@ -1185,7 +1185,11 @@ fn a_workspace_with_a_readme() -> tempfile::TempDir {
 
 /// The task `run_turn_animated` builds for the turn the session has begun, through
 /// `the_turn_task`, with the settings, permissions and session record a real turn passes.
-fn a_task_built_for(session: &mut Session, root: &std::path::Path, prompt: &str) -> Task {
+pub(super) fn a_task_built_for(
+    session: &mut Session,
+    root: &std::path::Path,
+    prompt: &str,
+) -> Task {
     let authority = bravebot_core::file_authority::FileAuthority::new(
         bravebot_agent::workspace::trust_store(root),
     );

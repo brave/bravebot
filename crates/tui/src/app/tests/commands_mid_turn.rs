@@ -2030,6 +2030,98 @@ fn the_reach_command_waits_for_the_turn_in_flight() {
     assert_eq!(waiting_prompts(&session), vec!["/reach docker -- ls"]);
 }
 
+/// `/best-of` carries its argument whole, quotes and a later `--` included, and a longer word
+/// is not the command. The regressions it rejects: the argument cut at `--` before the turn, and
+/// `/best-offer` read as `/best-of`.
+#[test]
+fn the_best_of_command_carries_its_argument_unparsed() {
+    let mut session = Session::new("none");
+    for (line, argument) in [
+        (
+            "/best-of opus sonnet -- fix the parser",
+            "opus sonnet -- fix the parser",
+        ),
+        (
+            "/best-of \"my model\" haiku -- fix the -- parser",
+            "\"my model\" haiku -- fix the -- parser",
+        ),
+        ("/best-of", ""),
+    ] {
+        type_line(&mut session, line);
+        assert_eq!(
+            handle_key(&mut session, key(KeyCode::Enter)),
+            Action::BestOf(argument.to_string()),
+            "{line}"
+        );
+    }
+    type_line(&mut session, "/best-offer");
+    assert!(!matches!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::BestOf(_)
+    ));
+}
+
+/// The typed `/best-of` line is what the turn is begun from, and the task carries the unparsed
+/// argument. The regression it rejects is a task whose prompt is the argument, so a model name
+/// could be read as a path, or a task that never receives the argument the turn parses.
+#[test]
+#[expect(
+    clippy::expect_used,
+    reason = "a scratch directory that cannot be made fails the test"
+)]
+#[expect(
+    clippy::panic,
+    reason = "the test fails when the typed line does not dispatch as the command"
+)]
+fn a_typed_best_of_line_begins_a_turn_that_carries_the_argument() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let mut session = Session::new("none").in_workspace(root.path());
+    type_line(
+        &mut session,
+        "/best-of opus \"my model\" -- fix the -- parser",
+    );
+    let action = handle_key(&mut session, key(KeyCode::Enter));
+    let Action::BestOf(argument) = action else {
+        panic!("the line did not dispatch: {action:?}");
+    };
+    let shown = session.start_best_of(&argument);
+    assert_eq!(shown, "/best-of opus \"my model\" -- fix the -- parser");
+    let task = crate::app::tests::a_task_built_for(&mut session, root.path(), &shown);
+    assert_eq!(
+        task.best_of.as_deref(),
+        Some("opus \"my model\" -- fix the -- parser")
+    );
+    assert!(
+        !task.typed_by_a_person(),
+        "the argument was treated as a line the person typed"
+    );
+}
+
+/// `/best-of` begins a turn, so typed while one runs it waits behind what was typed first
+/// (CMD-8). The regression it rejects is a line carried out at once, or one whose argument was
+/// parsed before it waited.
+#[test]
+fn the_best_of_command_waits_for_the_turn_in_flight() {
+    let mut session = a_turn_running_on("first");
+
+    nothing_beside(|beside| {
+        typed_during_a_turn(
+            &mut session,
+            "/best-of opus sonnet -- fix the parser",
+            key(KeyCode::Enter),
+            beside,
+        )
+    });
+
+    let said = said_under_the_turn(&session);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("what the turn holds"), "{said:?}");
+    assert_eq!(
+        waiting_prompts(&session),
+        vec!["/best-of opus sonnet -- fix the parser"]
+    );
+}
+
 /// `/mcp` and `/mcp list` only read the servers the session holds, so typed mid-turn they are
 /// carried out as they are typed and say their answer under the turn, as `/status` does, and
 /// neither waits in the queue nor is remembered a second time (CMD-8, SERVERS-19). The

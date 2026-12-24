@@ -35,6 +35,7 @@ use crate::timing::Elapsed;
 use crate::tools;
 use crate::workspace::Workspace;
 
+mod best_of;
 mod cutting;
 mod delegate_end;
 mod hooked;
@@ -3956,7 +3957,9 @@ where
     // share. In the same message as the task, so a compaction that sends the task again sends
     // this with it (COMPACT-19, DELEGATE-35). Decided from whether the workspace is a checkout,
     // which the driver made.
-    if task.delegate.is_some()
+    // A `/best-of` worker has no definition, so `task.delegate` is empty. The driver set the flag
+    // from the checkout it made, and the sentence is that checkout's (CHECKOUT-7, CMD-39).
+    if (task.delegate.is_some() || task.best_of_checkout)
         && let Some(checkout) = workspace.checkout()
     {
         said.push_str(crate::delegate::checkout_notice(checkout).trim_end());
@@ -4498,6 +4501,25 @@ where
         swarm_record_unopened: false,
         swarm_noted_delegate: false,
     };
+    // A `/best-of` turn starts its workers itself and asks its planner nothing (CMD-39). The
+    // reports stay with the person: feeding them through `run_rounds` would send a request and
+    // put each report in front of the planner (DELEGATE-17).
+    if task.best_of.is_some() {
+        let outcome = best_of::run(inputs, channels, policy, premium_key, &mut state, began);
+        return best_of::finish(
+            outcome,
+            inputs,
+            channels,
+            policy,
+            plan,
+            state,
+            rounds_taken,
+            worked_out,
+            loaded_slot,
+            links_slot,
+            began,
+        );
+    }
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
         // what makes "a delegate does not outlive the turn that spawned it" a fact about the program

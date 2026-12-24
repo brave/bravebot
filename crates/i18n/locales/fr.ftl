@@ -1887,6 +1887,20 @@ delegate-answered = { $rounds ->
    *[other] un delegue { $kind } a repondu apres { $rounds } tours
     }
 
+# Les mêmes trois notes pour un exécutant de /best-of. `model` est le modèle que la ligne a nommé.
+best-of-answered-stopped = { $rounds ->
+    [one] vous avez arrêté un délégué { $kind } sur { $model } après { $rounds } tour et il a répondu avec ce qu'il avait
+   *[other] vous avez arrêté un délégué { $kind } sur { $model } après { $rounds } tours et il a répondu avec ce qu'il avait
+    }
+best-of-answered-at-limit = { $rounds ->
+    [one] un délégué { $kind } sur { $model } a atteint sa limite de { $rounds } tour et a répondu avec ce qu'il avait, il n'a donc peut-être pas terminé
+   *[other] un délégué { $kind } sur { $model } a atteint sa limite de { $rounds } tours et a répondu avec ce qu'il avait, il n'a donc peut-être pas terminé
+    }
+best-of-answered = { $rounds ->
+    [one] un délégué { $kind } sur { $model } a répondu après { $rounds } tour
+   *[other] un délégué { $kind } sur { $model } a répondu après { $rounds } tours
+    }
+
 delegate-budget-answered = il a depense son budget de { $budget } jetons, il n'a donc peut-etre pas termine
 delegate-budget-spent = apres avoir depense son budget de { $budget } jetons
 
@@ -3213,6 +3227,7 @@ command-language = Choisir la langue de l'interface au prochain démarrage, ou a
 command-crash-reports = Dire si les rapports de plantage sont activés et pourquoi, ou les changer au prochain démarrage
 command-add-dir = Ouvrir un autre répertoire et l'approuver pour cette session, ou en fermer un
 command-reach = Retenir un répertoire ou un identifiant pour une commande, ou les lister et les retirer
+command-best-of = Poser la même question à plusieurs modèles et montrer chaque réponse à côté du modèle qui l'a écrite
 command-sandbox = Afficher le mode du bac à sable, ou le changer
 command-cd = Travailler désormais dans un autre répertoire, et l'approuver pour cette session
 command-rename = Appeler cette conversation autrement

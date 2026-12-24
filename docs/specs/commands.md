@@ -2821,4 +2821,11 @@ resolved model, after the name is in that set, as it refuses every other route
 `models.deny` directly would skip the resolution those lists are applied after, and would admit a
 name the spawn set does not hold.
 
-`verified-by: none`
+`verified-by: bravebot_agent::turn::a_best_of_line_runs_every_named_worker_and_sends_no_planner_request`
+`verified-by: bravebot_agent::turn::a_best_of_line_that_cannot_start_every_worker_starts_none`
+`verified-by: bravebot_core::slash_word::best_of_keeps_the_prompt_after_the_first_bare_cut`
+`verified-by: bravebot_core::slash_word::best_of_refuses_a_line_that_does_not_name_models_and_a_prompt`
+`verified-by: bravebot_tui::app::tests::commands_words::every_command_in_the_table_dispatches`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::the_best_of_command_carries_its_argument_unparsed`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::a_typed_best_of_line_begins_a_turn_that_carries_the_argument`
+`verified-by: bravebot_tui::app::tests::commands_mid_turn::the_best_of_command_waits_for_the_turn_in_flight`
