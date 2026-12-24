@@ -293,6 +293,7 @@ enum Answers {
     Load,
     /// The first request of a turn runs `./gh pr create` where no earlier turn did, and runs
     /// `./gh pr view 4376` where one did. The request after the result ends the turn.
+    #[cfg_attr(not(unix), allow(dead_code))]
     Link,
 }
 
