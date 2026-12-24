@@ -2776,9 +2776,13 @@ fit and say which did not ([AGENT-5](tools/spawn-agent.md#AGENT-5)). This line m
 person named the set to compare and a subset of it is a different comparison.
 
 The driver does not compare the delegates' reports, and it does not pick one. Each report stays a
-delegate's report ([DELEGATE-8](delegation.md#DELEGATE-8)) and is presented to the turn the line
-began, which is its parent. Which candidate to keep is the person's. The planner of that turn is
-not asked to choose, and it is not given the reports to rank.
+delegate's report ([DELEGATE-8](delegation.md#DELEGATE-8)). The turn waits until every worker it
+started has ended, and the driver shows each report to the person beside the line that names the
+model. Which candidate to keep is the person's. The turn then ends. It asks its planner nothing:
+no request is sent, the reports are not put in front of the planner, and the turn has no reply
+from one. That is the exception to [DELEGATE-17](delegation.md#DELEGATE-17), whose wake puts
+ended reports in front of the planner and has the planner answer again. This turn has no planner
+round to wake.
 
 The checkout beside a report is [CHECKOUT-18](checkouts.md#CHECKOUT-18), and a file comes back
 through `apply_checkout` or `/checkouts apply` ([CHECKOUT-14](checkouts.md#CHECKOUT-14)). The
