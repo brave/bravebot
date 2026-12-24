@@ -177,6 +177,7 @@ cli-option-log-level =
     How much of a failure's shape is written to the diagnostic log: error (the default), info or debug.
     Hosts, statuses and counts only, never content; an incognito session writes none
 cli-option-agent = Address every turn to this definition, as /agent does for one
+cli-option-layout = Open the interface in this layout, one of { $names }. The bots layout begins with no session
 cli-option-issue = Give the session it opens this issue link, as /issue does
 cli-option-pr = Give the session it opens this pull request link, as /pr does
 cli-option-system-prompt =
@@ -4793,6 +4794,7 @@ command-undo = Rewind one turn and put back the files it wrote
 command-rewind = List the turns a rewind could go back to, or go back that many
 command-hunks = List the hunks the last turn wrote, or put one back as it stood before the turn
 command-exit = Leave
+command-layout = End this session and open another layout of the interface
 
 
 ## When Enter carries out a command listed while work runs
@@ -5006,6 +5008,10 @@ copied-from-offered = { $count ->
 copied-from-footer = { $count ->
     [one] { $count } char to clipboard, from the footer
    *[other] { $count } chars to clipboard, from the footer
+    }
+copied-from-bots = { $count ->
+    [one] { $count } char to clipboard, from the bots list
+   *[other] { $count } chars to clipboard, from the bots list
     }
 # A click on a web address in the transcript, when no browser could be started for it. The address is not repeated: it is text the assistant wrote.
 session-link-not-opened = no browser could be started for that address, which can be selected and copied instead
@@ -6663,6 +6669,13 @@ skill-named-without-its-slash = { $skill } was not loaded: that skill loads only
 # gate cannot be. The turn stops rather than goes on without a skill the person asked for. The skill
 # is its file's name, from a vouched-for source.
 turn-named-skill-not-shown = { $skill } was named but could not be shown to the planner
+# A delegate of a swarm run started with BRAVEBOT_SWARM_REPLAY asked for an answer and the record it
+# replays holds none left for it, or none for it at all. The delegate ends with this and sends nothing
+# to a model, so a replay never quietly becomes a live run.
+swarm-replay-exhausted = The swarm record being replayed holds no further answer for this delegate, so it was stopped and nothing was sent to a model
+# BRAVEBOT_SWARM_REPLAY names a file that is not a regular file under the swarm-runs directory of the
+# state directory, or that cannot be read. Delegates end with this and nothing is sent to a model.
+swarm-replay-unusable = The record named by BRAVEBOT_SWARM_REPLAY could not be used, so this delegate was stopped and nothing was sent to a model. A record must be a regular file in the swarm-runs directory of the state directory
 # A skill was loaded and asks the rest of the turn of a model of its own, over whatever the session
 # was running. Said because a switch nobody is told about is the person's money spent on a choice
 # they did not make.
@@ -7757,6 +7770,36 @@ phone-problem-refused = The request was refused ({ $code }).
 phone-problem-not-sent = This could not be sent: { $detail }
 phone-problem-nothing-stopped = That turn had already ended, so nothing was stopped.
 phone-problem-failed = Something went wrong. Try again.
+phone-note-stopped = The computer stopped this phone in this session. Nothing can be sent until you approve the phone there.
+phone-problem-stopped = The computer stopped this phone in session { $session }. Type approve NAME { $session } on the computer, where NAME is this phone's name there, then try again.
+phone-problem-kept-out = A fetch or a command with no sandbox was approved for one turn in that session, so the computer keeps this phone out of it until the session closes. Approving this phone on the computer does not change that.
+phone-problem-past-ceiling-at-start = The computer did not start a session there, because it would go past what you approved for this phone.
+phone-stopped-title = Stopped by the computer
+phone-stopped-past = This session went past what you approved for this phone:
+phone-stopped-how = To let this phone go on, type approve NAME { $session } on the computer, where NAME is this phone's name there. This screen goes on by itself once you do.
+phone-session-stopped = Stopped
+phone-went-project-directory = A different project folder
+phone-went-open-directories = More folders open in the session
+phone-went-trusted-paths = More files and folders trusted
+phone-went-distrusted-paths = Fewer files and folders distrusted
+phone-went-undecided-paths = A change to the files and folders left undecided
+phone-went-programs = More programs vouched for
+phone-went-exposed-files = More files agreed to be shown
+phone-went-mcp-servers = More servers the agent may use
+phone-went-references = More references
+phone-went-skill-directories = More skill folders
+phone-went-checkouts = More checkouts kept
+phone-went-language-servers = More language servers started
+phone-went-standing-answers = More tools the agent no longer asks about
+phone-went-allow-rules = More allow rules
+phone-went-ask-rules = Fewer ask rules
+phone-went-deny-rules = Fewer deny rules
+phone-went-sandbox-mode = A less strict sandbox mode
+phone-went-permission-mode = A less strict permission mode
+phone-went-reads-outside = Reads beyond the workspace
+phone-went-automatic-vetting = A change to automatic vetting
+phone-went-confined-lines = Confined commands that start without asking
+phone-went-unknown = Something the computer did not approve for this phone
 phone-chat-new-session = New session
 phone-chat-working = Working…
 phone-chat-omitted = { $count ->
@@ -7951,3 +7994,62 @@ phone-trust-yes-explained = Trust it and files here are read normally, so ordina
 phone-trust-no-explained = Decline and nothing here is trusted. The agent still works on these files, but never reads them: they go to an isolated processor, and you see every change before it is applied.
 phone-trust-no = Don't trust
 phone-trust-yes = Trust this directory
+
+## The bots layout
+
+bots-heading = Bots
+bots-none = No bots yet. Press n to make one here.
+bots-keys-empty = n makes a bot
+bots-keys-in-use = n makes a bot  ·  e edits it  ·  a archives it
+bots-keys-archived = n makes a bot  ·  e edits it  ·  r restores it  ·  d deletes it
+bots-keys-form = Tab moves between fields  ·  Enter saves  ·  Esc cancels
+bots-form-make = New bot
+bots-form-edit = Edit bot
+bots-form-name = Name
+bots-form-purpose = Purpose
+bots-form-model = Model
+bots-delete-only-archived = Delete is only for an archived bot.
+bots-archive-question = Archive { $name }? y archives it, and any other key keeps it.
+bots-delete-question = Delete { $name }? y deletes it, and any other key keeps it.
+bots-file-unreadable = The bots file could not be read: { $path } ({ $reason })
+bots-old-rows-waiting = The bots saved by an earlier version are still in { $path } and could not be moved to the bots file, so they are not listed.
+bots-entries-left-out = Some entries in { $path } are not valid bots and are not listed.
+bots-incognito = A bot's session is not started with --incognito, because the conversation could not be recorded.
+bots-no-data-folder = This bot's home folder cannot be named on this machine, so the session was not started.
+bots-no-such-bot = There is no bot named { $slug }.
+bots-conversation-gone = That conversation is no longer in this bot's list, so the session was not started.
+bots-conversation-unreadable = That conversation could not be read, so the session was not started.
+bots-folder-unusable = The session was not started in { $directory }: { $problem }
+bots-definition-missing = { $definition } does not resolve, so this turn runs nothing.
+bots-home-held = { $definition } cannot be read from a folder that holds the home directory, so this turn runs nothing.
+bots-folder-not-text = This turn was not sent, because the folder's name is not text and the conversation could not be recorded.
+bots-folder-refused = This bot has not been given { $directory }.
+bots-working-in = Working in { $directory }
+bots-delete-while-running = Delete is refused while a turn of this bot is in progress.
+bots-bg-refused = /bg is not available in a bot's session. A background process takes its definition from the record, and this session records none.
+bots-conversations = Conversations
+bots-no-conversations = No conversations yet.
+bots-memory = Memory
+bots-memory-empty = No memory yet.
+bots-memory-while-running = A save is refused while a turn of this bot is in progress.
+bots-memory-refused = { $path } was not saved: { $reason }
+bots-asked-to-update = Asked to bring its memory up to date
+bots-need-width = The panes need a wider terminal: at least { $columns } columns.
+bots-choose-a-bot-first = Choose a bot first. This screen takes /layout, ? and leaving.
+bots-hint = ? for shortcuts  ·  Esc to the prompt  ·  { $chord } switches  ·  /layout default for a session
+bots-hint-without-panes = ? for shortcuts  ·  /layout default for a session
+bots-layout-refuses-branch-and-resume = The bots layout holds only bots. Use --fork to fork a session and --resume to resume one.
+bots-layout-refuses-manifest = /manifest is not available in the bots layout.
+layout-draws-no-info-panel = The bots layout draws no info panel.
+layout-needs-a-name = /layout takes the name of a layout: { $names }.
+layout-unknown = There is no layout named { $name }. The layouts are { $names }.
+layout-already-open = The { $name } layout is already open.
+layout-refused-running = /layout does not end a session while a turn is running. Stop the turn first.
+layout-refused-queued = /layout does not end a session while lines are waiting to be sent.
+layout-refused-pending = /layout does not end a session while a /loop, /goal or /after is pending.
+layout-refused-incognito = /layout does not end a session in an incognito run, because no record of it is kept to come back to.
+layout-refused-agent = /layout does not end a session that works under an agent definition, because the next session would not keep it.
+layout-refused-form = /layout does not end a session while a form or a confirmation is open. Save or cancel it first.
+cli-layout-needs-a-name = --layout needs the name of a layout: { $names }
+cli-layout-unknown = there is no layout named { $name }; the layouts are { $names }
+cli-layout-not-with = --layout opens the interface with no session begun, so it does not go with { $other }

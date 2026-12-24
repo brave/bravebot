@@ -16,6 +16,8 @@ written, no audit trail is kept, and a model, theme or effort level chosen insid
 that session without being recorded. The sessions directory is not created either, since an empty
 one still says that a session ran, in this project, at this time. No record is written, so nothing
 is resumable. An incognito session does not appear in the Sessions screen, including to itself.
+A swarm run in it writes no [swarm run record](../security/swarm-run-record.md) and does not create
+the `swarm-runs` directory.
 
 A history and records that were already there are left exactly as they were, and an ordinary session
 from before stays resumable. It stops being updated for as long as the incognito one runs.

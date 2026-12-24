@@ -19,6 +19,7 @@ test('a bundle asked for a release build carries the release executables', () =>
   assert.equal(profile.name, 'release')
   assert.equal(profile.agent, '../target/release/bravebot-rpc')
   assert.equal(profile.files, '../target/release/bravebot-ui-files')
+  assert.equal(profile.editor, '../target/release/bravebot-acp')
 })
 
 test('a bundle asked for nothing in particular carries the debug build a checkout already has', () => {
@@ -26,6 +27,7 @@ test('a bundle asked for nothing in particular carries the debug build a checkou
   assert.equal(profile.name, 'debug')
   assert.equal(profile.agent, '../target/debug/bravebot-rpc')
   assert.equal(profile.files, '../target/debug/bravebot-ui-files')
+  assert.equal(profile.editor, '../target/debug/bravebot-acp')
 })
 
 test('an argument that is not the release flag leaves the debug default alone', () => {
@@ -37,6 +39,7 @@ test('a bundle handed prebuilt executables carries them, from the names they shi
   assert.equal(profile.name, 'prebuilt')
   assert.equal(profile.agent, '/stage/amd64/bravebot-rpc')
   assert.equal(profile.files, '/stage/amd64/bravebot-ui-files')
+  assert.equal(profile.editor, '/stage/amd64/bravebot-acp')
 })
 
 // A fused app ignores `--inspect`, which is how Playwright attaches, so the debug bundle stays
@@ -157,11 +160,13 @@ test('a Windows bundle carries the executables under the names Windows gives the
   const prebuilt = buildProfile(['--executables=/stage/amd64', '--platform=win32', '--arch=x64'])
   assert.equal(prebuilt.agent, '/stage/amd64/bravebot-rpc.exe')
   assert.equal(prebuilt.files, '/stage/amd64/bravebot-ui-files.exe')
+  assert.equal(prebuilt.editor, '/stage/amd64/bravebot-acp.exe')
   assert.equal(prebuilt.build, 'make app-bundles-windows')
   // The suffix is the bundle's platform and not the host's, so a checkout's own build takes it
   // too: on Windows that is what `cargo build` there writes.
   assert.equal(buildProfile(['--platform=win32']).agent, '../target/debug/bravebot-rpc.exe')
   assert.equal(buildProfile(['--platform=win32', '--release']).files, '../target/release/bravebot-ui-files.exe')
+  assert.equal(buildProfile(['--platform=win32']).editor, '../target/debug/bravebot-acp.exe')
   assert.equal(buildProfile(['--platform=linux', '--executables=/stage/amd64']).agent, '/stage/amd64/bravebot-rpc')
 })
 
@@ -185,6 +190,15 @@ test('packaging refuses the profile that has not been built, naming the command 
     [[], 'no debug binary at ../target/debug/bravebot-ui-files: run `pnpm run bridge` first'],
     [['--release'], 'no release binary at ../target/release/bravebot-ui-files: run `make app-bundle` first'],
   ]
+  // A prebuilt directory holding the other two and not the editor server is refused for that one.
+  const partial = join(root, 'partial')
+  mkdirSync(partial)
+  // Windows, because that bundle is packaged on any host from prebuilt executables.
+  for (const file of ['bravebot-rpc.exe', 'bravebot-ui-files.exe']) writeFileSync(join(partial, file), HEADERS.win32.x64)
+  refusals.push([
+    [`--executables=${partial}`, '--platform=win32', '--arch=x64'],
+    `no prebuilt binary at ${partial}/bravebot-acp.exe: run \`make app-bundles-windows\` first`,
+  ])
   for (const [argv, expected] of refusals) {
     const run = spawnSync(process.execPath, [script, ...argv], { cwd: front, encoding: 'utf8' })
     assert.equal(run.status, 1)
@@ -261,12 +275,15 @@ test('packaging refuses executables for another architecture, and an architectur
   const executables = (name, header) => {
     const dir = join(root, name)
     mkdirSync(dir)
-    for (const file of ['bravebot-rpc', 'bravebot-ui-files']) writeFileSync(join(dir, file), header)
+    for (const file of ['bravebot-rpc', 'bravebot-ui-files', 'bravebot-acp']) writeFileSync(join(dir, file), header)
     return dir
   }
   const wrong = executables('wrong', HEADERS[process.platform][other])
   const notExecutable = executables('script', Buffer.from('#!/bin/sh\nexec bravebot-rpc\n'))
   const right = executables('right', HEADERS[process.platform][process.arch])
+  // The editor server alone is the other architecture, so the check is shown reaching it.
+  const wrongEditor = executables('wrong-editor', HEADERS[process.platform][process.arch])
+  writeFileSync(join(wrongEditor, 'bravebot-acp'), HEADERS[process.platform][other])
 
   const here = `${process.platform} ${process.arch}`
   const refusals = [
@@ -274,6 +291,7 @@ test('packaging refuses executables for another architecture, and an architectur
     [[`--executables=${wrong}`], `${wrong}/bravebot-ui-files is a ${process.platform} ${other} executable, and this is a ${here} bundle`],
     [[`--executables=${notExecutable}`], `${notExecutable}/bravebot-ui-files is not a 64-bit Mach-O, ELF or PE executable, and this is a ${here} bundle`],
     [[`--executables=${right}`, `--arch=${other}`], `${right}/bravebot-ui-files is a ${here} executable, and this is a ${process.platform} ${other} bundle`],
+    [[`--executables=${wrongEditor}`], `${wrongEditor}/bravebot-acp is a ${process.platform} ${other} executable, and this is a ${here} bundle`],
     [[`--executables=${right}`, `--arch=${process.arch}`], 'no bundle in out/: run `electron-vite build` first'],
   ]
   for (const [argv, expected] of refusals) {
@@ -322,7 +340,7 @@ test('packaging a Windows bundle refuses executables that are not Windows, or no
   const executables = (name, header) => {
     const dir = join(root, name)
     mkdirSync(dir)
-    for (const file of ['bravebot-rpc.exe', 'bravebot-ui-files.exe']) writeFileSync(join(dir, file), header)
+    for (const file of ['bravebot-rpc.exe', 'bravebot-ui-files.exe', 'bravebot-acp.exe']) writeFileSync(join(dir, file), header)
     return dir
   }
   const other = executables('other-arch', HEADERS.win32.arm64)
@@ -357,7 +375,7 @@ test("a checkout's own build is packaged whatever architecture its toolchain tar
   for (const profile of ['debug', 'release']) {
     const dir = join(root, 'target', profile)
     mkdirSync(dir, { recursive: true })
-    for (const file of ['bravebot-rpc', 'bravebot-ui-files']) writeFileSync(join(dir, file), other)
+    for (const file of ['bravebot-rpc', 'bravebot-ui-files', 'bravebot-acp']) writeFileSync(join(dir, file), other)
   }
   for (const argv of [[], ['--release']]) {
     const run = spawnSync(process.execPath, [script, ...argv], { cwd: front, encoding: 'utf8' })

@@ -80,6 +80,7 @@ fn view<'a>(status: Status, pending: Option<&'a Pending>, rows: &'a [Arc<Row>]) 
         omitted: 0,
         actor: None,
         ended: None,
+        stopped: None,
     }
 }
 
@@ -936,6 +937,7 @@ fn summary(id: &str, status: Status, waiting: bool, ended: bool) -> Summary {
         status,
         waiting,
         ended,
+        stopped: false,
     }
 }
 
@@ -1328,6 +1330,10 @@ fn the_fixtures_hold_every_state_of_the_card_and_the_composer() {
         Note::AnswerTrust,
         Note::TrustOnTheComputer,
         Note::WatchOnly,
+        Note::Stopped,
+        Note::Problem(Problem::stopped("s1")),
+        Note::Problem(Problem::KeptOut),
+        Note::Problem(Problem::PastCeilingAtStart),
         Note::Problem(Problem::NotWaiting),
         Note::Problem(Problem::TurnRunning),
         Note::Problem(Problem::refused("not_allowed")),
@@ -1623,6 +1629,7 @@ fn a_held_session_is_listed_as_its_view_says() {
         status: Status::Idle,
         waiting: false,
         ended: false,
+        stopped: false,
     };
     summary.follow(&view(Status::Waiting, Some(&waiting), &rows));
     assert_eq!(
@@ -2000,4 +2007,266 @@ fn a_refusals_code_and_the_clients_reason_mark_hidden_characters() {
             }]
         }
     );
+}
+
+// ---------------------------------------------------------------- a session the host stopped
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// A phone the host stopped for a session is told so at the head, with what went past in plain
+/// words and what to type on the computer. Its message box and Send do not work and say why, and
+/// no card, Close or suggestion is offered, since the host sends nothing more of the session.
+#[test]
+fn a_stopped_session_says_so_and_offers_nothing_to_act_on() {
+    use crate::stopped::{Stopped, Went};
+    let all = answers();
+    let rows = waiting_rows();
+    let waiting = pending("confirm", write());
+    let went = names(&["the trusted paths", "the sandbox mode"]);
+    let mut stopped = view(Status::Waiting, Some(&waiting), &rows);
+    stopped.stopped = Some(&went);
+    let here = Context {
+        session: Some("s1"),
+        ..context(&all)
+    };
+    let chat = screens::chat(&stopped, &Local::new(), &here);
+    let Some(Stopped {
+        went: said,
+        session,
+    }) = chat.stopped
+    else {
+        unreachable!("the stop was not shown");
+    };
+    assert_eq!(said, [Went::TrustedPaths, Went::SandboxMode]);
+    assert_eq!(
+        session.as_deref().map(crate::text::joined),
+        Some("s1".to_owned())
+    );
+    assert!(chat.card.is_none(), "a stopped session offers a card");
+    let mut running = view(Status::Running, None, &rows);
+    running.stopped = Some(&went);
+    let running = screens::chat(&running, &Local::new(), &here);
+    assert!(!running.working, "a stopped session says it is working");
+    assert_eq!(running.composer.control, Control::Send);
+    assert!(!chat.close, "a stopped session offers Close");
+    assert_eq!(chat.composer.control, Control::Send);
+    assert!(!chat.composer.editable && !chat.composer.can_send);
+    assert_eq!(chat.composer.note, Some(Note::Stopped));
+    assert_eq!(
+        screens::answering(&stopped, &Local::new(), &here, Some(1), true),
+        Answering::NotWaiting
+    );
+    // The tap's problem is not said over the stop.
+    let mut tapped = Local::new();
+    tapped.report(Problem::NotWaiting);
+    assert_eq!(
+        screens::chat(&stopped, &tapped, &here).composer.note,
+        Some(Note::Stopped)
+    );
+    // Sessions that are not stopped are as before.
+    let ordinary = screens::chat(&view(Status::Idle, None, &rows), &Local::new(), &here);
+    assert!(ordinary.stopped.is_none() && ordinary.composer.editable);
+    // An empty session offers no suggestion while stopped.
+    let mut empty = view(Status::Idle, None, &[]);
+    assert!(screens::chat(&empty, &Local::new(), &here).suggestions);
+    empty.stopped = Some(&went);
+    assert!(!screens::chat(&empty, &Local::new(), &here).suggestions);
+}
+
+/// The stop reads whatever the host names, once each in the order named: a name this phone does not
+/// know, or none at all, is said as something the computer did not approve for this phone.
+#[test]
+fn what_went_past_is_read_once_each_and_a_name_not_known_says_so() {
+    use crate::stopped::{Stopped, Went};
+    for (given, expected) in [
+        (
+            names(&["the sandbox mode", "the trusted paths", "the sandbox mode"]),
+            vec![Went::SandboxMode, Went::TrustedPaths],
+        ),
+        (
+            names(&["the trusted paths", "a field a later host adds"]),
+            vec![Went::TrustedPaths, Went::Unknown],
+        ),
+        (names(&["a", "b"]), vec![Went::Unknown]),
+        (names(&[]), vec![Went::Unknown]),
+    ] {
+        assert_eq!(Stopped::of(&given, None).went, expected, "{given:?}");
+    }
+}
+
+/// Each name the host gives a field of the scope is one the phone reads, and no two fields read the
+/// same, so a field the host adds shows up here as one this phone does not yet say.
+#[test]
+fn every_name_the_host_gives_a_field_is_read_as_its_own() {
+    use crate::stopped::Went;
+    use bravebot_core::scope::Field;
+    let read: Vec<Went> = Field::ALL
+        .iter()
+        .map(|field| Went::from_host(field.name()))
+        .collect();
+    assert!(!read.contains(&Went::Unknown), "{read:?}");
+    for (at, went) in read.iter().enumerate() {
+        assert!(!read[..at].contains(went), "{went:?} says two fields");
+    }
+}
+
+/// An ended view says why it ended and shows no stop, whatever the stop was.
+#[test]
+fn an_ended_view_shows_no_stop() {
+    let all = answers();
+    let went = names(&["the trusted paths"]);
+    let mut ended = view(Status::Running, None, &[]);
+    ended.stopped = Some(&went);
+    ended.ended = Some(EndReason::Detached);
+    let chat = screens::chat(&ended, &Local::new(), &context(&all));
+    assert!(chat.stopped.is_none());
+    assert_eq!(chat.composer.note, Some(Note::Ended(EndReason::Detached)));
+}
+
+/// The sessions list marks a session the phone is stopped in, from the live view of a session it
+/// holds, and tells the drawer again when that changes.
+#[test]
+fn the_list_marks_the_session_the_phone_is_stopped_in() {
+    let went = names(&["the trusted paths"]);
+    let mut stopped = view(Status::Idle, None, &[]);
+    stopped.stopped = Some(&went);
+    assert!(screens::listed(&stopped).stopped);
+    assert!(!screens::listed(&view(Status::Idle, None, &[])).stopped);
+
+    let mut held = summary("a", Status::Idle, false, false);
+    held.follow(&stopped);
+    assert!(held.stopped);
+    held.follow(&view(Status::Idle, None, &[]));
+    assert!(!held.stopped, "the stop outlived the view that said it");
+
+    let mut other = summary("b", Status::Idle, false, false);
+    other.stopped = false;
+    let list = screens::sessions(
+        &Listing::Listed(vec![
+            Summary {
+                stopped: true,
+                ..summary("a", Status::Idle, false, false)
+            },
+            other,
+        ]),
+        None,
+        None,
+        &[],
+        &answers(),
+    );
+    // The row says Stopped in place of the state the last view gave, which is no longer true.
+    assert_eq!(
+        list.rows.iter().map(|row| row.state).collect::<Vec<_>>(),
+        [SessionState::Stopped, SessionState::Ready]
+    );
+    // A session that was closed says so, whatever else is told of it, and a stopped session
+    // offers no answer to a question still in its last view.
+    let closed = Summary {
+        stopped: true,
+        ..summary("c", Status::Idle, false, true)
+    };
+    let waiting = Summary {
+        stopped: true,
+        ..summary("d", Status::Waiting, true, false)
+    };
+    let list = screens::sessions(
+        &Listing::Listed(vec![closed, waiting]),
+        None,
+        None,
+        &[],
+        &answers(),
+    );
+    assert_eq!(list.rows[0].state, SessionState::Closed);
+    assert_eq!(list.rows[1].state, SessionState::Stopped);
+    assert!(
+        !list.rows[1].answer,
+        "a stopped row marked as waiting for an answer"
+    );
+    let waiting_view = pending("confirm", write());
+    let mut asked = view(Status::Waiting, Some(&waiting_view), &[]);
+    asked.stopped = Some(&went);
+    let mut held = summary("e", Status::Idle, false, false);
+    held.follow(&asked);
+    assert!(
+        held.stopped && !held.waiting,
+        "a stopped session marked as waiting for an answer"
+    );
+}
+
+/// A join the host refused as stopped marks that session's row until the phone joins it, and a
+/// session the host refused for a grant, or any other way, is not marked.
+#[test]
+fn a_join_refused_as_stopped_marks_the_row_until_it_is_joined() {
+    let mut drawer = Drawer::new(None);
+    let ticket = drawer.ask();
+    drawer.listed(
+        ticket,
+        Ok(Some(vec![
+            summary("a", Status::Idle, false, false),
+            summary("b", Status::Idle, false, false),
+        ])),
+    );
+    let marks = |drawer: &Drawer| match drawer.listing() {
+        Listing::Listed(list) => list
+            .iter()
+            .map(|session| session.stopped)
+            .collect::<Vec<_>>(),
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(marks(&drawer), [false, false]);
+    drawer.stopped_in("a");
+    assert_eq!(marks(&drawer), [true, false]);
+    let Some(opening) = drawer.pick("a") else {
+        unreachable!("no session to open");
+    };
+    assert_eq!(drawer.arrived(opening, Ok("a".into())), Arrival::Shown);
+    assert_eq!(marks(&drawer), [false, false]);
+}
+
+/// A line about a refused action is about what the phone could do before the stop began or ended, so
+/// it goes when either happens, and a stop told again leaves a later problem alone.
+#[test]
+fn a_problem_does_not_outlive_the_stop_it_was_said_before_or_during() {
+    let mut local = Local::new();
+    local.report(Problem::stopped("s1"));
+    local.set_stopped(true);
+    assert_eq!(
+        local.problem(),
+        None,
+        "the problem outlived the start of the stop"
+    );
+    local.report(Problem::NotWaiting);
+    local.set_stopped(true);
+    assert_eq!(local.problem(), Some(&Problem::NotWaiting));
+    local.set_stopped(false);
+    assert_eq!(
+        local.problem(),
+        None,
+        "the problem outlived the end of the stop"
+    );
+    local.report(Problem::TurnRunning);
+    local.set_stopped(false);
+    assert_eq!(local.problem(), Some(&Problem::TurnRunning));
+}
+
+/// The fixtures draw the stopped head with one thing and with many, with the name this phone does
+/// not know among them, and the session to name on the computer.
+#[test]
+fn the_fixtures_draw_the_stopped_head_with_one_thing_and_with_many() {
+    use crate::stopped::Went;
+    let fixtures = crate::fixtures::fixtures();
+    let stopped = |name: &str| {
+        fixtures
+            .iter()
+            .find(|fixture| fixture.name == name)
+            .and_then(|fixture| fixture.chat.stopped.clone())
+            .unwrap_or_else(|| unreachable!("no stopped fixture {name}"))
+    };
+    assert_eq!(stopped("stopped-one-thing").went, [Went::TrustedPaths]);
+    let many = stopped("stopped-many-things");
+    assert_eq!(many.went.len(), 5);
+    assert!(many.went.contains(&Went::Unknown));
+    assert!(many.session.is_some());
 }

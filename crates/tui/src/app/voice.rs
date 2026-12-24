@@ -1379,31 +1379,69 @@ mod tests {
         stop_voice(&mut session);
     }
 
-    /// Every message a voice task's turn can be told, said by the program, that the tests below
-    /// compare with: the sentence the voice model is sent first after `session` has had its chance
-    /// to say something. A sentence is held until nothing is being generated and every sentence
-    /// waiting goes as one, in the order asked for, so a sentinel asked for last comes back alone
-    /// when nothing was asked for before it and joined to it when something was.
-    fn the_first_thing_said_to_the_voice_model(session: &Session, sent: &Sent) -> String {
+    /// Everything a voice task's turn can be told, said by the program, that the tests below
+    /// compare with: what the voice model is sent after `session` has had its chance to say
+    /// something, up to and including a sentinel asked for last. A sentence is held until nothing
+    /// is being generated and every sentence waiting goes as one, so the worker may send an earlier
+    /// sentence before the sentinel is asked for, and the sentinel then goes alone, a gap later.
+    /// The sentences sent are joined in the order sent, so the result is the same either way:
+    /// `sentinel` alone when nothing was asked for before it, and the earlier sentences followed
+    /// by it when something was.
+    fn what_is_said_to_the_voice_model_up_to_a_sentinel(session: &Session, sent: &Sent) -> String {
         let sentinel = "sentinel";
         if let Some(handle) = session.voice_handle() {
             handle.announce(sentinel.to_string());
         }
         let deadline = Instant::now() + Duration::from_secs(6);
         loop {
-            let said = sent.lock().unwrap().iter().find_map(|c| match c {
-                ClientCommand::Announce(text) => Some(text.clone()),
-                _ => None,
-            });
-            if let Some(said) = said {
-                return said;
+            let said: Vec<String> = sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|c| match c {
+                    ClientCommand::Announce(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+            if said.last().is_some_and(|last| last.ends_with(sentinel)) {
+                return said.join(" ");
             }
             assert!(
                 Instant::now() < deadline,
-                "nothing was said to the voice model"
+                "the sentinel was not said to the voice model; said so far: {said:?}"
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// The worker can send a sentence before the sentinel is asked for, which is what happens when
+    /// the test thread is paused between the two. The sentinel then goes alone, after the gap
+    /// between sentences, and what was said is still the sentence followed by the sentinel.
+    ///
+    /// Rejects a helper that returns the first thing sent, which depends on whether the worker
+    /// looked at its commands between the two.
+    #[test]
+    fn a_sentence_sent_before_the_sentinel_is_asked_for_is_still_said_with_it() {
+        let (mut session, sent, _progress, _begun) = a_voice_task_that_runs();
+        if let Some(handle) = session.voice_handle() {
+            handle.announce("first".to_string());
+        }
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while !sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, ClientCommand::Announce(text) if text == "first"))
+        {
+            assert!(Instant::now() < deadline, "the sentence was never sent");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
+            "first sentinel"
+        );
+        stop_voice(&mut session);
     }
 
     /// A voice task's turn is begun and confirmed, and the session is ready to be served.
@@ -1428,7 +1466,7 @@ mod tests {
         serve_voice_during_a_turn(&mut session, &cancel, &mut progress, begun + PROGRESS_EVERY);
 
         let after = session.elapsed().as_secs();
-        let said = the_first_thing_said_to_the_voice_model(&session, &sent);
+        let said = what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent);
         // The sentence holds the turn's elapsed time as it was read inside the call, which is some
         // whole second from `before` to `after`.
         let expected: Vec<String> = (before..=after)
@@ -1462,7 +1500,7 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             "sentinel"
         );
         stop_voice(&mut session);
@@ -1490,7 +1528,7 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             "sentinel"
         );
         stop_voice(&mut session);
@@ -1511,7 +1549,7 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             format!("{} sentinel", t!(voice_task_approval_pending))
         );
         stop_voice(&mut session);
@@ -1530,7 +1568,7 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             "sentinel"
         );
         stop_voice(&mut session);

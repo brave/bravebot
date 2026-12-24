@@ -1463,6 +1463,7 @@ fn record_answer<S: Sink>(
     policy: &mut Policy<'_, S>,
     conversation: &mut Conversation,
     said: &Labelled<String>,
+    swarm: crate::swarm_record::Answering<'_>,
 ) -> Result<Labelled<String>, TurnError> {
     let answer = policy
         .adopt_model_output("chat", said.clone())
@@ -1490,6 +1491,7 @@ fn record_answer<S: Sink>(
         },
     );
     conversation.observed(policy.context_label());
+    crate::swarm_record::note_answer(swarm, policy, &answer, &presented);
     Ok(answer)
 }
 
@@ -3039,6 +3041,29 @@ struct State<'s> {
     /// The tasks that wait for a slot of a pool, each with the pool and how many of its slots are in
     /// use, until the planner is told.
     pool_waits: Vec<(String, String, usize)>,
+    /// The file this run's delegates write their record to, once there is one: made
+    /// by the turn the person asked for when it first starts a delegate in a swarm, and taken from
+    /// the task by a delegate, so a delegate's own delegates write to the same file.
+    swarm_record: Option<crate::swarm_record::SwarmRecord>,
+    /// Whether making `swarm_record` has been tried, so a state directory that cannot hold the
+    /// file is tried once and not at every start.
+    swarm_record_tried: bool,
+    /// Whether the record file could not be made, until the trail has been told.
+    swarm_record_unopened: bool,
+    /// Whether this delegate's own line has been written to the record.
+    swarm_noted_delegate: bool,
+}
+
+impl State<'_> {
+    /// What a swarm record's answer line needs from this run: its record, the round the reply came
+    /// in and the calls it asked for. All the driver's own.
+    fn answering<'a>(&'a self, calls: &'a [ToolCall]) -> crate::swarm_record::Answering<'a> {
+        crate::swarm_record::Answering {
+            record: self.swarm_record.as_ref(),
+            round: self.steps,
+            calls,
+        }
+    }
 }
 
 /// The delegates a turn has started and not yet collected, with what waiting on them has cost.
@@ -4468,6 +4493,10 @@ where
         scheduled_target: None,
         team_pools: crate::pools::TeamPools::new(crate::pools::Pools::shared()),
         pool_waits: Vec::new(),
+        swarm_record: task.swarm_record.clone(),
+        swarm_record_tried: false,
+        swarm_record_unopened: false,
+        swarm_noted_delegate: false,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -4543,7 +4572,12 @@ where
     let display = completion.content.clone().declassify(&proof);
 
     // The answer joins the conversation the way an answer given between calls does.
-    let answer = record_answer(policy, conversation, &completion.content)?;
+    let answer = record_answer(
+        policy,
+        conversation,
+        &completion.content,
+        state.answering(&[]),
+    )?;
     // Decided through `Policy::read_trusted_content` while the policy is still open, only when
     // requested for a `--quiet` scheduled run so ordinary turns emit no extra audit event
     // (SCHEDULE-9).
@@ -4873,6 +4907,18 @@ where
             read_output_is,
             reporter,
         );
+        // Before the first request of a delegate its own line, and before each request the label
+        // of the context it carries, in the swarm run's record. The context's label
+        // is the policy's running one: the conversation keeps none for each message.
+        crate::swarm_record::note_before_a_request(
+            state.swarm_record.as_ref(),
+            policy,
+            &mut state.swarm_noted_delegate,
+            task.delegate.as_ref(),
+            model,
+            effort,
+            (state.steps, request.messages.len()),
+        );
 
         // Streamed so the interface can show the reply growing. Each round's count restarts at
         // zero, so earlier rounds are added back: the figure is for the turn, not the round.
@@ -4920,7 +4966,18 @@ where
             .flatten();
 
         let asked_at = Instant::now();
-        let completion = {
+        // A swarm run started with a replay answers its delegates from the record, and sends
+        // them to no model (BRAVEBOT_SWARM_REPLAY). Decided from the run's own switch, the
+        // delegate's id and whether an answer is left, never from what an answer says.
+        let replayed = round_steps::replayed_reply(
+            state.swarm_record.as_ref(),
+            &mut state.sent_to,
+            policy,
+            model,
+        )?;
+        let completion = if let Some(replayed) = replayed {
+            Ok(replayed)
+        } else {
             let mut client = crate::backend::Backend::select(config, egress, model)
                 .with_cancel(request_cut.clone())
                 .in_session(task.account_session());
@@ -4993,6 +5050,13 @@ where
             // what it was sent to before a fallback changes the turn's model (SESSION-42).
             if let Some((provider, model)) = &state.sent_to {
                 let served = crate::outcome::Served::of(provider, model, usage);
+                crate::swarm_record::note_request(
+                    state.swarm_record.as_ref(),
+                    policy,
+                    state.steps,
+                    &served,
+                    true,
+                );
                 policy.record_request_served(
                     state.steps,
                     &served.provider,
@@ -5118,6 +5182,20 @@ where
                 conversation.quarantine(),
             )
             .map_err(|d| TurnError::Precommit(d.to_string()))?;
+
+        // The answer this round's calls came with, in the swarm run's record where this is a
+        // delegate. Its label and its reference are the kernel's.
+        // `steps` was raised for this round's calls above, and the context and request lines of
+        // this reply carry the round before it, so the answer does too.
+        crate::swarm_record::note_answer(
+            crate::swarm_record::Answering {
+                round: state.steps.saturating_sub(1),
+                ..state.answering(&completion.calls)
+            },
+            policy,
+            &spoken,
+            &presented,
+        );
 
         // A call with no id cannot be answered by id, so the whole round falls back to prose
         // rather than sending calls nothing can be matched to.
@@ -5378,6 +5456,7 @@ where
                 file_wait_by_tool,
                 &mut output,
             );
+            crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
             // The board a `team_board` call declared is kept by the conversation, and the tasks
             // the driver's record says may start do so now (DELEGATE-37, DELEGATE-38).
             if let Some(board) = output.board.take() {
@@ -6535,6 +6614,108 @@ mod tests {
         );
         assert!(rule_notices(&workspace, person.delegate.is_none(), &loaded).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A replay whose record holds nothing for a delegate refuses it with the swarm-replay-exhausted
+    /// message, hands back no completion, and has not named a model it sent to. A record that holds
+    /// an answer for the delegate gives it back and names the model it was recorded against.
+    ///
+    /// Rejects: a refusal that falls through to the model (`Ok(None)`), and one with another text.
+    #[expect(
+        clippy::let_underscore_must_use,
+        clippy::panic,
+        reason = "a test fails by panicking, and removing the scratch directory may find nothing to remove"
+    )]
+    #[test]
+    fn a_replay_with_no_answer_left_is_refused_with_the_replay_exhausted_message() {
+        use crate::swarm_record::{Replay, SwarmRecord};
+        let state = crate::testutil::scratch_dir("replay-exhausted");
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        let spec = a_delegate_spec("reader", CapabilitySet::default());
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "replay a delegate");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::default(),
+            &mut sink,
+        )
+        .unwrap()
+        .within(&spec);
+        let delegate = policy.run_number();
+
+        let empty = SwarmRecord::begin(&state)
+            .unwrap()
+            .with_replay(Some(Replay::from_lines("")));
+        let mut sent_to = None;
+        match super::round_steps::replayed_reply(Some(&empty), &mut sent_to, &mut policy, "m") {
+            Err(TurnError::Precommit(said)) => {
+                assert_eq!(said, t!(swarm_replay_exhausted).to_string());
+                assert!(said.contains("holds no further answer"), "{said}");
+            }
+            _ => panic!("a replay with no answer left was not refused"),
+        }
+        assert!(sent_to.is_none());
+
+        let answered = SwarmRecord::begin(&state)
+            .unwrap()
+            .with_replay(Some(Replay::from_lines(
+                &bravebot_core::swarm_record::answer_line(
+                    &delegate,
+                    0,
+                    bravebot_core::label::Label::trusted_public(),
+                    Some("recorded"),
+                    None,
+                    &[],
+                ),
+            )));
+        match super::round_steps::replayed_reply(Some(&answered), &mut sent_to, &mut policy, "m") {
+            Ok(Some(completion)) => assert_eq!(completion.model, "m"),
+            _ => panic!("a recorded answer was not replayed"),
+        }
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// A replay whose record could not be used refuses every delegate with the
+    /// swarm-replay-unusable message and not the exhausted one, and sends nothing.
+    #[expect(
+        clippy::let_underscore_must_use,
+        clippy::panic,
+        reason = "a test fails by panicking, and removing the scratch directory may find nothing to remove"
+    )]
+    #[test]
+    fn a_replay_with_an_unusable_record_is_refused_with_the_unusable_message() {
+        use crate::swarm_record::{Replay, SwarmRecord};
+        let state = crate::testutil::scratch_dir("replay-unusable");
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        let spec = a_delegate_spec("reader", CapabilitySet::default());
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "replay a delegate");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::default(),
+            &mut sink,
+        )
+        .unwrap()
+        .within(&spec);
+        let record = SwarmRecord::begin(&state)
+            .unwrap()
+            .with_replay(Some(Replay::unusable()));
+        let mut sent_to = None;
+        match super::round_steps::replayed_reply(Some(&record), &mut sent_to, &mut policy, "m") {
+            Err(TurnError::Precommit(said)) => {
+                assert_eq!(said, t!(swarm_replay_unusable).to_string());
+                assert_ne!(said, t!(swarm_replay_exhausted).to_string());
+            }
+            _ => panic!("a replay with an unusable record was not refused"),
+        }
+        assert!(sent_to.is_none());
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     fn configured_with_advisor(setting: Option<&str>) -> Config {

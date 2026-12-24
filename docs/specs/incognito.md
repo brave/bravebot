@@ -9,6 +9,7 @@ governs:
   - crates/agent/src/reach.rs
   - crates/agent/src/bedrock_refusals.rs
   - crates/agent/src/model_windows.rs
+  - crates/agent/src/swarm_record.rs
   - crates/agent/src/trusted.rs
   - crates/session/src/store.rs
   - crates/session/src/sessions.rs
@@ -80,7 +81,8 @@ made deliberately.
 
 No session record is written, no title is written, and the directory the records would live in is
 not created. A session that ran incognito does not appear in the resume list and cannot be resumed,
-including by the session itself. A run reading input lines ([CLI-36](cli.md#CLI-36)) holds its
+including by the session itself. A swarm run's record ([DELEGATE-64](delegation.md#DELEGATE-64))
+is not written either, and its directory is not created. A run reading input lines ([CLI-36](cli.md#CLI-36)) holds its
 conversation in memory between turns and writes none of it.
 
 An ordinary session from before may still be resumed and read. It stops being updated for as long
@@ -98,6 +100,7 @@ rather than after.
 
 `verified-by: bravebot_tui::incognito::no_session_record_is_written`
 `verified-by: bravebot_tui::incognito::naming_a_session_records_nothing`
+`verified-by: bravebot_agent::swarm_record_incognito::an_incognito_swarm_run_writes_no_record`
 `verified-by: bravebot_tui::incognito_resume::an_ordinary_sessions_record_and_audit_are_left_as_they_were_by_an_incognito_one`
 
 <a id="INCOG-4"></a>

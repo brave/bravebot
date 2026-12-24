@@ -2316,7 +2316,17 @@ because its delegate does not survive the session, and the driver starts it agai
 [DELEGATE-38](#DELEGATE-38). The saved reports keep the words they had. A record is a file and
 cannot prove the label a report had, so a report read back from it is labelled untrusted and public,
 and a task that depends on it is given a reference and not the words ([DELEGATE-40](#DELEGATE-40)).
-Saving the board again writes the words back as they were read. The board's revision
+Saving the board again writes the words back as they were read.
+
+A report is written only where its label is trusted and public, since the record is a file and
+the driver releases nothing into it. A task that finished with any other label is written
+`finished` with no report. It is restored `finished`, because its delegate ended, and the driver
+does not start it again: a resume that started it would run the whole board again after every
+session, whatever the next prompt says. A task that depends on it starts by
+[DELEGATE-38](#DELEGATE-38) and is told, in a sentence the driver wrote and labelled trusted and
+public, that the report was not kept. The sentence holds no word of the report.
+
+The board's revision
 ([TEAMBOARD-6](tools/team-board.md#TEAMBOARD-6)) is saved with it and read back, so an append written
 against a revision before a resume is judged against the same revision after it. The count of
 messages the board has accepted is saved and read back with it ([DELEGATE-54](#DELEGATE-54)).
@@ -2346,6 +2356,9 @@ recorded `stopped` keeps the allowance the record holds. A selection never survi
 
 `verified-by: bravebot_agent::team_board::targets::an_interrupted_board_without_a_target_resumes_at_full_capacity`
 `verified-by: bravebot_core::board::a_saved_board_restores_with_running_tasks_waiting`
+`verified-by: bravebot_core::board::a_finished_task_whose_report_was_not_kept_stays_finished_and_its_dependent_is_told`
+`verified-by: bravebot_core::board::a_board_that_finished_with_private_reports_has_nothing_ready_after_a_resume`
+`verified-by: bravebot_agent::team_board::a_resumed_board_does_not_start_a_finished_task_whose_report_was_not_kept`
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
 `verified-by: bravebot_core::board::a_restored_report_is_untrusted_and_is_written_back_as_it_was_read`
 `verified-by: bravebot_agent::team_board::a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again`
@@ -2980,6 +2993,95 @@ A limit that lived in a board would be a limit per board, which the person did n
 `verified-by: bravebot_agent::team_board::a_pool_does_not_lift_the_ceiling_on_delegates_or_a_dependency`
 `verified-by: bravebot_agent::conversation::a_tasks_pool_survives_a_save_and_an_older_record_has_none`
 
+<a id="DELEGATE-64"></a>
+### DELEGATE-64: a swarm run writes a private record of each delegate's context labels, requests and answers, and a run can be replayed from it with no model call for a delegate
+
+**The record.** A swarm run ([DELEGATE-36](#DELEGATE-36)) writes one file,
+`<state directory>/swarm-runs/<unix seconds>-<16 hex>.jsonl`, as the run proceeds. A run that is
+not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
+which does not make the directory either. The file is private: mode 0600 in a directory of mode 0700
+([STATE-1](state-directory.md#STATE-1)). Every delegate of the run, at any depth, appends to the
+one file through one shared writer. Each line is one JSON object with `"v":1`. A key is only
+ever added within version 1. The kinds are:
+
+- `delegate`: `delegate` (its number), `definition`, `model` and `effort`, once before the
+  delegate's first request.
+- `context`: `delegate`, `round`, `label` and `messages`, before each request. The label is the
+  meet of the labels of everything put in the delegate's context so far. The conversation keeps no
+  label for each message, so the running meet is what the record can hold.
+- `request`: `delegate`, `round`, `provider`, `model`, `outcome` (`answered` or `failed`),
+  `tokens`, `input_tokens` and `output_tokens`, as the request's own usage stated them. The
+  planner's requests are not in the file.
+- `answer`: `delegate`, `round`, `label`, `text`, `tool_calls`, `reference` and `calls`.
+
+The `context`, `request` and `answer` lines of one reply carry the same `round`, counted from 0 for
+each delegate, so a reader that joins them by delegate and round pairs each request with its own
+answer.
+
+**What the record never holds.** The text and the tool calls of an answer (as JSON text) are
+stored only when the answer's label is trusted. Otherwise the line holds the label, the count of
+calls and the quarantine reference, and no content, as [DELEGATE-47](#DELEGATE-47) does for a
+message and [TRACE-2](trace.md#TRACE-2) requires of the trail. The driver reads the label and does
+not branch on the bytes. The choice of what an answer line keeps is `kept_of` in `bravebot-core`,
+which has a Verus contract: the words and the calls are kept exactly where the integrity is
+trusted, and the reference exactly where it is not. A write that fails is traced once and never
+fails the run.
+
+**Replay.** The environment variable `BRAVEBOT_SWARM_REPLAY`, set to the path of a record, makes
+the delegates of the run take their answers from it. The planner still calls its model. No model
+request is sent for a delegate. Answers are taken in order, for each delegate number. The
+replayed answer is adopted as model output, so the kernel labels it as it labels any reply, and
+the stored label is only an upper bound: the result carries the meet of the two, never a better
+label than either ([LABEL-7](labels.md#LABEL-7)). An untrusted recorded answer has no words in the
+record and replays as an empty answer with its label. A delegate with no further recorded answer
+ends with a refusal. The file named must be a regular file whose canonical path is inside
+`<state directory>/swarm-runs`, the directory the record's own writer makes private
+([STATE-1](state-directory.md#STATE-1)). A path anywhere else, a link out of that directory, a
+directory, a pipe or a file that cannot be read is refused: each delegate ends with a message that
+says the record named by `BRAVEBOT_SWARM_REPLAY` could not be used, and no model request is sent.
+The file is opened without waiting, so a pipe with no writer is refused and not waited on.
+The replay is taken together with the run's own record, so it is not applied where that record is
+not made: in an incognito session, where `swarm` is off, and where the state directory cannot hold
+the file. The delegates of such a run call their model as they do without the variable.
+The trust assumption is that whoever can write the state directory is the person, so a
+file there is state a run wrote. The replayed text takes the label the kernel computes from the
+delegate's own context, bounded above by the stored label. The file is read as data and is never
+read as a person's instruction ([LABEL-5](labels.md#LABEL-5)). Bytes that are not UTF-8 are read
+lossily, so one damaged line does not empty the replay. A recorded tool call with no name makes its
+answer unreadable, so it replays as an empty answer under the worst label. A replayed run writes a
+new record of its own.
+
+No setting, flag or permission mode is added. The variable is read from the environment of the
+process and from no file, tool result or prompt.
+
+**Why.** A person comparing two runs of the same team, or testing a change to the launcher against
+fixed delegate output, needs to know what each delegate was sent and answered, and what it cost.
+Keeping the words only of trusted answers keeps the file within the rule that untrusted bytes
+reach no record the planner or the trail reads as content.
+
+`verified-by: bravebot_agent::swarm_record::a_run_that_is_not_a_swarm_run_writes_no_record`
+`verified-by: bravebot_agent::home::a_replay_value_that_is_not_utf8_is_kept_as_it_is`
+`verified-by: bravebot_agent::swarm_record::a_failed_request_line_is_not_paired_with_the_answer_after_it`
+`verified-by: bravebot_agent::swarm_record::the_lines_of_one_reply_carry_the_same_round`
+`verified-by: bravebot_agent::swarm_record::a_run_whose_record_cannot_be_made_finishes_and_says_so_once`
+`verified-by: bravebot_agent::swarm_record_incognito::an_incognito_swarm_run_writes_no_record`
+`verified-by: bravebot_agent::swarm_record::a_swarm_run_records_each_delegate_request_and_answer_and_keeps_no_untrusted_words`
+`verified-by: bravebot_agent::swarm_record::a_recorded_run_replays_its_answers_with_no_model_call`
+`verified-by: bravebot_agent::swarm_record::a_replayed_answer_never_carries_a_better_label`
+`verified-by: bravebot_agent::swarm_record::an_untrusted_answer_replays_empty_with_its_label`
+`verified-by: bravebot_agent::swarm_record::a_replay_with_no_recorded_answer_for_a_delegate_is_refused`
+`verified-by: bravebot_agent::swarm_record::a_replay_record_outside_the_state_directory_is_refused`
+`verified-by: bravebot_agent::turn::a_replay_with_no_answer_left_is_refused_with_the_replay_exhausted_message`
+`verified-by: bravebot_agent::turn::a_replay_with_an_unusable_record_is_refused_with_the_unusable_message`
+`verified-by: bravebot_agent::swarm_record::only_a_regular_file_under_the_swarm_runs_directory_is_a_usable_record`
+`verified-by: bravebot_agent::swarm_record::an_answer_holding_a_call_with_no_name_is_read_as_unreadable`
+`verified-by: bravebot_agent::swarm_record::a_trusted_answer_with_a_tool_call_comes_back_from_the_record_with_its_call_and_counts`
+`verified-by: bravebot_agent::swarm_record::an_untrusted_or_unreadable_answer_is_read_back_empty_and_answers_keep_their_order`
+`verified-by: bravebot_core::swarm_record::a_trusted_answer_is_escaped_so_one_answer_is_one_line`
+`verified-by: bravebot_core::swarm_record::an_untrusted_answer_has_no_text_and_keeps_its_label_and_reference`
+`verified-by: bravebot_core::swarm_record::a_trusted_answer_keeps_its_words_and_the_label_it_was_given`
+`verified-by: bravebot_core::swarm_record::a_request_line_holds_each_count_it_was_given`
+
 ## Guidance from a person
 
 <a id="DELEGATE-52"></a>
@@ -3080,6 +3182,12 @@ is typing or while a correction waits, so they need to know which lines went unr
   share of the session's time ([SESSION-12](sessions.md#SESSION-12)), so a turn that spent most of
   its time on a delegate's build reads as unaccounted for and the planner can tell which delegate
   it was.
+
+- **An untrusted answer cannot be replayed with its words.** The swarm run record
+  ([DELEGATE-64](#DELEGATE-64)) holds no content for an answer that is not trusted, so a replay
+  gives that delegate an empty answer under the stored label. A run whose delegates read
+  untrusted content therefore replays its counts and labels and not its results. Storing the words
+  in the record would put untrusted bytes in a file a later run reads.
 
 - **Delegates that end close together but not inside one poll wake the planner once each.**
   [DELEGATE-17](#DELEGATE-17) wakes the turn when a call reaches its `wake_after`, so a call left

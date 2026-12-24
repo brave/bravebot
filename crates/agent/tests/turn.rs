@@ -6820,6 +6820,21 @@ fn an_approved_write_is_recorded_as_endorsed() {
         matches!(e, Event::GatePassed { gate: "grant", detail } if detail.contains("file_write"))
     });
     assert!(granted, "the endorsement was not recorded in the trail");
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("a.txt")).unwrap(),
+        "x"
+    );
+    assert_no_stage_left(&scratch.path);
+}
+
+/// Fails if a write left the stage it fills beside the file it replaces in `directory`.
+fn assert_no_stage_left(directory: &std::path::Path) {
+    let stages: Vec<String> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".bravebot-stage-"))
+        .collect();
+    assert!(stages.is_empty(), "a stage was left: {stages:?}");
 }
 
 /// An approval authorises one write, not writing. The person agreeing to one file is asked again
@@ -12661,6 +12676,7 @@ fn an_approved_edit_changes_only_the_matched_passage() {
         std::fs::read_to_string(scratch.path.join("a.txt")).unwrap(),
         "keep\nnew\ntail\n"
     );
+    assert_no_stage_left(&scratch.path);
 }
 
 /// A planner writes `old_text` with `\n`, because that is what it types. In a file that ends its
@@ -80794,6 +80810,10 @@ fn a_place_a_finished_delegate_returned_is_taken_by_the_next_one_the_turn_starts
     )
     .expect("turn runs");
 
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the first delegate had ended before the planner was asked again"
+    );
     for number in ["d1", "d2"] {
         assert!(
             reporter

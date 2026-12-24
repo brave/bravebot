@@ -278,16 +278,17 @@ than as a reference. It cannot write anything, and it reads one file you already
 there was nothing for a prompt to decide.
 
 That holds where every step of the plan is one of the audited programs (`wc`, `head`, `tail`, `cut`,
-`tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `sort`, `uniq`, `diff`, `stat`, `du`, `rev`,
+`tr`, `grep`, `basename`, `dirname`, `pwd`, `ls`, `cat`, `uniq`, `diff`, `stat`, `du`, `rev`,
 `comm`, `cmp`, `readlink`, `od`, `xxd`, and `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`
 and `sha512sum`), called with options that program's entry lists, and the
 plan writes nothing and reads only paths the trust map answers for. The output's label is the map's
 answer about what the line read. Where any path is one nobody vouched for, the output is untrusted and
 private and the prompt stands, exactly as for every other run.
 
-`sort` and `uniq` are in the list because the entry refuses what writes: `sort -o`, `--output`,
-`-T` and `--compress-program` leave the step unproven, and so does a second operand to `uniq`, which
-is the file it writes. `diff` compares two paths and `-r` is refused, since GNU `diff -r` follows a
+`uniq` is in the list because the entry refuses what writes: a second operand to `uniq` is the file
+it writes, so it leaves the step unproven. `sort` is not in the list. It writes intermediate files in
+the temporary directory and opens them again by name, which another program can replace, so a
+`sort` line asks. `diff` compares two paths and `-r` is refused, since GNU `diff -r` follows a
 link to a directory. `ls` and `du` with no path report on the directory the line runs in, so `ls -la`
 is judged as `ls -la .`: it runs unasked where you trusted that whole directory and asks where anything
 under it is untrusted. `stat` must name a path, because with none BSD `stat` reports on standard input.

@@ -337,7 +337,9 @@ refusals and notices of confinement are said only where the list holds `request_
 The descriptions are written from the list as well. `run` names `read_file` and `job_output` in the
 paragraph on watching it carries where the skill `watching` cannot be loaded
 ([RUN-18](run.md#RUN-18)), and `read_output` in its `read` argument, each only where the list
-holds it. `read_file` names `spawn_processor` for a picture, a PDF and the saved outputs of a
+holds it. `read_file` says that a picture or a PDF in a directory the user vouched for is attached
+to the next message for the model to look at ([READ-5](read-file.md#READ-5)), whichever tools the
+list holds, and names `spawn_processor` for any other picture, a PDF and the saved outputs of a
 notebook cell, and `edit_file` for a notebook, `write_file` names `spawn_processor` in its
 `contents_ref` argument, `edit_file` names `write_file`, `repo_map` and `lsp` name `read_file`, and
 `vet_content` names `spawn_processor`, each only where the list holds it. The description of
@@ -481,6 +483,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::search_and_list_files_are_offered_read_only_where_vet_content_is_and_name_no_check_word`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_read_argument_names_read_output_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_argument_names_spawn_processor_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_edit_file_description_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::the_notebook_refusal_names_only_the_routes_the_turn_holds`

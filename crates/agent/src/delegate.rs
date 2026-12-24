@@ -651,6 +651,10 @@ pub struct Seeded {
     /// [`Task::every_tool_in_full`](crate::turn::Task::every_tool_in_full) here, as a delegate takes
     /// that turn's deadlines and confinement. A flag the caller chose and no byte of anything read.
     pub every_tool_in_full: bool,
+    /// The file this swarm run's record is appended to, shared by every delegate of the run.
+    /// `None` from [`seed`]; the turn that starts it sets its own, which it made itself, so no
+    /// byte of anything read names the file or decides whether there is one.
+    pub swarm_record: Option<crate::swarm_record::SwarmRecord>,
     /// The parent turn's tool list and system prompt, taken when the call started this delegate,
     /// with the kept facts left out of the prompt. `None` from [`seed`]; the turn that starts it
     /// sets them so the delegate's request begins with the bytes its parent's did (DELEGATE-35).
@@ -931,6 +935,7 @@ pub fn seed<S: Sink>(
         context: bravebot_core::label::Integrity::Trusted,
         first_request: None,
         every_tool_in_full: false,
+        swarm_record: None,
         inherited: None,
         reports: Vec::new(),
         team: None,
@@ -1154,6 +1159,7 @@ pub fn run(
 
     task.file_authority = Some(seeded.file_authority.clone());
     task.every_tool_in_full = seeded.every_tool_in_full;
+    task.swarm_record = seeded.swarm_record.clone();
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();
     task.team = seeded

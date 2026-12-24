@@ -4401,7 +4401,7 @@ mod progress {
         let changes: Vec<Change> = (0..MAX_DIFF_LINES + 5)
             .map(|n| Change::Added(format!("line {n}")))
             .collect();
-        let lines = diff_lines(&changes, false, false, 80);
+        let lines = diff_lines(&changes, false, false, 80, None);
 
         assert_eq!(lines.len(), MAX_DIFF_LINES + 1);
         let last = lines.last().expect("a line").to_string();
@@ -4411,8 +4411,164 @@ mod progress {
     /// A short diff is shown whole, with nothing appended to suggest otherwise.
     #[test]
     fn a_short_diff_is_shown_whole_with_no_note() {
-        let lines = diff_lines(&[Change::Added("only line".into())], false, false, 80);
+        let lines = diff_lines(&[Change::Added("only line".into())], false, false, 80, None);
         assert_eq!(lines.len(), 1);
+    }
+
+    /// VIEW-47: an added or a removed line's body is tokenized by the write's extension, with
+    /// its bytes unchanged and its sign kept in the same ink the whole line used to draw in.
+    /// Rejects an implementation that recolours the sign along with the body, and one that
+    /// changes a byte while colouring it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_writes_hunks_are_tokenized_by_extension_and_the_sign_keeps_its_ink() {
+        let _held = theme::exclusive();
+        let activity = Activity::running("Write", "a.rs")
+            .naming_a_file(true)
+            .with_changes(vec![
+                Change::Added("let s = \"hi\";".into()),
+                Change::Removed("let s = \"bye\";".into()),
+            ]);
+        let lines = activity_lines(&activity, None, false, 80);
+        let added = lines
+            .iter()
+            .find(|line| line.to_string().contains("+ let"))
+            .expect("the added line");
+        let removed = lines
+            .iter()
+            .find(|line| line.to_string().contains("- let"))
+            .expect("the removed line");
+
+        assert_eq!(
+            added.to_string(),
+            "     + let s = \"hi\";",
+            "a byte changed while colouring it"
+        );
+        let added_sign = added
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "+ ")
+            .expect("the sign kept its own span");
+        assert_eq!(added_sign.style.fg, Some(theme::ok()));
+        let added_string = added
+            .spans
+            .iter()
+            .find(|span| span.content == "\"hi\"")
+            .expect("the string kept its own span");
+        assert_eq!(added_string.style.fg, Some(theme::syntax_string()));
+
+        assert_eq!(
+            removed.to_string(),
+            "     - let s = \"bye\";",
+            "a byte changed while colouring it"
+        );
+        let removed_sign = removed
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "- ")
+            .expect("the sign kept its own span");
+        assert_eq!(removed_sign.style.fg, Some(theme::fail()));
+        let removed_string = removed
+            .spans
+            .iter()
+            .find(|span| span.content == "\"bye\"")
+            .expect("the string kept its own span");
+        assert_eq!(removed_string.style.fg, Some(theme::syntax_string()));
+    }
+
+    /// Whether a style is one of the three syntax roles [`crate::syntax`] colours a token with.
+    fn is_a_syntax_colour(style: Style) -> bool {
+        matches!(
+            style.fg,
+            Some(colour) if colour == theme::syntax_keyword()
+                || colour == theme::syntax_string()
+                || colour == theme::syntax_number()
+        )
+    }
+
+    /// VIEW-47: a write whose target does not name a file is not tokenized, whatever the target
+    /// string looks like. `names_a_file` is what decides, not the shape of the target, so a call
+    /// like a directory listing whose target happens to end in `.rs` still draws plain. Rejects an
+    /// implementation that reads an extension off the target string on its own.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_writes_hunks_are_not_tokenized_where_the_target_does_not_name_a_file() {
+        let _held = theme::exclusive();
+        let activity = Activity::running("Write", "a.rs")
+            .naming_a_file(false)
+            .with_changes(vec![Change::Added("let s = \"hi\";".into())]);
+        let lines = activity_lines(&activity, None, false, 80);
+        let added = lines
+            .iter()
+            .find(|line| line.to_string().contains("+ let"))
+            .expect("the added line");
+        assert!(
+            !added
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a hunk whose target does not name a file was tokenized: {added:?}"
+        );
+        assert_eq!(added.to_string(), "     + let s = \"hi\";");
+    }
+
+    /// VIEW-47: a kept or an elided line is never tokenized, extension recognised or not, since
+    /// those are the quiet half of a hunk a reviewer skims past rather than reads. Rejects an
+    /// implementation that tokenizes every change alike.
+    #[test]
+    fn kept_and_elided_lines_are_never_tokenized() {
+        let _held = theme::exclusive();
+        let lines = diff_lines(
+            &[Change::Kept("let s = \"hi\";".into()), Change::Elided(3)],
+            false,
+            false,
+            80,
+            Some("rs"),
+        );
+        assert_eq!(
+            lines[0].to_string(),
+            format!("     {}", "  let s = \"hi\";")
+        );
+        for line in &lines {
+            assert!(
+                !line.spans.iter().any(|span| is_a_syntax_colour(span.style)),
+                "a kept or elided line was tokenized: {line:?}"
+            );
+        }
+    }
+
+    /// VIEW-3, VIEW-47: a write nobody vouched for is not tokenized, matching the plain hunks the
+    /// desktop window already draws for one. The margin bar is what marks a quarantined hunk, and
+    /// this is the proof that no per-token colour appears beside it that a reader could mistake
+    /// for that marking.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_quarantined_writes_hunks_are_not_tokenized() {
+        let _held = theme::exclusive();
+        let changes = vec![
+            Change::Added("let s = \"hi\";".into()),
+            Change::Removed("let s = \"bye\";".into()),
+        ];
+        let lines = diff_lines(&changes, true, false, 80, Some("rs"));
+        let added = lines.first().expect("the added line");
+        assert!(
+            !added
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a quarantined added hunk drew a syntax colour beside the bar: {added:?}"
+        );
+        assert!(added.to_string().contains("+ let s = \"hi\";"));
+
+        let removed = lines.get(1).expect("the removed line");
+        assert!(
+            !removed
+                .spans
+                .iter()
+                .any(|span| is_a_syntax_colour(span.style)),
+            "a quarantined removed hunk drew a syntax colour beside the bar: {removed:?}"
+        );
+        assert!(removed.to_string().contains("- let s = \"bye\";"));
     }
 
     /// Everything drawn for one call, as one string to look for things in.
@@ -4878,7 +5034,7 @@ mod progress {
             .map(|n| Change::Added(format!("line {n}")))
             .collect();
 
-        let lines = diff_lines(&changes, false, true, 80);
+        let lines = diff_lines(&changes, false, true, 80, None);
         assert_eq!(lines.len(), MAX_DIFF_LINES + 5);
         assert!(!lines.last().expect("a line").to_string().contains("more"));
     }
@@ -7611,6 +7767,7 @@ fn every_command_row_reads_the_label_the_spec_table_gives_it() {
         "/sidebar",
         "/diff",
         "/todos",
+        "/layout",
         "/caffeinate",
         "/redraw",
         "/thinking",
@@ -8230,7 +8387,7 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
         session.adopt_mouse(mouse);
         session.adopt_context_menu(menu);
         session.type_char('?');
-        rendered_at(&session, 120, 40)
+        rows_at(&session, 120, 40).join("\n")
     };
     let by_default = on_the_screen(None, None);
     for key in ["shift-drag", "option-drag", "right-click"] {
@@ -8240,9 +8397,15 @@ fn the_key_list_names_the_mouse_only_where_it_is_reported() {
         );
     }
     let uncaptured = on_the_screen(Some(false), None);
+    let listed = uncaptured
+        .lines()
+        .skip_while(|line| !line.contains("this list"))
+        .take_while(|line| !line.contains("for shortcuts"))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        !uncaptured.contains("drag") && !uncaptured.contains("right-click"),
-        "{uncaptured}"
+        !listed.contains("drag") && !listed.contains("right-click"),
+        "{listed}"
     );
     assert!(
         uncaptured.contains("this list"),
@@ -8455,15 +8618,16 @@ fn a_skill_row_says_where_it_came_from_within_the_width() {
     });
 
     let width = 120;
-    let rows: Vec<String> = lines_beneath_the_box(&session, width, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, width, usize::MAX, &session.offered(), width)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].starts_with("  ❯ /release-check"), "{rows:?}");
@@ -8501,15 +8665,16 @@ fn a_plugin_skill_row_says_it_came_from_a_plugin() {
         }]
     });
 
-    let rows: Vec<String> = lines_beneath_the_box(&session, 120, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 120, usize::MAX, &session.offered(), 120)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].contains("/review-plan"), "{rows:?}");
@@ -8530,15 +8695,16 @@ fn typed_with_prompts(line: &str) -> Session {
 #[test]
 fn a_servers_prompt_row_names_its_server_and_what_it_takes() {
     let session = typed_with_prompts("/mcp__w");
-    let rows: Vec<String> = lines_beneath_the_box(&session, 100, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 100, usize::MAX, &session.offered(), 100)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
     let [row] = rows.as_slice() else {
         panic!("{rows:?}");
     };
@@ -8605,15 +8771,16 @@ fn a_skill_row_says_when_only_the_person_can_have_it_loaded() {
             .to_vec()
     });
 
-    let rows: Vec<String> = lines_beneath_the_box(&session, 120, usize::MAX, &session.offered())
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
+    let rows: Vec<String> =
+        lines_beneath_the_box(&session, 120, usize::MAX, &session.offered(), 120)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
 
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].contains("/ship-it"), "{rows:?}");
@@ -8623,6 +8790,40 @@ fn a_skill_row_says_when_only_the_person_can_have_it_loaded() {
     );
     assert!(rows[1].contains("/ship-notes"), "{rows:?}");
     assert!(rows[1].ends_with("Put it live (project)"), "{rows:?}");
+}
+
+/// The last row is the one that says how many prompts are not drawn, or the mark that offers to
+/// send now. Leaving the note out of the budget draws one row past the room, and that row is the
+/// one cut.
+#[test]
+fn a_queue_under_a_narrow_bots_session_keeps_the_row_that_says_more_are_waiting() {
+    let mut session = Session::new("none").in_layout(crate::layout::Layout::Bots);
+    session.type_char('a');
+    session.submit();
+    session.ctrl_enter_arrives = true;
+    for line in ["one", "two", "three", "four"] {
+        for character in line.chars() {
+            session.type_char(character);
+        }
+        assert!(session.queue(), "{line} was not queued");
+    }
+
+    let width = 80;
+    let columns = 80;
+    let room = 8;
+    let lines = lines_beneath_the_box(&session, width, room, &session.offered(), columns);
+    let (fitted, _) = fit_to_room(&session, width, columns, &session.offered(), lines, room);
+    let text: String = fitted
+        .iter()
+        .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+        .collect();
+
+    assert!(text.contains("wider terminal"), "{text}");
+    assert!(text.contains("and 1 more waiting"), "{text}");
+    assert!(
+        !text.contains("four"),
+        "the fourth prompt was drawn and the row that says more are waiting was cut: {text}"
+    );
 }
 
 /// The first row of the box after its border and prompt, one cell to an entry with the colour
@@ -10777,11 +10978,17 @@ fn the_caret_past_the_end_of_the_line_is_a_block() {
 #[test]
 fn a_full_row_is_not_clipped() {
     let width = 24u16;
-    let session = typed(&"x".repeat(input_text_width(width)));
+    let mut session = typed(&"x".repeat(input_text_width(width)));
+    // The tip of the day is chosen by date and can contain an "x".
+    session.set_tip_of_the_day(false);
     let output = rendered_at(&session, width, 12);
+    let row = output
+        .lines()
+        .find(|line| line.contains('│'))
+        .unwrap_or(output.as_str());
 
     assert_eq!(
-        output.matches('x').count(),
+        row.matches('x').count(),
         input_text_width(width),
         "a character was pushed off the edge: {output}"
     );

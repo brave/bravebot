@@ -7,6 +7,8 @@
 // `cargo` output only in development. So the binary is copied in as a resource, and the
 // packaged app is the only build where that path is ever taken. It is copied in under the name
 // it has, which on Windows ends in `.exe`; teaching that lookup to find it is issue #767.
+// `bravebot-ui-files` is copied in beside it, and so is `bravebot-acp`, the ACP server an editor
+// such as Zed starts from the bundle's resources directory (docs/specs/acp.md).
 //
 // The bundle is named here, which is also the only way the menu bar gets the right word in
 // a release: AppKit reads it from `CFBundleName` before any of our code runs.
@@ -27,22 +29,22 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { RELEASE_FUSES, setFuses } from './fuses.mjs'
 
-// Which Rust build profile the bundle carries, and where the two executables it copies in come
+// Which Rust build profile the bundle carries, and where the three executables it copies in come
 // from. The default is the debug build, because that is what a development checkout has already
 // built and what every `pnpm run` path here produces. A bundle for anyone else carries the release
 // build, and nothing in a finished bundle says which one it got, so this is asked for rather than
 // guessed at: `--release`, as `make app-bundle` passes it, or `--executables=<dir>`, a directory
-// holding the pair under the names they ship as, which is how `make app-release` hands over the
+// holding the three under the names they ship as, which is how `make app-release` hands over the
 // cross-built ones for an architecture this machine is not.
 //
 // Both of those are fused, and the debug bundle is not: a fused app ignores `--inspect`, which
 // is how Playwright attaches, so fusing it would leave `drive-packaged.mjs` and the packaged
 // secure-files run nothing to drive.
 export function buildProfile(argv) {
-  // Windows names an executable with a suffix and the other two do not, so the pair the cross
-  // build left in `dist/` is `bravebot-rpc.exe` there and `bravebot-rpc` everywhere else. The
-  // bundle's platform decides it rather than the host's, because a Windows bundle is the one
-  // that gets built somewhere else.
+  // Windows names an executable with a suffix and the other two do not, so the executables the
+  // cross build left in `dist/` are `bravebot-rpc.exe` and the rest there and `bravebot-rpc`
+  // everywhere else. The bundle's platform decides it rather than the host's, because a Windows
+  // bundle is the one that gets built somewhere else.
   const platform = bundlePlatform(argv)
   const exe = platform === 'win32' ? '.exe' : ''
   const executables = argv.find((arg) => arg.startsWith('--executables='))?.slice('--executables='.length)
@@ -51,7 +53,9 @@ export function buildProfile(argv) {
       name: 'prebuilt',
       agent: `${executables}/bravebot-rpc${exe}`,
       files: `${executables}/bravebot-ui-files${exe}`,
-      // The target that hands the pair over, which is a different one per platform. Naming
+      // The ACP server an editor starts. The app itself never runs it.
+      editor: `${executables}/bravebot-acp${exe}`,
+      // The target that hands the executables over, which is a different one per platform. Naming
       // another platform's sends whoever hit this to a target that will not produce the
       // executables they are missing.
       build: PREBUILT_TARGET[platform],
@@ -64,9 +68,10 @@ export function buildProfile(argv) {
     name: release ? 'release' : 'debug',
     agent: `${dir}/bravebot-rpc${exe}`,
     files: `${dir}/bravebot-ui-files${exe}`,
-    // What to run when one of the two is missing. `pnpm run bridge` builds the debug pair and
-    // only that pair, so naming it for a release profile sends whoever hit this around the
-    // same loop again with the same result.
+    editor: `${dir}/bravebot-acp${exe}`,
+    // What to run when one of the three is missing. `pnpm run bridge` builds the debug
+    // executables and only those, so naming it for a release profile sends whoever hit this
+    // around the same loop again with the same result.
     build: release ? 'make app-bundle' : 'pnpm run bridge',
     fused: release,
   }
@@ -112,7 +117,7 @@ function electronChecksums() {
   return result
 }
 
-// What builds the prebuilt pair for each platform the app is packaged for.
+// What builds the prebuilt executables for each platform the app is packaged for.
 const PREBUILT_TARGET = {
   darwin: 'make app-release',
   linux: 'make app-bundles-linux',
@@ -228,16 +233,16 @@ async function main() {
     process.exit(1)
   }
 
-  for (const binary of [profile.files, profile.agent]) {
+  for (const binary of [profile.files, profile.agent, profile.editor]) {
     if (!existsSync(binary)) {
       console.error(`no ${profile.name} binary at ${binary}: run \`${profile.build}\` first`)
       process.exit(1)
     }
-    // Only the pair a release hands over is checked. The cross-build says amd64 where Electron
-    // says x64, and one slip puts one architecture's pair in the other's bundle, whose agent then
-    // needs Rosetta on Apple Silicon and cannot run on an Intel Mac. The other two profiles carry
-    // this checkout's own build, and ui/docs/testing.md describes an Apple Silicon checkout with
-    // an Intel Rust toolchain.
+    // Only the executables a release hands over are checked. The cross-build says amd64 where
+    // Electron says x64, and one slip puts one architecture's executables in the other's bundle,
+    // whose agent then needs Rosetta on Apple Silicon and cannot run on an Intel Mac. The other
+    // two profiles carry this checkout's own build, and ui/docs/testing.md describes an Apple
+    // Silicon checkout with an Intel Rust toolchain.
     if (profile.name !== 'prebuilt') continue
     const target = executableTarget(readHeader(binary))
     if (target?.platform !== platform || target.arch !== arch) {
@@ -294,6 +299,7 @@ async function main() {
     extraResource: [
       profile.agent,
       profile.files,
+      profile.editor,
       ...(platform === 'darwin' ? ['build/Assets.car'] : []),
       ...(platform === 'win32' ? ['build/icon.ico'] : []),
     ],

@@ -871,17 +871,21 @@ it as an operand wherever it is written. What it names differs instead: GNU and 
 read standard input for it, and BSD `head`, `tail` and `wc` open a file called `-`, so for those
 three it is counted as a path.
 
-**`sort` and `uniq` are in the table, and what writes is refused by the entry.** `sort` lists no
-option that names an output file, runs a program or names a file of names (`-o`, `--output`,
-`--compress-program`, `-T`, `--temporary-directory`, `--files0-from`, `--random-source`), and `uniq`
+**`uniq` is in the table, and what writes is refused by the entry. `sort` is not in it.** `uniq`
 admits one operand because the second is the file it writes. That operand is counted whatever it is
-spelled, so `uniq - out` is refused. `diff` admits two paths and never `-r`, `-l`, `-X` or
+spelled, so `uniq - out` is refused. `sort` is named in `NEVER` and no call of it is read-proven.
+GNU `sort` merges at most 16 inputs at a time. Past that, and for an input larger than its buffer,
+it writes an intermediate file under `TMPDIR`, closes it, and opens it again by name. Every stage can
+write the temporary directory unless the person holds it back ([SANDBOX-22](../sandboxing.md#SANDBOX-22)),
+so a stage that outlives its line can replace the file between the write and the second open. The
+bytes the last merge reads are then in no read set, and no option of the call decides the directory,
+since `TMPDIR` is inherited. A `sort` line asks, and its output takes the label of what it read
+through the ordinary rule. `diff` admits two paths and never `-r`, `-l`, `-X` or
 `--from-file`. `ls`, `stat` and `du` exclude the options that follow a link (`-L`, `-H`). Named no
 path, `ls` and `du` report on the working directory under both implementations, so the read set is
 the directory the line runs in, spelled `.`: `ls -la` reads what `ls -la .` reads. `stat` must name
 a path, because named none BSD `stat` reports on standard input and GNU `stat` refuses. `cat`, `ls`, `diff` and `stat` report only on the paths they are given, the same
-claim as the other entries. `sort` spills to scratch files under `TMPDIR` holding bytes it was
-given, named by the program rather than by the call. BSD `cat` connects to a Unix socket named as an
+claim as the other entries. BSD `cat` connects to a Unix socket named as an
 operand, which the table cannot see because it has no file types to look at. `rev` reverses the lines
 it reads and takes no option. `comm` and `cmp` compare two paths and admit no third: `cmp`'s third and
 fourth operands are byte offsets, and its `-i` and `-n`, whose values the two implementations read
@@ -1053,8 +1057,10 @@ tree.
 `verified-by: bravebot_core::pure::an_operand_a_program_has_no_reading_for_proves_nothing`
 `verified-by: bravebot_core::pure::interpreters_never_qualify_however_harmless_they_look`
 `verified-by: bravebot_core::pure::jq_and_rg_never_qualify`
-`verified-by: bravebot_core::pure::a_sort_or_uniq_call_that_names_an_output_file_proves_nothing`
-`verified-by: bravebot_core::pure::sort_and_uniq_reading_one_input_answer_with_it`
+`verified-by: bravebot_core::pure::a_uniq_call_that_names_an_output_file_proves_nothing`
+`verified-by: bravebot_core::pure::uniq_reading_one_input_answers_with_it`
+`verified-by: bravebot_core::pure::sort_proves_nothing_however_it_is_called`
+`verified-by: bravebot_core::policy::a_sort_line_over_vouched_paths_asks`
 `verified-by: bravebot_core::pure::diff_compares_two_paths_and_never_walks_a_tree`
 `verified-by: bravebot_core::pure::a_reporting_program_with_no_path_reads_the_working_directory`
 `verified-by: bravebot_core::pure::a_reporting_program_following_links_or_reading_a_list_proves_nothing`
@@ -1068,7 +1074,7 @@ tree.
 `verified-by: bravebot_core::policy::a_step_resolved_to_a_windows_path_is_not_read_proven`
 `verified-by: bravebot_core::policy::a_step_is_renamed_when_its_file_name_differs_from_the_file_it_resolved_to`
 `verified-by: bravebot_agent::programs::a_program_found_off_unix_is_started_as_the_file_it_resolved_to`
-`verified-by: bravebot_core::policy::a_pipeline_of_sort_uniq_cat_and_ls_over_vouched_paths_does_not_ask`
+`verified-by: bravebot_core::policy::a_pipeline_of_grep_uniq_cat_and_ls_over_vouched_paths_does_not_ask`
 `verified-by: bravebot_core::trust::a_subtree_is_trusted_only_when_nothing_beneath_it_is_not`
 `verified-by: bravebot_core::policy::a_line_that_only_reads_vouched_for_paths_comes_back_trusted`
 `verified-by: bravebot_core::policy::a_line_reading_an_unvouched_path_still_asks`

@@ -881,13 +881,14 @@ jobs:
       - name: Verify the artifact is the expected format
         run: file "dist/bravebot-${{ matrix.name }}${{ matrix.ext }}"
 
-      # The desktop app's two executables and the installer's setup program and launcher, which
-      # the Windows installers job below packages. They are stripped as a release strips them.
+      # The desktop app's two executables, its editor server bravebot-acp, and the installer's
+      # setup program and launcher, which the Windows installers job below packages. They are
+      # stripped as a release strips them.
       - name: Keep the desktop helpers
         if: startsWith(matrix.name, 'windows-')
         run: |
           docker create --name helpers bravebot-${{ matrix.name }} /dev/null
-          for helper in bravebot-rpc bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do
+          for helper in bravebot-rpc bravebot-acp bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do
             docker cp "helpers:/$helper" "dist/$helper-${{ matrix.name }}.exe"
           done
           docker rm helpers
@@ -899,6 +900,7 @@ jobs:
           name: desktop-helpers-${{ matrix.name }}
           path: |
             dist/bravebot-rpc-${{ matrix.name }}.exe
+            dist/bravebot-acp-${{ matrix.name }}.exe
             dist/bravebot-ui-files-${{ matrix.name }}.exe
             dist/bravebot-desktop-setup-${{ matrix.name }}.exe
             dist/bravebot-desktop-launcher-${{ matrix.name }}.exe

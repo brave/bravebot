@@ -509,6 +509,10 @@ pub struct Task {
     /// Where a delegate stands in the order its call's first requests go out in (DELEGATE-35).
     /// `None` for a turn and for a call that started one delegate.
     pub(crate) first_request: Option<crate::delegate::FirstRequest>,
+    /// Where this run's delegates append the record of their requests and answers, in a swarm run.
+    /// `None` for a turn that is not in swarm mode, and for the turn itself, which
+    /// keeps its own in the state that starts the delegates; a delegate holds its turn's.
+    pub(crate) swarm_record: Option<crate::swarm_record::SwarmRecord>,
     /// How much of what a program printed may enter this turn's conversation, or `None` for the
     /// built-in cap.
     ///
@@ -885,6 +889,7 @@ impl Task {
             spent_before: 0,
             stop: None,
             first_request: None,
+            swarm_record: None,
             // The built-in cap, which is a caller that read no settings file saying nothing about
             // what a command's output may spend.
             output_cap: None,

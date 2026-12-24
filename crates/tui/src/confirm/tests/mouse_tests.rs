@@ -676,6 +676,11 @@ const READERS: &[(&str, usize, &str)] = &[
          the list opens again after a detach",
     ),
     ("app.rs", 7, "the loops of a session, which ask nothing"),
+    (
+        "app/bots_screen.rs",
+        2,
+        "the loop of the phase with no session, which asks nothing",
+    ),
 ];
 
 /// The calls to read or poll the terminal in the code of `source` that ships: every line before a

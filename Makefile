@@ -1156,7 +1156,8 @@ app-bundle:
 # The desktop application's release assets, built on a Mac from what the cross-build left in
 # dist/, for both architectures whichever one this Mac is:
 #
-#   reads   dist/bravebot-rpc-darwin-<arch>, dist/bravebot-ui-files-darwin-<arch>
+#   reads   dist/bravebot-rpc-darwin-<arch>, dist/bravebot-ui-files-darwin-<arch>,
+#           dist/bravebot-acp-darwin-<arch>
 #   writes  dist/bravebot-app-darwin-<arch>.dmg
 #
 # for <arch> arm64 and amd64, the names the CLI assets use. The executables are the ones
@@ -1199,7 +1200,7 @@ app-release: app-bundles
 app-bundles:
 	@missing=; builds=; for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; lacks=; \
-		for name in bravebot-rpc bravebot-ui-files; do \
+		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-darwin-$$arch || lacks="$$lacks $$name-darwin-$$arch"; \
 		done; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds darwin-$$arch"; fi; \
@@ -1215,6 +1216,7 @@ app-bundles:
 		mkdir "$$stage/$$arch"; \
 		install -m 0755 dist/bravebot-rpc-darwin-$$arch "$$stage/$$arch/bravebot-rpc"; \
 		install -m 0755 dist/bravebot-ui-files-darwin-$$arch "$$stage/$$arch/bravebot-ui-files"; \
+		install -m 0755 dist/bravebot-acp-darwin-$$arch "$$stage/$$arch/bravebot-acp"; \
 		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --platform=darwin --arch=$$electron); \
 	done
 
@@ -1255,7 +1257,8 @@ app-tars: app-bundles
 # The desktop application's Linux release assets, built on a Linux host from what the cross-build
 # left in dist/, for both architectures whichever one this host is:
 #
-#   reads   dist/bravebot-rpc-linux-<arch>, dist/bravebot-ui-files-linux-<arch>
+#   reads   dist/bravebot-rpc-linux-<arch>, dist/bravebot-ui-files-linux-<arch>,
+#           dist/bravebot-acp-linux-<arch>
 #   writes  dist/bravebot-app-linux-<arch>.deb, dist/bravebot-app-linux-<arch>.rpm
 #
 # for <arch> arm64 and amd64, from `make linux-amd64 linux-arm64 strip`, and needing no Rust
@@ -1284,7 +1287,7 @@ app-release-linux: app-bundles-linux
 app-bundles-linux:
 	@missing=; builds=; for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; lacks=; \
-		for name in bravebot-rpc bravebot-ui-files; do \
+		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-linux-$$arch || lacks="$$lacks $$name-linux-$$arch"; \
 		done; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds linux-$$arch"; fi; \
@@ -1300,6 +1303,7 @@ app-bundles-linux:
 		mkdir "$$stage/$$arch"; \
 		install -m 0755 dist/bravebot-rpc-linux-$$arch "$$stage/$$arch/bravebot-rpc"; \
 		install -m 0755 dist/bravebot-ui-files-linux-$$arch "$$stage/$$arch/bravebot-ui-files"; \
+		install -m 0755 dist/bravebot-acp-linux-$$arch "$$stage/$$arch/bravebot-acp"; \
 		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --arch=$$electron); \
 	done
 
@@ -1345,8 +1349,8 @@ app-packages-linux:
 
 # This is the Windows half of the same thing:
 #
-#   reads   dist/bravebot-<name>-windows-<arch>.exe, for <name> rpc, ui-files, desktop-setup and
-#           desktop-launcher
+#   reads   dist/bravebot-<name>-windows-<arch>.exe, for <name> rpc, ui-files, acp, desktop-setup
+#           and desktop-launcher
 #   writes  dist/bravebot-app-windows-<arch>-setup.exe, unsigned
 #
 # for <arch> arm64 and amd64 again, from `make windows-amd64 windows-arm64 strip`. Like
@@ -1375,7 +1379,7 @@ app-release-windows: app-tars-windows
 app-bundles-windows:
 	@missing=; builds=; for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; lacks=; \
-		for name in bravebot-rpc bravebot-ui-files; do \
+		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-windows-$$arch.exe || lacks="$$lacks $$name-windows-$$arch.exe"; \
 		done; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds windows-$$arch"; fi; \
@@ -1392,6 +1396,7 @@ app-bundles-windows:
 		mkdir "$$stage/$$arch"; \
 		install -m 0755 dist/bravebot-rpc-windows-$$arch.exe "$$stage/$$arch/bravebot-rpc.exe"; \
 		install -m 0755 dist/bravebot-ui-files-windows-$$arch.exe "$$stage/$$arch/bravebot-ui-files.exe"; \
+		install -m 0755 dist/bravebot-acp-windows-$$arch.exe "$$stage/$$arch/bravebot-acp.exe"; \
 		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --platform=win32 --arch=$$electron); \
 	done
 
@@ -1601,7 +1606,7 @@ strip:
 checksums:
 	@cd dist && rm -f ./*.sha256 SHA256SUMS && \
 	for f in $(BINARY)-*; do \
-		case "$$f" in bravebot-rpc-*|bravebot-ui-files-*|bravebot-desktop-*) continue;; esac; \
+		case "$$f" in bravebot-rpc-*|bravebot-acp-*|bravebot-ui-files-*|bravebot-desktop-*) continue;; esac; \
 		shasum -a 256 "$$f" | awk '{print $$1}' > "$$f.sha256"; \
 		shasum -a 256 "$$f" >> SHA256SUMS; \
 	done
@@ -1781,8 +1786,9 @@ endef
 
 # `docker create` on a scratch image needs a command argument even though it never
 # runs; the container exists only so the binary can be copied out. Every target's image also
-# holds the desktop application's two executables, which land beside the CLI under the names
-# `app-bundles`, `app-bundles-linux` and `app-bundles-windows` read, and are stripped with it.
+# holds the desktop application's two executables and its editor server `bravebot-acp`, which
+# land beside the CLI under the names `app-bundles`, `app-bundles-linux` and `app-bundles-windows`
+# read, and are stripped with it.
 # Windows adds the installer's setup program and launcher, which `app-tars-windows` reads. The
 # Windows executables get the `.exe` the CLI asset beside them has, since that is the name the
 # bundle carries.
@@ -1791,9 +1797,9 @@ define extract
 	docker rm -f tmp-$(BINARY)-$(2) 2>/dev/null || true
 	docker create --name tmp-$(BINARY)-$(2) $(1) /dev/null
 	docker cp tmp-$(BINARY)-$(2):/$(BINARY) dist/$(call artifact,$(2))
-	$(if $(or $(findstring darwin,$(2)),$(findstring linux,$(2))),for helper in bravebot-rpc bravebot-ui-files; do \
+	$(if $(or $(findstring darwin,$(2)),$(findstring linux,$(2))),for helper in bravebot-rpc bravebot-acp bravebot-ui-files; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2) || exit 1; done)
-	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
+	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-acp bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2).exe || exit 1; done)
 	docker rm tmp-$(BINARY)-$(2)
 endef

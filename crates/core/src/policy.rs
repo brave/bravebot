@@ -4079,6 +4079,81 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.tree.swarm()
     }
 
+    /// The delegate this run is, or `None` for a turn's own run. Set only by [`Policy::within`]
+    /// from a spec the kernel built, so nothing a model or a server wrote reaches it.
+    pub fn delegate_id(&self) -> Option<crate::delegate::DelegateId> {
+        self.at
+    }
+
+    /// The record line for the context the next request carries: the context's
+    /// running label and the number of messages in it.
+    pub fn swarm_context_line(&self, round: usize, messages: usize) -> String {
+        crate::swarm_record::context_line(
+            &self.at.map(|id| id.to_string()).unwrap_or_default(),
+            round,
+            self.context_label(),
+            messages,
+        )
+    }
+
+    /// The record line for an answer: its label, and its words only where the label
+    /// is trusted, otherwise `reference` with no words.
+    ///
+    /// The choice is made from the label the kernel gave the answer. The words are read through
+    /// [`Policy::read_trusted_content`], which refuses an untrusted value, so no path here reads an
+    /// untrusted answer, and nothing branches on its bytes.
+    pub fn swarm_answer_line(
+        &mut self,
+        round: usize,
+        answer: &Labelled<String>,
+        reference: Option<&str>,
+        calls: &[crate::swarm_record::RecordedCall<'_>],
+    ) -> String {
+        let label = answer.label();
+        let text = if label.is_trusted() {
+            self.read_trusted_content("swarm_record", answer).ok()
+        } else {
+            None
+        };
+        crate::swarm_record::answer_line(
+            &self.at.map(|id| id.to_string()).unwrap_or_default(),
+            round,
+            label,
+            text.as_deref(),
+            reference,
+            calls,
+        )
+    }
+
+    /// Bound the next answer a replay hands the turn by the label a swarm record stored for it.
+    ///
+    /// A replayed answer is adopted as model output, so its label is the context's, which the
+    /// kernel computed. The record's label is an upper bound and never a source of one: the
+    /// context takes in the stored integrity and confidentiality the way it takes in anything else,
+    /// so the answer is labelled with the meet of the two (LABEL-7) and neither can raise the
+    /// other. What the stored label says was already so of the context the answer was written in,
+    /// so the context has not lost more than the recorded run lost.
+    ///
+    /// Takes the two halves of a label, read from a fixed table of words ([`Label::named`]) and
+    /// not from the answer's bytes.
+    pub fn bound_replayed_answer_by(&mut self, stored: Label) {
+        self.absorb(stored.integrity);
+        self.hold(
+            stored.confidentiality,
+            "a replayed answer was recorded as written with private content in its context",
+        );
+    }
+
+    /// Record that a line of a swarm run's record could not be written. The run goes on, so this
+    /// is the only trace of it.
+    pub fn record_swarm_record_failed(&mut self) {
+        self.allow(
+            "swarm_record",
+            "a line of the swarm run's record could not be written; the run goes on without it"
+                .to_string(),
+        );
+    }
+
     /// Hold the messages the delegates of this turn's team send each other to `characters`
     /// characters, from the person's `swarmMessageCharacters` setting (DELEGATE-46).
     ///
@@ -16787,18 +16862,17 @@ five
     /// A reading pipeline built from the programs the audit added runs unasked over a vouched
     /// tree, and a step that names an output file or a link-following option makes the line ask.
     #[test]
-    fn a_pipeline_of_sort_uniq_cat_and_ls_over_vouched_paths_does_not_ask() {
+    fn a_pipeline_of_grep_uniq_cat_and_ls_over_vouched_paths_does_not_ask() {
         let mut sink = RecordingSink::new();
         let mut policy = in_a_project(&mut sink, &["src/vendor"]);
 
         let reading = plan_of(vec![
             step_named("grep", &["-rh", "TODO", "src/handlers"]),
-            step_named("sort", &["-u"]),
             step_named("uniq", &["-c"]),
         ]);
         assert!(
             !policy.plan_needs_approval(&reading),
-            "a sort and uniq pipeline over a vouched tree asked"
+            "a grep and uniq pipeline over a vouched tree asked"
         );
         for line in [
             vec![step_named("cat", &["-n", "README.md"])],
@@ -16815,7 +16889,6 @@ five
         }
 
         for line in [
-            vec![step_named("sort", &["-o", "out.txt", "in.txt"])],
             vec![step_named("uniq", &["in.txt", "out.txt"])],
             vec![step_named("ls", &["-L", "src/handlers"])],
             vec![step_named("diff", &["-r", "a", "b"])],
@@ -16826,6 +16899,37 @@ five
                 "{} {:?} ran unasked",
                 line[0].program,
                 line[0].args
+            );
+        }
+    }
+
+    /// `sort` can write an intermediate file in the shared temporary directory and open it again by
+    /// name, and a stage that can write that directory replaces it in between. What the last merge
+    /// reads is then not a vouched path, so a line with a `sort` step is not read-proven and asks
+    /// however many vouched paths it names, alone or in a pipeline.
+    #[test]
+    fn a_sort_line_over_vouched_paths_asks() {
+        let mut sink = RecordingSink::new();
+        let mut policy = in_a_project(&mut sink, &[]);
+
+        let names: Vec<String> = (0..17).map(|n| format!("in{n}.txt")).collect();
+        let mut merge = vec!["-m", "-u"];
+        merge.extend(names.iter().map(String::as_str));
+
+        for line in [
+            vec![step_named("sort", &merge)],
+            vec![step_named("sort", &["-u", "README.md"])],
+            vec![
+                step_named("grep", &["-rh", "TODO", "src/handlers"]),
+                step_named("sort", &["-u"]),
+            ],
+        ] {
+            assert!(
+                policy.plan_needs_approval(&plan_of(line.clone())),
+                "{:?} ran unasked",
+                line.iter()
+                    .map(|step| step.program.clone())
+                    .collect::<Vec<_>>()
             );
         }
     }
