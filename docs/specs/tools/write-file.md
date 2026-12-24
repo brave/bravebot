@@ -376,7 +376,7 @@ a PNG is not saved under a name such as `run.sh`.
 `verified-by: bravebot_agent::mcp::a_picture_a_server_returns_can_be_written_to_a_file_the_person_approves`
 
 <a id="WRITE-10"></a>
-### WRITE-10: an approved write replaces the destination whole or not at all
+### WRITE-10: an approved write lands whole, or a failed body leaves the destination as it was
 
 This holds for `write_file`, for `edit_file` ([EDIT-1](edit-file.md#EDIT-1)), for `download_url`
 ([DOWNLOAD-1](download-url.md#DOWNLOAD-1)) and for the pictures `image_generate` writes

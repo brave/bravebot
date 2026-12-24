@@ -9352,9 +9352,59 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// WRITE-10 on the path that writes in place, through `write_endorsed`: a.txt has a hard
+    /// link, b.txt, that the lookup does not find, and the directory is writable. Both names hold
+    /// the new bytes and are still one file, and no stage is left. A write that staged and renamed
+    /// would leave b.txt holding the old bytes.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn an_approved_write_of_a_file_with_an_unfound_hard_link_gives_both_names_the_new_bytes() {
+        use std::os::unix::fs::MetadataExt;
+        let root = crate::testutil::scratch_dir("bravebot-in-place-endorsed-hard-link");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "the original\n").unwrap();
+        std::fs::hard_link(root.join("a.txt"), root.join("b.txt")).unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        workspace.stop_link_walks_after(0);
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = endorsed_write("a.txt", &mut sink);
+
+        workspace
+            .write_endorsed(
+                &mut policy,
+                &Labelled::new("a.txt".to_string(), Label::untrusted_public()),
+                &Labelled::new("the replacement\n".to_string(), Label::untrusted_public()),
+            )
+            .unwrap();
+
+        for name in ["a.txt", "b.txt"] {
+            assert_eq!(
+                std::fs::read_to_string(root.join(name)).unwrap(),
+                "the replacement\n",
+                "{name} did not get the new bytes"
+            );
+        }
+        assert_eq!(
+            std::fs::metadata(root.join("a.txt")).unwrap().ino(),
+            std::fs::metadata(root.join("b.txt")).unwrap().ino(),
+            "the write replaced the file instead of writing it in place"
+        );
+        assert_eq!(names_in(&root), ["a.txt", "b.txt"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// An approved write whose copy of the replaced file's mode onto its stage fails returns the
     /// error, leaves the file with its bytes and mode, and leaves no stage in the directory.
     #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
     #[test]
     fn an_approved_write_whose_mode_copy_fails_leaves_the_file_with_its_bytes_and_mode() {
         use bravebot_core::{CapabilitySet, RecordingSink, ReleasePlan, Routing, TrustStore};
