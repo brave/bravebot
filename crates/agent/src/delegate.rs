@@ -1395,6 +1395,27 @@ fn answer_once(
     // No tools and no servers: `ChatRequest::new` leaves the tool list empty and nothing below
     // adds one, and no server session is passed here (DELEGATE-66).
     let request = bravebot_aichat::protocol::ChatRequest::new(model, messages).with_effort(effort);
+    // The delegate's own line and the context line of its one request go in the swarm run's record
+    // as a planner loop's do, and a replay supplies the reply in place of the request
+    // (DELEGATE-64). Both are decided from the run's record and the delegate's id, never from the
+    // reply.
+    crate::swarm_record::note_before_a_request(
+        seeded.swarm_record.as_ref(),
+        &mut policy,
+        &mut false,
+        Some(spec),
+        model,
+        effort,
+        (0, request.messages.len()),
+    );
+    let mut sent_to = None;
+    let replayed = crate::turn::replayed_reply(
+        seeded.swarm_record.as_ref(),
+        &mut sent_to,
+        &mut policy,
+        model,
+    )?;
+    let was_replayed = replayed.is_some();
     let session = crate::chatgpt::AccountSession::begin_with(effort);
     let mut spending = premium_key.map(crate::shared::Spending::new);
     // The request is cut by the turn's stop and by the person's stop of this one delegate
@@ -1403,37 +1424,60 @@ fn answer_once(
     let cut = cancel.within();
     let stop = &seeded.stop;
     let answered = std::sync::atomic::AtomicBool::new(false);
-    let completion = std::thread::scope(|scope| {
-        // Set on every way out of this closure, a panic in the request included, so the watcher
-        // ends and the scope does not wait for it forever.
-        let _answered = SetOnDrop(&answered);
-        scope.spawn(|| {
-            while !answered.load(std::sync::atomic::Ordering::Acquire) {
-                if stop.is_requested() {
-                    cut.cancel();
-                    return;
+    let completion = if let Some(replayed) = replayed {
+        Ok(replayed)
+    } else {
+        let (provider, completion) = std::thread::scope(|scope| {
+            // Set on every way out of this closure, a panic in the request included, so the
+            // watcher ends and the scope does not wait for it forever.
+            let _answered = SetOnDrop(&answered);
+            scope.spawn(|| {
+                while !answered.load(std::sync::atomic::Ordering::Acquire) {
+                    if stop.is_requested() {
+                        cut.cancel();
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
+            });
+            let mut chat = crate::processor::Chat::new(config, egress, &session)
+                .on(Some(model))
+                .stoppable_by(&cut)
+                .spending(spending.as_mut());
+            let mut client = chat.backend(model);
+            let provider = client.provider_id();
+            let completion = client.complete_streaming(&mut policy, &request, |_| {});
+            (provider, completion)
         });
-        let mut chat = crate::processor::Chat::new(config, egress, &session)
-            .on(Some(model))
-            .stoppable_by(&cut)
-            .spending(spending.as_mut());
-        chat.backend(model)
-            .complete_streaming(&mut policy, &request, |_| {})
-    });
+        sent_to = Some((provider, model.to_string()));
+        completion
+    };
     // Honoured only where the person's stop ended the request. One that answered first is not
     // reported as stopped, since the press changed nothing about how it ended (DELEGATE-25).
     if completion.is_err() && cut.was_cancelled_itself() {
         stop.honour();
+    }
+    // A reply that could not be used still cost what it measured, and its request line says so.
+    if let Err(error) = &completion
+        && let Some(usage) = error.completed_usage()
+        && let Some((provider, sent)) = &sent_to
+    {
+        crate::swarm_record::note_request(
+            seeded.swarm_record.as_ref(),
+            &mut policy,
+            0,
+            &crate::outcome::Served::of(provider, sent, usage),
+            true,
+        );
     }
     // The backend's own error, so a stop is recorded as stopped and a limit or an outage keeps
     // its category and the sentence the caller is told (DELEGATE-26).
     let completion = completion.map_err(TurnError::from)?;
     // Compared as the planner loop's delegate compares it (DELEGATE-22). The name that answered
     // stays out of the sentence, and what this decides goes to no planner.
-    if let Some((written, resolved)) = definition_model {
+    // A replayed reply carries the model this delegate asked for, so it says nothing about the
+    // service's.
+    if !was_replayed && let Some((written, resolved)) = definition_model {
         let asked = crate::backend::Backend::name_as_asked(config, resolved);
         if crate::backend::Backend::reports_the_model_it_was_asked_for(config, resolved)
             && asked != completion.model
@@ -1448,9 +1492,30 @@ fn answer_once(
         }
     }
     let usage = completion.usage;
+    if let Some((provider, sent)) = &sent_to {
+        crate::swarm_record::note_request(
+            seeded.swarm_record.as_ref(),
+            &mut policy,
+            0,
+            &crate::outcome::Served::of(provider, sent, usage),
+            false,
+        );
+    }
     let answer = policy
         .adopt_model_output("delegate", completion.content)
         .map_err(|d| TurnError::Precommit(d.to_string()))?;
+    // The answer line holds the label the kernel gave the reply, and its words only where that
+    // label is trusted. The request offers no tools, so it records no calls and no reference.
+    crate::swarm_record::note_answer(
+        crate::swarm_record::Answering {
+            record: seeded.swarm_record.as_ref(),
+            round: 0,
+            calls: &[],
+        },
+        &mut policy,
+        &answer,
+        &bravebot_core::reference::Presentation::Visible(String::new()),
+    );
     let report =
         read_typed_answer(&mut policy, spec.definition(), Some(shape), &answer).map_err(|_| {
             // Every refusal is the one variant, which carries nothing, so the caller's sentence

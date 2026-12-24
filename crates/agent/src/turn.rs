@@ -56,6 +56,7 @@ pub(crate) use prompts::planning;
 use prompts::{KEPT_FACTS, KEPT_FACTS_END, OPENING, for_a_person};
 pub(crate) use result::is_silent_answer;
 pub use result::*;
+pub(crate) use round_steps::replayed_reply;
 pub use task::*;
 
 /// How many rounds of tool calls one turn may make before it has to answer, where nobody is

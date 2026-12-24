@@ -3194,6 +3194,7 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record_incognito::an_incognito_swarm_run_writes_no_record`
 `verified-by: bravebot_agent::swarm_record::a_swarm_run_records_each_delegate_request_and_answer_and_keeps_no_untrusted_words`
 `verified-by: bravebot_agent::swarm_record::a_recorded_run_replays_its_answers_with_no_model_call`
+`verified-by: bravebot_agent::swarm_record::a_shaped_delegate_in_a_swarm_run_is_recorded_and_replayed_with_no_request`
 `verified-by: bravebot_agent::swarm_record::a_replayed_answer_never_carries_a_better_label`
 `verified-by: bravebot_agent::swarm_record::an_untrusted_answer_replays_empty_with_its_label`
 `verified-by: bravebot_agent::swarm_record::a_replay_with_no_recorded_answer_for_a_delegate_is_refused`
@@ -3313,6 +3314,11 @@ calls, so it is recorded as 0 rounds, as a planner loop's delegate that answers 
 is. A definition whose round limit is 1 therefore does not mark a fitting answer as one that spent
 its limit.
 
+The request is a delegate's request of a swarm run ([DELEGATE-64](#DELEGATE-64)), so it writes the
+`delegate`, `context`, `request` and `answer` lines of round 0 to the run's record, with no
+tool calls in the answer line. Where `BRAVEBOT_SWARM_REPLAY` names a record, the reply is the
+next recorded answer for this delegate and no model request is sent.
+
 `verified-by: bravebot_agent::turn::a_delegate_with_an_answer_shape_sends_one_request`
 `verified-by: bravebot_agent::mcp::a_delegate_with_an_answer_shape_is_offered_no_tools`
 `verified-by: bravebot_agent::turn::a_fitting_answer_reaches_the_caller_as_the_gates_text`
@@ -3326,6 +3332,7 @@ its limit.
 `verified-by: bravebot_agent::turn::a_shaped_delegate_that_met_an_outage_or_a_limit_tells_the_caller_its_category`
 `verified-by: bravebot_agent::turn::a_shaped_delegate_answered_by_another_model_says_so`
 `verified-by: bravebot_agent::turn::a_fitting_answer_of_a_shaped_delegate_with_a_round_limit_of_one_is_recorded_as_answered`
+`verified-by: bravebot_agent::swarm_record::a_shaped_delegate_in_a_swarm_run_is_recorded_and_replayed_with_no_request`
 
 ## Guidance from a person
 
