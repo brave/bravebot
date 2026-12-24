@@ -140,7 +140,7 @@ Accepted, and nothing else:
 | Pipeline | `cmd \| cmd \| …` |
 | Sequencing | `&&`, `\|\|`, `;` |
 | Grouping | `( … )` for sequencing only, no subshell semantics |
-| Quoting | `'…'`, `"…"`, `\`; a `\` directly before a line break removes both and joins the lines, in a word, in double quotes, in a glob class, inside a descriptor number or an assignment's name, and between words, as a shell does, and a line break with no `\` before it is refused as more than one line |
+| Quoting | `'…'`, `"…"`, `\`; a `\` directly before a line break removes both and joins the lines, in a word, in double quotes, in a glob class, after a leading `~`, inside a descriptor number or an assignment's name, and between words, as a shell does, and a line break with no `\` before it is refused as more than one line |
 | Redirection | `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>` with a literal target |
 | Globs | `*`, `?`, `[…]`, `**` in operand position |
 | Brace expansion | `{a,b}`, `{1..9}` |

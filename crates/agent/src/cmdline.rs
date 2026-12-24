@@ -1345,6 +1345,7 @@ impl<'a> Scan<'a> {
                 },
                 '~' if pieces.is_empty() && text.is_empty() => {
                     self.bump();
+                    self.skip_joins();
                     match self.peek() {
                         None | Some('/') => pieces.push(Piece::Home),
                         Some(c) if ends_word(c) => pieces.push(Piece::Home),
@@ -3364,9 +3365,9 @@ mod tests {
     }
 
     /// A shell removes a backslash that comes right before a line break and joins the two lines, so
-    /// a command wrapped over several lines reaches the program as the words the planner wrote. Read
-    /// as an ordinary escaped character it became an extra argument holding a line break between
-    /// every pair of words.
+    /// a command wrapped over several lines reaches the program as the words the planner wrote. An
+    /// implementation that reads the backslash as an ordinary escape gives the program an extra
+    /// argument holding a line break between every pair of words.
     #[test]
     fn a_backslash_before_a_line_break_joins_the_lines() {
         assert_eq!(argv("printf '%s|' a \\\n b"), ["printf", "%s|", "a", "b"]);
@@ -3390,12 +3391,19 @@ mod tests {
             1,
             "the redirection survives the continuation"
         );
+        // After a leading `~` the pair is removed before the next character decides whether the
+        // tilde names the home directory or a user.
+        assert_eq!(
+            command("ls ~\\\n/x").words[1].pieces,
+            vec![Piece::Home, Piece::Text("/x".into())]
+        );
     }
 
     /// A shell removes the pair before it decides what a word is, so a continuation inside a
     /// descriptor, between a descriptor and its operator, inside an assignment's name or inside a
-    /// glob class reads as the line without it. Decided on the raw characters, `2\\\n>` was the
-    /// argument `2` and a redirect of standard output, and `[a\\\nb]` held a line break.
+    /// glob class reads as the line without it. An implementation that decides on the raw
+    /// characters reads `2\\\n>` as the argument `2` plus a redirect of standard output, and
+    /// `[a\\\nb]` as a class holding a line break.
     #[test]
     fn a_line_break_join_does_not_change_what_a_descriptor_assignment_or_class_is() {
         let wrapped = command("cmd 2\\\n> err");

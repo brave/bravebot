@@ -1916,8 +1916,8 @@ fn a_metacharacter_inside_quotes_reaches_the_program_as_one_argument() {
 }
 
 /// A command wrapped over lines with a backslash at the end of each reaches the program as the
-/// words the planner wrote. A line break read as an ordinary character gave the program one extra
-/// argument holding a newline for each wrap.
+/// words the planner wrote. An implementation that reads the line break as an ordinary character
+/// gives the program one extra argument holding a newline for each wrap.
 #[test]
 fn a_line_wrapped_with_backslashes_reaches_the_program_without_newline_arguments() {
     let scratch = Scratch::new("line-wrapped");
