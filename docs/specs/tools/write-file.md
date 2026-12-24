@@ -413,9 +413,10 @@ that holds no file gets a new file by rename. On Unix:
   bytes.
 - A link inside the workspace that leads to no file creates the file it leads to, and stays a link
   to it.
-- A link put at the resolved name after the destination was checked is replaced by the new file
-  and is not followed, so the file it led to keeps its bytes, and the new file gets the mode a
-  file made at a new name gets and not the mode of the file the link led to.
+- For a file that is staged and renamed over the destination, a link put at the resolved name
+  after the destination was checked is replaced by the new file and is not followed, so the file it
+  led to keeps its bytes, and the new file gets the mode a file made at a new name gets and not the
+  mode of the file the link led to. For a file written in place, such a link fails the write.
 - A file with other hard links, all of which the lookup found, becomes a new file at the
   destination, and its other names keep the
   bytes it had before. Each of those names is still recorded as written, so an approval drawn on
