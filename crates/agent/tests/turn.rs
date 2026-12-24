@@ -29873,7 +29873,7 @@ fn the_planner_is_not_asked_to_write_its_answer_again_and_the_answer_is_drawn_on
 
 /// TURN-12: a run whose reply is held to a schema or to the quiet marker is shown the reply the
 /// planner writes last and nothing before it, so the planner is asked to write it whole and the
-/// earlier answer is drawn between the calls as before.
+/// earlier answer is drawn between the calls.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_run_held_to_a_schema_or_the_quiet_marker_is_asked_for_its_answer_in_full() {

@@ -920,7 +920,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             // The answer is shown ahead of the reply the planner gives after the list, so it is
             // held and not drawn between the calls, where the person would see it twice. A run
             // whose reply is held to a schema or to the quiet marker is shown that reply alone,
-            // so the planner writes it whole and the answer is drawn as it always was.
+            // so the planner writes it whole and the answer is drawn between the calls.
             let holds = task.output_schema.is_none() && !task.check_quiet_marker;
             if holds {
                 state.held_answer = Some(completion.content.clone());
