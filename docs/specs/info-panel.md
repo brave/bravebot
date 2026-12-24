@@ -891,6 +891,8 @@ link ([RUN-4](tools/run.md#RUN-4), [PANEL-11](#PANEL-11)).
 `verified-by: bravebot_session::sessions::the_kind_a_session_awaits_survives_resume_and_is_cleared_by_a_turn_that_took_it`
 `verified-by: bravebot_session::sessions::an_old_record_and_an_unknown_word_read_as_awaiting_no_link`
 `verified-by: bravebot_ui_bridge::link_tests::the_kind_a_turn_ended_waiting_for_is_kept_on_the_record_and_cleared_when_taken`
+`verified-by: bravebot_tui::app::tests::instructions::a_turn_is_begun_with_the_wait_for_a_link_the_record_holds`
+`verified-by: bravebot_tui::app::tests::instructions::a_pull_request_a_turn_creates_is_awaited_by_the_record_afterwards`
 `verified-by: bravebot_agent::references::the_pull_request_a_clean_creation_is_followed_by_becomes_the_sessions_link`
 `verified-by: bravebot_agent::references::a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned`
 `verified-by: bravebot_agent::references::a_pull_request_opened_by_pr_fix_is_told_how_the_number_is_learned`

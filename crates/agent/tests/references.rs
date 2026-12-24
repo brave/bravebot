@@ -648,7 +648,7 @@ fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
 /// of a later turn names it, and the wait rides in the decisions of the turn that created it.
 ///
 /// The regressions it rejects: a wait kept in per-turn state, which the second turn never sees (the
-/// link stays empty, which is the reported defect); a wait that a turn naming nothing drops, so a
+/// link stays empty); a wait that a turn naming nothing drops, so a
 /// third turn links nothing; a wait that outlives a link the record already holds; a wait honoured
 /// by a front end that keeps no links; and a wait satisfied by an item of the other kind.
 #[test]
