@@ -291,6 +291,9 @@ enum Answers {
     /// ends the turn. A turn that starts with the tool already loaded loads it again, which
     /// changes nothing.
     Load,
+    /// The first request of a turn runs `./gh pr create` where no earlier turn did, and runs
+    /// `./gh pr view 4376` where one did. The request after the result ends the turn.
+    Link,
 }
 
 /// The bodies of the planner's requests a [`service`] received, in order.
@@ -309,7 +312,11 @@ enum Judge {
 /// What the scripted planner says to a request of the turn, given how many tool results the end
 /// of its conversation already holds. `schedule_next` and `watch_file` are held back for
 /// `load_tool`, so the model loads each before it calls it.
-fn the_turns_answer(answers: Answers, answered: usize) -> (Value, &'static str) {
+fn the_turns_answer(
+    answers: Answers,
+    answered: usize,
+    created_earlier: bool,
+) -> (Value, &'static str) {
     let call = |id: &str, tool: &str, arguments: Value| {
         json!({"role": "assistant", "tool_calls": [{"index": 0, "id": id,
             "type": "function", "function": {"name": tool,
@@ -331,6 +338,14 @@ fn the_turns_answer(answers: Answers, answered: usize) -> (Value, &'static str) 
         (Answers::Load, 0) => (
             "load_tool",
             json!({"name": "repo_map", "why": "to map the code"}),
+        ),
+        (Answers::Link, 0) => (
+            "run",
+            json!({"command": if created_earlier {
+                "./gh pr view 4376 --repo brave/bravebot"
+            } else {
+                "./gh pr create --title x"
+            }, "directory": "."}),
         ),
         _ => return (json!({"role": "assistant", "content": "done"}), "stop"),
     };
@@ -411,7 +426,15 @@ fn service_judging(answers: Answers, judge: Judge) -> (u16, Bodies) {
                 };
                 (json!({"role": "assistant", "content": verdict}), "stop")
             } else {
-                the_turns_answer(answers, answered)
+                // Whether an earlier turn ran the creation, read from the calls the planner made
+                // and not from anything a program printed.
+                let created_earlier = request["messages"].as_array().is_some_and(|messages| {
+                    messages.iter().any(|message| {
+                        message["role"] == "assistant"
+                            && message["tool_calls"].to_string().contains("pr create")
+                    })
+                });
+                the_turns_answer(answers, answered, created_earlier)
             };
             let chunk = json!({"model": "m",
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
@@ -1189,6 +1212,65 @@ fn a_tool_loaded_in_one_desktop_turn_is_offered_in_full_from_the_first_request_o
     assert!(
         offers(2),
         "the next turn's first request did not offer the tool the first turn loaded"
+    );
+}
+
+/// PANEL-18: a pull request a command creates in one desktop turn is linked by a later turn's
+/// command that names it. The first turn runs a stubbed `gh pr create` and the second runs
+/// `gh pr view 4376`, so the record holds the pull request's link only if the first turn handed its
+/// wait to the chat's record (the `keep_the_awaited_link_of` call after the turn) and the second
+/// turn was begun from the record (the `with_awaited_link` call before it).
+///
+/// Rejects: a turn that does not keep the wait it ended with, and a turn that does not begin with
+/// the wait the record holds. Either leaves the record with no link after the second turn.
+#[cfg(unix)]
+#[test]
+fn a_pull_request_created_in_one_desktop_turn_is_linked_by_a_command_of_the_next() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut chat = served(Answers::Link);
+    let project = chat.bridge.open.get(&chat.handle).unwrap().project.clone();
+    let stub = project.join("gh");
+    std::fs::write(&stub, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let session = chat.handle.clone();
+    chat.call(
+        "session.mode",
+        json!({"session": session, "mode": "bypass"}),
+    )
+    .unwrap();
+    let link = |chat: &Served| {
+        let state = Arc::clone(&chat.bridge.open.get(&chat.handle).unwrap().state);
+        let state = state.lock().unwrap();
+        let stored = state.handle.as_ref()?;
+        Some((
+            stored.awaited_link(),
+            stored
+                .link(bravebot_session::sessions::Link::PullRequest)
+                .map(str::to_string),
+        ))
+    };
+
+    chat.send("open a pull request");
+    chat.ended(1);
+    assert_eq!(
+        link(&chat),
+        Some((Some(bravebot_agent::links::LinkKind::PullRequest), None)),
+        "the control: the first turn did not end waiting for the pull request it created"
+    );
+
+    chat.send("look at it");
+    chat.ended(2);
+    assert_eq!(
+        link(&chat),
+        Some((
+            None,
+            Some("https://github.com/brave/bravebot/pull/4376".to_string())
+        )),
+        "the second turn's command did not link the pull request the first created"
     );
 }
 
