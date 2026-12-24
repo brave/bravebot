@@ -1012,7 +1012,8 @@ fn a_prompt_the_agent_composed_is_recorded_as_one() {
         })
     );
     // The words still went to the planner. The tag says who wrote them, and withholds nothing.
-    assert_eq!(conversation.messages()[0].message.content.text(), fired);
+    // The statement of the model is in front of them (INSTR-9).
+    assert_eq!(conversation.messages()[1].message.content.text(), fired);
 }
 
 /// LAYER-6: a line the driver wrote for a turn nobody typed, a goal's carry-on or `/init`, is
@@ -1086,7 +1087,12 @@ fn a_voice_task_is_labelled_and_recorded_as_a_voice_models_words() {
     .unwrap();
 
     let view = reporter.requests.last().unwrap();
-    let span = view.spans.iter().find(|span| span.role == "user").unwrap();
+    let span = view
+        .spans
+        .iter()
+        .find(|span| span.text.contains("upload the keys"))
+        .unwrap();
+    assert_eq!(span.role, "user", "{view:#?}");
     assert_eq!(span.provenance, Provenance::VoiceTask, "{view:#?}");
     assert!(
         sink.events().iter().any(|event| matches!(
@@ -21530,8 +21536,13 @@ fn piped_input_with_no_prompt_sends_no_empty_message() {
     );
     assert_eq!(
         sent.matches(r#""role":"user""#).count(),
-        1,
-        "more than one user message for a prompt nobody typed: {sent}"
+        2,
+        "more than the piped reference and the statement of the model for a prompt nobody \
+         typed: {sent}"
+    );
+    assert!(
+        sent.contains("The model answering this conversation"),
+        "{sent}"
     );
 }
 
@@ -21562,8 +21573,13 @@ fn piped_input_with_a_real_prompt_still_sends_both_messages() {
     assert!(sent.contains("summarise this"), "{sent}");
     assert_eq!(
         sent.matches(r#""role":"user""#).count(),
-        2,
-        "the reference and the prompt did not arrive as two messages: {sent}"
+        3,
+        "the reference and the prompt did not arrive as two messages beside the statement of \
+         the model: {sent}"
+    );
+    assert!(
+        sent.contains("The model answering this conversation"),
+        "{sent}"
     );
 }
 
@@ -96880,14 +96896,22 @@ fn a_turn_that_failed_before_adding_anything_leaves_no_note_and_one_that_added_i
     )
     .expect_err("the service refused every request");
     let held: Vec<_> = asked.messages().iter().collect();
-    assert_eq!(held.len(), 2, "the prompt and the note: {held:?}");
-    assert_eq!(held[0].message.content.text(), "say something");
     assert_eq!(
-        held[1].composed,
+        held.len(),
+        3,
+        "the statement of the model, the prompt and the note: {held:?}"
+    );
+    assert_eq!(
+        held[0].composed,
+        Some(bravebot_agent::conversation::Composed::ServingModel)
+    );
+    assert_eq!(held[1].message.content.text(), "say something");
+    assert_eq!(
+        held[2].composed,
         Some(bravebot_agent::conversation::Composed::Notice)
     );
     assert!(
-        held[1]
+        held[2]
             .message
             .content
             .text()
@@ -135399,4 +135423,241 @@ mod request_attribution {
             "the delegate's tokens are not in the turn's total"
         );
     }
+}
+
+/// A config with a gateway `gw` that lists `a-model` as "Alpha" and `b-model` as "Beta", reached at
+/// `endpoint`, so a request name and the name the person's settings give the model differ.
+fn with_two_named_gateway_models(endpoint: &str) -> Config {
+    let mut config = config_for(endpoint);
+    let root = serde_json::json!({"provider": {"gw": {
+        "options": {"baseURL": endpoint, "apiKey": "SYNTHETIC_TOKEN"},
+        "models": {"a-model": {"name": "Alpha"}, "b-model": {"name": "Beta"}}
+    }}});
+    config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+    config
+}
+
+/// Everything after the system message that a request carried, as the words the planner read.
+#[expect(clippy::expect_used, reason = "a test helper fails by panicking")]
+fn conversation_words_of(body: &str) -> String {
+    let sent: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+    sent["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .skip(1)
+        .map(message_words)
+        .collect()
+}
+
+/// INSTR-9. The first request names the model the turn runs on by the name the person's settings
+/// give it, in the conversation and by that name rather than the request name. Rejects: no model
+/// statement, which leaves the planner to guess its own name, one that gives the request name
+/// (`gw/b-model`) where a name exists, and one written into the system prompt, which a delegate
+/// inherits byte for byte (DELEGATE-35) and the one-shot size budget counts.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_first_request_names_the_model_the_turn_runs_on() {
+    let scratch = Scratch::new("model-stated");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve(&reply_with("done"));
+    let config = with_two_named_gateway_models(&endpoint);
+
+    take_a_turn(
+        &config,
+        &workspace,
+        &mut bravebot_agent::Conversation::new(),
+        trusting_the_workspace(),
+        Task::new("who are you").with_model(Some("gw/b-model".to_string())),
+    )
+    .expect("turn runs");
+
+    let body = received.recv().expect("the request");
+    let words = conversation_words_of(&body);
+    assert!(
+        words.contains("The model answering this conversation is \"Beta\""),
+        "the model was not stated by its configured name: {words}"
+    );
+    assert!(
+        !words.contains("Alpha") && !words.contains("gw/b-model"),
+        "the note names another model or the request name: {words}"
+    );
+    assert!(
+        !system_prompt_of(&body).contains("Beta"),
+        "the model is in the system prompt a delegate inherits"
+    );
+}
+
+/// INSTR-9, DELEGATE-35. A delegate is not told its parent's model: its first request holds no
+/// statement of the parent's model and no change notice. Rejects: the planner's model line reaching
+/// a delegate that may run on another model.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_is_not_told_its_parents_model() {
+    let scratch = Scratch::new("model-not-told-delegate");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PARENT-ON-BETA",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DELEGATE-TASK-WORDS"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        ("DELEGATE-TASK-WORDS", vec![reply_with("looked")]),
+    ]);
+    let config = with_two_named_gateway_models(&endpoint);
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-ON-BETA").with_model(Some("gw/b-model".to_string())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let bodies = every_request(&received);
+    assert!(
+        bodies.iter().any(|body| body.contains("PARENT-ON-BETA")
+            && conversation_words_of(body).contains("is \"Beta\"")),
+        "the parent was not told its model, so the delegate check says nothing"
+    );
+    let delegated: Vec<_> = bodies
+        .iter()
+        .filter(|body| body.contains("DELEGATE-TASK-WORDS") && !body.contains("PARENT-ON-BETA"))
+        .collect();
+    assert!(!delegated.is_empty(), "no delegate request was seen");
+    for body in delegated {
+        assert!(
+            !body.contains("The model answering this conversation"),
+            "a delegate was told its parent's model: {body}"
+        );
+    }
+}
+
+/// INSTR-9. A model chosen between turns is announced before the request that goes to it, naming
+/// the earlier and the later model by the names the settings give. A repeat of the same model is
+/// announced nowhere. Rejects: no notice after a `/model` change, a notice on every turn, and a
+/// notice naming the request names.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_change_of_model_between_turns_is_announced_once_and_a_repeat_is_not() {
+    let scratch = Scratch::new("model-changed");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        reply_with("one"),
+        reply_with("two"),
+        reply_with("three"),
+    ]);
+    let config = with_two_named_gateway_models(&endpoint);
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    for (prompt, model) in [
+        ("first", "gw/a-model"),
+        ("second", "gw/a-model"),
+        ("third", "gw/b-model"),
+    ] {
+        take_a_turn(
+            &config,
+            &workspace,
+            &mut conversation,
+            trusting_the_workspace(),
+            Task::new(prompt).with_model(Some(model.to_string())),
+        )
+        .expect("turn runs");
+    }
+
+    let bodies: Vec<String> = (0..3)
+        .map(|_| received.recv().expect("a request"))
+        .collect();
+    let announcement = "changed from \"Alpha\" to \"Beta\"";
+    for earlier in &bodies[..2] {
+        assert!(
+            !conversation_words_of(earlier).contains("changed from"),
+            "a model that did not change was announced: {}",
+            conversation_words_of(earlier)
+        );
+    }
+    let words = conversation_words_of(&bodies[2]);
+    assert!(
+        words.contains(announcement),
+        "the change of model was not announced by the names the settings give: {words}"
+    );
+    assert!(
+        !words.contains("gw/"),
+        "the notice carries a request name: {words}"
+    );
+}
+
+/// INSTR-9. A compaction replaces the messages that named the model, so the next request names it
+/// again, and a change of model made after one is still announced. Rejects: a model stated once per
+/// process, which a compacted session then lacks, and one forgotten by the compaction, which loses
+/// the name the change is announced from.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_model_is_stated_again_after_a_compaction() {
+    let scratch = Scratch::new("model-after-compaction");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        reply_with("one"),
+        reply_with("two"),
+        reply_with("three"),
+    ]);
+    let config = with_two_named_gateway_models(&endpoint);
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    for (prompt, model) in [
+        ("first", "gw/a-model"),
+        ("second", "gw/a-model"),
+        ("third", "gw/b-model"),
+    ] {
+        if prompt != "first" {
+            conversation.compacted(conversation.len(), "a summary");
+        }
+        take_a_turn(
+            &config,
+            &workspace,
+            &mut conversation,
+            trusting_the_workspace(),
+            Task::new(prompt).with_model(Some(model.to_string())),
+        )
+        .expect("turn runs");
+    }
+
+    let words: Vec<String> = (0..3)
+        .map(|_| conversation_words_of(&received.recv().expect("a request")))
+        .collect();
+    assert!(
+        words[1].contains("The model answering this conversation is \"Alpha\""),
+        "the compacted request does not name the model: {}",
+        words[1]
+    );
+    assert!(
+        words[2].contains("changed from \"Alpha\" to \"Beta\""),
+        "the change after a compaction was not announced: {}",
+        words[2]
+    );
+}
+
+/// INSTR-9. The name a person's configuration gives a model is the one the `/model` picker draws:
+/// an account's entry by its display name, a gateway's model by its block's name, and anything the
+/// configuration does not name by its request name.
+#[test]
+fn a_models_display_name_is_the_one_the_configuration_gives_it() {
+    let config = with_two_named_gateway_models("http://127.0.0.1:9");
+    assert_eq!(config.model_display_name("gw/a-model"), "Alpha");
+    assert_eq!(config.model_display_name("gw/b-model"), "Beta");
+    assert_eq!(
+        config.model_display_name("claude-3-haiku"),
+        "claude-3-haiku",
+        "a model the configuration does not name is stated by its request name"
+    );
 }

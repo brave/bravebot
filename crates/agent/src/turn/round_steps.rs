@@ -668,11 +668,45 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // the compaction, which spends tokens of its own (TURN-14).
     wrap_up_before_token_limit(task, state, policy, reporter, conversation);
 
+    // Again after the one the opening made: a compaction may have removed it, and a skill may have
+    // moved the turn to another model since.
+    state_the_model(config, task, state.turn_model.as_deref(), conversation);
+
     // Last, after every step above that can end the turn: a line taken here is in the request that
     // follows, and one taken before a stop or a failed summary would be recorded as delivered and
     // be in no request, and not returned to the person either (DELEGATE-52).
     super::take_guidance(task, conversation, policy.sink());
     Ok(())
+}
+
+/// Say which model the next request goes to, where the planner has not been told, or no longer
+/// holds the message that told it, or was last told of another (INSTR-9).
+///
+/// A change made with `/model` between turns, or by a skill's file in this one, leaves the earlier
+/// model's messages in the conversation, and the planner has no other way to learn that the ones
+/// above were not its own. Names come from the person's configuration, never a reply. Not for a
+/// delegate, whose conversation is its own and whose model its definition set.
+pub(super) fn state_the_model(
+    config: &Config,
+    task: &Task,
+    turn_model: Option<&str>,
+    conversation: &mut Conversation,
+) {
+    if task.delegate.is_some() {
+        return;
+    }
+    let request_name = turn_model.unwrap_or(&config.default_model);
+    let shown = config.model_display_name(request_name);
+    let said = match conversation.model_told() {
+        Some((told_request, told_shown)) if told_request != request_name => {
+            Some(crate::preamble::model_change_notice(told_shown, &shown))
+        }
+        Some(_) if conversation.states_the_model() => None,
+        _ => Some(crate::preamble::serving_model_note(&shown)),
+    };
+    if let Some(said) = said {
+        conversation.tell_model(said, request_name, &shown);
+    }
 }
 
 /// What `run_rounds` does next once a round's reply has been received and recovered.

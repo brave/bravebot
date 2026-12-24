@@ -4175,6 +4175,17 @@ where
         Message::user_parts(parts)
     };
 
+    // Which model answers, said in the opening and in front of the prompt, so it goes with the
+    // opening where the prompt is handed back (INSTR-9). After the reads above, so a turn one of
+    // them fails has added nothing. Where a skill the person named may move the model, which
+    // happens below, it is said after the skills instead.
+    if named_skills
+        .iter()
+        .all(|skill| skill.runs_as.model.is_none())
+    {
+        round_steps::state_the_model(config, task, turn_model.as_deref(), conversation);
+    }
+
     // A prompt nobody typed says so. Whoever asked for the turn is the only thing that knows,
     // and by the time a transcript is being drawn the sentence is all that is left to go on.
     match &task.composed {
@@ -4283,6 +4294,9 @@ where
         reporter.notice(said.clone());
         notices.push(crate::skills::Notice::from_message(said));
     }
+
+    // Nothing to add unless the statement above was left until a named skill had set the model.
+    round_steps::state_the_model(config, task, turn_model.as_deref(), conversation);
 
     // A plain prompt can begin with an internal-note prefix that recounting omits.
     // In that case this position belongs to the next entry, not the submitted prompt.
@@ -12035,7 +12049,7 @@ mod tests {
                 !request.iter().any(|message| holds(message, "question 0:")),
                 "a message before the cut was sent"
             );
-            assert_eq!(conversation.len(), before + 3, "the record lost a message");
+            assert_eq!(conversation.len(), before + 4, "the record lost a message");
             assert!(
                 turned
                     .reporter
@@ -12407,7 +12421,7 @@ mod tests {
                 assert!(conversation.out_of_request() > 0);
                 assert_eq!(
                     conversation.len(),
-                    before + 2,
+                    before + 3,
                     "{why:?}: a message was added"
                 );
                 assert!(
