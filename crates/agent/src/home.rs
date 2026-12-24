@@ -638,7 +638,7 @@ fn create_temporary_in_named(
 /// A name's component comes from [`unpredictable`], so a taken name is one another process
 /// planted on purpose, not a collision. Giving up after a few costs a stage that fills names with
 /// links a failed write and nothing else.
-const TEMPORARY_ATTEMPTS: usize = 16;
+pub(crate) const TEMPORARY_ATTEMPTS: usize = 16;
 
 /// Create a file beside `stem`, named `stem`, a component from [`unpredictable`] and `.tmp`, that
 /// no other process had made, and return its name with the file open for writing, readable only by
@@ -661,9 +661,20 @@ fn create_named(
     stem: &Path,
     open: fn(&Path) -> std::io::Result<std::fs::File>,
 ) -> std::io::Result<(PathBuf, std::fs::File)> {
+    create_first_free(|| PathBuf::from(temporary_name(stem.as_os_str())), open)
+}
+
+/// Create the file at the first name `next` gives that `open` creates, trying up to
+/// [`TEMPORARY_ATTEMPTS`] names. `open` must refuse a taken name with `AlreadyExists`, which moves
+/// on to the next name; any other error is returned. After the last name the `AlreadyExists` is
+/// returned.
+pub(crate) fn create_first_free(
+    mut next: impl FnMut() -> PathBuf,
+    mut open: impl FnMut(&Path) -> std::io::Result<std::fs::File>,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
     let mut last = None;
     for _ in 0..TEMPORARY_ATTEMPTS {
-        let name = PathBuf::from(temporary_name(stem.as_os_str()));
+        let name = next();
         match open(&name) {
             Ok(file) => return Ok((name, file)),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => last = Some(err),

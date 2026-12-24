@@ -73,6 +73,8 @@ moment the old contents could have been seen. `edit_file` says the same of its e
 a write inside a directory the user vouched for is applied without a prompt, and any other write
 is shown to the user for approval first.
 
+[WRITE-10](#WRITE-10) says how an approved write lands.
+
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_writing_tools_describe_when_the_user_is_asked_and_what_a_write_replaces`
 `verified-by: bravebot_agent::turn::prompts::the_planner_is_told_when_a_write_is_shown_and_when_it_is_applied_unasked`
 `verified-by: bravebot_agent::turn::an_approved_write_is_recorded_as_endorsed`
@@ -372,3 +374,98 @@ a PNG is not saved under a name such as `run.sh`.
 `verified-by: bravebot_agent::turn::a_picture_is_written_only_to_a_path_with_the_extension_its_type_has`
 `verified-by: bravebot_agent::turn::a_picture_is_not_written_to_a_name_the_planner_was_never_shown`
 `verified-by: bravebot_agent::mcp::a_picture_a_server_returns_can_be_written_to_a_file_the_person_approves`
+
+<a id="WRITE-10"></a>
+### WRITE-10: an approved write lands whole, or a failed body leaves the destination as it was
+
+This holds for `write_file`, for `edit_file` ([EDIT-1](edit-file.md#EDIT-1)), for `download_url`
+([DOWNLOAD-1](download-url.md#DOWNLOAD-1)) and for the pictures `image_generate` writes
+([IMAGEGEN-7](image-generate.md#IMAGEGEN-7)).
+
+**How a write lands.** The whole body is first written to a new file in the directory of the name
+the destination resolves to, under a name no other file has, and that file is then renamed over
+the destination. A write that fails before the rename leaves a file that was at the destination
+with the bytes it had, leaves a destination that held no file still without one, and removes the
+new file. A directory where no new file can be made fails the write, even where the file in it
+could be written, and that holds for a file written in place too, as the next paragraph says. A
+file at the destination that this account may not write is refused before any new file is made,
+and keeps its bytes.
+
+**A file whose other names cannot all be found is written in place.** A file is written in place
+where it may have a hard link that the write does not know of.
+On Unix that is a file with more than one link whose names the walk of
+[TRUST-4](../trust-map.md#TRUST-4) could not all find, because it reached its cap or could not
+list a directory. The decision is made from the link count and the walk alone, and no byte of the
+file is read. The whole body is first written to a new file in the same directory, as above, and
+only once it is complete are its bytes copied into the file at the destination, opened in place and
+truncated, and the new file is removed. Every name of the file then holds the new bytes, and the
+write is recorded and completed as [trust-map.md](../trust-map.md) says for a lookup that did not
+finish. A body that fails before it is complete leaves the file and every one of its names with
+the bytes they had. A copy into the file that fails part way leaves the file holding part of the
+new bytes. A file this account may not write is still refused first, and the write keeps every
+other check. On Unix the name is opened without following a link, so a link put at it after it was
+resolved fails the write. On Windows and every other host that is not
+Unix, the standard library gives no link count and no hard link is looked for, so the write cannot
+know of other links. Every file already at the destination is written in place, and only a name
+that holds no file gets a new file by rename. On Unix:
+
+- A link inside the workspace to a file stays a link to that file, and the file takes the new
+  bytes.
+- A link inside the workspace that leads to no file creates the file it leads to, and stays a link
+  to it.
+- For a file that is staged and renamed over the destination, a link put at the resolved name
+  after the destination was checked is replaced by the new file and is not followed, so the file it
+  led to keeps its bytes, and the new file gets the mode a file made at a new name gets and not the
+  mode of the file the link led to. For a file written in place, such a link fails the write.
+- A file with other hard links, all of which the lookup found, becomes a new file at the
+  destination, and its other names keep the
+  bytes it had before. Each of those names is still recorded as written, so an approval drawn on
+  it no longer holds, and it keeps the trust of the bytes it still holds: it is untrusted where the
+  file read as untrusted under any of its names before the write, and otherwise has what the rules
+  over its directory say. The body's trust does not reach it. A name the write's file still has
+  after the rename, such as a symbolic link to it or its spelling under a second path to the same
+  directory, holds the new bytes and is completed as [TRUST-4](../trust-map.md#TRUST-4) says.
+
+**What a replaced file keeps.** A file that is replaced keeps its mode, its executable bits
+included. Where the mode cannot be given to the new file, the write fails and the file keeps its
+bytes. A file made at a name that held none gets the mode that writing it in place would give it.
+On Unix, the new file that replaces a file has mode 0600, so only this account can read it, until
+it takes that file's mode just before the rename. The replacement is a new file at the path, with
+an inode of its own on Unix, so nothing else about the old file is kept: its owner, its group, its
+extended attributes and its access control lists stay with the old file. The new file belongs to
+this account. A set-user-ID or set-group-ID bit in the mode is not promised either, since the
+system may clear it or refuse it on the new file, and a refusal fails the write.
+
+**Why.** A file rewritten in place that fails part way holds neither the old bytes nor the new
+ones. Keeping the mode keeps an executable executable and a private file private, and the new file
+is private while it holds bytes bound for a file that may be private. Keeping the owner, the group
+or an access control list would need privileges this account does not have, and copying each
+attribute would make the write depend on what the file system supports.
+
+**Known cost.** The new file is flushed and renamed, and nothing is synced to disk, so a write is
+not promised to survive a crash of the system or a loss of power. After one, the destination can
+hold its old bytes, or a file without all of the new ones. A write stopped before its rename by a
+crash or by the process being killed leaves the new file in the directory under its own name.
+Syncing would make every approved write wait for the disk.
+
+`verified-by: bravebot_agent::workspace::an_endorsed_replacement_lands_whole_and_leaves_no_stage`
+`verified-by: bravebot_agent::workspace::an_endorsed_write_that_fails_part_way_leaves_what_was_there`
+`verified-by: bravebot_agent::workspace::an_endorsed_write_where_no_stage_can_be_made_fails_and_leaves_the_directory`
+`verified-by: bravebot_agent::workspace::an_endorsed_write_whose_rename_fails_leaves_no_stage`
+`verified-by: bravebot_agent::workspace::an_endorsed_write_to_a_read_only_file_is_refused_and_leaves_it`
+`verified-by: bravebot_agent::workspace::a_write_through_a_link_stages_beside_the_target_and_keeps_the_link`
+`verified-by: bravebot_agent::workspace::replacing_a_file_through_a_symlink_inside_the_workspace_keeps_the_link`
+`verified-by: bravebot_agent::workspace::writing_to_a_dangling_symlink_inside_the_workspace_lands_at_its_target`
+`verified-by: bravebot_agent::workspace::a_link_put_at_the_resolved_name_after_resolving_is_replaced_and_not_followed`
+`verified-by: bravebot_agent::workspace::a_staged_write_records_its_backup_and_every_name_whether_it_lands_or_fails`
+`verified-by: bravebot_agent::workspace::a_hard_link_a_staged_write_left_holding_untrusted_bytes_stays_untrusted`
+`verified-by: bravebot_agent::workspace::a_hard_link_stays_untrusted_when_a_second_walk_of_the_links_would_stop`
+`verified-by: bravebot_agent::workspace::a_file_whose_hard_links_cannot_all_be_found_is_written_in_place`
+`verified-by: bravebot_agent::workspace::a_streamed_body_that_fails_leaves_a_file_written_in_place_as_it_was`
+`verified-by: bravebot_agent::workspace::a_link_put_at_a_name_written_in_place_fails_the_write_and_is_not_followed`
+`verified-by: bravebot_agent::workspace::a_link_put_at_the_resolved_name_gives_the_stage_no_mode`
+`verified-by: bravebot_core::file_authority::a_name_left_holding_the_old_bytes_is_completed_with_their_integrity`
+`verified-by: bravebot_agent::workspace::a_staged_replacement_keeps_the_mode_of_the_file_it_replaces`
+`verified-by: bravebot_agent::workspace::a_stage_replacing_a_file_is_private_until_it_takes_the_files_mode`
+`verified-by: bravebot_agent::workspace::a_staged_replacement_is_a_new_file_at_the_path`
+`verified-by: bravebot_agent::workspace::a_staged_replacement_does_not_keep_extended_attributes`

@@ -654,9 +654,27 @@ pub struct FileEffect {
 }
 
 impl FileEffect {
-    pub fn complete(mut self, integrity: Integrity) {
+    pub fn complete(self, integrity: Integrity) {
+        self.complete_keeping(integrity, &[], integrity);
+    }
+
+    /// [`FileEffect::complete`] for a write that put a new file at the name written, so the names
+    /// in `kept`, hard links of the file that was replaced, still hold its old bytes. Each of them
+    /// is completed as if `kept_integrity` had been written to it, which the caller gives as the
+    /// integrity those bytes had: it is never trusted as the name written, and a trusted one gets
+    /// what the rules over its directory say (TRUST-4).
+    pub fn complete_keeping(
+        mut self,
+        integrity: Integrity,
+        kept: &[&str],
+        kept_integrity: Integrity,
+    ) {
         let _access = self.authority.capture();
         let mut state = self.authority.state();
+        let kept: Vec<String> = kept
+            .iter()
+            .map(|path| state.trust.key(&self.authority.spelled(path)))
+            .collect();
         // Every name is judged before any is recorded, so one name's record does not move the
         // revision another is compared with.
         //
@@ -673,17 +691,15 @@ impl FileEffect {
         for (position, (key, revision, before)) in self.entered.iter().enumerate() {
             let slot = state.slot(key);
             state.active.remove(&slot);
-            let decision = match integrity {
-                Integrity::Untrusted => Some(Integrity::Untrusted),
-                Integrity::Trusted if state.revision_of(key) > *revision => {
-                    Some(Integrity::Untrusted)
-                }
-                Integrity::Trusted if position == 0 => Some(Integrity::Trusted),
-                Integrity::Trusted if *before == Some(Integrity::Untrusted) => {
-                    Some(Integrity::Untrusted)
-                }
-                Integrity::Trusted => state.trust.integrity_of(parent_key(key)),
-            };
+            let decision = completed_integrity(
+                integrity,
+                kept_integrity,
+                kept.contains(key),
+                position,
+                state.revision_of(key) > *revision,
+                *before,
+                state.trust.integrity_of(parent_key(key)),
+            );
             settled.push((key, decision));
         }
         for (key, decision) in settled {
@@ -696,6 +712,62 @@ impl FileEffect {
         }
         self.completed = true;
     }
+}
+
+/// What one name of a completed effect is recorded as (TRUST-4): `integrity` is what was written
+/// through the first name, `kept_integrity` what the names in `kept` still hold, `position` the
+/// name's place among the names the effect entered, `revision_moved` whether the name was changed
+/// after the entry, `before` what the map said of it before the entry, and `parent` what the map
+/// says of its directory. `None` leaves the name undecided.
+///
+/// A kept name is trusted only where the bytes it holds were trusted and its directory's rule
+/// trusts it, so it never takes the trust of the name written. Untrusted bytes, and a name changed
+/// after the entry, are distrusted. The name written is trusted where its bytes were. Any other
+/// name the map distrusted before the entry stays distrusted, and the rest get their directory's
+/// rule.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        (is_kept && r == Some(Integrity::Trusted))
+            ==> (kept_integrity == Integrity::Trusted && parent == Some(Integrity::Trusted)),
+        (if is_kept { kept_integrity } else { integrity }) == Integrity::Untrusted
+            ==> r == Some(Integrity::Untrusted),
+        revision_moved ==> r == Some(Integrity::Untrusted),
+        (!is_kept && position == 0 && integrity == Integrity::Trusted && !revision_moved)
+            ==> r == Some(Integrity::Trusted),
+        ((is_kept || position != 0)
+            && (if is_kept { kept_integrity } else { integrity }) == Integrity::Trusted
+            && !revision_moved
+            && before == Some(Integrity::Untrusted))
+            ==> r == Some(Integrity::Untrusted),
+        ((is_kept || position != 0)
+            && (if is_kept { kept_integrity } else { integrity }) == Integrity::Trusted
+            && !revision_moved
+            && before != Some(Integrity::Untrusted))
+            ==> r == parent,
+))]
+fn completed_integrity(
+    integrity: Integrity,
+    kept_integrity: Integrity,
+    is_kept: bool,
+    position: usize,
+    revision_moved: bool,
+    before: Option<Integrity>,
+    parent: Option<Integrity>,
+) -> Option<Integrity> {
+    let held = if is_kept { kept_integrity } else { integrity };
+    if held == Integrity::Untrusted {
+        return Some(Integrity::Untrusted);
+    }
+    if revision_moved {
+        return Some(Integrity::Untrusted);
+    }
+    if position == 0 && !is_kept {
+        return Some(Integrity::Trusted);
+    }
+    if let Some(Integrity::Untrusted) = before {
+        return Some(Integrity::Untrusted);
+    }
+    parent
 }
 
 /// The directory a key is in, as a key: what decides the key where no rule is written about it.
@@ -975,6 +1047,28 @@ mod tests {
         assert!(!authority.snapshot().is_trusted("src/a"));
         assert!(!authority.snapshot().is_trusted("src/b"));
         assert!(authority.capture().begin("src/b").is_some());
+    }
+
+    /// TRUST-4: a name a write left holding the old bytes is completed with their integrity. A
+    /// trusted body does not trust it, and trusted old bytes give it what its directory's rules
+    /// say, which is nothing where no rule covers it. A completion that gives every name the
+    /// body's integrity trusts `src/b` after the first effect, and one that trusts a kept name as
+    /// the name written trusts `docs/b` after the second.
+    #[test]
+    fn a_name_left_holding_the_old_bytes_is_completed_with_their_integrity() {
+        let mut trust = TrustStore::new("/work");
+        trust.trust("src");
+        let authority = FileAuthority::new(trust);
+
+        let effect = authority.capture().begin_all(&["src/a", "src/b"]).unwrap();
+        effect.complete_keeping(Integrity::Trusted, &["src/b"], Integrity::Untrusted);
+        let map = authority.snapshot();
+        assert_eq!(map.integrity_of("src/a"), Some(Integrity::Trusted));
+        assert_eq!(map.integrity_of("src/b"), Some(Integrity::Untrusted));
+
+        let effect = authority.capture().begin_all(&["src/a", "docs/b"]).unwrap();
+        effect.complete_keeping(Integrity::Trusted, &["docs/b"], Integrity::Trusted);
+        assert_eq!(authority.snapshot().integrity_of("docs/b"), None);
     }
 
     /// A completed trusted write trusts the name it was made through and gives every other name

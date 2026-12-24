@@ -1042,6 +1042,26 @@ mutation: Stamp::vouch_still_holds ignores a changed preview token, so a person 
 file: crates/core/src/file_authority.rs
 replace: self.still_holds(now, person_asked) && (!person_asked || preview_matches) => self.still_holds(now, person_asked)
 
+mutation: completed_integrity gives a kept name at the first position the trust of the name written, so a hard link of the replaced file is trusted past its directory's rule
+file: crates/core/src/file_authority.rs
+replace: if position == 0 && !is_kept { => if position == 0 {
+
+mutation: completed_integrity judges a kept name by the integrity of the bytes written, so untrusted bytes it still holds are trusted
+file: crates/core/src/file_authority.rs
+replace: let held = if is_kept { kept_integrity } else { integrity }; => let held = integrity;
+
+mutation: completed_integrity trusts a name that is not the one written wherever its bytes were trusted, past its directory's rule
+file: crates/core/src/file_authority.rs
+replace: parent => Some(Integrity::Trusted)
+
+mutation: completed_integrity ignores a change made to a name after the effect entered
+file: crates/core/src/file_authority.rs
+replace: if revision_moved { => if false {
+
+mutation: completed_integrity ignores that the map distrusted a name before the effect entered
+file: crates/core/src/file_authority.rs
+replace: if let Some(Integrity::Untrusted) = before { => if false {
+
 mutation: paging::within adds the counts without asking whether they fit, so a sum past usize wraps to a small number that reads as fitting
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if false {
