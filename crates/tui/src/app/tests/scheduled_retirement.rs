@@ -35,12 +35,14 @@ fn begun_with(config: &mut Config, workspace: &Workspace, named: Option<&str>) -
             confinement: String::new(),
             sockets_with_a_path_reachable: false,
             sandbox: crate::sandbox_command::Sandboxed::at_start(),
+            layout: crate::layout::Layout::Default,
             start: Start::Fresh,
             named: named.map(str::to_string),
             links: Links::default(),
             skip_permissions: true,
             asked_for_auto: false,
             prompts: bravebot_agent::turn::SystemPrompts::default(),
+            confirmed_cd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
         },
     )
     .unwrap_or_else(|ended| panic!("the session did not begin: {ended:?}"))
