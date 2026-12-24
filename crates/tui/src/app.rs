@@ -652,6 +652,9 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     if let Some(argument) = argument_to(line, REACH_COMMAND) {
         return Action::Reach(argument.to_string());
     }
+    if let Some(argument) = argument_to(line, crate::command_table::BEST_OF_COMMAND) {
+        return Action::BestOf(argument.to_string());
+    }
     if let Some(argument) = argument_to(line, MCP_COMMAND) {
         return Action::Mcp(argument.to_string());
     }
@@ -3819,6 +3822,10 @@ fn event_loop(
                 crate::sandbox_command::run(held.session, &word, &bravebot_config::Managed::load())
             }
             Action::Reach(argument) => held.reach(&argument),
+            Action::BestOf(argument) => {
+                let prompt = held.session.start_best_of(&argument);
+                suggesting = held.submit(terminal, config, prompt)?;
+            }
             Action::Mcp(argument) => held.mcp(terminal, &argument, skip_permissions),
             Action::Plugin(argument) => held.plugin(terminal, &opened_in, &argument, &mut watching),
             Action::ListCheckouts => held.list_checkouts(),

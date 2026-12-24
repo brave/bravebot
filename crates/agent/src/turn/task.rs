@@ -236,6 +236,16 @@ pub struct Task {
     /// Whether the driver wrote this prompt and no person typed it, which the view of the request
     /// says of it. Set only by a caller that composed the line itself.
     pub driver_wrote_the_prompt: bool,
+    /// The unparsed argument of a `/best-of` line, where this turn is that command (CMD-39).
+    ///
+    /// `None` for every other turn. The turn parses the cut. A client that parsed the models
+    /// itself would be a second place the cut could disagree.
+    pub best_of: Option<String>,
+    /// Whether this run is a `/best-of` worker that already has a checkout (CMD-39, CHECKOUT-7).
+    ///
+    /// The worker's task carries no definition, so the checkout sentence is not reached through
+    /// the spec. Set by the driver from the workspace it made, never from the prompt.
+    pub best_of_checkout: bool,
     /// Whether the prompt is a task a voice model handed over from microphone audio and the person
     /// confirmed with a key. Such a prompt is also written by the driver for `@path` purposes, so
     /// a spoken name vouches for no file, and is recorded and labelled as the voice model's words.
@@ -827,6 +837,8 @@ impl Task {
             // A line somebody typed until a caller says what composed it.
             composed: None,
             driver_wrote_the_prompt: false,
+            best_of: None,
+            best_of_checkout: false,
             from_a_voice_task: false,
             nobody_answers: false,
             open_loops: None,
@@ -954,6 +966,18 @@ impl Task {
     /// one question and not by whichever of its parts somebody remembers.
     pub fn typed_by_a_person(&self) -> bool {
         self.delegate.is_none() && self.composed.is_none() && !self.driver_wrote_the_prompt
+    }
+
+    /// Carry the unparsed `/best-of` argument this turn reads (CMD-39).
+    pub fn best_of(mut self, argument: impl Into<String>) -> Self {
+        self.best_of = Some(argument.into());
+        self
+    }
+
+    /// Mark a worker whose checkout the driver already made, so the turn says so (CHECKOUT-7).
+    pub(crate) fn best_of_checkout(mut self, made: bool) -> Self {
+        self.best_of_checkout = made;
+        self
     }
 
     /// Say that this prompt was composed rather than typed, and what for.

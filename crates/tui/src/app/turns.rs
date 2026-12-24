@@ -1669,6 +1669,9 @@ pub(super) fn the_turn_task(
     {
         task = task.written_by_the_driver();
     }
+    if let Some(argument) = session.take_best_of_argument() {
+        task = task.best_of(argument);
+    }
     if std::mem::take(&mut session.board_release) {
         task = task.release_board();
     }

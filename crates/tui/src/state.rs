@@ -1170,6 +1170,10 @@ pub struct Session {
     /// Set when `/init`, `/review` or `/help` hands back its prompt, so the turn that sends it says
     /// the driver wrote it.
     driver_prompt_pending: bool,
+    /// The unparsed argument of a `/best-of` line whose turn is about to start (CMD-39). Taken once
+    /// by the task that turn builds. A client that parsed the models itself would be a second place
+    /// the cut could disagree.
+    best_of_argument: Option<String>,
     /// The server and the fixed question the person asked, with `/event`, to have the oldest event
     /// of that server read in the next turn (SERVERS-29). Typed by the person, so it is theirs;
     /// taken once by the turn that carries it.
@@ -1716,6 +1720,7 @@ impl Session {
             schedule: bravebot_schedule::in_session,
             schedule_runs: Vec::new(),
             driver_prompt_pending: false,
+            best_of_argument: None,
             event_read: None,
             events_waiting: Vec::new(),
             events_looked_at: None,
@@ -3954,6 +3959,24 @@ impl Session {
         self.begin_composed_turn(crate::help_command::prompt(question), names)
     }
 
+    /// Begin the turn `/best-of` is (CMD-39).
+    ///
+    /// The argument stays unparsed for the turn. The transcript line is the driver's, so a model
+    /// name in the argument is not a path the person vouched for.
+    pub fn start_best_of(&mut self, argument: &str) -> String {
+        self.driver_prompt_pending = true;
+        self.best_of_argument = Some(argument.to_string());
+        self.begin_composed_turn(
+            format!("/best-of {}", argument.trim()),
+            NamesFrom::nothing(),
+        )
+    }
+
+    /// The unparsed `/best-of` argument, taken once as the turn's task is built.
+    pub fn take_best_of_argument(&mut self) -> Option<String> {
+        self.best_of_argument.take()
+    }
+
     /// Put the release notes `/changelog` shows in the transcript (CMD-25).
     ///
     /// `release` is what the build carries for `running`, which is the newest release's where the
@@ -4642,6 +4665,7 @@ impl Session {
     /// mark is cleared here. Left set, the next line the person types would vouch for no file.
     pub(crate) fn drop_a_drivers_turn(&mut self) {
         self.driver_prompt_pending = false;
+        self.best_of_argument = None;
         self.status = Status::Idle;
         self.started = None;
         self.clear_in_progress();

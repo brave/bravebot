@@ -2501,6 +2501,21 @@ delegate-answered = { $rounds ->
    *[other] a { $kind } delegate answered after { $rounds } rounds
     }
 
+# The same three notes for a /best-of worker. `model` is the model the line named, held on the
+# spec the driver started, so the sentence does not come from the report.
+best-of-answered-stopped = { $rounds ->
+    [one] the person stopped a { $kind } delegate on { $model } after { $rounds } round and it answered with what it had
+   *[other] the person stopped a { $kind } delegate on { $model } after { $rounds } rounds and it answered with what it had
+    }
+best-of-answered-at-limit = { $rounds ->
+    [one] a { $kind } delegate on { $model } reached its limit of { $rounds } round and answered with what it had, so it may not be finished
+   *[other] a { $kind } delegate on { $model } reached its limit of { $rounds } rounds and answered with what it had, so it may not be finished
+    }
+best-of-answered = { $rounds ->
+    [one] a { $kind } delegate on { $model } answered after { $rounds } round
+   *[other] a { $kind } delegate on { $model } answered after { $rounds } rounds
+    }
+
 # Added to the note where the delegate spent the token budget its definition or the call set. The
 # first is for a delegate that answered, the second for one that did not. The figure is a count of
 # tokens.
@@ -4705,6 +4720,7 @@ command-language = Choose the interface language for the next start, or drop the
 command-crash-reports = Say whether crash reports are on and why, or switch them for the next start
 command-add-dir = Open another directory and trust it for this session, or close one
 command-reach = Remember a directory or credential for a command, or list and remove them
+command-best-of = Ask several models the same thing and show each answer beside the model that wrote it
 command-sandbox = Choose the sandbox mode from a list, or name one to change it
 command-cd = Work in another directory from now on, and trust it for this session
 command-rename = Call this conversation something else

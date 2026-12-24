@@ -16836,7 +16836,7 @@ enum CheckoutPlace<'a> {
 /// A bound on futility rather than on authority: the planner could always start this many with
 /// this many calls, and each is gated on its own either way. What changes is the cost of asking,
 /// and a field that turns one sentence into forty runs is a field worth a ceiling.
-const MAX_FANOUT: usize = 8;
+pub(crate) const MAX_FANOUT: usize = 8;
 
 /// The tasks one `spawn_agent` call asks for, one per delegate.
 ///

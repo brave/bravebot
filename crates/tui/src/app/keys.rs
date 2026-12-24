@@ -188,6 +188,9 @@ pub enum Action {
     /// List, add or remove the reach remembered for commands. Carries the argument unparsed, since
     /// what it says back goes in the transcript, and needs the session's id and working directory.
     Reach(String),
+    /// Ask several models the same prompt. Carries the argument unparsed: the turn parses the cut,
+    /// and the loop owns the workspace the workers check out.
+    BestOf(String),
     /// Show the MCP servers, start one that is not running, or turn one off for the session.
     /// Carries the argument unparsed, since what it says back goes in the transcript, and needs the
     /// servers the session holds and the terminal to ask on, which the loop owns.
