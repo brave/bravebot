@@ -1474,7 +1474,9 @@ impl<'a> Scan<'a> {
     /// outside double quotes, so they stay refused there; inside double quotes the quote after a
     /// `$` is just text (or the end of the string).
     fn opens_expansion(&self, in_double_quotes: bool) -> bool {
-        match self.ahead(1) {
+        // A shell removes a line continuation before it reads the `$`, so `$\<newline>HOME` is
+        // `$HOME`.
+        match self.ahead(self.past_joins(1)) {
             Some(c)
                 if c.is_alphanumeric()
                     || matches!(c, '_' | '{' | '(' | '@' | '*' | '#' | '?' | '-' | '$' | '!') =>
@@ -1489,7 +1491,8 @@ impl<'a> Scan<'a> {
     /// A refusal for the `$` at the cursor, naming what it opened.
     fn dollar(&mut self) -> Refused {
         let start = self.offset();
-        let reason = match (self.ahead(1), self.ahead(2)) {
+        let first = self.past_joins(1);
+        let reason = match (self.ahead(first), self.ahead(self.past_joins(first + 1))) {
             (Some('('), Some('(')) => Reason::Arithmetic,
             (Some('('), _) => Reason::CommandSubstitution,
             (Some('?'), _) => Reason::ExitStatus,
@@ -1498,6 +1501,7 @@ impl<'a> Scan<'a> {
             _ => Reason::Variable,
         };
         self.bump();
+        self.skip_joins();
         // The span covers the whole construct where it can be found, so the message points at
         // `${HOME}` rather than at a dollar sign the reader has to go looking for.
         match self.peek() {
@@ -3441,6 +3445,23 @@ mod tests {
             joined.words[1].pieces,
             [Piece::Class("ab".to_string()), Piece::Any]
         );
+    }
+
+    /// A shell removes the pair before it reads a `$`, so `$\<newline>HOME` is `$HOME` and is
+    /// expanded. An implementation that decides on the raw character after the `$` treats it as
+    /// text, drops the pair afterwards and hands the program the literal argument `$HOME`.
+    #[test]
+    fn a_line_break_join_after_a_dollar_is_still_an_expansion() {
+        for (line, reason) in [
+            ("echo $\\\nHOME", Reason::Variable),
+            ("echo \"$\\\nHOME\"", Reason::Variable),
+            ("echo $\\\n{HOME}", Reason::Variable),
+            ("echo $\\\n(date)", Reason::CommandSubstitution),
+            ("echo \"$\\\n(date)\"", Reason::CommandSubstitution),
+            ("echo $\\\n?", Reason::ExitStatus),
+        ] {
+            assert_eq!(refused(line).reason, reason, "{line:?}");
+        }
     }
 
     /// Only a backslash directly before a line break joins lines. One before a space, and a line
