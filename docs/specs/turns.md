@@ -899,6 +899,7 @@ carries a list forward only from the next `todo_write`.
 `verified-by: bravebot_agent::turn::a_session_that_has_met_something_untrusted_is_not_asked_about_the_list`
 `verified-by: bravebot_agent::turn::a_turn_not_offered_the_task_list_tool_is_not_asked_about_the_list`
 `verified-by: bravebot_agent::turn::a_turn_stopped_as_it_answers_is_not_asked_about_open_tasks`
+`verified-by: bravebot_agent::turn::a_turn_that_fails_after_the_question_about_open_tasks_draws_the_held_answer`
 `verified-by: bravebot_agent::tools::tests::todos::an_accepted_list_carries_the_count_of_its_open_tasks_at_its_own_label`
 `verified-by: bravebot_agent::tools::tests::todos::the_count_of_open_tasks_in_an_untrusted_list_is_refused_to_the_driver`
 `verified-by: bravebot_agent::tools::tests::todos::a_refused_call_carries_no_count_of_open_tasks`

@@ -29927,6 +29927,52 @@ fn a_run_held_to_a_schema_or_the_quiet_marker_is_asked_for_its_answer_in_full() 
     }
 }
 
+/// TURN-12: a turn whose request after the question fails ends with no next answer, so the answer
+/// that was held back is drawn between the calls. Left held it would never reach the screen, and
+/// the person would lose the answer the planner had already given.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_that_fails_after_the_question_about_open_tasks_draws_the_held_answer() {
+    let scratch = Scratch::new("open-tasks-answer-held-then-failed");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_script(vec![
+        Served::Reply(writing_a_task_list(&["completed", "pending"])),
+        Served::Reply(reply_with("HELD-ANSWER-BODY")),
+        Served::Status(401),
+    ]);
+    let config = config_for(&endpoint);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    take_a_turn_reporting(
+        &config,
+        &workspace,
+        &mut bravebot_agent::Conversation::new(),
+        Task::new("do the first part"),
+        &mut reporter,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect_err("the service refused the request after the question");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert_eq!(bodies.len(), 3, "{bodies:#?}");
+    assert!(
+        bodies[2].contains(OPEN_TASKS_NOTICE),
+        "the request that failed was not the one asking about the list: {}",
+        bodies[2]
+    );
+    assert_eq!(
+        reporter
+            .narration
+            .iter()
+            .filter(|said| said.contains("HELD-ANSWER-BODY"))
+            .count(),
+        1,
+        "the held answer was not drawn once between the calls: {:?}",
+        reporter.narration
+    );
+}
+
 /// TURN-12: asked once, so a planner that answers again with the same list open is not asked a
 /// second time. The list may be open for a reason the driver cannot read, and a line repeated
 /// until the planner gave in would spend a request each time to say what the conversation holds.
