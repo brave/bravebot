@@ -1065,27 +1065,57 @@ impl<'a> Scan<'a> {
         Ok(out)
     }
 
+    /// The offset ahead of the cursor, from `n`, past every backslash directly before a line break
+    /// and that line break. A shell removes the pair before reading anything, so a lookahead that
+    /// decides what a word is has to step over it too.
+    fn past_joins(&self, mut n: usize) -> usize {
+        while self.ahead(n) == Some('\\') && self.ahead(n + 1) == Some('\n') {
+            n += 2;
+        }
+        n
+    }
+
+    /// Consume every backslash directly before a line break, and that line break, at the cursor.
+    fn skip_joins(&mut self) {
+        while self.peek() == Some('\\') && self.ahead(1) == Some('\n') {
+            self.bump();
+            self.bump();
+        }
+    }
+
     /// Whether the word at the cursor begins `NAME=`, as written, with nothing quoted in the name.
+    /// A line continuation inside the name is not a character of it.
     fn starts_assignment(&self) -> bool {
-        let mut n = 0;
-        match self.ahead(0) {
+        let mut n = self.past_joins(0);
+        match self.ahead(n) {
             Some(c) if c.is_ascii_alphabetic() || c == '_' => n += 1,
             _ => return false,
         }
-        while self
-            .ahead(n)
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            n += 1;
+        loop {
+            n = self.past_joins(n);
+            if self
+                .ahead(n)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                n += 1;
+            } else {
+                break;
+            }
         }
         self.ahead(n) == Some('=')
     }
 
-    /// Whether the digits at the cursor are a redirection's descriptor.
+    /// Whether the digits at the cursor are a redirection's descriptor. A line continuation between
+    /// the digits, or between them and the operator, is not a character of the line.
     fn is_io_number(&self) -> bool {
         let mut ahead = 0;
-        while self.ahead(ahead).is_some_and(|c| c.is_ascii_digit()) {
-            ahead += 1;
+        loop {
+            ahead = self.past_joins(ahead);
+            if self.ahead(ahead).is_some_and(|c| c.is_ascii_digit()) {
+                ahead += 1;
+            } else {
+                break;
+            }
         }
         matches!(self.ahead(ahead), Some('<' | '>'))
     }
@@ -1093,7 +1123,11 @@ impl<'a> Scan<'a> {
     /// A redirection written with its descriptor, of which `2>`, `2>>` and `2>&1` are the whole set.
     fn io_redirect(&mut self, start: usize) -> Result<Tok, Refused> {
         let mut digits = String::new();
-        while let Some(c) = self.peek().filter(char::is_ascii_digit) {
+        loop {
+            self.skip_joins();
+            let Some(c) = self.peek().filter(char::is_ascii_digit) else {
+                break;
+            };
             digits.push(c);
             self.bump();
         }
@@ -1536,6 +1570,9 @@ impl<'a> Scan<'a> {
                 Some('\\') => {
                     self.bump();
                     match self.bump() {
+                        // A backslash before a line break joins the lines and leaves nothing in
+                        // the class, as in a word.
+                        Some('\n') => {}
                         Some(c) => body.push(c),
                         None => break,
                     }
@@ -3352,6 +3389,49 @@ mod tests {
             command("echo a \\\n > out.txt").redirections.len(),
             1,
             "the redirection survives the continuation"
+        );
+    }
+
+    /// A shell removes the pair before it decides what a word is, so a continuation inside a
+    /// descriptor, between a descriptor and its operator, inside an assignment's name or inside a
+    /// glob class reads as the line without it. Decided on the raw characters, `2\\\n>` was the
+    /// argument `2` and a redirect of standard output, and `[a\\\nb]` held a line break.
+    #[test]
+    fn a_line_break_join_does_not_change_what_a_descriptor_assignment_or_class_is() {
+        let wrapped = command("cmd 2\\\n> err");
+        assert_eq!(
+            wrapped.words.len(),
+            1,
+            "the `2` is a descriptor, not an argument: {wrapped:?}"
+        );
+        assert!(
+            matches!(
+                wrapped.redirections.as_slice(),
+                [Redirection::Stderr { append: false, .. }]
+            ),
+            "{wrapped:?}"
+        );
+        assert_eq!(
+            refused("cmd 1\\\n> err").reason,
+            Reason::IoNumber,
+            "a descriptor other than 2 stays refused when its line is wrapped"
+        );
+
+        let assigned = command("FOO\\\n=bar cmd");
+        assert_eq!(
+            assigned
+                .assignments
+                .iter()
+                .map(|a| (a.name.as_str(), a.value.as_str()))
+                .collect::<Vec<_>>(),
+            [("FOO", "bar")]
+        );
+        assert_eq!(assigned.words.len(), 1);
+
+        let joined = command("ls [a\\\nb]*");
+        assert_eq!(
+            joined.words[1].pieces,
+            [Piece::Class("ab".to_string()), Piece::Any]
         );
     }
 
