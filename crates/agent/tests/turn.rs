@@ -51223,6 +51223,45 @@ fn with_auto_vetting_a_safe_verdict_attaches_a_picture_unasked() {
     );
 }
 
+/// BACKEND-80. A trusted picture is attached under the model the roster was adopted for. When the
+/// configured model is `{env:NAME}`, that model is the variable's value. Asking the roster about
+/// the braces finds no list, and `roster_takes` then attaches a file the list leaves out.
+#[test]
+fn a_trusted_picture_follows_the_resolved_model_when_the_configured_one_is_a_variable() {
+    let mut confirmer = ShownAfterAVet::new(false);
+    let held = std::env::var_os("PICTURE_MODEL");
+    // SAFETY: this test sets one variable and puts back what it found. The other tests in this
+    // file that set a model variable set a different name.
+    unsafe { std::env::set_var("PICTURE_MODEL", "gateway/from-the-variable") };
+    let (sent, _sink, _conversation) = vet_a_picture_after(
+        "trusted-picture-variable-model",
+        ("shot.png", a_png()),
+        tool_request("read_file", r#"{"path":"shot.png"}"#),
+        trusting_the_workspace(),
+        A_SAFE_VERDICT,
+        Task::new("look at the screenshot"),
+        None,
+        &mut confirmer,
+        |config| {
+            config.default_model = "{env:PICTURE_MODEL}".to_string();
+            config.adopt_inputs("gateway/from-the-variable", &["text".to_string()]);
+        },
+    );
+    match held {
+        // SAFETY: the same variable this test set, put back before the assertions so a failure
+        // cannot leave it set.
+        Some(value) => unsafe { std::env::set_var("PICTURE_MODEL", value) },
+        // SAFETY: the same variable this test set, removed before the assertions so a failure
+        // cannot leave it set.
+        None => unsafe { std::env::remove_var("PICTURE_MODEL") },
+    }
+    let answered = last_of(&sent);
+    assert!(
+        !answered.contains("iVBORw0KGgo"),
+        "a picture the resolved model is listed as not taking was attached: {answered}"
+    );
+}
+
 /// A model the roster lists as taking no pictures can neither look at one for a check nor be given
 /// one, so the call is refused before either is tried, and the refusal says what the roster said.
 #[test]
@@ -110797,28 +110836,28 @@ fn a_skill_whose_model_is_a_variable_keeps_the_sessions_model() {
 #[test]
 fn a_set_variable_is_the_configured_model_and_refused_on_every_other_route() {
     let mut configured_from_a_variable = config_for("https://gateway.example.invalid");
-    configured_from_a_variable.default_model = "{env:CHOSEN_MODEL}".to_string();
+    configured_from_a_variable.default_model = "{env:CONFIGURED_MODEL}".to_string();
     let mut another_route = config_for("https://gateway.example.invalid");
     another_route.default_model = "gateway/already-chosen".to_string();
-    let held = std::env::var_os("CHOSEN_MODEL");
-    // SAFETY: this test sets one variable and puts back what it found, and nothing else in the
-    // process reads CHOSEN_MODEL.
-    unsafe { std::env::set_var("CHOSEN_MODEL", "gateway/from-the-variable") };
+    let held = std::env::var_os("CONFIGURED_MODEL");
+    // SAFETY: this test sets one variable and puts back what it found. The other tests in this
+    // file that set a model variable set a different name.
+    unsafe { std::env::set_var("CONFIGURED_MODEL", "gateway/from-the-variable") };
     let egress = bravebot_net::Egress::new();
     let configured = bravebot_agent::backend::serving(
         &configured_from_a_variable,
         &egress,
-        "{env:CHOSEN_MODEL}",
+        "{env:CONFIGURED_MODEL}",
     );
-    let other = bravebot_agent::backend::serving(&another_route, &egress, "{env:CHOSEN_MODEL}");
+    let other = bravebot_agent::backend::serving(&another_route, &egress, "{env:CONFIGURED_MODEL}");
     let resolved = configured_from_a_variable.default_model_now();
     match held {
         // SAFETY: the same variable this test set, put back before the assertions so a failure
         // cannot leave it set.
-        Some(value) => unsafe { std::env::set_var("CHOSEN_MODEL", value) },
+        Some(value) => unsafe { std::env::set_var("CONFIGURED_MODEL", value) },
         // SAFETY: the same variable this test set, removed before the assertions so a failure
         // cannot leave it set.
-        None => unsafe { std::env::remove_var("CHOSEN_MODEL") },
+        None => unsafe { std::env::remove_var("CONFIGURED_MODEL") },
     }
     assert_eq!(
         configured,
@@ -110832,7 +110871,7 @@ fn a_set_variable_is_the_configured_model_and_refused_on_every_other_route() {
     assert_eq!(
         other,
         bravebot_agent::backend::Serving::ModelVariableUnset {
-            name: "CHOSEN_MODEL".to_string(),
+            name: "CONFIGURED_MODEL".to_string(),
         },
         "a set variable on another route was asked for: {other:?}"
     );
@@ -110855,12 +110894,12 @@ fn a_set_variable_is_the_configured_model_and_refused_on_every_other_route() {
 fn a_flag_that_repeats_the_configured_model_sends_the_variables_value() {
     let (endpoint, received) = serve_sequence(vec![reply_with("done")]);
     let mut config = config_for(&endpoint);
-    config.default_model = "{env:CHOSEN_MODEL}".to_string();
-    let held = std::env::var_os("CHOSEN_MODEL");
-    // SAFETY: this test sets one variable and puts back what it found, and nothing else in the
-    // process reads CHOSEN_MODEL.
-    unsafe { std::env::set_var("CHOSEN_MODEL", "gateway/from-the-variable") };
-    let named = config.model_named("{env:CHOSEN_MODEL}");
+    config.default_model = "{env:FLAG_MODEL}".to_string();
+    let held = std::env::var_os("FLAG_MODEL");
+    // SAFETY: this test sets one variable and puts back what it found. The other tests in this
+    // file that set a model variable set a different name.
+    unsafe { std::env::set_var("FLAG_MODEL", "gateway/from-the-variable") };
+    let named = config.model_named("{env:FLAG_MODEL}");
     let scratch = Scratch::new("flag-repeats-configured-model");
     let workspace = Workspace::new(&scratch.path).unwrap();
     let outcome = turns::run_with_trust(
@@ -110875,10 +110914,10 @@ fn a_flag_that_repeats_the_configured_model_sends_the_variables_value() {
     match held {
         // SAFETY: the same variable this test set, put back before the assertions so a failure
         // cannot leave it set.
-        Some(value) => unsafe { std::env::set_var("CHOSEN_MODEL", value) },
+        Some(value) => unsafe { std::env::set_var("FLAG_MODEL", value) },
         // SAFETY: the same variable this test set, removed before the assertions so a failure
         // cannot leave it set.
-        None => unsafe { std::env::remove_var("CHOSEN_MODEL") },
+        None => unsafe { std::env::remove_var("FLAG_MODEL") },
     }
     outcome.unwrap();
     let body = received.recv().unwrap();
@@ -110887,7 +110926,7 @@ fn a_flag_that_repeats_the_configured_model_sends_the_variables_value() {
         "the request did not carry the configured model's value: {body}"
     );
     assert!(
-        !body.contains("{env:CHOSEN_MODEL}"),
+        !body.contains("{env:FLAG_MODEL}"),
         "the request carried the braces: {body}"
     );
 }

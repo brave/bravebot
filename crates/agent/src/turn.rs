@@ -892,6 +892,17 @@ pub fn discover_subscription(
     crate::PremiumKey::held(config)
 }
 
+/// The model the next request is asked of: the one this turn is on, or the configured model read
+/// again where nobody named one.
+///
+/// A whole-value `{env:NAME}` default resolves to the variable's value. The roster is adopted for
+/// that id, so a trusted picture is checked against it too (BACKEND-80).
+fn model_in_force(config: &Config, turn_model: Option<&str>) -> String {
+    turn_model
+        .map(str::to_string)
+        .unwrap_or_else(|| config.default_model_now())
+}
+
 /// Take what a loaded skill's file asks its rounds to run as, and say what changed.
 ///
 /// The skill's model replaces the session's, including a model the person picked with /model, and
@@ -4911,14 +4922,8 @@ where
         let round = Phase::of_round(state.steps);
         reporter.phase(round);
 
-        let owned;
-        let model = match state.turn_model.as_deref() {
-            Some(named) => named,
-            None => {
-                owned = config.default_model_now();
-                owned.as_str()
-            }
-        };
+        let resolved = model_in_force(config, state.turn_model.as_deref());
+        let model = resolved.as_str();
         // The level lowered for this one request after a reply that thought until the ceiling,
         // and the turn's own otherwise (TURN-7). Taken, so the request after it is sent the
         // turn's level; `state.effort` is never changed by it.
@@ -6270,12 +6275,10 @@ where
                             if reference.label.is_trusted()
                                 && bravebot_core::vetting::roster_takes(
                                     media,
-                                    config.listed_inputs(
-                                        state
-                                            .turn_model
-                                            .as_deref()
-                                            .unwrap_or(&config.default_model),
-                                    ),
+                                    config.listed_inputs(&model_in_force(
+                                        config,
+                                        state.turn_model.as_deref(),
+                                    )),
                                 )
                                 && let Ok(picture) = policy.promote_trusted_picture(
                                     &reference.slot,

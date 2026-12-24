@@ -205,6 +205,17 @@ fn a_configured_gateway_says_its_host_and_the_variable_that_wins() {
         json!(null),
         "a variable host that is not a url was reported as a host"
     );
+    let mut resolved = before(Some(&directory));
+    resolved.config =
+        configured(r#"{"provider": {"work": {"options": {"baseURL": "{env:GATEWAY_HOST}"}}}}"#);
+    resolved.lookup = Box::new(|name| {
+        (name == "GATEWAY_HOST").then(|| "https://gateway.example.invalid/v1".to_string())
+    });
+    assert_eq!(
+        answer_before(&target, &resolved)["host"],
+        json!("gateway.example.invalid"),
+        "a variable host was not read through the window's lookup"
+    );
     assert_eq!(asked["variable"], json!("WORK_KEY"));
     assert_eq!(asked["records"], json!(false));
     assert!(

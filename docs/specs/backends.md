@@ -1362,7 +1362,9 @@ processor or a plan wrote as `{env:NAME}`, except where that text is the configu
 same text resolves to the variable's value, and the request's model id is that value. Every other
 route leaves the braces as written. `serving` answers `ModelVariableUnset` and names the variable,
 whether or not it is set, and neither the variable's value nor the braces are the request's model
-id. The configured model is refused the same way while its variable holds nothing.
+id. The configured model is refused the same way while its variable holds nothing. A roster list
+is adopted for the resolved id, and a trusted picture is attached under that id: the braces are
+not what the list is asked about.
 The value is not stored, not logged, and not printed. For a refused `options.apiKey` and a refused
 model id, the rest of the block is still read. A refused `options.apiKey` leaves the provider in
 place with no token from that field. A refused model id is unset and reported, and is not used as
@@ -1380,6 +1382,7 @@ Nothing inside a longer value is substituted. A header already refuses that shap
 `verified-by: bravebot_agent::backend::a_set_model_variable_on_any_other_route_is_refused_by_its_name`
 `verified-by: bravebot_agent::turn::a_set_variable_is_the_configured_model_and_refused_on_every_other_route`
 `verified-by: bravebot_agent::turn::a_flag_that_repeats_the_configured_model_sends_the_variables_value`
+`verified-by: bravebot_agent::turn::a_trusted_picture_follows_the_resolved_model_when_the_configured_one_is_a_variable`
 `verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned`
 `verified-by: bravebot_cli::doctor::a_refused_provider_value_is_reported_by_field_and_never_by_value`
 
