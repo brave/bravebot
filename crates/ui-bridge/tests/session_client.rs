@@ -488,7 +488,8 @@ fn a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_of
     let id = session.id().to_owned();
 
     wire.stop_reading();
-    let mut sending = Box::pin(session.send("are you there"));
+    let sending = session.send("are you there");
+    let mut sending = pin!(sending);
     let mut context = Context::from_waker(Waker::noop());
     assert!(sending.as_mut().poll(&mut context).is_pending());
     // The host's answer is read here, out of the client's sight, so the host has taken the send
