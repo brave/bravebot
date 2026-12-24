@@ -189,8 +189,8 @@ pub enum SideModelRefusal {
     /// No configured service would answer for it, so a typo degrades a side request rather than
     /// failing it.
     NotServed(String),
-    /// The model is a whole-value `{env:NAME}` and the variable holds nothing, so nothing was
-    /// sent. `name` is the variable.
+    /// The model is a whole-value `{env:NAME}`, so nothing was sent. `name` is the variable.
+    /// Only the configured model reads one, whether or not this variable is set.
     VariableUnset { name: String },
     /// The model is written for a service bravebot recognises and no `provider` block has that id
     /// ([BACKEND-3](../../../docs/specs/backends.md#BACKEND-3)), so nothing was sent.

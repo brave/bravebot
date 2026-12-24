@@ -177,7 +177,7 @@ fn a_block_that_cannot_be_recorded_is_refused_before_the_key() {
 #[test]
 fn a_configured_gateway_says_its_host_and_the_variable_that_wins() {
     let directory = scratch("configured");
-    let before = Before {
+    let ready = Before {
         config: configured(
             r#"{"provider": {"work": {"options": {"baseURL": "https://llm.example.com/v1"}, "env": ["WORK_KEY"]}}}"#,
         ),
@@ -185,15 +185,33 @@ fn a_configured_gateway_says_its_host_and_the_variable_that_wins() {
         ..before(Some(&directory))
     };
     let target = Target::Gateway("work".into());
-    let asked = answer_before(&target, &before);
+    let asked = answer_before(&target, &ready);
     assert_eq!(asked["host"], json!("llm.example.com"));
+    let mut unset = before(Some(&directory));
+    unset.config =
+        configured(r#"{"provider": {"work": {"options": {"baseURL": "{env:GATEWAY_HOST}"}}}}"#);
+    unset.lookup = Box::new(|_| None);
+    assert_eq!(
+        answer_before(&target, &unset)["host"],
+        json!(null),
+        "an unset variable host was reported as a host"
+    );
+    let mut unreadable = before(Some(&directory));
+    unreadable.config =
+        configured(r#"{"provider": {"work": {"options": {"baseURL": "{env:GATEWAY_HOST}"}}}}"#);
+    unreadable.lookup = Box::new(|_| Some("not a url".to_string()));
+    assert_eq!(
+        answer_before(&target, &unreadable)["host"],
+        json!(null),
+        "a variable host that is not a url was reported as a host"
+    );
     assert_eq!(asked["variable"], json!("WORK_KEY"));
     assert_eq!(asked["records"], json!(false));
     assert!(
         !asked.to_string().contains("set\""),
         "the variable's value is not said"
     );
-    assert_eq!(store(&target, &before, Secret::new("k"), false), Ok(None));
+    assert_eq!(store(&target, &ready, Secret::new("k"), false), Ok(None));
     assert!(!user_settings_file(&directory).exists());
 }
 

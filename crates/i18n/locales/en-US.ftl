@@ -796,9 +796,11 @@ doctor-provider-whole = { $field } in the provider block is not used: this field
 # sentence. A whole-value `{env:NAME}` is kept and resolved later, and is not one of these.
 doctor-model-substitution = model is not used: a variable or file reference is read as the whole value, not inside a longer one
 doctor-model-whole = model is not used: this field does not read a variable or a file reference
-# A turn whose model is a whole-value `{env:NAME}` and the variable holds nothing. The name is the
-# variable, never a secret and never the braces.
-backend-model-variable-unset = no request is made for this model: { $name } holds nothing. Export it, or set model to the id the service knows.
+# A model that is a whole-value `{env:NAME}`. On the configured model the variable holds nothing.
+# On every other route the form is refused whether or not the variable is set, because only the
+# configured model reads one. The sentence covers both, so it does not say the variable is empty
+# and it does not say to export it. The name is the variable, never a secret and never the braces.
+backend-model-variable-unset = no request is made for this model: { $name } is a variable, and a variable is read only for the configured model. Set the model to the id the service knows.
 doctor-gateway-keys = gateway keys
 doctor-gateway-keys-unreadable =
     { $path } cannot be read, so no key in it is sent (bravebot auth login gateway leaves it as it is)
@@ -6488,7 +6490,7 @@ summary-model-not-served =
 summary-model-unconfigured =
     { $model } is set as the summary model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 summary-model-variable-unset =
-    the summary model is the variable { $name }, and it holds nothing, so nothing was sent. Export it, or set summaryModel to the id the service knows.
+    the summary model is the variable { $name }, and a variable is read only for the configured model, so nothing was sent. Set summaryModel to the id the service knows.
 # The model `processorModel` or `--processor-model` named, both the person's own. A processor call is
 # refused rather than sent to the turn's model, since the name is a cost boundary.
 processor-model-needs-sign-in =
@@ -6503,7 +6505,7 @@ processor-model-not-served =
 processor-model-unconfigured =
     { $model } is set as the processor model, but no provider block named { $id } is configured, so nothing was sent. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
 processor-model-variable-unset =
-    the processor model is the variable { $name }, and it holds nothing, so nothing was sent. Export it, or set processorModel to the id the service knows.
+    the processor model is the variable { $name }, and a variable is read only for the configured model, so nothing was sent. Set processorModel to the id the service knows.
 # The endpoint substitutes a model it will not serve rather than refusing. The name it answered
 # with is left out, because a notice is the driver's own words. The model is the one the person named.
 processor-model-substituted = A processor asked for { $model } and was answered by a different model

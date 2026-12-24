@@ -110788,6 +110788,56 @@ fn a_skill_whose_model_is_a_variable_keeps_the_sessions_model() {
     );
 }
 
+/// BACKEND-80. A whole-value `{env:NAME}` that is the configured model is asked for once the
+/// variable is set. The same text on any other route is refused by the variable's name, and the
+/// value is not the model.
+///
+/// The other route uses the variable this test sets. A check that only refused an unset variable
+/// would let that route through, and the braces would be the model id.
+#[test]
+fn a_set_variable_is_the_configured_model_and_refused_on_every_other_route() {
+    let mut configured_from_a_variable = config_for("https://gateway.example.invalid");
+    configured_from_a_variable.default_model = "{env:CHOSEN_MODEL}".to_string();
+    let mut another_route = config_for("https://gateway.example.invalid");
+    another_route.default_model = "gateway/already-chosen".to_string();
+    let held = std::env::var_os("CHOSEN_MODEL");
+    // SAFETY: this test sets one variable and puts back what it found, and nothing else in the
+    // process reads CHOSEN_MODEL.
+    unsafe { std::env::set_var("CHOSEN_MODEL", "gateway/from-the-variable") };
+    let egress = bravebot_net::Egress::new();
+    let configured = bravebot_agent::backend::serving(
+        &configured_from_a_variable,
+        &egress,
+        "{env:CHOSEN_MODEL}",
+    );
+    let other = bravebot_agent::backend::serving(&another_route, &egress, "{env:CHOSEN_MODEL}");
+    let resolved = configured_from_a_variable.default_model_now();
+    match held {
+        // SAFETY: the same variable this test set, put back before the assertions so a failure
+        // cannot leave it set.
+        Some(value) => unsafe { std::env::set_var("CHOSEN_MODEL", value) },
+        // SAFETY: the same variable this test set, removed before the assertions so a failure
+        // cannot leave it set.
+        None => unsafe { std::env::remove_var("CHOSEN_MODEL") },
+    }
+    assert_eq!(
+        configured,
+        bravebot_agent::backend::Serving::Configured,
+        "the configured model was not asked for while its variable was set: {configured:?}"
+    );
+    assert_eq!(
+        resolved, "gateway/from-the-variable",
+        "the configured model was not the variable's value"
+    );
+    assert_eq!(
+        other,
+        bravebot_agent::backend::Serving::ModelVariableUnset {
+            name: "CHOSEN_MODEL".to_string(),
+        },
+        "a set variable on another route was asked for: {other:?}"
+    );
+}
+
 /// BACKEND-3. A skill naming a model written for a service bravebot knows, with no `provider` block
 /// of that id, does not move the turn onto it: the rounds after the skill loads keep the session's
 /// model, no request names the skill's model, and the person is told which block is missing.

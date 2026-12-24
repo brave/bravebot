@@ -1119,8 +1119,13 @@ pub enum Serving {
         /// The id the model is written with, which names the block to add.
         id: String,
     },
-    /// The model is a whole-value `{env:NAME}` and the variable holds nothing, so no request is
-    /// made. `name` is the variable. The braces and any secret are not carried.
+    /// The model is a whole-value `{env:NAME}` and no request is made. `name` is the variable.
+    /// The braces and any secret are not carried.
+    ///
+    /// On the configured model the variable holds nothing. On every other route the form is
+    /// refused whether or not the variable is set, because only the configured model reads one
+    /// (BACKEND-80) and the braces would otherwise be the model id. The sentence names the
+    /// variable and does not say which of the two it was.
     ModelVariableUnset {
         /// The variable the model key names.
         name: String,
@@ -1148,6 +1153,19 @@ pub fn serving(config: &Config, egress: &Egress, model: &str) -> Serving {
     )
 }
 
+/// The variable a whole-value `{env:NAME}` model names when that model is not asked for.
+///
+/// The configured model is refused only while its variable holds nothing. Any other route is
+/// refused with the variable's name whether or not it is set: that route does not read the
+/// variable, and sending the braces would name them as the model.
+fn variable_model_refused(config: &Config, model: &str) -> Option<String> {
+    let variable = bravebot_config::provider::env_reference(model)?;
+    if model == config.default_model {
+        return config.model_variable_unset(model);
+    }
+    Some(variable.to_string())
+}
+
 /// [`serving`] with the sign-in files read by `chatgpt` and `xai`, so a test is not answered by the
 /// files of whoever runs it. Each is called only where nothing before it has answered and no Bedrock
 /// or gateway block is configured, as the store is.
@@ -1168,9 +1186,11 @@ fn serving_with(
         };
     }
 
-    // An empty name that was never a reference is not an unset variable: the variable is named
-    // only where the text still is `{env:NAME}` and that variable holds nothing.
-    if let Some(name) = config.model_variable_unset(model) {
+    // An empty name that was never a reference is not a variable. The configured model is the
+    // one route that reads `{env:NAME}`, and it is refused only while the variable holds
+    // nothing. Every other route is refused whether or not the variable is set, because the
+    // braces would otherwise be the model id (BACKEND-80).
+    if let Some(name) = variable_model_refused(config, model) {
         return Serving::ModelVariableUnset { name };
     }
     // Before the service is selected, which would turn the name into a request to Brave's endpoint
@@ -3323,6 +3343,23 @@ mod tests {
         assert!(
             !matches!(empty, Serving::ModelVariableUnset { .. }),
             "an empty model was reported as an unset variable: {empty:?}"
+        );
+    }
+
+    /// BACKEND-80. A whole-value `{env:NAME}` that is not the configured model is refused by the
+    /// variable's name. This library cannot set a variable, and the refusal does not read one:
+    /// a set variable and an unset one take the same answer, so the braces are not a model id.
+    #[test]
+    fn a_set_model_variable_on_any_other_route_is_refused_by_its_name() {
+        let egress = Egress::new();
+        let mut premium = braves_endpoint_with_a_gateway();
+        premium.premium_key = Some(bravebot_config::Secret::new("a-key"));
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN_MODEL}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN_MODEL".to_string(),
+            },
+            "a variable on a route other than the configured model was asked for"
         );
     }
 

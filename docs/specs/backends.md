@@ -1357,8 +1357,10 @@ braces. A whole-value `{file:path}` is refused in `options.baseURL` and in a mod
 reason: only `options.apiKey` reads a file, and the braces would otherwise be the host or the model.
 A whole-value `{env:NAME}` is refused as a model id under `provider` for the same reason. A host
 and the top-level `model` resolve that form. A model listed under a provider would send the braces.
-So would a model a skill, a definition, a flag or a remembered choice wrote as `{env:NAME}`: those
-routes leave the braces as written, and the turn is not asked of the variable's value.
+So would a model a skill, a definition, a flag, a remembered choice, an advisor, a summary, a
+processor or a plan wrote as `{env:NAME}`: those routes leave the braces as written. A request is
+not asked of the variable's value, and it is not asked of the braces either. The refusal names the
+variable whether or not it is set.
 The value is not stored, not logged, and not printed. For a refused `options.apiKey` and a refused
 model id, the rest of the block is still read. A refused `options.apiKey` leaves the provider in
 place with no token from that field. A refused model id is unset and reported, and is not used as
@@ -1373,6 +1375,8 @@ Nothing inside a longer value is substituted. A header already refuses that shap
 `verified-by: bravebot_config::provider::a_substitution_inside_a_longer_value_is_refused_and_never_printed`
 `verified-by: bravebot_config::lib::an_env_reference_in_the_model_is_resolved_when_a_request_needs_it`
 `verified-by: bravebot_agent::turn::a_skill_whose_model_is_a_variable_keeps_the_sessions_model`
+`verified-by: bravebot_agent::backend::a_set_model_variable_on_any_other_route_is_refused_by_its_name`
+`verified-by: bravebot_agent::turn::a_set_variable_is_the_configured_model_and_refused_on_every_other_route`
 `verified-by: bravebot_config::managed::a_file_reference_in_api_key_is_dropped_and_an_env_host_is_not_pinned`
 `verified-by: bravebot_cli::doctor::a_refused_provider_value_is_reported_by_field_and_never_by_value`
 
