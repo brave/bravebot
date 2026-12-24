@@ -110782,11 +110782,11 @@ fn a_skill_whose_model_names_a_service_with_no_block_keeps_the_sessions_model_an
 /// Rejects: a parent request, a report recovered from the reply text, a report written into a
 /// later planner request, and a subset that starts when one name, the ceiling, the bound of
 /// eight, the time left or a checkout refuses the line.
-#[test]
 #[expect(
     clippy::expect_used,
     reason = "the fixture fails the test when the workspace or the line cannot be run"
 )]
+#[test]
 fn a_best_of_line_runs_every_named_worker_and_sends_no_planner_request() {
     let scratch = Scratch::new("best-of-two");
     let home = Scratch::new("best-of-two-home");
@@ -110897,7 +110897,6 @@ fn a_best_of_line_runs_every_named_worker_and_sends_no_planner_request() {
 /// workspace that is not a repository starts nothing.
 ///
 /// Rejects: the first good name starting while a later one is refused.
-#[test]
 #[expect(
     clippy::expect_used,
     reason = "each case fails the test when its workspace, config or managed file cannot be made"
@@ -110906,6 +110905,7 @@ fn a_best_of_line_runs_every_named_worker_and_sends_no_planner_request() {
     clippy::too_many_lines,
     reason = "each refusal is one case of the same line, and splitting them would let one case start a worker the others do not see"
 )]
+#[test]
 fn a_best_of_line_that_cannot_start_every_worker_starts_none() {
     type Prepare = Box<dyn Fn(&mut Config)>;
     let cases: &[(&str, &str, Prepare)] = &[

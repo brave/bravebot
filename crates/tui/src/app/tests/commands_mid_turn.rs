@@ -2064,7 +2064,6 @@ fn the_best_of_command_carries_its_argument_unparsed() {
 /// The typed `/best-of` line is what the turn is begun from, and the task carries the unparsed
 /// argument. The regression it rejects is a task whose prompt is the argument, so a model name
 /// could be read as a path, or a task that never receives the argument the turn parses.
-#[test]
 #[expect(
     clippy::expect_used,
     reason = "a scratch directory that cannot be made fails the test"
@@ -2073,6 +2072,7 @@ fn the_best_of_command_carries_its_argument_unparsed() {
     clippy::panic,
     reason = "the test fails when the typed line does not dispatch as the command"
 )]
+#[test]
 fn a_typed_best_of_line_begins_a_turn_that_carries_the_argument() {
     let root = tempfile::tempdir().expect("a scratch directory");
     let mut session = Session::new("none").in_workspace(root.path());

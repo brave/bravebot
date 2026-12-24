@@ -214,11 +214,11 @@ mod tests {
     ///
     /// Rejects: cutting on `--sonnet` or on a later `--`, dropping the escapes, and trimming a
     /// quoted name into a different word.
-    #[test]
     #[expect(
         clippy::panic,
         reason = "a line the clause's table names is a fixture, and a parse error is the test failing"
     )]
+    #[test]
     fn best_of_keeps_the_prompt_after_the_first_bare_cut() {
         let parsed = best_of("opus sonnet -- fix the parser")
             .unwrap_or_else(|reason| panic!("the example line parses: {reason:?}"));
@@ -251,11 +251,11 @@ mod tests {
 
     /// CMD-39. A line that does not cut, names nothing, quotes nothing closed, names a model
     /// twice, or quotes an empty name is refused and yields no models.
-    #[test]
     #[expect(
         clippy::panic,
         reason = "a dashed word that still parses is a fixture, and a parse error is the test failing"
     )]
+    #[test]
     fn best_of_refuses_a_line_that_does_not_name_models_and_a_prompt() {
         assert_eq!(
             best_of("opus sonnet fix the parser"),
