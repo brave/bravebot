@@ -6707,6 +6707,10 @@ skill-model-refused = { $skill } asks for { $model }, which this machine does no
 # id, so Brave's endpoint is not asked for it (BACKEND-3). The skill loads and the turn goes on as it
 # was, for the reason the sign-in line above does. The skill and the model are its file's own words.
 skill-model-unconfigured = { $skill } asks for { $model }, but no provider block named { $id } is configured, so its rounds keep this session's model. Add one under "provider" in ~/.bravebot/settings.json, or run `bravebot doctor` to see the configuration.
+# The skill wrote a whole-value `{env:NAME}` as its model. That form is the configured model only,
+# so the skill loads and the turn goes on as it was. The model in the sentence is the braces as the
+# file wrote them, never the variable's value.
+skill-model-is-a-variable = { $skill } asks for { $model }, which names a variable, so its rounds keep this session's model. A variable is read only for the configured model.
 # The turn runs on a model an addressed or delegate definition named, which a skill does not
 # replace. The definition is its name as the person or the planner wrote it.
 skill-model-kept-for-definition = { $skill } asks for { $model }, but this turn stays on the model { $definition } named

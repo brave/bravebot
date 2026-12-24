@@ -163,24 +163,14 @@ pub fn normalize_model(name: &str) -> &str {
 /// one the tier variables did.
 ///
 /// Shared by every route to a model rather than belonging to the settings key, so a name means the
-/// same model wherever it was written down. See [`Config::model_named`].
+/// same model wherever it was written down. A whole-value `{env:NAME}` is not one of those names:
+/// only the configured model reads a variable ([`Config::default_model_now_in`]). See
+/// [`Config::model_named`].
 fn resolved_model_in(
     name: &str,
     bedrock: Option<&bedrock::Bedrock>,
     reaches_brave: bool,
-    lookup: impl Fn(&str) -> Option<String>,
 ) -> String {
-    let owned;
-    let name = match provider::env_reference(name) {
-        Some(variable) => match lookup(variable) {
-            Some(value) if !value.trim().is_empty() => {
-                owned = value.trim().to_string();
-                owned.as_str()
-            }
-            _ => return String::new(),
-        },
-        None => name,
-    };
     let named = match bedrock::Tier::from_alias(name) {
         Some(tier) => match bedrock {
             Some(bedrock) => bedrock
@@ -2167,7 +2157,6 @@ impl Config {
                     .unwrap_or_else(|| DEFAULT_MODEL.to_string()),
                 account,
                 reaches_brave,
-                &lookup,
             ),
         };
 
@@ -2835,13 +2824,16 @@ impl Config {
         held
     }
 
-    /// The model a name asks for, resolved the way the configured model is.
+    /// The model a name asks for, resolved the way the configured model is, except that a whole-value
+    /// `{env:NAME}` stays the text it was written as.
     ///
-    /// For every other route to a model: a flag, a remembered choice, anything a person types. The
-    /// three tier words and the older spelling of the routing entry are configuration's business
-    /// rather than the settings key's, so a route that resolved names itself would accept a
-    /// different set of them, and one that resolved none would send a word the service has never
-    /// heard of and be answered by whatever it substitutes.
+    /// For every other route to a model: a flag, a remembered choice, a skill, a definition,
+    /// anything a person types. The three tier words and the older spelling of the routing entry
+    /// are configuration's business rather than the settings key's, so a route that resolved names
+    /// itself would accept a different set of them, and one that resolved none would send a word
+    /// the service has never heard of and be answered by whatever it substitutes. A variable is
+    /// read only for the configured model ([`Self::default_model_now`]), so this name is never a
+    /// secret a skill or a flag wrote as `{env:NAME}`.
     ///
     /// A key of `modelNames` is read as the model it maps to first, and that model is then resolved
     /// as any other name is, so a map entry may name a tier word (AGENT-9).
@@ -2859,7 +2851,7 @@ impl Config {
     /// The resolution of the `model` setting, which `modelNames` does not map (AGENT-9), and of a
     /// name that is already the model a request carries.
     pub fn model_unmapped(&self, name: &str) -> String {
-        self.model_named_in(name, |variable| std::env::var(variable).ok())
+        resolved_model_in(name, self.tier_account(), self.serves_aichat())
     }
 
     /// The model in force when nobody named one, read again so a variable exported during an open
@@ -2874,7 +2866,18 @@ impl Config {
     /// [`Self::default_model_now`] through `lookup`, so a test resolves the stored default without
     /// the process environment.
     pub fn default_model_now_in(&self, lookup: impl Fn(&str) -> Option<String>) -> String {
-        self.model_named_in(&self.default_model, lookup)
+        let owned;
+        let name = match provider::env_reference(&self.default_model) {
+            Some(variable) => match lookup(variable) {
+                Some(value) if !value.trim().is_empty() => {
+                    owned = value.trim().to_string();
+                    owned.as_str()
+                }
+                _ => return String::new(),
+            },
+            None => self.default_model.as_str(),
+        };
+        self.model_unmapped(name)
     }
 
     /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
@@ -2888,10 +2891,17 @@ impl Config {
             .collect()
     }
 
-    /// [`Self::model_named`] through `lookup`, so a test resolves `{env:NAME}` without the process
-    /// environment. A missing variable is an empty string, which no service is asked for.
+    /// [`Self::model_named`] through `lookup`.
+    ///
+    /// `lookup` resolves a whole-value `{env:NAME}` only when `name` is the configured model. Any
+    /// other route leaves that text as written, so a skill, a definition or a flag cannot make a
+    /// variable's value the model a request sends (BACKEND-80).
     pub fn model_named_in(&self, name: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
-        resolved_model_in(name, self.tier_account(), self.serves_aichat(), lookup)
+        if name == self.default_model {
+            self.default_model_now_in(lookup)
+        } else {
+            self.model_unmapped(name)
+        }
     }
 
     /// The variable a whole-value `{env:NAME}` model names when that variable holds nothing.
@@ -8372,19 +8382,21 @@ mod tests {
         assert_eq!(config.model_named("sonnet"), ARN);
     }
 
-    /// BACKEND-80: a whole-value `{env:NAME}` model is resolved when a request needs the id. An
-    /// unset variable is an empty id, which is not the braces.
+    /// BACKEND-80: a whole-value `{env:NAME}` is resolved when a request needs the configured
+    /// model. Any other route leaves the braces. An unset variable on the configured model is an
+    /// empty id.
     #[test]
     fn an_env_reference_in_the_model_is_resolved_when_a_request_needs_it() {
         let config = Config::from_lookup(complete_env).expect("configured");
+        // A name that is not the configured model is not a variable. The value stays the braces,
+        // which is what a skill or a flag would otherwise send.
         let named = config.model_named_in("{env:CHOSEN_MODEL}", |name| {
             (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string())
         });
-        assert_eq!(named, "gateway/chosen");
-        // Whitespace is not a model id. A lookup that returns only spaces is the unset case.
+        assert_eq!(named, "{env:CHOSEN_MODEL}");
         assert_eq!(
             config.model_named_in("{env:CHOSEN_MODEL}", |_| Some("  ".into())),
-            ""
+            "{env:CHOSEN_MODEL}"
         );
         assert_eq!(
             resolve_model_reference("{env:CHOSEN_MODEL}", |_| Some("  ".into())),
@@ -8392,7 +8404,10 @@ mod tests {
                 name: "CHOSEN_MODEL".to_string(),
             })
         );
-        assert_eq!(config.model_named("{env:CHOSEN_MODEL_UNSET}"), "");
+        assert_eq!(
+            config.model_named("{env:CHOSEN_MODEL_UNSET}"),
+            "{env:CHOSEN_MODEL_UNSET}"
+        );
         assert_eq!(
             config
                 .model_variable_unset("{env:CHOSEN_MODEL_UNSET}")
@@ -8428,6 +8443,11 @@ mod tests {
             resolved.model_named_in(&resolved.default_model, |name| (name == "CHOSEN_MODEL")
                 .then(|| "gateway/chosen".to_string())),
             "gateway/chosen"
+        );
+        // The same text from any other route is not that read.
+        assert_eq!(
+            resolved.model_named("{env:CHOSEN_MODEL}"),
+            "{env:CHOSEN_MODEL}"
         );
     }
 

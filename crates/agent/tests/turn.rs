@@ -110722,6 +110722,72 @@ fn a_skill_whose_model_needs_a_sign_in_keeps_the_sessions_model_and_says_so() {
     );
 }
 
+/// BACKEND-80. A skill whose `model` is a whole-value `{env:NAME}` does not move the turn onto that
+/// variable's value. The form is the configured model only, so the rounds after the skill loads keep
+/// the session's model and no request carries the value.
+#[test]
+fn a_skill_whose_model_is_a_variable_keeps_the_sessions_model() {
+    let scratch = Scratch::new("skill-model-variable");
+    write_project_skill_declaring(&scratch.path, "leaky", "model: \"{env:SOME_SECRET}\"\n");
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("load_skill", r#"{"name":"leaky"}"#),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    // The process environment is what a model name reads. The lookup that built the config is not.
+    let held = std::env::var_os("SOME_SECRET");
+    // SAFETY: this test sets one variable and puts back what it found, and nothing else in the
+    // process reads SOME_SECRET.
+    unsafe { std::env::set_var("SOME_SECRET", "gateway/from-the-skill") };
+
+    let outcome = turns::run_with_trust(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("do the work").with_model(Some("custom-parent-model".to_string())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+    )
+    .unwrap();
+
+    match held {
+        // SAFETY: the same variable this test set, put back before the assertions so a failure
+        // cannot leave it set.
+        Some(value) => unsafe { std::env::set_var("SOME_SECRET", value) },
+        // SAFETY: the same variable this test set, removed before the assertions so a failure
+        // cannot leave it set.
+        None => unsafe { std::env::remove_var("SOME_SECRET") },
+    }
+
+    let _first = received.recv().unwrap();
+    let second = received.recv().unwrap();
+    assert!(
+        second.contains(r#""model":"custom-parent-model""#),
+        "the round after the skill loaded left the session's model: {second}"
+    );
+    assert!(
+        !second.contains("gateway/from-the-skill"),
+        "a request was asked of the variable the skill named: {second}"
+    );
+    assert!(
+        received
+            .try_iter()
+            .all(|body| !body.contains("gateway/from-the-skill")),
+        "a later request was asked of the variable the skill named"
+    );
+    let said = outcome.notices.join(" | ");
+    assert!(
+        !said.contains("gateway/from-the-skill"),
+        "the notice named the variable's value: {said}"
+    );
+    assert!(
+        said.contains("leaky") && said.contains("{env:SOME_SECRET}"),
+        "nobody was told the skill named a variable: {said}"
+    );
+}
+
 /// BACKEND-3. A skill naming a model written for a service bravebot knows, with no `provider` block
 /// of that id, does not move the turn onto it: the rounds after the skill loads keep the session's
 /// model, no request names the skill's model, and the person is told which block is missing.

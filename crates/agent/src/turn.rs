@@ -916,7 +916,13 @@ fn adopt(
     // The name as the file wrote it, in every line below, since that is what its author typed.
     if let Some(written) = runs_as.model.as_deref() {
         let resolved = config.model_named(written);
-        if let Some(definition) = pinned_by {
+        if bravebot_config::provider::env_reference(written).is_some() {
+            said.push(t!(
+                skill_model_is_a_variable,
+                skill = skill,
+                model = written
+            ));
+        } else if let Some(definition) = pinned_by {
             if turn_model.as_deref() != Some(resolved.as_str()) {
                 said.push(t!(
                     skill_model_kept_for_definition,
