@@ -1308,6 +1308,179 @@ fn a_refused_join_says_which_of_the_two_reasons_holds() {
     }
 }
 
+/// A stop the host tells is kept in the session's view, in the host's words for what went past, and
+/// a listener is told. The host's view sent again, which it does when the person approves the
+/// phone, ends the stop. A stop told before the view starts is kept for it, and one whose names
+/// cannot be read still stops the phone and names nothing.
+#[test]
+fn a_stop_the_host_tells_is_kept_in_the_view_until_the_view_is_sent_again() {
+    let bridge = Bridge::new(contract_capability(), vec![]);
+    let (cell, session) = open(&bridge);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let record = told.clone();
+    session.subscribe(move |view| record.lock().unwrap().push(view.stopped.clone()));
+    assert_eq!(session.view().unwrap().stopped, None);
+    let stop = |widened: Value| {
+        line(json!({"event": "session.suspended", "session": "s1", "data": {"widened": widened}}))
+    };
+    cell.0
+        .receive(&stop(json!(["the trusted paths", "the sandbox mode"])));
+    let names = vec![
+        "the trusted paths".to_owned(),
+        "the sandbox mode".to_owned(),
+    ];
+    assert_eq!(session.view().unwrap().stopped, Some(names.clone()));
+    assert_eq!(*told.lock().unwrap(), vec![Some(names.clone())]);
+
+    let snapshot = json!({"sequence": 0, "turn": 0, "target": 0, "status": "idle", "pending": null, "rows": [], "omitted": 0});
+    cell.0.receive(&line(
+        json!({"event": "session.view.snapshot", "session": "s1", "data": snapshot}),
+    ));
+    assert_eq!(session.view().unwrap().stopped, None);
+    assert_eq!(told.lock().unwrap().last(), Some(&None));
+
+    cell.0.receive(&stop(json!("not a list")));
+    assert_eq!(session.view().unwrap().stopped, Some(Vec::new()));
+    cell.0.receive(&stop(json!(["a", 7, "b"])));
+    assert_eq!(
+        session.view().unwrap().stopped,
+        Some(vec!["a".to_owned(), "b".to_owned()])
+    );
+}
+
+/// A stop the host tells before the session's view has started is kept for the view, which starts
+/// stopped.
+#[test]
+fn a_stop_told_before_the_view_starts_is_in_the_view_that_starts() {
+    let (recorder, client) = recorded();
+    let mut creating = Box::pin(client.create_session("work"));
+    assert!(now(creating.as_mut()).is_none());
+    let targets = json!({"version": 1, "questionIds": "session", "cancel": "expected_target", "trust": "once"});
+    let capabilities = json!({"sessionView": contract_capability(), "actionTargets": targets});
+    answer(
+        &client,
+        &recorder,
+        0,
+        json!({ "capabilities": capabilities }),
+    );
+    assert!(now(creating.as_mut()).is_none());
+    answer(&client, &recorder, 1, json!({"session": "s1"}));
+    client.receive(&line(
+        json!({"event": "session.suspended", "session": "s1", "data": {"widened": ["the trusted paths"]}}),
+    ));
+    let initial = json!({"sequence": 0, "turn": 1, "target": 3, "status": "idle", "pending": null, "rows": []});
+    client.receive(&line(
+        json!({"event": "session.view.initial", "session": "s1", "data": initial}),
+    ));
+    answer(&client, &recorder, 2, json!({"version": 1}));
+    let session = now(creating).unwrap().unwrap();
+    assert_eq!(
+        session.view().unwrap().stopped,
+        Some(vec!["the trusted paths".to_owned()])
+    );
+}
+
+/// A stop the host tells between the start of a join and its snapshot is in the view the snapshot
+/// starts.
+#[test]
+fn a_stop_told_before_a_joins_snapshot_is_in_the_view_it_starts() {
+    let (recorder, client) = recorded();
+    let _session = opened(&recorder, &client);
+    let mut joining = Box::pin(client.attach("s7"));
+    assert!(now(joining.as_mut()).is_none());
+    client.receive(&line(
+        json!({"event": "session.suspended", "session": "s7", "data": {"widened": ["the trusted paths"]}}),
+    ));
+    let snapshot = json!({"sequence": 3, "turn": 1, "target": 1, "status": "idle", "pending": null, "rows": [], "omitted": 0});
+    client.receive(&line(
+        json!({"event": "session.view.snapshot", "session": "s7", "data": snapshot}),
+    ));
+    answer(&client, &recorder, 0, json!({"version": 1}));
+    let Some(Ok(joined)) = now(joining) else {
+        unreachable!("the join did not finish");
+    };
+    assert_eq!(
+        joined.view().unwrap().stopped,
+        Some(vec!["the trusted paths".to_owned()])
+    );
+}
+
+/// A stop told while the view waits for a snapshot does not end the view when the host refuses the
+/// resync, as it refuses every request of a stopped connection. The snapshot the host sends when the
+/// person approves the phone replaces the view and ends the stop.
+#[test]
+fn a_stop_while_a_snapshot_is_awaited_is_not_ended_by_the_refused_resync() {
+    let (recorder, client) = recorded();
+    let session = opened(&recorder, &client);
+    let skipped = json!({"sequence": 5, "turn": 1, "target": 3, "status": "running", "pending": null, "rows": []});
+    client.receive(&line(
+        json!({"event": "session.view.update", "session": "s1", "data": skipped}),
+    ));
+    assert!(session.view().unwrap().resyncing);
+    assert_eq!(
+        recorder.lines.lock().unwrap()[0]["method"],
+        "session.view.resync"
+    );
+    client.receive(&line(
+        json!({"event": "session.suspended", "session": "s1", "data": {"widened": ["the trusted paths"]}}),
+    ));
+    let id = recorder.lines.lock().unwrap()[0]["id"].clone();
+    client.receive(&line(
+        json!({"id": id, "error": {"code": "not_allowed", "message": "no", "reason": "past_ceiling"}}),
+    ));
+    let view = session.view().unwrap();
+    assert!(
+        view.ended.is_none(),
+        "the refused resync ended a stopped view"
+    );
+    assert_eq!(view.stopped, Some(vec!["the trusted paths".to_owned()]));
+    let snapshot = json!({"sequence": 5, "turn": 1, "target": 3, "status": "idle", "pending": null, "rows": [], "omitted": 0});
+    client.receive(&line(
+        json!({"event": "session.view.snapshot", "session": "s1", "data": snapshot}),
+    ));
+    let view = session.view().unwrap();
+    assert!(view.stopped.is_none() && !view.resyncing && view.ended.is_none());
+}
+
+/// A refusal that gives a reason is told apart by it whichever request it answers, and a reason
+/// the client does not read, or one on another code, is none.
+#[test]
+fn a_refusal_outside_a_join_says_why_by_its_reason() {
+    use crate::error::RefusalReason;
+    let refusal = |code: &str, reason: Option<&str>| ClientError::Rpc {
+        code: code.to_owned(),
+        message: "a message for a person".to_owned(),
+        outcome: Outcome::Rejected,
+        reason: reason.map(str::to_owned),
+    };
+    assert_eq!(
+        refusal("not_allowed", Some("past_ceiling")).refusal_reason(),
+        Some(RefusalReason::PastCeiling)
+    );
+    assert_eq!(
+        refusal("not_allowed", Some("one_turn_grant")).refusal_reason(),
+        Some(RefusalReason::OneTurnGrant)
+    );
+    assert_eq!(refusal("not_allowed", Some("new")).refusal_reason(), None);
+    assert_eq!(refusal("not_allowed", None).refusal_reason(), None);
+    assert_eq!(
+        refusal("bad_request", Some("past_ceiling")).refusal_reason(),
+        None
+    );
+    let join = |reason| ClientError::JoinRefused {
+        reason,
+        message: String::new(),
+    };
+    assert_eq!(
+        join(crate::error::JoinRefusal::StoppedUntilApproved).refusal_reason(),
+        Some(RefusalReason::PastCeiling)
+    );
+    assert_eq!(
+        join(crate::error::JoinRefusal::ClosedWhileAGrantHolds).refusal_reason(),
+        Some(RefusalReason::OneTurnGrant)
+    );
+}
+
 /// A pairing and sends kept in memory, which can be told to fail.
 #[derive(Default)]
 pub(crate) struct Kept {
