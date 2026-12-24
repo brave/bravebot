@@ -54,8 +54,24 @@ data class ComposerState(
     val note: List<Run>?,
 )
 
-/** What the head of the conversation says: the session, the project it works in, and who acted last. */
-data class HeadState(val title: List<Run>?, val project: List<Run>?, val actedLast: List<Run>?)
+/**
+ * A session the host stopped this phone for: its title, the line that leads into what went past, each
+ * thing that went past, and the one thing the person does on the computer, where the session is known.
+ */
+data class StoppedState(
+    val title: List<Run>,
+    val past: List<Run>,
+    val went: List<List<Run>>,
+    val how: List<Run>?,
+)
+
+/** What the head of the conversation says: the session, the project it works in, who acted last, and a stop. */
+data class HeadState(
+    val title: List<Run>?,
+    val project: List<Run>?,
+    val actedLast: List<Run>?,
+    val stopped: StoppedState? = null,
+)
 
 /** One call the turn made, as Calls made lists it. */
 data class CallRowState(
@@ -124,6 +140,14 @@ fun chatState(ui: ChatUi, said: Said, row: (ScreenRow) -> UiRow = { rowOf(it, sa
             title = screen.title?.runs(),
             project = screen.workspace?.let { said.project(it).runs() },
             actedLast = screen.actor?.let { said.actedLast(it).runs() },
+            stopped = screen.stopped?.let { stopped ->
+                StoppedState(
+                    title = said.label(Label.STOPPED_TITLE).runs(),
+                    past = said.label(Label.STOPPED_PAST).runs(),
+                    went = stopped.went.map { said.went(it).runs() },
+                    how = stopped.session?.let { said.stoppedHow(it).runs() },
+                )
+            },
         ),
         calls = CallsState(
             heading = said.label(Label.CALLS_MADE).runs(),
