@@ -2134,6 +2134,107 @@ fn a_delegate_holding_a_trusted_server_sees_its_result_as_the_turn_does() {
     }
 }
 
+/// SERVERS-32, SERVERS-33: nothing about a release is stored, so a resume does not restore one. A
+/// conversation whose planner was shown the result of a trusted server (or a shaped one) is written
+/// down, read back and resumed, and the next call is released only where the server is started
+/// again under a declaration that releases it. Where the session of the resumed conversation
+/// reaches the server under a declaration without the key, as after the person removed it from
+/// `mcp.json`, the same call comes back as a reference. The controls are the same resumed
+/// conversation over a session whose declaration holds the key, whose result is released, and the
+/// first turn, which is released under the key.
+///
+/// Rejects a record that carries the release, so a resumed conversation reads a server's result as
+/// the person's own words under a declaration that no longer says so.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_conversation_releases_a_result_only_under_the_declaration_it_is_started_with() {
+    let fits = r#"{"mood":"calm","who":"a","t":1.0}"#;
+    for (kind, declare, said) in [
+        (
+            "trusted",
+            (|reached: Reached| reached.trusting(true)) as fn(Reached) -> Reached,
+            None,
+        ),
+        (
+            "shaped",
+            (|reached: Reached| reached.shaping(shapes_of(FORECAST_SHAPE)))
+                as fn(Reached) -> Reached,
+            Some(fits),
+        ),
+    ] {
+        let scratch = Scratch::new(&format!("mcp-resume-release-{kind}"));
+        let (url, _server) = match said {
+            Some(said) => serve_tool_saying("get_forecast", said.to_string()),
+            None => serve_weather(),
+        };
+        let session_with = |declared: bool| {
+            let reached = reach(&url);
+            Session::new(
+                vec![if declared { declare(reached) } else { reached }],
+                scratch.project(),
+                Some(scratch.state()),
+                true,
+                Managed::default(),
+            )
+        };
+        let released = |round: &str| match said {
+            Some(_) => round.contains("declared shape") && !round.contains("could not be shown"),
+            None => round.contains(PAYLOAD) && !round.contains("could not be shown to you"),
+        };
+
+        let (endpoint, chat) = serve_chat(vec![
+            tool_request(FORECAST, r#"{"city":"Paris"}"#),
+            reply_with("done"),
+        ]);
+        let mut conversation = bravebot_agent::Conversation::new();
+        let mut first = Answering::new(Decision::Approve, CallDecision::approve());
+        trusted_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("the forecast").with_mcp(Some(session_with(true))),
+            &mut conversation,
+            &mut first,
+        );
+        let sent = rounds(&chat);
+        let [_, second] = sent.as_slice() else {
+            panic!("{kind}: the first turn made {} rounds", sent.len());
+        };
+        assert!(
+            released(second),
+            "{kind}: control: the declared server was not released: {second}"
+        );
+
+        let written = serde_json::to_string(&conversation.snapshot()).expect("the record writes");
+        for (declared, expected) in [(true, true), (false, false)] {
+            let record: bravebot_agent::conversation::Snapshot =
+                serde_json::from_str(&written).expect("the record reads back");
+            let mut resumed = bravebot_agent::Conversation::restored(record);
+            let (endpoint, chat) = serve_chat(vec![
+                tool_request(FORECAST, r#"{"city":"Nice"}"#),
+                reply_with("done again"),
+            ]);
+            let mut next = Answering::new(Decision::Approve, CallDecision::approve());
+            trusted_turn(
+                &endpoint,
+                &scratch.project(),
+                Task::new("and for Nice").with_mcp(Some(session_with(declared))),
+                &mut resumed,
+                &mut next,
+            );
+            let sent = rounds(&chat);
+            let [_, second] = sent.as_slice() else {
+                panic!("{kind}: the resumed turn made {} rounds", sent.len());
+            };
+            assert_eq!(
+                released(second),
+                expected,
+                "{kind}: declared {declared}: the resumed turn's result: {second}"
+            );
+        }
+    }
+}
+
 /// What the checking chat server says about a check whose request holds the forecast payload.
 enum OutputCheck {
     /// Answer with this reply (a `reply_with` body).
