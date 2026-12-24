@@ -142,8 +142,7 @@ staged file beside the destination that atomically replaces the destination only
 errors, cancellation, oversized payloads, and malformed responses leave the destination untouched
 and leave no staging file behind, and so do they for a file written in place because it may have a
 hard link the write does not know of, whose bytes are copied in only once the picture is complete.
-The picture is staged and renamed over the destination as any
-approved write is, so a read-only destination is refused and keeps its bytes, and a stage that
+Either way a read-only destination is refused and keeps its bytes, and a stage that
 replaces a file has mode 0600 until it takes the file's mode ([WRITE-10](write-file.md#WRITE-10)).
 
 `verified-by: bravebot_agent::tools::image_generate::image_generate_posts_writes_atomically_and_quarantines_written_file`

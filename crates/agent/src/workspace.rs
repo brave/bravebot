@@ -6247,6 +6247,8 @@ impl Staged {
                     rustix::fs::statat(&self.held, name, AtFlags::SYMLINK_NOFOLLOW)
                     && FileType::from_raw_mode(existing.st_mode) == FileType::RegularFile
                 {
+                    #[cfg(test)]
+                    fail_the_next_mode_copy()?;
                     rustix::fs::fchmod(&file, Mode::from_raw_mode(existing.st_mode & 0o7777))?;
                 }
                 file.flush()?;
@@ -6265,6 +6267,8 @@ impl Staged {
             if let Ok(existing) = std::fs::symlink_metadata(destination)
                 && existing.is_file()
             {
+                #[cfg(test)]
+                fail_the_next_mode_copy()?;
                 std::fs::set_permissions(&self.path, existing.permissions())?;
             }
             std::fs::rename(&self.path, destination)?;
@@ -6288,6 +6292,22 @@ impl Staged {
         std::io::copy(staged, &mut written)?;
         written.flush()
     }
+}
+
+// Makes the next copy of a replaced file's mode onto its stage, on this thread, fail, as a file
+// system that refuses the mode would. See `Staged::keep_as`.
+#[cfg(test)]
+thread_local! {
+    static MODE_COPY_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The error a test asked the next mode copy to fail with, once.
+#[cfg(test)]
+fn fail_the_next_mode_copy() -> std::io::Result<()> {
+    if MODE_COPY_FAILS.with(std::cell::Cell::take) {
+        return Err(std::io::Error::other("test failure copying the mode"));
+    }
+    Ok(())
 }
 
 impl Drop for Staged {
@@ -9327,6 +9347,72 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("notes.txt")).unwrap(),
             "the original\n"
+        );
+        assert_eq!(names_in(&root), ["notes.txt"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// An approved write whose copy of the replaced file's mode onto its stage fails returns the
+    /// error, leaves the file with its bytes and mode, and leaves no stage in the directory.
+    #[cfg(unix)]
+    #[test]
+    fn an_approved_write_whose_mode_copy_fails_leaves_the_file_with_its_bytes_and_mode() {
+        use bravebot_core::{CapabilitySet, RecordingSink, ReleasePlan, Routing, TrustStore};
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = crate::testutil::scratch_dir("bravebot-staged-mode-copy-failure");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("notes.txt"), "the original\n").unwrap();
+        std::fs::set_permissions(
+            root.join("notes.txt"),
+            std::fs::Permissions::from_mode(0o640),
+        )
+        .unwrap();
+        let workspace = Workspace::new(&root).unwrap();
+        let mut sink = RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "write");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+            &mut sink,
+        )
+        .unwrap()
+        .with_trust({
+            let mut trust = TrustStore::new(workspace.root());
+            trust.trust("notes.txt");
+            trust
+        });
+        policy.issue_grant("file_write", "path", "notes.txt".to_string());
+        let read_at = policy.file_authority().stamp_of("notes.txt");
+        MODE_COPY_FAILS.with(|fails| fails.set(true));
+
+        let result = workspace.write_endorsed_if_unchanged(
+            &mut policy,
+            &Labelled::new("notes.txt".to_string(), Label::untrusted_public()),
+            &Labelled::new("the replacement\n".to_string(), Label::untrusted_public()),
+            "the original\n",
+            read_at,
+        );
+        MODE_COPY_FAILS.with(|fails| fails.set(false));
+
+        assert!(
+            matches!(&result, Err(WorkspaceError::Io { detail, .. })
+                if detail == "test failure copying the mode"),
+            "{result:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "the original\n"
+        );
+        assert_eq!(
+            std::fs::metadata(root.join("notes.txt"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o640
         );
         assert_eq!(names_in(&root), ["notes.txt"]);
         std::fs::remove_dir_all(root).unwrap();
