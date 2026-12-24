@@ -18,7 +18,7 @@ use bravebot_session_presenter::drawer::{Arrival, Drawer};
 use bravebot_session_presenter::local::{Ended, Problem};
 use bravebot_session_presenter::screens::{self, Listed, Listing, Summary};
 
-use super::presenter::{Telling, ended, view_of, waiting_of};
+use super::presenter::{About, Telling, ended, view_of, waiting_of};
 use super::{Connection, SessionHandle};
 use crate::ffi::{SessionsScreen, sessions_of};
 
@@ -58,8 +58,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn problem_of<T>(result: &Result<T, core::ClientError>) -> Problem {
-    match ended(result) {
+fn problem_of<T>(result: &Result<T, core::ClientError>, about: About<'_>) -> Problem {
+    match ended(result, about) {
         Ended::Refused(problem) | Ended::Unknown(problem) => problem,
         Ended::Done => Problem::Failed,
     }
@@ -80,6 +80,7 @@ fn summaries(info: &core::InstanceInfo) -> Vec<Summary> {
             },
             waiting: false,
             ended: held.state != "open",
+            stopped: false,
         })
         .collect()
 }
@@ -204,14 +205,23 @@ impl SessionsPresenter {
         self: &Arc<Self>,
         ticket: u64,
         result: Result<core::Session, core::ClientError>,
+        about: About<'_>,
     ) -> Option<Arc<SessionHandle>> {
-        let arrival = lock(&self.drawer).arrived(
+        let mut drawer = lock(&self.drawer);
+        // A join the host refused as one this phone is stopped for marks that session's row.
+        if let (Err(error), About::Session(session)) = (&result, about)
+            && error.refusal_reason() == Some(core::RefusalReason::PastCeiling)
+        {
+            drawer.stopped_in(session);
+        }
+        let arrival = drawer.arrived(
             ticket,
             result
                 .as_ref()
                 .map(|session| session.id().to_owned())
-                .map_err(|_| problem_of(&result)),
+                .map_err(|_| problem_of(&result, about)),
         );
+        drop(drawer);
         // A session opened is followed whether or not it goes on screen: one a later pick replaced
         // stays open on the host and the list still shows it as its live view says.
         let opened = result.ok().map(|session| {
@@ -323,7 +333,7 @@ impl SessionsPresenter {
             .into_iter()
             .find(|held| held.id() == session);
         if let Some(held) = held {
-            return self.arrive(ticket, Ok(held));
+            return self.arrive(ticket, Ok(held), About::Session(&session));
         }
         // A join already under way for this session, which holds it before its first snapshot,
         // answers this pick too: the client refuses a second join, and the answer is applied to the
@@ -343,7 +353,7 @@ impl SessionsPresenter {
         let result = self.connection.client.attach(&session).await;
         // Picks take their numbers before they reach here, so the newest is the largest.
         let ticket = joining.finish().map_or(ticket, |newer| newer.max(ticket));
-        self.arrive(ticket, result)
+        self.arrive(ticket, result, About::Session(&session))
     }
 
     /// Make a new session in `workspace`, which the person asked for. `fresh` is whether the
@@ -358,7 +368,7 @@ impl SessionsPresenter {
         self.tell();
         let ticket = ticket?;
         let result = self.connection.client.create_session(&workspace).await;
-        self.arrive(ticket, result)
+        self.arrive(ticket, result, About::NewSession)
     }
 }
 

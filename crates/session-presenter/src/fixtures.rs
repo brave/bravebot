@@ -133,6 +133,8 @@ struct Scene {
     trust: Option<Value>,
     local: Local,
     answers: Vec<String>,
+    /// What went past, in the host's words, where the host stopped the phone.
+    stopped: Option<Vec<String>>,
 }
 
 impl Scene {
@@ -146,6 +148,7 @@ impl Scene {
             trust: None,
             local: Local::new(),
             answers: ANSWERS.iter().map(|kind| (*kind).to_owned()).collect(),
+            stopped: None,
         }
     }
 
@@ -177,12 +180,14 @@ impl Scene {
             omitted: self.omitted,
             actor: Some("desktop"),
             ended: self.ended,
+            stopped: self.stopped.as_deref(),
         };
         let context = Context {
             answers: &self.answers,
             trust: self.trust.as_ref(),
             first_prompt: None,
             workspace: Some("storefront"),
+            session: Some("s1"),
         };
         screens::chat(&view, &self.local, &context)
     }
@@ -308,5 +313,41 @@ fn composer_fixtures() -> Vec<Fixture> {
     let mut trimmed = Scene::new(Status::Completed);
     trimmed.omitted = 40;
     add("composer-earlier-rows-left-out", trimmed);
+    list.extend(stopped_fixtures());
+    list
+}
+
+/// The chat screen of a session the host stopped this phone for, and the problems that say so.
+fn stopped_fixtures() -> Vec<Fixture> {
+    let mut list = Vec::new();
+    let mut add = |name, scene: Scene| list.push(fixture(name, &scene));
+    let mut one = Scene::waiting("confirm", write(false));
+    one.stopped = Some(vec!["the trusted paths".to_owned()]);
+    add("stopped-one-thing", one);
+    let mut many = Scene::new(Status::Running);
+    many.stopped = Some(
+        [
+            "the trusted paths",
+            "the sandbox mode",
+            "the permission mode",
+            "the tools no longer asked about",
+            "a field a later host adds",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    );
+    add("stopped-many-things", many);
+    for (name, problem) in [
+        ("composer-problem-stopped", Problem::stopped("s1")),
+        ("composer-problem-kept-out", Problem::KeptOut),
+        (
+            "composer-problem-past-ceiling-at-start",
+            Problem::PastCeilingAtStart,
+        ),
+    ] {
+        let mut troubled = Scene::new(Status::Completed);
+        troubled.local.report(problem);
+        add(name, troubled);
+    }
     list
 }

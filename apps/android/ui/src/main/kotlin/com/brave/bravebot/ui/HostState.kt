@@ -9,6 +9,7 @@ import uniffi.bravebot_session_bindings.Label
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.ListStatus
 import uniffi.bravebot_session_bindings.PairingNote
+import uniffi.bravebot_session_bindings.SessionState
 import uniffi.bravebot_session_bindings.SessionsScreen
 import uniffi.bravebot_session_bindings.ConnectionScreen
 
@@ -21,6 +22,8 @@ data class SessionItem(
     /** The mark that says a question waits in the session, where one does. */
     val answer: List<Run>?,
     val selected: Boolean,
+    /** Whether the host stopped this phone in the session, which the state already says, for how it is drawn. */
+    val stopped: Boolean = false,
 )
 
 /** The sessions list: its heading, why it shows no sessions where it does not, and the sessions. */
@@ -49,6 +52,7 @@ fun sessionsState(screen: SessionsScreen?, said: Said): SessionsState {
                 state = said.sessionState(row.state).runs(),
                 answer = if (row.answer) said.label(Label.SESSION_ANSWER).runs() else null,
                 selected = row.selected,
+                stopped = row.state == SessionState.STOPPED,
             )
         },
         newSession = if (screen.newSession) said.label(Label.NEW_SESSION).runs() else null,

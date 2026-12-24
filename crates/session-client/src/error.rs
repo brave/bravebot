@@ -37,6 +37,17 @@ pub enum JoinRefusal {
     ClosedWhileAGrantHolds,
 }
 
+/// Why the host refused a request, in the word it gives for a client to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalReason {
+    /// The session, or the workspace a new one would open in, reaches past what this phone was
+    /// approved for. For a request in a session the phone is stopped for, the person's approval on
+    /// the host ends the stop.
+    PastCeiling,
+    /// A grant for one turn was approved in the session, which keeps this phone out while it is set.
+    OneTurnGrant,
+}
+
 /// A failed operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientError {
@@ -109,6 +120,27 @@ impl ClientError {
             ClientError::Rpc { code, .. } | ClientError::UnknownSend { code, .. } => Some(code),
             ClientError::ConnectionLost { .. } => Some("agent_gone"),
             ClientError::JoinRefused { .. } => Some("not_allowed"),
+            _ => None,
+        }
+    }
+
+    /// Why the host refused the request, for a `not_allowed` refusal that gives a reason a client
+    /// reads. The host's message is for a person and is never read.
+    pub fn refusal_reason(&self) -> Option<RefusalReason> {
+        match self {
+            ClientError::Rpc {
+                code,
+                reason: Some(reason),
+                ..
+            } if code == "not_allowed" => match reason.as_str() {
+                "past_ceiling" => Some(RefusalReason::PastCeiling),
+                "one_turn_grant" => Some(RefusalReason::OneTurnGrant),
+                _ => None,
+            },
+            ClientError::JoinRefused { reason, .. } => Some(match reason {
+                JoinRefusal::StoppedUntilApproved => RefusalReason::PastCeiling,
+                JoinRefusal::ClosedWhileAGrantHolds => RefusalReason::OneTurnGrant,
+            }),
             _ => None,
         }
     }

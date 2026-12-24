@@ -210,11 +210,11 @@ private class Device : DeviceActions {
     }
 }
 
-private fun row(id: String, selected: Boolean = false, answer: Boolean = false) = SessionRow(
+private fun row(id: String, selected: Boolean = false, answer: Boolean = false, stopped: Boolean = false) = SessionRow(
     id = id,
     title = outside("first prompt of $id"),
     workspace = outside("shop"),
-    state = if (answer) SessionState.NEEDS_YOUR_ANSWER else SessionState.READY,
+    state = if (stopped) SessionState.STOPPED else if (answer) SessionState.NEEDS_YOUR_ANSWER else SessionState.READY,
     answer = answer,
     selected = selected,
 )
@@ -241,6 +241,7 @@ private fun chatScreen(
     actor = actor?.let { outside(it) },
     calls = calls,
     fresh = fresh,
+    stopped = null,
 )
 
 private class Harness(
@@ -885,5 +886,15 @@ class HostModelTest {
         harness.model.pair()
         harness.model.openSettings()
         assertEquals(listOf("retry", "discard", "pair", "settings"), harness.device.events)
+    }
+
+    /** The row of a session the host stopped this phone in says Stopped in place of its state, and the others say their own. */
+    @Test
+    fun theRowOfAStoppedSessionSaysSo() {
+        val state = sessionsState(list(row("a", stopped = true), row("b")), FakeSaid())
+        assertEquals("session:STOPPED", state.rows[0].state.plain())
+        assertEquals(true, state.rows[0].stopped)
+        assertEquals("session:READY", state.rows[1].state.plain())
+        assertEquals(false, state.rows[1].stopped)
     }
 }

@@ -157,6 +157,32 @@ private fun Head(state: HostState, commands: HostCommands, drawers: Boolean) {
             }
         }
         chat?.head?.actedLast?.let { RunsText(it, Type.meta, roles.inkTertiary, Modifier.padding(horizontal = Space.m)) }
+        chat?.head?.stopped?.let { StoppedNotice(it) }
+    }
+}
+
+/** What the host stopped this phone for, and the one thing to do on the computer. */
+@Composable
+private fun StoppedNotice(stopped: StoppedState) {
+    val roles = LocalRoles.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s),
+        shape = RoundedCornerShape(Space.card),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, roles.warningInk),
+    ) {
+        Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            RunsText(stopped.title, Type.bodyStrong, roles.warningInk)
+            RunsText(stopped.past, Type.body, roles.inkSecondary)
+            for (went in stopped.went) {
+                // The mark is a child of its own, so a right-to-left layout puts it on the right of the phrase.
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    RunsText(listOf<Run>(Run.Plain("\u2022")), Type.body, roles.inkPrimary)
+                    RunsText(went, Type.body, roles.inkPrimary, Modifier.weight(1f))
+                }
+            }
+            stopped.how?.let { RunsText(it, Type.body, roles.inkPrimary) }
+        }
     }
 }
 
@@ -203,7 +229,11 @@ private fun SessionsPane(state: SessionsState, commands: HostCommands) {
                     row.title?.let { RunsText(it, Type.body, roles.inkPrimary) }
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                         row.project?.let { RunsText(it, Type.meta, roles.inkTertiary) }
-                        RunsText(row.state, Type.meta, roles.inkTertiary)
+                        if (row.stopped) {
+                            RunsText(row.state, Type.metaStrong, roles.warningInk)
+                        } else {
+                            RunsText(row.state, Type.meta, roles.inkTertiary)
+                        }
                         row.answer?.let { RunsText(it, Type.metaStrong, roles.warningInk) }
                     }
                 }

@@ -54,6 +54,10 @@ pub struct ViewState {
     /// Whether an update was missed and a snapshot has been asked for.
     pub resyncing: bool,
     pub ended: Option<ViewEnd>,
+    /// What went past this connection's ceiling, in the host's words, where the host stopped the
+    /// connection for this session. The host sends the session's view again when the person
+    /// approves it, which replaces the view and so ends the stop.
+    pub stopped: Option<Vec<String>>,
 }
 
 fn protocol(message: String) -> ClientError {
@@ -110,6 +114,7 @@ pub fn start(initial: Update) -> Result<Arc<ViewState>, ClientError> {
         actor: initial.actor,
         resyncing: false,
         ended: None,
+        stopped: None,
     };
     Ok(detached(view, status))
 }
@@ -169,6 +174,9 @@ pub fn apply(view: &Arc<ViewState>, update: Update, retained: Option<u64>) -> Ar
         actor: update.actor,
         resyncing: false,
         ended: None,
+        // The host sends nothing of a session this connection is stopped for, and its snapshot
+        // when the person approves is what ends the stop, so an update never does.
+        stopped: view.stopped.clone(),
     };
     detached(next, status)
 }
@@ -219,8 +227,18 @@ pub fn from_snapshot(snapshot: Update) -> Result<Arc<ViewState>, ClientError> {
         actor: snapshot.actor,
         resyncing: false,
         ended: None,
+        stopped: None,
     };
     Ok(detached(view, status))
+}
+
+/// The view as it was, with the connection stopped for the session: what went past its ceiling is
+/// kept until the host sends the view again, which replaces it.
+pub fn stop(view: &Arc<ViewState>, widened: Vec<String>) -> Arc<ViewState> {
+    Arc::new(ViewState {
+        stopped: Some(widened),
+        ..(**view).clone()
+    })
 }
 
 /// End the view at its current state. A view that has ended keeps its first reason.
@@ -279,6 +297,16 @@ mod tests {
         let view = start(update(0, vec![row(1, "a"), row(2, "b")], None)).unwrap();
         let view = apply(&view, update(1, vec![row(1, "A"), row(3, "c")], None), None);
         assert_eq!(texts(&view), ["A", "b", "c"]);
+    }
+
+    #[test]
+    fn an_update_leaves_a_stop_and_only_a_snapshot_ends_it() {
+        let view = start(update(0, vec![row(1, "a")], None)).unwrap();
+        let stopped = stop(&view, vec!["the trusted paths".to_owned()]);
+        let after = apply(&stopped, update(1, vec![row(2, "b")], None), None);
+        assert_eq!(after.stopped, stopped.stopped, "an update ended the stop");
+        let snapshot = apply_snapshot(&after, update(1, vec![row(2, "b")], Some(0))).unwrap();
+        assert_eq!(snapshot.stopped, None);
     }
 
     #[test]
