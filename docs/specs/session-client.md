@@ -207,12 +207,13 @@ The client answers the host's `heartbeat` with a blank line, which reaches no se
 `verified-by: bravebot_ui_bridge::session_client::the_keepalive_keeps_a_phone_the_host_sends_no_heartbeat`
 
 <a id="CLIENT-15"></a>
-### CLIENT-15: a join the host refuses says which of its two reasons holds, and is not tried again
+### CLIENT-15: a refusal says which of its two reasons holds, and a refused join is not tried again
 
-A join the host refuses with `not_allowed` and a reason is told apart by that reason, never by the message, which is for a person: `past_ceiling` is a session the phone is stopped for until the person approves it on the host, and `one_turn_grant` is a session a grant for one turn holds in, which keeps out a phone not already approved for it. Each is a refusal of its own kind, which the screen shows with a Join again the person presses. A refusal with no reason the client reads stays the host's error. Nothing is retried on the client's own.
+A join the host refuses with `not_allowed` and a reason is told apart by that reason, never by the message, which is for a person: `past_ceiling` is a session the phone is stopped for until the person approves it on the host, and `one_turn_grant` is a session a grant for one turn holds in, which keeps out a phone not already approved for it. Each is a refusal of its own kind, which the screen shows with a Join again the person presses. A refusal with no reason the client reads stays the host's error. A `not_allowed` refusal of any other request is told apart by its reason the same way, so a send refused with `past_ceiling` is known as one the person's approval on the host ends, and not read from its message. Nothing is retried on the client's own.
 
 `verified-by: bravebot_session_client::tests::a_refused_join_says_which_of_the_two_reasons_holds`
 `verified-by: bravebot_session_client::wire::a_refusal_keeps_the_reason_it_gives`
+`verified-by: bravebot_session_client::tests::a_refusal_outside_a_join_says_why_by_its_reason`
 `verified-by: bravebot_ui_bridge::session_client::a_join_refused_as_stopped_succeeds_once_the_person_approves_it`
 `verified-by: bravebot_ui_bridge::session_client::a_join_after_a_fetch_approved_for_a_turn_is_refused_as_closed_while_the_grant_holds`
 
@@ -290,6 +291,18 @@ The link never sends a kept send again on its own. A kept send stays until it is
 `verified-by: bravebot_session_client::link_tests::a_resend_refused_before_it_is_written_keeps_the_send`
 `verified-by: bravebot_session_client::link_tests::a_resend_past_the_waiting_limit_keeps_the_send`
 `verified-by: bravebot_ui_bridge::session_client::a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted`
+
+<a id="CLIENT-20"></a>
+### CLIENT-20: a stop the host tells is kept in the session's view until the host sends the view again
+
+When the host stops this connection for a session ([HOST-15](local-host.md#HOST-15)) it sends `session.suspended` with `widened`, its words for what went past the ceiling. The client keeps those words in the session's view as `stopped` and tells the listeners, and keeps every other part of the view as it was. A `widened` that cannot be read is a stop that names nothing: the connection is stopped all the same. A stop told before the session's view starts, whether from its first view or from the snapshot of a join, is kept for the view, which starts stopped. The host sends the session's view again when the person approves the connection, and the snapshot replaces the view, so the stop ends; an update never ends it. A resync the host refuses because of the stop does not end the view: the view keeps waiting for the snapshot the host sends on approval. The client does not end the stop itself, does not stop sends and answers that the host would refuse, and reads no word of `widened`.
+
+`verified-by: bravebot_session_client::tests::a_stop_the_host_tells_is_kept_in_the_view_until_the_view_is_sent_again`
+`verified-by: bravebot_session_client::tests::a_stop_told_before_the_view_starts_is_in_the_view_that_starts`
+`verified-by: bravebot_session_client::tests::a_stop_told_before_a_joins_snapshot_is_in_the_view_it_starts`
+`verified-by: bravebot_session_client::view::an_update_leaves_a_stop_and_only_a_snapshot_ends_it`
+`verified-by: bravebot_session_client::tests::a_stop_while_a_snapshot_is_awaited_is_not_ended_by_the_refused_resync`
+`verified-by: bravebot_ui_bridge::session_client::a_turn_started_after_a_write_the_phone_approved_stops_the_phone`
 
 ## Known costs
 

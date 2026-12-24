@@ -16,6 +16,8 @@ import uniffi.bravebot_session_bindings.ComposerScreen
 import uniffi.bravebot_session_bindings.RowChange
 import uniffi.bravebot_session_bindings.ScreenRow
 import uniffi.bravebot_session_bindings.ScreenRowBody
+import uniffi.bravebot_session_bindings.StoppedScreen
+import uniffi.bravebot_session_bindings.Went
 
 private val said = FakeSaid()
 
@@ -29,6 +31,7 @@ private fun screen(
     workspace: String? = null,
     composer: ComposerScreen = ComposerScreen(ComposerControl.SEND, true, true, null),
     card: uniffi.bravebot_session_bindings.ScreenCard? = null,
+    stopped: StoppedScreen? = null,
 ) = ChatScreen(
     title = null,
     workspace = workspace?.let { outside(it) },
@@ -42,6 +45,7 @@ private fun screen(
     actor = null,
     calls = emptyList(),
     fresh = false,
+    stopped = stopped,
 )
 
 class ChatModelTest {
@@ -253,5 +257,27 @@ class ChatModelTest {
         assertNull(later.omitted)
         assertNull(later.working)
         assertEquals(listOf(1L), later.rows.map { it.id })
+    }
+
+    /**
+     * A session the host stopped this phone for is told at the head, with each thing that went past
+     * and what to type on the computer, and the composer is the presenter's: shut, with its reason.
+     */
+    @Test
+    fun aStoppedSessionSaysSoAtTheHeadAndTheComposerIsShutWithItsReason() {
+        val stopped = StoppedScreen(listOf(Went.TRUSTED_PATHS, Went.UNKNOWN), outside("s1"))
+        val shut = ComposerScreen(ComposerControl.SEND, false, false, ComposerNote.Stopped)
+        val state = chatState(ChatUi(screen(composer = shut, stopped = stopped), emptyList()), said)
+        val head = state.head!!.stopped!!
+        assertEquals("label:STOPPED_TITLE", head.title.plain())
+        assertEquals("label:STOPPED_PAST", head.past.plain())
+        assertEquals(listOf("went:TRUSTED_PATHS", "went:UNKNOWN"), head.went.map { it.plain() })
+        assertEquals("stoppedHow:\u2068s1\u2069", head.how!!.plain())
+        val composer = state.composer!!
+        assertEquals(false, composer.editable)
+        assertEquals(false, composer.canSend)
+        assertEquals("note:Stopped", composer.note!!.plain())
+        // A session that is not stopped says nothing of it.
+        assertNull(chatState(ChatUi(screen(), emptyList()), said).head!!.stopped)
     }
 }

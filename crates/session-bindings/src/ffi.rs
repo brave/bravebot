@@ -621,6 +621,9 @@ pub struct ViewState {
     pub actor: Option<String>,
     pub resyncing: bool,
     pub ended: Option<ViewEnd>,
+    /// What went past this phone's ceiling, in the host's words, where the host stopped it for the
+    /// session.
+    pub stopped: Option<Vec<String>>,
 }
 
 impl From<&core::ViewState> for ViewState {
@@ -662,6 +665,7 @@ impl From<&core::ViewState> for ViewState {
                 },
                 detail: end.detail.clone(),
             }),
+            stopped: view.stopped.clone(),
         }
     }
 }
