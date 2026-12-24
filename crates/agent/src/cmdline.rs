@@ -1381,8 +1381,10 @@ impl<'a> Scan<'a> {
         if !self.assign_word || self.expansions != Expansions::Assignments {
             return Ok(None);
         }
+        // A shell removes a line continuation before it reads the name, so `$HO\<newline>ME` is
+        // `$HOME`. The name is built without the pairs, and the offset returned is past them.
         let name_at = |scan: &Self, from: usize| {
-            let mut n = from;
+            let mut n = scan.past_joins(from);
             if !scan
                 .ahead(n)
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
@@ -1395,13 +1397,14 @@ impl<'a> Scan<'a> {
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
             {
                 name.push(c);
-                n += 1;
+                n = scan.past_joins(n + 1);
             }
             Some((name, n))
         };
-        match self.ahead(1) {
+        let first = self.past_joins(1);
+        match self.ahead(first) {
             Some('{') => {
-                let Some((name, n)) = name_at(self, 2) else {
+                let Some((name, n)) = name_at(self, first + 1) else {
                     return Ok(None);
                 };
                 if self.ahead(n) != Some('}') {
@@ -1410,9 +1413,9 @@ impl<'a> Scan<'a> {
                 self.at += n + 1;
                 Ok(Some(Piece::Variable(name)))
             }
-            Some('(') if self.ahead(2) != Some('(') => {
+            Some('(') if self.ahead(self.past_joins(first + 1)) != Some('(') => {
                 let start = self.offset();
-                self.at += 2;
+                self.at += first + 1;
                 let from = self.offset();
                 let mut depth = 1usize;
                 loop {
@@ -1457,7 +1460,7 @@ impl<'a> Scan<'a> {
                     }
                 }
             }
-            _ => match name_at(self, 1) {
+            _ => match name_at(self, first) {
                 Some((name, n)) => {
                     self.at += n;
                     Ok(Some(Piece::Variable(name)))
@@ -5390,6 +5393,45 @@ mod tests {
         let step = two.steps.steps()[0];
         assert_eq!(step.expansions.len(), 2);
         assert_eq!(step.environment, [("LIT".to_string(), "plain".to_string())]);
+    }
+
+    /// A shell removes a backslash-newline before it reads a name, so `$HO\<newline>ME` is
+    /// `$HOME` and the plan holds the whole name, never a prefix with the rest as text.
+    #[test]
+    fn bypass_assignment_variable_names_join_across_a_line_continuation() {
+        let tree = Tree::new("bypass-join");
+        tree.executable("bin/cmd").executable("bin/inner");
+        for line in [
+            "FOO=$HO\\\nME ./bin/cmd",
+            "FOO=$\\\nHOME ./bin/cmd",
+            "FOO=${HO\\\nME} ./bin/cmd",
+            "FOO=${\\\nHOME\\\n} ./bin/cmd",
+            "FOO=\"$HO\\\nME\" ./bin/cmd",
+        ] {
+            let plan = bypass_compiled(line, &tree.root);
+            assert_eq!(
+                plan.steps.steps()[0].expansions[0].parts,
+                [ValuePart::Variable("HOME".to_string())],
+                "{line:?}"
+            );
+        }
+        let plan = bypass_compiled("FOO=a$HO\\\nME-b ./bin/cmd", &tree.root);
+        assert_eq!(
+            plan.steps.steps()[0].expansions[0].parts,
+            [
+                ValuePart::Text("a".to_string()),
+                ValuePart::Variable("HOME".to_string()),
+                ValuePart::Text("-b".to_string()),
+            ]
+        );
+        let plan = bypass_compiled("FOO=$\\\n(./bin/inner a) ./bin/cmd", &tree.root);
+        let programs: Vec<&str> = plan
+            .steps
+            .steps()
+            .iter()
+            .map(|step| step.program.as_str())
+            .collect();
+        assert_eq!(programs, ["./bin/inner", "./bin/cmd"]);
     }
 
     /// `NAME="$(cmd)"` and `NAME=$(cmd)` compile `cmd` as an earlier stage with the usual
