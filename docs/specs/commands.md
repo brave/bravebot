@@ -2755,15 +2755,18 @@ names the set or the file that refused. `models.allow` and `models.deny` are tha
 check, read after the name resolves, and they are not a second list the command compares the typed
 word with.
 
-When every name passes, the driver starts one delegate per name, in the order the names were typed,
-and starts none of them through the planner. Each is a `worker` with no definition, so it holds a
-worker's capabilities under [DELEGATE-4](delegation.md#DELEGATE-4) and runs to a worker's round
-limit under [DELEGATE-6](delegation.md#DELEGATE-6). Its model is the name the line gave it, its
-`isolation` is `checkout` ([CHECKOUT-1](checkouts.md#CHECKOUT-1)), and its task is the prompt. With
-no definition to name an effort, it asks for the effort of the turn that started it
-([DELEGATE-27](delegation.md#DELEGATE-27)). The command sets no other field. Each delegate is
-otherwise a delegate like any other, under the same gates. The line starts every one of them or
-none of them. The turn's ceiling on delegates ([DELEGATE-7](delegation.md#DELEGATE-7)), the bound
+When every name passes, the line begins a turn of its own, as a confirmed task does
+([CMD-36](commands.md#CMD-36)). That turn is the workers' parent. The driver starts one delegate
+per name from it, in the order the names were typed, and starts none of them through the planner.
+Each is a `worker` with no definition, so it holds a worker's capabilities under
+[DELEGATE-4](delegation.md#DELEGATE-4) and runs to a worker's round limit under
+[DELEGATE-6](delegation.md#DELEGATE-6). Its model is the name the line gave it, its `isolation` is
+`checkout` ([CHECKOUT-1](checkouts.md#CHECKOUT-1)), and its task is the prompt. With no definition
+to name an effort, it asks for the effort of the turn that started it
+([DELEGATE-27](delegation.md#DELEGATE-27)), which is the turn the line began. The command sets no
+other field. Each delegate is otherwise a delegate like any other, under the same gates. The line
+starts every one of them or none of them. The turn's ceiling on delegates
+([DELEGATE-7](delegation.md#DELEGATE-7)), the bound
 of eight on one call ([AGENT-5](tools/spawn-agent.md#AGENT-5)), a checkout that cannot be made
 ([CHECKOUT-4](checkouts.md#CHECKOUT-4)), and the time a person's limit in seconds leaves
 ([DELEGATE-29](delegation.md#DELEGATE-29)) each refuse the whole line before any delegate starts, and
@@ -2773,8 +2776,9 @@ fit and say which did not ([AGENT-5](tools/spawn-agent.md#AGENT-5)). This line m
 person named the set to compare and a subset of it is a different comparison.
 
 The driver does not compare the delegates' reports, and it does not pick one. Each report stays a
-delegate's report ([DELEGATE-8](delegation.md#DELEGATE-8)), and which candidate to keep is the
-person's.
+delegate's report ([DELEGATE-8](delegation.md#DELEGATE-8)) and is presented to the turn the line
+began, which is its parent. Which candidate to keep is the person's. The planner of that turn is
+not asked to choose, and it is not given the reports to rank.
 
 The checkout beside a report is [CHECKOUT-18](checkouts.md#CHECKOUT-18), and a file comes back
 through `apply_checkout` or `/checkouts apply` ([CHECKOUT-14](checkouts.md#CHECKOUT-14)). The
@@ -2783,7 +2787,8 @@ report names the model that worker ran, taken from the spec the driver holds, as
 ([DELEGATE-14](delegation.md#DELEGATE-14)).
 
 The word is a row of the command table ([CMD-6](#CMD-6)), with argument `<models...> -- <prompt>`.
-A `/best-of` typed while a turn runs waits for the turn to end ([CMD-8](#CMD-8)).
+A `/best-of` typed while a turn runs waits for the turn to end ([CMD-8](#CMD-8)), and the turn it
+begins starts when that one has ended.
 
 **Why a separator.** A resolved model name may hold a space, and the prompt is whatever the person
 typed, so a scan that takes words off the front until one fails to resolve would be the driver
