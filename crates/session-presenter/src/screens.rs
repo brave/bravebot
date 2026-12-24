@@ -21,6 +21,7 @@ use crate::cards::{AskCard, FetchCard, RunCard, TrustCard, WriteCard};
 use crate::local::{Decision, Local, Problem, PromptAnswer};
 use crate::questions::{self, Ask, Asked, LabelAxes, Question};
 use crate::rows::{self, Reach, Said, Shows};
+use crate::stopped::Stopped;
 use crate::text::{self, Layout, Segment};
 
 /// Why a session's view ended.
@@ -48,6 +49,10 @@ pub struct View<'a> {
     /// The client that acted last, by the name the person gave it.
     pub actor: Option<&'a str>,
     pub ended: Option<EndReason>,
+    /// What went past this connection's ceiling, in the host's words, where the host stopped the
+    /// connection for this session. Nothing more comes from the session until the host sends its
+    /// view again.
+    pub stopped: Option<&'a [String]>,
 }
 
 /// What the screen knows besides the view and the app's own state.
@@ -62,6 +67,8 @@ pub struct Context<'a> {
     pub first_prompt: Option<&'a str>,
     /// The workspace the session was opened in.
     pub workspace: Option<&'a str>,
+    /// The session's id, which the person types on the computer to approve a stopped phone.
+    pub session: Option<&'a str>,
 }
 
 impl Context<'_> {
@@ -103,6 +110,9 @@ pub struct Chat {
     pub calls: Vec<Call>,
     /// The session has nothing in it yet, so New session on it only goes back to it.
     pub fresh: bool,
+    /// The host stopped this phone for the session: what went past what was approved, and what to
+    /// type on the computer.
+    pub stopped: Option<crate::stopped::Stopped>,
 }
 
 /// One row of the transcript, by its stable id.
@@ -370,11 +380,19 @@ pub enum Note {
     WatchOnly,
     /// The last action's problem, in the error's tone.
     Problem(Problem),
+    /// The host stopped this phone for the session.
+    Stopped,
 }
 
 /// Whether a turn is running in `view`.
 fn turn_active(view: &View<'_>) -> bool {
     view.ended.is_none() && matches!(view.status, Status::Running | Status::Waiting)
+}
+
+/// The stop the host told, where the view is still live.
+fn stopped_of(view: &View<'_>, context: &Context<'_>) -> Option<Stopped> {
+    let names = view.stopped.filter(|_| view.ended.is_none())?;
+    Some(Stopped::of(names, context.session))
 }
 
 /// The chat screen for `view`.
@@ -410,17 +428,19 @@ pub fn chat(view: &View<'_>, local: &Local, context: &Context<'_>) -> Chat {
         suggestions: empty
             && controls
             && view.ended.is_none()
+            && view.stopped.is_none()
             && view.status == Status::Idle
             && !local.sending(),
-        working: view.ended.is_none() && view.status == Status::Running,
+        working: view.ended.is_none() && view.stopped.is_none() && view.status == Status::Running,
         card: card(view, local, context),
         composer: composer(view, local, context),
-        close: controls && view.ended.is_none(),
+        close: controls && view.ended.is_none() && view.stopped.is_none(),
         actor: view
             .actor
             .map(|actor| text::segments(actor, Layout::OneLine)),
         calls,
         fresh: empty && view.ended.is_none() && view.status != Status::AwaitingTrust,
+        stopped: stopped_of(view, context),
     }
 }
 
@@ -428,6 +448,7 @@ fn composer(view: &View<'_>, local: &Local, context: &Context<'_>) -> Composer {
     let active = turn_active(view);
     let (editable, reason) = match (view.ended, view.status) {
         (Some(reason), _) => (false, Some(Note::Ended(reason))),
+        (None, _) if view.stopped.is_some() => (false, Some(Note::Stopped)),
         (None, Status::AwaitingTrust) if context.trust.is_some() => {
             (false, Some(Note::AnswerTrust))
         }
@@ -450,7 +471,7 @@ fn composer(view: &View<'_>, local: &Local, context: &Context<'_>) -> Composer {
         None => reason.or(local.problem().cloned().map(Note::Problem)),
     };
     Composer {
-        control: if active {
+        control: if active && view.stopped.is_none() {
             Control::Cancel
         } else {
             Control::Send
@@ -462,7 +483,9 @@ fn composer(view: &View<'_>, local: &Local, context: &Context<'_>) -> Composer {
 }
 
 fn card(view: &View<'_>, local: &Local, context: &Context<'_>) -> Option<Card> {
-    if view.ended.is_some() {
+    // The host sends nothing of a session it stopped this phone for, so a question left in the
+    // view is not one this phone can answer, and a tap on it would be refused.
+    if view.ended.is_some() || view.stopped.is_some() {
         return None;
     }
     let enabled = !local.replying() && local.foreground();
@@ -840,6 +863,8 @@ pub struct Listed {
     pub waiting: Option<u64>,
     pub ended: bool,
     pub prompted: bool,
+    /// The host stopped this phone for the session.
+    pub stopped: bool,
 }
 
 /// The facts of `view` the sessions list shows.
@@ -852,6 +877,7 @@ pub fn listed(view: &View<'_>) -> Listed {
             .rows
             .iter()
             .any(|row| row.kind == bravebot_view_wire::RowKind::Prompt),
+        stopped: view.ended.is_none() && view.stopped.is_some(),
     }
 }
 
@@ -940,6 +966,8 @@ pub struct Summary {
     /// A question waits in it.
     pub waiting: bool,
     pub ended: bool,
+    /// The host stopped this phone for the session.
+    pub stopped: bool,
 }
 
 /// Where asking for the sessions list stands.
@@ -1038,12 +1066,18 @@ pub enum SessionState {
     Failed,
     Cancelled,
     Closed,
+    /// The host stopped this phone for the session. It sends nothing more of the session, so
+    /// the state its last view gave is no longer true and is not said.
+    Stopped,
 }
 
 impl SessionState {
     fn of(summary: &Summary) -> Self {
         if summary.ended {
             return Self::Closed;
+        }
+        if summary.stopped {
+            return Self::Stopped;
         }
         match summary.status {
             Status::AwaitingTrust => Self::NeedsSetup,
@@ -1087,7 +1121,7 @@ pub fn sessions(
                     .map(|prompt| one(&text::one_line(prompt))),
                 workspace: summary.workspace.as_deref().map(one),
                 state: SessionState::of(summary),
-                answer: summary.waiting,
+                answer: summary.waiting && !summary.stopped,
                 selected: current == Some(summary.id.as_str()),
             })
             .collect(),
@@ -1111,7 +1145,9 @@ impl Summary {
             self.status = view.status;
         }
         // An ended view keeps its last question, which nothing waits on any more.
-        self.waiting = view.ended.is_none() && view.pending.is_some();
+        // A stopped session offers no answer, so none waits in it.
+        self.waiting = view.ended.is_none() && view.stopped.is_none() && view.pending.is_some();
+        self.stopped = view.ended.is_none() && view.stopped.is_some();
         // Only a close ends the session; a view lost any other way leaves the host's list to say.
         self.ended = self.ended || view.ended == Some(EndReason::Detached);
         if self.first_prompt.is_none() {

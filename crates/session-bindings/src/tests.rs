@@ -31,15 +31,16 @@ use crate::ffi::given::{
     kept_line_message, label_message, link_message, list_status_message, not_here_message,
     omitted_message, own_answer_message, pairing_message, preview_message, problem_message,
     programs_message, project_message, questions_message, reach_message, ready_in_message,
-    remark_message, removed_line_message, session_state_message, suggested_prompt_messages,
-    unreadable_message, vetted_message, watch_message, way_out_message,
+    remark_message, removed_line_message, session_state_message, stopped_how_message,
+    suggested_prompt_messages, unreadable_message, vetted_message, watch_message, way_out_message,
+    went_message,
 };
 use crate::ffi::{
     ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
     ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, HostAddress, Intent, KeptSend,
     Label, LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
     PairingNote, PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange,
-    RowKind, Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
+    RowKind, Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, Went, chat_fixtures,
 };
 use crate::objects::{
     Attempt, ChatListener, ChatPresenter, Connection, Connector, Link, LinkEvent, LinkListener,
@@ -157,6 +158,9 @@ struct Wire {
     refusing: Mutex<Option<String>>,
     /// While set, the host answers requests of this method with nothing and the rest as usual.
     holding: Mutex<Option<String>>,
+    /// Requests of a method the host refuses as `not_allowed` with a reason, by the method and the
+    /// reason.
+    refusing_with_reason: Mutex<Option<(String, String)>>,
 }
 
 impl Wire {
@@ -173,6 +177,7 @@ impl Wire {
             names_targets: AtomicBool::new(false),
             refusing: Mutex::new(None),
             holding: Mutex::new(None),
+            refusing_with_reason: Mutex::new(None),
         })
     }
 
@@ -198,6 +203,17 @@ impl Wire {
         let id = request["id"].clone();
         let ok = |value: Value| json!({"id": id, "ok": value});
         let method = request["method"].as_str().unwrap_or("");
+        if let Some((refused, reason)) = self
+            .refusing_with_reason
+            .lock()
+            .expect("the refusal")
+            .clone()
+            && refused == method
+        {
+            return vec![
+                json!({"id": id, "error": {"code": "not_allowed", "message": "for a person", "reason": reason}}),
+            ];
+        }
         if matches!(method, "turn.send" | "ask.reply" | "confirm.reply")
             && let Some(code) = self.refusing.lock().expect("the refusal").clone()
         {
@@ -2772,6 +2788,18 @@ fn every_state_given() -> Vec<(String, Message)> {
         ComposerNote::AnswerTrust,
         ComposerNote::TrustOnTheComputer,
         ComposerNote::WatchOnly,
+        ComposerNote::Stopped,
+        ComposerNote::Problem {
+            problem: Problem::Stopped {
+                session: words("s1"),
+            },
+        },
+        ComposerNote::Problem {
+            problem: Problem::KeptOut,
+        },
+        ComposerNote::Problem {
+            problem: Problem::PastCeilingAtStart,
+        },
         ComposerNote::Problem {
             problem: Problem::NotWaiting,
         },
@@ -2867,6 +2895,7 @@ fn every_row_and_session_state_given() -> Vec<(String, Message)> {
         SessionState::Failed,
         SessionState::Cancelled,
         SessionState::Closed,
+        SessionState::Stopped,
     ] {
         add(format!("{state:?}"), session_state_message(state));
     }
@@ -2989,11 +3018,46 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     all
 }
 
+/// The messages of a session the host stopped this phone for.
+fn every_stopped_message_given() -> Vec<(String, Message)> {
+    let mut all: Vec<(String, Message)> = Vec::new();
+    let mut add = |what: String, message: Message| all.push((what, message));
+    add("stopped how".into(), stopped_how_message(words("s1")));
+    for went in [
+        Went::ProjectDirectory,
+        Went::OpenDirectories,
+        Went::TrustedPaths,
+        Went::DistrustedPaths,
+        Went::UndecidedPaths,
+        Went::Programs,
+        Went::ExposedFiles,
+        Went::McpServers,
+        Went::References,
+        Went::SkillDirectories,
+        Went::Checkouts,
+        Went::LanguageServers,
+        Went::StandingAnswers,
+        Went::AllowRules,
+        Went::AskRules,
+        Went::DenyRules,
+        Went::SandboxMode,
+        Went::PermissionMode,
+        Went::ReadsOutsideTheWorkspace,
+        Went::AutomaticVetting,
+        Went::ConfinedLines,
+        Went::Unknown,
+    ] {
+        add(format!("{went:?}"), went_message(went));
+    }
+    all
+}
+
 /// Every message the exported functions give, with the function and the state that gave it.
 fn every_message_given() -> Vec<(String, Message)> {
     let mut all = every_state_given();
     all.extend(every_row_and_session_state_given());
     all.extend(every_other_message_given());
+    all.extend(every_stopped_message_given());
     all
 }
 
@@ -3057,6 +3121,8 @@ fn each_exported_function_says_the_message_of_its_own_state() {
         programs_message(9),
         questions_message(10),
         own_answer_message(words("k")),
+        went_message(Went::TrustedPaths),
+        stopped_how_message(words("l")),
     );
     says_if_any!(
         composer_control_message(ComposerControl::Send),
@@ -3414,5 +3480,248 @@ fn the_pairing_screen_crosses_as_the_presenter_gives_it() {
         PairingStep::End {
             ending: PairingEnding::NoSecureLock
         }
+    );
+}
+
+// ---------------------------------------------------------------- a session the host stopped
+
+/// The host's event that stops this connection for `session`.
+fn stop_for(session: &str, widened: &[&str]) -> Value {
+    json!({"event": "session.suspended", "session": session, "data": {"widened": widened}})
+}
+
+/// The view the host sends again when the person approves the phone.
+fn the_view_again(wire: &Wire, session: &str) {
+    let snapshot = json!({"sequence": 3, "turn": 1, "target": 1, "status": "idle", "rows": [], "omitted": 0, "pending": null});
+    wire.deliver(&[
+        json!({"event": "session.view.snapshot", "session": session, "data": snapshot}),
+    ]);
+}
+
+/// The chat screen of a session the host stopped says so at once, with what went past in the
+/// presenter's own kinds and the session to name on the computer, and offers no card, Close or Send.
+/// The host's view sent again ends it by itself, and the words say what to type in each language.
+#[test]
+fn a_stopped_phone_is_told_so_and_is_freed_by_the_view_sent_again() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    let before = screens.last().expect("a screen");
+    assert!(before.stopped.is_none() && before.card.is_some() && before.close);
+    wire.deliver(&[stop_for("s1", &["the trusted paths", "something new"])]);
+    let stopped = screens.last().expect("a screen");
+    let told = stopped.stopped.clone().expect("the stop was not told");
+    assert_eq!(told.went, [Went::TrustedPaths, Went::Unknown]);
+    assert_eq!(told.session, Some(plain("s1")));
+    assert!(stopped.card.is_none() && !stopped.close && !stopped.working);
+    assert!(!stopped.composer.editable && !stopped.composer.can_send);
+    assert_eq!(stopped.composer.control, ComposerControl::Send);
+    assert_eq!(stopped.composer.note, Some(ComposerNote::Stopped));
+    let how = |locale: &str| {
+        crate::ffi::stopped_how_message(locale, told.session.clone().expect("a session"))
+    };
+    let said = |text: crate::ffi::Text| {
+        text.pieces
+            .iter()
+            .map(|piece| match piece {
+                crate::ffi::Piece::Words { text } => text.clone(),
+                crate::ffi::Piece::Content { segments } => segments
+                    .iter()
+                    .map(|segment| segment.text.clone())
+                    .collect(),
+            })
+            .collect::<String>()
+    };
+    assert!(
+        said(how("en")).contains("approve NAME s1"),
+        "{}",
+        said(how("en"))
+    );
+    assert!(
+        said(how("fr")).contains("approve NOM s1"),
+        "{}",
+        said(how("fr"))
+    );
+    let handle = connection
+        .sessions()
+        .into_iter()
+        .next()
+        .expect("the session");
+    assert_eq!(
+        handle.view().and_then(|view| view.stopped),
+        Some(vec![
+            "the trusted paths".to_owned(),
+            "something new".to_owned()
+        ])
+    );
+    the_view_again(&wire, "s1");
+    let freed = screens.last().expect("a screen");
+    assert!(freed.stopped.is_none() && freed.composer.editable);
+    // A refusal said while the phone was stopped does not come back once it is approved.
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("turn.send".into(), "past_ceiling".into()));
+    wire.deliver(&[stop_for("s1", &["the sandbox mode"])]);
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    *wire.refusing_with_reason.lock().expect("the refusal") = None;
+    the_view_again(&wire, "s1");
+    let after = screens.last().expect("a screen");
+    assert!(after.stopped.is_none() && after.composer.note.is_none());
+}
+
+/// A send the host refuses for a stop the phone has not yet been told of says it was stopped in
+/// that session, in words of its own and not by the host's code.
+#[test]
+fn a_send_refused_as_past_the_ceiling_says_the_phone_is_stopped() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm"]);
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("turn.send".into(), "past_ceiling".into()));
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    assert_eq!(
+        screens.last().and_then(|screen| screen.composer.note),
+        Some(ComposerNote::Problem {
+            problem: Problem::Stopped {
+                session: plain("s1")
+            }
+        })
+    );
+    // A reason this phone does not read leaves the host's own code, as before.
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("turn.send".into(), "something_new".into()));
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    assert_eq!(
+        screens.last().and_then(|screen| screen.composer.note),
+        Some(ComposerNote::Problem {
+            problem: Problem::Refused {
+                code: plain("not_allowed")
+            }
+        })
+    );
+}
+
+/// The sessions list marks the session the phone is stopped in from its live view, and a join the
+/// host refuses as stopped marks its row too and says so in its own words. A join refused for a
+/// grant for one turn says that, and a session the host will not start past the ceiling says that,
+/// and neither marks a row as stopped.
+#[test]
+fn the_list_and_a_refused_join_say_the_phone_is_stopped() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection,
+        vec!["storefront".into()],
+        vec!["confirm".into(), "ask".into()],
+        None,
+        drawers.clone(),
+    );
+    now(drawer.refresh()).expect("answered");
+    let row = |drawers: &Drawers| drawers.last().map(|screen| screen.rows[0].clone());
+    assert_eq!(
+        row(&drawers).map(|row| row.state == SessionState::Stopped),
+        Some(false)
+    );
+
+    // A refused join, for a stop first and for a grant after it.
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("session.attach".into(), "one_turn_grant".into()));
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    let screen = drawers.last().expect("a drawer");
+    assert_eq!(screen.problem, Some(Problem::KeptOut));
+    assert_ne!(screen.rows[0].state, SessionState::Stopped);
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("session.attach".into(), "past_ceiling".into()));
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    let screen = drawers.last().expect("a drawer");
+    assert_eq!(
+        screen.problem,
+        Some(Problem::Stopped {
+            session: plain("s1")
+        })
+    );
+    assert_eq!(screen.rows[0].state, SessionState::Stopped);
+
+    // Joined once the person approved it, the row is not marked, and follows the live view.
+    *wire.refusing_with_reason.lock().expect("the refusal") = None;
+    let opened = now(drawer.clone().pick("s1".into())).expect("answered");
+    assert!(opened.is_some());
+    assert_ne!(
+        drawers.last().expect("a drawer").rows[0].state,
+        SessionState::Stopped
+    );
+    wire.deliver(&[stop_for("s1", &["the sandbox mode"])]);
+    assert_eq!(
+        drawers.last().expect("a drawer").rows[0].state,
+        SessionState::Stopped
+    );
+    the_view_again(&wire, "s1");
+    assert_ne!(
+        drawers.last().expect("a drawer").rows[0].state,
+        SessionState::Stopped
+    );
+}
+
+/// A refusal for going past the ceiling is told in words of its own by what the request was about:
+/// a stop in a session, or a session the host will not start. A reason the phone does not read, and
+/// a refusal with none, stay the host's code.
+#[test]
+fn a_refusal_past_the_ceiling_reads_by_what_it_was_about() {
+    use crate::objects::{About, ended};
+    use bravebot_session_presenter::local::{Ended, Problem as Said};
+    let refused = |code: &str, reason: Option<&str>| {
+        Err::<(), _>(core::ClientError::Rpc {
+            code: code.to_owned(),
+            message: "for a person".to_owned(),
+            outcome: core::Outcome::Rejected,
+            reason: reason.map(str::to_owned),
+        })
+    };
+    let problem =
+        |code: &str, reason: Option<&str>, about| match ended(&refused(code, reason), about) {
+            Ended::Refused(problem) => problem,
+            other => unreachable!("{other:?}"),
+        };
+    assert_eq!(
+        problem("not_allowed", Some("past_ceiling"), About::Session("s1")),
+        Said::stopped("s1")
+    );
+    assert_eq!(
+        problem("not_allowed", Some("past_ceiling"), About::NewSession),
+        Said::PastCeilingAtStart
+    );
+    assert_eq!(
+        problem("not_allowed", Some("one_turn_grant"), About::Session("s1")),
+        Said::KeptOut
+    );
+    assert_eq!(
+        problem("not_allowed", Some("new"), About::Session("s1")),
+        Said::refused("not_allowed")
+    );
+    assert_eq!(
+        problem("not_allowed", None, About::NewSession),
+        Said::refused("not_allowed")
+    );
+    // The host gives a grant's reason only for a join, so a new session refused with it is not
+    // told as one kept out by a grant.
+    assert_eq!(
+        problem("not_allowed", Some("one_turn_grant"), About::NewSession),
+        Said::refused("not_allowed")
     );
 }
