@@ -154,7 +154,7 @@ Refused, as a compile error with the offending span named:
 |---|---|
 | `$(…)`, `` `…` `` | a command whose text is computed is a destination nobody saw; inside double quotes it is still one, and the refusal says single quotes pass it as text. Outside bypass mode this holds everywhere; in bypass mode `$(…)` is accepted as the value of an assignment in front of a program ([CMDLINE-17](#CMDLINE-17)) and refused everywhere else, and a backtick is refused everywhere, an assignment value included |
 | `<(…)`, `>(…)` | same, plus a file descriptor nobody named |
-| `$VAR`, `${…}` | the value is not in the line, so the plan is not in the line; a `$` followed by no name, brace, parenthesis, special parameter or quote (the end anchor in `grep -E "x$"`) is an ordinary character, and a literal one before a name is written `'$'` or `\$`. The refusal also says that a script using its own variables is passed whole as one single-quoted argument to `sh -c`, as the refusals for a substitution and for arithmetic do. In bypass mode only, and only in the value of an assignment in front of a program, `$NAME` and `${NAME}` are accepted ([CMDLINE-17](#CMDLINE-17)); `${X:-y}`, `${#X}`, `$1` and the like stay refused |
+| `$VAR`, `${…}` | the value is not in the line, so the plan is not in the line; a `$` followed by no name, brace, parenthesis, special parameter or quote (the end anchor in `grep -E "x$"`) is an ordinary character, and a literal one before a name is written `'$'` or `\$`. In bypass mode only, and only in the value of an assignment in front of a program, `$NAME` and `${NAME}` are accepted ([CMDLINE-17](#CMDLINE-17)); `${X:-y}`, `${#X}`, `$1` and the like stay refused |
 | `$?` | the exit status of an earlier step is not in the line; the refusal names the whole `$?` and says the run result already reports how each step ended ([RUN-13](run.md#RUN-13)) and that single quotes pass the characters as text |
 | `$$`, `$@`, `$*`, `$#`, `$-`, `$!` | no shell holds parameters between the steps of a line, so there is no value for these to stand for; the refusal names both characters and says single quotes pass the text as one argument |
 | `$'…'`, `$"…"` | a quote after a `$` asks a shell to read escapes, and escapes are not read; the refusal names the whole quoted text (to the end of the line where it is never closed, a backslash keeping the next character inside it) and says a newline comes from a file or from standard input |
@@ -198,7 +198,6 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::a_backslash_makes_the_next_character_ordinary`
 `verified-by: bravebot_agent::cmdline::a_backslash_before_a_line_break_joins_the_lines`
 `verified-by: bravebot_agent::cmdline::only_a_backslash_directly_before_a_line_break_joins_lines`
-`verified-by: bravebot_agent::cmdline::the_variable_refusal_says_to_single_quote_a_script_for_sh`
 `verified-by: bravebot_agent::exec::a_line_wrapped_with_backslashes_reaches_the_program_without_newline_arguments`
 `verified-by: bravebot_agent::cmdline::each_redirection_form_is_read_as_the_stream_it_names`
 `verified-by: bravebot_agent::cmdline::a_glob_survives_as_a_pattern_and_a_quoted_one_does_not`
