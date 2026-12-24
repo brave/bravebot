@@ -1521,7 +1521,7 @@ pub struct Config {
     /// The answer shapes the person's own command line declared with `--answer-shape`, each the
     /// name of a definition and the canonical text of a shape the SERVERS-33 grammar read. Set only
     /// by the command line, never by a settings file (`cli.md` CLI-45, `delegation.md`
-    /// DELEGATE-64).
+    /// DELEGATE-65).
     pub delegate_answers: Vec<(String, String)>,
     /// Whether swarm mode is on, from the `swarm` setting, which only the person's own file and the
     /// file `--settings` names can state. `false` leaves delegation as it was without the setting

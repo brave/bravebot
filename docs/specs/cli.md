@@ -3435,7 +3435,7 @@ planner never holds its path or its text. The shape is read and vetted before an
 is set on the definition of that name after every definition file is read, so it replaces any
 `answer:` line that definition's file declares. The definition's delegate is then sent one request
 with no tools and no servers, and its caller is shown only the driver's text of what fit the shape
-([DELEGATE-64](delegation.md#DELEGATE-64), [DELEGATE-65](delegation.md#DELEGATE-65)). The shape holds
+([DELEGATE-65](delegation.md#DELEGATE-65), [DELEGATE-66](delegation.md#DELEGATE-66)). The shape holds
 for every turn of the run, a delegate's own included.
 
 The flag is refused, with the status for an argument and before anything is sent, when no value
@@ -3444,7 +3444,7 @@ and when what it holds is not a shape the grammar reads. A name that matches no 
 run is said once as a notice and sets nothing.
 
 **Why.** A definition's own file declares a shape only where it is in the person's own
-`~/.bravebot/agents` ([delegation.md](delegation.md#DELEGATE-64)).
+`~/.bravebot/agents` ([delegation.md](delegation.md#DELEGATE-65)).
 A script that starts a run is the person's too, and has no other way to declare a shape for a
 definition it did not write. The value reaches the run from the command line, before the first
 request, and no tool argument names it, so the planner cannot set or change a shape.

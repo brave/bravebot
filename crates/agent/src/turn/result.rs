@@ -89,7 +89,7 @@ pub enum TurnError {
     LimitReached(LimitReached),
     /// Routing could not be precommitted.
     Precommit(String),
-    /// A delegate's answer did not fit the shape its definition declares (DELEGATE-64). Carries
+    /// A delegate's answer did not fit the shape its definition declares (DELEGATE-65). Carries
     /// nothing, so what its caller and the trail are told is the same whatever the answer held.
     AnswerRefused,
     /// A file operation failed or was refused.
@@ -123,7 +123,7 @@ pub enum TurnError {
 }
 
 /// What a run that delegated is told of a delegate whose answer did not fit the shape its
-/// definition declares (DELEGATE-64). Fixed: it is the same for every answer that does not fit,
+/// definition declares (DELEGATE-65). Fixed: it is the same for every answer that does not fit,
 /// so nothing the delegate wrote reaches the caller by way of it. Read by a model, so it stays in
 /// the source and out of the catalog (LOCALE-1).
 pub const ANSWER_REFUSED_SENTENCE: &str = "The delegate's answer did not fit the shape its \

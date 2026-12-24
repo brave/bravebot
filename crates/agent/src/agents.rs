@@ -121,10 +121,10 @@ enum Read {
     /// A definition whose `budget:` is not a count of tokens above zero, which is also not loaded.
     NotABudget,
     /// A definition whose `answer:` is not a shape the SERVERS-33 grammar reads, which is also not
-    /// loaded (DELEGATE-64).
+    /// loaded (DELEGATE-65).
     NotAShape,
     /// A definition declaring an `answer:` shape in a file that is not the person's own: a
-    /// plugin's or the project's (DELEGATE-64). Not loaded, since the shape decides what of a
+    /// plugin's or the project's (DELEGATE-65). Not loaded, since the shape decides what of a
     /// delegate's answer is released and only the person may decide that.
     AnswerNotOwned,
 }
@@ -265,7 +265,7 @@ fn read_definition(text: &str, origin: &str) -> Read {
         definition = definition.with_budget(tokens);
     }
 
-    // The shape its delegate's answer is read by (DELEGATE-64), kept as the canonical text the
+    // The shape its delegate's answer is read by (DELEGATE-65), kept as the canonical text the
     // reader is given. Refused whole where the grammar cannot read it, for the reason `rounds:` is:
     // its author believes the shape is in force. Whether the file may declare one at all is decided
     // by where it was read, in `owned_only`.
@@ -873,7 +873,7 @@ pub fn not_vouched_for(workspace: &Workspace, trust: &bravebot_core::trust::Trus
 /// trust map where `~/.bravebot/agents` is the project's definition directory. Those passed over
 /// are counted, except in that case, where `discover_workspace` has said what it did with each.
 /// `owned` is whether the directory is the person's own rather than a plugin's, which decides
-/// whether a definition there may declare an answer shape (DELEGATE-64).
+/// whether a definition there may declare an answer shape (DELEGATE-65).
 fn discover_home<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -984,7 +984,7 @@ fn discover_workspace<S: Sink>(
 }
 
 /// What a file read from a directory that is not the person's own turned out to be: the same,
-/// except that a definition declaring an `answer:` shape is refused (DELEGATE-64). The shape decides what of a delegate's answer reaches the planner, so it is taken only
+/// except that a definition declaring an `answer:` shape is refused (DELEGATE-65). The shape decides what of a delegate's answer reaches the planner, so it is taken only
 /// from `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own file.
 fn owned_only(read: Read) -> Read {
     match read {
@@ -2471,7 +2471,7 @@ mod tests {
         assert_eq!(read("").budget(), None);
     }
 
-    /// DELEGATE-64. An `answer:` line in the SERVERS-33 grammar is kept on the definition as the
+    /// DELEGATE-65. An `answer:` line in the SERVERS-33 grammar is kept on the definition as the
     /// canonical text of its shape, the same whatever order the file wrote it in, and a file with
     /// no such line has none. Rejects a reader that drops the key or keeps the bytes as written.
     #[test]
@@ -2495,7 +2495,7 @@ mod tests {
         assert_eq!(read("answer:\n").answer(), None);
     }
 
-    /// DELEGATE-64. An `answer:` line the grammar cannot read refuses the file, with a notice
+    /// DELEGATE-65. An `answer:` line the grammar cannot read refuses the file, with a notice
     /// naming it, since its author believes the shape is in force. Rejects a reader that loads the
     /// definition with no shape in place of the one written.
     #[test]
@@ -2539,7 +2539,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-64. A definition read from a directory that is not the
+    /// DELEGATE-65. A definition read from a directory that is not the
     /// person's own (a plugin's or the project's) is refused where it declares an answer shape,
     /// with a notice naming it, and kept where it declares none. Rejects a source filter that lets
     /// a shape through from a file the person did not write.

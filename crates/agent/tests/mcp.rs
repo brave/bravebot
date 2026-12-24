@@ -2235,7 +2235,7 @@ fn a_resumed_conversation_releases_a_result_only_under_the_declaration_it_is_sta
     }
 }
 
-/// DELEGATE-65. A delegate whose definition declares an answer shape is sent one request holding
+/// DELEGATE-66. A delegate whose definition declares an answer shape is sent one request holding
 /// no tool list and no server's tools, while its parent's own request lists the weather server's
 /// tool. Rejects sending the shaped delegate its parent's tool list, as a delegate of the planner
 /// loop is sent (DELEGATE-35), and offering it the servers its parent reached.

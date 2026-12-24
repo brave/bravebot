@@ -375,7 +375,7 @@ pub struct Definition {
     /// may not take it away.
     budget: Option<u64>,
     /// The shape its delegate's answer is read by, as the canonical text of one shape in the
-    /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-64).
+    /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-65).
     ///
     /// `None` is no shape, and no answer of its delegate is released by one. Read only from a
     /// definition in the person's own directory, which is decided where the file is read. Kept by
@@ -598,7 +598,7 @@ impl Definition {
     }
 
     /// The canonical text of the shape its delegate's answer is read by, where the person's own
-    /// definition declared one (DELEGATE-64).
+    /// definition declared one (DELEGATE-65).
     pub fn answer(&self) -> Option<&str> {
         self.answer.as_deref()
     }
@@ -1082,7 +1082,7 @@ impl Definitions {
     }
 
     /// Give the definition `name` selects the answer shape the person declared for it on the
-    /// command line (DELEGATE-64, CLI-45), replacing any its file declared. Returns whether a
+    /// command line (DELEGATE-65, CLI-45), replacing any its file declared. Returns whether a
     /// definition of that name is in the set. The shape is the canonical text of one the SERVERS-33
     /// grammar read; the name and the shape come from the person's own command line, never from a
     /// call's arguments.
@@ -1566,7 +1566,7 @@ pub struct DelegateSpec {
     /// asked.
     checkout: bool,
     /// The shape its definition gives its answer, as canonical text, where it gives one. Such a
-    /// delegate is one request with no tools and no servers (DELEGATE-65).
+    /// delegate is one request with no tools and no servers (DELEGATE-66).
     answer: Option<String>,
     /// The limits on the files it may write, read by the run that started it: those of every
     /// delegate above it and those of its own definition (DELEGATE-28).
@@ -1799,8 +1799,8 @@ impl DelegateSpec {
     }
 
     /// The shape its definition gives its answer, where it gives one: the canonical text the
-    /// shape gate reads the answer against (DELEGATE-64). A delegate with one is a single request
-    /// that holds no tools and no servers (DELEGATE-65).
+    /// shape gate reads the answer against (DELEGATE-65). A delegate with one is a single request
+    /// that holds no tools and no servers (DELEGATE-66).
     pub fn answer(&self) -> Option<&str> {
         self.answer.as_deref()
     }
@@ -3648,7 +3648,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-64: a later definition of the same name that declares no answer shape keeps the
+    /// DELEGATE-65: a later definition of the same name that declares no answer shape keeps the
     /// one the person wrote, so a project or plugin file of that name cannot take the shape away
     /// and leave a delegate whose answer is released whole.
     ///

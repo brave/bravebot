@@ -28,7 +28,7 @@ pub(super) fn finish_of<T>(
         (_, None) => Finish::Lost,
         (Ok(_), Some((took, rounds))) => Finish::Answered { took, rounds },
         // A refused typed answer has its own fixed name, so the trail counts it apart from every
-        // other failure and the caller's sentence is chosen from the name alone (DELEGATE-64).
+        // other failure and the caller's sentence is chosen from the name alone (DELEGATE-65).
         (Err(TurnError::AnswerRefused), Some((took, rounds))) => Finish::Failed {
             took,
             rounds,
@@ -82,7 +82,7 @@ impl StoppedBy {
 }
 
 /// The fixed name a [`Finish::Failed`] gives a delegate whose answer did not fit the shape its
-/// definition declares, in the trail and in the person's note (DELEGATE-64, TRACE-8).
+/// definition declares, in the trail and in the person's note (DELEGATE-65, TRACE-8).
 pub(super) const ANSWER_REFUSED: &str = "answer-refused";
 
 /// The cause a [`Finish::Failed`] names, read back from its fixed name.
@@ -1404,7 +1404,7 @@ mod tests {
         );
 
         // A refused answer's note is the catalog's sentence, and the planner reads the driver's
-        // fixed sentence for it in every language (DELEGATE-64).
+        // fixed sentence for it in every language (DELEGATE-65).
         let refused = note(failed(super::ANSWER_REFUSED, None, 1), Some((took, 1)), 1);
         assert_eq!(
             refused.0,

@@ -65360,7 +65360,7 @@ fn run_a_shaped_delegate_traced(
     }
 }
 
-/// DELEGATE-64. Two answers that do not fit, each different and one holding
+/// DELEGATE-65. Two answers that do not fit, each different and one holding
 /// printable text that reads as an instruction, give the caller the same fixed sentence and the
 /// person the same note, and each is counted once in the trail under the fixed name
 /// `answer-refused`, with no byte of either answer anywhere the caller, the person or the trail
@@ -65459,7 +65459,7 @@ fn a_parent_spawning_a_verdict(task: &str) -> Vec<String> {
     ]
 }
 
-/// DELEGATE-26, DELEGATE-65. A delegate whose definition declares an `answer:` shape and whose one
+/// DELEGATE-26, DELEGATE-66. A delegate whose definition declares an `answer:` shape and whose one
 /// request meets a 503 or a 429 on every attempt ends unavailable or rate-limited, and the caller is
 /// told that category in the driver's own sentence, as the caller of a planner loop's delegate is.
 /// Rejects the shaped request's error recorded as an internal failure, which tells the caller only
@@ -65539,7 +65539,7 @@ fn a_shaped_delegate_that_met_an_outage_or_a_limit_tells_the_caller_its_category
     }
 }
 
-/// DELEGATE-25, DELEGATE-65. The person's stop of one delegate whose definition declares an
+/// DELEGATE-25, DELEGATE-66. The person's stop of one delegate whose definition declares an
 /// `answer:` shape ends its one request while the service holds the reply. The trail records it as
 /// stopped, the person's note says it was stopped, and the caller is told the person stopped it.
 /// Rejects a shaped request the person's stop does not reach, which waits for the held reply and
@@ -65616,7 +65616,7 @@ fn stopping_a_shaped_delegate_ends_its_request_and_is_recorded_as_stopped() {
     );
 }
 
-/// DELEGATE-65. A delegate whose definition declares an `answer:` shape and a round
+/// DELEGATE-66. A delegate whose definition declares an `answer:` shape and a round
 /// limit of 1, and whose answer fits, is recorded as having answered after 0 rounds: its one
 /// request runs no tool calls, so it makes no round. Rejects the request counted as a round, which
 /// meets the limit and records a fitting answer as one that may not be finished.
@@ -65673,7 +65673,7 @@ fn a_fitting_answer_of_a_shaped_delegate_with_a_round_limit_of_one_is_recorded_a
     );
 }
 
-/// DELEGATE-22, DELEGATE-65. A delegate whose definition declares an `answer:` shape and names a
+/// DELEGATE-22, DELEGATE-66. A delegate whose definition declares an `answer:` shape and names a
 /// model that the service answers with another says so, by the definition's name and the model it
 /// named, as a planner loop's delegate does. Rejects a shaped request whose answering model is not
 /// compared with the one its definition named.
@@ -65760,7 +65760,7 @@ fn seeded_verdict(task: &str) -> bravebot_agent::delegate::Seeded {
     seeded
 }
 
-/// TURN-8, DELEGATE-65. A delegate whose definition declares an `answer:` shape presents the key
+/// TURN-8, DELEGATE-66. A delegate whose definition declares an `answer:` shape presents the key
 /// from the source the turn lent it on its one request, so the request is counted with the turn's.
 /// Rejects a shaped request that takes the key from the configuration itself, which asks the lent
 /// source nothing.
@@ -65826,7 +65826,7 @@ fn the_delegates_requests<'a>(requests: &'a [String], task: &str) -> Vec<&'a Str
         .collect()
 }
 
-/// DELEGATE-65. A delegate whose definition declares an `answer:` shape sends one request and no
+/// DELEGATE-66. A delegate whose definition declares an `answer:` shape sends one request and no
 /// round after it, even where its reply asks for a tool. Rejects running such a definition through
 /// the planner loop, which answers the tool call with a second request.
 #[test]
@@ -65843,7 +65843,7 @@ fn a_delegate_with_an_answer_shape_sends_one_request() {
     );
 }
 
-/// DELEGATE-64, LABEL-8. A shaped delegate started by a planner that was shown a program's output
+/// DELEGATE-65, LABEL-8. A shaped delegate started by a planner that was shown a program's output
 /// answers from a private context, so the gate's text reaches the planner trusted and still
 /// private. Rejects an answer call that drops the private content the task's writer held
 /// (`Policy::within`), which would release the answer as public.
@@ -65936,7 +65936,7 @@ fn a_shaped_delegate_of_a_private_planner_answers_private() {
     );
 }
 
-/// DELEGATE-64, DELEGATE-65. An answer that fits reaches the caller as the driver's text from the
+/// DELEGATE-65, DELEGATE-66. An answer that fits reaches the caller as the driver's text from the
 /// shape gate. Rejects handing the caller the delegate's own reply in place of the reader's text.
 #[test]
 fn a_fitting_answer_reaches_the_caller_as_the_gates_text() {
@@ -65962,7 +65962,7 @@ fn a_fitting_answer_reaches_the_caller_as_the_gates_text() {
     );
 }
 
-/// DELEGATE-64, DELEGATE-65. An answer that does not fit, including printable text that reads as
+/// DELEGATE-65, DELEGATE-66. An answer that does not fit, including printable text that reads as
 /// an instruction, does not reach the caller. Rejects passing a refused answer through as the
 /// report.
 #[test]
@@ -66026,7 +66026,7 @@ fn delegate_approvals(sink: &RecordingSink) -> Vec<String> {
         .collect()
 }
 
-/// DELEGATE-7, DELEGATE-65. A delegate whose kinds include a definition with
+/// DELEGATE-7, DELEGATE-66. A delegate whose kinds include a definition with
 /// an answer shape may start one, and that start takes a place under the turn's ceiling: under a
 /// ceiling of two the coordinator's first verdict runs, as one request through the shape gate, and
 /// its second is refused as the tree being full. Rejects a shaped delegate that skips the gate's
@@ -66145,7 +66145,7 @@ fn a_delegate_may_start_a_shaped_delegate_and_it_counts_against_the_ceiling() {
     );
 }
 
-/// DELEGATE-65. A spawn of a definition with an answer shape puts no question to the
+/// DELEGATE-66. A spawn of a definition with an answer shape puts no question to the
 /// person: under a confirmer that refuses every question it still runs and its answer reaches the
 /// caller. Rejects a per-call approval added in front of such a spawn.
 #[test]
@@ -66205,7 +66205,7 @@ fn a_shaped_delegate_starts_with_nobody_asked() {
     );
 }
 
-/// CLI-45, DELEGATE-64. A shape the person's command line declared for a definition whose file
+/// CLI-45, DELEGATE-65. A shape the person's command line declared for a definition whose file
 /// declares none makes that definition answer once through the shape gate, and a name that matches
 /// no definition is said and changes nothing. Rejects a run that ignores `delegate_answers`, which
 /// runs the definition through the planner loop and hands its reply over whole.
@@ -66444,7 +66444,7 @@ fn a_shape_from_the_command_line_holds_for_a_delegate_a_coordinator_starts() {
     );
 }
 
-/// DELEGATE-65. Two calls of one definition send a byte-identical system message, so the prompt
+/// DELEGATE-66. Two calls of one definition send a byte-identical system message, so the prompt
 /// cache serves it. Rejects putting anything that varies per call (an id, the task) in it.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]

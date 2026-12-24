@@ -323,7 +323,7 @@ fn a_plugin_definition_is_listed_as_a_home_definition_is() {
     assert!(definitions.iter().any(|d| d.name() == "shared"));
 }
 
-/// DELEGATE-64: a plugin's definition that declares an answer shape is not
+/// DELEGATE-65: a plugin's definition that declares an answer shape is not
 /// loaded, and the notice names the file, while the same file in the person's own
 /// `~/.bravebot/agents` loads with its shape. The shape decides what of a delegate's answer is
 /// released, so only the person's own file may declare one. Rejects discovery that reads a shape

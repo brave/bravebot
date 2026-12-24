@@ -54,7 +54,7 @@ fn a_session_of_the_account_is_begun_only_where_a_session_begins() {
         // task built for one turn.
         ("crates/agent/src/turn/task.rs", 1),
         // A delegate whose definition declares an answer shape sends its one request outside a
-        // task, so it begins its own session there, as a task does (DELEGATE-65).
+        // task, so it begins its own session there, as a task does (DELEGATE-66).
         ("crates/agent/src/delegate.rs", 1),
         // A plain or background session, where it is assembled.
         ("crates/cli/src/plain.rs", 1),

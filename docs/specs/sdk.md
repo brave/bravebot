@@ -250,7 +250,7 @@ The option `answerShapes` maps a delegate definition's name to the path of a fil
 shape. Each entry becomes one `--answer-shape name=path` ([CLI-45](cli.md#CLI-45)), in the order
 given. That definition's delegate is then sent one request with no tools and no servers, and the
 caller is shown only the driver's text of what fit the shape
-([DELEGATE-64](delegation.md#DELEGATE-64), [DELEGATE-65](delegation.md#DELEGATE-65)). An empty map,
+([DELEGATE-65](delegation.md#DELEGATE-65), [DELEGATE-66](delegation.md#DELEGATE-66)). An empty map,
 a value that is not a map, an empty name or path, a name or path that starts with `-`, and a name
 holding `=` are refused before any process is started.
 

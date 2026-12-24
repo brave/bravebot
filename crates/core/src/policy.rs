@@ -3438,7 +3438,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// Record that the person's own definition `definition` declares the shape its delegate's
-    /// answer is read by, so one answer may be read by it (DELEGATE-64). Called only by the
+    /// answer is read by, so one answer may be read by it (DELEGATE-65). Called only by the
     /// session, only where the definition holds a shape, which is read only from the person's own
     /// directory. Bound to the definition's name, and spent by one answer.
     pub fn endorse_delegate_answer(&mut self, definition: &str) {
@@ -3446,7 +3446,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// Read the answer a delegate of the definition `definition` wrote against the shape the
-    /// person declared in that definition, and give the caller what fits (DELEGATE-64).
+    /// person declared in that definition, and give the caller what fits (DELEGATE-65).
     ///
     /// A promotion road of its own (LABEL-8), the sibling of [`Policy::read_a_shaped_result`]. The
     /// grant this consumes was minted from the person's definition, so it is the definition that
@@ -19582,7 +19582,7 @@ five
         );
     }
 
-    /// DELEGATE-64. A delegate's answer is read by the shape its definition declares only through
+    /// DELEGATE-65. A delegate's answer is read by the shape its definition declares only through
     /// the grant minted for that definition: no grant, a grant for another definition, and a grant
     /// of the MCP kind for the same name are each refused and the reader is not called. Rejects a
     /// gate that reads without the grant, or that spends a grant minted for a server's result.
@@ -19622,7 +19622,7 @@ five
         );
     }
 
-    /// DELEGATE-64. What the reader wrote of an answer is trusted and keeps
+    /// DELEGATE-65. What the reader wrote of an answer is trusted and keeps
     /// the confidentiality the answer had, so an answer written in a private context stays private
     /// and one written in a public context is public. An answer the reader returns nothing for
     /// releases nothing. Rejects a gate that releases at `(T,pub)` whatever the context held, one
@@ -19670,7 +19670,7 @@ five
         }));
     }
 
-    /// DELEGATE-64. The trail entry for a delegate's answer records how many
+    /// DELEGATE-65. The trail entry for a delegate's answer records how many
     /// outcomes the definition's shape allows, the same number whether the answer fit or not.
     /// Rejects an entry that leaves the count out or writes a count taken from the answer.
     #[test]

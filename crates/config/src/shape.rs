@@ -440,7 +440,7 @@ mod tests {
         serde_json::from_str(text).expect("json")
     }
 
-    /// DELEGATE-64. The outcome count of a shape is the product of what each field allows, read
+    /// DELEGATE-65. The outcome count of a shape is the product of what each field allows, read
     /// from the shape alone. Rejects a sum in place of the product and an enum counted by bytes.
     #[test]
     fn the_outcomes_of_a_shape_are_the_product_of_its_fields() {

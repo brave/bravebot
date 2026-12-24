@@ -60,7 +60,7 @@ lands.
 |---|---|
 | Tools | its parent's list, as built when the delegate was spawned ([DELEGATE-35](#DELEGATE-35)); what it may call is what its capabilities reach, and a way to delegate only above the bottom of the tree. A call outside that is refused at dispatch |
 | Memory | none of its parent's exchange: it begins with the task it was given, and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
-| Conversation | a loop of its own, bounded; one request with no tools and no servers where its definition declares an answer shape ([DELEGATE-65](#DELEGATE-65)) |
+| Conversation | a loop of its own, bounded; one request with no tools and no servers where its definition declares an answer shape ([DELEGATE-66](#DELEGATE-66)) |
 | Reads | whatever its capabilities and the paths a person vouched for allow |
 | Writes | files, each shown to a person first, and slots in a quarantine of its own |
 
@@ -1273,7 +1273,7 @@ sent, and `brief_for` builds it.
 
 A delegate whose definition declares an `answer` shape is the exception to this clause. It is sent
 no tool list and not the parent's system message, and its own prefix is the same on every call of
-its definition ([DELEGATE-65](#DELEGATE-65)).
+its definition ([DELEGATE-66](#DELEGATE-66)).
 
 The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
 may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
@@ -1443,7 +1443,7 @@ picking from a list whose order had stopped being true.
 
 A definition of the person's own may also hold `answer:`, the shape its delegate's answer must fit.
 It narrows too: such a delegate holds no tools and no servers and is sent one request
-([DELEGATE-64](#DELEGATE-64), [DELEGATE-65](#DELEGATE-65)).
+([DELEGATE-65](#DELEGATE-65), [DELEGATE-66](#DELEGATE-66)).
 
 A definition may then name `tools:`, and that is a narrowing and only a narrowing. What it selects
 is intersected with its kind's reach and with the parent's own set, so the intersection

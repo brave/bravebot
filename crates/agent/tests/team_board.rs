@@ -1176,6 +1176,7 @@ fn a_resumed_board_does_not_start_a_finished_task_whose_report_was_not_kept() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,

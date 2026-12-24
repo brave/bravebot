@@ -1133,7 +1133,7 @@ pub fn run(
     };
 
     // A definition that declares an `answer:` shape is asked once, with no tools and no servers,
-    // and its answer reaches the caller only through the shape gate (DELEGATE-65, DELEGATE-64).
+    // and its answer reaches the caller only through the shape gate (DELEGATE-66, DELEGATE-65).
     // Decided from the person's own definition file, never from anything the delegate read.
     if let Some(shape) = seeded.spec.answer() {
         let mut notices = Vec::new();
@@ -1160,7 +1160,7 @@ pub fn run(
             // A round is a reply whose tool calls were run, and this request offers none, so the
             // count is the one a planner loop's delegate answering its first request records.
             // Counted as 1 it would meet a definition's `rounds: 1` and mark a fitting answer as
-            // one that used its whole bound (DELEGATE-65).
+            // one that used its whole bound (DELEGATE-66).
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
@@ -1327,7 +1327,7 @@ fits it.";
 
 /// The system message of a delegate that answers in a declared shape: [`ANSWER_ONCE`], the
 /// definition's body and the shape. Built from the definition alone, so every call of one
-/// definition sends the same bytes here and the prompt cache serves them (DELEGATE-65).
+/// definition sends the same bytes here and the prompt cache serves them (DELEGATE-66).
 fn answer_once_prompt(body: &str, shape: &str) -> String {
     format!("{ANSWER_ONCE}{}\n\nThe shape:\n{shape}", standing(body))
 }
@@ -1343,9 +1343,9 @@ impl Drop for SetOnDrop<'_> {
 }
 
 /// Ask a delegate whose definition declares an `answer:` shape for its answer: one request with no
-/// tool list and no servers, and no round after it (DELEGATE-65). The reply is labelled from the
+/// tool list and no servers, and no round after it (DELEGATE-66). The reply is labelled from the
 /// delegate's context and read only through [`read_typed_answer`], which is the one label
-/// decision this call makes beyond the transport's (DELEGATE-64).
+/// decision this call makes beyond the transport's (DELEGATE-65).
 #[expect(
     clippy::too_many_arguments,
     reason = "each is a separate input the request needs"
@@ -1374,7 +1374,7 @@ fn answer_once(
     routing.insert_trusted("task", spec.task().to_string());
     // The one capability the send needs, the way a side call's policy holds it (images.rs,
     // chatgpt.rs). It is not a tool: the request carries no tool list, so the delegate can call
-    // nothing (DELEGATE-65).
+    // nothing (DELEGATE-66).
     let mut policy = Policy::begin(
         routing,
         bravebot_core::policy::ReleasePlan::new(),
@@ -1393,7 +1393,7 @@ fn answer_once(
         bravebot_aichat::protocol::Message::user(spec.task().to_string()),
     ];
     // No tools and no servers: `ChatRequest::new` leaves the tool list empty and nothing below
-    // adds one, and no server session is passed here (DELEGATE-65).
+    // adds one, and no server session is passed here (DELEGATE-66).
     let request = bravebot_aichat::protocol::ChatRequest::new(model, messages).with_effort(effort);
     let session = crate::chatgpt::AccountSession::begin_with(effort);
     let mut spending = premium_key.map(crate::shared::Spending::new);
@@ -1454,7 +1454,7 @@ fn answer_once(
     let report =
         read_typed_answer(&mut policy, spec.definition(), Some(shape), &answer).map_err(|_| {
             // Every refusal is the one variant, which carries nothing, so the caller's sentence
-            // and the trail's cause are the same whatever the answer held (DELEGATE-64).
+            // and the trail's cause are the same whatever the answer held (DELEGATE-65).
             TurnError::AnswerRefused
         })?;
     let budgeted_tokens = usage.prompt_tokens + usage.completion_tokens;
@@ -1488,7 +1488,7 @@ fn typed_answer_heading(definition: &str) -> String {
 }
 
 /// The one road by which a delegate's answer reaches its caller through a shape the person
-/// declared in its definition (DELEGATE-64).
+/// declared in its definition (DELEGATE-65).
 ///
 /// `definition` is the delegate's definition, and its `answer:` shape is the person's own, since
 /// the file was refused where it is not ([`crate::agents`]). `answer` is what the delegate wrote,
@@ -1572,7 +1572,7 @@ mod tests {
         .with_answer(r#"{"verdict":{"type":"enum","values":["pass","fail"]}}"#)
     }
 
-    /// DELEGATE-64. An answer that fits the shape the definition declares is released as the
+    /// DELEGATE-65. An answer that fits the shape the definition declares is released as the
     /// driver's own text of it, trusted and at the confidentiality the answer had. Rejects a
     /// release of the delegate's own bytes in place of what the reader wrote.
     #[test]
@@ -1602,7 +1602,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-64. An answer holding printable text that reads as an instruction is refused,
+    /// DELEGATE-65. An answer holding printable text that reads as an instruction is refused,
     /// whether it looks like it fits (an enum field holding the instruction) or does not fit at
     /// all, and no part of it is released or written to the trail. Rejects a gate that releases an
     /// answer whatever the reader said, and one that writes the answer into its trail line.
@@ -1634,7 +1634,7 @@ mod tests {
         }
     }
 
-    /// DELEGATE-64, LABEL-8. The answer of a delegate whose context met
+    /// DELEGATE-65, LABEL-8. The answer of a delegate whose context met
     /// untrusted private content is labelled `(U,priv)`. A fitting one comes back as the reader's
     /// text only, trusted and still private; one that does not fit releases nothing and stays at
     /// `(U,priv)` in the trail. The trail entry names how many outcomes the shape allows.
@@ -1684,7 +1684,7 @@ mod tests {
         }
     }
 
-    /// DELEGATE-64. A definition that declares no shape releases nothing by this road.
+    /// DELEGATE-65. A definition that declares no shape releases nothing by this road.
     #[test]
     fn a_definition_without_a_shape_releases_no_answer_by_one() {
         let mut sink = bravebot_core::event::RecordingSink::new();

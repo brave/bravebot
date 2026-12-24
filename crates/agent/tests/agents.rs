@@ -232,7 +232,7 @@ fn a_definition_in_a_vouched_for_project_is_selectable() {
     );
 }
 
-/// DELEGATE-64. A definition in a vouched-for project's `.bravebot/agents` that declares an
+/// DELEGATE-65. A definition in a vouched-for project's `.bravebot/agents` that declares an
 /// `answer` shape is not loaded by the discovery a session runs, and the notice names the file and
 /// says a shape is read only from the person's own directory. A definition beside it with no shape
 /// loads, so the refusal is the shape's and not the directory's.
