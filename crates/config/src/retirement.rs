@@ -140,6 +140,7 @@ mod tests {
         }
     }
 
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn blank_config() -> Config {
         Config::from_lookup(complete_env).expect("a configured environment")
     }
