@@ -96,6 +96,7 @@ pub use settings::{
 pub mod bedrock;
 pub mod import;
 pub mod provider;
+pub mod retirement;
 
 include!(concat!(env!("OUT_DIR"), "/baked.rs"));
 
