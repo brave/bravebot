@@ -146,17 +146,23 @@ fn a_session_whose_model_is_not_in_the_schedule_says_nothing_about_one() {
     std::fs::create_dir_all(&root).expect("create");
     let workspace = Workspace::new(&root).expect("a workspace");
     let mut config = a_config_needing_no_sign_in();
+    let settings = bravebot_config::Settings::parse(
+        r#"{"provider": {"openai": {
+            "env": ["OPENAI_API_KEY"],
+            "models": {"gpt-4o": {}, "gpt-5": {}}
+        }}}"#,
+    );
+    config.providers = settings.providers().to_vec();
+    // The table holds no row for this one.
+    config.default_model = "openai/gpt-5".to_string();
 
     let begun = begun_with(&mut config, &workspace, None);
-    let row = bravebot_config::retirement::retirement_for("openai", "gpt-4o")
-        .expect("the table's own row");
-    let said = bravebot_agent::report::scheduled_retirement_notice(&row);
     assert!(
         begun
             .session
             .transcript
             .iter()
-            .all(|entry| entry.text != said),
-        "a session with no scheduled model said one anyway"
+            .all(|entry| !entry.text.contains("is scheduled to retire on")),
+        "a session whose model is not in the table said a retirement notice anyway"
     );
 }
