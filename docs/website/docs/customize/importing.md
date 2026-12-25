@@ -157,8 +157,11 @@ another host should not be sent to Anthropic's. In that last case the command is
 `"env": ["VAR"]`. A key the source holds itself is asked about on its own question, which names the host
 it would be sent to and says it is kept in plain text; the key is never shown. Declining writes the
 entry reading the variable opencode reads for it, such as `OPENROUTER_API_KEY`, and says to export it.
-A `{file:path}` key is not followed, and neither is a substitution inside a longer value, such as
-`Bearer {env:TOKEN}`: that entry is named as left.
+A whole-value `{file:path}` key is written as `options.keyFile`, with `~` expanded, and the file is
+not read during the import. A path that is not absolute after that is a declined key, and the line
+names the path. A substitution inside a longer value, such as `Bearer {env:TOKEN}` or
+`{env:HOST}/v1`, is named as left. A whole-value `{env:NAME}` in `baseURL` is written as that
+`baseURL` and resolved when a request needs the host.
 
 **What is never imported**: commands, permissions, hooks and MCP servers. A command such as
 `apiKeyHelper` is never run, and what it holds is never read. What was found and cannot be

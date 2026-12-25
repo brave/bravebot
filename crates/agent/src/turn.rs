@@ -877,12 +877,30 @@ pub fn discover_subscription(
     egress: &Egress,
     model: Option<&str>,
 ) -> Option<crate::PremiumKey> {
-    let asked_for = model.unwrap_or(&config.default_model);
+    let resolved;
+    let asked_for = match model {
+        Some(named) => named,
+        None => {
+            resolved = config.default_model_now();
+            resolved.as_str()
+        }
+    };
     if !crate::backend::Backend::select(config, egress, asked_for).spends_a_subscription() {
         return None;
     }
 
     crate::PremiumKey::held(config)
+}
+
+/// The model the next request is asked of: the one this turn is on, or the configured model read
+/// again where nobody named one.
+///
+/// A whole-value `{env:NAME}` default resolves to the variable's value. The roster is adopted for
+/// that id, so a trusted picture is checked against it too (BACKEND-80).
+fn model_in_force(config: &Config, turn_model: Option<&str>) -> String {
+    turn_model
+        .map(str::to_string)
+        .unwrap_or_else(|| config.default_model_now())
 }
 
 /// Take what a loaded skill's file asks its rounds to run as, and say what changed.
@@ -909,7 +927,13 @@ fn adopt(
     // The name as the file wrote it, in every line below, since that is what its author typed.
     if let Some(written) = runs_as.model.as_deref() {
         let resolved = config.model_named(written);
-        if let Some(definition) = pinned_by {
+        if bravebot_config::provider::env_reference(written).is_some() {
+            said.push(t!(
+                skill_model_is_a_variable,
+                skill = skill,
+                model = written
+            ));
+        } else if let Some(definition) = pinned_by {
             if turn_model.as_deref() != Some(resolved.as_str()) {
                 said.push(t!(
                     skill_model_kept_for_definition,
@@ -942,7 +966,12 @@ fn adopt(
                 skill = skill,
                 model = written
             ));
-        } else if turn_model.as_deref().unwrap_or(&config.default_model) != resolved {
+        } else if turn_model
+            .as_deref()
+            .map(str::to_string)
+            .unwrap_or_else(|| config.default_model_now())
+            != resolved
+        {
             said.push(t!(skill_asks_a_model, skill = skill, model = written));
             *turn_model = Some(resolved);
         }
@@ -955,7 +984,14 @@ fn adopt(
         // ChatGPT account is sent the level its session began with for all of it, or none where a
         // model has refused a level, so a skill's level changes nothing there, and saying it would be
         // asking for what is not going to happen (CHATGPT-10).
-        let asked_of = turn_model.as_deref().unwrap_or(&config.default_model);
+        let owned;
+        let asked_of = match turn_model.as_deref() {
+            Some(named) => named,
+            None => {
+                owned = config.default_model_now();
+                owned.as_str()
+            }
+        };
         if config.chatgpt_model(asked_of).is_some() {
             said.push(t!(
                 skill_effort_kept_for_account,
@@ -4915,7 +4951,8 @@ where
         let round = Phase::of_round(state.steps);
         reporter.phase(round);
 
-        let model = state.turn_model.as_deref().unwrap_or(&config.default_model);
+        let resolved = model_in_force(config, state.turn_model.as_deref());
+        let model = resolved.as_str();
         // The level lowered for this one request after a reply that thought until the ceiling,
         // and the turn's own otherwise (TURN-7). Taken, so the request after it is sent the
         // turn's level; `state.effort` is never changed by it.
@@ -6267,12 +6304,10 @@ where
                             if reference.label.is_trusted()
                                 && bravebot_core::vetting::roster_takes(
                                     media,
-                                    config.listed_inputs(
-                                        state
-                                            .turn_model
-                                            .as_deref()
-                                            .unwrap_or(&config.default_model),
-                                    ),
+                                    config.listed_inputs(&model_in_force(
+                                        config,
+                                        state.turn_model.as_deref(),
+                                    )),
                                 )
                                 && let Ok(picture) = policy.promote_trusted_picture(
                                     &reference.slot,

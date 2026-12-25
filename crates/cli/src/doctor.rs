@@ -666,6 +666,10 @@ fn refused_region(refused: &bravebot_config::bedrock::RefusedRegion) -> String {
 
 /// Every setting that was read and not obeyed, or not read at all, from the vetting key through the
 /// narrowing keys. The network and filesystem ones follow in their own sections.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one report walks every ignored setting in the order the person reads it"
+)]
 fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Managed) {
     let managed_file = progress::printable_path(&bravebot_config::managed_file());
     // A key that looks like configuration and does nothing, which is the one worth saying out
@@ -692,6 +696,21 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
             .filter(|_| managed.gateways().is_none()),
         refused_bedrock_endpoint,
     );
+    // A block that loaded reports its own fault beside the gateway. One that did not load has
+    // nowhere else to be named, so the report here is the only one.
+    for (id, field, fault) in settings.unloaded_value_faults() {
+        fact(
+            t!(doctor_settings_ignored),
+            format!(
+                "{}: {}",
+                progress::printable(id),
+                refused_provider_value(field, fault)
+            ),
+        );
+    }
+    if let Some(fault) = settings.model_fault() {
+        fact(t!(doctor_settings_ignored), refused_model(fault));
+    }
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
     for line in home_only_lines(settings) {
@@ -1310,6 +1329,17 @@ fn report_serving(config: &Config, ending: &mut Ending) {
             println!();
             println!("{}", crate::model::unconfigured_service(&model, &id));
         }
+        bravebot_agent::backend::Serving::ModelVariableUnset { name } => {
+            *ending = ends_on(*ending, Ending::Configuration);
+            println!();
+            println!(
+                "{}",
+                t!(
+                    backend_model_variable_unset,
+                    name = progress::printable(&name)
+                )
+            );
+        }
         bravebot_agent::backend::Serving::Configured => {}
     }
 }
@@ -1786,9 +1816,21 @@ fn aws_session_line(answer: Result<(), bravebot_agent::backend::CredentialError>
 }
 
 /// The URL `doctor` gives for a gateway's endpoint for a reply, without the userinfo a `baseURL` may
-/// state.
+/// state. A whole-value `{env:NAME}` is read from the process environment.
 fn gateway_endpoint(provider: &bravebot_config::provider::Provider) -> String {
-    bravebot_config::provider::without_userinfo(&provider.completion_url())
+    gateway_endpoint_in(provider, |name| std::env::var(name).ok())
+}
+
+/// [`gateway_endpoint`] through `lookup`. An unset variable, or a value that is not an `http` or
+/// `https` URL, is an empty endpoint: `doctor` names the field and sends nothing.
+fn gateway_endpoint_in(
+    provider: &bravebot_config::provider::Provider,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    match provider.completion_url_in(lookup) {
+        Ok(url) => bravebot_config::provider::without_userinfo(&url),
+        Err(_) => String::new(),
+    }
 }
 
 /// The URLs `doctor` gives for the Brave backend's free and premium endpoints, without the userinfo
@@ -1816,13 +1858,19 @@ fn report_gateway(provider: &bravebot_config::provider::Provider) {
     fact(t!(doctor_endpoint), gateway_endpoint(provider));
     fact(
         t!(doctor_key_name),
-        gateway_credential(provider, |name| std::env::var(name).ok()),
+        gateway_credential(provider, |name| std::env::var(name)),
     );
     // A header the block asked for and this build does not send. Worth a line, because a gateway
     // that routes on a header it never receives answers about the request rather than about the
     // line in the file, and nothing else says the line was read and dropped.
     for (name, fault) in &provider.headers_refused {
         fact(t!(doctor_settings_ignored), refused_header(name, *fault));
+    }
+    for (field, fault) in &provider.value_faults {
+        fact(
+            t!(doctor_settings_ignored),
+            refused_provider_value(*field, *fault),
+        );
     }
     if let Some(bedrock) = provider.bedrock.as_ref() {
         // A block naming no profile is on the one the `aws` it starts inherits, and asked about
@@ -1908,10 +1956,10 @@ pub(crate) fn gateway_models(provider: &bravebot_config::provider::Provider) -> 
 /// wrong field is the key itself, so neither it nor any text of the file reaches the report.
 pub(crate) fn gateway_credential(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> String {
     use bravebot_config::provider::{Credential, Source};
-    if provider.needs_google_cloud_token(&lookup) {
+    if provider.needs_google_cloud_token(|name| lookup(name).ok()) {
         return t!(doctor_gateway_token_google_cloud).to_string();
     }
     match provider.credential_as_reported(lookup) {
@@ -1929,6 +1977,36 @@ pub(crate) fn gateway_credential(
             id = progress::printable(&provider.id)
         ),
         (Credential::NotNeeded, _) => t!(doctor_gateway_token_not_needed).to_string(),
+    }
+}
+
+/// What `doctor` says about a refused top-level `model`. The reason only: the value is never said.
+///
+/// Not [`refused_provider_value`]: that sentence says the field is in the provider block, and the
+/// top-level key is not.
+pub(crate) fn refused_model(fault: bravebot_config::provider::ValueFault) -> String {
+    use bravebot_config::provider::ValueFault;
+    match fault {
+        ValueFault::Substitution => t!(doctor_model_substitution).to_string(),
+        ValueFault::Whole => t!(doctor_model_whole).to_string(),
+    }
+}
+
+/// What `doctor` says about one provider field that was refused. The field and the reason: the
+/// value is never said.
+pub(crate) fn refused_provider_value(
+    field: bravebot_config::provider::ValueField,
+    fault: bravebot_config::provider::ValueFault,
+) -> String {
+    use bravebot_config::provider::{ValueFault, ValueField};
+    let field = match field {
+        ValueField::ApiKey => "options.apiKey",
+        ValueField::BaseUrl => "options.baseURL",
+        ValueField::Model => "model",
+    };
+    match fault {
+        ValueFault::Substitution => t!(doctor_provider_substitution, field = field),
+        ValueFault::Whole => t!(doctor_provider_whole, field = field),
     }
 }
 
@@ -5208,13 +5286,13 @@ mod tests {
         );
 
         let from_variable = gateway_credential(&provider, |name| match name {
-            "A_TOKEN_VARIABLE" => Some("secret-from-the-environment".to_string()),
-            _ => None,
+            "A_TOKEN_VARIABLE" => Ok("secret-from-the-environment".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
         });
         assert!(!from_variable.contains("secret-from-the-environment"));
 
         // A token written into the file is found too, and is withheld on the same footing.
-        let from_file = gateway_credential(&provider, |_| None);
+        let from_file = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
         assert!(!from_file.contains("in-the-file"));
         assert_eq!(from_variable, from_file);
     }
@@ -5247,7 +5325,7 @@ mod tests {
         let provider = configured_gateway(&block(""));
 
         std::fs::write(&file, format!("{KEY}\n")).expect("a file");
-        let found = gateway_credential(&provider, |_| None);
+        let found = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
         assert_eq!(found, t!(doctor_gateway_token_key_file));
 
         let mut said = vec![found];
@@ -5260,7 +5338,7 @@ mod tests {
                 Some(text) => std::fs::write(&file, text).expect("a file"),
                 None => std::fs::remove_file(&file).expect("a file to remove"),
             }
-            let line = gateway_credential(&provider, |_| None);
+            let line = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
             assert!(line.contains("options.keyFile"), "{line}");
             assert!(line.contains(reason), "{line}");
             assert_ne!(line, t!(doctor_gateway_token_key_file), "{line}");
@@ -5270,7 +5348,9 @@ mod tests {
         std::fs::write(&file, format!("{KEY}\n")).expect("a file");
         let with_variable = configured_gateway(&block(r#""env": ["A_TOKEN_VARIABLE"],"#));
         let from_variable = gateway_credential(&with_variable, |name| {
-            (name == "A_TOKEN_VARIABLE").then(|| "placeholder-variable-text".to_string())
+            (name == "A_TOKEN_VARIABLE")
+                .then(|| "placeholder-variable-text".to_string())
+                .ok_or(std::env::VarError::NotPresent)
         });
         assert_eq!(from_variable, t!(doctor_gateway_token));
         said.push(from_variable);
@@ -5315,8 +5395,8 @@ mod tests {
         );
 
         assert_ne!(
-            gateway_credential(&provider, |_| None),
-            gateway_credential(&provider, |_| Some("anything".to_string()))
+            gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent)),
+            gateway_credential(&provider, |_| Ok("anything".to_string()))
         );
     }
 
@@ -5338,11 +5418,11 @@ mod tests {
         );
 
         assert_eq!(
-            gateway_credential(&needs_none, |_| None),
+            gateway_credential(&needs_none, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_not_needed)
         );
         assert_eq!(
-            gateway_credential(&names_one, |_| None),
+            gateway_credential(&names_one, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "gw")
         );
     }
@@ -5355,14 +5435,14 @@ mod tests {
             r#"{"provider": {"google-vertex": {"options": {"project": "example-project-1"}}}}"#,
         );
         assert_eq!(
-            gateway_credential(&project, |_| None),
+            gateway_credential(&project, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_google_cloud)
         );
         let express = configured_gateway(
             r#"{"provider": {"google-vertex": {"env": ["GOOGLE_API_KEY"], "options": {}}}}"#,
         );
         assert_eq!(
-            gateway_credential(&express, |_| None),
+            gateway_credential(&express, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "google-vertex")
         );
     }
@@ -5375,13 +5455,13 @@ mod tests {
     fn doctor_reports_a_bare_express_block_as_missing_a_key_as_status_does() {
         let bare = configured_gateway(r#"{"provider": {"google-vertex": {}}}"#);
         assert_eq!(
-            gateway_credential(&bare, |_| None),
+            gateway_credential(&bare, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "google-vertex")
         );
         let mut stored = configured_gateway(r#"{"provider": {"google-vertex": {}}}"#);
         stored.stored_key = Some(bravebot_config::Secret::new("placeholder-stored-key"));
         assert_eq!(
-            gateway_credential(&stored, |_| None),
+            gateway_credential(&stored, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_stored)
         );
     }
@@ -5392,7 +5472,7 @@ mod tests {
     fn a_known_gateway_naming_no_credential_is_reported_as_missing_one() {
         let bare = configured_gateway(r#"{"provider": {"openai": {}}}"#);
         assert_eq!(
-            gateway_credential(&bare, |_| None),
+            gateway_credential(&bare, |_| Err(std::env::VarError::NotPresent)),
             t!(doctor_gateway_token_absent, id = "openai")
         );
     }
@@ -5451,6 +5531,106 @@ mod tests {
         );
     }
 
+    /// BACKEND-80: a substitution inside a longer `apiKey` or `model` is reported by the field and
+    /// the reason, and the value is not in the line.
+    #[test]
+    fn a_refused_provider_value_is_reported_by_field_and_never_by_value() {
+        let provider = configured_gateway(
+            r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": "Bearer {env:SECRET_TOKEN}"
+            }}}}"#,
+        );
+        let (field, fault) = provider.value_faults[0];
+        let line = refused_provider_value(field, fault);
+        assert!(line.contains("options.apiKey"), "{line}");
+        assert!(
+            !line.contains("SECRET_TOKEN") && !line.contains("Bearer"),
+            "{line}"
+        );
+        let settings = bravebot_config::Settings::parse(r#"{"model": "gpt-{env:SECRET_MODEL}"}"#);
+        assert_eq!(
+            settings.model_fault(),
+            Some(bravebot_config::provider::ValueFault::Substitution)
+        );
+        assert!(settings.model().is_none());
+        let model_line = refused_model(bravebot_config::provider::ValueFault::Substitution);
+        assert!(
+            model_line.contains("inside a longer one") && !model_line.contains("SECRET_MODEL"),
+            "{model_line}"
+        );
+        let whole_model = bravebot_config::Settings::parse(r#"{"model": "{file:/x}"}"#);
+        assert_eq!(
+            whole_model.model_fault(),
+            Some(bravebot_config::provider::ValueFault::Whole)
+        );
+        let whole_line = refused_model(bravebot_config::provider::ValueFault::Whole);
+        assert!(
+            whole_line.contains("does not read") && !whole_line.contains("/x"),
+            "a whole-value file reference named the wrong reason: {whole_line}"
+        );
+
+        let dropped = bravebot_config::Settings::parse(
+            r#"{"provider": {"gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1"}}}}"#,
+        );
+        assert!(dropped.providers().is_empty());
+        let faults = dropped.provider_value_faults();
+        assert!(
+            faults.iter().any(|(id, field, _)| {
+                id == "gone" && *field == bravebot_config::provider::ValueField::BaseUrl
+            }),
+            "{faults:?}"
+        );
+        let line = refused_provider_value(faults[0].1, faults[0].2);
+        assert!(
+            line.contains("options.baseURL") && !line.contains("SECRET_HOST"),
+            "{line}"
+        );
+        assert!(
+            line.contains("inside a longer one"),
+            "an embedded reference named the wrong reason: {line}"
+        );
+
+        let whole = bravebot_config::Settings::parse(
+            r#"{"provider": {"gone": {"options": {"baseURL": "{file:/x}"}}}}"#,
+        );
+        let faults = whole.provider_value_faults();
+        let line = refused_provider_value(faults[0].1, faults[0].2);
+        assert!(
+            line.contains("options.baseURL") && line.contains("does not read"),
+            "a whole-value file reference named the wrong reason: {line}"
+        );
+
+        // A block that loads names its fault beside the gateway. The settings report is the
+        // blocks that did not load.
+        let loaded = bravebot_config::Settings::parse(
+            r#"{"provider": {"gw": {"options": {
+                "baseURL": "https://example.invalid/v1",
+                "apiKey": "Bearer {env:SECRET_TOKEN}"
+            }}, "gone": {"options": {"baseURL": "https://{env:SECRET_HOST}/v1"}}}}"#,
+        );
+        assert_eq!(loaded.providers().len(), 1);
+        assert_eq!(loaded.providers()[0].value_faults.len(), 1);
+        let reported = loaded.unloaded_value_faults();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert_eq!(reported[0].0, "gone");
+        assert_eq!(
+            reported[0].1,
+            bravebot_config::provider::ValueField::BaseUrl
+        );
+
+        let marked = bravebot_config::Settings::parse(
+            "{\"provider\": {\"go\\u001bne\": {\"options\": {\"baseURL\": \"https://{env:SECRET_HOST}/v1\"}}}}",
+        );
+        let (id, field, fault) = &marked.provider_value_faults()[0];
+        let shown = format!(
+            "{}: {}",
+            progress::printable(id),
+            refused_provider_value(*field, *fault)
+        );
+        assert!(shown.contains('␛') && !shown.contains('\u{1b}'), "{shown}");
+    }
+
     /// CRED-25: a key `bravebot auth login gateway` stored is named as stored, since neither the
     /// environment nor the settings file shows it, and is withheld like any other. A variable the
     /// block names is sent before it, and is what the report then names.
@@ -5464,11 +5644,11 @@ mod tests {
         );
         provider.stored_key = Some(bravebot_config::Secret::new("placeholder-stored-key"));
 
-        let stored = gateway_credential(&provider, |_| None);
+        let stored = gateway_credential(&provider, |_| Err(std::env::VarError::NotPresent));
         assert_eq!(stored, t!(doctor_gateway_token_stored));
         assert!(!stored.contains("placeholder-stored-key"));
         assert_eq!(
-            gateway_credential(&provider, |_| Some("from-the-environment".to_string())),
+            gateway_credential(&provider, |_| Ok("from-the-environment".to_string())),
             t!(doctor_gateway_token)
         );
     }
@@ -5992,6 +6172,22 @@ mod tests {
             gateway_endpoint(&provider),
             "https://api.anthropic.com/v1/messages"
         );
+    }
+
+    /// A whole-value `{env:NAME}` host is the URL `doctor` names, and an unset variable is an empty
+    /// endpoint. The regression it rejects is printing the braces, or a URL when the variable holds
+    /// nothing.
+    #[test]
+    fn doctor_resolves_a_variable_host_and_leaves_an_unset_one_blank() {
+        let provider = configured_gateway(
+            r#"{"provider": {"gw": {"options": {"baseURL": "{env:CHOSEN_HOST}"}}}}"#,
+        );
+        assert_eq!(
+            gateway_endpoint_in(&provider, |name| (name == "CHOSEN_HOST")
+                .then(|| "https://user:sk-live-secret@gateway.invalid/v1".to_string())),
+            "https://gateway.invalid/v1/chat/completions"
+        );
+        assert_eq!(gateway_endpoint_in(&provider, |_| None), "");
     }
 
     /// CLI-7: the Brave backend's endpoints are reported without userinfo, for the premium host

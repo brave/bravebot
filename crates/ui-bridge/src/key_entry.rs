@@ -66,11 +66,12 @@ impl Before {
     }
 }
 
-fn host(ready: &Ready<'_>) -> Option<String> {
+fn host(ready: &Ready<'_>, lookup: &Lookup) -> Option<String> {
     ready
         .offer
         .as_ref()
-        .map(|offer| offer.provider.host().to_string())
+        .map(|offer| offer.provider.host_in(|name| lookup(name)))
+        .filter(|host| !host.is_empty())
 }
 
 fn records(ready: &Ready<'_>) -> bool {
@@ -163,7 +164,7 @@ pub(crate) fn answer_before(target: &Target, before: &Before) -> Value {
             json!({
                 "ready": true,
                 "stored": ready.stored,
-                "host": host(&ready),
+                "host": host(&ready, &before.lookup),
                 "variable": variable,
                 "records": records(&ready),
             })

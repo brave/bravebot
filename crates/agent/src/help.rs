@@ -992,9 +992,14 @@ intro
             let headings: Vec<&str> = text
                 .lines()
                 .filter(|line| line.starts_with(&format!("{prefix}-")))
-                .map(|line| line.split(':').next().unwrap())
                 .collect();
-            assert_eq!(&headings, anchors, "{path}");
+            assert_eq!(headings.len(), anchors.len(), "{path}");
+            for (heading, anchor) in headings.iter().zip(anchors) {
+                assert!(
+                    heading.starts_with(&format!("{anchor}: ")),
+                    "{path}: {heading} is not {anchor}"
+                );
+            }
         }
     }
 

@@ -182,9 +182,9 @@ pub struct Source {
 /// The item an attribute is on ends where `rustfmt` puts its end, so nothing is counted and a
 /// bracket in a string does not matter. An item that fits on a line, a field or a `use` or a
 /// constant, ends there, at its `;` or its `,`, and so does a block that closes on the line that
-/// opens it. One that opens a block ends at the line of the same indentation that closes it, and
-/// one that wraps its arguments ends at the line that closes them. An attribute on a field must not
-/// take out the fields and the code after it.
+/// opens it. One that opens a block ends at the line of the same indentation that closes it. One
+/// that wraps its arguments ends at the line that closes them. An attribute on a field must not take
+/// out the fields and the code after it.
 pub fn code_of(text: &str) -> Source {
     let mut kept: Vec<(usize, &str)> = Vec::new();
     let mut with_gated_items: Vec<&str> = Vec::new();

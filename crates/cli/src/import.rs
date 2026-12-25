@@ -274,6 +274,10 @@ fn standing(picked: Picked) -> (Standing, Option<String>) {
             Ending::Configuration,
             crate::model::unconfigured_service(&model, &id),
         )),
+        bravebot_agent::backend::Serving::ModelVariableUnset { name } => Standing::Ended(fail(
+            Ending::Configuration,
+            t!(backend_model_variable_unset, name = printable(&name)),
+        )),
         bravebot_agent::backend::Serving::BedrockWithoutAModel => {
             Standing::Ended(fail(Ending::Configuration, crate::auth::no_bedrock_model()))
         }
@@ -911,6 +915,10 @@ fn credential<R: BufRead, W: Write>(
             }
             approved
         }
+        Key::File(path) if std::path::Path::new(&path).is_absolute() => {
+            gateway.keep_file(&path);
+            return;
+        }
         Key::File(_) => false,
         // The entry names the variable already, and the line shown with it said so.
         Key::Command => return,
@@ -1148,12 +1156,27 @@ fn shown(plan: &Plan, destination: &Path, managed: &Managed) -> Vec<String> {
                 "  {}",
                 t!(import_key_held, id = printable(&gateway.id))
             )),
-            Key::File(path) => lines.push(format!(
+            Key::File(path) if std::path::Path::new(path).is_absolute() => lines.push(format!(
                 "  {}",
                 t!(
                     import_key_file,
                     id = printable(&gateway.id),
                     path = printable(path)
+                )
+            )),
+            Key::File(path) => lines.push(format!(
+                "  {}",
+                t!(
+                    import_key_file_relative,
+                    id = printable(&gateway.id),
+                    path = printable(path),
+                    variables = printable(
+                        &gateway
+                            .variables()
+                            .pop()
+                            .or_else(|| gateway.fallback().map(str::to_string))
+                            .unwrap_or_default()
+                    )
                 )
             )),
             Key::Command => lines.push(format!(
@@ -1323,7 +1346,7 @@ fn unset_gateways<'a>(config: &'a Config, written: &[String]) -> Vec<&'a Provide
         .filter(|provider| written.contains(&provider.id))
         .filter(|provider| {
             matches!(
-                provider.credential(|name| std::env::var(name).ok()),
+                provider.credential_reading(|name| std::env::var(name)),
                 Credential::Absent
             )
         })
@@ -2242,11 +2265,10 @@ mod tests {
         assert_eq!(written(&scratch).matches("ANTHROPIC_API_KEY").count(), 1);
     }
 
-    /// IMPORT-6: a `{file:path}` credential is not followed. The shown line names the path, no
-    /// question about a key is asked, and the entry is written as a declined key is: with the
-    /// variable opencode reads for that id, and a line saying to export it.
+    /// IMPORT-6: a `{file:path}` credential is written as `options.keyFile`. The shown line names
+    /// the path, the file is not read, and no `apiKey` is written.
     #[test]
-    fn a_file_key_is_shown_by_path_and_treated_as_declined() {
+    fn a_file_key_is_shown_by_path_and_written_as_a_key_file() {
         let scratch = Scratch::new("cli-import-file-key");
         let secret = scratch.write("elsewhere/key.txt", "sk-or-in-a-file");
         scratch.write(
@@ -2269,12 +2291,37 @@ mod tests {
             "the file was read: {said}"
         );
         let file = written(&scratch);
-        assert!(file.contains(r#""env":["OPENROUTER_API_KEY"]"#), "{file}");
+        assert!(
+            file.contains("keyFile")
+                && file.contains(&secret.display().to_string().replace('\\', "\\\\")),
+            "{file}"
+        );
         assert!(
             !file.contains("apiKey") && !file.contains("sk-or-in-a-file"),
             "{file}"
         );
-        assert!(said.contains("OPENROUTER_API_KEY: export it"), "{said}");
+        assert!(!said.contains("OPENROUTER_API_KEY: export it"), "{said}");
+
+        // A relative path is declined. The plan says so, and the file names the variable.
+        let scratch = Scratch::new("cli-import-file-key-relative");
+        scratch.write(
+            ".config/opencode/opencode.json",
+            r#"{"provider": {"openrouter": {"options": {"apiKey": "{file:key.txt}"}, "models": {"z-ai/glm-4.6": {}}}}}"#,
+        );
+        let (said, _) = asked(&scratch, "y\n", &Managed::default());
+        let plan = said.split("Import this from").next().unwrap_or_default();
+        assert!(
+            plan.contains("not absolute")
+                && plan.contains("OPENROUTER_API_KEY")
+                && plan.contains("key.txt"),
+            "{plan}"
+        );
+        assert!(!said.contains("written as options.keyFile"), "{said}");
+        let file = written(&scratch);
+        assert!(
+            !file.contains("keyFile") && file.contains("OPENROUTER_API_KEY"),
+            "{file}"
+        );
     }
 
     /// IMPORT-7: the import adds and replaces nothing, and a name already set is shown as left.

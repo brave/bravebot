@@ -317,7 +317,9 @@ function endClient(): void {
   // Nothing typed after `quit` is run.
   ending = true
   lines.close()
-  // Exits once the line is written, or after a second if the reader of standard error is not reading.
-  setTimeout(() => process.exit(0), 1000).unref()
+  // The timer keeps the process alive. `quit` must end the process even when the write of this
+  // line waits on a reader that is not reading, because the host treats the process as connected
+  // until it exits.
+  setTimeout(() => process.exit(0), 1000)
   process.stderr.write(`host-client ${name}: ending\n`, () => process.exit(0))
 }

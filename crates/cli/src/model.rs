@@ -352,6 +352,9 @@ pub(crate) fn nothing_serves(config: &Config, model: &str) -> Option<String> {
         bravebot_agent::backend::Serving::Unconfigured { id } => {
             Some(unconfigured_service(model, &id))
         }
+        bravebot_agent::backend::Serving::ModelVariableUnset { name } => {
+            Some(t!(backend_model_variable_unset, name = printable(&name)))
+        }
         bravebot_agent::backend::Serving::Configured => None,
     }
 }
@@ -474,7 +477,7 @@ pub(crate) fn model_for_this_run(named: Option<&str>, config: &Config) -> String
         .into_deciding()
         .into_model(),
     )
-    .unwrap_or_else(|| config.default_model.clone())
+    .unwrap_or_else(|| config.default_model_now())
 }
 
 /// The complaint a run has when one model was asked for and another answered, if it has one.
@@ -529,6 +532,26 @@ mod tests {
                 "{said:?}"
             );
         }
+    }
+
+    /// The unset-variable sentence draws the name inside `{env:NAME}`. The regression it rejects
+    /// is that name reaching the terminal as written, which sends an escape sequence.
+    #[test]
+    #[expect(
+        clippy::expect_used,
+        reason = "a fixture that does not configure is a broken test"
+    )]
+    fn an_unset_model_variable_is_drawn_as_a_picture() {
+        let config = bravebot_config::Config::from_lookup(|name| match name {
+            "SERVICES_KEY_AICHAT" => Some("test-signing-key".to_string()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-key-id".to_string()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://free.invalid".to_string()),
+            _ => None,
+        })
+        .expect("a configuration");
+        let said = nothing_serves(&config, "{env:CHOSEN\u{1b}MODEL}").expect("a refusal");
+        assert!(said.contains('␛'), "{said:?}");
+        assert!(!said.contains('\u{1b}'), "{said:?}");
     }
 
     /// A row of the account as the picker shows it, with the fields the question reads.

@@ -10777,6 +10777,9 @@ fn a_frame_drawn_after_a_resize_is_the_frame_of_a_terminal_that_size_from_the_st
 
 fn typed(text: &str) -> Session {
     let mut session = Session::new("test");
+    // The opening screen draws the tip for the UTC day, and a tip's words share the screen with
+    // the input. A count of one character over the whole frame would then pass or fail by the day.
+    session.set_tip_of_the_day(false);
     for c in text.chars() {
         session.type_char(c);
     }

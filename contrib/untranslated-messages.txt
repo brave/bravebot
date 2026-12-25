@@ -50,6 +50,7 @@ fr:ask-question-end
 fr:auth-status-bedrock-api-key
 fr:auth-status-gateway-key-file-unusable
 fr:backend-bedrock-key-refused
+fr:backend-model-variable-unset
 fr:backend-no-gateway-key-file
 fr:bots-archive-question
 fr:bots-asked-to-update
@@ -225,6 +226,8 @@ fr:doctor-ends-bedrock-api-key
 fr:doctor-ends-search-key
 fr:doctor-gateway-token-key-file
 fr:doctor-gateway-token-key-file-unusable
+fr:doctor-model-substitution
+fr:doctor-model-whole
 fr:doctor-openshell
 fr:doctor-openshell-gateway
 fr:doctor-openshell-gateway-down
@@ -234,6 +237,8 @@ fr:doctor-openshell-servers
 fr:doctor-openshell-too-old
 fr:doctor-openshell-unsupported
 fr:doctor-openshell-version
+fr:doctor-provider-substitution
+fr:doctor-provider-whole
 fr:doctor-retrieval
 fr:doctor-retrieval-off
 fr:doctor-retrieval-off-from
@@ -280,6 +285,7 @@ fr:fetch-private-value
 fr:gateway-key-file-empty
 fr:gateway-key-file-not-a-key
 fr:gateway-key-file-not-absolute
+fr:gateway-key-file-not-text
 fr:gateway-key-file-too-large
 fr:gateway-key-file-unreadable
 fr:hover-panel-close-peek
@@ -287,6 +293,7 @@ fr:hover-panel-sandbox
 fr:import-bedrock-key-export
 fr:import-bedrock-key-held
 fr:import-bedrock-key-question
+fr:import-key-file-relative
 fr:inline-select-keys
 fr:keybindings-undeliverable
 fr:keybindings-undeliverable-more
@@ -588,6 +595,7 @@ fr:plugin-update-what-servers
 fr:plugin-update-what-skills
 fr:plugin-update-yes
 fr:processor-model-unconfigured
+fr:processor-model-variable-unset
 fr:request-label-voice-task
 fr:run-allow-and-remember-explained
 fr:run-kept-scope-not-remembered
@@ -808,6 +816,7 @@ fr:skill-eval-usage
 fr:skill-eval-with
 fr:skill-eval-without
 fr:skill-from-plugin
+fr:skill-model-is-a-variable
 fr:skill-model-unconfigured
 fr:skill-named-without-its-slash
 fr:stats-unexplained-misses
@@ -827,6 +836,7 @@ fr:status-time-file-wait-run
 fr:status-time-file-wait-search
 fr:status-time-file-wait-write-file
 fr:summary-model-unconfigured
+fr:summary-model-variable-unset
 fr:swarm-replay-exhausted
 fr:swarm-replay-unusable
 fr:transcript-copy-block

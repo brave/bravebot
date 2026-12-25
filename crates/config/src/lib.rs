@@ -164,8 +164,14 @@ pub fn normalize_model(name: &str) -> &str {
 /// one the tier variables did.
 ///
 /// Shared by every route to a model rather than belonging to the settings key, so a name means the
-/// same model wherever it was written down. See [`Config::model_named`].
-fn resolved_model(name: &str, bedrock: Option<&bedrock::Bedrock>, reaches_brave: bool) -> String {
+/// same model wherever it was written down. A whole-value `{env:NAME}` is not one of those names:
+/// only the configured model reads a variable ([`Config::default_model_now_in`]). See
+/// [`Config::model_named`].
+fn resolved_model_in(
+    name: &str,
+    bedrock: Option<&bedrock::Bedrock>,
+    reaches_brave: bool,
+) -> String {
     let named = match bedrock::Tier::from_alias(name) {
         Some(tier) => match bedrock {
             Some(bedrock) => bedrock
@@ -180,6 +186,39 @@ fn resolved_model(name: &str, bedrock: Option<&bedrock::Bedrock>, reaches_brave:
         None => name,
     };
     normalize_model(named).to_string()
+}
+
+/// Why a configured model cannot be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelFault {
+    /// A whole-value `{env:NAME}` names a variable that holds nothing, or holds only whitespace.
+    /// `name` is the variable.
+    MissingVariable { name: String },
+}
+
+/// A whole-value `{env:NAME}` in a model id, resolved through `lookup` at the moment a request
+/// needs the id.
+///
+/// Anything else is `name` itself. A missing variable is [`ModelFault::MissingVariable`] and is
+/// never the braces.
+pub fn resolve_model_reference(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<String, ModelFault> {
+    match provider::env_reference(name) {
+        Some(variable) => {
+            let value = lookup(variable).unwrap_or_default();
+            let value = value.trim().to_string();
+            if value.is_empty() {
+                Err(ModelFault::MissingVariable {
+                    name: variable.to_string(),
+                })
+            } else {
+                Ok(value)
+            }
+        }
+        None => Ok(name.to_string()),
+    }
 }
 
 /// Whether this build holds everything needed to sign a request to the Brave backend.
@@ -2103,17 +2142,24 @@ impl Config {
         // is the only thing that can answer.
         let reaches_brave = holds_brave_credentials(&endpoint, &key_id, signing_key.expose());
         let account = tier_account(bedrock.as_ref(), &providers);
-        let default_model = resolved_model(
-            &lookup(env_var::DEFAULT_MODEL)
-                .filter(|m| !m.trim().is_empty())
-                .or_else(|| match account {
-                    Some(account) if !reaches_brave => account.default_model().map(str::to_string),
-                    _ => None,
-                })
-                .unwrap_or_else(|| DEFAULT_MODEL.to_string()),
-            account,
-            reaches_brave,
-        );
+        let written_default = lookup(env_var::DEFAULT_MODEL).filter(|m| !m.trim().is_empty());
+        let default_model = match written_default.as_deref() {
+            Some(written) if provider::env_reference(written.trim()).is_some() => {
+                written.trim().to_string()
+            }
+            _ => resolved_model_in(
+                &written_default
+                    .or_else(|| match account {
+                        Some(account) if !reaches_brave => {
+                            account.default_model().map(str::to_string)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| DEFAULT_MODEL.to_string()),
+                account,
+                reaches_brave,
+            ),
+        };
 
         // A premium host that is present but malformed is not used rather than rejected, and the one
         // compiled in stands: failing every run over it would punish everyone else, and sending the
@@ -2343,8 +2389,15 @@ impl Config {
         model: Option<&str>,
         advertised: impl FnOnce(&str) -> Option<u64>,
     ) -> bool {
-        let in_force = model.unwrap_or(&self.default_model).to_string();
-        self.adopt_window(advertised(&in_force))
+        let resolved;
+        let in_force = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
+        self.adopt_window(advertised(in_force))
     }
 
     /// The gateway serving `model`, and the name to ask it for.
@@ -2474,8 +2527,15 @@ impl Config {
     /// any other model needs nothing from it, and asking would send a stored sign-in's token to
     /// the serving host for a session that never uses the account.
     pub fn runs_on_xai_account(&self, model: Option<&str>) -> bool {
-        self.xai_model(model.unwrap_or(&self.default_model))
-            .is_some()
+        let resolved;
+        let name = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
+        self.xai_model(name).is_some()
     }
 
     /// Whether the xAI account may be reached at all, which it may not where a `provider` entry has
@@ -2497,8 +2557,15 @@ impl Config {
     /// any other model needs nothing from it, and asking would send a stored sign-in's token to
     /// the serving host for a session that never uses the account.
     pub fn runs_on_chatgpt_account(&self, model: Option<&str>) -> bool {
-        self.chatgpt_model(model.unwrap_or(&self.default_model))
-            .is_some()
+        let resolved;
+        let name = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
+        self.chatgpt_model(name).is_some()
     }
 
     /// The accounts a roster asks for the sake of a turn on `model`, or on the configured default
@@ -2567,7 +2634,14 @@ impl Config {
     /// configuration, so a turn on a model it serves waits on no one. Which service that is comes
     /// from [`Config::serves`], the same order a request is routed in.
     pub fn roster_scope_for_a_turn<'a>(&'a self, model: Option<&str>) -> RosterScope<'a> {
-        let name = model.unwrap_or(self.default_model.as_str());
+        let resolved;
+        let name = match model {
+            Some(named) => named,
+            None => {
+                resolved = self.default_model_now();
+                resolved.as_str()
+            }
+        };
         let nothing = RosterScope {
             accounts: RosterAccounts {
                 chatgpt: false,
@@ -2737,6 +2811,7 @@ impl Config {
             self.providers
                 .iter()
                 .filter(|provider| provider.bedrock.is_none() && provider.names_a_credential())
+                .filter(|provider| provider::env_reference(&provider.base_url).is_none())
                 .map(|provider| Held::GatewayToken {
                     host: provider.host(),
                 }),
@@ -2752,20 +2827,21 @@ impl Config {
 
     /// The model a name asks for, resolved the way the configured model is.
     ///
-    /// For every other route to a model: a flag, a remembered choice, anything a person types. The
-    /// three tier words and the older spelling of the routing entry are configuration's business
-    /// rather than the settings key's, so a route that resolved names itself would accept a
-    /// different set of them, and one that resolved none would send a word the service has never
-    /// heard of and be answered by whatever it substitutes.
+    /// For every route to a model: a flag, a remembered choice, a skill, a definition, anything a
+    /// person types. The three tier words and the older spelling of the routing entry are
+    /// configuration's business rather than the settings key's, so a route that resolved names
+    /// itself would accept a different set of them, and one that resolved none would send a word
+    /// the service has never heard of and be answered by whatever it substitutes.
+    ///
+    /// A whole-value `{env:NAME}` is read only when this name is the configured model, so a flag or
+    /// a pick that repeats that text asks for the same id the next request would. Any other
+    /// `{env:NAME}` stays the text it was written as, and is never a secret a skill or a flag
+    /// wrote (BACKEND-80).
     ///
     /// A key of `modelNames` is read as the model it maps to first, and that model is then resolved
     /// as any other name is, so a map entry may name a tier word (AGENT-9).
     pub fn model_named(&self, name: &str) -> String {
-        let name = self
-            .model_names
-            .get(name.trim())
-            .map_or(name, String::as_str);
-        self.model_unmapped(name)
+        self.model_named_in(name, |variable| std::env::var(variable).ok())
     }
 
     /// The model a name asks for without reading `modelNames`: a tier word resolved as
@@ -2774,7 +2850,33 @@ impl Config {
     /// The resolution of the `model` setting, which `modelNames` does not map (AGENT-9), and of a
     /// name that is already the model a request carries.
     pub fn model_unmapped(&self, name: &str) -> String {
-        resolved_model(name, self.tier_account(), self.serves_aichat())
+        resolved_model_in(name, self.tier_account(), self.serves_aichat())
+    }
+
+    /// The model in force when nobody named one, read again so a variable exported during an open
+    /// session is the one the next request uses.
+    ///
+    /// A whole-value `{env:NAME}` is kept on [`Self::default_model`] and resolved here. Any other
+    /// stored value is itself, which is how a tier word stays the model it resolved to at load.
+    pub fn default_model_now(&self) -> String {
+        self.default_model_now_in(|variable| std::env::var(variable).ok())
+    }
+
+    /// [`Self::default_model_now`] through `lookup`, so a test resolves the stored default without
+    /// the process environment.
+    pub fn default_model_now_in(&self, lookup: impl Fn(&str) -> Option<String>) -> String {
+        let owned;
+        let name = match provider::env_reference(&self.default_model) {
+            Some(variable) => match lookup(variable) {
+                Some(value) if !value.trim().is_empty() => {
+                    owned = value.trim().to_string();
+                    owned.as_str()
+                }
+                _ => return String::new(),
+            },
+            None => self.default_model.as_str(),
+        };
+        self.model_unmapped(name)
     }
 
     /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
@@ -2786,6 +2888,34 @@ impl Config {
             .map(|tier| tier.alias().to_string())
             .chain(self.model_names.keys().cloned())
             .collect()
+    }
+
+    /// [`Self::model_named`] through `lookup`.
+    ///
+    /// `lookup` resolves a whole-value `{env:NAME}` only when the name, after `modelNames`, is the
+    /// configured model. Any other route leaves that text as written, so a skill, a definition or
+    /// a flag cannot make a different variable's value the model a request sends (BACKEND-80).
+    pub fn model_named_in(&self, name: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
+        let name = self
+            .model_names
+            .get(name.trim())
+            .map_or(name, String::as_str);
+        if name == self.default_model {
+            self.default_model_now_in(lookup)
+        } else {
+            self.model_unmapped(name)
+        }
+    }
+
+    /// The variable a whole-value `{env:NAME}` model names when that variable holds nothing.
+    ///
+    /// `None` for any other name, including a name that is already empty. The refusal that follows
+    /// names this variable.
+    pub fn model_variable_unset(&self, name: &str) -> Option<String> {
+        match resolve_model_reference(name, |variable| std::env::var(variable).ok()) {
+            Err(ModelFault::MissingVariable { name }) => Some(name),
+            Ok(_) => None,
+        }
     }
 
     /// The model the settings in force name as the planner's advisor, resolved like `--advisor`.
@@ -3030,6 +3160,10 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "a fixture that does not configure is a broken test, and the message names it"
+    )]
     use super::*;
 
     const REFUSED_REGION: &str = "us-east-1.attacker.example";
@@ -8249,6 +8383,82 @@ mod tests {
         assert_ne!(config.default_model, bedrock::Tier::Opus.brave_model());
         // Every other route to a model resolves the word the same way.
         assert_eq!(config.model_named("sonnet"), ARN);
+    }
+
+    /// BACKEND-80: a whole-value `{env:NAME}` is resolved when a request needs the configured
+    /// model. Any other route leaves the braces. An unset variable on the configured model is an
+    /// empty id.
+    #[test]
+    fn an_env_reference_in_the_model_is_resolved_when_a_request_needs_it() {
+        let config = Config::from_lookup(complete_env).expect("configured");
+        // A name that is not the configured model is not a variable. The value stays the braces,
+        // which is what a skill or a flag would otherwise send.
+        let named = config.model_named_in("{env:CHOSEN_MODEL}", |name| {
+            (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string())
+        });
+        assert_eq!(named, "{env:CHOSEN_MODEL}");
+        assert_eq!(
+            config.model_named_in("{env:CHOSEN_MODEL}", |_| Some("  ".into())),
+            "{env:CHOSEN_MODEL}"
+        );
+        assert_eq!(
+            resolve_model_reference("{env:CHOSEN_MODEL}", |_| Some("  ".into())),
+            Err(ModelFault::MissingVariable {
+                name: "CHOSEN_MODEL".to_string(),
+            })
+        );
+        assert_eq!(
+            config.model_named("{env:CHOSEN_MODEL_UNSET}"),
+            "{env:CHOSEN_MODEL_UNSET}"
+        );
+        assert_eq!(
+            config
+                .model_variable_unset("{env:CHOSEN_MODEL_UNSET}")
+                .as_deref(),
+            Some("CHOSEN_MODEL_UNSET")
+        );
+        assert!(config.model_variable_unset("a-literal-model").is_none());
+        assert!(config.model_variable_unset("").is_none());
+
+        // A whole-value `{env:NAME}` in `BRAVEBOT_DEFAULT_MODEL` is kept, and a request reads the
+        // variable. The braces are not the model id.
+        let kept = Config::from_lookup(|name| match name {
+            env_var::DEFAULT_MODEL => Some("{env:CHOSEN_MODEL}".to_string()),
+            other => complete_env(other),
+        })
+        .expect("configured");
+        assert_eq!(kept.default_model, "{env:CHOSEN_MODEL}");
+        assert_eq!(kept.default_model_now_in(|_| None), "");
+        assert_eq!(
+            kept.default_model_now_in(|name| {
+                (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string())
+            }),
+            "gateway/chosen"
+        );
+        let resolved = Config::from_lookup(|name| match name {
+            env_var::DEFAULT_MODEL => Some("  {env:CHOSEN_MODEL}  ".to_string()),
+            other => complete_env(other),
+        })
+        .expect("configured");
+        assert_eq!(resolved.default_model, "{env:CHOSEN_MODEL}");
+        let chosen = |name: &str| (name == "CHOSEN_MODEL").then(|| "gateway/chosen".to_string());
+        assert_eq!(
+            resolved.model_named_in(&resolved.default_model, chosen),
+            "gateway/chosen"
+        );
+        // The same text from any other route is that read, because it is the configured model.
+        // A flag or a pick that repeats it asks for the id, not the braces. `model_named` reads
+        // the process, which this test does not set, so the lookup is what shows the value.
+        assert_eq!(
+            resolved.model_named_in("{env:CHOSEN_MODEL}", chosen),
+            "gateway/chosen"
+        );
+        assert_eq!(resolved.model_named_in("{env:CHOSEN_MODEL}", |_| None), "");
+        // A different variable stays the braces. The configured model is the only one read.
+        assert_eq!(
+            resolved.model_named("{env:OTHER_MODEL}"),
+            "{env:OTHER_MODEL}"
+        );
     }
 
     /// What a block with several models guarantees is that the word resolves to one of them, since

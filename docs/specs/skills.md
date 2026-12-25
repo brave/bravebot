@@ -423,7 +423,10 @@ would make the list lag behind the keys.
 ### SKILL-15: a skill may name the model its rounds are asked of and the effort they carry
 
 `model` and `effort` beyond the name and the description, both optional. `model` is resolved the way
-the settings key's value is, aliases included, so `haiku` names a tier here as it does there.
+the settings key's value is, aliases included, so `haiku` names a tier here as it does there. A
+whole-value `{env:NAME}` is not: that form is the configured model only
+([BACKEND-80](backends.md#BACKEND-80)), and a skill that writes it does not move the turn onto the
+variable's value.
 `effort` is one of the five levels, read without regard to case. Absence in either leaves the
 session's own choice in force, and a blank value is absence: a line somebody started and did not
 finish names nothing.
@@ -511,6 +514,7 @@ learn that this program found the directory and left it alone.
 `verified-by: bravebot_cli::running::doctor_reads_a_named_shared_skill_directory_and_names_an_unread_key_in_it`
 `verified-by: bravebot_agent::turn::a_skill_whose_model_needs_a_sign_in_keeps_the_sessions_model_and_says_so`
 `verified-by: bravebot_agent::turn::a_skill_whose_model_names_a_service_with_no_block_keeps_the_sessions_model_and_names_it`
+`verified-by: bravebot_agent::turn::a_skill_whose_model_is_a_variable_keeps_the_sessions_model`
 
 <a id="SKILL-18"></a>
 ### SKILL-18: a skill of the user's own is found with `search_skills`, not listed by default

@@ -439,6 +439,8 @@ impl BackendError {
             Self::Aichat(error) => match error {
                 // Callers handle cancellation separately; its fallback diagnosis stays internal.
                 ChatError::Encode(_) | ChatError::Cancelled => Category::Internal,
+                // An unset or non-URL host is a missing configuration value, as a missing token is.
+                ChatError::UnresolvedHost => Category::Unconfigured,
                 ChatError::Account(failure) => category_of_account(failure),
                 ChatError::Decode { .. } | ChatError::NoContent => Category::Undecodable,
                 ChatError::Incomplete => Category::Incomplete,
@@ -1117,6 +1119,17 @@ pub enum Serving {
         /// The id the model is written with, which names the block to add.
         id: String,
     },
+    /// The model is a whole-value `{env:NAME}` and no request is made. `name` is the variable.
+    /// The braces and any secret are not carried.
+    ///
+    /// On the configured model the variable holds nothing. On every other route the form is
+    /// refused whether or not the variable is set, because only the configured model reads one
+    /// (BACKEND-80) and the braces would otherwise be the model id. The sentence names the
+    /// variable and does not say which of the two it was.
+    ModelVariableUnset {
+        /// The variable the model key names.
+        name: String,
+    },
 }
 
 /// What the model in force would be served by, reading the sign-in files to find out.
@@ -1140,6 +1153,20 @@ pub fn serving(config: &Config, egress: &Egress, model: &str) -> Serving {
     )
 }
 
+/// The variable a whole-value `{env:NAME}` model names when that model is not asked for.
+///
+/// The configured model is refused only while its variable holds nothing. A flag or a pick that
+/// repeats that text is resolved before it reaches here, so the braces are not what is compared.
+/// Any other route is refused with the variable's name whether or not it is set: that route does
+/// not read the variable, and sending the braces would name them as the model.
+fn variable_model_refused(config: &Config, model: &str) -> Option<String> {
+    let variable = bravebot_config::provider::env_reference(model)?;
+    if model == config.default_model {
+        return config.model_variable_unset(model);
+    }
+    Some(variable.to_string())
+}
+
 /// [`serving`] with the sign-in files read by `chatgpt` and `xai`, so a test is not answered by the
 /// files of whoever runs it. Each is called only where nothing before it has answered and no Bedrock
 /// or gateway block is configured, as the store is.
@@ -1160,6 +1187,13 @@ fn serving_with(
         };
     }
 
+    // An empty name that was never a reference is not a variable. The configured model is the
+    // one route that reads `{env:NAME}`, and it is refused only while the variable holds
+    // nothing. Every other route is refused whether or not the variable is set, because the
+    // braces would otherwise be the model id (BACKEND-80).
+    if let Some(name) = variable_model_refused(config, model) {
+        return Serving::ModelVariableUnset { name };
+    }
     // Before the service is selected, which would turn the name into a request to Brave's endpoint
     // whether or not a premium key is held (BACKEND-3). The name is the person's own configuration.
     if let Some(id) = config.unconfigured_service(model) {
@@ -1506,9 +1540,11 @@ pub fn pick(config: &Config, recorded: Option<String>) -> Pick {
         Serving::Configured
         | Serving::NothingConfigured { .. }
         | Serving::BedrockWithoutAModel
-        | Serving::Unconfigured { .. } => None,
+        | Serving::Unconfigured { .. }
+        | Serving::ModelVariableUnset { .. } => None,
     };
-    match sets_aside(answered, || serving(config, &egress, &config.default_model)) {
+    let fallback = config.default_model_now();
+    match sets_aside(answered, || serving(config, &egress, &fallback)) {
         // A refused pick with a refused model under it is not set aside, so this is reached only
         // where something will answer, and the refusal a run would report is BACKEND-39's.
         true => match refused {
@@ -1532,6 +1568,7 @@ fn sets_aside(pick: Serving, default: impl FnOnce() -> Serving) -> bool {
             | Serving::BedrockWithoutAModel
             | Serving::Refused { .. }
             | Serving::Unconfigured { .. }
+            | Serving::ModelVariableUnset { .. }
     );
     gives_way && default() == Serving::Configured
 }
@@ -2316,7 +2353,7 @@ fn gateway_client<'a>(
 ) -> Result<GatewayClient<'a>, BackendError> {
     let ((token, headers), access_token) = gateway_parts_or_google_token(
         provider,
-        |name| std::env::var(name).ok(),
+        |name| std::env::var(name),
         crate::google::bearer_token,
     )?;
     let client = match provider.protocol_for(model_key) {
@@ -2387,10 +2424,10 @@ type GatewayRequestParts = (
 /// [BACKEND-60]: ../../../docs/specs/backends.md#BACKEND-60
 fn gateway_request_parts(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<GatewayRequestParts, BackendError> {
     let token = gateway_token(provider, &lookup)?;
-    let headers = provider.request_headers(&lookup);
+    let headers = provider.request_headers(|name| lookup(name).ok());
     Ok((token, headers))
 }
 
@@ -2407,12 +2444,13 @@ fn gateway_request_parts(
 /// [BACKEND-65]: ../../../docs/specs/backends.md#BACKEND-65
 fn gateway_parts_or_google_token(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     google_token: impl FnOnce() -> Result<bravebot_config::Secret, BackendError>,
 ) -> Result<(GatewayRequestParts, bool), BackendError> {
-    if provider.needs_google_cloud_token(&lookup) {
+    let present = |name: &str| lookup(name).ok();
+    if provider.needs_google_cloud_token(present) {
         let token = google_token()?;
-        return Ok(((Some(token), provider.request_headers(&lookup)), true));
+        return Ok(((Some(token), provider.request_headers(present)), true));
     }
     Ok((gateway_request_parts(provider, &lookup)?, false))
 }
@@ -2521,9 +2559,9 @@ impl GatewayClient<'_> {
 /// service that reads the empty value as a bad token refuses it.
 fn gateway_token(
     provider: &bravebot_config::provider::Provider,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<Option<bravebot_config::Secret>, BackendError> {
-    match provider.credential(lookup) {
+    match provider.credential_reading(lookup) {
         Credential::Token(token) => Ok(Some(token)),
         Credential::NotNeeded => Ok(None),
         Credential::Absent => Err(BackendError::NoGatewayToken {
@@ -2545,6 +2583,7 @@ pub fn key_file_fault_said(fault: bravebot_config::provider::KeyFileFault) -> &'
     use bravebot_config::provider::KeyFileFault;
     match fault {
         KeyFileFault::NotAbsolute => t!(gateway_key_file_not_absolute),
+        KeyFileFault::NotText => t!(gateway_key_file_not_text),
         KeyFileFault::Unreadable => t!(gateway_key_file_unreadable),
         KeyFileFault::TooLarge => t!(gateway_key_file_too_large),
         KeyFileFault::Empty => t!(gateway_key_file_empty),
@@ -3272,6 +3311,56 @@ mod tests {
         assert_eq!(
             pick(&served_default, Some("ollama/some-model".to_string())),
             Pick::SetAside("ollama/some-model".to_string())
+        );
+    }
+
+    /// BACKEND-80: an unset `{env:NAME}` model is refused by the variable's name, and a control
+    /// character in that name is drawn when the refusal is shown. An empty model is not that case.
+    #[test]
+    fn an_unset_model_variable_is_refused_by_its_name_and_drawn_as_a_picture() {
+        let egress = Egress::new();
+        let mut premium = braves_endpoint_with_a_gateway();
+        premium.premium_key = Some(bravebot_config::Secret::new("a-key"));
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN_MODEL_UNSET}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN_MODEL_UNSET".to_string(),
+            },
+            "an unset model variable was not named"
+        );
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN\u{1b}MODEL}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN\u{1b}MODEL".to_string(),
+            }
+        );
+        let drawn = |line: &str| line.contains('␛') && !line.contains('\u{1b}');
+        let refusal = crate::compact::SideModelRefusal::VariableUnset {
+            name: "CHOSEN\u{1b}MODEL".to_string(),
+        };
+        assert!(drawn(&crate::report::summary_model_refusal(&refusal)));
+        assert!(drawn(&crate::report::processor_model_refusal(&refusal)));
+        let empty = serving(&premium, &egress, "");
+        assert!(
+            !matches!(empty, Serving::ModelVariableUnset { .. }),
+            "an empty model was reported as an unset variable: {empty:?}"
+        );
+    }
+
+    /// BACKEND-80. A whole-value `{env:NAME}` that is not the configured model is refused by the
+    /// variable's name. This library cannot set a variable, and the refusal does not read one:
+    /// a set variable and an unset one take the same answer, so the braces are not a model id.
+    #[test]
+    fn a_set_model_variable_on_any_other_route_is_refused_by_its_name() {
+        let egress = Egress::new();
+        let mut premium = braves_endpoint_with_a_gateway();
+        premium.premium_key = Some(bravebot_config::Secret::new("a-key"));
+        assert_eq!(
+            serving(&premium, &egress, "{env:CHOSEN_MODEL}"),
+            Serving::ModelVariableUnset {
+                name: "CHOSEN_MODEL".to_string(),
+            },
+            "a variable on a route other than the configured model was asked for"
         );
     }
 
@@ -7317,7 +7406,7 @@ mod tests {
             let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((token, _), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || Ok(bravebot_config::Secret::new("placeholder-t")),
             )
             .expect("resolved");
@@ -7331,11 +7420,12 @@ mod tests {
     fn a_vertex_project_with_a_key_never_asks_the_cli() {
         let config = vertex_config(A_PROJECT_AND_A_KEY_VARIABLE);
         let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
-        let ((token, _), access_token) =
-            gateway_parts_or_google_token(provider, a_key_in_the_environment, || {
-                panic!("the CLI was asked although a key resolved")
-            })
-            .expect("resolved");
+        let ((token, _), access_token) = gateway_parts_or_google_token(
+            provider,
+            |name| a_key_in_the_environment(name).ok_or(std::env::VarError::NotPresent),
+            || panic!("the CLI was asked although a key resolved"),
+        )
+        .expect("resolved");
         assert_eq!(token.expect("a key").expose(), "a-key");
         assert!(!access_token);
     }
@@ -7360,7 +7450,7 @@ mod tests {
             assert!(provider.base_url.starts_with(host), "{}", provider.base_url);
             let ((token, _), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || {
                     crate::google::route_token(
                         crate::google::Held::Stored,
@@ -7410,7 +7500,7 @@ mod tests {
             let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((token, headers), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || panic!("{state}: the held account was asked"),
             )
             .expect("resolved without it");
@@ -7441,7 +7531,7 @@ mod tests {
         ] {
             let failure = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || Err(BackendError::GoogleCloud(refusal)),
             )
             .expect_err("refused");
@@ -7473,7 +7563,7 @@ mod tests {
             let provider = config.provider_for(VERTEX_MODEL).expect("offered").provider;
             let ((_, _), access_token) = gateway_parts_or_google_token(
                 provider,
-                |_| None,
+                |_| Err(std::env::VarError::NotPresent),
                 || panic!("{state}: the CLI was asked"),
             )
             .expect("resolved without it");
@@ -7484,8 +7574,12 @@ mod tests {
             .provider_for("z-ai/glm-4.6")
             .expect("offered")
             .provider;
-        let failure = gateway_parts_or_google_token(provider, |_| None, || panic!("asked"))
-            .expect_err("refused");
+        let failure = gateway_parts_or_google_token(
+            provider,
+            |_| Err(std::env::VarError::NotPresent),
+            || panic!("asked"),
+        )
+        .expect_err("refused");
         assert!(matches!(failure, BackendError::NoGatewayToken { .. }));
     }
 
@@ -7505,7 +7599,11 @@ mod tests {
             provider.base_url,
             "https://aiplatform.googleapis.com/v1/projects/example-project-1/locations/global/endpoints/openapi"
         );
-        let exported = |name: &str| (name == env_var::GOOGLE_API_KEY).then(|| "a-key".to_string());
+        let exported = |name: &str| {
+            (name == env_var::GOOGLE_API_KEY)
+                .then(|| "a-key".to_string())
+                .ok_or(std::env::VarError::NotPresent)
+        };
         let ((token, _), access_token) = gateway_parts_or_google_token(provider, exported, || {
             Ok(bravebot_config::Secret::new("placeholder-t"))
         })
@@ -7560,7 +7658,7 @@ mod tests {
             .expect("offered");
 
         assert!(
-            gateway_token(route.provider, |_| Some("in-the-environment".to_string()))
+            gateway_token(route.provider, |_| Ok("in-the-environment".to_string()))
                 .expect("not refused")
                 .is_none(),
             "a gateway that names no credential was given one anyway"
@@ -7590,9 +7688,61 @@ mod tests {
             .expect("offered")
             .provider;
         assert!(matches!(
-            gateway_token(provider, |_| None),
+            gateway_token(provider, |_| Err(std::env::VarError::NotPresent)),
             Err(BackendError::NoGatewayToken { .. })
         ));
+    }
+
+    /// BACKEND-16: a `{file:~/...}` whose profile directory is not text refuses the request as
+    /// that, through the same read a request uses. The text U+FFFD makes of the same bytes is a
+    /// directory, and it is not that refusal.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_profile_directory_that_is_not_text_refuses_the_request() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let config = with_providers(
+            r#"{"provider": {"gw": {
+                "options": {
+                    "baseURL": "https://example.invalid/v1",
+                    "apiKey": "{file:~/key.txt}"
+                },
+                "models": {"a-model": {}}
+            }}}"#,
+        );
+        let provider = config.provider_for("a-model").expect("offered").provider;
+        let bytes = vec![0x66, 0xff, 0x6f];
+        let not_text = |name: &str| {
+            if name == "HOME" {
+                Err(std::env::VarError::NotUnicode(
+                    std::ffi::OsString::from_vec(bytes.clone()),
+                ))
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        };
+        assert!(matches!(
+            gateway_token(provider, not_text),
+            Err(BackendError::NoGatewayKeyFile {
+                fault: bravebot_config::provider::KeyFileFault::NotText,
+                ..
+            })
+        ));
+        let lookalike = |name: &str| {
+            (name == "HOME")
+                .then(|| "f\u{fffd}o".to_string())
+                .ok_or(std::env::VarError::NotPresent)
+        };
+        assert!(
+            !matches!(
+                gateway_token(provider, lookalike),
+                Err(BackendError::NoGatewayKeyFile {
+                    fault: bravebot_config::provider::KeyFileFault::NotText,
+                    ..
+                })
+            ),
+            "the lossy rendering was refused as bytes that are not text"
+        );
     }
 
     /// BACKEND-60: a header value may be a whole-value `{env:NAME}` reference, read from the
@@ -7623,9 +7773,9 @@ mod tests {
 
         let built = |held: &'static str| {
             let (token, headers) = gateway_request_parts(provider, move |name| match name {
-                "A_TOKEN_VARIABLE" => Some("a-token".to_string()),
-                "A_HEADER_VARIABLE" => Some(held.to_string()),
-                _ => None,
+                "A_TOKEN_VARIABLE" => Ok("a-token".to_string()),
+                "A_HEADER_VARIABLE" => Ok(held.to_string()),
+                _ => Err(std::env::VarError::NotPresent),
             })
             .expect("not refused");
             let token = token
@@ -8262,6 +8412,17 @@ mod tests {
         assert!(said.contains("AWS_BEARER_TOKEN_BEDROCK"), "{said}");
         assert!(!said.to_lowercase().contains("sign in"), "{said}");
         assert!(!said.contains("https://"), "{said}");
+    }
+
+    /// BACKEND-80: an unset host is missing configuration, the same class as a missing token.
+    #[test]
+    fn an_unresolved_host_is_diagnosed_as_unconfigured() {
+        let unset = BackendError::from(ChatError::UnresolvedHost);
+        assert_eq!(
+            unset.diagnosis().category,
+            Category::Unconfigured,
+            "an unset host was told as a fault in the program: {unset}"
+        );
     }
 
     /// BACKEND-37, BACKEND-77: a sign-in the AWS CLI refused and a 401 or 403 on a signed request

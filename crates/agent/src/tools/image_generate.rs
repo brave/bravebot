@@ -349,8 +349,18 @@ fn resolve_image_endpoint_with(
             )));
         }
     };
-    let url = provider.images_generations_url();
-    let edits_url = provider.images_edits_url();
+    let url = provider.images_generations_url_in(reading).map_err(|_| {
+        Box::new(Produced::problem(
+            "refused: the configured image model's provider names a host variable that is \
+             unset or is not an http URL, so nothing was sent.",
+        )) as Box<Produced>
+    })?;
+    let edits_url = provider.images_edits_url_in(reading).map_err(|_| {
+        Box::new(Produced::problem(
+            "refused: the configured image model's provider names a host variable that is \
+             unset or is not an http URL, so nothing was sent.",
+        )) as Box<Produced>
+    })?;
     let host = bravebot_core::url::host_of(&url).unwrap_or_default();
     let auth_header = credential
         .as_ref()
@@ -2806,6 +2816,38 @@ mod tests {
         assert!(dir.path().join("taken").is_dir());
     }
 
+    /// An image model whose host is `{env:NAME}` and that variable holds nothing sends no request.
+    /// The note names the kind of failure and not the variable, which is the person's own text.
+    #[cfg(unix)]
+    #[test]
+    fn image_generate_sends_nothing_for_an_unset_host_variable() {
+        let unset_host = serde_json::json!({
+            "imageModel": "openai/gpt-image-1",
+            "provider": {
+                "openai": {
+                    "options": {
+                        "baseURL": "{env:GATEWAY_HOST_UNSET}",
+                        "apiKey": "k"
+                    },
+                    "models": { "gpt-image-1": {} }
+                }
+            }
+        })
+        .to_string();
+        let mut config = config_with_openai_stub("http://127.0.0.1:9/v1", Some("k"));
+        config.providers = Settings::parse(&unset_host).providers().to_vec();
+        let problem = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |_| {
+            Err(std::env::VarError::NotPresent)
+        })
+        .err()
+        .expect("an unset host was an endpoint");
+        assert!(
+            problem.note.contains("host variable") && !problem.note.contains("GATEWAY_HOST_UNSET"),
+            "{}",
+            problem.note
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn image_generate_refuses_a_provider_variable_that_is_not_text_and_omits_an_unset_one() {
@@ -2839,6 +2881,7 @@ mod tests {
         let refusal = invalid
             .err()
             .expect("a header value that is not text must be refused, not dropped");
+
         assert!(refusal.note.contains("not text"), "{}", refusal.note);
 
         let unset = resolve_image_endpoint_with(&config, "openai/gpt-image-1", |_| {
