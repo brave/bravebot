@@ -1342,6 +1342,30 @@ impl Drop for SetOnDrop<'_> {
     }
 }
 
+/// Run `request` while a watcher looks at the person's stop of this delegate every 50 ms and cuts
+/// `cut` when it is pressed (DELEGATE-25). The watcher ends on every way out of `request`, a panic
+/// included, so the scope returns the panic and does not wait for the watcher forever.
+fn watched_request<T>(
+    stop: &bravebot_core::cancel::DelegateStop,
+    cut: &bravebot_core::cancel::Cancel,
+    request: impl FnOnce() -> T,
+) -> T {
+    let answered = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let _answered = SetOnDrop(&answered);
+        scope.spawn(|| {
+            while !answered.load(std::sync::atomic::Ordering::Acquire) {
+                if stop.is_requested() {
+                    cut.cancel();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+        request()
+    })
+}
+
 /// Ask a delegate whose definition declares an `answer:` shape for its answer: one request with no
 /// tool list and no servers, and no round after it (DELEGATE-66). The reply is labelled from the
 /// delegate's context and read only through [`read_typed_answer`], which is the one label
@@ -1424,23 +1448,10 @@ fn answer_once(
     // the request runs, and cuts a token of the request's own that leaves the turn's alone.
     let cut = cancel.within();
     let stop = &seeded.stop;
-    let answered = std::sync::atomic::AtomicBool::new(false);
     let completion = if let Some(replayed) = replayed {
         Ok(replayed)
     } else {
-        let (provider, completion) = std::thread::scope(|scope| {
-            // Set on every way out of this closure, a panic in the request included, so the
-            // watcher ends and the scope does not wait for it forever.
-            let _answered = SetOnDrop(&answered);
-            scope.spawn(|| {
-                while !answered.load(std::sync::atomic::Ordering::Acquire) {
-                    if stop.is_requested() {
-                        cut.cancel();
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-            });
+        let (provider, completion) = watched_request(stop, &cut, || {
             let mut chat = crate::processor::Chat::new(config, egress, &session)
                 .on(Some(model))
                 .stoppable_by(&cut)
@@ -1595,25 +1606,21 @@ mod tests {
     use super::*;
     use bravebot_core::delegate::{Definition, Kind};
 
-    /// DELEGATE-25. The flag a shaped delegate's stop watcher waits on is set when the request's
-    /// scope is left by a panic, so the watcher ends and the scope returns the panic instead of
-    /// waiting for the watcher forever. The panic here is the test's own, in place of a request's.
+    /// DELEGATE-25. The watcher of a shaped delegate's request ends when the request panics, so
+    /// [`watched_request`] returns the panic instead of waiting for the watcher forever, and it
+    /// cuts the request's token when the person's stop is pressed. The test calls the function
+    /// `answer_once` calls, with a request that panics.
     ///
-    /// Rejects: a flag set only after the request returns.
+    /// Rejects: a watcher that is told to end only after the request returns.
     #[test]
     fn the_stop_watcher_of_a_shaped_delegate_ends_when_its_request_panics() {
-        let answered = std::sync::atomic::AtomicBool::new(false);
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let cut = bravebot_core::cancel::Cancel::new();
         let (done, ended) = std::sync::mpsc::channel();
         let scope = std::thread::spawn(move || {
             let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                std::thread::scope(|scope| {
-                    let _answered = SetOnDrop(&answered);
-                    scope.spawn(|| {
-                        while !answered.load(std::sync::atomic::Ordering::Acquire) {
-                            std::thread::sleep(std::time::Duration::from_millis(5));
-                        }
-                    });
-                    std::panic::panic_any("the request panicked");
+                watched_request(&stop, &cut, || -> () {
+                    std::panic::panic_any("the request panicked")
                 })
             }));
             assert!(done.send(left.is_err()).is_ok());
@@ -1624,6 +1631,28 @@ mod tests {
             "the scope waited on its watcher after the request panicked"
         );
         assert!(scope.join().is_ok());
+    }
+
+    /// DELEGATE-25. The person's stop of this delegate, pressed while its request runs, cuts the
+    /// request's own token within the watcher's interval.
+    ///
+    /// Rejects: a watcher that does not look at the stop.
+    #[test]
+    fn the_stop_of_a_shaped_delegate_cuts_its_request_while_it_runs() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let cut = bravebot_core::cancel::Cancel::new();
+        stop.request();
+        let cut_while_running = watched_request(&stop, &cut, || {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !cut.is_cancelled() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            cut.is_cancelled()
+        });
+        assert!(
+            cut_while_running,
+            "the person's stop did not cut the request"
+        );
     }
 
     fn verdict() -> Definition {
