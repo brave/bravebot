@@ -1804,7 +1804,8 @@ fn a_new_pairing_drops_the_sends_kept_for_the_host_before_it() {
     let pairing = client
         .begin_pairing(&a_request(&invitation, address), storage.clone())
         .unwrap();
-    let mut paired = std::pin::pin!(pairing.paired());
+    let paired = pairing.paired();
+    let mut paired = pin!(paired);
     client.receive(&line(json!({"id": 1, "ok": {"paired": true}})));
     assert!(matches!(now(paired.as_mut()), Some(Ok(_))));
     assert!(storage.record.lock().unwrap().is_some());
@@ -1824,7 +1825,8 @@ fn a_storage_that_panics_while_dropping_kept_sends_does_not_fail_the_pairing() {
     let pairing = client
         .begin_pairing(&a_request(&invitation, address), storage.clone())
         .unwrap();
-    let mut paired = std::pin::pin!(pairing.paired());
+    let paired = pairing.paired();
+    let mut paired = pin!(paired);
     client.receive(&line(json!({"id": 1, "ok": {"paired": true}})));
     assert!(matches!(now(paired.as_mut()), Some(Ok(_))));
     assert!(storage.record.lock().unwrap().is_some());

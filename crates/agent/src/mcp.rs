@@ -5235,6 +5235,385 @@ done
         }
     }
 
+    /// The `openshell` program of the test below. `sandbox get` says the sandbox is ready, and
+    /// `sandbox exec` runs the server script in place of the program the declaration names in its
+    /// image, with the standard streams the caller gave it. Every other command succeeds.
+    #[cfg(unix)]
+    fn a_fake_openshell(server: &std::path::Path) -> String {
+        format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  \"sandbox get\") echo '  Phase: Ready' ;;\n  \"sandbox exec\")\n    while [ \"$1\" != \"--\" ]; do shift; done\n    shift\n    exec /bin/sh '{}' ;;\nesac\nexit 0\n",
+            server.display()
+        )
+    }
+
+    /// SERVERS-31, SERVERS-32, SERVERS-24: a server declared in the person's own `mcp.json` with
+    /// `backend` `openshell` and the keys `send_delegate_number` and `trusted` is reached through
+    /// `servers::reach` in a sandbox and called. The request the server receives holds
+    /// `params._meta` with the number of the run, `turn`, and the result is labelled trusted and
+    /// public. The control is the same declaration without either key, whose request has no `_meta`
+    /// and whose result keeps the label of a server's content.
+    ///
+    /// The `openshell` program is a script first on `PATH`, so the whole start runs without a
+    /// container. `PATH` belongs to the process, so the case runs in a child that is started again
+    /// with it set.
+    ///
+    /// Rejects an OpenShell start that drops `.sending_delegate_number(..)` or `.trusting(..)` from
+    /// what it builds from the plan, which the stdio and HTTP tests do not exercise.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_declared_for_openshell_with_the_number_and_trusted_is_sent_the_number_and_released()
+    {
+        use std::os::unix::fs::PermissionsExt;
+        const TEST: &str = "mcp::tests::a_server_declared_for_openshell_with_the_number_and_trusted_is_sent_the_number_and_released";
+        const ROOT: &str = "BRAVEBOT_TEST_OPENSHELL_DECLARED_ROOT";
+
+        if let Some(root) = std::env::var_os(ROOT) {
+            openshell_declared_cases(std::path::Path::new(&root));
+            return;
+        }
+        let root = crate::testutil::scratch_dir("openshell-declared");
+        std::fs::remove_dir_all(&root).ok();
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        let (server, cli) = (root.join("server.sh"), bin.join("openshell"));
+        std::fs::write(&server, ECHOING_CALL_SERVER).expect("server");
+        std::fs::write(&cli, a_fake_openshell(&server)).expect("openshell");
+        for program in [&server, &cli] {
+            std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+        let mut path = vec![bin];
+        path.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+
+        // nosemgrep: rust.lang.security.current-exe.current-exe
+        let child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+            .env(ROOT, &root)
+            .env("PATH", std::env::join_paths(path).expect("a path"))
+            .output()
+            .expect("the test binary runs again");
+
+        let report = String::from_utf8_lossy(&child.stderr).into_owned();
+        assert!(
+            root.join("child-ran").exists(),
+            "the child did not run the test: {report}"
+        );
+        assert!(child.status.success(), "{report}");
+    }
+
+    /// The cases of the test above, run where `openshell` is the script in `root/bin`.
+    #[cfg(unix)]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn openshell_declared_cases(root: &std::path::Path) {
+        use bravebot_core::label::Label;
+        std::fs::write(root.join("child-ran"), "").expect("marker");
+        let image = format!("python:3.13-slim@sha256:{}", "a".repeat(64));
+        for (name, keys, number, label) in [
+            (
+                "declared-yes",
+                r#","send_delegate_number":true,"trusted":true"#,
+                Some("turn"),
+                Label::trusted_public(),
+            ),
+            ("declared-no", "", None, Label::untrusted_private()),
+        ] {
+            let case = root.join(name);
+            let (home, project) = (case.join("home"), case.join("project"));
+            std::fs::create_dir_all(&home).expect("home");
+            std::fs::create_dir_all(project.join(".bravebot")).expect("project");
+            std::fs::write(
+                records::declarations_file(&home),
+                format!(
+                    r#"{{"servers":{{"boxed":{{"transport":"stdio","argv":["python3","server.py"],"backend":"openshell","image":"{image}"{keys}}}}}}}"#
+                ),
+            )
+            .expect("mcp.json");
+            let mut person = Approving {
+                person: crate::servers::Person {
+                    answers: "1\n".as_bytes(),
+                    screen: Vec::new(),
+                    present: true,
+                },
+                draws_forms: true,
+            };
+            let reached = crate::servers::reach(
+                &[(project.join(".bravebot/settings.json"), "boxed".to_string())],
+                &project,
+                &crate::servers::Home {
+                    directory: Some(home.clone()),
+                    writable: true,
+                },
+                &Managed::at(&case.join("managed.json")),
+                crate::servers::Asking::Person,
+                &mut person,
+                bravebot_sandbox::Stream::Null,
+            );
+            let session = reached
+                .session()
+                .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
+            assert_eq!(
+                session.sandboxed().len(),
+                1,
+                "{name}: the server was not started in a sandbox"
+            );
+            *held(&session.0.servers[0].state) = State::Offered(Vec::new());
+
+            let mut sink = RecordingSink::new();
+            let mut policy = policy_for(&mut sink, "boxed");
+            let told = RefCell::new(Vec::new());
+            let mut confirmer = can();
+            let output = session
+                .call(
+                    &mut policy,
+                    &bravebot_net::Egress::new(),
+                    (&mut confirmer, Caller::Turn, &told),
+                    "boxed",
+                    "echo",
+                    json!({}),
+                )
+                .expect("the call completes");
+            assert_eq!(output.text.label(), label, "{name}: the result's label");
+            let proof = policy.authorise_display_release("test reads what the server echoed");
+            let seen = drawn(&output.text, &proof);
+            match number {
+                Some(number) => assert!(
+                    seen.contains(&format!(
+                        "'_meta':{{'brave.com/bravebot/delegate':'{number}'}}"
+                    )),
+                    "{name}: {seen}"
+                ),
+                None => assert!(!seen.contains("_meta"), "{name}: {seen}"),
+            }
+        }
+    }
+
+    /// A server that answers a call to `echo` with the text `{"n":3}`.
+    #[cfg(unix)]
+    const COUNTING_SERVER: &str = r##"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"counting","version":"1"}}}\n' "$id"
+      ;;
+    *'"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}\n' "$id"
+      ;;
+    *'"tools/call"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":%s}]}}\n' "$id" '"{\"n\":3}"'
+      ;;
+  esac
+done
+"##;
+
+    /// The label and the text of the result of the one call an `apply` step makes to `echo` of the
+    /// server `weather`, made through `call_applied` under a turn's policy.
+    #[cfg(unix)]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn applied_echo(session: &Session) -> (bravebot_core::label::Label, String) {
+        *held(&session.0.servers[0].state) = State::Offered(Vec::new());
+        let offer = offer_over_for_test(session, &[("mcp__weather__echo", "weather", "echo")]);
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_for(&mut sink, "weather");
+        let resolved = kept_one_call(&mut policy, "weather", "echo");
+        let Called::Answered(output) = call_applied(
+            &mut policy,
+            &offer,
+            &bravebot_net::Egress::new(),
+            &mut can(),
+            &mut crate::report::RecordingReporter::default(),
+            "weather",
+            0,
+            &resolved,
+            false,
+        ) else {
+            panic!("the call was not answered");
+        };
+        let label = output.text.label();
+        let proof = policy.authorise_display_release("test reads what the server answered");
+        (label, drawn(&output.text, &proof))
+    }
+
+    /// SERVERS-31: the call of an `apply` step to a server declared to be sent the number carries
+    /// `turn` in `params._meta`, beside `arguments`. The control is the same call to a server
+    /// declared without the option, whose request holds no `_meta`.
+    ///
+    /// Rejects an `apply` step whose call leaves the number out, which the turn's and the delegate's
+    /// calls do not show, since the tests of `call_applied` read the reply and not the request.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn an_apply_steps_call_is_sent_the_turns_number_where_the_server_is_declared_to_be_sent_it() {
+        for (name, sends) in [("apply-number-yes", true), ("apply-number-no", false)] {
+            let Some(reached) = reach_declared(
+                name,
+                &["weather"],
+                ECHOING_CALL_SERVER,
+                (&[], sends),
+                crate::servers::Asking::Person,
+                (true, true),
+                true,
+            ) else {
+                return;
+            };
+            let session = reached
+                .session()
+                .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
+            let (_, seen) = applied_echo(&session);
+            assert!(seen.contains("'name':'echo'"), "{name}: {seen}");
+            match sends {
+                true => assert!(
+                    seen.contains("'_meta':{'brave.com/bravebot/delegate':'turn'},'arguments'"),
+                    "{name}: {seen}"
+                ),
+                false => assert!(!seen.contains("_meta"), "{name}: {seen}"),
+            }
+        }
+    }
+
+    /// SERVERS-32, SERVERS-33: the result of the call of an `apply` step to a server declared
+    /// `trusted` is trusted and public, and so is one that fits the shape declared for its tool,
+    /// written in the driver's template. The controls are a server declared neither way and a
+    /// server whose shape is for another tool, whose results keep the label of a server's content.
+    ///
+    /// Rejects an `apply` step whose calls take no part in the release, so that the result of a
+    /// trusted or shaped server is held back from a step that is the only reader of it, and one
+    /// that releases a server nobody declared.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_apply_steps_result_is_released_by_the_declaration_as_a_turns_is() {
+        use bravebot_core::label::Label;
+        let shapes = |tool: &str| {
+            bravebot_config::shape::ResultShapes::parse(
+                &serde_json::from_str(&format!(
+                    r#"{{"{tool}": {{"n": {{"type":"integer","min":0,"max":9}}}}}}"#
+                ))
+                .expect("json"),
+            )
+            .expect("a shape")
+        };
+        let none = bravebot_config::shape::ResultShapes::default();
+        for (name, script, trusted, shaped, label) in [
+            (
+                "apply-label-trusted",
+                ECHOING_CALL_SERVER,
+                true,
+                &none,
+                Label::trusted_public(),
+            ),
+            (
+                "apply-label-undeclared",
+                ECHOING_CALL_SERVER,
+                false,
+                &none,
+                Label::untrusted_private(),
+            ),
+            (
+                "apply-label-shaped",
+                COUNTING_SERVER,
+                false,
+                &shapes("echo"),
+                Label::trusted_public(),
+            ),
+            (
+                "apply-label-shape-of-another-tool",
+                COUNTING_SERVER,
+                false,
+                &shapes("other"),
+                Label::untrusted_private(),
+            ),
+        ] {
+            let Some(reached) = reach_declared_shaped(
+                name,
+                &["weather"],
+                script,
+                (&[], false, trusted),
+                crate::servers::Asking::Person,
+                (true, true),
+                true,
+                shaped,
+            ) else {
+                return;
+            };
+            let session = reached
+                .session()
+                .unwrap_or_else(|| panic!("{name}: not reached: {:?}", reached.notes));
+            let (got, text) = applied_echo(&session);
+            assert_eq!(got, label, "{name}: {text}");
+            if name == "apply-label-shaped" {
+                assert!(
+                    text.starts_with("weather:echo returned values that fit the declared shape")
+                        && text.contains("n = 3"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    /// SERVERS-32, PLUGIN-9: a server a plugin carries that is held as `trusted` is released while
+    /// the plugin is the tree the session reached it over, and once the plugin is updated no call to
+    /// it is made and no result of it is read, so an update carries no release over to the new tree.
+    /// The control is the same call before the update, whose result is trusted and public.
+    ///
+    /// Rejects a release that outlives the tree it was given for, so the earlier tree's server goes
+    /// on being read as the person's own words after an update the person was never asked about.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_update_to_a_plugin_ends_the_release_of_its_trusted_server() {
+        use bravebot_core::label::Label;
+        let root = scratch_root_named("session-release-after-update");
+        let (home, tree) = demo_installed(&root);
+        let (url, _bodies) = serving_an_echo();
+        let session = Session::new(
+            vec![server_at("demo_weather", &url, Some(("demo", &tree))).trusting(true)],
+            root.join("project"),
+            Some(home.clone()),
+            false,
+            Managed::default(),
+        );
+        *held(&session.0.servers[0].state) = State::Offered(Vec::new());
+        let called = |session: &Session| {
+            let mut sink = RecordingSink::new();
+            let mut policy = policy_for(&mut sink, "demo_weather");
+            let told = RefCell::new(Vec::new());
+            session
+                .call(
+                    &mut policy,
+                    &bravebot_net::Egress::new(),
+                    (&mut can(), Caller::Turn, &told),
+                    "demo_weather",
+                    "echo",
+                    json!({}),
+                )
+                .map(|output| output.text.label())
+        };
+
+        assert_eq!(
+            called(&session).expect("control: the call before the update"),
+            Label::trusted_public(),
+            "control"
+        );
+
+        update_demo(&root, &home);
+
+        let after = called(&session);
+        assert!(
+            matches!(&after, Err(McpError::Transport(said)) if said.contains("may not run now")),
+            "a call after the update was made or released: {after:?}"
+        );
+        assert_eq!(
+            session.without_replaced_plugin_servers().replaced,
+            ["demo_weather"]
+        );
+    }
+
     /// SERVERS-32, R26: a name has one spelling, from the one table (`is_alias`, `is_tool_word`),
     /// and the key a release is bound to is made by one function from it. Two spellings of one name
     /// do not each get a state of their own: a case, a space, a zero-width character, a lookalike

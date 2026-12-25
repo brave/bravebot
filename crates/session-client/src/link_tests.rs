@@ -989,7 +989,8 @@ fn a_kept_send_in_a_session_the_app_joins_itself_is_looked_up_once_the_app_asks(
     // A send the person makes once the session is on screen, kept while its answer has not come,
     // is not one kept before it.
     host.silent_sends.store(true, Ordering::SeqCst);
-    let mut sending = std::pin::pin!(phone.link.send(&session, "a new one"));
+    let sending = phone.link.send(&session, "a new one");
+    let mut sending = pin!(sending);
     assert!(now(sending.as_mut()).is_none());
     assert_eq!(storage.sends.lock().unwrap().len(), 2);
     now(phone.link.look_up_kept(&session)).unwrap();
@@ -1279,7 +1280,8 @@ fn a_connection_the_client_ends_itself_is_closed_and_tried_again() {
         phone.link.foreground();
         let wire = phone.platform.wire();
         let client = phone.link.client().expect("connected");
-        let mut asking = std::pin::pin!(client.instance());
+        let asking = client.instance();
+        let mut asking = pin!(asking);
         assert!(now(asking.as_mut()).is_none());
         deadlines.run_next();
         assert!(client.closed());
@@ -1347,7 +1349,8 @@ fn a_request_that_times_out_after_the_link_took_up_the_connection_waits_the_firs
     assert_eq!(phone.link.state(), LinkState::Connected);
     *host.withheld.lock().unwrap() = Some(Vec::new());
     let client = phone.link.client().unwrap();
-    let mut joining = std::pin::pin!(client.attach("s1"));
+    let joining = client.attach("s1");
+    let mut joining = pin!(joining);
     assert!(now(joining.as_mut()).is_none());
     deadlines.run_next();
     assert!(client.closed());
