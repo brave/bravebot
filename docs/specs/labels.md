@@ -2003,6 +2003,19 @@ arrives at all.
   a label depend on the stated cost, or that keeps a stated word from the reply, is a violation of
   shape 1 and is not covered here.
 
+- **An empty id on a later piece of a streamed tool call is passed over, and is not one of the
+  thirteen.** `StreamAccumulator::push` in `bravebot-aichat` keeps the id a call already has where a
+  later piece states an empty one ([BACKEND-81](backends.md#BACKEND-81)). That is a branch on bytes a
+  service wrote, taken in the transport crate, which is not the driver and holds no `declassify`. It
+  is not counted among the thirteen because it asks only whether the id is empty, and chooses only
+  which of the ids the service stated for a call is kept: no route, limit, stop or label depends on
+  it. Whether a call has an id at all, which decides whether a round is sent back as calls or as
+  prose, is the same with the branch as without it, because a call that was only ever sent an empty
+  id keeps the empty id. A change that reads anything else of the id there, or that lets a route, a
+  limit, a stop or a label depend on it, is a violation of shape 1 and is not covered here.
+
+  `verified-by: bravebot_aichat::protocol::an_id_that_only_ever_arrives_empty_is_the_empty_id`
+
 - **The voice mint reply is parsed and refused on its shape, and is not one of the thirteen.**
   `bravebot-voice` posts the OpenAI key to the client-secrets endpoint, takes the reply through
   `Policy::decode_transport`, and reads it as JSON for a non-empty string `value` (or
