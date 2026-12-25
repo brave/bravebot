@@ -293,7 +293,10 @@ enum Answers {
     Load,
     /// The first request of a turn runs `./gh pr create` where no earlier turn did, and runs
     /// `./gh pr view 4376` where one did. The request after the result ends the turn.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "only a test with a shell stub asks for it")
+    )]
     Link,
 }
 
@@ -560,9 +563,11 @@ impl Served {
     }
 
     /// Wait until `count` turns have ended and the last has let go of the chat's state, and
-    /// answer the name of the event the last one ended with.
+    /// answer the name of the event the last one ended with. The bound only stops a turn that
+    /// never ends: a turn that runs a confined program can take over half a minute on a busy
+    /// machine.
     fn ended(&self, count: usize) -> String {
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
         let ends = || {
             self.events
                 .lock()
