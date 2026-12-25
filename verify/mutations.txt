@@ -1470,6 +1470,10 @@ mutation: label_typed_fields releases typed fields at untrusted integrity
 file: crates/core/src/policy.rs
 replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Untrusted, was.confidentiality);
 
+mutation: label_typed_fields releases typed fields the reader returned nothing for
+file: crates/core/src/policy.rs
+replace: let Some(typed) = read else { => let Some(typed) = Some(String::new()) else {
+
 mutation: a_reference_may_be_carried carries an id the sender's own store holds nothing under
 file: crates/core/src/policy.rs
 replace: held && name.confidentiality == Confidentiality::Public => name.confidentiality == Confidentiality::Public
