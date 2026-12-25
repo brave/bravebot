@@ -57,7 +57,8 @@ and starts no turn, which is CMD-28. `/request` shows the request a turn built, 
 the keyboard's way to what a click on a link in a reply does, and what it lists is CMD-30. `/issues` and `/prs` list the issues and pull requests the session has met,
 which is CMD-31. `/sidebar` opens the checklist that turns the sections of the info panel on or off, and
 starts no turn, which is CMD-32. The desktop window's menu items that stand in for `/compact`,
-`/handoff`, `/bg`, `/rename`, `/clear`, `/branch` and `/resume` are CMD-34.
+`/handoff`, `/bg`, `/rename`, `/clear`, `/branch` and `/resume` are CMD-34. `/best-of` runs one
+task on several models, each in a checkout of its own, which is CMD-39.
 
 **Skills are offered here, and are never commands.** A slash word is offered the skills a turn
 starting now would advertise to the planner, beneath the commands at the start of a line and alone
@@ -421,7 +422,7 @@ A command typed while a turn is in flight is one of two kinds, and a column of t
 | Kind | Commands | Enter mid-turn |
 |---|---|---|
 | touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/layout`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/voice` in every form; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
-| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
+| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, `/best-of <models...> -- <prompt>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
 
 `/layout` is carried out as it is typed so that it can refuse while a turn runs, which it does with a
 line saying why and nothing ended. It is never queued, because a layout opened after the turn ended would
@@ -2712,3 +2713,112 @@ session that cannot use audio can still be used as text.
 `verified-by: bravebot_voice::playback::clearing_the_queue_makes_the_next_audio_wait_for_its_pre_roll`
 `verified-by: bravebot_voice::playback::a_reply_longer_than_the_queue_keeps_its_start`
 `verified-by: bravebot_tui::app::voice::a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so`
+
+## Running one task on several models
+
+<a id="CMD-39"></a>
+### CMD-39: `/best-of` runs one task on one worker per named model, each in a checkout of its own
+
+`/best-of` takes `<models...> -- <prompt>`. The argument is the characters after the command word,
+trimmed as [CMD-5](#CMD-5) trims any argument, and it is split only at the first `--` that is a word
+of its own, with whitespace or the edge of the argument on each side. That `--` is the cut
+[SANDBOX-23](sandboxing.md#SANDBOX-23) gives `/reach`: a word of its own, and the characters after
+it left whole. The words before that `--` are the model names, split on whitespace. The characters after it, trimmed the same way, are the
+prompt. A name that holds a space is written in double quotes, and `\"` and `\\` inside those
+quotes stand for a quote and a backslash. A quote that does not close, a quoted name that is
+empty once trimmed, the bare word, a line with no `--`, a `--` with no name before it or no prompt
+after it, and a name given twice are each refused, and nothing starts. The refusal says what the
+line needs.
+
+| The argument | What is read |
+|---|---|
+| `opus sonnet -- fix the parser` | models `opus` and `sonnet`, prompt `fix the parser` |
+| `"my model" haiku -- fix the parser` | models `my model` and `haiku`, prompt `fix the parser` |
+| `opus sonnet -- fix the -- parser` | models `opus` and `sonnet`, prompt `fix the -- parser` |
+| `opus --sonnet -- fix the parser` | refused: `--sonnet` is a name, and it is in no spawn set |
+| `opus sonnet fix the parser` | refused: there is no separator, so nothing is a model and nothing is a prompt |
+| `opus sonnet --` | refused: there is no prompt |
+| `-- fix the parser` | refused: there is no model |
+
+The driver asks the planner nothing about the line. A word is a model because it stands before the
+separator, and the prompt is the characters after it because the person put them there
+([CMD-5](#CMD-5)).
+
+Each name is checked, before any delegate starts, against the set a `spawn_agent` call may select
+from ([AGENT-9](tools/spawn-agent.md#AGENT-9)): the tier words `opus`, `sonnet` and `haiku`, the
+keys of `modelNames` in the person's own settings, and each model a loaded definition names. A
+name in the set resolves as a call's model does, and the resolved model then passes the checks a
+definition's model passes under [DELEGATE-22](delegation.md#DELEGATE-22), the managed layer's
+refusal among them ([BACKEND-48](backends.md#BACKEND-48)). A name outside the set, or a resolved
+model those checks refuse, refuses the whole command before any delegate starts, and the refusal
+names the set or the file that refused. `models.allow` and `models.deny` are that managed-layer
+check, read after the name resolves, and they are not a second list the command compares the typed
+word with.
+
+When every name passes, the line begins a turn of its own, as a confirmed task does
+([CMD-36](commands.md#CMD-36)). That turn is the workers' parent. The driver starts one delegate
+per name from it, in the order the names were typed, and starts none of them through the planner.
+Each is a `worker` with no definition, so it holds a worker's capabilities under
+[DELEGATE-4](delegation.md#DELEGATE-4) and runs to a worker's round limit under
+[DELEGATE-6](delegation.md#DELEGATE-6). Its model is the name the line gave it, its `isolation` is
+`checkout` ([CHECKOUT-1](checkouts.md#CHECKOUT-1)), and its task is the prompt. With no definition
+to name an effort, it asks for the effort of the turn that started it
+([DELEGATE-27](delegation.md#DELEGATE-27)), which is the turn the line began. The command sets no
+other field. Each delegate is otherwise a delegate like any other, under the same gates. The line
+starts every one of them or none of them. The turn's ceiling on delegates
+([DELEGATE-7](delegation.md#DELEGATE-7)), the bound
+of eight on one call ([AGENT-5](tools/spawn-agent.md#AGENT-5)), a checkout that cannot be made
+([CHECKOUT-4](checkouts.md#CHECKOUT-4)), and the time a person's limit in seconds leaves
+([DELEGATE-29](delegation.md#DELEGATE-29)) each refuse the whole line before any delegate starts, and
+the refusal says why and how many the turn can still start. The time is read once, for the whole
+line. A fan-out a planner writes reads it again at each delegate, and may start the delegates that
+fit and say which did not ([AGENT-5](tools/spawn-agent.md#AGENT-5)). This line may not, because the
+person named the set to compare and a subset of it is a different comparison.
+
+The driver does not compare the delegates' reports, and it does not pick one. Each report stays a
+delegate's report ([DELEGATE-8](delegation.md#DELEGATE-8)). The turn waits until every worker it
+started has ended, and the driver shows each report to the person beside the line that names the
+model. Which candidate to keep is the person's. The turn then ends. It asks its planner nothing:
+no request is sent, the reports are not put in front of the planner, and the turn has no reply
+from one. That is the exception to [DELEGATE-17](delegation.md#DELEGATE-17), whose wake puts
+ended reports in front of the planner and has the planner answer again. This turn has no planner
+round to wake.
+
+The checkout beside a report is [CHECKOUT-18](checkouts.md#CHECKOUT-18), and a file comes back
+through `apply_checkout` or `/checkouts apply` ([CHECKOUT-14](checkouts.md#CHECKOUT-14)). The
+command adds no listing of checkouts or written paths. The line the driver writes beside each
+report names the model that worker ran, taken from the spec the driver holds, as well as the kind
+([DELEGATE-14](delegation.md#DELEGATE-14)).
+
+The word is a row of the command table ([CMD-6](#CMD-6)), with argument `<models...> -- <prompt>`.
+A `/best-of` typed while a turn runs waits for the turn to end ([CMD-8](#CMD-8)), and the turn it
+begins starts when that one has ended.
+
+**Why a separator.** A resolved model name may hold a space, and the prompt is whatever the person
+typed, so a scan that takes words off the front until one fails to resolve would be the driver
+deciding where the prompt begins. The person writes the cut, and a line that does not is refused
+rather than guessed. The cut is the one `/reach` already writes, because no command takes a list
+and then a prompt. `/loop` can take a token off the front only because an interval has a closed
+shape ([LOOP-3](loop.md#LOOP-3)), and a model name does not.
+
+**Why a worker with no definition.** The command compares models on one task. A definition would
+change the tools, the round limit or the prompt, and then the runs would differ by more than the
+model. A reader writes nothing, so a checkout of its own separates it from nobody
+([CHECKOUT-3](checkouts.md#CHECKOUT-3)). A checker holds no write, and the comparison is of work
+each candidate did.
+
+**Why the line names the model.** The line beside a number names the definition, because two of
+the same kind are otherwise the same line ([DELEGATE-14](delegation.md#DELEGATE-14)). These
+workers have no definition, so under that clause alone the line would name only the kind. The
+model is on the trail where the delegate starts ([DELEGATE-13](delegation.md#DELEGATE-13)), and
+that entry is not the line beside the report. A report is prose a model had a hand in, so the line is written from the spec the
+driver holds and never recovered by reading the report.
+
+**Why the spawn set.** The field a person could approve for where a delegate's requests go is
+already written down ([AGENT-9](tools/spawn-agent.md#AGENT-9)). The managed layer still refuses a
+resolved model, after the name is in that set, as it refuses every other route
+([BACKEND-48](backends.md#BACKEND-48)). Comparing the typed word with `models.allow` and
+`models.deny` directly would skip the resolution those lists are applied after, and would admit a
+name the spawn set does not hold.
+
+`verified-by: none`
