@@ -427,7 +427,7 @@ fn write_name_not_text(f: &mut fmt::Formatter<'_>) -> fmt::Result {
 const COMMAND_SUBSTITUTION: &str = "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`";
 const PROCESS_SUBSTITUTION: &str =
     "process substitution names a file descriptor nobody named. Use a pipe, or a file";
-const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`";
+const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, put a literal `$` in single quotes or write it as `\\$`, or pass the whole script as one literal argument in single quotes, as when handing a script to `sh -c`";
 const EXIT_STATUS: &str = "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes";
 const SPECIAL_PARAMETER: &str = "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument";
 const DOLLAR_QUOTE: &str = "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input";
@@ -3614,14 +3614,16 @@ mod tests {
         }
     }
 
-    /// The refusals that remain say how to write a literal `$`, since the planner cannot guess it.
+    /// The refusals that remain say how to write a literal `$`, and that a whole script using its
+    /// own variables can be passed to `sh -c` in single quotes, since the planner cannot guess either.
     #[test]
     fn the_variable_refusal_names_the_quoting_that_works() {
         let said = Reason::Variable.to_string();
         assert!(
-            said.contains("single quotes") && said.contains("\\$"),
+            said.contains("single quotes") && said.contains("\\$") && said.contains("sh -c"),
             "{said}"
         );
+        parsed("sh -c 'for t in a b; do echo $t; done'");
     }
 
     /// A script for `sh -c` is the usual reason for a `$(` in an argument, and single quotes pass it.
