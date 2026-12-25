@@ -21608,7 +21608,10 @@ fn every_answer_of_a_turn_is_recorded_as_the_planners_own_when_nothing_untrusted
     )
     .expect("the turn finishes");
 
-    assert_eq!(outcome.reply_for_display(), "the rest waits for you");
+    assert_eq!(
+        outcome.reply_for_display(),
+        "the first part is done\n\nthe rest waits for you"
+    );
     let (role, text, provenance) = last_message_of(&conversation);
     assert_eq!(role, bravebot_aichat::protocol::Role::Assistant);
     assert_eq!(text, "the rest waits for you");
@@ -29803,12 +29806,170 @@ fn a_turn_that_answers_with_tasks_still_open_is_asked_to_bring_the_list_up_to_da
         "the question came before the answer it is about: {}",
         bodies[2]
     );
-    assert_eq!(outcome.reply_for_display(), "done, and the list says so");
+    assert_eq!(
+        outcome.reply_for_display(),
+        "all the work is done\n\ndone, and the list says so"
+    );
     let last = reporter.updates.last().expect("the list was reported");
     assert!(
         last.iter()
             .all(|row| row.status == bravebot_core::todo::Status::Done),
         "the list the panel keeps still has an open row: {last:?}"
+    );
+}
+
+/// TURN-12: the planner is told its answer is kept and is not to be written again, and the
+/// answer is drawn once, in the reply, rather than also between the calls. Asking for the answer
+/// in full made the planner write a long answer twice.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::string_slice, reason = "the offset is where find matched")]
+fn the_planner_is_not_asked_to_write_its_answer_again_and_the_answer_is_drawn_once() {
+    let scratch = Scratch::new("open-tasks-answer-kept");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        writing_a_task_list(&["completed", "pending"]),
+        reply_with("LONG-ANSWER-BODY"),
+        reply_with("one step is left"),
+    ]);
+    let config = config_for(&endpoint);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let outcome = take_a_turn_reporting(
+        &config,
+        &workspace,
+        &mut bravebot_agent::Conversation::new(),
+        Task::new("do the first part"),
+        &mut reporter,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the turn finishes");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert_eq!(bodies.len(), 3, "{bodies:#?}");
+    let asked = &bodies[2][bodies[2].find(OPEN_TASKS_NOTICE).expect("asked")..];
+    assert!(
+        asked.contains("do not write it again"),
+        "the planner was not told its answer is kept: {asked}"
+    );
+    assert!(
+        !asked.contains("again in full"),
+        "the planner was asked for its answer again in full: {asked}"
+    );
+    assert_eq!(
+        outcome.reply_for_display(),
+        "LONG-ANSWER-BODY\n\none step is left"
+    );
+    assert!(
+        reporter
+            .narration
+            .iter()
+            .all(|said| !said.contains("LONG-ANSWER-BODY")),
+        "the held answer was drawn between the calls and again in the reply: {:?}",
+        reporter.narration
+    );
+}
+
+/// TURN-12: a run whose reply is held to a schema or to the quiet marker is shown the reply the
+/// planner writes last and nothing before it, so the planner is asked to write it whole and the
+/// earlier answer is drawn between the calls.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_held_to_a_schema_or_the_quiet_marker_is_asked_for_its_answer_in_full() {
+    let schema = bravebot_agent::output_schema::OutputSchema::parse(r#"{"type":"object"}"#)
+        .expect("a schema in the subset");
+    let mut quiet = Task::new("do the first part");
+    quiet.check_quiet_marker = true;
+    let held_to_a_schema = Task::new("do the first part").with_output_schema(Some(schema));
+
+    for (name, task) in [("schema", held_to_a_schema), ("quiet", quiet)] {
+        let scratch = Scratch::new(&format!("open-tasks-answer-whole-{name}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_sequence(vec![
+            writing_a_task_list(&["completed", "pending"]),
+            reply_with("FIRST-ANSWER"),
+            reply_with("SECOND-ANSWER"),
+        ]);
+        let config = config_for(&endpoint);
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+        let outcome = take_a_turn_reporting(
+            &config,
+            &workspace,
+            &mut bravebot_agent::Conversation::new(),
+            task,
+            &mut reporter,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("the turn finishes");
+
+        let bodies: Vec<String> = received.try_iter().collect();
+        assert_eq!(bodies.len(), 3, "{name}: {bodies:#?}");
+        assert!(
+            bodies[2].contains("again in full"),
+            "{name}: the planner was not asked for the whole answer: {}",
+            bodies[2]
+        );
+        assert_eq!(
+            outcome.reply_for_display(),
+            "SECOND-ANSWER",
+            "{name}: the reply was not the last answer alone"
+        );
+        assert!(
+            reporter
+                .narration
+                .iter()
+                .any(|said| said.contains("FIRST-ANSWER")),
+            "{name}: the first answer was not drawn between the calls: {:?}",
+            reporter.narration
+        );
+    }
+}
+
+/// TURN-12: a turn whose request after the question fails ends with no next answer, so the answer
+/// that was held back is drawn between the calls. Left held it would never reach the screen, and
+/// the person would lose the answer the planner had already given.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_that_fails_after_the_question_about_open_tasks_draws_the_held_answer() {
+    let scratch = Scratch::new("open-tasks-answer-held-then-failed");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_script(vec![
+        Served::Reply(writing_a_task_list(&["completed", "pending"])),
+        Served::Reply(reply_with("HELD-ANSWER-BODY")),
+        Served::Status(401),
+    ]);
+    let config = config_for(&endpoint);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    take_a_turn_reporting(
+        &config,
+        &workspace,
+        &mut bravebot_agent::Conversation::new(),
+        Task::new("do the first part"),
+        &mut reporter,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect_err("the service refused the request after the question");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert_eq!(bodies.len(), 3, "{bodies:#?}");
+    assert!(
+        bodies[2].contains(OPEN_TASKS_NOTICE),
+        "the request that failed was not the one asking about the list: {}",
+        bodies[2]
+    );
+    assert_eq!(
+        reporter
+            .narration
+            .iter()
+            .filter(|said| said.contains("HELD-ANSWER-BODY"))
+            .count(),
+        1,
+        "the held answer was not drawn once between the calls: {:?}",
+        reporter.narration
     );
 }
 
@@ -29847,7 +30008,7 @@ fn a_turn_asks_about_open_tasks_once_however_the_planner_answers() {
     );
     assert_eq!(
         outcome.reply_for_display(),
-        "the rest waits for your answer"
+        "the first part is done\n\nthe rest waits for your answer"
     );
 }
 
@@ -29895,7 +30056,7 @@ fn the_question_about_open_tasks_says_how_many_are_waiting() {
         line.starts_with(&format!("{OPEN_TASKS_NOTICE} 3 tasks not marked completed or cancelled (1 of them marked waiting).")),
         "the line did not give both counts: {line}"
     );
-    let line = &line[..line.find("full, since").expect("end of the line")];
+    let line = &line[..line.find("Your answer is kept").expect("end of the line")];
     assert!(
         line.contains("marked waiting"),
         "the line did not offer waiting as a way to keep a task open: {line}"
@@ -30046,7 +30207,10 @@ fn a_planner_that_answers_the_question_with_another_open_list_is_not_asked_again
         "the planner was asked about its second list in the turn that asked about its first: {}",
         bodies[3]
     );
-    assert_eq!(outcome.reply_for_display(), "the second part is done");
+    assert_eq!(
+        outcome.reply_for_display(),
+        "the first part is done\n\nthe second part is done"
+    );
 }
 
 /// TURN-12: the planner answers the question by sending its list again with the tasks still open.
@@ -30169,7 +30333,7 @@ fn a_list_written_in_a_round_with_no_call_ids_is_asked_about() {
     );
     assert_eq!(
         outcome.reply_for_display(),
-        "the last step is still in progress"
+        "all the work is done\n\nthe last step is still in progress"
     );
 }
 
@@ -30208,7 +30372,10 @@ fn a_line_typed_as_the_planner_answers_reaches_it_with_the_question_about_the_li
         "the line typed as the answer arrived did not reach the planner with the question: {}",
         bodies[2]
     );
-    assert_eq!(outcome.reply_for_display(), "stopping there, as you asked");
+    assert_eq!(
+        outcome.reply_for_display(),
+        "the first part is done\n\nstopping there, as you asked"
+    );
 }
 
 /// TURN-12: a finished task and a dropped one are not open. Only pending and in progress count, so
@@ -30378,7 +30545,7 @@ fn a_list_written_after_the_planner_was_asked_is_asked_about_afresh() {
     );
     assert_eq!(
         outcome.reply_for_display(),
-        "the rest waits for your answer again"
+        "the second part is done\n\nthe rest waits for your answer again"
     );
 }
 

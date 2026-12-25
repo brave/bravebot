@@ -2957,6 +2957,9 @@ struct State<'s> {
     /// definition's, and the deadline only bounds the delegates it starts.
     ends_at_deadline: bool,
     reminded: round_steps::Reminded,
+    /// The answer the planner gave while its list still had tasks open, which the reply is shown
+    /// after instead of the planner writing it again (TURN-12). Carried, released for display only.
+    held_answer: Option<Labelled<String>>,
     worked: Worked,
     may_call_tools: bool,
     /// Whether a delegate has been warned that it is near its token budget (DELEGATE-29).
@@ -4394,6 +4397,7 @@ where
         ends_at_deadline: task.limits.seconds.is_some(),
         // Which reminders the driver has already put to the planner this turn.
         reminded: round_steps::Reminded::default(),
+        held_answer: None,
         // The round a file on disk first became different from how this turn found it, where one
         // did, and whether a program has been run since the turn began.
         //
@@ -4555,7 +4559,17 @@ where
     *links_slot = state.links.clone();
     *loaded_slot = state.loaded_tools.clone();
 
-    let completion = completion?;
+    let completion = match completion {
+        Ok(completion) => completion,
+        Err(error) => {
+            // The answer held for the reply was never drawn, and a turn that ends without one
+            // would lose it from the screen.
+            if let Some(held) = state.held_answer.take() {
+                narrate_between_calls(policy, reporter, &held);
+            }
+            return Err(error);
+        }
+    };
 
     round_steps::note_substituted_models(
         config,
@@ -4570,6 +4584,17 @@ where
     // shown rather than leaving the release invisible.
     let proof = policy.authorise_display_release("assistant reply");
     let display = completion.content.clone().declassify(&proof);
+    // An answer held back when the planner was asked about its list comes first, and what the
+    // planner wrote after the list follows it, as the reply. Both go to a screen and nowhere else.
+    let display = match state.held_answer.take() {
+        Some(held) => {
+            let held = held.declassify(&proof);
+            // Whether anything follows is a question about the planner's words, which the driver
+            // does not ask: the two are always joined by a blank line.
+            format!("{held}\n\n{display}")
+        }
+        None => display,
+    };
 
     // The answer joins the conversation the way an answer given between calls does.
     let answer = record_answer(

@@ -72,7 +72,7 @@ guards:
       - crates/agent/src/tools/tests/scheduling.rs: 3
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/watching.rs: 1
-      - crates/agent/src/turn.rs: 6
+      - crates/agent/src/turn.rs: 7
       - crates/agent/src/turn/round_steps.rs: 1
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 8
