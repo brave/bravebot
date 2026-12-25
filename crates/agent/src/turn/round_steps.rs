@@ -917,14 +917,23 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             && let Some((open, waiting)) =
                 open_tasks_to_ask_about(policy, conversation, state, task)
         {
-            narrate_between_calls(policy, reporter, &completion.content);
+            // The answer is shown ahead of the reply the planner gives after the list, so it is
+            // held and not drawn between the calls, where the person would see it twice. A run
+            // whose reply is held to a schema or to the quiet marker is shown that reply alone,
+            // so the planner writes it whole and the answer is drawn between the calls.
+            let holds = task.output_schema.is_none() && !task.check_quiet_marker;
+            if holds {
+                state.held_answer = Some(completion.content.clone());
+            } else {
+                narrate_between_calls(policy, reporter, &completion.content);
+            }
             record_answer(
                 policy,
                 conversation,
                 &completion.content,
                 state.answering(&completion.calls),
             )?;
-            ask_about_open_tasks(conversation, &mut state.reminded, open, waiting);
+            ask_about_open_tasks(conversation, &mut state.reminded, open, waiting, holds);
             // The line a person typed as the answer arrived is meant for the turn they are
             // watching, and the request this goes on to make is its next round.
             take_interjections(task, confirmer, policy, conversation, reporter);
@@ -1252,19 +1261,27 @@ pub(super) fn ask_about_open_tasks(
     reminded: &mut Reminded,
     open: usize,
     waiting: usize,
+    answer_is_held: bool,
 ) {
     reminded.open_tasks = true;
     conversation.open_tasks_were_asked_about();
     let tasks = if open == 1 { "task" } else { "tasks" };
+    let closing = if answer_is_held {
+        "Your answer is kept and shown to the person as the start of your reply, so do not \
+         write it again. After the list, write only one short closing line, such as what is \
+         left."
+    } else {
+        "If work remains, leave those tasks open and say in your answer what is left. Then \
+         give your answer again in full, since the person is shown the last one as your \
+         reply."
+    };
     conversation.push_composed_from(
         Message::user(format!(
             "{TOOL_BUDGET_SPENT} Your task list still has {open} {tasks} not marked completed \
              or cancelled ({waiting} of them marked waiting). Send the whole list again with \
              todo_write, marking a task completed where it is done and cancelled where it was \
              dropped. A task that is open because it waits on a person or an outside event is \
-             marked waiting. If work remains, leave those tasks open and say in your answer what \
-             is left. Then give your answer again in full, since the person is shown the last \
-             one as your reply."
+             marked waiting. If work remains, leave those tasks open. {closing}"
         )),
         Composed::Notice,
         Provenance::Driver,

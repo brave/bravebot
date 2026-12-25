@@ -140,7 +140,7 @@ Accepted, and nothing else:
 | Pipeline | `cmd \| cmd \| …` |
 | Sequencing | `&&`, `\|\|`, `;` |
 | Grouping | `( … )` for sequencing only, no subshell semantics |
-| Quoting | `'…'`, `"…"`, `\` |
+| Quoting | `'…'`, `"…"`, `\`; a `\` directly before a line break removes both and joins the lines, in a word, in double quotes, in a glob class, after a leading `~`, after a `$` (the expansion is refused as it is without the break), inside a descriptor number or an assignment's name, and between words, as a shell does, and a line break with no `\` before it is refused as more than one line |
 | Redirection | `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>` with a literal target |
 | Globs | `*`, `?`, `[…]`, `**` in operand position |
 | Brace expansion | `{a,b}`, `{1..9}` |
@@ -196,6 +196,11 @@ tables above is refused exactly as written.
 `verified-by: bravebot_agent::cmdline::and_binds_tighter_than_a_semicolon`
 `verified-by: bravebot_agent::cmdline::parentheses_group_a_sequence`
 `verified-by: bravebot_agent::cmdline::a_backslash_makes_the_next_character_ordinary`
+`verified-by: bravebot_agent::cmdline::a_backslash_before_a_line_break_joins_the_lines`
+`verified-by: bravebot_agent::cmdline::only_a_backslash_directly_before_a_line_break_joins_lines`
+`verified-by: bravebot_agent::cmdline::a_line_break_join_does_not_change_what_a_descriptor_assignment_or_class_is`
+`verified-by: bravebot_agent::cmdline::a_line_break_join_after_a_dollar_is_still_an_expansion`
+`verified-by: bravebot_agent::exec::a_line_wrapped_with_backslashes_reaches_the_program_without_newline_arguments`
 `verified-by: bravebot_agent::cmdline::each_redirection_form_is_read_as_the_stream_it_names`
 `verified-by: bravebot_agent::cmdline::a_glob_survives_as_a_pattern_and_a_quoted_one_does_not`
 `verified-by: bravebot_agent::cmdline::braces_are_alternatives_or_a_range`
