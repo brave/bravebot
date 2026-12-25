@@ -1572,6 +1572,13 @@ fn prepare_the_run(
     let model =
         check_the_model_can_serve_the_run(&mut config, &mut task, under.as_deref(), as_json)?;
 
+    // On stderr beside the other notices, once the model in force is known: a schedule a release
+    // ships, compared with the name the turn actually resolved to, never carried to the planner and
+    // never changing which model is asked for (BACKEND-80).
+    if let Some(line) = crate::plain::scheduled_retirement_line(&config, &model) {
+        eprintln!("{line}");
+    }
+
     // The judge runs on the model `summaryModel` names (GOAL-19), so a name nothing can serve is
     // found here, ahead of a round that would spend tokens before its first check could say so.
     if goal.is_some()
