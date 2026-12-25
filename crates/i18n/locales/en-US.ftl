@@ -5270,6 +5270,12 @@ session-vetting-in-bypass =
 # opened with.
 session-quarantine-off =
     Quarantine is off in this session. Nothing is vetted and no trust boundary applies: files, web pages and command output reach the model as they are and can carry instructions it follows. This session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine.
+# Said once at the top of a session, or once on stderr for a one-shot run or a run reading lines
+# (BACKEND-80), when the model the turn is about to ask for has a row in the schedule this release
+# ships. $model is the model's own name and $date is the day its provider's own published schedule
+# retires it. Nothing here changes which model the turn asks for.
+model-retirement-notice =
+    { $model } is scheduled to retire on { $date }, by its provider's own published schedule. The turn still asks for it; switch your saved pick before that date if you want to avoid a run that starts failing on it.
 # Drawn beside a read that was kept back under bypass with auto-vetting on, for the person only.
 # The planner is told that the reference was kept back and nothing about what decided it, so this
 # is the one place the transcript says that a check and the mode did, and how to change that.
