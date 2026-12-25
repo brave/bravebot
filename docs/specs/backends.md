@@ -7621,3 +7621,24 @@ model keeps a Bedrock account's own schedule from being read off Anthropic's API
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_in_the_schedule_says_so_once_at_the_top_of_the_transcript`
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_definitions_own_model_is_what_the_notice_is_read_for_not_the_saved_pick_it_replaces`
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_not_in_the_schedule_says_nothing_about_one`
+
+<a id="BACKEND-81"></a>
+### BACKEND-81: an empty id on a later piece of a streamed tool call does not replace the id already collected
+
+A chat-completions stream sends a tool call in pieces, and the pieces that share an `index` are one
+call. The call's id is the last id its pieces stated that is not empty. A piece whose `id` is empty
+adds its arguments and leaves the id as it was. A later id that is not empty replaces the one before
+it, and a call whose pieces only ever stated an empty id has the empty id, as it has in a reply that
+was not streamed.
+
+This is an exception to [LABEL-5](labels.md#LABEL-5), recorded under
+[Known costs in labels.md](labels.md#known-costs). The id is text the service wrote, and whether it
+is empty is the only thing asked of it.
+
+**Why.** A result is sent back under the id of the call it answers. A compatible service that repeats
+the `id` field on every piece and leaves it empty after the first would otherwise have its own id
+erased, and two calls in one reply would both be answered under the empty id.
+
+`verified-by: bravebot_aichat::protocol::an_empty_id_on_a_later_fragment_does_not_replace_the_calls_id`
+`verified-by: bravebot_aichat::protocol::a_later_id_that_is_not_empty_still_replaces_the_calls_id`
+`verified-by: bravebot_aichat::protocol::an_id_that_only_ever_arrives_empty_is_the_empty_id`

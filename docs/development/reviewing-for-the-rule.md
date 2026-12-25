@@ -510,6 +510,16 @@ stop, route or label reads it, so it is recorded under Known costs in
 limit, a gate or a label depend on the stated cost, or that keeps a word from the reply, is a
 violation of shape 1.
 
+An empty `id` on a later piece of a streamed tool call ([BACKEND-81](../specs/backends.md#BACKEND-81))
+is passed over by `StreamAccumulator::push` in `crates/aichat/src/protocol.rs` where the call already
+has an id. That is a branch on bytes a service wrote, in a crate that is not the driver and holds no
+`declassify`. It asks only whether the id is empty and decides only which of the ids the service
+stated is kept. A call that was only ever sent an empty id keeps it, so whether a call has an id at
+all does not depend on the branch, and no route, limit, stop or label does either. It is recorded
+under Known costs in [specs/labels.md](../specs/labels.md) and is not counted among the thirteen. A
+change that reads anything else of the id there, or lets a route, a limit, a stop or a label depend
+on it, is a violation of shape 1.
+
 The voice mint reply (`mint_client_secret` in `crates/voice/src/openai.rs`) is refused on its shape:
 the body is cut or over 16 KiB, is not a JSON object, or holds no non-empty string `value` (or
 `client_secret.value`). That is a branch on bytes a service wrote, in a crate that is not the driver.

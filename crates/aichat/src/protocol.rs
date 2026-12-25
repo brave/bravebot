@@ -1556,7 +1556,10 @@ impl StreamAccumulator {
                         &mut self.calls.last_mut().expect("just pushed").1
                     }
                 };
-                if let Some(id) = fragment.id {
+                // An empty id names no call, so it never replaces one already collected (BACKEND-81).
+                if let Some(id) = fragment.id
+                    && (call.id.is_none() || !id.is_empty())
+                {
                     call.id = Some(id);
                 }
                 if fragment.extra_content.is_some() {
@@ -2469,6 +2472,59 @@ mod tests {
             assert_eq!(calls[0].function.name, "read_file");
             assert_eq!(calls[0].id.as_deref(), Some("call_1"));
             assert_eq!(calls[0].arguments().expect("parses")["path"], "a.rs");
+        }
+
+        /// Some compatible servers repeat the id field on every later fragment and leave it empty.
+        /// The id a result is matched to is the one that arrived, so it has to outlive them.
+        #[test]
+        fn an_empty_id_on_a_later_fragment_does_not_replace_the_calls_id() {
+            let mut acc = StreamAccumulator::new();
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{\"pa"}},{"index":1,"id":"call_2","function":{"name":"read_file","arguments":"{\"pa"}}]}}]}"#,
+            ));
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"","function":{"arguments":"th\":\"a.rs\"}"}},{"index":1,"id":"","function":{"arguments":"th\":\"b.rs\"}"}}]}}]}"#,
+            ));
+
+            let calls = acc.tool_calls();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].id.as_deref(), Some("call_1"));
+            assert_eq!(calls[0].arguments().expect("parses")["path"], "a.rs");
+            assert_eq!(calls[1].id.as_deref(), Some("call_2"));
+            assert_eq!(calls[1].arguments().expect("parses")["path"], "b.rs");
+        }
+
+        /// Only an empty id is passed over: a later id that says something still replaces, whether
+        /// the one before it was empty or not.
+        #[test]
+        fn a_later_id_that_is_not_empty_still_replaces_the_calls_id() {
+            for first in ["", "call_0"] {
+                let mut acc = StreamAccumulator::new();
+                acc.push(chunk(&format!(
+                    r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":0,"id":"{first}","function":{{"name":"read_file","arguments":"{{"}}}}]}}}}]}}"#
+                )));
+                acc.push(chunk(
+                    r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"}"}}]}}]}"#,
+                ));
+
+                assert_eq!(acc.tool_calls()[0].id.as_deref(), Some("call_1"));
+            }
+        }
+
+        /// A call whose id is empty in every fragment keeps the empty id a whole reply would give
+        /// it, and one that was sent none has none.
+        #[test]
+        fn an_id_that_only_ever_arrives_empty_is_the_empty_id() {
+            for (sent, held) in [(r#""id":"","#, Some("")), ("", None)] {
+                let mut acc = StreamAccumulator::new();
+                for piece in ["{", "}"] {
+                    acc.push(chunk(&format!(
+                        r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":0,{sent}"function":{{"name":"ls","arguments":"{piece}"}}}}]}}}}]}}"#
+                    )));
+                }
+
+                assert_eq!(acc.tool_calls()[0].id.as_deref(), held);
+            }
         }
 
         /// Several calls in one round are kept apart by index and come back in that order.
