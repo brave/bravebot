@@ -1348,7 +1348,8 @@ impl Drop for SetOnDrop<'_> {
 /// decision this call makes beyond the transport's (DELEGATE-65).
 #[expect(
     clippy::too_many_arguments,
-    reason = "each is a separate input the request needs"
+    clippy::too_many_lines,
+    reason = "each argument is a separate input the request needs, and the body is the one request in the order it is taken: the swarm record's lines, the replay or the send, then the answer's label"
 )]
 fn answer_once(
     seeded: &Seeded,
