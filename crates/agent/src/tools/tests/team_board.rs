@@ -2326,6 +2326,58 @@ fn a_list_over_the_cap_is_refused_whole_and_nothing_is_delivered() {
     assert_eq!(texts_held_for(&mail, "three"), ["EXACTLY-THE-CAP"]);
 }
 
+/// DELEGATE-56, DELEGATE-43. A delegate whose context has met untrusted content, sending a
+/// reference to a list of more than `MOST_TEAM_RECIPIENTS` declared names, is refused whole with
+/// the cap's own sentence, nothing is held, and no `reference` gate line is written. A `to` holding
+/// something that is not a string gets the list's own error.
+///
+/// Rejects: a cap that the fallen path does not apply, so a list over it is read name by name.
+#[test]
+fn a_fallen_list_over_the_cap_is_refused_whole_and_nothing_is_delivered() {
+    use bravebot_core::message::MOST_TEAM_RECIPIENTS;
+    let mail = a_typed_team();
+    let over: Vec<&str> = (0..=MOST_TEAM_RECIPIENTS)
+        .map(|n| if n % 2 == 0 { "two" } else { "three" })
+        .collect();
+    let (answers, events) = sent_holding(
+        &from_one(&mail),
+        &[
+            json!({"to": over, "refs": ["ref:0"]}),
+            json!({"to": ["two", 7], "refs": ["ref:0"]}),
+        ],
+        Integrity::Untrusted,
+        &["ref:0"],
+        bravebot_core::label::Label::untrusted_public(),
+    );
+    assert!(
+        answers[0].starts_with("refused:") && answers[0].contains("Nothing was sent"),
+        "{}",
+        answers[0]
+    );
+    assert_eq!(
+        answers[1],
+        "error: 'to' must be a list of task ids, and 'target' a task id, each a string"
+    );
+    assert!(
+        mail.take("two").is_empty(),
+        "a name over the cap was reached"
+    );
+    assert!(
+        mail.take("three").is_empty(),
+        "a name over the cap was reached"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            Event::GatePassed {
+                gate: "reference",
+                ..
+            }
+        )),
+        "a refused list reached the reference gate: {events:?}"
+    );
+}
+
 /// DELEGATE-56, DELEGATE-42. A send with only `target` is answered with the single-send sentence of
 /// DELEGATE-42: one message held, and a refusal for an undeclared task.
 ///
