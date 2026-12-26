@@ -3188,8 +3188,11 @@ next across the whole file. The kinds are:
   label for each message, so the running meet is what the record can hold.
 - `request`: `delegate`, `round`, `purpose`, `outcome` (`answered` or `failed`), `tokens`,
   `input_tokens` and `output_tokens`, as the request's own usage stated them, and for a round reply
-  also `provider` and `model`. A line holds token counts only where the service stated both the
-  prompt and the completion count. A request whose service stated no usage has none of `tokens`,
+  also `provider` and `model`. A line holds token counts only where the service gave both the
+  prompt and the completion count or the counts it gave fix both. Two readers accept less than
+  both counts: a Gemini reply that ended or is whole and holds the prompt count reads a missing
+  completion count as an omitted zero, and an image reply that holds a total with one of the two
+  counts derives the other. A request whose service stated no usage has none of `tokens`,
   `input_tokens` and `output_tokens`, so a line never holds a zero or an estimate in place of a
   count the service did not give. A sum of requests is stated only where every request in it was
   stated, so a retried attempt that stated usage added to a final reply that stated none is
