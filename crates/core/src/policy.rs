@@ -4193,8 +4193,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
     /// The record line for the context the next request carries: the context's
     /// running label and the number of messages in it.
-    pub fn swarm_context_line(&self, round: usize, messages: usize) -> String {
+    pub fn swarm_context_line(&self, at_ms: u64, round: usize, messages: usize) -> String {
         crate::swarm_record::context_line(
+            at_ms,
             &self.at.map(|id| id.to_string()).unwrap_or_default(),
             round,
             self.context_label(),
@@ -4210,6 +4211,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// untrusted answer, and nothing branches on its bytes.
     pub fn swarm_answer_line(
         &mut self,
+        at_ms: u64,
         round: usize,
         answer: &Labelled<String>,
         reference: Option<&str>,
@@ -4222,6 +4224,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             None
         };
         crate::swarm_record::answer_line(
+            at_ms,
             &self.at.map(|id| id.to_string()).unwrap_or_default(),
             round,
             label,

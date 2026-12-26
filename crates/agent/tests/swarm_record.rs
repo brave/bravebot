@@ -14,7 +14,10 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::{Integrity, Label};
 use bravebot_core::programs::TrustedPrograms;
-use mock_model::{Scratch, answers, config_for, reply_with, serve_by_marker, tool_request};
+use mock_model::{
+    Scratch, answers, config_for, reply_with, serve_by_marker, serve_by_marker_before_reply,
+    tool_request,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -95,8 +98,19 @@ fn scripts() -> [Vec<String>; 2] {
 /// where `delegates` holds their replies, the first and the second task's delegate in order.
 /// Where it holds none, the model has no reply for a delegate, so a request from one is refused
 /// and counted.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn swarm(name: &str, met: Integrity, delegates: Option<[Vec<String>; 2]>) -> Ran {
+    swarm_pausing(name, met, delegates, std::time::Duration::ZERO)
+}
+
+/// [`swarm`], with the model taking `pause` before it replies to each request, so the record's
+/// times have a known lower bound.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn swarm_pausing(
+    name: &str,
+    met: Integrity,
+    delegates: Option<[Vec<String>; 2]>,
+    pause: std::time::Duration,
+) -> Ran {
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let before = state_records();
@@ -114,7 +128,9 @@ fn swarm(name: &str, met: Integrity, delegates: Option<[Vec<String>; 2]>) -> Ran
         rules.push((FIRST, first));
         rules.push((SECOND, second));
     }
-    let (endpoint, received) = serve_by_marker(rules);
+    let (endpoint, received) = serve_by_marker_before_reply(rules, move |_| {
+        std::thread::sleep(pause);
+    });
     let mut config = config_for(&endpoint);
     config.swarm = true;
     let mut asked = answers::Answers::new(RunDecision::reject());
@@ -195,11 +211,18 @@ fn of_kind<'a>(lines: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_json
 }
 
 /// The lines of `kind` in the record at `path`, ordered by delegate and round, so two runs whose
-/// delegates ran in another order against the clock can be compared line for line.
+/// delegates ran in another order against the clock can be compared line for line. The time each
+/// line was written at is left out, because two runs never write a line at the same time.
 fn ordered(path: &Path, kind: &str) -> Vec<serde_json::Value> {
     let mut found: Vec<_> = of_kind(&lines_of(path), kind)
         .into_iter()
         .cloned()
+        .map(|mut line| {
+            if let Some(fields) = line.as_object_mut() {
+                fields.remove("at_ms");
+            }
+            line
+        })
         .collect();
     found.sort_by_key(|line| (line["delegate"].to_string(), line["round"].as_u64()));
     found
@@ -775,6 +798,101 @@ fn a_run_that_is_not_a_swarm_run_writes_no_record() {
         !state.join("swarm-runs").exists(),
         "a run that is not a swarm run made the directory for records"
     );
+}
+
+/// A swarm run's record says how many delegates ran at once and when, and stamps every line with
+/// the time since the turn began, so the setup time and the tokens spent up to a time can be read
+/// from the file. The model takes 200 ms to reply, so the planner's first request, which comes
+/// before any delegate, and each delegate request have a known lower bound.
+///
+/// Rejects: a record with no `workers` line, one that counts the configured target or the number of
+/// delegates ever started in place of the most seen at once, a clock that starts when the file is
+/// made (the first delegate's `at_ms` then holds none of the planner's request before it), a
+/// request line stamped before its reply came back, an `at_ms` that goes back within a delegate,
+/// and a line that leaves `at_ms` out.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_swarm_run_records_its_workers_and_when_each_line_was_written() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-timing-state");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let pause = std::time::Duration::from_millis(200);
+    let ran = swarm_pausing(
+        "swarm-record-timing",
+        Integrity::Trusted,
+        Some(scripts()),
+        pause,
+    );
+    let record = ran.record.expect("the run wrote a record");
+    let lines = lines_of(&record);
+    let at = |line: &serde_json::Value| line["at_ms"].as_u64().expect("every line has at_ms");
+    assert!(lines.iter().all(|line| line["at_ms"].is_u64()), "{lines:?}");
+    let pause_ms = u64::try_from(pause.as_millis()).expect("small");
+
+    // The most delegates seen running at once, from the driver's count.
+    let workers = of_kind(&lines, "workers");
+    let peak = workers
+        .iter()
+        .filter_map(|line| line["workers"].as_u64())
+        .max();
+    assert_eq!(peak, Some(2), "two delegates ran at once: {workers:?}");
+    for pair in workers.windows(2) {
+        assert!(
+            pair[0]["workers"].as_u64() < pair[1]["workers"].as_u64(),
+            "a workers line that is not a new peak: {workers:?}"
+        );
+    }
+
+    // Setup: the planner's own request, which took `pause`, came before the first delegate.
+    let first = of_kind(&lines, "delegate")
+        .into_iter()
+        .map(at)
+        .min()
+        .expect("a delegate line");
+    assert!(
+        first >= pause_ms,
+        "the first delegate's at_ms {first} does not include the planner's request"
+    );
+
+    // Usage up to a time: each request is written after its reply, and times of one delegate do not
+    // go back.
+    for delegate in ["d1", "d2"] {
+        let own: Vec<_> = lines
+            .iter()
+            .filter(|line| line["delegate"] == delegate)
+            .collect();
+        assert!(!own.is_empty(), "{delegate} wrote nothing: {lines:?}");
+        for pair in own.windows(2) {
+            assert!(at(pair[0]) <= at(pair[1]), "{delegate}: {own:?}");
+        }
+        for request in own.iter().filter(|line| line["kind"] == "request") {
+            let context = own
+                .iter()
+                .find(|line| line["kind"] == "context" && line["round"] == request["round"])
+                .expect("a context line before the request");
+            assert!(
+                at(request) >= at(context) + pause_ms,
+                "{delegate} round {}: the request line is stamped before the reply came back",
+                request["round"]
+            );
+        }
+    }
+    let spent_through = |cut: u64| -> u64 {
+        of_kind(&lines, "request")
+            .into_iter()
+            .filter(|line| at(line) <= cut)
+            .filter_map(|line| line["tokens"].as_u64())
+            .sum()
+    };
+    let total: u64 = of_kind(&lines, "request")
+        .into_iter()
+        .filter_map(|line| line["tokens"].as_u64())
+        .sum();
+    // Two delegate requests report usage: the first one's tool call carries none.
+    assert_eq!(total, 2 * (DELEGATE_USAGE.0 + DELEGATE_USAGE.1));
+    assert_eq!(spent_through(first), 0, "tokens before the first delegate");
+    assert_eq!(spent_through(u64::MAX), total);
 }
 
 /// A swarm run whose state directory cannot hold the record finishes anyway, and the trail says

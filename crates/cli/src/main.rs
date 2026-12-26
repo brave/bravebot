@@ -10,6 +10,7 @@ mod bug_report;
 mod chatgpt;
 mod compare;
 mod completion;
+mod confirm;
 mod continued;
 mod deep_link;
 mod doctor;

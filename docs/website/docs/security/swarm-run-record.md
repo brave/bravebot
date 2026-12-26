@@ -28,11 +28,13 @@ that one file. The file has mode 0600 in a directory of mode 0700, so only you c
 
 ## What it holds
 
-One JSON object per line, each with `"v":1`. New keys may be added to version 1, so read a line by
-the keys you need.
+One JSON object per line, each with `"v":1` and `at_ms`, the whole milliseconds from the start of the
+turn that ran the swarm to the moment the line was written. New keys may be added to version 1, so
+read a line by the keys you need.
 
 | Line | Keys |
 |---|---|
+| `workers` | `workers` (the most delegates running at once so far, nested ones included). Written when that number rises. The largest is the size of the run |
 | `delegate` | `delegate` (the number, such as `d1`), `definition`, `model`, `effort`. Written once before the delegate's first request |
 | `context` | `delegate`, `round`, `label`, `messages`. Written before each request. The label is the lowest label of everything put in the delegate's context so far |
 | `request` | `delegate`, `round`, `provider`, `model`, `outcome` (`answered` or `failed`), `tokens`, `input_tokens`, `output_tokens` |
@@ -43,6 +45,14 @@ jq -c 'select(.kind == "request") | [.delegate, .round, .tokens]' "<state direct
 ```
 
 The state directory is the one bravebot keeps its other state in, and `BRAVEBOT_HOME` moves it. The planner's own requests are not in the file.
+
+## Confirming a record
+
+The run writes the record alone and never changes it. What you decide about it, the task, the
+milestone, the revision, whether the run finished and when you confirmed the milestone, is written
+by `bravebot stats confirm` to `<name>.confirm.json` beside the record. The command writes only the
+words you typed. `bravebot stats compare` reads the record and that file to set runs of different
+swarm sizes side by side. See [`stats compare`](../reference/cli.md#stats-compare).
 
 ## What it never holds
 

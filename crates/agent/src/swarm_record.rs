@@ -24,6 +24,20 @@ struct Shared {
     path: PathBuf,
     /// Set by the first failed write, so the trail hears of one failure and not one per line.
     failed: AtomicBool,
+    /// When the turn that runs the swarm began, which every line's `at_ms` counts from.
+    began: std::time::Instant,
+    /// How many delegates are running, and the rises of that number nobody has written yet.
+    running: Mutex<Running>,
+}
+
+/// The driver's count of running delegates. The driver raises it as it starts a delegate's thread
+/// and the thread's end lowers it.
+#[derive(Default)]
+struct Running {
+    now: usize,
+    highest: usize,
+    /// Each time `highest` rose and the `at_ms` it did, until a line is written for it.
+    unwritten: Vec<(u64, usize)>,
 }
 
 /// An open record, cloned into every delegate's task so all of a run's lines go to one file.
@@ -50,11 +64,17 @@ impl SwarmRecord {
     ///
     /// Fails where the directory or the file cannot be made, and the caller then runs without a
     /// record.
+    pub fn begin(state: &Path) -> std::io::Result<Self> {
+        Self::begin_at(state, std::time::Instant::now())
+    }
+
+    /// [`SwarmRecord::begin`], with every line's `at_ms` counted from `began`, the instant the turn
+    /// that runs the swarm began, so the first delegate's `at_ms` is the run's setup time.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the low 64 bits of an unpredictable number are as unpredictable as the whole"
     )]
-    pub fn begin(state: &Path) -> std::io::Result<Self> {
+    pub fn begin_at(state: &Path, began: std::time::Instant) -> std::io::Result<Self> {
         let directory = state.join(DIRECTORY);
         crate::home::create_directory(&directory)?;
         let seconds = std::time::SystemTime::now()
@@ -64,19 +84,53 @@ impl SwarmRecord {
             "{seconds}-{:016x}.jsonl",
             crate::home::unpredictable() as u64
         );
-        Self::open(&directory.join(name))
+        Self::open(&directory.join(name), began)
     }
 
-    fn open(path: &Path) -> std::io::Result<Self> {
+    fn open(path: &Path, began: std::time::Instant) -> std::io::Result<Self> {
         let file = crate::home::append_to_file(path)?;
         Ok(Self {
             shared: Arc::new(Shared {
                 file: Mutex::new(file),
                 path: path.to_path_buf(),
                 failed: AtomicBool::new(false),
+                began,
+                running: Mutex::new(Running::default()),
             }),
             replay: None,
         })
+    }
+
+    /// The whole milliseconds since the turn began, from a monotonic clock, for a line's `at_ms`.
+    pub fn at_ms(&self) -> u64 {
+        u64::try_from(self.shared.began.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Count one more delegate running, until the returned guard is dropped. Called by the driver
+    /// as it starts a delegate's thread, so the count never rests on what a delegate did.
+    #[must_use]
+    pub(crate) fn delegate_running(&self) -> DelegateRunning {
+        let at_ms = self.at_ms();
+        if let Ok(mut running) = self.shared.running.lock() {
+            running.now += 1;
+            if running.now > running.highest {
+                running.highest = running.now;
+                let highest = running.highest;
+                running.unwritten.push((at_ms, highest));
+            }
+        }
+        DelegateRunning {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// The rises of the running count that have no line yet, taken so each is written once.
+    fn take_rises(&self) -> Vec<(u64, usize)> {
+        self.shared
+            .running
+            .lock()
+            .map(|mut running| std::mem::take(&mut running.unwritten))
+            .unwrap_or_default()
     }
 
     /// This record, with `replay` as the source of its delegates' answers.
@@ -107,6 +161,20 @@ impl SwarmRecord {
     }
 }
 
+/// One delegate counted as running in a record, until it is dropped, which is when the delegate's
+/// thread ends by any route.
+pub(crate) struct DelegateRunning {
+    shared: Arc<Shared>,
+}
+
+impl Drop for DelegateRunning {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.shared.running.lock() {
+            running.now = running.now.saturating_sub(1);
+        }
+    }
+}
+
 /// The record this run's delegates write to, made the first time the turn the person asked for
 /// starts a delegate in a swarm and kept in `held` for the rest of the turn.
 ///
@@ -125,6 +193,7 @@ pub(crate) fn for_run<'h>(
     swarm: bool,
     is_a_delegate: bool,
     state: Option<&Path>,
+    began: std::time::Instant,
 ) -> Option<&'h SwarmRecord> {
     if held.is_none()
         && !*tried
@@ -138,7 +207,7 @@ pub(crate) fn for_run<'h>(
         // run it replays. The replay is named by the person's environment alone
         // ([`crate::home::REPLAY_VARIABLE`]) and takes effect here, in a swarm run's own turn, for
         // the delegates it starts: the planner's requests are not read from it.
-        match SwarmRecord::begin(state) {
+        match SwarmRecord::begin_at(state, began) {
             Ok(record) => {
                 *held =
                     Some(record.with_replay(
@@ -202,10 +271,20 @@ pub(crate) fn note_before_a_request<S: bravebot_core::event::Sink>(
     let Some(record) = of_a_delegate(record, policy) else {
         return;
     };
+    // The rises of the running count the driver made since the last line, each at the time it
+    // rose, written ahead of the delegate that reaches this point first.
+    for (at_ms, workers) in record.take_rises() {
+        write_line(
+            record,
+            policy,
+            &bravebot_core::swarm_record::workers_line(at_ms, workers),
+        );
+    }
     if !*noted {
         *noted = true;
         if let Some(spec) = spec {
             let line = bravebot_core::swarm_record::delegate_line(
+                record.at_ms(),
                 &spec.id().to_string(),
                 spec.definition(),
                 Some(model),
@@ -214,7 +293,7 @@ pub(crate) fn note_before_a_request<S: bravebot_core::event::Sink>(
             write_line(record, policy, &line);
         }
     }
-    let line = policy.swarm_context_line(round, messages);
+    let line = policy.swarm_context_line(record.at_ms(), round, messages);
     write_line(record, policy, &line);
 }
 
@@ -234,6 +313,7 @@ pub(crate) fn note_request<S: bravebot_core::event::Sink>(
         .map(|id| id.to_string())
         .unwrap_or_default();
     let line = bravebot_core::swarm_record::request_line(
+        record.at_ms(),
         &delegate,
         round,
         &bravebot_core::swarm_record::Counts {
@@ -285,7 +365,13 @@ pub(crate) fn note_answer<S: bravebot_core::event::Sink>(
             arguments: call.function.arguments.as_deref(),
         })
         .collect();
-    let line = policy.swarm_answer_line(swarm.round, answer, reference.as_deref(), &calls);
+    let line = policy.swarm_answer_line(
+        record.at_ms(),
+        swarm.round,
+        answer,
+        reference.as_deref(),
+        &calls,
+    );
     write_line(record, policy, &line);
 }
 
@@ -561,6 +647,7 @@ mod tests {
 
     fn request(delegate: &str, input: u64, output: u64) -> String {
         request_line(
+            0,
             delegate,
             0,
             &Counts {
@@ -582,6 +669,7 @@ mod tests {
     #[test]
     fn a_failed_request_line_is_not_paired_with_the_answer_after_it() {
         let failed = request_line(
+            0,
             "d1",
             0,
             &Counts {
@@ -597,7 +685,15 @@ mod tests {
         let lines = [
             failed,
             request("d1", 7, 3),
-            answer_line("d1", 0, Label::trusted_public(), Some("words"), None, &[]),
+            answer_line(
+                0,
+                "d1",
+                0,
+                Label::trusted_public(),
+                Some("words"),
+                None,
+                &[],
+            ),
         ]
         .join("\n");
         let recorded = Replay::from_lines(&lines)
@@ -626,6 +722,7 @@ mod tests {
         let lines = [
             request("d1", 7, 3),
             answer_line(
+                0,
                 "d1",
                 0,
                 Label::trusted_public(),
@@ -672,6 +769,7 @@ mod tests {
         let lines = [
             request("d1", 1, 1),
             answer_line(
+                0,
                 "d1",
                 0,
                 Label::untrusted_public(),
@@ -680,7 +778,15 @@ mod tests {
                 &[],
             ),
             request("d1", 2, 2),
-            answer_line("d1", 1, Label::trusted_public(), Some("second"), None, &[]),
+            answer_line(
+                0,
+                "d1",
+                1,
+                Label::trusted_public(),
+                Some("second"),
+                None,
+                &[],
+            ),
             "not json".to_string(),
             "[1,2]".to_string(),
             "{\"kind\":\"answer\",\"label\":\"(T,pub)\",\"text\":\"no delegate\"}".to_string(),
@@ -734,7 +840,15 @@ mod tests {
         let runs = state.join(DIRECTORY);
         std::fs::create_dir_all(&runs).expect("directory");
         std::fs::create_dir_all(state.join("elsewhere")).expect("directory");
-        let line = answer_line("d1", 0, Label::trusted_public(), Some("words"), None, &[]);
+        let line = answer_line(
+            0,
+            "d1",
+            0,
+            Label::trusted_public(),
+            Some("words"),
+            None,
+            &[],
+        );
         let mut bytes = line.clone().into_bytes();
         bytes.push(b'\n');
         bytes.extend_from_slice(&[0xE2, 0x82, b'\n']);
@@ -795,5 +909,39 @@ mod tests {
         let recorded = Replay::from_lines(line).next_for("d1").expect("an answer");
         assert_eq!(recorded.label, Label::untrusted_private());
         assert!(recorded.text.is_empty() && recorded.calls.is_empty());
+    }
+
+    /// The peak is the most delegates running at once, written once for each new high: two that
+    /// overlap raise it to two, and a third that starts after both ended does not raise it, nor does
+    /// it write a line.
+    ///
+    /// Rejects: a count that counts the delegates started in the run (three), one that never falls
+    /// when a delegate ends (three), and one that writes a line for a start that is not a new high.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing the scratch directory may find nothing to remove"
+    )]
+    #[test]
+    fn the_peak_is_the_most_running_at_once_and_each_rise_is_written_once() {
+        let state = crate::testutil::scratch_dir("peak-running");
+        let record = SwarmRecord::begin(&state).expect("a record");
+        let first = record.delegate_running();
+        let second = record.delegate_running();
+        drop(first);
+        drop(second);
+        let third = record.delegate_running();
+        let rises = record.take_rises();
+        assert_eq!(
+            rises.iter().map(|rise| rise.1).collect::<Vec<_>>(),
+            [1, 2],
+            "{rises:?}"
+        );
+        assert!(rises[0].0 <= rises[1].0, "{rises:?}");
+        assert!(record.take_rises().is_empty(), "a rise was written twice");
+        drop(third);
+        let fourth = record.delegate_running();
+        assert!(record.take_rises().is_empty(), "{:?}", record.take_rises());
+        drop(fourth);
+        let _ = std::fs::remove_dir_all(&state);
     }
 }

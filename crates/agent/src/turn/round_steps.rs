@@ -1606,7 +1606,14 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let budget = seeded.spec.budget();
         let stop = seeded.stop.clone();
         let stopped_by = stop.clone();
+        // Counted as running from here, where the driver starts the thread, until the thread ends
+        // by any route (the guard drops on a return and on an unwind).
+        let running = seeded
+            .swarm_record
+            .as_ref()
+            .map(crate::swarm_record::SwarmRecord::delegate_running);
         let handle = scope.spawn(move || {
+            let _running = running;
             // Made as the delegate starts and removed as this thread ends, whichever way it ends
             // (the guard drops on a return and on an unwind). Named from the delegate's number,
             // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
@@ -2920,6 +2927,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             config.swarm,
             task.delegate.is_some(),
             workspace.state_directory(),
+            state.swarm_began,
         )
         .cloned();
         crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
@@ -3251,6 +3259,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         config.swarm,
         task.delegate.is_some(),
         workspace.state_directory(),
+        state.swarm_began,
     )
     .cloned();
     start_delegates(
