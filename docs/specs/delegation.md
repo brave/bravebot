@@ -2511,6 +2511,13 @@ reach a slot of another delegate and cannot become a name the receiver already h
 else. The receiver may pass that reference to `spawn_processor` only: `vet_content` stays refused to
 a delegate ([DELEGATE-35](#DELEGATE-35)).
 
+The copy keeps the slot's label and nothing else, so a slot whose contents may be written to one
+file only, to the scratch directory only or to no file yet ([PROC-6](processors.md#PROC-6)), and a
+slot holding a decoding of a file in another encoding, are not accepted: the receiver's copy of one
+would be text that `write_file` may put anywhere, or a decoding written as the file's own bytes. The
+refusal is the whole call, as for a slot that holds a picture. The check reads the slot's home and
+its decoding bit, which are metadata, and no byte of it.
+
 The driver does not read the text to refuse one that looks like a reference, so
 this version does not refuse such a text to its sender (decision D6): a
 refusal would be a decision taken from the words, which [LABEL-5](labels.md#LABEL-5) forbids. It starts no
@@ -2530,6 +2537,7 @@ its caller's choosing.
 `verified-by: bravebot_agent::tools::tests::team_board::a_clean_senders_references_are_carried_into_the_message_it_sends`
 `verified-by: bravebot_core::policy::a_reference_is_carried_only_from_the_senders_own_written_slots_by_its_own_gate`
 `verified-by: bravebot_core::policy::a_slot_holding_a_picture_is_not_carried_in_a_message`
+`verified-by: bravebot_core::policy::a_slot_bound_to_a_file_or_holding_a_decoding_is_not_carried_in_a_message`
 `verified-by: bravebot_agent::tools::tests::team_board::a_sender_cannot_name_a_slot_it_does_not_hold`
 `verified-by: bravebot_agent::turn::a_receiver_can_pass_a_carried_reference_to_a_processor_and_not_to_vet_content`
 `verified-by: bravebot_agent::tools::tests::team_board::a_carried_reference_starts_nothing_and_changes_nothing_of_its_receiver`

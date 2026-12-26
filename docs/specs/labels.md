@@ -784,7 +784,8 @@ the result the planner's own, so each is counted per file in `guards` like
 either one does not account for a new caller of it. `Policy::accept_reference_for_message` is
 counted per file for the same reason: it takes the ids a delegate's planner wrote in a message's
 `refs` field, each `(U,pub)`, and returns a copy of the slot each names in the sender's own
-quarantine. It refuses a private name and a name that store holds no text under. It does not
+quarantine. It refuses a private name, a name that store holds no text under, and a slot bound to a
+file or holding a decoding, since the copy keeps only the label. It does not
 refuse a context that has met something untrusted, because the copy is only written into the
 receiver's quarantine under the slot's own label, so a caller that passed it another delegate's
 store or used a copy as a destination, a `path_ref` or a release would change what it decides.
@@ -1764,7 +1765,8 @@ arrives at all.
   ids of such a message are not read by the shape reader: they are accepted by
   `Policy::accept_reference_for_message`, the gate of [DELEGATE-45](delegation.md#DELEGATE-45). It
   looks each id the fallen planner wrote up in the sender's own quarantine and branches on what the
-  slot under it is: whether it holds text, is a picture, is still unread, or holds nothing. A name
+  slot under it is: whether it holds text, is a picture, is still unread, is bound to a file, holds a
+  decoding, or holds nothing. A name
   that is not text refuses the send. So which of the sender's own written slots exist is a choice
   the steered planner can probe, one bit per id. A list of more than `MOST_TEAM_REFERENCES` (8) ids,
   and a list that names an id twice, is refused whole, so the count of references a message hands over is

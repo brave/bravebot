@@ -97,7 +97,7 @@ typed fields by the same reader against the shapes the board declares and its re
 the board's declared names, through `Policy::before_team_message`, `Policy::a_declared_recipient`
 and `Policy::a_declared_group`, with its reference ids looked up in the sender's own quarantine by
 `Policy::accept_reference_for_message`, which branches on whether the slot an id names holds text,
-is a picture, is unread or is empty, and with the fields' total length deciding the refusal of a
+is a picture, is unread, is empty, is bound to a file or holds a decoding, and with the fields' total length deciding the refusal of a
 message over the character bound.
 All fifteen are named under
 Known costs in [specs/labels.md](../specs/labels.md), because an unlisted exception is

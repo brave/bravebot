@@ -13363,7 +13363,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             // Metadata about a name: whether the sender's store holds text under it, and whether
             // that text is a picture or still waiting on its file. No byte of the slot is read.
             let held = own.holds_text(&slot) && !own.is_a_picture(&slot) && !own.is_unread(&slot);
-            if !a_reference_may_be_carried(held, id.label()) {
+            // The copy keeps only the slot's label, so a slot bound to one file, to the scratch
+            // directory or to no file, and a slot holding a decoding, would arrive as text that
+            // may be written anywhere and as the file's own bytes. Such a slot is not carried.
+            let free = !own.is_decoded(&slot)
+                && matches!(
+                    own.home_of(&slot, &PathAuthority::mint()),
+                    crate::slot::Home::Anywhere
+                );
+            if !a_reference_may_be_carried(held && free, id.label()) {
                 return Err(self.deny(
                     "reference",
                     Principle::Confinement,
@@ -30368,6 +30376,65 @@ five
                         .is_err(),
                     "{named:?} carried a picture"
                 );
+            }
+        }
+
+        /// DELEGATE-45. A slot that is bound to one file, to the scratch directory or to no file, or
+        /// that holds a decoding of a file in another encoding, is not carried in a message: the
+        /// receiver's copy keeps only the label, so it would be text that may be written anywhere
+        /// and written as the file's own bytes. The refusal is the whole call.
+        ///
+        /// Rejects: a gate that carries a slot whatever its home and whatever its text is.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_slot_bound_to_a_file_or_holding_a_decoding_is_not_carried_in_a_message() {
+            let mut own = a_store_holding(Label::untrusted_public(), "A-TEXT-PAGE");
+            let homes = [
+                (
+                    "ref:1",
+                    crate::slot::Home::Only {
+                        path: "notes.md".to_string(),
+                        named_by: SlotId::new("ref:0"),
+                    },
+                ),
+                ("ref:2", crate::slot::Home::Scratch),
+                ("ref:3", crate::slot::Home::Unsaid),
+            ];
+            for (id, home) in homes {
+                own.writer_for(SlotId::new(id), Label::untrusted_public())
+                    .expect("a writer")
+                    .write("the answer")
+                    .expect("written");
+                own.set_home(&SlotId::new(id), home);
+            }
+            own.defer(SlotId::new("ref:4"), "wide.txt", Label::untrusted_public())
+                .expect("deferred");
+            own.fill(
+                &SlotId::new("ref:4"),
+                Labelled::new("decoded".to_string(), Label::untrusted_public()),
+                Default::default(),
+                true,
+            )
+            .expect("filled");
+            assert!(own.is_decoded(&SlotId::new("ref:4")));
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).with_swarm(true);
+
+            assert!(
+                policy
+                    .accept_reference_for_message(&ids(&[argument("ref:0")]), &own)
+                    .is_ok(),
+                "the control: a slot that is bound to nothing is carried"
+            );
+            for id in ["ref:1", "ref:2", "ref:3", "ref:4"] {
+                for named in [vec![argument(id)], vec![argument("ref:0"), argument(id)]] {
+                    assert!(
+                        policy
+                            .accept_reference_for_message(&ids(&named), &own)
+                            .is_err(),
+                        "{named:?} carried a slot bound to a file or holding a decoding"
+                    );
+                }
             }
         }
 
