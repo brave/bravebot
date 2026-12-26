@@ -2778,14 +2778,47 @@ impl Config {
     }
 
     /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
-    /// before the turn: the three tier words and the keys of `modelNames` (AGENT-9). The models the
-    /// loaded definitions name are added by the caller, which holds them.
+    /// before the turn (AGENT-9): the three tier words, the keys of `modelNames`, every model an AWS
+    /// account offers (the tier variables' and each `provider` block's), and every model a gateway
+    /// entry lists, as `<id>/<key>` and, where [`Config::serves`] sends it to that gateway, as the
+    /// bare key ([BACKEND-18]). A bare key spelled like another service's name is left out, since a
+    /// request naming it would go there. The models the loaded definitions name are added by the
+    /// caller, which holds them.
+    ///
+    /// `provider` and the Bedrock variables are read from the person's own layers only
+    /// ([BACKEND-24]), so a checkout adds nothing here. A name listed more than once appears once,
+    /// at its first place.
+    ///
+    /// [BACKEND-18]: ../../../docs/specs/backends.md#BACKEND-18
+    /// [BACKEND-24]: ../../../docs/specs/backends.md#BACKEND-24
     pub fn model_names_a_call_may_name(&self) -> Vec<String> {
-        bedrock::Tier::ALL
+        let gateway_names = self
+            .providers
+            .iter()
+            .filter(|provider| provider.bedrock.is_none())
+            .flat_map(|provider| {
+                provider.models.iter().flat_map(move |model| {
+                    let bare = matches!(
+                        self.serves(&model.key),
+                        Serves::Gateway(route) if std::ptr::eq(route.provider, provider)
+                    )
+                    .then(|| model.key.clone());
+                    std::iter::once(format!("{}/{}", provider.id, model.key)).chain(bare)
+                })
+            });
+        let mut names: Vec<String> = Vec::new();
+        for name in bedrock::Tier::ALL
             .into_iter()
             .map(|tier| tier.alias().to_string())
             .chain(self.model_names.keys().cloned())
-            .collect()
+            .chain(self.bedrock_entries().map(|entry| entry.id.clone()))
+            .chain(gateway_names)
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
     }
 
     /// The model the settings in force name as the planner's advisor, resolved like `--advisor`.
@@ -4909,6 +4942,88 @@ mod tests {
         assert_eq!(route.provider.id, "openrouter");
         assert_eq!(route.sent, "z-ai/glm-4.6");
         assert_eq!(route.key, "z-ai/glm-4.6");
+    }
+
+    /// AGENT-9: a gateway's bare key is offered only where a request naming it reaches that
+    /// gateway. Rejects: a key spelled with another gateway's id, or with an account's, offered bare,
+    /// so that a delegate's requests go to a service that did not list the model.
+    #[test]
+    fn a_call_may_not_name_a_bare_key_that_reaches_another_service() {
+        let settings = Settings::parse(
+            r#"{"provider": {
+                "openrouter": {
+                    "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+                    "models": {"anthropic/claude-x": {}, "chatgpt/gpt-x": {}, "xai/grok-x": {}}
+                },
+                "anthropic": {
+                    "options": {"baseURL": "https://anthropic.example.invalid/v1"},
+                    "models": {}
+                }
+            }}"#,
+        );
+        let mut config = with_a_gateway("{}");
+        config.providers = settings.providers().to_vec();
+        let names = config.model_names_a_call_may_name();
+        for key in ["anthropic/claude-x", "chatgpt/gpt-x", "xai/grok-x"] {
+            assert!(!names.iter().any(|name| name == key), "{key}: {names:?}");
+            let qualified = format!("openrouter/{key}");
+            assert!(names.contains(&qualified), "{qualified}: {names:?}");
+        }
+    }
+
+    /// AGENT-9: a name a `spawn_agent` call may name includes every model the person's configuration
+    /// offers: an AWS account's models, as the id a request sends, and a gateway's models, as
+    /// `<id>/<key>` and as the bare key. A name listed twice is offered once, and a name no block
+    /// lists is not offered. Rejects: a call limited to the tier words and the `modelNames` keys, so
+    /// that a model installed in the agent cannot be chosen for a delegate, and a duplicate in the
+    /// list the refusal prints.
+    #[test]
+    fn a_call_may_name_every_model_the_configuration_offers() {
+        let settings = Settings::parse(
+            r#"{"provider": {
+                "amazon-bedrock": {
+                    "options": {"region": "us-west-2"},
+                    "models": {"astra-6.3": {}, "anthropic.opus-5.5": {}}
+                },
+                "openrouter": {
+                    "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+                    "models": {"z-ai/glm-4.6": {}, "astra-6.3": {}}
+                }
+            }}"#,
+        );
+        let mut config = with_a_gateway("{}");
+        config.providers = settings.providers().to_vec();
+        config
+            .model_names
+            .insert("cheap".to_string(), "haiku".to_string());
+        let names = config.model_names_a_call_may_name();
+        for offered in [
+            "opus",
+            "sonnet",
+            "haiku",
+            "cheap",
+            "astra-6.3",
+            "anthropic.opus-5.5",
+            "openrouter/z-ai/glm-4.6",
+            "z-ai/glm-4.6",
+            "openrouter/astra-6.3",
+        ] {
+            assert!(
+                names.iter().any(|name| name == offered),
+                "{offered}: {names:?}"
+            );
+        }
+        for unoffered in ["gpt-9", "openrouter/gpt-9", "amazon-bedrock/astra-6.3"] {
+            assert!(!names.iter().any(|name| name == unoffered), "{unoffered}");
+        }
+        let mut once = names.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(
+            once.len(),
+            names.len(),
+            "a name is offered twice: {names:?}"
+        );
     }
 
     /// A name chosen before this crate qualified anything is still sitting in `~/.bravebot/model`, so

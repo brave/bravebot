@@ -3400,9 +3400,9 @@ where
     notices.extend(crate::agents::spawns_not_found(&delegates));
     notices.extend(style_notice.take().map(crate::skills::Notice::from_message));
     policy.install_delegates(delegates);
-    // The model names a call may name that the person wrote in their own settings: the tier words
-    // and the keys of `modelNames`. The kernel adds the models the definitions above name
-    // (AGENT-9).
+    // The model names a call may name that the person's own configuration holds: the tier words,
+    // the keys of `modelNames`, and every model an AWS account or a gateway lists. The kernel adds
+    // the models the definitions above name (AGENT-9).
     policy.install_model_names(config.model_names_a_call_may_name());
     // What the kernel holds, which is the set narrowed by every `spawns:` line above this run, so
     // the kinds the planner is offered are the ones it may select (DELEGATE-30).
