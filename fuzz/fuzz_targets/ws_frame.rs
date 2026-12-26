@@ -1,7 +1,7 @@
 //! `bravebot_net::websocket::read_frame_from`: the frames a WebSocket peer sends.
 //!
 //! An input is raw bytes, or frames built from fields that need not be a frame the protocol allows
-//! (reserved bits, the wrong masking, a long or fragmented control frame, a length field that states
+//! (reserved bits, a reserved opcode, the wrong masking, a long or fragmented control frame, a length field that states
 //! more than is sent or more than a cap), cut into reads. Each frame is read as a server reads a
 //! client's or a client reads a server's, with a message cap and a count of bytes already held that
 //! the input chooses. What it must give is decided by `bravebot_fuzz::ws::judge`, which follows
@@ -10,7 +10,8 @@
 //! Properties, and where each comes from:
 //!
 //! - Nothing panics: a panic ends a release build (`panic = "abort"`).
-//! - A frame is refused for a reserved bit, for the wrong masking, for a fragmented control frame
+//! - A frame is refused for a reserved bit, for a reserved opcode, for the wrong masking, for a
+//!   fragmented control frame
 //!   or for a control frame that states over 125 bytes if and only if the judge says it is invalid
 //!   (RFC 6455 sections 5.1, 5.2, 5.5; NET-16), with the cause the judge names, and a frame the
 //!   judge accepts is returned with its payload unmasked.
@@ -108,6 +109,7 @@ fn verdict_of(result: Result<Option<(bool, u8, Vec<u8>)>, WsError>) -> Verdict {
                 ),
                 ("fragmented control frame", Refusal::FragmentedControl),
                 ("control frame longer than 125", Refusal::LongControl),
+                ("reserved opcode", Refusal::ReservedOpcode),
             ];
             causes
                 .into_iter()

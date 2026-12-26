@@ -37,6 +37,8 @@ pub enum Refusal {
     FragmentedControl,
     /// A control frame that states more than 125 bytes of payload (section 5.5).
     LongControl,
+    /// An opcode that RFC 6455 reserves, 3 to 7 and 11 to 15 (section 5.2).
+    ReservedOpcode,
     /// A frame that states more than [`MAX_FRAME_BYTES`] (NET-16).
     FrameCap,
     /// A data frame that would take the message past its cap (NET-16).
@@ -86,6 +88,8 @@ pub fn judge(stream: &[u8], from_client: bool, held: u64, most: u64) -> (Verdict
         Some(Refusal::UnmaskedFromClient)
     } else if !from_client && masked {
         Some(Refusal::MaskedFromServer)
+    } else if matches!(opcode, 0x3..=0x7 | 0xB..=0xF) {
+        Some(Refusal::ReservedOpcode)
     } else if control && !fin {
         Some(Refusal::FragmentedControl)
     } else if control && code > 125 {
@@ -557,6 +561,10 @@ mod tests {
             (vec![0xC1, 0x00], false, Refusal::Reserved),
             (vec![0x81, 0x80], false, Refusal::MaskedFromServer),
             (vec![0x81, 0x00], true, Refusal::UnmaskedFromClient),
+            (vec![0x83, 0x00], false, Refusal::ReservedOpcode),
+            (vec![0x07, 0x7F], false, Refusal::ReservedOpcode),
+            (vec![0x8B, 0x7E], false, Refusal::ReservedOpcode),
+            (vec![0x8F, 0x80], true, Refusal::ReservedOpcode),
             (vec![0x09, 0x00], false, Refusal::FragmentedControl),
             (vec![0x89, 0x7E, 0x00, 0x7E], false, Refusal::LongControl),
             (vec![0x88, 0x7F], false, Refusal::LongControl),
