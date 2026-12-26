@@ -2507,12 +2507,12 @@ mod tests {
     /// still loads, as it did while `answer` was a key nothing read, with a notice naming the file.
     /// Rejects a reader that drops the definition, one that keeps the written text as a shape, and
     /// one that loads it without saying so.
-    #[test]
     #[expect(
         clippy::expect_used,
         clippy::panic,
         reason = "a test fails by panicking"
     )]
+    #[test]
     fn an_answer_line_that_is_not_a_shape_loads_the_definition_with_no_shape_and_a_notice() {
         for written in [
             "free text",

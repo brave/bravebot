@@ -43,7 +43,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 4
-      - crates/core/src/policy.rs: 187
+      - crates/core/src/policy.rs: 188
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -147,7 +147,7 @@ guards:
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::home_of
     sites:
-      - crates/core/src/policy.rs: 1
+      - crates/core/src/policy.rs: 2
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::origin_of
     sites:
@@ -317,7 +317,7 @@ guards:
       - crates/agent/src/delegate.rs: 1
       - crates/agent/src/tools/message.rs: 4
       - crates/agent/src/turn.rs: 2
-      - crates/core/src/policy.rs: 7
+      - crates/core/src/policy.rs: 15
   - symbol: Policy::decode_transport
     sites:
       - crates/agent/src/images.rs: 1
