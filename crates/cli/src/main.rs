@@ -7547,6 +7547,30 @@ mod tests {
         );
     }
 
+    /// CLI-45. A manifest run is refused `--answer-shape` ahead of `--goal`, where both are given.
+    #[test]
+    fn a_manifest_run_is_refused_an_answer_shape_before_a_goal() {
+        let words = SystemPrompts {
+            replacing: Some("words".to_string()),
+            ..SystemPrompts::default()
+        };
+        let latest = continued::Resume::Latest;
+        let first = manifest_conflict(
+            Mode::Manifest,
+            Given {
+                answer_shapes: true,
+                goal: true,
+                ..Given::default()
+            },
+            &words,
+            Some(&latest),
+        );
+        assert_eq!(
+            first.as_deref(),
+            Some(t!(cli_answer_shape_not_with_a_manifest))
+        );
+    }
+
     /// The refusals a manifest run gives for flags it cannot take: none outside a manifest run,
     /// and the first in the order the checks run where several are given.
     #[test]
@@ -7613,20 +7637,6 @@ mod tests {
         assert_eq!(
             first.as_deref(),
             Some(t!(cli_output_schema_not_with_a_manifest))
-        );
-        let first = manifest_conflict(
-            Mode::Manifest,
-            Given {
-                answer_shapes: true,
-                goal: true,
-                ..Given::default()
-            },
-            &words,
-            Some(&latest),
-        );
-        assert_eq!(
-            first.as_deref(),
-            Some(t!(cli_answer_shape_not_with_a_manifest))
         );
         let first = manifest_conflict(
             Mode::Manifest,

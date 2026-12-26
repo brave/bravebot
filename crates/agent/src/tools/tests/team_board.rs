@@ -2893,6 +2893,46 @@ fn a_carried_reference_starts_nothing_and_changes_nothing_of_its_receiver() {
     assert!(held[1].references.is_empty());
 }
 
+/// What a send to `two` naming `refs` is answered, from a delegate of task `one` whose slot
+/// `ref:0` holds one byte.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn send_one_slot_from_one(
+    team: &Team,
+    workspace: &Workspace,
+    sink: &mut RecordingSink,
+    held: &'static CapabilitySet,
+    refs: &serde_json::Value,
+) -> String {
+    let mut policy = policy(sink, true).resuming(Integrity::Trusted);
+    let output = with_tools(workspace, |tools| {
+        tools
+            .slots
+            .writer_for(
+                bravebot_core::slot::SlotId::new("ref:0"),
+                bravebot_core::label::Label::untrusted_public(),
+            )
+            .expect("a writer")
+            .write("x")
+            .expect("written");
+        tools.delegated = true;
+        tools.delegate = Some(DelegateCall {
+            capabilities: held,
+            may_delegate: false,
+            in_checkout: false,
+            kind: "reader",
+        });
+        tools.team = Some(team.clone());
+        dispatch(
+            &mut policy,
+            tools,
+            &mut Unattended,
+            &mut crate::report::IgnoreReports,
+            &message_with(&json!({"target": "two", "text": "see it", "refs": refs})),
+        )
+    });
+    told(&mut policy, &output.text)
+}
+
 /// DELEGATE-45. An id in `refs` that looks like a path, an `@` name or a parent
 /// directory is not a reference the sender holds: the whole send is refused, nothing reaches the
 /// receiver, and no file is read. The workspace holds a file under each name, each with a marker in
@@ -2926,38 +2966,8 @@ fn a_path_like_reference_refuses_the_whole_send_and_reads_no_file() {
         let team = from_one(&mail);
         let workspace = Workspace::new(&scratch.path).expect("workspace");
         let mut sink = RecordingSink::new();
-        let answer = {
-            let mut policy = policy(&mut sink, true).resuming(Integrity::Trusted);
-            let output = with_tools(&workspace, |tools| {
-                tools
-                    .slots
-                    .writer_for(
-                        bravebot_core::slot::SlotId::new("ref:0"),
-                        bravebot_core::label::Label::untrusted_public(),
-                    )
-                    .expect("a writer")
-                    .write("x")
-                    .expect("written");
-                tools.delegated = true;
-                tools.delegate = Some(DelegateCall {
-                    capabilities: held,
-                    may_delegate: false,
-                    in_checkout: false,
-                    kind: "reader",
-                });
-                tools.team = Some(team.clone());
-                dispatch(
-                    &mut policy,
-                    tools,
-                    &mut Unattended,
-                    &mut crate::report::IgnoreReports,
-                    &message_with(
-                        &json!({"target": "two", "text": "see it", "refs": ["ref:0", id]}),
-                    ),
-                )
-            });
-            told(&mut policy, &output.text)
-        };
+        let answer =
+            send_one_slot_from_one(&team, &workspace, &mut sink, held, &json!(["ref:0", id]));
         assert!(!answer.contains("held for the task"), "{id}: {answer:?}");
         assert!(!answer.contains(MARKER), "{id}: {answer:?}");
         let waiting = mail.take("two");
@@ -2969,36 +2979,7 @@ fn a_path_like_reference_refuses_the_whole_send_and_reads_no_file() {
         assert!(!read, "{id} read a file: {:?}", sink.events());
         // The control: the same send without the path-like entry is delivered, and no file's
         // marker is in what the receiver holds.
-        let sent = {
-            let mut policy = policy(&mut sink, true).resuming(Integrity::Trusted);
-            let output = with_tools(&workspace, |tools| {
-                tools
-                    .slots
-                    .writer_for(
-                        bravebot_core::slot::SlotId::new("ref:0"),
-                        bravebot_core::label::Label::untrusted_public(),
-                    )
-                    .expect("a writer")
-                    .write("x")
-                    .expect("written");
-                tools.delegated = true;
-                tools.delegate = Some(DelegateCall {
-                    capabilities: held,
-                    may_delegate: false,
-                    in_checkout: false,
-                    kind: "reader",
-                });
-                tools.team = Some(team.clone());
-                dispatch(
-                    &mut policy,
-                    tools,
-                    &mut Unattended,
-                    &mut crate::report::IgnoreReports,
-                    &message_with(&json!({"target": "two", "text": "see it", "refs": ["ref:0"]})),
-                )
-            });
-            told(&mut policy, &output.text)
-        };
+        let sent = send_one_slot_from_one(&team, &workspace, &mut sink, held, &json!(["ref:0"]));
         assert!(sent.contains("held for the task"), "{id}: {sent:?}");
         let delivered = mail.take("two");
         assert_eq!(delivered.len(), 1, "{id}");

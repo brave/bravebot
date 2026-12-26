@@ -3454,7 +3454,7 @@ request, and no tool argument names it, so the planner cannot set or change a sh
 
 `verified-by: bravebot_cli::main::an_answer_shape_flag_names_a_definition_and_a_file`
 `verified-by: bravebot_cli::main::an_answer_shape_file_is_read_as_its_canonical_text_or_refused`
-`verified-by: bravebot_cli::main::a_manifest_run_is_refused_the_flags_it_cannot_take_in_order`
+`verified-by: bravebot_cli::main::a_manifest_run_is_refused_an_answer_shape_before_a_goal`
 `verified-by: bravebot_agent::turn::a_shape_from_the_command_line_makes_a_definition_answer_through_it`
 `verified-by: bravebot_cli::running::an_answer_shape_on_the_command_line_makes_a_definition_answer_once_through_it`
 `verified-by: bravebot_agent::turn::a_shape_from_the_command_line_replaces_the_shape_the_definition_file_declares`
