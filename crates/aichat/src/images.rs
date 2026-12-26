@@ -327,10 +327,14 @@ fn extract_usage(root: &Value) -> Usage {
         (None, None, Some(t)) => (0, t),
         (i, o, None) => (i.unwrap_or(0), o.unwrap_or(0)),
     };
+    // Stated where both counts are, or where the total is held with one of them, which gives
+    // the other as the match above does.
+    let stated = (input.is_some() && output.is_some())
+        || (total.is_some() && (input.is_some() || output.is_some()));
     Usage {
         prompt_tokens,
         completion_tokens,
-        usage_stated: input.is_some() || output.is_some() || total.is_some(),
+        usage_stated: stated,
         ..Usage::default()
     }
 }
@@ -406,6 +410,27 @@ mod tests {
     #[test]
     fn json_response_cap_leaves_room_for_stream_lookahead() {
         assert_eq!(json_response_cap(usize::MAX), usize::MAX - 1);
+    }
+
+    /// A usage object states usage where both counts are stated, or where the total is stated with
+    /// one of them, which gives the other. One count alone, a total alone and no usage object state
+    /// none.
+    ///
+    /// Rejects: usage stated from a single count.
+    #[test]
+    fn extract_usage_states_usage_only_where_both_counts_are_stated_or_derived() {
+        let stated = |usage: Value| extract_usage(&serde_json::json!({ "usage": usage }));
+        assert!(stated(serde_json::json!({"input_tokens": 1, "output_tokens": 2})).usage_stated);
+        assert!(
+            stated(serde_json::json!({"prompt_tokens": 1, "completion_tokens": 2})).usage_stated
+        );
+        assert!(stated(serde_json::json!({"input_tokens": 1, "total_tokens": 3})).usage_stated);
+        assert!(stated(serde_json::json!({"output_tokens": 2, "total_tokens": 3})).usage_stated);
+        assert!(!stated(serde_json::json!({"input_tokens": 1})).usage_stated);
+        assert!(!stated(serde_json::json!({"output_tokens": 2})).usage_stated);
+        assert!(!stated(serde_json::json!({"total_tokens": 3})).usage_stated);
+        assert!(!stated(serde_json::json!({})).usage_stated);
+        assert!(!extract_usage(&serde_json::json!({})).usage_stated);
     }
 
     #[test]

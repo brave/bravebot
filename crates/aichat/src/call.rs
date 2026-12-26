@@ -69,7 +69,7 @@ impl Spent {
     pub fn total(&self) -> Option<Usage> {
         match (self.retried, self.completed) {
             (Some(mut earlier), Some(current)) => {
-                earlier.add(current);
+                earlier.add_request(current);
                 Some(earlier)
             }
             (earlier, current) => earlier.or(current),
@@ -95,7 +95,7 @@ impl Spent {
     /// Add the usage of earlier attempts to the reply the last one produced.
     pub fn bill(&self, completion: &mut Completion) {
         if let Some(usage) = self.retried {
-            completion.usage.add(usage);
+            completion.usage.add_request(usage);
         }
     }
 }
@@ -791,6 +791,50 @@ mod tests {
         assert_eq!(spent.total(), Some(usage(30, 3)));
         // The prompt size is the last attempt's alone.
         assert_eq!(spent.last_prompt_tokens(), Some(20));
+    }
+
+    /// A retried attempt that stated its usage followed by a final reply that stated none is a
+    /// sum that is not stated, in the total and in the reply the retry is billed onto. Attempts
+    /// that all stated usage give a stated sum.
+    ///
+    /// Rejects: a sum that is stated where either attempt was.
+    #[test]
+    fn a_bill_is_stated_only_where_the_retried_and_the_final_attempts_both_were() {
+        let stated = |prompt, completion| Usage {
+            usage_stated: true,
+            ..usage(prompt, completion)
+        };
+        let spent = |retried, completed| Spent {
+            attempts: 2,
+            retried: Some(retried),
+            completed: Some(completed),
+            ..Spent::default()
+        };
+
+        let mixed = spent(stated(10, 1), Usage::default());
+        let mut completion = completion_with(Usage::default());
+        mixed.bill(&mut completion);
+        assert_eq!(completion.usage.prompt_tokens, 10);
+        assert!(!completion.usage.usage_stated);
+        assert!(!mixed.total().unwrap().usage_stated);
+
+        let measured = spent(stated(10, 1), usage(20, 2));
+        let mut completion = completion_with(usage(20, 2));
+        measured.bill(&mut completion);
+        assert_eq!(completion.usage.prompt_tokens, 30);
+        assert!(!completion.usage.usage_stated);
+        assert!(!measured.total().unwrap().usage_stated);
+
+        let both = spent(stated(10, 1), stated(20, 2));
+        let mut completion = completion_with(stated(20, 2));
+        both.bill(&mut completion);
+        assert!(completion.usage.usage_stated);
+        assert!(both.total().unwrap().usage_stated);
+
+        let unstated_retry = spent(usage(10, 1), stated(20, 2));
+        let mut completion = completion_with(stated(20, 2));
+        unstated_retry.bill(&mut completion);
+        assert!(!completion.usage.usage_stated);
     }
 
     #[test]

@@ -563,6 +563,17 @@ pub struct CheckCost {
     pub cache_misses: CacheMissCounts,
 }
 
+impl CheckCost {
+    /// Whether any check request completed or was charged for.
+    ///
+    /// A completed check that stated no figures has no usage but is counted as unstated in
+    /// `cache_misses`, so it is told from a run that made no check, whose cost is the default and
+    /// which is what a delegate holding a server has, since its list was settled before it started.
+    pub fn made_a_request(&self) -> bool {
+        self.usage != Usage::default() || self.cache_misses != CacheMissCounts::default()
+    }
+}
+
 /// What settling cost, which a turn reports with what it spent, and what it said.
 ///
 /// The notices are said to the reporter as they happen and handed back as well, since an
@@ -3720,6 +3731,36 @@ pub(crate) mod tests {
         );
         assert_eq!(settled.cache_misses.unstated, 1);
         assert_eq!(settled.cost().cache_misses, settled.cache_misses);
+    }
+
+    /// A delegate's servers were settled before it started, so its cost is the default and the
+    /// turn writes no `server` spend line for it. A check that completed is a request even where
+    /// it stated no figures, and one that was not made is not.
+    ///
+    /// The faults this rejects: a cost that reports a request whatever it holds, which writes a
+    /// countless `server` line for a delegate that checked nothing and leaves the delegate
+    /// unmeasured; and one that reports none for a check that stated no figures, which leaves a
+    /// completed check out of the record.
+    #[test]
+    fn a_cost_made_no_request_unless_a_check_completed() {
+        let stated = Usage {
+            usage_stated: true,
+            prompt_tokens: 1000,
+            ..Usage::default()
+        };
+        let cost_of = |checks: &[(Usage, bool)]| {
+            let mut settled = Settled::default();
+            for (usage, completed) in checks {
+                settled.add_check(*usage, *completed);
+            }
+            settled.cost().made_a_request()
+        };
+
+        assert!(!CheckCost::default().made_a_request());
+        assert!(!cost_of(&[]));
+        assert!(!cost_of(&[(Usage::default(), false)]));
+        assert!(cost_of(&[(Usage::default(), true)]), "an unstated check");
+        assert!(cost_of(&[(stated, true)]), "a check that stated usage");
     }
 
     /// SESSION-41: a check the person stopped after its request completed keeps that request's

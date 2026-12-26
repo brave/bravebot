@@ -117,13 +117,17 @@ pub fn latest_record() -> Option<PathBuf> {
 
 /// The record in `directory` with the greatest name. A record is named `<seconds>-<hex>.jsonl`, as
 /// the run writes it, and names are ordered by the seconds as numbers and then by the hex as a
-/// number. A file of any other name, such as a confirmation, is not a record. Only the names are
-/// read.
+/// number. A file of any other name, such as a confirmation, is not a record, and neither is an
+/// empty file, which holds nothing to confirm. Only the names and sizes are read.
 fn latest_in(directory: &Path) -> Option<PathBuf> {
     std::fs::read_dir(directory)
         .ok()?
         .filter_map(|entry| {
-            let name = entry.ok()?.file_name().into_string().ok()?;
+            let entry = entry.ok()?;
+            if entry.metadata().ok()?.len() == 0 {
+                return None;
+            }
+            let name = entry.file_name().into_string().ok()?;
             let (seconds, hex) = name.strip_suffix(".jsonl")?.split_once('-')?;
             if !hex.chars().all(|c| c.is_ascii_hexdigit()) || hex.is_empty() {
                 return None;
@@ -820,10 +824,12 @@ mod tests {
     }
 
     /// The latest record is the greatest `<seconds>-<hex>` name, the seconds compared as numbers,
-    /// and a confirmation, a name of another shape and a missing directory are not records.
+    /// and a confirmation, a name of another shape, an empty file and a missing directory are not
+    /// records.
     ///
     /// Rejects: comparing names as text (`9-ff` would follow `10-01`), taking the first entry
-    /// listed, and counting `.confirm.json` or an unrelated `.jsonl` file as a record.
+    /// listed, counting `.confirm.json` or an unrelated `.jsonl` file as a record, and choosing the
+    /// empty file a run left.
     #[test]
     fn the_latest_record_is_the_greatest_name_by_seconds_then_hex() {
         let directory = crate::testutil::scratch_dir("recorded-latest-record");
@@ -840,8 +846,10 @@ mod tests {
             "zzz-01.jsonl",
             "latest.jsonl",
         ] {
-            std::fs::write(directory.join(name), "").expect("write a file");
+            std::fs::write(directory.join(name), "{}\n").expect("write a file");
         }
+        // The greatest name, but empty: a run that wrote nothing is not the latest record.
+        std::fs::write(directory.join("11-00.jsonl"), "").expect("write an empty file");
 
         let latest = latest_in(&directory);
 

@@ -646,6 +646,45 @@ mod tests {
         assert_eq!(review["top_k"], 9);
     }
 
+    /// A stream states usage where the service gave the output count, or where the reply has ended
+    /// and the service gave the prompt count, since it leaves out an output count that is zero. A
+    /// reply still arriving that holds a prompt count and no output count is charged the driver's
+    /// tally, which is not a figure the service gave.
+    ///
+    /// Rejects: a tally marked stated because the prompt count was.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_stream_states_usage_only_where_the_service_gave_the_whole_bill() {
+        let piece = |text: &str| serde_json::from_str::<Response>(text).expect("a response");
+        let mut arriving = Reply::default();
+        arriving.absorb(&piece(
+            r#"{"candidates": [{"content": {"parts": [{"text": "hi"}]}}],
+                "usageMetadata": {"promptTokenCount": 10}}"#,
+        ));
+        let usage = arriving.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (10, 1));
+        assert!(!usage.usage_stated);
+
+        let mut counted = Reply::default();
+        counted.absorb(&piece(
+            r#"{"candidates": [{"content": {"parts": [{"text": "hi"}]}}],
+                "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 4}}"#,
+        ));
+        let usage = counted.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (10, 4));
+        assert!(usage.usage_stated);
+
+        let mut ended = Reply::default();
+        ended.absorb(&piece(
+            r#"{"candidates": [{"content": {"parts": [{"text": "hi"}]},
+                "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 10}}"#,
+        ));
+        assert!(
+            ended.usage().usage_stated,
+            "an ended reply omits a zero count"
+        );
+    }
+
     /// A stream that writes text, makes a call and writes text again is one reply whose two pieces
     /// of text are on separate paragraphs, wherever the service divides the stream, and two pieces
     /// with no call between them are one sentence.

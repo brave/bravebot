@@ -837,8 +837,8 @@ impl Reply {
         let mut usage = self.reported.map(Usage::from).unwrap_or_default();
         if !self.counted() {
             usage.completion_tokens = self.tally;
-            // The output is the driver's tally of what arrived, not the service's figure.
-            usage.usage_stated = false;
+            // The output is the driver's tally of what arrived, not the service's figure. The
+            // reported usage is unstated whenever its output count is absent.
         }
         usage
     }
@@ -1026,6 +1026,45 @@ mod tests {
         assert_eq!(review["model"], "gpt-4o");
         assert_eq!(coding["top_k"], 3);
         assert_eq!(review["top_k"], 9);
+    }
+
+    /// A stream states usage only where the final event gave both counts. One that ends with an
+    /// input count and no output count is charged the driver's tally of what arrived.
+    ///
+    /// Rejects: a tally marked stated because the input count was.
+    #[test]
+    fn a_stream_states_usage_only_where_the_service_gave_both_counts() {
+        let ended = |usage: Option<WireUsage>| Event::Ended {
+            ending: Ending::Completed,
+            usage,
+            model: None,
+            withheld: false,
+        };
+        let mut input_only = Reply::default();
+        input_only.absorb(Event::Text("hello".into()));
+        input_only.absorb(ended(Some(WireUsage {
+            input_tokens: Some(10),
+            ..WireUsage::default()
+        })));
+        let usage = input_only.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (10, 1));
+        assert!(!usage.usage_stated);
+
+        let mut both = Reply::default();
+        both.absorb(Event::Text("hello".into()));
+        both.absorb(ended(Some(WireUsage {
+            input_tokens: Some(10),
+            output_tokens: Some(4),
+            ..WireUsage::default()
+        })));
+        let usage = both.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (10, 4));
+        assert!(usage.usage_stated);
+
+        let mut none = Reply::default();
+        none.absorb(Event::Text("hello".into()));
+        none.absorb(ended(None));
+        assert!(!none.usage().usage_stated);
     }
 
     /// A stream that writes text, begins a call or reasoning item and writes text again is one

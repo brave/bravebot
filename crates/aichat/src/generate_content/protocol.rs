@@ -485,7 +485,10 @@ impl From<WireUsage> for Usage {
             },
             // This API states no cost (SESSION-43).
             cost: Costs::default(),
-            // The prompt count is the figure a reply states or does not.
+            // The prompt count is the figure a reply states or does not. The service leaves out
+            // an output count that is zero, so a reply that holds the prompt count and no output
+            // count states the whole bill, as the stream does where it has ended
+            // (`Reply::reported_in_full`). A stream that has not ended is told apart there.
             usage_stated: usage.prompt_token_count.is_some(),
         }
     }
@@ -909,6 +912,27 @@ mod tests {
 
     fn response(json: &str) -> Response {
         serde_json::from_str(json).expect("a response")
+    }
+
+    /// A report states usage where it holds a prompt count. The service leaves out an output count
+    /// that is zero, so a prompt count alone is the whole bill of a reply that wrote nothing, and
+    /// the stream decides whether the reply has ended (`Reply::reported_in_full`). One with only an
+    /// output count, or none, states none.
+    ///
+    /// Rejects: an absent prompt count read as a stated zero.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_usage_report_states_usage_only_where_it_holds_a_prompt_count() {
+        let stated = |text: &str| {
+            Usage::from(serde_json::from_str::<WireUsage>(text).expect("a usage report"))
+                .usage_stated
+        };
+        assert!(!stated("{}"));
+        assert!(!stated(r#"{"candidatesTokenCount": 7}"#));
+        assert!(stated(
+            r#"{"promptTokenCount": 3, "candidatesTokenCount": 7}"#
+        ));
+        assert!(stated(r#"{"promptTokenCount": 3}"#));
     }
 
     /// A whole reply gives its text, its calls with their signatures kept where the agent keeps

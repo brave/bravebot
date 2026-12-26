@@ -4390,14 +4390,18 @@ where
             cost.usage,
             cost.cache_misses,
         );
-        crate::swarm_record::note_spend(
-            task.swarm_record.as_ref(),
-            policy,
-            0,
-            crate::outcome::Purpose::Server,
-            cost.usage,
-            true,
-        );
+        // A delegate's list was settled before it started and its cost is empty, so no line is
+        // written for a check that was never made.
+        if cost.made_a_request() {
+            crate::swarm_record::note_spend(
+                task.swarm_record.as_ref(),
+                policy,
+                0,
+                crate::outcome::Purpose::Server,
+                cost.usage,
+                true,
+            );
+        }
     }
     // Held events of a server the person named, or one a rule they wrote names with a fixed
     // question, are read by a processor and the planner is told one sentence and a reference to a

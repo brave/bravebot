@@ -3170,7 +3170,10 @@ which does not make the directory either. The file is private: mode 0600 in a di
 one file through one shared writer. Each line is one JSON object with `"v":1`. A key or a kind is
 only ever added within version 1. Every line has `at_ms`, the whole milliseconds from the start of
 the turn that ran the swarm to the moment the line was written, from a monotonic clock, so two
-lines can be subtracted and a figure can be cut at a time. The kinds are:
+lines can be subtracted and a figure can be cut at a time. The one exception is `workers`, whose
+`at_ms` is the moment the count rose. The line is written at the delegate's next request, so its
+`at_ms` can be lower than that of lines above it, and `at_ms` does not rise from one line to the
+next across the whole file. The kinds are:
 
 - `workers`: `workers`, the most delegates the driver has seen running at once so far, counted from
   the start of a delegate's thread to its end, nested delegates included. A line is written when
@@ -3185,9 +3188,12 @@ lines can be subtracted and a figure can be cut at a time. The kinds are:
   label for each message, so the running meet is what the record can hold.
 - `request`: `delegate`, `round`, `purpose`, `outcome` (`answered` or `failed`), `tokens`,
   `input_tokens` and `output_tokens`, as the request's own usage stated them, and for a round reply
-  also `provider` and `model`. A request whose service stated no usage has none of `tokens`,
+  also `provider` and `model`. A line holds token counts only where the service stated both the
+  prompt and the completion count. A request whose service stated no usage has none of `tokens`,
   `input_tokens` and `output_tokens`, so a line never holds a zero or an estimate in place of a
-  count the service did not give. The planner's requests are not in the file. `purpose` is a fixed
+  count the service did not give. A sum of requests is stated only where every request in it was
+  stated, so a retried attempt that stated usage added to a final reply that stated none is
+  unstated. The planner's requests are not in the file. `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
   paid for, `compaction`, `processor`, `check`, `server`, `advisor` or `image`. A line with no
   `purpose` is a round reply. A line is written when the request was counted, so the sum of `tokens`
@@ -3280,8 +3286,23 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record::a_delegates_failed_compaction_is_a_failed_request_line_of_the_record`
 `verified-by: bravebot_agent::swarm_record::a_countless_request_line_replays_its_answer_as_unstated`
 `verified-by: bravebot_core::swarm_record::a_request_the_service_stated_no_usage_for_holds_no_count`
-`verified-by: bravebot_aichat::protocol::a_response_states_usage_only_where_it_holds_a_prompt_count`
+`verified-by: bravebot_aichat::protocol::a_response_states_usage_only_where_it_holds_both_counts`
 `verified-by: bravebot_aichat::protocol::a_stream_with_no_usage_chunk_states_no_usage`
+`verified-by: bravebot_aichat::protocol::a_sum_is_stated_only_where_each_request_in_it_was`
+`verified-by: bravebot_aichat::protocol::a_request_that_stated_nothing_makes_the_sum_of_requests_unstated`
+`verified-by: bravebot_aichat::call::a_bill_is_stated_only_where_the_retried_and_the_final_attempts_both_were`
+`verified-by: bravebot_aichat::anthropic::protocol::a_usage_report_states_usage_only_where_it_holds_both_counts`
+`verified-by: bravebot_aichat::anthropic::a_stream_states_usage_only_where_the_service_gave_the_output_count`
+`verified-by: bravebot_aichat::generate_content::protocol::a_usage_report_states_usage_only_where_it_holds_a_prompt_count`
+`verified-by: bravebot_aichat::generate_content::a_stream_states_usage_only_where_the_service_gave_the_whole_bill`
+`verified-by: bravebot_aichat::responses::protocol::a_usage_report_states_usage_only_where_it_holds_both_counts`
+`verified-by: bravebot_aichat::responses::a_stream_states_usage_only_where_the_service_gave_both_counts`
+`verified-by: bravebot_aichat::images::extract_usage_states_usage_only_where_both_counts_are_stated_or_derived`
+`verified-by: bravebot_agent::mcp::a_cost_made_no_request_unless_a_check_completed`
+`verified-by: bravebot_agent::swarm_record::a_request_line_with_no_purpose_is_paired_with_its_answer`
+`verified-by: bravebot_agent::swarm_record::a_delegates_compaction_whose_service_stated_no_usage_is_a_line_with_no_counts`
+`verified-by: bravebot_agent::swarm_record::a_swarm_turn_that_starts_no_delegate_writes_no_record`
+`verified-by: bravebot_agent::swarm_record::a_delegate_holding_a_server_that_checked_nothing_writes_no_server_line`
 
 <a id="DELEGATE-65"></a>
 ### DELEGATE-65: a definition of the person's own may declare the shape of its delegate's answer, and an answer is released through that shape only, as the driver's own text of what fit

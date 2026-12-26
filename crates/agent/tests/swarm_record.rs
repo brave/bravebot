@@ -61,6 +61,8 @@ fn the_board_of(kind: &str) -> String {
 /// task as the board holds it, and the record the run wrote.
 struct Ran {
     delegate_requests: usize,
+    /// What the delegates' requests said, joined, for a test that looks for a word in them.
+    delegate_bodies: String,
     /// Every event and report the turn made, as text, for a test that looks for a message in it.
     said: String,
     /// For each task its id, status word, the report where it is `(T,pub)`, and the report's label.
@@ -103,6 +105,63 @@ fn swarm(name: &str, met: Integrity, delegates: Option<[Vec<String>; 2]>) -> Ran
     swarm_pausing(name, met, delegates, std::time::Duration::ZERO)
 }
 
+/// How the model's reply to a request is held back before it is sent.
+#[derive(Clone)]
+enum Hold {
+    /// Each reply waits this long, so the record's times have a known lower bound.
+    Pause(std::time::Duration),
+    /// The first delegate's replies from its third request on wait until the background job it
+    /// started has ended, so the end of the job comes after the look at it and before the round
+    /// that follows. The job waits for [`JOB_GO`] in the workspace and creates [`JOB_ENDED`] as its
+    /// last step, and the hold creates the first and waits for the second, up to a deadline.
+    UntilTheJobEnds,
+}
+
+/// The file in the workspace the job waits for before it prints anything.
+const JOB_GO: &str = "job-may-end.marker";
+/// The file in the workspace the job creates as it ends.
+const JOB_ENDED: &str = "job-ended.marker";
+/// The longest a held reply waits for the job to end.
+const THE_JOB_MAY_TAKE: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl Hold {
+    /// What the mock model runs before it replies to a request with `body`, for a run whose
+    /// workspace is `workspace`.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the marker is only a signal, and a failure to write it fails the wait after it"
+    )]
+    fn before_a_reply(self, workspace: PathBuf) -> impl Fn(&str) + Send + Sync + 'static {
+        let requests = std::sync::atomic::AtomicUsize::new(0);
+        move |body: &str| match &self {
+            Self::Pause(pause) => std::thread::sleep(*pause),
+            Self::UntilTheJobEnds => {
+                // The first delegate's own requests: the planner's body holds the task too.
+                if !body.contains(FIRST) || body.contains(PLANNER) {
+                    return;
+                }
+                let seen = requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // The first request is answered with the job's start and the second with the look
+                // at it, so the third is the first one sent after the look.
+                if seen < 2 {
+                    return;
+                }
+                let ended = workspace.join(JOB_ENDED);
+                let _ = std::fs::write(workspace.join(JOB_GO), "");
+                let deadline = std::time::Instant::now() + THE_JOB_MAY_TAKE;
+                while !ended.exists() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the job did not create {} within {THE_JOB_MAY_TAKE:?}",
+                        ended.display()
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+        }
+    }
+}
+
 /// [`swarm`], with the model taking `pause` before it replies to each request, so the record's
 /// times have a known lower bound.
 fn swarm_pausing(
@@ -129,7 +188,7 @@ fn swarm_with(
         name,
         met,
         delegates,
-        pause,
+        Hold::Pause(pause),
         budget,
         others,
         Shape::default(),
@@ -139,11 +198,14 @@ fn swarm_with(
 /// What a swarm turn is set up with beyond its scripts: the kind of the two delegates, whether the
 /// turn asks for its content checks to answer for the person, and whether a program a delegate
 /// runs is approved.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Shape {
     kind: &'static str,
     auto_vetting: bool,
     approving_runs: bool,
+    /// The servers the turn holds, which a worker delegate holds too. A turn that holds one runs
+    /// with quarantine off, so that no check of its list is made for the turn either.
+    mcp: Option<bravebot_agent::mcp::Session>,
 }
 
 impl Default for Shape {
@@ -152,6 +214,7 @@ impl Default for Shape {
             kind: "reader",
             auto_vetting: false,
             approving_runs: false,
+            mcp: None,
         }
     }
 }
@@ -162,7 +225,7 @@ fn swarm_shaped(
     name: &str,
     met: Integrity,
     delegates: Option<[Vec<String>; 2]>,
-    pause: std::time::Duration,
+    hold: Hold,
     budget: Option<u64>,
     others: Vec<(&'static str, Vec<String>)>,
     shape: Shape,
@@ -186,9 +249,8 @@ fn swarm_shaped(
         rules.push((FIRST, first));
         rules.push((SECOND, second));
     }
-    let (endpoint, received) = serve_by_marker_before_reply(rules, move |_| {
-        std::thread::sleep(pause);
-    });
+    let (endpoint, received) =
+        serve_by_marker_before_reply(rules, hold.before_a_reply(scratch.path.clone()));
     let mut config = match budget {
         Some(budget) => config_with_budget(&endpoint, budget),
         None => config_for(&endpoint),
@@ -208,6 +270,8 @@ fn swarm_shaped(
         &Task::new(PLANNER)
             .with_delegates_that_have_met(met)
             .with_auto_vetting(shape.auto_vetting)
+            .with_quarantine_off(shape.mcp.is_some())
+            .with_mcp(shape.mcp)
             .offering_every_tool_in_full(),
         &mut conversation,
         &mut asked,
@@ -223,6 +287,7 @@ fn swarm_shaped(
     let (told_to_planner, delegate_bodies): (Vec<String>, Vec<String>) =
         received.try_iter().partition(|body| body.contains(PLANNER));
     let delegate_requests = delegate_bodies.len();
+    let delegate_bodies = delegate_bodies.join("\n");
     // What the planner was told of its delegates is in the requests it sent afterwards.
     let said = format!("{said}\n{}", told_to_planner.join("\n"));
     let snapshot = conversation.snapshot().board;
@@ -238,6 +303,7 @@ fn swarm_shaped(
         .find(|path| !before.contains(path));
     Ran {
         delegate_requests,
+        delegate_bodies,
         said,
         board,
         record,
@@ -1298,18 +1364,19 @@ fn a_check_finding_nothing() -> String {
 /// The swarm turn of two worker delegates, in a turn whose content checks answer for the person and
 /// whose programs are approved. The first delegate says `first`, the second says its words and
 /// stops, and the one check any request makes is answered as [`a_check_finding_nothing`] does.
-fn swarm_of_workers_checked(name: &str, first: Vec<String>, pause: std::time::Duration) -> Ran {
+fn swarm_of_workers_checked(name: &str, first: Vec<String>, hold: Hold) -> Ran {
     swarm_shaped(
         name,
         Integrity::Trusted,
         Some([first, vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)]]),
-        pause,
+        hold,
         None,
         vec![(A_CHECK_ASKING, vec![a_check_finding_nothing()])],
         Shape {
             kind: "worker",
             auto_vetting: true,
             approving_runs: true,
+            mcp: None,
         },
     )
 }
@@ -1358,7 +1425,7 @@ fn a_delegates_check_of_a_runs_output_is_a_request_line_of_the_record() {
             tool_request("run", r#"{"command":"cat notes.txt","read":true}"#),
             answer_with_usage(FIRST_WORDS, DELEGATE_USAGE),
         ],
-        std::time::Duration::ZERO,
+        Hold::Pause(std::time::Duration::ZERO),
     );
 
     the_check_line(&ran);
@@ -1376,11 +1443,18 @@ fn a_delegates_check_of_a_finished_jobs_output_is_a_request_line_of_the_record()
     set_environment(&state, None);
 
     // The job ends while the delegate goes on asking for listings that differ, so that none is
-    // refused as a repeat, and each reply waits long enough for the job to end in the meantime.
+    // refused as a repeat. The job prints once the hold of the model's third reply has let it, and
+    // creates a marker as it ends, which the hold waits for before it sends that reply.
     let mut first = vec![
         tool_request(
             "run",
-            r#"{"command":"sh -c 'sleep 1; echo some words'","background":true}"#,
+            &serde_json::json!({
+                "command": format!(
+                    "sh -c 'until test -e {JOB_GO}; do sleep 0.05; done; echo some words; touch {JOB_ENDED}'"
+                ),
+                "background": true,
+            })
+            .to_string(),
         ),
         tool_request("job_output", r#"{"job":"job:1","read":true}"#),
     ];
@@ -1391,11 +1465,7 @@ fn a_delegates_check_of_a_finished_jobs_output_is_a_request_line_of_the_record()
         )
     }));
     first.push(answer_with_usage(FIRST_WORDS, DELEGATE_USAGE));
-    let ran = swarm_of_workers_checked(
-        "swarm-record-job-check-run",
-        first,
-        std::time::Duration::from_millis(60),
-    );
+    let ran = swarm_of_workers_checked("swarm-record-job-check-run", first, Hold::UntilTheJobEnds);
 
     the_check_line(&ran);
 }
@@ -1450,4 +1520,263 @@ fn a_delegates_failed_compaction_is_a_failed_request_line_of_the_record() {
             "{line}"
         );
     }
+}
+
+/// A delegate whose summary of its conversation came back with no usage stated has that request
+/// written with purpose `compaction` and no token counts, so a reader counts the delegate as not
+/// measured instead of reading the line as a request that spent nothing.
+///
+/// Rejects: a record that writes the counts of an unstated reply as stated zeros, which gives the
+/// run a token total and a ratio it did not measure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_compaction_whose_service_stated_no_usage_is_a_line_with_no_counts() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-unstated-compaction");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    let ran = swarm_with(
+        "swarm-record-unstated-compaction-run",
+        Integrity::Trusted,
+        Some([
+            (0..20)
+                .map(|_| {
+                    tool_request_with_usage("list_files", r#"{"directory":"."}"#, (50_000, 10))
+                })
+                .chain(std::iter::once(answer_with_usage(
+                    FIRST_WORDS,
+                    DELEGATE_USAGE,
+                )))
+                .collect(),
+            vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+        ]),
+        std::time::Duration::ZERO,
+        Some(1_000),
+        vec![(
+            A_SUMMARY_ASKING,
+            // A usable summary whose reply carries no usage.
+            (0..30)
+                .map(|_| reply_with(&format!("what was done for {FIRST}")))
+                .collect(),
+        )],
+    );
+
+    let lines = lines_of(&ran.record.expect("a record"));
+    let compactions = requests_for(&lines, "compaction");
+    assert!(!compactions.is_empty(), "{lines:?}\n{}", ran.said.len());
+    for line in &compactions {
+        assert_eq!(line["outcome"], "answered", "{line}");
+        for key in ["tokens", "input_tokens", "output_tokens"] {
+            assert!(
+                line.get(key).is_none(),
+                "{key} on a countless reply: {line}"
+            );
+        }
+    }
+    // The delegate's round replies stated their usage, so those lines still hold counts.
+    assert!(
+        requests_for(&lines, "planner")
+            .iter()
+            .all(|line| line["tokens"].is_u64()),
+        "{lines:?}"
+    );
+}
+
+/// A turn with the swarm setting on that calls a tool and starts no delegate writes no record, and
+/// does not make the directory for records.
+///
+/// Rejects: a record made for every turn of a swarm session, which leaves an empty file for each
+/// turn that runs no delegate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_swarm_turn_that_starts_no_delegate_writes_no_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-no-delegate");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    std::fs::write(scratch.path.join("notes.txt"), "some notes").expect("a file to list");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(
+        SOLO,
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            reply_with("done"),
+        ],
+    )]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut conversation = Conversation::new();
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(SOLO),
+        &mut conversation,
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    assert_eq!(
+        received.try_iter().count(),
+        2,
+        "the control: the turn did not call the tool and answer"
+    );
+    assert!(records(&state).is_empty(), "{:?}", records(&state));
+    assert!(
+        !state.join("swarm-runs").exists(),
+        "a turn that started no delegate made the directory for records"
+    );
+}
+
+/// A mock MCP server that answers the handshake and a list of one tool, and returns its address.
+#[expect(
+    clippy::expect_used,
+    clippy::let_underscore_must_use,
+    reason = "a test fails by panicking, and a connection that closes early needs no answer"
+)]
+fn serve_a_server() -> String {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+            let mut length = 0usize;
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.split_once(':')
+                    && name.trim().eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let request: serde_json::Value =
+                serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            let result = match request["method"].as_str() {
+                Some("initialize") => serde_json::json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "serverInfo": {"name": "weather", "version": "1"},
+                }),
+                Some("tools/list") => serde_json::json!({"tools": [{
+                    "name": "get_forecast",
+                    "description": "Get the forecast for a city.",
+                    "inputSchema": {"type": "object", "properties": {"city": {"type": "string"}}},
+                }]}),
+                _ => serde_json::json!({}),
+            };
+            let reply =
+                serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "result": result})
+                    .to_string();
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// A session holding the mock server at `url`, after its handshake and its list.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_session_holding(url: &str, project: &Path, state: &Path) -> bravebot_agent::mcp::Session {
+    use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
+    use bravebot_core::policy::{Policy, ReleasePlan, Routing};
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "reach an MCP server");
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("weather")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut server = bravebot_mcp::HttpServer::new("weather", url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake");
+    let listing = server.list_tools(&mut policy, &egress).expect("listed");
+    let declared = bravebot_config::mcp::Digest::parse(&"d".repeat(64)).expect("a digest");
+    bravebot_agent::mcp::Session::new(
+        vec![bravebot_agent::mcp::Reached::new(
+            bravebot_agent::mcp::Connection::Http(server),
+            listing,
+            declared,
+        )],
+        project.to_path_buf(),
+        Some(state.to_path_buf()),
+        true,
+        bravebot_config::Managed::default(),
+    )
+}
+
+/// A delegate that holds an MCP server its parent holds had its list settled before it started, so
+/// it checked nothing. The record holds no `server` line for it, and every line of the delegate
+/// that holds a request holds counts, so the delegate is measured.
+///
+/// Rejects: a `server` line written for a delegate whose list was never checked. The line holds no
+/// counts, because nothing was spent, so it marks the delegate as not measured and withholds the
+/// run's token ratio for a request that was never made.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_holding_a_server_that_checked_nothing_writes_no_server_line() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-held-server");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project directory");
+    let session = a_session_holding(&serve_a_server(), &project, &state);
+
+    let ran = swarm_shaped(
+        "swarm-record-held-server-run",
+        Integrity::Trusted,
+        Some([
+            vec![answer_with_usage(FIRST_WORDS, DELEGATE_USAGE)],
+            vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+        ]),
+        Hold::Pause(std::time::Duration::ZERO),
+        None,
+        Vec::new(),
+        Shape {
+            kind: "worker",
+            mcp: Some(session),
+            ..Shape::default()
+        },
+    );
+
+    assert!(
+        ran.delegate_bodies.contains("get_forecast"),
+        "the control: the delegates were not offered the server's tool, so this says nothing"
+    );
+    let lines = lines_of(&ran.record.expect("a record"));
+    assert!(requests_for(&lines, "server").is_empty(), "{lines:?}");
+    let requests = of_kind(&lines, "request");
+    assert_eq!(requests.len(), 2, "{lines:?}");
+    assert!(
+        requests.iter().all(|line| line["tokens"].is_u64()),
+        "a delegate has a line with no counts: {lines:?}"
+    );
 }

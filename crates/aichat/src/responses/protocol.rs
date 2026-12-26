@@ -363,8 +363,9 @@ impl From<WireUsage> for Usage {
             },
             // This API states no cost (SESSION-43).
             cost: Costs::default(),
-            // The prompt count is the figure a reply states or does not.
-            usage_stated: usage.input_tokens.is_some(),
+            // The prompt and output counts are the figures a reply states or does not: one of
+            // the two alone states no usage.
+            usage_stated: usage.input_tokens.is_some() && usage.output_tokens.is_some(),
         }
     }
 }
@@ -800,6 +801,29 @@ mod tests {
 
     fn event(value: Value) -> Decoded {
         stream_event(&value)
+    }
+
+    /// A report states usage where it holds an input count and an output count. One with only one
+    /// of them, or none, states none.
+    ///
+    /// Rejects: an absent count read as a stated zero, and a report stated from one count.
+    #[test]
+    fn a_usage_report_states_usage_only_where_it_holds_both_counts() {
+        let stated = |usage: WireUsage| Usage::from(usage).usage_stated;
+        assert!(!stated(WireUsage::default()));
+        assert!(!stated(WireUsage {
+            output_tokens: Some(7),
+            ..WireUsage::default()
+        }));
+        assert!(!stated(WireUsage {
+            input_tokens: Some(7),
+            ..WireUsage::default()
+        }));
+        assert!(stated(WireUsage {
+            input_tokens: Some(0),
+            output_tokens: Some(0),
+            ..WireUsage::default()
+        }));
     }
 
     /// BACKEND-61: the body is the one this API states, with the two fields no request goes

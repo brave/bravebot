@@ -29,15 +29,17 @@ that one file. The file has mode 0600 in a directory of mode 0700, so only you c
 ## What it holds
 
 One JSON object per line, each with `"v":1` and `at_ms`, the whole milliseconds from the start of the
-turn that ran the swarm to the moment the line was written. New keys may be added to version 1, so
+turn that ran the swarm to the moment the line was written. A `workers` line is the exception: its
+`at_ms` is when the count rose, and the line is written at the delegate's next request, so its `at_ms`
+can be lower than that of the lines above it. New keys may be added to version 1, so
 read a line by the keys you need.
 
 | Line | Keys |
 |---|---|
-| `workers` | `workers` (the most delegates running at once so far, nested ones included). Written when that number rises. The largest is the size of the run |
+| `workers` | `workers` (the most delegates running at once so far, nested ones included). Written when that number rises, with the time it rose. The largest is the size of the run |
 | `delegate` | `delegate` (the number, such as `d1`), `definition`, `model`, `effort`. Written once before the delegate's first request |
 | `context` | `delegate`, `round`, `label`, `messages`. Written before each request. The label is the lowest label of everything put in the delegate's context so far |
-| `request` | `delegate`, `round`, `purpose` (`planner` for a round reply, otherwise `compaction`, `processor`, `check`, `server`, `advisor` or `image`), `outcome` (`answered` or `failed`), `tokens`, `input_tokens`, `output_tokens`, and for a round reply `provider` and `model`. A request whose service stated no usage has none of the three counts |
+| `request` | `delegate`, `round`, `purpose` (`planner` for a round reply, otherwise `compaction`, `processor`, `check`, `server`, `advisor` or `image`), `outcome` (`answered` or `failed`), `tokens`, `input_tokens`, `output_tokens`, and for a round reply `provider` and `model`. A request whose service stated no usage has none of the three counts, and a service states usage only where it gives both the prompt and the completion count. A sum of requests is stated only where every request in it was stated |
 | `answer` | `delegate`, `round`, `label`, `text`, `tool_calls`, `reference`, `calls` |
 
 ```sh

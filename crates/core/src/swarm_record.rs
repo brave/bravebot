@@ -10,7 +10,9 @@
 //! `"kind"` and `"at_ms"`. Numbers are unsigned integers. `at_ms` is the whole milliseconds from
 //! the start of the turn that ran the swarm to the moment the line was written, read from a
 //! monotonic clock, so two lines of one record can be subtracted and a figure can be cut at a
-//! time. `delegate` is the delegate's number as the kernel
+//! time. The one exception is `workers`, whose `at_ms` is the moment the count rose, which can be
+//! before the lines written ahead of it, so `at_ms` does not rise from one line to the next across
+//! the whole file. `delegate` is the delegate's number as the kernel
 //! minted it (`d1`, `d2.1`). `round` counts the rounds of tool calls the delegate had completed
 //! before the request, so a request sent again after a failure carries the same round.
 //!
@@ -29,8 +31,9 @@
 //! * `workers` is the most delegates the driver has seen running at once so far, counted from the
 //!   start of a delegate's thread to its end, nested delegates included. It is written before a
 //!   delegate's request whenever that number has risen since the last such line, so the run's
-//!   worker count is the largest `workers` and the time a size was reached is its `at_ms`. It holds
-//!   a number the driver counted and no byte of anything a model wrote.
+//!   worker count is the largest `workers` and the time a size was reached is its `at_ms`. That is
+//!   when the count rose, which is earlier than the moment the line was written. It holds a
+//!   number the driver counted and no byte of anything a model wrote.
 //! * `delegate` is written once per delegate, before its first request, with the definition and
 //!   the model and effort that run actually used, after the spawning turn's own were applied. The
 //!   `at_ms` of the first one is the run's setup time: the time from the start of the turn to the

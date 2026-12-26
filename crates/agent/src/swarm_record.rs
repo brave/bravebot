@@ -886,6 +886,38 @@ mod tests {
         assert_eq!((recorded.input_tokens, recorded.output_tokens), (7, 3));
     }
 
+    /// A request line written before `purpose` and `at_ms` existed is a round reply's, so it is
+    /// paired with the answer that follows it and the answer gets its counts.
+    ///
+    /// Rejects: a reader that pairs only the lines that name the `planner` purpose, which gives
+    /// every answer of an older record zero counts.
+    #[test]
+    fn a_request_line_with_no_purpose_is_paired_with_its_answer() {
+        let old = r#"{"v":1,"kind":"request","delegate":"d1","round":0,"provider":"aichat","model":"the-model","tokens":10,"input_tokens":7,"output_tokens":3,"outcome":"answered"}"#;
+        let lines = [
+            old.to_string(),
+            answer_line(
+                0,
+                "d1",
+                0,
+                Label::trusted_public(),
+                Some("words"),
+                None,
+                &[],
+            ),
+        ]
+        .join("\n");
+        let replay = Replay::from_lines(&lines);
+        let recorded = replay.next_for("d1").expect("an answer for d1");
+
+        assert_eq!(
+            (recorded.provider.as_str(), recorded.model.as_str()),
+            ("aichat", "the-model")
+        );
+        assert_eq!((recorded.input_tokens, recorded.output_tokens), (7, 3));
+        assert!(recorded.stated);
+    }
+
     /// A trusted answer that asked for a tool comes back from the record with the call as the
     /// backend would have given it, the words under the transport's label, and the counts of the
     /// request line beside it.

@@ -3283,16 +3283,21 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         tools: state.offered.clone(),
         system: next_system.without_trusted("kept facts"),
     };
-    let record = crate::swarm_record::for_run(
-        &mut state.swarm_record,
-        &mut state.swarm_record_tried,
-        &mut state.swarm_record_unopened,
-        config.swarm,
-        task.delegate.is_some(),
-        workspace.state_directory(),
-        state.swarm_began,
-    )
-    .cloned();
+    // The record is made the first time the turn starts a delegate, so a call that starts none
+    // leaves no file behind.
+    let record = match output.delegate.is_empty() {
+        true => None,
+        false => crate::swarm_record::for_run(
+            &mut state.swarm_record,
+            &mut state.swarm_record_tried,
+            &mut state.swarm_record_unopened,
+            config.swarm,
+            task.delegate.is_some(),
+            workspace.state_directory(),
+            state.swarm_began,
+        )
+        .cloned(),
+    };
     start_delegates(
         scope,
         std::mem::take(&mut output.delegate),
