@@ -381,6 +381,23 @@ struct SharedState {
     stopping: AtomicBool,
 }
 
+impl SharedState {
+    /// The state `open` shares with the two callbacks: empty rings, a gate that has not started,
+    /// and no beats counted.
+    fn new() -> Self {
+        Self {
+            capture: SampleRing::new(MAX_CAPTURE_SAMPLES),
+            playback: SampleRing::new(MAX_PLAYBACK_SAMPLES),
+            gate: AtomicPreRoll::new(Instant::now()),
+            in_flight: AtomicUsize::new(0),
+            input_beats: AtomicU64::new(0),
+            output_beats: AtomicU64::new(0),
+            muted: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+        }
+    }
+}
+
 /// Queue `samples` the input callback received, unless capture is muted. A callback counts whether
 /// or not it queues, so a muted microphone is not mistaken for a lost one. When the session thread
 /// has fallen behind by the whole ring, the newest audio replaces what was waiting.
@@ -688,16 +705,7 @@ impl MacOsAudio {
         // never used in place of the one the person asked for.
         let input_uid = chosen_uid(Direction::Input, devices.input.as_deref())?;
         let output_uid = chosen_uid(Direction::Output, devices.output.as_deref())?;
-        let state = Arc::new(SharedState {
-            capture: SampleRing::new(MAX_CAPTURE_SAMPLES),
-            playback: SampleRing::new(MAX_PLAYBACK_SAMPLES),
-            gate: AtomicPreRoll::new(Instant::now()),
-            in_flight: AtomicUsize::new(0),
-            input_beats: AtomicU64::new(0),
-            output_beats: AtomicU64::new(0),
-            muted: AtomicBool::new(false),
-            stopping: AtomicBool::new(false),
-        });
+        let state = Arc::new(SharedState::new());
         let state_ptr = Arc::into_raw(Arc::clone(&state));
         let fmt = pcm16_24k_mono_format();
 
@@ -838,5 +846,66 @@ impl Drop for MacOsAudio {
         // returns an error.
         self.state.stopping.store(true, Ordering::Relaxed);
         dispose_queue_and_state(Some(self.in_queue), Some(self.out_queue), self.state_ptr);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playback::PRE_ROLL_SAMPLES;
+
+    const CHUNK: usize = 960;
+
+    /// A callback of a muted microphone queues nothing, and still counts itself, so the health
+    /// check sees a microphone that is running and not one that has stopped.
+    ///
+    /// Rejects: a count made inside the unmuted branch, which stops counting when the person mutes
+    /// and ends the session as a lost microphone after three seconds, and a muted callback that
+    /// queues the audio.
+    #[test]
+    fn a_muted_input_callback_queues_nothing_and_still_counts_a_beat() {
+        let state = SharedState::new();
+        on_input(&state, &[1; 480]);
+        assert_eq!(state.capture.len(), 480);
+        assert_eq!(state.input_beats.load(Ordering::Relaxed), 1);
+
+        state.capture.skip_all();
+        state.muted.store(true, Ordering::Relaxed);
+        on_input(&state, &[1; 480]);
+        on_input(&state, &[1; 480]);
+
+        assert_eq!(state.capture.len(), 0, "a muted microphone queued audio");
+        assert_eq!(
+            state.input_beats.load(Ordering::Relaxed),
+            3,
+            "a muted callback was not counted"
+        );
+    }
+
+    /// A barge-in clears the playback ring, and the next audio the output callback sees waits for
+    /// its pre-roll again, as it did before the first reply started.
+    ///
+    /// Rejects: an output callback that applies the discard and leaves the gate started, which
+    /// plays the first samples of the next reply with no jitter buffer.
+    #[test]
+    fn audio_queued_after_a_clear_waits_for_its_pre_roll_again() {
+        let state = SharedState::new();
+        let now = Instant::now();
+        state.playback.push(&vec![1; PRE_ROLL_SAMPLES * 2]);
+        let mut out = [0; CHUNK];
+        assert_eq!(
+            on_output(&state, &mut out, now),
+            CHUNK,
+            "the reply did not start"
+        );
+
+        state.playback.clear();
+        state.playback.push(&[2; 100]);
+        let real = on_output(&state, &mut out, now);
+
+        assert_eq!(real, 0, "played with no pre-roll after a clear");
+        assert!(out.iter().all(|s| *s == 0));
+        assert_eq!(state.playback.len(), 100, "the new audio was discarded");
+        assert_eq!(state.output_beats.load(Ordering::Relaxed), 2);
     }
 }

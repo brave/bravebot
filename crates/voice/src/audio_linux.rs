@@ -811,4 +811,32 @@ mod tests {
             Some(AudioError::DeviceLost("first".to_string()))
         );
     }
+
+    /// An open of the default PCM that fails keeps the error of a missing device. An open of a PCM
+    /// the person named says which name failed, what it was for and the ALSA code.
+    ///
+    /// Rejects: an open that blames the default device for a named one, one that drops the name or
+    /// the code, and one that reports a missing default as a refused name.
+    #[test]
+    fn a_failed_open_says_whether_the_default_or_a_named_pcm_was_asked_for() {
+        assert_eq!(
+            refused_open(AudioError::NoInputDevice, c"default", "microphone", -2),
+            AudioError::NoInputDevice
+        );
+        assert_eq!(
+            refused_open(AudioError::NoOutputDevice, c"default", "speaker", -16),
+            AudioError::NoOutputDevice
+        );
+        let AudioError::ChosenDevice(said) = refused_open(
+            AudioError::NoInputDevice,
+            c"plughw:CARD=USB,DEV=0",
+            "microphone",
+            -16,
+        ) else {
+            unreachable!("a named PCM was reported as the default");
+        };
+        assert!(said.contains("plughw:CARD=USB,DEV=0"), "{said}");
+        assert!(said.contains("microphone"), "{said}");
+        assert!(said.contains("-16"), "{said}");
+    }
 }
