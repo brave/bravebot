@@ -2475,7 +2475,7 @@ giving their label and saying the driver checked them against the board, followe
 the shape reader wrote them under its fixed heading, which holds only declared field names and values
 that fit; then, where it holds references, a fixed line giving how many references it hands over and
 one line per reference giving the fresh reference the receiver now holds and its label. No byte of a
-reference's content and no byte of a field that did not fit is in the frame. A reference arrives in the receiver's own quarantine under a name
+reference's content and no byte of a field that did not fit is in the frame. A message hands over at most `MOST_TEAM_REFERENCES` references ([DELEGATE-46](#DELEGATE-46)), each from a different slot, so the count in that line is at most that number. A reference arrives in the receiver's own quarantine under a name
 minted there, and the receiver's context takes the confidentiality of the reference's label from
 that request on, as it does for a private text message. Its integrity does not fall, since its
 planner is given the name and not the content.
@@ -2547,7 +2547,10 @@ characters is refused whole, the numbers [MSG-10](session-messages.md#MSG-10) an
 [MSG-6](session-messages.md#MSG-6) give for a message between sessions. By default at most eight messages are held unread for one delegate, and a
 ninth is refused to its sender as full. A message holding reference ids or typed fields counts as one
 message against the ten and the eight exactly as a text does, and against the board's allowance
-([DELEGATE-54](#DELEGATE-54)). A reference adds nothing to the characters a message holds. Typed
+([DELEGATE-54](#DELEGATE-54)). A message names at most `MOST_TEAM_REFERENCES` (8) references in its
+`refs` list and names each id once: a longer list, and a list in which an id appears twice, is refused
+whole to its sender and nothing is sent, so the number of references a message hands over, and the
+lines that tell the receiver so, is at most eight and never holds a repeat. A reference adds nothing to the characters a message holds. Typed
 fields add the characters of the text the shape reader writes for them: its heading line and one
 `name = value` line per declared field, and not the characters of the call's own `fields`. A
 person may change the three figures for a team
@@ -2561,6 +2564,8 @@ board ([DELEGATE-54](#DELEGATE-54)), and the traffic across it is watched
 `verified-by: bravebot_agent::tools::tests::team_board::at_most_eight_messages_are_held_unread_for_one_task`
 `verified-by: bravebot_core::policy::a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context`
 `verified-by: bravebot_agent::tools::tests::team_board::a_reference_or_typed_message_counts_against_the_same_bounds_as_text`
+`verified-by: bravebot_core::policy::a_message_names_a_bounded_number_of_references_and_each_once`
+`verified-by: bravebot_agent::tools::tests::team_board::a_send_of_too_many_or_repeated_references_is_refused_whole_and_nothing_is_queued`
 `verified-by: bravebot_agent::tools::tests::team_board::a_typed_field_adds_the_characters_the_shape_reader_wrote`
 `verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_group_send_carries_typed_fields_under_the_bounds_and_its_label`
 `verified-by: bravebot_agent::tools::tests::team_board::a_refused_or_taken_reference_or_typed_send_asks_nobody`
@@ -3418,7 +3423,10 @@ is typing or while a correction waits, so they need to know which lines went unr
   fallen context.** The gate that accepts a reference for a tool refuses such a context, because
   which reference a fallen planner names is untrusted and must not decide anything. The gate that
   accepts a reference for a message accepts it ([DELEGATE-45](#DELEGATE-45)). An attacker who steers
-  the sender can choose which of the sender's own slots is copied to a peer, and nothing else: the
+  the sender can choose which of the sender's own slots is copied to a peer, and in what order, and
+  nothing else. A message names at most `MOST_TEAM_REFERENCES` (8) slots, each once
+  ([DELEGATE-46](#DELEGATE-46)), and a longer or repeating list is refused whole, so the count and
+  the repeats are not the sender's to choose. The
   copy keeps the slot's label, lands in the receiver's quarantine, and is never a destination, a
   path, a tool argument or a release. The receiver can only hand it to a processor. The cost is that
   a peer may be shown the name of a slot the attacker chose, and a processor the peer starts may read

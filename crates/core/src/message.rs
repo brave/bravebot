@@ -24,6 +24,12 @@ pub const MOST_TEAM_HELD_UNREAD: usize = 8;
 /// reachable peer ([`EVERYONE`]) is not counted: the board bounds what it expands to.
 pub const MOST_TEAM_RECIPIENTS: usize = 16;
 
+/// How many reference ids one message of a team's delegate may name in its `refs` list
+/// (DELEGATE-45). A longer list, and a list that names one id twice, is refused whole and nothing is
+/// sent, so a sender chooses neither how many copies a receiver's quarantine takes from one message
+/// nor a repeated line in the receiver's frame.
+pub const MOST_TEAM_REFERENCES: usize = 8;
+
 /// The recipient that means every task of the board the sender may reach (DELEGATE-56). Not a valid
 /// task id ([`crate::board::valid_id`] takes only ASCII letters, digits, `.`, `_` and `-`), so it
 /// can never name a task.

@@ -3163,6 +3163,49 @@ fn a_fallen_senders_refs_only_message_is_delivered_and_any_text_is_refused() {
     assert_eq!(held[0], (false, String::new(), None));
 }
 
+/// DELEGATE-45, DELEGATE-46. A message names at most `MOST_TEAM_REFERENCES` references and each id
+/// once: a list of exactly that many distinct ids is queued with that many copies, and a longer
+/// list or one that repeats an id is refused whole to the sender with nothing queued, from a
+/// context that has met untrusted content and from one that has not.
+///
+/// Rejects: a send that has no cap on `refs`, one that carries a repeated id as two copies, and a
+/// refusal that still queues the message.
+#[test]
+fn a_send_of_too_many_or_repeated_references_is_refused_whole_and_nothing_is_queued() {
+    use bravebot_core::message::MOST_TEAM_REFERENCES;
+    let owned: Vec<String> = (0..=MOST_TEAM_REFERENCES)
+        .map(|number| format!("ref:{number}"))
+        .collect();
+    let owned: Vec<&str> = owned.iter().map(String::as_str).collect();
+    for met in [Integrity::Trusted, Integrity::Untrusted] {
+        let mail = a_team();
+        let (answers, _) = sent_holding(
+            &from_one(&mail),
+            &[
+                json!({"target": "two", "refs": owned[..MOST_TEAM_REFERENCES]}),
+                json!({"target": "two", "refs": owned}),
+                json!({"target": "two", "refs": ["ref:0", "ref:1", "ref:0"]}),
+                json!({"to": ["two"], "refs": ["ref:2", "ref:2"]}),
+            ],
+            met,
+            &owned,
+            bravebot_core::label::Label::untrusted_public(),
+        );
+        assert!(
+            answers[0].contains("held for the task"),
+            "{met:?}: {}",
+            answers[0]
+        );
+        for answer in &answers[1..] {
+            assert!(answer.contains("refused"), "{met:?}: {answer}");
+            assert!(!answer.contains("held for the task"), "{met:?}: {answer}");
+        }
+        let held = mail.take("two");
+        assert_eq!(held.len(), 1, "{met:?}: a refused send was queued");
+        assert_eq!(held[0].references.len(), MOST_TEAM_REFERENCES, "{met:?}");
+    }
+}
+
 /// DELEGATE-43, TEAMBOARD-12, #4007. Each field kind holds printable text that reads as an
 /// instruction, once as a value that fits the declared shape and once as one that does not. Fields
 /// that fit are delivered in the driver's template; a value that does not fit refuses the whole

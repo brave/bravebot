@@ -13325,7 +13325,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         named: &crate::message::CarriedReferences,
         own: &crate::slot::SlotStore,
     ) -> Gated<crate::message::CarriedCopies> {
+        if named.len() > crate::message::MOST_TEAM_REFERENCES {
+            return Err(self.deny(
+                "reference",
+                Principle::Confinement,
+                format!(
+                    "message_session.refs: a message names at most {} references, so nothing \
+                     was sent",
+                    crate::message::MOST_TEAM_REFERENCES
+                ),
+            ));
+        }
         let mut copies = Vec::with_capacity(named.len());
+        let mut seen: Vec<String> = Vec::with_capacity(named.len());
         for (index, id) in named.iter().enumerate() {
             let place = index + 1;
             let proof = Declassification::authorise(
@@ -13333,7 +13345,21 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                  sender's own slot store for metadata, so it chooses only which of the sender's \
                  own quarantined slots is copied, under the slot's label",
             );
-            let slot = SlotId::new(id.clone().declassify(&proof));
+            let written = id.clone().declassify(&proof);
+            // The only comparison of an id: with the ids before it in the same list, so that a
+            // slot is copied once per message.
+            if seen.contains(&written) {
+                return Err(self.deny(
+                    "reference",
+                    Principle::Confinement,
+                    format!(
+                        "message_session.refs: reference {place} repeats an earlier one, so \
+                         nothing was sent; name each reference once"
+                    ),
+                ));
+            }
+            seen.push(written.clone());
+            let slot = SlotId::new(written);
             // Metadata about a name: whether the sender's store holds text under it, and whether
             // that text is a picture or still waiting on its file. No byte of the slot is read.
             let held = own.holds_text(&slot) && !own.is_a_picture(&slot) && !own.is_unread(&slot);
@@ -30343,6 +30369,62 @@ five
                     "{named:?} carried a picture"
                 );
             }
+        }
+
+        /// DELEGATE-45. One message names at most `MOST_TEAM_REFERENCES` references and names each
+        /// once: a longer list and a list that repeats an id are refused whole, the cap itself is
+        /// accepted, and a repeat is refused wherever it sits in the list.
+        ///
+        /// Rejects: a gate with no cap, a cap off by one in either direction, and one that copies
+        /// the same slot once per entry.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_message_names_a_bounded_number_of_references_and_each_once() {
+            use crate::message::MOST_TEAM_REFERENCES;
+            let mut own = crate::slot::SlotStore::new();
+            for number in 0..=MOST_TEAM_REFERENCES {
+                own.writer_for(
+                    SlotId::new(format!("ref:{number}")),
+                    Label::untrusted_public(),
+                )
+                .expect("a writer")
+                .write(format!("PAGE-{number}"))
+                .expect("written");
+            }
+            let all: Vec<Labelled<String>> = (0..=MOST_TEAM_REFERENCES)
+                .map(|number| argument(&format!("ref:{number}")))
+                .collect();
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).with_swarm(true);
+
+            let at = policy
+                .accept_reference_for_message(&ids(&all[..MOST_TEAM_REFERENCES]), &own)
+                .expect("a list of exactly the cap is carried");
+            assert_eq!(at.len(), MOST_TEAM_REFERENCES);
+            assert!(
+                policy
+                    .accept_reference_for_message(&ids(&all), &own)
+                    .is_err(),
+                "a list over the cap was carried"
+            );
+            for repeated in [
+                vec![argument("ref:0"), argument("ref:0")],
+                vec![argument("ref:0"), argument("ref:1"), argument("ref:0")],
+            ] {
+                assert!(
+                    policy
+                        .accept_reference_for_message(&ids(&repeated), &own)
+                        .is_err(),
+                    "{repeated:?} carried a repeated id"
+                );
+            }
+            assert_eq!(
+                policy
+                    .accept_reference_for_message(&ids(&all[..2]), &own)
+                    .expect("two different ids are carried")
+                    .len(),
+                2
+            );
         }
 
         /// DELEGATE-45, MSG-9. A carried reference keeps its slot's own label on both axes: a
