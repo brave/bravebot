@@ -1237,6 +1237,13 @@ fn a_pull_request_created_in_one_desktop_turn_is_linked_by_a_command_of_the_next
     if !test_profile::in_isolated_profile() {
         return;
     }
+    // The stub runs confined, as every program of a window's turn does, so the test needs a
+    // machine that can confine one (the same check `tests/permission_mode.rs` makes).
+    if bravebot_sandbox::base::Prelude::current().is_none()
+        || !bravebot_sandbox::confinement_works_here()
+    {
+        return;
+    }
     let mut chat = served(Answers::Link);
     let project = chat.bridge.open.get(&chat.handle).unwrap().project.clone();
     let stub = project.join("gh");
