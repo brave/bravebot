@@ -518,6 +518,10 @@ impl Replay {
     }
 
     /// The answers in `text`, which is a record's lines.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the lines with the pairing state it shares"
+    )]
     pub fn from_lines(text: &str) -> Self {
         #[derive(Default)]
         struct Pending {
