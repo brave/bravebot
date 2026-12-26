@@ -30308,6 +30308,43 @@ five
             );
         }
 
+        /// DELEGATE-45. A slot that holds a picture is not carried in a message: the copy would keep
+        /// the data URI as text and lose the picture mark in the receiver's quarantine. The refusal
+        /// is the whole call, and a text slot named beside it is not carried either.
+        ///
+        /// Rejects: a gate that asks only whether the sender's store holds text under the name.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_slot_holding_a_picture_is_not_carried_in_a_message() {
+            let mut own = a_store_holding(Label::untrusted_public(), "A-TEXT-PAGE");
+            own.writer_for(SlotId::new("ref:1"), Label::untrusted_public())
+                .expect("a writer")
+                .write("data:image/png;base64,iVBORw0KGgo=")
+                .expect("written");
+            own.mark_picture(&SlotId::new("ref:1"), "image/png");
+            assert!(own.is_a_picture(&SlotId::new("ref:1")));
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).with_swarm(true);
+
+            assert!(
+                policy
+                    .accept_reference_for_message(&ids(&[argument("ref:0")]), &own)
+                    .is_ok(),
+                "the control: the text slot of the same store is carried"
+            );
+            for named in [
+                vec![argument("ref:1")],
+                vec![argument("ref:0"), argument("ref:1")],
+            ] {
+                assert!(
+                    policy
+                        .accept_reference_for_message(&ids(&named), &own)
+                        .is_err(),
+                    "{named:?} carried a picture"
+                );
+            }
+        }
+
         /// DELEGATE-45, MSG-9. A carried reference keeps its slot's own label on both axes: a
         /// private slot is carried private and an untrusted one untrusted, and a trusted public one
         /// is not made worse than it is.
