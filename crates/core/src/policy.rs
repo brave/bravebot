@@ -7503,7 +7503,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let named = target.clone().declassify(&proof);
         declared
             .iter()
-            .find(|task| task.as_str() == named && task.as_str() != own)
+            .find(|task| a_declared_name_is_accepted(task.as_str() == named, task.as_str() == own))
             .cloned()
     }
 
@@ -7524,7 +7524,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
              closed list",
         );
         let named = group.clone().declassify(&proof);
-        declared.iter().find(|name| name.as_str() == named).cloned()
+        declared
+            .iter()
+            .find(|name| a_declared_name_is_accepted(name.as_str() == named, false))
+            .cloned()
     }
 
     /// Read the typed fields a delegate of the task `own` put in a message against the board's
@@ -13818,6 +13821,25 @@ fn a_team_message_fits(text: usize, fields: usize, most: usize) -> bool {
 fn a_reference_may_be_carried(held: bool, name: Label) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     held && name.confidentiality == Confidentiality::Public
+}
+
+/// Whether a name a context that has met something untrusted wrote may be taken as a board's own
+/// entry: it is one of the entries the board declared, compared as a closed list, and for a
+/// recipient it is not the sender itself (DELEGATE-43, DELEGATE-57). `listed` is whether the
+/// entry under test equals the written name, and `sender` whether it is the sender's own task, so
+/// a group passes `false`.
+///
+/// [`Policy::a_declared_recipient`] and [`Policy::a_declared_group`] ask this of each entry of the
+/// board's list. The written name reaches nothing else.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> listed,
+        r ==> !sender,
+        (listed && !sender) ==> r,
+))]
+fn a_declared_name_is_accepted(listed: bool, sender: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    listed && !sender
 }
 
 /// The label a carried reference is copied under: its slot's own, on both axes (DELEGATE-45,

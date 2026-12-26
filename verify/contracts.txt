@@ -194,6 +194,7 @@ crates/core/src/policy.rs::a_team_may_act: r => ensures r ==> swarm, r ==> integ
 crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
 crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,
 crates/core/src/policy.rs::a_reference_may_be_carried: r => ensures r ==> held, r ==> name.confidentiality == Confidentiality::Public, (held && name.confidentiality == Confidentiality::Public) ==> r,
+crates/core/src/policy.rs::a_declared_name_is_accepted: r => ensures r ==> listed, r ==> !sender, (listed && !sender) ==> r,
 crates/core/src/policy.rs::a_carried_reference_keeps: r => ensures r == slot,
 crates/core/src/policy.rs::audited_name: r => ensures r is Some <==> crate::spec::audited_name(*resolved, cfg!(windows)) is Some, r is Some ==> r->Some_0@ == crate::spec::audited_name(*resolved, cfg!(windows))->Some_0,
 crates/core/src/policy.rs::path_as_text: r => ensures r is Some <==> crate::spec::path_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::path_text(*path)->Some_0,

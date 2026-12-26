@@ -1482,6 +1482,14 @@ mutation: a_reference_may_be_carried carries an id whose name is private
 file: crates/core/src/policy.rs
 replace: held && name.confidentiality == Confidentiality::Public => held
 
+mutation: a_declared_name_is_accepted accepts a name the board did not declare
+file: crates/core/src/policy.rs
+replace: listed && !sender => !sender
+
+mutation: a_declared_name_is_accepted accepts the sender as its own recipient
+file: crates/core/src/policy.rs
+replace: listed && !sender => listed
+
 mutation: a_carried_reference_keeps raises the integrity of a carried reference above its slot's
 file: crates/core/src/policy.rs
 replace: integrity: slot.integrity, => integrity: Integrity::Trusted,
