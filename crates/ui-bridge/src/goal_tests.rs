@@ -591,6 +591,10 @@ impl Served {
 
     /// Answer the `count`th question to run a line with an approval, once the turn has asked it.
     /// The turn waits for the answer, so nothing else ends it.
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "only a test with a shell stub asks for it")
+    )]
     fn approve_the_run(&mut self, count: usize) {
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         let asked = |chat: &Self| {
