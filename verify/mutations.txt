@@ -1577,3 +1577,15 @@ replace: (trusted, !trusted, trusted) => (trusted, !trusted, true)
 mutation: kept_of keeps the reference of an answer whose label is trusted
 file: crates/core/src/swarm_record.rs
 replace: (trusted, !trusted, trusted) => (trusted, true, trusted)
+
+mutation: a_slot_may_be_an_effects_input hands a decoding to an effect
+file: crates/core/src/slot.rs
+replace: !decoded && !carried => !carried
+
+mutation: a_slot_may_be_an_effects_input hands a copy another delegate carried to an effect
+file: crates/core/src/slot.rs
+replace: !decoded && !carried => !decoded
+
+mutation: a_slot_may_be_an_effects_input refuses a slot that is neither a decoding nor a carried copy
+file: crates/core/src/slot.rs
+replace: !decoded && !carried => false

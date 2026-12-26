@@ -749,9 +749,20 @@ impl SlotStore {
     /// reads the text asks [`SlotStore::take_for_reading`].
     pub fn take_for_effect(&self, id: &SlotId) -> Result<Labelled<String>, SlotError> {
         match self.slots.get(id) {
-            Some(Entry::Read { decoded: true, .. }) => Err(SlotError::Decoded(id.clone())),
-            Some(Entry::Read { carried: true, .. }) => Err(SlotError::Carried(id.clone())),
-            Some(Entry::Read { value, .. }) => Ok(value.clone()),
+            Some(Entry::Read {
+                value,
+                decoded,
+                carried,
+                ..
+            }) => {
+                if a_slot_may_be_an_effects_input(*decoded, *carried) {
+                    Ok(value.clone())
+                } else if *decoded {
+                    Err(SlotError::Decoded(id.clone()))
+                } else {
+                    Err(SlotError::Carried(id.clone()))
+                }
+            }
             Some(Entry::Unread(_)) => Err(SlotError::Unread(id.clone())),
             None => Err(SlotError::NotWritten(id.clone())),
         }
@@ -1057,6 +1068,24 @@ impl SlotWriter<'_> {
         );
         Ok(measured)
     }
+}
+
+/// Whether a slot that holds text may be handed to an effect: it is not a decoding of a file in
+/// another encoding, and it is not the copy another delegate handed over (DELEGATE-45). An effect
+/// writes the text to a file or hands it to a program as the file, so either kind is refused by
+/// name, and only a consumer that reads the text is given it.
+///
+/// [`SlotStore::take_for_effect`] asks this of the two flags the store holds for the slot, and
+/// no byte of the slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> !decoded,
+        r ==> !carried,
+        (!decoded && !carried) ==> r,
+))]
+fn a_slot_may_be_an_effects_input(decoded: bool, carried: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    !decoded && !carried
 }
 
 /// The shape of quarantined content: everything anyone outside the slot store may know.
