@@ -789,6 +789,54 @@ mod tests {
         assert_eq!((recorded.input_tokens, recorded.output_tokens), (7, 3));
     }
 
+    /// A request line that holds no counts was written for a reply whose service stated no usage,
+    /// and the answer paired with it replays as unstated, with zero counts, while an answer paired
+    /// with a line that holds counts replays as stated.
+    ///
+    /// Rejects: a replay that hands a countless line back as stated, which would read as a
+    /// reply the service measured at zero tokens.
+    #[test]
+    fn a_countless_request_line_replays_its_answer_as_unstated() {
+        let countless = request_line(
+            0,
+            "d1",
+            0,
+            &Counts {
+                provider: "aichat",
+                model: "the-model",
+                tokens: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                stated: false,
+                failed: false,
+            },
+        );
+        assert!(!countless.contains("input_tokens"), "{countless}");
+        let answer = |delegate: &str| {
+            answer_line(
+                0,
+                delegate,
+                0,
+                Label::trusted_public(),
+                Some("words"),
+                None,
+                &[],
+            )
+        };
+        let lines = [countless, answer("d1"), request("d2", 7, 3), answer("d2")].join("\n");
+        let replay = Replay::from_lines(&lines);
+
+        let unstated = replay.next_for("d1").expect("an answer for d1");
+        let stated = replay.next_for("d2").expect("an answer for d2");
+
+        assert!(!unstated.stated);
+        assert!(!unstated.as_completion("m").usage.usage_stated);
+        assert_eq!((unstated.input_tokens, unstated.output_tokens), (0, 0));
+        assert!(stated.stated);
+        assert!(stated.as_completion("m").usage.usage_stated);
+        assert_eq!((stated.input_tokens, stated.output_tokens), (7, 3));
+    }
+
     /// A request line of any purpose other than `planner` is left out of the pairing, so the
     /// request and answer of a round keep their counts when a compaction, a processor or a check
     /// line was written between them.

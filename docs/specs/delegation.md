@@ -3275,6 +3275,10 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record::a_spend_line_is_not_paired_with_the_answer_after_it`
 `verified-by: bravebot_agent::swarm_record::a_delegates_compaction_is_a_request_line_of_the_record`
 `verified-by: bravebot_agent::swarm_record::a_delegates_processor_call_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_check_of_a_runs_output_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_check_of_a_finished_jobs_output_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_failed_compaction_is_a_failed_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_countless_request_line_replays_its_answer_as_unstated`
 `verified-by: bravebot_core::swarm_record::a_request_the_service_stated_no_usage_for_holds_no_count`
 `verified-by: bravebot_aichat::protocol::a_response_states_usage_only_where_it_holds_a_prompt_count`
 `verified-by: bravebot_aichat::protocol::a_stream_with_no_usage_chunk_states_no_usage`
