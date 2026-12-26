@@ -1274,7 +1274,16 @@ fn a_pull_request_created_in_one_desktop_turn_is_linked_by_a_command_of_the_next
         after_the_first,
         Some((Some(bravebot_agent::links::LinkKind::PullRequest), None)),
         "the control: the first turn did not end waiting for the pull request it created; the \
-         requests sent: {:?}",
+         events: {:?}; the requests sent: {:?}",
+        chat.events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| (
+                event.name,
+                event.data.to_string().chars().take(600).collect::<String>()
+            ))
+            .collect::<Vec<_>>(),
         chat.bodies.lock().unwrap()
     );
 
