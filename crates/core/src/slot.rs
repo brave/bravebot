@@ -76,6 +76,9 @@ pub enum SlotError {
     NotWritten(SlotId),
     /// Something that writes or hands on a slot's text asked for a slot whose text is a decoding.
     Decoded(SlotId),
+    /// Something that writes or hands on a slot's text asked for a slot another delegate handed
+    /// over, which only a processor may read.
+    Carried(SlotId),
     /// A choice was asked for under a name that holds none.
     NotAChoice(SlotId),
     /// A choice was asked for after a call used it.
@@ -95,6 +98,11 @@ impl fmt::Display for SlotError {
                 f,
                 "slot '{s}' holds a file in another encoding as the text it decodes to, which is \
                  not the file's own bytes, so it cannot be written or handed to a program"
+            ),
+            Self::Carried(s) => write!(
+                f,
+                "slot '{s}' holds what another task handed over, which only a processor may \
+                 read, so it cannot be written or handed to a program"
             ),
             Self::NotAChoice(s) => write!(f, "slot '{s}' holds no choice a processor made"),
             Self::ChoiceSpent(s) => write!(
@@ -287,6 +295,12 @@ enum Entry {
         /// [`SlotStore::take_for_effect`] refuses such a slot and only
         /// [`SlotStore::take_for_reading`] returns it.
         decoded: bool,
+        /// Set when this is the receiver's copy of a slot another delegate of the team handed
+        /// over in a message (DELEGATE-45). Set by the driver when it stores the copy, never from
+        /// anything the planner said. A copy is for a processor to read, so
+        /// [`SlotStore::take_for_effect`] refuses it and only [`SlotStore::take_for_reading`]
+        /// returns it.
+        carried: bool,
     },
     Unread(Deferred),
 }
@@ -583,6 +597,21 @@ impl SlotStore {
         }
     }
 
+    /// Record that a slot is the copy of one another delegate handed over, so that only a
+    /// processor may read it (DELEGATE-45).
+    pub(crate) fn mark_carried(&mut self, id: &SlotId) {
+        if let Some(Entry::Read { carried, .. }) = self.slots.get_mut(id) {
+            *carried = true;
+        }
+    }
+
+    /// Whether this slot is a copy another delegate handed over.
+    ///
+    /// Metadata, and the driver's own: a yes or a no, and no part of the text.
+    pub fn is_carried(&self, id: &SlotId) -> bool {
+        matches!(self.slots.get(id), Some(Entry::Read { carried: true, .. }))
+    }
+
     /// Record where a slot's bytes came from, in the driver's own words.
     pub(crate) fn set_origin(&mut self, id: &SlotId, origin: &str) {
         if let Some(Entry::Read { origin: slot, .. }) = self.slots.get_mut(id) {
@@ -721,6 +750,7 @@ impl SlotStore {
     pub fn take_for_effect(&self, id: &SlotId) -> Result<Labelled<String>, SlotError> {
         match self.slots.get(id) {
             Some(Entry::Read { decoded: true, .. }) => Err(SlotError::Decoded(id.clone())),
+            Some(Entry::Read { carried: true, .. }) => Err(SlotError::Carried(id.clone())),
             Some(Entry::Read { value, .. }) => Ok(value.clone()),
             Some(Entry::Unread(_)) => Err(SlotError::Unread(id.clone())),
             None => Err(SlotError::NotWritten(id.clone())),
@@ -877,6 +907,7 @@ impl SlotStore {
                 picture: None,
                 remark: None,
                 decoded,
+                carried: false,
             },
         );
         Ok(measured)
@@ -984,6 +1015,7 @@ impl SlotWriter<'_> {
                 origin: None,
                 remark: None,
                 decoded: false,
+                carried: false,
             },
         );
         Ok(())
@@ -1020,6 +1052,7 @@ impl SlotWriter<'_> {
                 origin: None,
                 remark: None,
                 decoded: false,
+                carried: false,
             },
         );
         Ok(measured)
@@ -1202,6 +1235,30 @@ mod tests {
         assert_eq!(
             store.take_for_effect(&sid("ref:0")).unwrap_err(),
             SlotError::Decoded(sid("ref:0"))
+        );
+        assert!(store.take_for_reading(&sid("ref:0")).is_ok());
+        assert!(store.take_for_effect(&sid("ref:1")).is_ok());
+    }
+
+    /// A slot marked as carried is read by a processor and refused to an effect, whatever its
+    /// label, and a slot not marked is given to both.
+    #[test]
+    fn a_carried_slot_is_read_but_never_given_to_an_effect() {
+        let mut store = SlotStore::new();
+        for id in ["ref:0", "ref:1"] {
+            store
+                .writer_for(sid(id), Label::untrusted_public())
+                .unwrap()
+                .write("text")
+                .unwrap();
+        }
+        store.mark_carried(&sid("ref:0"));
+
+        assert!(store.is_carried(&sid("ref:0")));
+        assert!(!store.is_carried(&sid("ref:1")));
+        assert_eq!(
+            store.take_for_effect(&sid("ref:0")).unwrap_err(),
+            SlotError::Carried(sid("ref:0"))
         );
         assert!(store.take_for_reading(&sid("ref:0")).is_ok());
         assert!(store.take_for_effect(&sid("ref:1")).is_ok());

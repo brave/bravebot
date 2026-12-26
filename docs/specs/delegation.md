@@ -2509,7 +2509,9 @@ the receiver's quarantine under the slot's own label: it never becomes a destina
 argument of another tool or a release. The id is resolved once, when it is accepted, and the content
 and label are copied into the receiver's quarantine under a name minted there, so a name cannot
 reach a slot of another delegate and cannot become a name the receiver already holds for something
-else. The receiver may pass that reference to `spawn_processor` only: `vet_content` stays refused to
+else. The receiver may pass that reference to `spawn_processor` only: the copy is marked as carried
+when it is stored, so `write_file`'s `contents_ref`, `run`'s `stdin_ref` and every other effect that
+resolves a slot to its bytes refuse it by name, and `vet_content` stays refused to
 a delegate ([DELEGATE-35](#DELEGATE-35)).
 
 The copy keeps the slot's label and nothing else, so a slot whose contents may be written to one
@@ -2541,6 +2543,7 @@ its caller's choosing.
 `verified-by: bravebot_core::policy::a_slot_bound_to_a_file_or_holding_a_decoding_is_not_carried_in_a_message`
 `verified-by: bravebot_agent::tools::tests::team_board::a_sender_cannot_name_a_slot_it_does_not_hold`
 `verified-by: bravebot_agent::turn::a_receiver_can_pass_a_carried_reference_to_a_processor_and_not_to_vet_content`
+`verified-by: bravebot_core::slot::a_carried_slot_is_read_but_never_given_to_an_effect`
 `verified-by: bravebot_agent::tools::tests::team_board::a_carried_reference_starts_nothing_and_changes_nothing_of_its_receiver`
 `verified-by: bravebot_agent::tools::tests::team_board::the_ids_of_a_send_to_several_tasks_are_resolved_once_for_the_whole_send`
 `verified-by: bravebot_agent::tools::tests::team_board::a_path_like_reference_refuses_the_whole_send_and_reads_no_file`

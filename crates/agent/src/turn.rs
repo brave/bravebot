@@ -1867,7 +1867,7 @@ fn hand_over_references<S: Sink>(
     let mut handed = Vec::with_capacity(copies.len());
     for copy in copies.into_copies() {
         let slot = conversation.next_reference();
-        let reference = policy.quarantine(
+        let reference = policy.quarantine_carried(
             "team_message",
             slot,
             "a reference another task of the team handed over",
@@ -10851,6 +10851,17 @@ mod tests {
                 )
                 .expect("a processor reads a reference the receiver was handed");
             assert_eq!(spec.reads(), std::slice::from_ref(&handed));
+            // Every other consumer of a slot's bytes, `write_file`'s `contents_ref` and `run`'s
+            // `stdin_ref` among them, resolves the slot as an effect and is refused by name.
+            let refused = policy
+                .resolve("write_file", &handed, conversation.quarantine())
+                .expect_err("a carried copy is given to an effect");
+            assert!(
+                refused.message.contains("another task handed over"),
+                "{}",
+                refused.message
+            );
+            assert!(conversation.quarantine().is_carried(&handed));
             assert_eq!(spec.out_label().integrity, Integrity::Untrusted);
             assert_eq!(
                 spec.out_label().confidentiality,

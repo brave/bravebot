@@ -6005,6 +6005,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         Ok(reference)
     }
 
+    /// Put the copy of a slot another delegate of the team handed over into this quarantine, so
+    /// that only a processor may read it (DELEGATE-45).
+    ///
+    /// The same as [`Policy::quarantine`], and the slot is then marked as carried, which
+    /// [`SlotStore::take_for_effect`] refuses by name. So `write_file`'s `contents_ref`, `run`'s
+    /// `stdin_ref` and every other effect that takes a slot's bytes refuse it, and
+    /// [`SlotStore::take_for_reading`], which a processor's input is assembled with, returns it.
+    pub fn quarantine_carried(
+        &mut self,
+        tool: &str,
+        slot: SlotId,
+        origin: &str,
+        content: &Labelled<String>,
+        slots: &mut crate::slot::SlotStore,
+    ) -> Gated<crate::reference::Reference> {
+        let reference = self.quarantine(tool, slot.clone(), origin, content, slots)?;
+        slots.mark_carried(&slot);
+        Ok(reference)
+    }
+
     /// Write content into a slot and describe its shape.
     ///
     /// The measurements are taken here, inside the kernel, because taking them outside would mean
