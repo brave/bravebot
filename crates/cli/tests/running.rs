@@ -29808,6 +29808,56 @@ fn an_output_schema_that_cannot_be_honoured_is_refused_before_the_run() {
     );
 }
 
+/// CLI-45 through the binary. An `--answer-shape` file that is not a shape, one that cannot be
+/// read and a value that is not `name=path` are refused with the status for an argument, naming the
+/// flag or the file, and no request reaches the gateway.
+/// Rejects a run that reports the complaint and goes on, which would run the definition unshaped.
+#[test]
+fn an_answer_shape_that_cannot_be_used_is_refused_before_the_run() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch =
+        Scratch::new("cli-running-answer-shape-refused").with_settings(&settings_for(&gateway));
+    std::fs::write(scratch.path.join("array.json"), "[1, 2]").expect("write the file");
+    std::fs::write(scratch.path.join("prose.json"), "not a shape").expect("write the file");
+    std::fs::write(
+        scratch.path.join("enum-less.json"),
+        r#"{"verdict": {"type": "enum"}}"#,
+    )
+    .expect("write the file");
+
+    for (arguments, wanted) in [
+        (
+            vec!["--answer-shape", "verdict=array.json", "-p", "x"],
+            "array.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=prose.json", "-p", "x"],
+            "prose.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=enum-less.json", "-p", "x"],
+            "enum-less.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=missing.json", "-p", "x"],
+            "could not read missing.json",
+        ),
+        (
+            vec!["--answer-shape", "verdict", "-p", "x"],
+            "--answer-shape",
+        ),
+    ] {
+        let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &arguments);
+        let (_, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert!(stderr.contains(wanted), "{arguments:?}: {stderr}");
+    }
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a chat request was sent by a run that was refused"
+    );
+}
+
 /// A home layer and a checkout layer holding rules that overlap, for the `permissions check` tests.
 ///
 /// The home allows every `git` command and refuses `git push`; the checkout asks about `git commit`
