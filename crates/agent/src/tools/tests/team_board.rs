@@ -2895,32 +2895,128 @@ fn a_carried_reference_starts_nothing_and_changes_nothing_of_its_receiver() {
 
 /// DELEGATE-45. An id in `refs` that looks like a path, an `@` name or a parent
 /// directory is not a reference the sender holds: the whole send is refused, nothing reaches the
-/// receiver, and no file is read. A file under that name in the workspace stays unread because the
-/// lookup is only in the sender's own slot store.
+/// receiver, and no file is read. The workspace holds a file under each name, each with a marker in
+/// it, so a lookup that resolved an id as a path would find the file and deliver the marker.
 ///
 /// Rejects: a gate that resolves a `refs` entry as a path, or delivers the rest of a send with a
 /// path-like entry in it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_path_like_reference_refuses_the_whole_send_and_reads_no_file() {
-    for id in ["/etc/passwd", "../x", "@file", "Cargo.toml"] {
+    const MARKER: &str = "MARKER-FROM-A-WORKSPACE-FILE";
+    let scratch = Scratch::new("team-messages");
+    for name in ["Cargo.toml", "file", "@file"] {
+        std::fs::write(scratch.path.join(name), MARKER).expect("a file");
+    }
+    let absolute = scratch.path.join("Cargo.toml").display().to_string();
+    let held: &'static CapabilitySet = Box::leak(Box::new(CapabilitySet::from_iter([
+        Capability::FileRead,
+        Capability::WebFetch,
+    ])));
+    for id in [
+        "Cargo.toml",
+        "file",
+        "@file",
+        "./Cargo.toml",
+        absolute.as_str(),
+        "/etc/passwd",
+        "../x",
+    ] {
         let mail = a_team();
-        let (answers, events) = sent_holding(
-            &from_one(&mail),
-            &[json!({"target": "two", "text": "see it", "refs": ["ref:0", id]})],
-            Integrity::Trusted,
-            &["ref:0"],
-            bravebot_core::label::Label::untrusted_public(),
-        );
-        assert!(
-            !answers[0].contains("held for the task"),
-            "{id}: {answers:?}"
-        );
-        assert!(mail.take("two").is_empty(), "{id} reached the receiver");
-        assert!(!answers[0].contains("root:"), "{id}: {answers:?}");
-        let read = events
+        let team = from_one(&mail);
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let mut sink = RecordingSink::new();
+        let answer = {
+            let mut policy = policy(&mut sink, true).resuming(Integrity::Trusted);
+            let output = with_tools(&workspace, |tools| {
+                tools
+                    .slots
+                    .writer_for(
+                        bravebot_core::slot::SlotId::new("ref:0"),
+                        bravebot_core::label::Label::untrusted_public(),
+                    )
+                    .expect("a writer")
+                    .write("x")
+                    .expect("written");
+                tools.delegated = true;
+                tools.delegate = Some(DelegateCall {
+                    capabilities: held,
+                    may_delegate: false,
+                    in_checkout: false,
+                    kind: "reader",
+                });
+                tools.team = Some(team.clone());
+                dispatch(
+                    &mut policy,
+                    tools,
+                    &mut Unattended,
+                    &mut crate::report::IgnoreReports,
+                    &message_with(
+                        &json!({"target": "two", "text": "see it", "refs": ["ref:0", id]}),
+                    ),
+                )
+            });
+            told(&mut policy, &output.text)
+        };
+        assert!(!answer.contains("held for the task"), "{id}: {answer:?}");
+        assert!(!answer.contains(MARKER), "{id}: {answer:?}");
+        let waiting = mail.take("two");
+        assert!(waiting.is_empty(), "{id} reached the receiver");
+        let read = sink
+            .events()
             .iter()
             .any(|event| format!("{event:?}").contains("FileRead"));
-        assert!(!read, "{id} read a file: {events:?}");
+        assert!(!read, "{id} read a file: {:?}", sink.events());
+        // The control: the same send without the path-like entry is delivered, and no file's
+        // marker is in what the receiver holds.
+        let sent = {
+            let mut policy = policy(&mut sink, true).resuming(Integrity::Trusted);
+            let output = with_tools(&workspace, |tools| {
+                tools
+                    .slots
+                    .writer_for(
+                        bravebot_core::slot::SlotId::new("ref:0"),
+                        bravebot_core::label::Label::untrusted_public(),
+                    )
+                    .expect("a writer")
+                    .write("x")
+                    .expect("written");
+                tools.delegated = true;
+                tools.delegate = Some(DelegateCall {
+                    capabilities: held,
+                    may_delegate: false,
+                    in_checkout: false,
+                    kind: "reader",
+                });
+                tools.team = Some(team.clone());
+                dispatch(
+                    &mut policy,
+                    tools,
+                    &mut Unattended,
+                    &mut crate::report::IgnoreReports,
+                    &message_with(&json!({"target": "two", "text": "see it", "refs": ["ref:0"]})),
+                )
+            });
+            told(&mut policy, &output.text)
+        };
+        assert!(sent.contains("held for the task"), "{id}: {sent:?}");
+        let delivered = mail.take("two");
+        assert_eq!(delivered.len(), 1, "{id}");
+        assert!(
+            !format!("{:?}", delivered[0].text).contains(MARKER),
+            "{id}: a file's marker reached the receiver"
+        );
+        // Each copy is the slot's one byte and not a file's marker.
+        for copy in delivered[0].references.iter() {
+            let mut store = bravebot_core::slot::SlotStore::new();
+            let bytes = store
+                .writer_for(bravebot_core::slot::SlotId::new("m"), copy.label())
+                .expect("a writer")
+                .write_measured(copy.clone())
+                .expect("measured")
+                .bytes;
+            assert_eq!(bytes, 1, "{id}: a copy held something other than the slot");
+        }
     }
 }
 
