@@ -2556,6 +2556,18 @@ result is sent when no response is being generated, whether or not the person is
 speech-stopped event that never arrives cannot leave a call unanswered. The voice session's events
 are drained on every frame of the turn and not only between turns.
 
+The voice model has a second tool, `remain_silent`, declared after `run_task` and `cancel_task`, for
+what it heard needing no spoken reply, such as its own voice from the speakers picked up by the
+microphone. A call to it is answered at once with one function call output holding no text and no
+request for a response, so the model says nothing until the person speaks or a later sentence asks
+for a reply. The call starts no task, is not held for a quiet moment, and the program reads nothing
+from it. Two settings of the `voice` block cut the echo itself ([CMD-37](#CMD-37)). The session
+update asks the service to reduce noise on the microphone audio, `near_field` unless the person
+chose another, and the loop sends no microphone audio while the assistant speaks when `halfDuplex`
+is on. That is off by default, because the service then cannot hear the person during a reply, so
+speaking over the assistant does not interrupt it. A person using speakers without headphones turns
+it on.
+
 The stopped turn of a voice task never puts the voice model's words in the box.
 
 A confirmed task begins a turn that is not the person's typing. A `@path` in it vouches for no
@@ -2622,17 +2634,26 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_tui::app::voice::a_message_that_asks_nothing_is_not_said_to_the_voice_model`
 `verified-by: bravebot_tui::app::voice::the_stopped_turn_of_a_voice_task_never_puts_the_voice_models_words_in_the_box`
 `verified-by: bravebot_voice::openai::cancel_task_is_declared_and_its_call_is_read`
+`verified-by: bravebot_voice::openai::remain_silent_is_declared_and_its_answer_asks_for_no_response`
+`verified-by: bravebot_voice::openai::the_session_update_carries_the_configured_noise_reduction`
+`verified-by: bravebot_voice::session::a_remain_silent_call_is_answered_without_a_spoken_reply`
+`verified-by: bravebot_voice::session::half_duplex_withholds_the_microphone_while_the_assistant_speaks`
 `verified-by: bravebot_voice::openai::encodes_an_announcement_as_a_system_message_and_a_response_request`
 
 <a id="CMD-37"></a>
 ### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
 
-The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds four keys,
-`provider`, `endpoint`, `model` and `voice`, each a non-blank string. Each key is settled on its own,
-strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds six keys.
+`provider`, `endpoint`, `model` and `voice` are each a non-blank string. `noiseReduction` is a
+non-blank string, one of `near_field`, `far_field` and `off`, compared without regard to case, and a
+word that is none of them is refused with the list before any connection. It defaults to `near_field`.
+`halfDuplex` is a boolean, and a string or a number states nothing. It defaults to `false`. Both are
+the person's answer to the assistant's voice being heard by the microphone ([CMD-36](#CMD-36)).
+Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
 voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
 `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
-default. A project or local settings file naming the block is ignored and reported
+default. `noiseReduction` and `halfDuplex` have no variable and no `/voice` word, and are read from
+the block only. A project or local settings file naming the block is ignored and reported
 ([BACKEND-24](backends.md#BACKEND-24)).
 
 The provider named is one of those the build can speak, which is `openai-realtime`, and a name that
@@ -2670,6 +2691,8 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_tui::app::voice::a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one`
 `verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
 `verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
+`verified-by: bravebot_config::voice::the_echo_keys_are_read_as_a_word_and_a_real_boolean`
+`verified-by: bravebot_voice::config::echo_settings_default_to_noise_reduction_on_and_half_duplex_off`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`
 
 <a id="CMD-38"></a>

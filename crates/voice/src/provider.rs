@@ -22,6 +22,9 @@ pub enum ClientCommand {
     TruncateItem { item_id: String, audio_end_ms: u64 },
     /// Return the result of a delegated `run_task` call so the voice model can speak it.
     SendToolResult { call_id: String, output: String },
+    /// Answer a `remain_silent` call. The call gets its output and no reply is requested, so the
+    /// voice model says nothing until the person speaks or a later request asks for a reply.
+    AnswerSilently { call_id: String },
     /// Put what was already said into a new realtime session, so the conversation goes on after a
     /// reconnect. Sends no request for a reply.
     ReplayContext(Vec<ContextItem>),
@@ -73,6 +76,9 @@ pub enum ProviderEvent {
     TaskRequested { call_id: String, task: String },
     /// The voice model asked to stop the running task, with the `cancel_task` tool.
     CancelRequested { call_id: String },
+    /// The voice model asked to say nothing, with the `remain_silent` tool: what it heard needs no
+    /// spoken reply, for instance its own voice picked up by the microphone.
+    SilenceRequested { call_id: String },
     /// A model response ended: it finished, or it was cancelled.
     ResponseDone { response_id: String },
     /// A protocol or server-reported error.

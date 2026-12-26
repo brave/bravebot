@@ -297,6 +297,8 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-e2e-test-key"),
         instructions: "delegate tools".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
     };
 
     let provider =
@@ -602,6 +604,8 @@ fn config_for(endpoint: String) -> VoiceConfig {
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-e2e-test-key"),
         instructions: "delegate tools".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
     }
 }
 
@@ -767,6 +771,8 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-redirect-key"),
         instructions: "x".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
     };
     let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("a redirected mint reply was accepted");
@@ -848,6 +854,8 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-oversize-key"),
         instructions: "x".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
     };
     let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("an oversized mint reply was accepted");

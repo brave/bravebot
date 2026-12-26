@@ -30,6 +30,46 @@ pub const DEFAULT_OPENAI_VOICE: &str = "alloy";
 /// Default OpenAI input audio transcription model.
 pub const DEFAULT_TRANSCRIPTION_MODEL: &str = "gpt-4o-mini-transcribe";
 
+/// The noise reduction the service applies to the microphone audio before it detects speech and
+/// transcribes it, which keeps the assistant's own voice, played by the speakers and picked up by
+/// the microphone, from being heard as the person speaking.
+///
+/// Self-interruption is handled by two settings. `noiseReduction` is on by default, `near_field`,
+/// and `halfDuplex` is off by default. Half duplex stops sending the microphone while the assistant
+/// speaks, which ends the echo for speakers without headphones and also ends interrupting the
+/// assistant by voice, so a person turns it on in the `voice` block of their settings file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoiseReduction {
+    /// Filtering for a microphone close to the mouth, such as a headset. The default.
+    NearField,
+    /// Filtering for a microphone across a room, such as a laptop's.
+    FarField,
+    /// No filtering.
+    Off,
+}
+
+impl NoiseReduction {
+    /// Every setting, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::NearField, Self::FarField, Self::Off];
+
+    /// The setting a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the setting is written with, which is also the realtime API's `type`.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::NearField => "near_field",
+            Self::FarField => "far_field",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// Default system instructions for the voice model.
 ///
 /// The voice model is the conversational front-end; actual file/command/search work is delegated
@@ -45,7 +85,9 @@ then concisely summarize the result aloud when it finishes. \
 Put the user's own words into the task rather than a paraphrase of them. \
 A task keeps running while you talk: if the user asks you to stop, cancel or change it, call the \
 `cancel_task` tool, and then `run_task` again with the new task if there is one. \
-Status sentences from bravebot arrive while a task runs: tell the user what they say.";
+Status sentences from bravebot arrive while a task runs: tell the user what they say. \
+What you hear may be your own voice from the speakers, or speech that is not addressed to you. \
+When it needs no reply, call the `remain_silent` tool and say nothing.";
 
 /// Which voice-to-voice backend protocol to speak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +177,10 @@ pub struct VoiceConfig {
     pub transcription_model: String,
     pub api_key: Secret,
     pub instructions: String,
+    /// The noise reduction the service applies to the microphone audio.
+    pub noise_reduction: NoiseReduction,
+    /// Whether the microphone is not sent while the assistant speaks.
+    pub half_duplex: bool,
 }
 
 impl fmt::Debug for VoiceConfig {
@@ -145,6 +191,8 @@ impl fmt::Debug for VoiceConfig {
             .field("model", &self.model)
             .field("voice", &self.voice)
             .field("transcription_model", &self.transcription_model)
+            .field("noise_reduction", &self.noise_reduction)
+            .field("half_duplex", &self.half_duplex)
             .field("api_key", &"<redacted>")
             .finish()
     }
@@ -162,6 +210,10 @@ pub enum VoiceConfigError {
     UnknownVoice {
         voice: String,
         provider: VoiceProviderKind,
+    },
+    /// The noise reduction is not one the realtime API takes.
+    UnknownNoiseReduction {
+        name: String,
     },
     /// The endpoint is for a host the key may not be sent to. Names the host and why, never a key.
     KeyHostRefused {
@@ -192,6 +244,17 @@ impl fmt::Display for VoiceConfigError {
                 "unknown voice `{voice}` for {provider} (available: {})",
                 provider.voices().join(", ")
             ),
+            Self::UnknownNoiseReduction { name } => {
+                let available: Vec<&str> = NoiseReduction::ALL
+                    .iter()
+                    .map(|setting| setting.word())
+                    .collect();
+                write!(
+                    f,
+                    "unknown voice noise reduction `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
             Self::KeyHostRefused { host, reason } => {
                 write!(f, "refusing to send an API key to {host}: {reason}")
             }
@@ -277,6 +340,16 @@ pub fn resolve_voice_config_in(
     let voice = pick(&chosen.voice, "BRAVEBOT_VOICE_NAME", &settings.voice)
         .unwrap_or_else(|| provider.default_voice().to_string());
     let voice = provider.voice_named(&voice)?.to_string();
+    let noise_reduction = match chosen
+        .noise_reduction
+        .as_ref()
+        .or(settings.noise_reduction.as_ref())
+    {
+        None => NoiseReduction::NearField,
+        Some(name) => NoiseReduction::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownNoiseReduction { name: name.clone() })?,
+    };
+    let half_duplex = chosen.half_duplex.or(settings.half_duplex).unwrap_or(false);
 
     let api_key = resolve_openai_key(config, &lookup, &endpoint)?;
 
@@ -288,6 +361,8 @@ pub fn resolve_voice_config_in(
         transcription_model: DEFAULT_TRANSCRIPTION_MODEL.to_string(),
         api_key,
         instructions: DEFAULT_VOICE_INSTRUCTIONS.to_string(),
+        noise_reduction,
+        half_duplex,
     })
 }
 
@@ -810,6 +885,52 @@ mod tests {
         }
         let chosen = resolve_in(&named("OpenAI-Realtime"), &none, &[]).unwrap();
         assert_eq!(chosen.provider, VoiceProviderKind::OpenAiRealtime);
+    }
+
+    /// With no source stating them, noise reduction is `near_field` and half duplex is off. A
+    /// session choice beats the environment-free file, and a word that is not a noise reduction is
+    /// refused by name with the ones there are.
+    ///
+    /// Rejects a default that gates the microphone (which ends interrupting by voice without the
+    /// person asking), one that sends no noise reduction, and a misspelling that falls back to a
+    /// default and so ignores what the person wrote.
+    #[test]
+    fn echo_settings_default_to_noise_reduction_on_and_half_duplex_off() {
+        let none = VoiceSettings::default();
+        let defaults = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(defaults.noise_reduction, NoiseReduction::NearField);
+        assert!(!defaults.half_duplex);
+
+        let file = VoiceSettings {
+            noise_reduction: Some("far_field".to_string()),
+            half_duplex: Some(true),
+            ..VoiceSettings::default()
+        };
+        let from_file = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(from_file.noise_reduction, NoiseReduction::FarField);
+        assert!(from_file.half_duplex);
+
+        let chosen = VoiceSettings {
+            noise_reduction: Some(" OFF ".to_string()),
+            half_duplex: Some(false),
+            ..VoiceSettings::default()
+        };
+        let from_choice = resolve_in(&file, &chosen, &[]).unwrap();
+        assert_eq!(from_choice.noise_reduction, NoiseReduction::Off);
+        assert!(!from_choice.half_duplex);
+
+        let typo = VoiceSettings {
+            noise_reduction: Some("near-field".to_string()),
+            ..VoiceSettings::default()
+        };
+        let err = resolve_in(&typo, &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownNoiseReduction {
+                name: "near-field".to_string()
+            }
+        );
+        assert!(err.to_string().contains("near_field"), "{err}");
     }
 
     #[test]
