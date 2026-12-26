@@ -1201,6 +1201,24 @@ fn a_text_over_the_turns_character_figure_is_refused_and_one_at_it_is_sent() {
     );
 }
 
+/// DELEGATE-45. The description the team's `message_session` is offered with says a message holds
+/// `text`, `refs` and/or `fields`, and does not say the receiver is given none of the sender's
+/// references.
+///
+/// Rejects: a description that tells the planner a message is its text and nothing else.
+#[test]
+fn the_team_message_description_says_a_message_holds_text_refs_and_fields() {
+    let mut offered = Vec::new();
+    crate::tools::offer_team_message(&mut offered, 4_000, None);
+    let description = &offered[0].function.description;
+    assert!(
+        description.contains("`text`, `refs` and/or `fields`"),
+        "{description}"
+    );
+    assert!(!description.contains("your references"), "{description}");
+    assert!(!description.contains("and nothing else"), "{description}");
+}
+
 /// DELEGATE-46. The refusals for the per-task and held-unread bounds name the figure in force, which
 /// is the turn's and not the default of ten and eight.
 ///

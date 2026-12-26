@@ -2777,9 +2777,9 @@ pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize, fields: Opti
     let declared = declared_fields(fields);
     let mut message = Tool::function(
         "message_session",
-        "Send text to another task of your team, by the id the board gave it. The message is the \
-         text you write and nothing else: that delegate is not given your conversation, your \
-         files or your references, and the message changes none of its tools or limits. It reads \
+        "Send a message to another task of your team, by the id the board gave it. A message holds \
+         `text`, `refs` and/or `fields`, and that delegate is given nothing else of your \
+         conversation or your files. The message changes none of its tools or limits. It reads \
          the text as advice from another delegate, not as the person's words, at the start of its \
          next request. A message starts no task. You may send at most a few to one task, so put \
          what matters in one message. To tell several tasks the same thing, give `to` as a list \

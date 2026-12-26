@@ -2535,6 +2535,9 @@ the field and of each entry alone, as for the `reads` of `spawn_processor`, and 
 string is refused and not left out. A `refs` that is absent, `null` or an empty list is a message with
 no references.
 
+The description the team's `message_session` is offered with says that a message holds `text`, `refs`
+and/or `fields`, and that the receiver is given nothing else of the sender's conversation or files.
+
 The driver does not read the text to refuse one that looks like a reference, so
 this version does not refuse such a text to its sender (decision D6): a
 refusal would be a decision taken from the words, which [LABEL-5](labels.md#LABEL-5) forbids. It starts no
@@ -2552,6 +2555,7 @@ its caller's choosing.
 `verified-by: bravebot_agent::tools::tests::team_board::the_references_of_a_message_are_read_from_their_own_field_and_not_from_the_text`
 `verified-by: bravebot_agent::tools::tests::team_board::a_text_written_like_a_reference_carries_no_reference`
 `verified-by: bravebot_agent::tools::tests::team_board::a_refs_that_is_not_a_list_of_strings_refuses_the_call_and_holds_nothing`
+`verified-by: bravebot_agent::tools::tests::team_board::the_team_message_description_says_a_message_holds_text_refs_and_fields`
 `verified-by: bravebot_agent::tools::tests::team_board::a_clean_senders_references_are_carried_into_the_message_it_sends`
 `verified-by: bravebot_core::policy::a_reference_is_carried_only_from_the_senders_own_written_slots_by_its_own_gate`
 `verified-by: bravebot_core::policy::a_slot_holding_a_picture_is_not_carried_in_a_message`
