@@ -22,6 +22,8 @@ pub(crate) const READ: &[&str] = &[
     "voice",
     "noiseReduction",
     "halfDuplex",
+    "inputDevice",
+    "outputDevice",
 ];
 
 /// What the `voice` block said, a field for each key that said a non-blank string.
@@ -45,6 +47,11 @@ pub struct VoiceSettings {
     /// Whether the microphone is withheld from the service while the assistant speaks. Off where
     /// no source states it, because it also stops the person interrupting the assistant by voice.
     pub half_duplex: Option<bool>,
+    /// The microphone to open, as the person names it. Unstated means the system default. The voice
+    /// crate matches the name against the devices of the machine.
+    pub input_device: Option<String>,
+    /// The speaker to open, as the person names it. Unstated means the system default.
+    pub output_device: Option<String>,
 }
 
 impl VoiceSettings {
@@ -60,6 +67,8 @@ impl VoiceSettings {
             voice: word(block, "voice"),
             noise_reduction: word(block, "noiseReduction"),
             half_duplex: flag(block, "halfDuplex"),
+            input_device: word(block, "inputDevice"),
+            output_device: word(block, "outputDevice"),
         }
     }
 
@@ -77,6 +86,8 @@ impl VoiceSettings {
             (self.voice.is_some(), "voice.voice"),
             (self.noise_reduction.is_some(), "voice.noiseReduction"),
             (self.half_duplex.is_some(), "voice.halfDuplex"),
+            (self.input_device.is_some(), "voice.inputDevice"),
+            (self.output_device.is_some(), "voice.outputDevice"),
         ]
         .into_iter()
         .filter_map(|(stated, key)| stated.then_some(key))
@@ -144,5 +155,33 @@ mod tests {
         let nothing = read(r#"{"voice": {"noiseReduction": 3, "halfDuplex": "true"}}"#);
         assert!(nothing.is_empty(), "{nothing:?}");
         assert!(read(r#"{"voice": {"halfDuplex": 1}}"#).is_empty());
+    }
+
+    /// `inputDevice` and `outputDevice` are names, so a blank string, a number or a boolean states
+    /// no device and the system default stays in use.
+    ///
+    /// Rejects a reader that turns a blank or non-string value into a device name, which would make
+    /// voice look for a device nobody named and end on a machine whose default works.
+    #[test]
+    fn the_device_keys_are_read_as_non_blank_names() {
+        let stated = read(
+            r#"{"voice": {"inputDevice": " USB Microphone ", "outputDevice": "Studio Display Speakers"}}"#,
+        );
+        assert_eq!(stated.input_device.as_deref(), Some("USB Microphone"));
+        assert_eq!(
+            stated.output_device.as_deref(),
+            Some("Studio Display Speakers")
+        );
+        assert_eq!(
+            stated.names().collect::<Vec<_>>(),
+            ["voice.inputDevice", "voice.outputDevice"]
+        );
+        for text in [
+            r#"{"voice": {"inputDevice": "  ", "outputDevice": ""}}"#,
+            r#"{"voice": {"inputDevice": 2, "outputDevice": true}}"#,
+        ] {
+            let nothing = read(text);
+            assert!(nothing.is_empty(), "{text}: {nothing:?}");
+        }
     }
 }

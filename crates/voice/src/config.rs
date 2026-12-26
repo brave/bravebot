@@ -181,6 +181,10 @@ pub struct VoiceConfig {
     pub noise_reduction: NoiseReduction,
     /// Whether the microphone is not sent while the assistant speaks.
     pub half_duplex: bool,
+    /// The microphone to open, as the person named it, or `None` for the system default.
+    pub input_device: Option<String>,
+    /// The speaker to open, as the person named it, or `None` for the system default.
+    pub output_device: Option<String>,
 }
 
 impl fmt::Debug for VoiceConfig {
@@ -193,6 +197,8 @@ impl fmt::Debug for VoiceConfig {
             .field("transcription_model", &self.transcription_model)
             .field("noise_reduction", &self.noise_reduction)
             .field("half_duplex", &self.half_duplex)
+            .field("input_device", &self.input_device)
+            .field("output_device", &self.output_device)
             .field("api_key", &"<redacted>")
             .finish()
     }
@@ -350,6 +356,14 @@ pub fn resolve_voice_config_in(
             .ok_or_else(|| VoiceConfigError::UnknownNoiseReduction { name: name.clone() })?,
     };
     let half_duplex = chosen.half_duplex.or(settings.half_duplex).unwrap_or(false);
+    let input_device = chosen
+        .input_device
+        .clone()
+        .or_else(|| settings.input_device.clone());
+    let output_device = chosen
+        .output_device
+        .clone()
+        .or_else(|| settings.output_device.clone());
 
     let api_key = resolve_openai_key(config, &lookup, &endpoint)?;
 
@@ -363,6 +377,8 @@ pub fn resolve_voice_config_in(
         instructions: DEFAULT_VOICE_INSTRUCTIONS.to_string(),
         noise_reduction,
         half_duplex,
+        input_device,
+        output_device,
     })
 }
 
@@ -931,6 +947,27 @@ mod tests {
             }
         );
         assert!(err.to_string().contains("near_field"), "{err}");
+    }
+
+    /// With no source stating them, no device is chosen, so each side uses the system default. A
+    /// name in the file reaches the resolved configuration for its own side.
+    ///
+    /// Rejects a default that names a device, and one that swaps the two sides or drops a name.
+    #[test]
+    fn device_names_reach_the_configuration_for_their_own_side() {
+        let none = VoiceSettings::default();
+        let defaults = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(defaults.input_device, None);
+        assert_eq!(defaults.output_device, None);
+
+        let file = VoiceSettings {
+            input_device: Some("USB Mic".to_string()),
+            output_device: Some("Desk Speakers".to_string()),
+            ..VoiceSettings::default()
+        };
+        let named = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(named.input_device.as_deref(), Some("USB Mic"));
+        assert_eq!(named.output_device.as_deref(), Some("Desk Speakers"));
     }
 
     #[test]

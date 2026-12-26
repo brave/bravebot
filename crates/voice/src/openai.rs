@@ -854,6 +854,8 @@ mod tests {
             instructions: String::new(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            input_device: None,
+            output_device: None,
         };
         let Err(err) = OpenAiRealtime::connect(
             &cfg,
@@ -933,6 +935,8 @@ mod tests {
             instructions: "be concise".to_string(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            input_device: None,
+            output_device: None,
         };
         let payload = build_session_update(&cfg);
         assert_eq!(payload["type"], "session.update");
@@ -1215,6 +1219,8 @@ mod tests {
             instructions: String::new(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            input_device: None,
+            output_device: None,
         };
         let tools = build_session_update(&cfg)["session"]["tools"].clone();
         assert_eq!(tools[1]["name"], CANCEL_TASK_TOOL_NAME);
@@ -1247,6 +1253,8 @@ mod tests {
             instructions: String::new(),
             noise_reduction,
             half_duplex: false,
+            input_device: None,
+            output_device: None,
         }
     }
 

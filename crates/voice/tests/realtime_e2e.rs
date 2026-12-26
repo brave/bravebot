@@ -299,6 +299,8 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
         instructions: "delegate tools".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        input_device: None,
+        output_device: None,
     };
 
     let provider =
@@ -606,6 +608,8 @@ fn config_for(endpoint: String) -> VoiceConfig {
         instructions: "delegate tools".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        input_device: None,
+        output_device: None,
     }
 }
 
@@ -773,6 +777,8 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
         instructions: "x".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        input_device: None,
+        output_device: None,
     };
     let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("a redirected mint reply was accepted");
@@ -856,6 +862,8 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
         instructions: "x".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        input_device: None,
+        output_device: None,
     };
     let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("an oversized mint reply was accepted");
@@ -1136,11 +1144,18 @@ fn assert_names_its_cause(err: &AudioError) {
             );
         }
         AudioError::Unsupported => assert!(text.contains("platform"), "{text}"),
+        AudioError::PermissionDenied(why) => {
+            assert!(text.contains("not allowed") && text.contains(why), "{text}")
+        }
         AudioError::Config(why) => assert!(
             text.contains("configuration") && text.contains(why),
             "{text}"
         ),
         AudioError::Stream(why) => assert!(text.contains("stream") && text.contains(why), "{text}"),
+        AudioError::ChosenDevice(why) => assert!(
+            text.contains("voice settings") && text.contains(why),
+            "{text}"
+        ),
     }
 }
 
@@ -1217,9 +1232,11 @@ fn the_headless_audio_holds_queued_samples_until_cleared_and_errors_name_their_c
         AudioError::NoOutputDevice,
         AudioError::LibraryUnavailable("libasound.so.2: not found".into()),
         AudioError::DeviceLost("unplugged".into()),
+        AudioError::PermissionDenied("turn it on in Settings".into()),
         AudioError::Unsupported,
         AudioError::Config("no 24 kHz format".into()),
         AudioError::Stream("xrun".into()),
+        AudioError::ChosenDevice("no speaker is named `x`".into()),
     ] {
         assert_names_its_cause(&err);
     }

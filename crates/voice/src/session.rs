@@ -1,7 +1,7 @@
 //! Voice session controller: coordinates audio I/O, the realtime provider, barge-in, transcript
 //! events, and delegated task handoffs to bravebot's planner.
 
-use crate::audio::{AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
+use crate::audio::{AudioDevices, AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
 use crate::config::{VoiceConfig, VoiceProviderKind};
 use crate::heard::{Due, Said, Talk};
 use crate::openai::OpenAiRealtime;
@@ -328,8 +328,12 @@ impl VoiceHandle {
         permissions: Permissions,
         sink: S,
     ) -> Self {
-        Self::start_live_with(config, permissions, sink, || {
-            CpalAudio::open().map(|audio| Box::new(audio) as Box<dyn AudioIO>)
+        let devices = AudioDevices {
+            input: config.input_device.clone(),
+            output: config.output_device.clone(),
+        };
+        Self::start_live_with(config, permissions, sink, move || {
+            CpalAudio::open_with(&devices).map(|audio| Box::new(audio) as Box<dyn AudioIO>)
         })
     }
 
@@ -2063,6 +2067,8 @@ mod tests {
             instructions: "x".to_string(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            input_device: None,
+            output_device: None,
         };
         let mut handle =
             VoiceHandle::start_live_with(config, Permissions::default(), NullSink, || {
@@ -2086,6 +2092,53 @@ mod tests {
             ]
         );
         handle.stop_and_join();
+    }
+
+    /// A microphone the system does not allow ends the session as unavailable before it has
+    /// listened, with the refusal and where to change it, and the session continues as text.
+    ///
+    /// Rejects: a session that treats a refused open as success and shows "listening" over a
+    /// microphone that delivers silence, and a refusal that reaches the person as a generic error
+    /// and not as the unavailable-audio message.
+    #[test]
+    fn a_refused_microphone_ends_the_session_as_unavailable_without_listening() {
+        let config = VoiceConfig {
+            provider: crate::config::VoiceProviderKind::OpenAiRealtime,
+            endpoint: "ws://127.0.0.1:9/realtime".to_string(),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: bravebot_config::Secret::new("sk-unused"),
+            instructions: "x".to_string(),
+            noise_reduction: crate::config::NoiseReduction::NearField,
+            half_duplex: false,
+            input_device: None,
+            output_device: None,
+        };
+        let mut handle =
+            VoiceHandle::start_live_with(config, Permissions::default(), NullSink, || {
+                crate::health::microphone_access(2)
+                    .map(|()| Box::new(NullAudio::default()) as Box<dyn AudioIO>)
+            });
+
+        let events = every_event_until_stopped(&handle);
+        handle.stop_and_join();
+
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                VoiceEvent::AudioUnavailable(message)
+                    if message.contains("not allowed") && message.contains("System Settings")
+            )),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, VoiceEvent::StateChanged(VoiceState::Listening))),
+            "{events:?}"
+        );
+        assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
     }
 
     /// A device that is lost while the session runs ends it with the device's failure, after the
