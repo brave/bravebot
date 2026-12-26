@@ -1501,7 +1501,7 @@ fn a_pull_request_a_turn_creates_is_awaited_by_the_record_afterwards() {
     assert_eq!(
         stored.awaited_link(),
         Some(LinkKind::PullRequest),
-        "the turn's wait for a link did not reach the record"
+        "the turn's wait for a link did not reach the record; the requests sent: {sent:?}"
     );
 }
 

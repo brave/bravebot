@@ -1262,10 +1262,13 @@ fn a_pull_request_created_in_one_desktop_turn_is_linked_by_a_command_of_the_next
 
     chat.send("open a pull request");
     chat.ended(1);
+    let after_the_first = link(&chat);
     assert_eq!(
-        link(&chat),
+        after_the_first,
         Some((Some(bravebot_agent::links::LinkKind::PullRequest), None)),
-        "the control: the first turn did not end waiting for the pull request it created"
+        "the control: the first turn did not end waiting for the pull request it created; the \
+         requests sent: {:?}",
+        chat.bodies.lock().unwrap()
     );
 
     chat.send("look at it");
