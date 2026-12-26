@@ -13,6 +13,7 @@ import { Unconfigurable, METHOD, call, callAddress, callBot, callSession, callSu
 import { RequestFailed } from './rewind'
 import type { ScheduleAnswer } from '../shared/schedule'
 import { LOOPS_CHANGED, type LoopAnswer, type LoopKind } from '../shared/loop'
+import type { WatchAnswer } from '../shared/watch'
 import { manifestTask } from '../shared/manifest'
 import { planRun as startPlanRun } from './plan-run'
 import { planTask } from '../shared/plan'
@@ -273,6 +274,37 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
   }, [])
 
   /**
+   * Carry out `/watch <argument>` for a line a person typed into the composer (CMD-1, FSWATCH-13).
+   *
+   * The bridge reads the argument with the code the terminal's `/watch` uses, and lists, stops or
+   * adds a watch. Its answer is drawn as a row of the transcript and is never sent to the model.
+   * Adding a watch is refused by the bridge while a turn runs (`turn_in_flight`, the bridge's
+   * decision and not a reading of the line here), and the line then waits in the queue to be asked
+   * again when the turn ends (CMD-8). A line typed while a `/watch` line already waits waits behind
+   * it, whatever it is, so a stop does not reach the bridge before the watch typed first is added.
+   *
+   * `staged` is what the line names. Only its markers and file names are sent, and the bridge puts
+   * each back as the file's name (DROP-4).
+   */
+  const watchCommand = useCallback(async (handle: string, argument: string, line: string, staged: Staged[], queuedAlready = false) => {
+    const waiting = !queuedAlready && openedLives.current.get(handle)?.queued?.some((item) => item.watch !== undefined)
+    if (waiting) {
+      updateSession(handle, (old) => old ? { ...old, queued: [...(old.queued ?? []), { prompt: line, attachments: [], staged, watch: argument }] } : old)
+      return
+    }
+    try {
+      const answer = await call<WatchAnswer>('watch.command', { session: handle, argument, ...markersOf(staged) })
+      updateSession(handle, (old) => old ? { ...old, entries: t.watchAnswered(old.entries, answer) } : old)
+    } catch (error) {
+      if (error instanceof RequestFailed && error.code === 'turn_in_flight' && !queuedAlready) {
+        updateSession(handle, (old) => old ? { ...old, queued: [...(old.queued ?? []), { prompt: line, attachments: [], staged, watch: argument }] } : old)
+        return
+      }
+      updateSession(handle, (old) => old ? { ...old, entries: [...old.entries, t.errored(error instanceof RequestFailed ? error.reason : String(error))] } : old)
+    }
+  }, [])
+
+  /**
    * Carry out `/loop <argument>` for a line a person typed into the composer (CMD-1, LOOP-3).
    *
    * The bridge reads the argument with the code the terminal's `/loop` uses. Its answer is drawn as
@@ -402,6 +434,8 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
         ? askAside(handle, 'recap', '', message.prompt, [], true)
         : message.loop !== undefined
           ? loopCommand(handle, message.loopKind ?? 'loop', message.loop, message.prompt, message.staged, true)
+          : message.watch !== undefined
+            ? watchCommand(handle, message.watch, message.prompt, message.staged, true)
           : message.schedule !== undefined
             ? schedule(handle, message.schedule, message.prompt, message.staged, true)
             : message.manifest !== undefined
@@ -414,7 +448,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
         refreshLives((revision) => revision + 1)
       })
     }
-  }, [live, livesRevision, send, askAside, loopCommand, planRun, plan, updateSession])
+  }, [live, livesRevision, send, askAside, loopCommand, watchCommand, planRun, plan, updateSession])
 
   /**
    * Send a line into the turn that is running (INPUT-10), or say it was not taken.
@@ -522,6 +556,13 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       void loopCommand(handle, exit.kind, exit.argument, exit.line, exit.staged)
       return
     }
+    if (exit.to === 'watch' && handleRef.current) {
+      const handle = handleRef.current
+      setDraft('')
+      setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
+      void watchCommand(handle, exit.argument, exit.line, exit.staged)
+      return
+    }
     if (exit.to === 'aside' && handleRef.current) {
       setDraft('')
       void askAside(handleRef.current, exit.kind, exit.question, exit.line, exit.staged)
@@ -569,6 +610,12 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       void loopCommand(handleRef.current, exit.kind, exit.argument, exit.line, exit.staged)
       return
     }
+    if (exit.to === 'watch') {
+      setDraft('')
+      setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
+      void watchCommand(handleRef.current, exit.argument, exit.line, exit.staged)
+      return
+    }
     const task = exit.to === 'prompt' ? planTask(exit.line) : null
     if (task !== null) {
       setDraft('')
@@ -598,7 +645,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     setDraft('')
     // A refused send puts `exit.line` back in the composer, which is the words.
     void send(exit.line, undefined, undefined, exit.staged)
-  }, [draft, live?.staging, live?.running, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, send, schedule, loopCommand, askAside, planRun, plan, backendReady, goal])
+  }, [draft, live?.staging, live?.running, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, send, schedule, loopCommand, watchCommand, askAside, planRun, plan, backendReady, goal])
 
   /** What the composer's interject key does: queue the line behind the turn, or send it into the turn. */
   const interjectDraft = () => {
@@ -618,6 +665,14 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       setDraft('')
       setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
       void loopCommand(handle, exit.kind, exit.argument, exit.line, exit.staged)
+      return
+    }
+    // Never interjected: a `/watch` line is asked of the bridge, and an added watch waits for the
+    // turn (FSWATCH-13, CMD-8).
+    if (exit.to === 'watch') {
+      setDraft('')
+      setLive((old) => old ? { ...old, attachments: [], staging: sent(old.staging) } : old)
+      void watchCommand(handle, exit.argument, exit.line, exit.staged)
       return
     }
     // Never interjected: a plan line waits for the running turn (MODE-12).

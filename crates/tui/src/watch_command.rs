@@ -4,55 +4,15 @@
 //! is not a terminal thing and a front end that draws nothing keeps them on the same terms. What
 //! is here is the half that *is* a terminal thing: the words a person types at this interface to
 //! see what is live, to end one, and to arm one on a path they name.
-
-/// The word that ends a watch, rather than naming one.
-const STOP: &str = "stop";
+//!
+//! The argument is read by [`bravebot_agent::watch::parse_typed`], which the desktop's typed
+//! `/watch` reads it with too, so both take the same forms. The names here are the terminal's.
 
 /// What the argument to `/watch` asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Asked {
-    /// The bare word: list the live watches, or say there are none.
-    List,
-    /// End the watch with this number.
-    Stop(usize),
-    /// Arm a watch on the path the person typed, with one leading `@` taken off.
-    Arm(String),
-    /// Anything else, answered by saying what the command takes.
-    Unreadable,
-}
+pub use bravebot_agent::watch::Typed as Asked;
 
 /// Read the argument to `/watch`.
-///
-/// Three forms. No argument lists the live watches, `stop <n>` ends one, and any other argument
-/// is a path to arm a watch on. The path is the whole of the rest of the line, so a name with
-/// spaces in it works, and one leading `@` is taken off so the file completer's form is accepted.
-///
-/// A bare number is not read as a path: it is almost always `stop <n>` with the word left out,
-/// and a watch on a file named `3` would be a guess. A path [`bravebot_agent::watch::armable`]
-/// refuses is refused here too, as the desktop refuses it.
-pub fn parse(argument: &str) -> Asked {
-    let argument = argument.trim();
-    if argument.is_empty() {
-        return Asked::List;
-    }
-    let (first, rest) = argument
-        .split_once(char::is_whitespace)
-        .unwrap_or((argument, ""));
-    if first == STOP {
-        return match rest.trim().parse::<usize>() {
-            Ok(number) => Asked::Stop(number),
-            Err(_) => Asked::Unreadable,
-        };
-    }
-    if argument.parse::<usize>().is_ok() {
-        return Asked::Unreadable;
-    }
-    let path = argument.strip_prefix('@').unwrap_or(argument);
-    if !bravebot_agent::watch::armable(path) {
-        return Asked::Unreadable;
-    }
-    Asked::Arm(path.to_string())
-}
+pub use bravebot_agent::watch::parse_typed as parse;
 
 #[cfg(test)]
 mod tests {

@@ -678,6 +678,8 @@ const ALLOWED = new Set([
   // A typed `/after` line, which takes a place among the same loops (LOOP-18).
   'after.command',
   'loops.list',
+  // A typed `/watch` line, which lists, stops or adds a watch (FSWATCH-13).
+  'watch.command',
   // The text of the window's own title, for the name and state the window gives (PANEL-19).
   'window.title',
   'hooks.inspect',
