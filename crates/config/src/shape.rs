@@ -268,18 +268,22 @@ impl Shape {
     pub fn field_outcomes(spec: &Spec) -> u128 {
         match spec {
             Spec::Integer { min, max } => u128::from(max.abs_diff(*min)).saturating_add(1),
-            // Each value is shown with `places` decimal places, so the shown values are steps of
-            // 10^-places from `min` to `max`.
+            // Each value is shown as `format!("{:.*}", places, n)` is (the mcp reader's `render`), so
+            // the shown values are the steps of 10^-places from the bound `min` is shown as to the
+            // one `max` is shown as. Read from the bounds as shown and not from their difference,
+            // which a float product can put a step short (0.29 * 100 is 28.999999999999996) and
+            // which counts one step for a range that is shown as two (0.004 to 0.006).
             Spec::Number { min, max, places } => {
-                let steps = (max.get() - min.get()) * 10f64.powi(i32::from(*places));
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "held at 0 or more, and a cast of a float to an integer saturates"
-                )]
-                let whole = steps.floor().max(0.0) as u128;
+                let low = Self::steps_shown(min.get(), *places);
+                let high = Self::steps_shown(max.get(), *places);
+                // A value below zero that is shown as zero is written `-0.00`, another text than
+                // `0.00`, so a range that holds both is counted one more.
+                let signed_zero = u128::from(min.get() < 0.0 && max.get() >= 0.0);
                 // The bounds and places are capped by the grammar, so this fits well inside a u128.
-                whole.saturating_add(1)
+                u128::try_from(high.saturating_sub(low))
+                    .unwrap_or(0)
+                    .saturating_add(1)
+                    .saturating_add(signed_zero)
             }
             Spec::Boolean => 2,
             Spec::Enum(values) => values.len() as u128,
@@ -296,6 +300,15 @@ impl Shape {
                 })
             }
         }
+    }
+
+    /// A number as the reader writes it with `places` decimal places, as a count of steps of
+    /// 10^-places. Taken from the written text, so it rounds as the writer does.
+    fn steps_shown(number: f64, places: u8) -> i128 {
+        format!("{:.*}", usize::from(places), number)
+            .replace('.', "")
+            .parse::<i128>()
+            .unwrap_or(0)
     }
 
     /// The shape as the file writes it.
@@ -458,6 +471,31 @@ mod tests {
         assert_eq!(
             count(r#"{"n":{"type":"integer","min":-2,"max":2},"ok":{"type":"boolean"}}"#),
             10
+        );
+        // A number is counted from its bounds as written with `places` places: 0.29 * 100 is
+        // 28.999999999999996 and still shows 30 values, and a range inside one step can show two.
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":0,"max":0.29,"places":2}}"#),
+            30
+        );
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":0.004,"max":0.006,"places":2}}"#),
+            2
+        );
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":0,"max":1,"places":0}}"#),
+            2
+        );
+        // A value below zero that is shown as zero is `-0`, another text than `0`.
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":-1,"max":1,"places":0}}"#),
+            4
+        );
+        assert_eq!(
+            count(
+                r#"{"n":{"type":"number","min":-0.5,"max":0.5,"places":1},"ok":{"type":"boolean"}}"#
+            ),
+            24
         );
     }
 
