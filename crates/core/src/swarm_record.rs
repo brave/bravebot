@@ -44,7 +44,10 @@
 //! * `request` holds the counts the backend reported for one request, as `Served` does for a
 //!   turn's own requests, written when the reply was counted, so the sum of `tokens` over the
 //!   lines whose `at_ms` is no later than a time is the usage up to it. A request that failed
-//!   after the backend measured it is written with `"outcome":"failed"`. `purpose` is `planner` for
+//!   after the backend measured it is written with `"outcome":"failed"`. The three counts are
+//!   written only where the service stated the request's usage. A request whose service stated none
+//!   has no `tokens`, `input_tokens` or `output_tokens` key, and a reader reads it as a request it
+//!   did not measure, not as one of zero tokens or one of an estimated size. `purpose` is `planner` for
 //!   a round reply, which pairs with the `answer` line of its round, and one of the other words
 //!   for a request the delegate's context made besides its round replies: a compaction, a
 //!   processor, a check, a check of a server's tool list, an advisor or an image. Those lines have no `provider` or `model`, pair
@@ -158,21 +161,38 @@ pub struct Counts<'a> {
     pub tokens: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Whether the service stated the usage the three counts come from. Where it did not, the
+    /// line holds no count, so a default or an estimate is never written as a figure the service
+    /// gave.
+    pub stated: bool,
     /// Whether the request failed after the backend measured what it cost.
     pub failed: bool,
+}
+
+/// The `,"tokens":N,"input_tokens":N,"output_tokens":N` tail of a request line, or nothing where
+/// the service stated no usage.
+fn counts_tail(stated: bool, tokens: u64, input: u64, output: u64) -> String {
+    if stated {
+        format!(",\"tokens\":{tokens},\"input_tokens\":{input},\"output_tokens\":{output}")
+    } else {
+        String::new()
+    }
 }
 
 /// The line for one round reply of the delegate's planner and what it cost.
 pub fn request_line(at_ms: u64, delegate: &str, round: usize, counts: &Counts<'_>) -> String {
     let outcome = if counts.failed { "failed" } else { "answered" };
     format!(
-        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"purpose\":\"planner\",\"provider\":{},\"model\":{},\"outcome\":\"{outcome}\",\"tokens\":{},\"input_tokens\":{},\"output_tokens\":{}}}",
+        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"purpose\":\"planner\",\"provider\":{},\"model\":{},\"outcome\":\"{outcome}\"{}}}",
         quoted(delegate),
         quoted(counts.provider),
         quoted(counts.model),
-        counts.tokens,
-        counts.input_tokens,
-        counts.output_tokens,
+        counts_tail(
+            counts.stated,
+            counts.tokens,
+            counts.input_tokens,
+            counts.output_tokens
+        ),
     )
 }
 
@@ -213,6 +233,8 @@ pub struct Spend {
     pub tokens: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Whether the service stated the usage the three counts come from, as [`Counts::stated`].
+    pub stated: bool,
     /// Whether the request did not complete after the backend measured what it cost.
     pub failed: bool,
 }
@@ -231,12 +253,15 @@ pub fn spend_line(
 ) -> String {
     let outcome = if spend.failed { "failed" } else { "answered" };
     format!(
-        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"purpose\":\"{}\",\"outcome\":\"{outcome}\",\"tokens\":{},\"input_tokens\":{},\"output_tokens\":{}}}",
+        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"purpose\":\"{}\",\"outcome\":\"{outcome}\"{}}}",
         quoted(delegate),
         purpose.word(),
-        spend.tokens,
-        spend.input_tokens,
-        spend.output_tokens,
+        counts_tail(
+            spend.stated,
+            spend.tokens,
+            spend.input_tokens,
+            spend.output_tokens
+        ),
     )
 }
 
@@ -431,6 +456,7 @@ mod tests {
                 tokens: 30,
                 input_tokens: 20,
                 output_tokens: 10,
+                stated: true,
                 failed: false,
             },
         );
@@ -438,6 +464,49 @@ mod tests {
         assert_eq!(
             line,
             r#"{"v":1,"kind":"request","at_ms":1500,"delegate":"d1","round":1,"purpose":"planner","provider":"p","model":"m","outcome":"answered","tokens":30,"input_tokens":20,"output_tokens":10}"#
+        );
+    }
+
+    /// Rejects a writer that puts a zero or an estimate where the service stated no usage: the
+    /// line has no count key at all, on a round reply and on every other purpose, so a reader
+    /// cannot take it for a measured request.
+    #[test]
+    fn a_request_the_service_stated_no_usage_for_holds_no_count() {
+        let round = request_line(
+            1500,
+            "d1",
+            1,
+            &Counts {
+                provider: "p",
+                model: "m",
+                tokens: 7,
+                input_tokens: 0,
+                output_tokens: 7,
+                stated: false,
+                failed: false,
+            },
+        );
+        let other = spend_line(
+            7,
+            "d1",
+            3,
+            Spending::Processor,
+            &Spend {
+                tokens: 7,
+                input_tokens: 0,
+                output_tokens: 7,
+                stated: false,
+                failed: true,
+            },
+        );
+
+        assert_eq!(
+            round,
+            r#"{"v":1,"kind":"request","at_ms":1500,"delegate":"d1","round":1,"purpose":"planner","provider":"p","model":"m","outcome":"answered"}"#
+        );
+        assert_eq!(
+            other,
+            r#"{"v":1,"kind":"request","at_ms":7,"delegate":"d1","round":3,"purpose":"processor","outcome":"failed"}"#
         );
     }
 
@@ -449,6 +518,7 @@ mod tests {
             tokens: 30,
             input_tokens: 20,
             output_tokens: 10,
+            stated: true,
             failed,
         };
 

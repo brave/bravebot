@@ -330,6 +330,7 @@ fn extract_usage(root: &Value) -> Usage {
     Usage {
         prompt_tokens,
         completion_tokens,
+        usage_stated: input.is_some() || output.is_some() || total.is_some(),
         ..Usage::default()
     }
 }

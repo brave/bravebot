@@ -1254,6 +1254,7 @@ fn expected_charge_for(
 fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
     use bravebot_agent::outcome::Purpose;
     let usage = bravebot_aichat::protocol::Usage {
+        usage_stated: true,
         cost: Default::default(),
         prompt_tokens: 70,
         completion_tokens: 30,
@@ -1448,6 +1449,7 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
     session.end_aside_of(
         bravebot_agent::outcome::Purpose::Side,
         bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 70,
             completion_tokens: 30,

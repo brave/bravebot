@@ -1431,6 +1431,7 @@ mod tests {
     #[test]
     fn merging_spent_rows_adds_cache_miss_counts() {
         let partial = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1442,6 +1443,7 @@ mod tests {
             },
         };
         let zero = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1483,6 +1485,7 @@ mod tests {
     #[test]
     fn an_unexplained_note_names_the_share_of_misses_and_of_uncached_tokens() {
         let partial = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1494,6 +1497,7 @@ mod tests {
             },
         };
         let zero = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1526,6 +1530,7 @@ mod tests {
     #[test]
     fn an_unexplained_note_truncates_the_miss_share() {
         let partial = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 10,
             completion_tokens: 0,
@@ -1537,6 +1542,7 @@ mod tests {
             },
         };
         let zero = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 10,
             completion_tokens: 0,

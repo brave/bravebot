@@ -1396,7 +1396,8 @@ command prints the name it used, and refuses with status 2 when there is no reco
 character or a mark that reorders text, or has a run of spaces or a space at either end is refused,
 not cleaned. The comparison counts each delegate's tokens up to that time, takes the model from the
 delegates' own `delegate` lines and the workers from the largest `workers` line, and shows a
-delegate with no request line as not covered. A record you have not confirmed is listed under
+delegate with no request line, or with a request line that holds no token counts because the
+service stated no usage, as not covered. A record you have not confirmed is listed under
 `Not compared:` and gets no ratio. The text of an answer is never read.
 
 ```

@@ -734,6 +734,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             policy,
             state.steps,
             &served,
+            completion.usage.usage_stated,
             false,
         );
         policy.record_request_served(

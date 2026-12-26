@@ -1294,6 +1294,9 @@ pub fn run(
             report: outcome.answer,
             kind: seeded.spec.definition().to_string(),
             usage: Usage {
+                // The child's own lines say whether its requests stated usage, and the parent
+                // writes no spend line for a delegate's total.
+                usage_stated: false,
                 // What the rounds cost, split the way the turn counted it: everything it spent,
                 // less what the model wrote, is what the requests carried.
                 prompt_tokens: outcome.tokens.saturating_sub(outcome.output_tokens),
@@ -1479,6 +1482,7 @@ fn answer_once(
             &mut policy,
             0,
             &crate::outcome::Served::of(provider, sent, usage),
+            usage.usage_stated,
             true,
         );
     }
@@ -1522,6 +1526,7 @@ fn answer_once(
             &mut policy,
             0,
             &crate::outcome::Served::of(provider, sent, usage),
+            usage.usage_stated,
             false,
         );
     }

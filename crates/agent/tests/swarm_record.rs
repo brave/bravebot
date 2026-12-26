@@ -908,7 +908,19 @@ fn a_swarm_run_records_its_workers_and_when_each_line_was_written() {
         .into_iter()
         .filter_map(|line| line["tokens"].as_u64())
         .sum();
-    // Two delegate requests report usage: the first one's tool call carries none.
+    // Two delegate requests report usage: the first one's tool call carries none, so its line
+    // holds no count and the delegate that sent it is one a reader of the record cannot measure.
+    let requests = of_kind(&lines, "request");
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    let countless: Vec<_> = requests
+        .iter()
+        .filter(|line| line.get("tokens").is_none())
+        .collect();
+    assert_eq!(countless.len(), 1, "{requests:?}");
+    assert_eq!(countless[0]["delegate"], "d1", "{countless:?}");
+    for field in ["input_tokens", "output_tokens"] {
+        assert!(countless[0].get(field).is_none(), "{countless:?}");
+    }
     assert_eq!(total, 2 * (DELEGATE_USAGE.0 + DELEGATE_USAGE.1));
     assert_eq!(spent_through(first), 0, "tokens before the first delegate");
     assert_eq!(spent_through(u64::MAX), total);

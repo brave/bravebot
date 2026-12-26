@@ -850,6 +850,8 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
             },
             // This API states no cost (SESSION-43).
             cost: Costs::default(),
+            // The counts are required fields of this API's usage object.
+            usage_stated: true,
         }
     }
 }

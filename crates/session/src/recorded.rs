@@ -151,11 +151,12 @@ struct Line {
     output_tokens: Option<u64>,
 }
 
-/// What a request line spent, for one request.
+/// What a request line spent, for one request. The counts are `None` for a line that holds none,
+/// which is a request whose service stated no usage.
 struct Spent {
     at_ms: Option<u64>,
-    input: u64,
-    output: u64,
+    input: Option<u64>,
+    output: Option<u64>,
 }
 
 /// What the lines of a record say, before the person's confirmation is applied.
@@ -201,8 +202,8 @@ impl Summary {
                     };
                     summary.requests.entry(delegate).or_default().push(Spent {
                         at_ms: line.at_ms,
-                        input: line.input_tokens.unwrap_or(0),
-                        output: line.output_tokens.unwrap_or(0),
+                        input: line.input_tokens,
+                        output: line.output_tokens,
                     });
                 }
                 _ => {}
@@ -238,7 +239,9 @@ pub fn is_a_record(text: &str) -> bool {
 /// * `confirmed_ms` is the person's time, and the outcome is the person's word.
 /// * There is one `usage` entry for each delegate: the input and output tokens of its `request`
 ///   lines written no later than `confirmed_ms`, or no figure for a delegate that has no `request`
-///   line at all, which the comparison reads as a delegate it did not measure. Where the person
+///   line at all, or one that has a `request` line written no later than `confirmed_ms` without
+///   an `input_tokens` and an `output_tokens` count, which is a request whose service stated no
+///   usage. The comparison reads either as a delegate it did not measure. Where the person
 ///   gave no time, every request is counted.
 /// * `task`, `milestone` and `revision` are the person's, and `model` is the models the delegates
 ///   ran on.
@@ -261,8 +264,11 @@ pub fn run_of(id: &str, text: &str, confirmation: Option<&Confirmation>) -> Run 
                     .iter()
                     .filter(|spent| spent.at_ms.is_none_or(|at| at <= until))
                 {
-                    input = input.saturating_add(spent.input);
-                    output = output.saturating_add(spent.output);
+                    let (Some(sent), Some(written)) = (spent.input, spent.output) else {
+                        return WorkerUsage::default();
+                    };
+                    input = input.saturating_add(sent);
+                    output = output.saturating_add(written);
                 }
                 WorkerUsage {
                     input_tokens: Some(input),
@@ -507,6 +513,63 @@ mod tests {
         assert_eq!(missing.tokens, Tokens::Partial { covered: 1 });
         assert_eq!(missing.token_ratio, None);
         assert_eq!(missing.speedup, Some(Ratio(200)));
+        assert_eq!(
+            comparison.rows[0].tokens,
+            Tokens::Complete {
+                input: 60,
+                output: 20
+            }
+        );
+    }
+
+    /// A request line that holds no counts is a request whose service stated no usage. A delegate
+    /// with such a line is not measured, so the run's tokens are partial and its token ratio is
+    /// withheld, while a delegate whose lines all hold counts is measured as before.
+    ///
+    /// Rejects: reading a missing count as zero, which would make a delegate that sent a request
+    /// of unknown size count as measured and give the run a token ratio it did not measure.
+    #[test]
+    fn a_delegate_with_a_request_line_holding_no_counts_is_not_measured() {
+        let countless = |id: &str| {
+            format!(
+                r#"{{"v":1,"kind":"request","at_ms":10,"delegate":"{id}","round":0,"provider":"p","model":"m","outcome":"answered"}}"#
+            )
+        };
+        let measured = record(&[
+            workers(0, 2),
+            delegate(0, "d1", "m"),
+            delegate(1, "d2", "m"),
+            request(10, "d1", 30, 10),
+            request(10, "d2", 30, 10),
+        ]);
+        let unstated = record(&[
+            workers(0, 2),
+            delegate(0, "d1", "m"),
+            delegate(1, "d2", "m"),
+            request(10, "d1", 30, 10),
+            request(10, "d2", 30, 10),
+            countless("d2"),
+        ]);
+
+        let runs = [
+            run_of("measured", &measured, Some(&confirmed(60))),
+            run_of("unstated", &unstated, Some(&confirmed(30))),
+        ];
+        assert_eq!(
+            runs[1].usage,
+            [
+                WorkerUsage {
+                    input_tokens: Some(30),
+                    output_tokens: Some(10)
+                },
+                WorkerUsage::default()
+            ]
+        );
+        let comparison = compare(&runs, "measured").expect("a baseline");
+
+        let unstated = &comparison.rows[1];
+        assert_eq!(unstated.tokens, Tokens::Partial { covered: 1 });
+        assert_eq!(unstated.token_ratio, None);
         assert_eq!(
             comparison.rows[0].tokens,
             Tokens::Complete {

@@ -8625,6 +8625,7 @@ fn a_session_that_has_spent_nothing_says_so() {
 fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
     use bravebot_aichat::protocol::{Cached, Usage};
     let miss = |read| Usage {
+        usage_stated: true,
         cost: Default::default(),
         prompt_tokens: 1000,
         completion_tokens: 0,
@@ -12303,6 +12304,7 @@ mod replay {
         s.end_aside_of(
             bravebot_agent::outcome::Purpose::Side,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 200,
                 completion_tokens: 50,
@@ -12382,6 +12384,7 @@ mod replay {
         s.charge_aside_beside_a_turn(
             bravebot_agent::outcome::Purpose::Side,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 200,
                 completion_tokens: 50,
@@ -12447,6 +12450,7 @@ mod replay {
         s.end_aside_of(
             bravebot_agent::outcome::Purpose::Side,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 200,
                 completion_tokens: 50,
