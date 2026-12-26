@@ -437,7 +437,8 @@ delegate's own task carries no run limit, and a run that reaches its limit waits
 to end before it returns. None of them says
 whether starting the delegate again gets further, since a run that was stopped can end differently
 when started again. Every other category is still told only as that the delegate did not finish
-([BACKEND-37](backends.md#BACKEND-37)). What the delegate had read or
+([BACKEND-37](backends.md#BACKEND-37)), except a delegate whose answer did not fit its declared shape,
+which is told the one fixed sentence of [DELEGATE-65](#DELEGATE-65). What the delegate had read or
 written before it failed is not handed back: the planner is told the counts of commands and writes
 and nothing of their content, because only the report crosses back and a delegate that failed
 has none ([DELEGATE-9](#DELEGATE-9)).
@@ -789,7 +790,8 @@ bound or the token budget a delegate reached ([DELEGATE-26](#DELEGATE-26),
 [DELEGATE-29](#DELEGATE-29)); that the person stopped the delegate before it reported; that a
 delegate that did not finish did not finish, and for a rate-limited, unavailable, transport or
 incomplete ending the driver's own sentence for that category and no other word of the cause
-([backends.md](backends.md)); for a stopped delegate, which stop ended it, and for one whose thread
+([backends.md](backends.md)); for a delegate whose answer did not fit its declared shape, the one
+fixed sentence of [DELEGATE-65](#DELEGATE-65) and no byte of the answer; for a stopped delegate, which stop ended it, and for one whose thread
 was lost, that the driver lost it ([DELEGATE-26](#DELEGATE-26)); for a delegate that ran in a checkout, the checkout's id and either
 that it was removed because nothing was done in it, or its commit and path, with the advice to
 apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
