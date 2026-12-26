@@ -37,7 +37,7 @@ read a line by the keys you need.
 | `workers` | `workers` (the most delegates running at once so far, nested ones included). Written when that number rises. The largest is the size of the run |
 | `delegate` | `delegate` (the number, such as `d1`), `definition`, `model`, `effort`. Written once before the delegate's first request |
 | `context` | `delegate`, `round`, `label`, `messages`. Written before each request. The label is the lowest label of everything put in the delegate's context so far |
-| `request` | `delegate`, `round`, `purpose` (`planner` for a round reply, otherwise `compaction`, `processor`, `check`, `server`, `advisor` or `image`), `outcome` (`answered` or `failed`), `tokens`, `input_tokens`, `output_tokens`, and for a round reply `provider` and `model` |
+| `request` | `delegate`, `round`, `purpose` (`planner` for a round reply, otherwise `compaction`, `processor`, `check`, `server`, `advisor` or `image`), `outcome` (`answered` or `failed`), `tokens`, `input_tokens`, `output_tokens`, and for a round reply `provider` and `model`. A request whose service stated no usage has none of the three counts |
 | `answer` | `delegate`, `round`, `label`, `text`, `tool_calls`, `reference`, `calls` |
 
 ```sh

@@ -3185,7 +3185,9 @@ lines can be subtracted and a figure can be cut at a time. The kinds are:
   label for each message, so the running meet is what the record can hold.
 - `request`: `delegate`, `round`, `purpose`, `outcome` (`answered` or `failed`), `tokens`,
   `input_tokens` and `output_tokens`, as the request's own usage stated them, and for a round reply
-  also `provider` and `model`. The planner's requests are not in the file. `purpose` is a fixed
+  also `provider` and `model`. A request whose service stated no usage has none of `tokens`,
+  `input_tokens` and `output_tokens`, so a line never holds a zero or an estimate in place of a
+  count the service did not give. The planner's requests are not in the file. `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
   paid for, `compaction`, `processor`, `check`, `server`, `advisor` or `image`. A line with no
   `purpose` is a round reply. A line is written when the request was counted, so the sum of `tokens`
@@ -3273,6 +3275,9 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record::a_spend_line_is_not_paired_with_the_answer_after_it`
 `verified-by: bravebot_agent::swarm_record::a_delegates_compaction_is_a_request_line_of_the_record`
 `verified-by: bravebot_agent::swarm_record::a_delegates_processor_call_is_a_request_line_of_the_record`
+`verified-by: bravebot_core::swarm_record::a_request_the_service_stated_no_usage_for_holds_no_count`
+`verified-by: bravebot_aichat::protocol::a_response_states_usage_only_where_it_holds_a_prompt_count`
+`verified-by: bravebot_aichat::protocol::a_stream_with_no_usage_chunk_states_no_usage`
 
 <a id="DELEGATE-65"></a>
 ### DELEGATE-65: a definition of the person's own may declare the shape of its delegate's answer, and an answer is released through that shape only, as the driver's own text of what fit

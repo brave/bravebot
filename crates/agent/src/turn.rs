@@ -5215,6 +5215,7 @@ where
                     policy,
                     state.steps,
                     &served,
+                    usage.usage_stated,
                     true,
                 );
                 policy.record_request_served(
@@ -8873,6 +8874,7 @@ mod tests {
                             report,
                             kind: "one-round".to_string(),
                             usage: bravebot_aichat::protocol::Usage {
+                                usage_stated: true,
                                 cost: Default::default(),
                                 prompt_tokens: 900,
                                 completion_tokens: 200,
@@ -9533,6 +9535,7 @@ mod tests {
         let collected = take_back_an_ended_delegate(
             &mut account,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 1200,
                 completion_tokens: 30,

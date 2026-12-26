@@ -298,11 +298,15 @@ pub(crate) fn note_before_a_request<S: bravebot_core::event::Sink>(
 }
 
 /// Write the line for one request the delegate sent and what the backend counted for it.
+///
+/// `stated` is whether the service stated the usage `served` was made from. Where it did not, the
+/// line holds no count.
 pub(crate) fn note_request<S: bravebot_core::event::Sink>(
     record: Option<&SwarmRecord>,
     policy: &mut bravebot_core::policy::Policy<'_, S>,
     round: usize,
     served: &crate::outcome::Served,
+    stated: bool,
     failed: bool,
 ) {
     let Some(record) = of_a_delegate(record, policy) else {
@@ -322,6 +326,7 @@ pub(crate) fn note_request<S: bravebot_core::event::Sink>(
             tokens: served.tokens,
             input_tokens: served.input_tokens,
             output_tokens: served.output_tokens,
+            stated,
             failed,
         },
     );
@@ -384,6 +389,7 @@ pub(crate) fn note_spend<S: bravebot_core::event::Sink>(
             tokens: usage.total(),
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
+            stated: usage.usage_stated,
             failed: !completed,
         },
     );
@@ -472,6 +478,9 @@ pub struct Recorded {
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Whether the request line held token counts. A line without them was written for a reply
+    /// whose service stated no usage, and the replay hands that reply back as unstated too.
+    pub stated: bool,
 }
 
 impl Replay {
@@ -512,7 +521,7 @@ impl Replay {
     pub fn from_lines(text: &str) -> Self {
         #[derive(Default)]
         struct Pending {
-            requests: Vec<(String, String, u64, u64)>,
+            requests: Vec<(String, String, u64, u64, bool)>,
             answers: Vec<(Label, String, Vec<serde_json::Value>)>,
         }
         let mut seen: std::collections::HashMap<String, Pending> = std::collections::HashMap::new();
@@ -551,6 +560,7 @@ impl Replay {
                             words("model"),
                             count("input_tokens"),
                             count("output_tokens"),
+                            line.contains_key("input_tokens"),
                         ));
                 }
                 Some("answer") => {
@@ -601,7 +611,7 @@ impl Replay {
                     .answers
                     .into_iter()
                     .map(|(label, text, calls)| {
-                        let (provider, model, input_tokens, output_tokens) =
+                        let (provider, model, input_tokens, output_tokens, stated) =
                             requests.next().unwrap_or_default();
                         Recorded {
                             label,
@@ -611,6 +621,7 @@ impl Replay {
                             model,
                             input_tokens,
                             output_tokens,
+                            stated,
                         }
                     })
                     .collect();
@@ -686,11 +697,13 @@ impl Recorded {
                 .ok()
             })
             .collect();
-        let usage = serde_json::from_value(serde_json::json!({
-            "prompt_tokens": self.input_tokens,
-            "completion_tokens": self.output_tokens,
-        }))
-        .unwrap_or_default();
+        let mut usage: bravebot_aichat::protocol::Usage =
+            serde_json::from_value(serde_json::json!({
+                "prompt_tokens": self.input_tokens,
+                "completion_tokens": self.output_tokens,
+            }))
+            .unwrap_or_default();
+        usage.usage_stated = self.stated;
         bravebot_aichat::Completion {
             content: bravebot_core::value::Labelled::new(
                 self.text.clone(),
@@ -724,6 +737,7 @@ mod tests {
                 tokens: input + output,
                 input_tokens: input,
                 output_tokens: output,
+                stated: true,
                 failed: false,
             },
         )
@@ -746,6 +760,7 @@ mod tests {
                 tokens: 99,
                 input_tokens: 90,
                 output_tokens: 9,
+                stated: true,
                 failed: true,
             },
         );
@@ -791,6 +806,7 @@ mod tests {
                 tokens: 550,
                 input_tokens: 500,
                 output_tokens: 50,
+                stated: true,
                 failed: false,
             },
         );

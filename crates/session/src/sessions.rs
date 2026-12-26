@@ -5001,6 +5001,7 @@ mod tests {
         spent.add_request(
             bravebot_agent::outcome::Purpose::Planner,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 0,
                 completion_tokens: 0,
@@ -13024,6 +13025,7 @@ mod tests {
     #[test]
     fn of_usage_records_one_partial_miss_and_of_spent_copies_counts() {
         let partial = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,

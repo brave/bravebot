@@ -3372,7 +3372,9 @@ not a line. From a record the run's `workers` is the largest `workers` line, `se
 `+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
 its `request` lines, whatever their `purpose`, whose `at_ms` is no later than the confirmed time, so
 a run's tokens are those spent by the moment the person confirmed, including a delegate's
-compactions, processors, checks and server-list checks. A delegate with no `request` line has no figure, so the
+compactions, processors, checks and server-list checks. A delegate with no `request` line, or with a
+`request` line written no later than that time that holds no `input_tokens` and `output_tokens` (the
+service stated no usage for that request), has no figure, so the
 run's tokens are incomplete and the coverage is drawn out of all its delegates, which can be more
 than its `workers`.
 
@@ -3451,6 +3453,7 @@ never got there, or whose usage is partly missing, reads as a result and is not 
   that ran at the same moment.
 
 `verified-by: bravebot_session::compare::five_workers_at_sixty_minutes_and_twenty_at_thirty_read_two_times_and_one_and_a_half`
+`verified-by: bravebot_session::recorded::a_delegate_with_a_request_line_holding_no_counts_is_not_measured`
 `verified-by: bravebot_session::compare::a_run_that_differs_in_one_of_task_model_revision_or_milestone_is_left_out_by_name`
 `verified-by: bravebot_session::compare::one_workers_missing_usage_withholds_the_token_ratio_and_keeps_the_timing`
 `verified-by: bravebot_session::compare::a_worker_with_one_figure_is_not_covered_and_an_extra_entry_does_not_cover_for_it`

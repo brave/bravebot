@@ -837,6 +837,8 @@ impl Reply {
         let mut usage = self.reported.map(Usage::from).unwrap_or_default();
         if !self.counted() {
             usage.completion_tokens = self.tally;
+            // The output is the driver's tally of what arrived, not the service's figure.
+            usage.usage_stated = false;
         }
         usage
     }

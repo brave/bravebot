@@ -599,6 +599,8 @@ impl From<WireUsage> for Usage {
             },
             // This API states no cost (SESSION-43).
             cost: Costs::default(),
+            // The prompt count is the figure a reply states or does not.
+            usage_stated: usage.input_tokens.is_some(),
         }
     }
 }
@@ -870,6 +872,24 @@ mod tests {
             },
             extra_content: None,
         }
+    }
+
+    /// A report states usage where it holds an input count. One with only an output count, or
+    /// none, states none.
+    ///
+    /// Rejects: an absent input count read as a stated zero.
+    #[test]
+    fn a_usage_report_states_usage_only_where_it_holds_an_input_count() {
+        let stated = |usage: WireUsage| Usage::from(usage).usage_stated;
+        assert!(!stated(WireUsage::default()));
+        assert!(!stated(WireUsage {
+            output_tokens: Some(7),
+            ..WireUsage::default()
+        }));
+        assert!(stated(WireUsage {
+            input_tokens: Some(0),
+            ..WireUsage::default()
+        }));
     }
 
     /// The body this API states: the model, a required ceiling, and a system prompt that is a list

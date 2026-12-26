@@ -2570,6 +2570,7 @@ mod tests {
     #[test]
     fn a_failure_keeps_the_counts_of_the_requests_that_completed_through_every_mark() {
         let request = |read| Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,

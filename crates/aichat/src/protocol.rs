@@ -843,6 +843,14 @@ pub struct Usage {
     ///
     /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
     pub cost: Costs,
+    /// Whether the service stated the prompt and completion counts above. False for a default,
+    /// for a count taken from a receipt or a tally of the chunks that arrived, and for a reply
+    /// that held no usage at all, so a record can tell a figure the service gave from one that is
+    /// not. Set where each protocol reads a usage object, and never from any other text of the
+    /// reply. A sum is stated where either part was.
+    ///
+    /// Not written with the figures, as [`Cached::stated`] is not.
+    pub usage_stated: bool,
 }
 
 /// The units a provider-reported cost is kept in. A closed set the driver names: a reply never
@@ -1085,9 +1093,13 @@ impl From<RawUsage> for Usage {
             (Some(hit), Some(miss)) => hit.checked_add(miss).unwrap_or_default(),
             _ => 0,
         });
+        // The prompt count is the figure a reply states or does not. A usage object that holds
+        // only a completion count, or nothing, states no usage.
+        let usage_stated = raw.prompt_tokens.is_some() || (hit.is_some() && miss.is_some());
         Usage {
             prompt_tokens,
             cost,
+            usage_stated,
             completion_tokens: raw.completion_tokens,
             cached: Cached {
                 written_1h_tokens: 0,
@@ -1340,6 +1352,7 @@ impl Usage {
             bravebot_core::saturating_token_sum(self.completion_tokens, other.completion_tokens);
         self.cached.add(other.cached);
         self.cost.add(other.cost);
+        self.usage_stated |= other.usage_stated;
     }
 
     /// Everything this request cost, in and out. Saturates at `u64::MAX`, as `add` does.
@@ -1992,6 +2005,29 @@ mod tests {
             let (_, _, _, usage) = accumulated.finish();
             assert_eq!(usage.prompt_tokens, 11);
             assert_eq!(usage.completion_tokens, 22);
+            assert!(usage.usage_stated);
+        }
+
+        /// A stream that ends with no usage chunk, or with only the backend's receipt, states no
+        /// usage: the receipt count and the chunk estimate are the driver's tally.
+        ///
+        /// Rejects: a fallback built from the receipt or the chunk count that is marked stated.
+        #[test]
+        fn a_stream_with_no_usage_chunk_states_no_usage() {
+            let mut accumulated = StreamAccumulator::new();
+            accumulated.push(
+                serde_json::from_str(r#"{"choices":[{"delta":{"content":"hello"}}]}"#)
+                    .expect("a chunk"),
+            );
+            assert!(!accumulated.usage().usage_stated);
+            accumulated.push(
+                serde_json::from_str(r#"{"total_tokens":4530,"trimmed_tokens":0}"#)
+                    .expect("a receipt"),
+            );
+            assert!(!accumulated.usage().usage_stated);
+            let (_, _, _, usage) = accumulated.finish();
+            assert_eq!(usage.prompt_tokens, 4530);
+            assert!(!usage.usage_stated);
         }
 
         /// The last chunk of a streamed reply states the cache figures in the same object a whole
@@ -2775,6 +2811,26 @@ mod tests {
         assert_eq!(parsed.usage().prompt_tokens, 120);
         assert_eq!(parsed.usage().completion_tokens, 34);
         assert_eq!(parsed.usage().total(), 154);
+        assert!(parsed.usage().usage_stated);
+    }
+
+    /// A reply with no usage block states no usage, and one with a prompt count does. The swarm
+    /// record writes no count for the first.
+    ///
+    /// Rejects: a reply whose absent usage block reads as a stated zero.
+    #[test]
+    fn a_response_states_usage_only_where_it_holds_a_prompt_count() {
+        let without = r#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(without).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let only_output = r#"{"model":"m","usage":{"completion_tokens":4},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(only_output).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let with = r#"{"model":"m","usage":{"prompt_tokens":0,"completion_tokens":0},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(with).unwrap();
+        assert!(parsed.usage().usage_stated);
     }
 
     /// Not every server reports usage, and a missing count must read as zero rather than
@@ -3253,6 +3309,7 @@ mod tests {
                 stated,
             },
             cost: Costs::default(),
+            usage_stated: true,
         }
     }
 
