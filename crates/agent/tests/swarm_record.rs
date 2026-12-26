@@ -1055,6 +1055,7 @@ fn a_shaped_delegate_in_a_swarm_run_is_recorded_and_replayed_with_no_request() {
 }
 
 /// A config whose conversations are compacted at `budget` tokens rather than a real window's.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn config_with_budget(endpoint: &str, budget: u64) -> bravebot_config::Config {
     bravebot_config::Config::from_lookup(|key| match key {
         "SERVICES_KEY_AICHAT" => Some("test-key".into()),
