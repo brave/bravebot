@@ -166,6 +166,15 @@ pub fn tool_request(tool: &str, arguments: &str) -> String {
     )
 }
 
+/// A reply that says `content` and calls `tool`, so the words are stored with the reply's first
+/// reference and a test can look for them elsewhere.
+pub fn tool_request_saying(content: &str, tool: &str, arguments: &str) -> String {
+    let mut reply: serde_json::Value =
+        serde_json::from_str(&tool_request(tool, arguments)).expect("a valid reply");
+    reply["choices"][0]["message"]["content"] = serde_json::Value::from(content);
+    reply.to_string()
+}
+
 pub fn reply_with(content: &str) -> String {
     format!(
         r#"{{"model":"test-model","choices":[{{"message":{{"role":"assistant","content":"{content}"}}}}]}}"#

@@ -18,7 +18,9 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
-use mock_model::{Scratch, answers, config_for, reply_with, serve_by_marker, tool_request};
+use mock_model::{
+    Scratch, answers, config_for, reply_with, serve_by_marker, tool_request, tool_request_saying,
+};
 
 const PLANNER: &str = "COORDINATE-THE-TEAM";
 const FIRST: &str = "TASK-FIRST-MARKER";
@@ -1617,13 +1619,15 @@ fn a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_rec
 /// reference to text it holds: the send of `refs` alone is taken, the receiver's request holds the
 /// driver's template naming a fresh reference, and no byte of the file's content reaches either the
 /// receiver or the sender's own requests. The reference named is `ref:0`, which is the sender's own
-/// first reply and not the file: the file is read in the same round and takes the next name.
+/// first reply and not the file: the file is read in the same round and takes the next name. That
+/// reply carries words, so the slot the receiver is handed holds bytes a leak would show.
 ///
 /// Rejects: a fallen sender refused for a send of references alone, a reference that arrives with
-/// its content, and a receiver frame that the sender's words could shape.
+/// the carried slot's words, and a receiver frame that the sender's words could shape.
 #[test]
 fn a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_text() {
     const SECRET: &str = "THE-FILES-OWN-CONTENT-NOBODY-READS";
+    const CARRIED: &str = "THE-CARRIED-SLOTS-OWN-WORDS";
     let mut conversation = Conversation::new();
     let note = serde_json::json!({"target": "second", "refs": ["ref:0"]}).to_string();
     let read = serde_json::json!({"path": "found.txt", "why": "read it"}).to_string();
@@ -1638,7 +1642,7 @@ fn a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_te
             (
                 FIRST,
                 vec![
-                    tool_request("read_file", &read),
+                    tool_request_saying(CARRIED, "read_file", &read),
                     tool_request("message_session", &note),
                     reply_with(FIRST_WORDS),
                 ],
@@ -1646,8 +1650,10 @@ fn a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_te
         ],
     );
     assert!(
-        bodies.iter().all(|body| !body.contains(SECRET)),
-        "the file's content reached a planner"
+        bodies
+            .iter()
+            .all(|body| !body.contains(SECRET) && !body.contains(CARRIED)),
+        "the file's content or the carried reply's words reached a planner"
     );
     let first = requests_of(&bodies, FIRST);
     assert!(
@@ -1670,6 +1676,10 @@ fn a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_te
         assert!(
             body.contains("ref:0") && !body.contains("Its text, labelled"),
             "the frame did not hand over a fresh reference in place of text"
+        );
+        assert!(
+            !body.contains(CARRIED),
+            "the carried slot's words reached the receiver"
         );
     }
 }
