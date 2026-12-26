@@ -4613,6 +4613,7 @@ fn a_link_recorded_in_a_turn_that_then_fails_still_leaves_the_turn() {
 /// loses the wait of every turn that ends in an error.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_wait_for_a_link_created_in_a_turn_that_then_fails_still_leaves_the_turn() {
     use std::os::unix::fs::PermissionsExt;
 

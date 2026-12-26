@@ -653,6 +653,10 @@ fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
 /// by a front end that keeps no links; and a wait satisfied by an item of the other kind.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scripted session, with a turn for each way a wait for a link ends or is kept"
+)]
 fn a_pull_request_created_in_one_turn_is_linked_by_a_later_turns_command() {
     use bravebot_agent::links::HeldLinks;
     use bravebot_agent::turn::Decisions;
