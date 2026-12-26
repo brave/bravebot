@@ -66287,6 +66287,77 @@ fn a_calls_model_resolves_through_the_persons_names_and_passes_a_definitions_che
     );
 }
 
+/// AGENT-9: a call may name a model a gateway lists, as `<id>/<key>` or as the bare key, and the
+/// delegate's requests go to that gateway under the key. Rejects: a listed name refused by the
+/// kernel, and one accepted and then sent to the planner's own service.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_naming_a_gateways_model_runs_on_that_gateway() {
+    let scratch = Scratch::new("delegate-call-gateway-model");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(
+        "DELEGATE-TO-GATEWAY",
+        vec![
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"reader","task":"CHECK-QUALIFIED","model":"test-gateway/a-listed-model"}"#,
+            ),
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"reader","task":"CHECK-BARE","model":"a-listed-model"}"#,
+            ),
+            reply_with("waiting"),
+            reply_with("waiting"),
+            reply_with("delegates finished"),
+        ],
+    )]);
+    let (gateway, gateway_received) = serve_by_marker(vec![
+        ("CHECK-QUALIFIED", vec![reply_with("clear")]),
+        ("CHECK-BARE", vec![reply_with("clear")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    let root = serde_json::json!({"provider": {
+        "test-gateway": {
+            "options": {"baseURL": gateway, "apiKey": "SYNTHETIC_TOKEN"},
+            "models": {"a-listed-model": {}}
+        }
+    }});
+    config.providers = bravebot_config::provider::Provider::all(root.as_object().unwrap());
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-TO-GATEWAY"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let own: Vec<String> = received.try_iter().collect();
+    let listed: Vec<String> = gateway_received.try_iter().collect();
+    for marker in ["CHECK-QUALIFIED", "CHECK-BARE"] {
+        let sent: Vec<&String> = listed.iter().filter(|body| body.contains(marker)).collect();
+        assert!(
+            !sent.is_empty()
+                && sent
+                    .iter()
+                    .all(|body| body.contains(r#""model":"a-listed-model""#)),
+            "{marker} did not reach the gateway under its key: {sent:?}"
+        );
+        assert!(
+            !own.iter()
+                .any(|body| body.contains(marker) && !body.contains("DELEGATE-TO-GATEWAY")),
+            "{marker} ran on the planner's service: {own:?}"
+        );
+    }
+}
+
 /// AGENT-9: a fan-out whose list of models names one a call may not name, after one it may, or
 /// whose list of levels names a word that is no level, after one that is, starts no delegate and
 /// sends nothing, and the planner is told the refusal. Rejects: a gate that approves the delegates

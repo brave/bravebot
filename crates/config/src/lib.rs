@@ -2780,9 +2780,10 @@ impl Config {
     /// The model names a planner's `spawn_agent` call may name for a delegate, which a person wrote
     /// before the turn (AGENT-9): the three tier words, the keys of `modelNames`, every model an AWS
     /// account offers (the tier variables' and each `provider` block's), and every model a gateway
-    /// entry lists, both as `<id>/<key>` and as the bare key ([BACKEND-18]). Each is spelled as a
-    /// name resolves, so a name in the set reaches the service that lists it. The models the loaded
-    /// definitions name are added by the caller, which holds them.
+    /// entry lists, as `<id>/<key>` and, where [`Config::serves`] sends it to that gateway, as the
+    /// bare key ([BACKEND-18]). A bare key spelled like another service's name is left out, since a
+    /// request naming it would go there. The models the loaded definitions name are added by the
+    /// caller, which holds them.
     ///
     /// `provider` and the Bedrock variables are read from the person's own layers only
     /// ([BACKEND-24]), so a checkout adds nothing here. A name listed more than once appears once,
@@ -2797,7 +2798,12 @@ impl Config {
             .filter(|provider| provider.bedrock.is_none())
             .flat_map(|provider| {
                 provider.models.iter().flat_map(move |model| {
-                    [format!("{}/{}", provider.id, model.key), model.key.clone()]
+                    let bare = matches!(
+                        self.serves(&model.key),
+                        Serves::Gateway(route) if std::ptr::eq(route.provider, provider)
+                    )
+                    .then(|| model.key.clone());
+                    std::iter::once(format!("{}/{}", provider.id, model.key)).chain(bare)
                 })
             });
         let mut names: Vec<String> = Vec::new();
@@ -4936,6 +4942,33 @@ mod tests {
         assert_eq!(route.provider.id, "openrouter");
         assert_eq!(route.sent, "z-ai/glm-4.6");
         assert_eq!(route.key, "z-ai/glm-4.6");
+    }
+
+    /// AGENT-9: a gateway's bare key is offered only where a request naming it reaches that
+    /// gateway. Rejects: a key spelled with another gateway's id, or with an account's, offered bare,
+    /// so that a delegate's requests go to a service that did not list the model.
+    #[test]
+    fn a_call_may_not_name_a_bare_key_that_reaches_another_service() {
+        let settings = Settings::parse(
+            r#"{"provider": {
+                "openrouter": {
+                    "options": {"baseURL": "https://openrouter.example.invalid/api/v1"},
+                    "models": {"anthropic/claude-x": {}, "chatgpt/gpt-x": {}, "xai/grok-x": {}}
+                },
+                "anthropic": {
+                    "options": {"baseURL": "https://anthropic.example.invalid/v1"},
+                    "models": {}
+                }
+            }}"#,
+        );
+        let mut config = with_a_gateway("{}");
+        config.providers = settings.providers().to_vec();
+        let names = config.model_names_a_call_may_name();
+        for key in ["anthropic/claude-x", "chatgpt/gpt-x", "xai/grok-x"] {
+            assert!(!names.iter().any(|name| name == key), "{key}: {names:?}");
+            let qualified = format!("openrouter/{key}");
+            assert!(names.contains(&qualified), "{qualified}: {names:?}");
+        }
     }
 
     /// AGENT-9: a name a `spawn_agent` call may name includes every model the person's configuration

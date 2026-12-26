@@ -333,7 +333,8 @@ model names a call may select from, all written by a person before the turn: the
 `opus`, `sonnet` and `haiku`, the keys of `modelNames` in the person's settings, each model an AWS
 account or a gateway in the person's configuration offers, and each model a loaded definition
 names. A model an AWS account offers is named by the id a request sends. A model a gateway lists is
-named as `<id>/<key>` or as the bare key, as [BACKEND-18](../backends.md#BACKEND-18) spells it.
+named as `<id>/<key>`, and as the bare key where a request naming that key goes to that gateway,
+as [BACKEND-18](../backends.md#BACKEND-18) spells it.
 The `provider` block and the Bedrock variables are read from the layers that may name them
 ([BACKEND-24](../backends.md#BACKEND-24)), so a checkout adds no name. `modelNames` is an object of name to model, such as
 `{"astra": "astra-6.3", "cheap": "haiku"}`, read from the person's own file and the file
@@ -362,6 +363,8 @@ carries it.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_effort_that_names_no_level_is_refused_before_anything_starts`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::every_delegate_of_a_call_runs_on_the_model_and_effort_it_named`
 `verified-by: bravebot_config::lib::a_call_may_name_every_model_the_configuration_offers`
+`verified-by: bravebot_config::lib::a_call_may_not_name_a_bare_key_that_reaches_another_service`
+`verified-by: bravebot_agent::turn::a_call_naming_a_gateways_model_runs_on_that_gateway`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::one_call_runs_each_delegate_on_its_own_model_and_effort`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_list_of_models_or_efforts_must_name_one_for_each_delegate`
 `verified-by: bravebot_core::policy::a_calls_model_and_effort_replace_the_definitions`
