@@ -6,23 +6,34 @@
 //!
 //! # Format, version 1
 //!
-//! One JSON object per line, in the order things happened. Every object has `"v":1` and a
-//! `"kind"`. Numbers are unsigned integers. `delegate` is the delegate's number as the kernel
+//! One JSON object per line, in the order things happened. Every object has `"v":1`, a
+//! `"kind"` and `"at_ms"`. Numbers are unsigned integers. `at_ms` is the whole milliseconds from
+//! the start of the turn that ran the swarm to the moment the line was written, read from a
+//! monotonic clock, so two lines of one record can be subtracted and a figure can be cut at a
+//! time. `delegate` is the delegate's number as the kernel
 //! minted it (`d1`, `d2.1`). `round` counts the rounds of tool calls the delegate had completed
 //! before the request, so a request sent again after a failure carries the same round.
 //!
 //! ```text
-//! {"v":1,"kind":"delegate","delegate":"d1","definition":"reader","model":"m"|null,"effort":"high"|null}
-//! {"v":1,"kind":"context","delegate":"d1","round":0,"label":"(T,pub)","messages":3}
-//! {"v":1,"kind":"request","delegate":"d1","round":0,"provider":"p","model":"m","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
-//! {"v":1,"kind":"answer","delegate":"d1","round":0,"label":"(U,priv)","text":"..."|null,"reference":"ref:3"|null,"calls":N,"tool_calls":[{"id":"c1"|null,"name":"read_file","arguments":"{...}"|null}]}
+//! {"v":1,"kind":"workers","at_ms":N,"workers":N}
+//! {"v":1,"kind":"delegate","at_ms":N,"delegate":"d1","definition":"reader","model":"m"|null,"effort":"high"|null}
+//! {"v":1,"kind":"context","at_ms":N,"delegate":"d1","round":0,"label":"(T,pub)","messages":3}
+//! {"v":1,"kind":"request","at_ms":N,"delegate":"d1","round":0,"provider":"p","model":"m","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
+//! {"v":1,"kind":"answer","at_ms":N,"delegate":"d1","round":0,"label":"(U,priv)","text":"..."|null,"reference":"ref:3"|null,"calls":N,"tool_calls":[{"id":"c1"|null,"name":"read_file","arguments":"{...}"|null}]}
 //! ```
 //!
 //! A reader ignores a key it does not know. `tool_calls` is present only on a trusted answer, by
 //! the rule below, and an answer line without it holds no calls.
 //!
+//! * `workers` is the most delegates the driver has seen running at once so far, counted from the
+//!   start of a delegate's thread to its end, nested delegates included. It is written before a
+//!   delegate's request whenever that number has risen since the last such line, so the run's
+//!   worker count is the largest `workers` and the time a size was reached is its `at_ms`. It holds
+//!   a number the driver counted and no byte of anything a model wrote.
 //! * `delegate` is written once per delegate, before its first request, with the definition and
-//!   the model and effort that run actually used, after the spawning turn's own were applied.
+//!   the model and effort that run actually used, after the spawning turn's own were applied. The
+//!   `at_ms` of the first one is the run's setup time: the time from the start of the turn to the
+//!   first delegate.
 //! * `context` is written before each request. Its `label` is the label of everything in the
 //!   delegate's context at that moment: the meet of the integrity and the join of the
 //!   confidentiality of every item put there so far. The conversation keeps no label for each
@@ -30,8 +41,11 @@
 //!   for integrity and more private, so the running label is an upper bound on each item's.
 //!   `messages` is how many messages the request carries.
 //! * `request` holds the counts the backend reported for one request, as `Served` does for a
-//!   turn's own requests. A request that failed after the backend measured it is written with
-//!   `"outcome":"failed"`.
+//!   turn's own requests, written when the reply was counted, so the sum of `tokens` over the
+//!   lines whose `at_ms` is no later than a time is the usage up to it. A request that failed
+//!   after the backend measured it is written with `"outcome":"failed"`.
+//! * A replayed run writes its own `at_ms` and does not read them: the time a recorded run took is
+//!   not replayed.
 //! * `answer` is the model's reply for that round, with the label the kernel gave it from the
 //!   context that produced it. `calls` is how many tool calls the reply asked for, and
 //!   `tool_calls` holds them (name and arguments) where the answer is trusted. A replay needs both:
@@ -93,16 +107,22 @@ fn optional(text: Option<&str>) -> String {
     text.map_or_else(|| "null".to_string(), quoted)
 }
 
+/// The line that says how many delegates the driver has seen running at once, and when.
+pub fn workers_line(at_ms: u64, workers: usize) -> String {
+    format!("{{\"v\":{VERSION},\"kind\":\"workers\",\"at_ms\":{at_ms},\"workers\":{workers}}}")
+}
+
 /// The line that says which delegate this is, with the definition it was started from and the
 /// model and effort it runs on.
 pub fn delegate_line(
+    at_ms: u64,
     delegate: &str,
     definition: &str,
     model: Option<&str>,
     effort: Option<&str>,
 ) -> String {
     format!(
-        "{{\"v\":{VERSION},\"kind\":\"delegate\",\"delegate\":{},\"definition\":{},\"model\":{},\"effort\":{}}}",
+        "{{\"v\":{VERSION},\"kind\":\"delegate\",\"at_ms\":{at_ms},\"delegate\":{},\"definition\":{},\"model\":{},\"effort\":{}}}",
         quoted(delegate),
         quoted(definition),
         optional(model),
@@ -111,9 +131,15 @@ pub fn delegate_line(
 }
 
 /// The line for the context a request is about to carry: its running label and how many messages.
-pub fn context_line(delegate: &str, round: usize, label: Label, messages: usize) -> String {
+pub fn context_line(
+    at_ms: u64,
+    delegate: &str,
+    round: usize,
+    label: Label,
+    messages: usize,
+) -> String {
     format!(
-        "{{\"v\":{VERSION},\"kind\":\"context\",\"delegate\":{},\"round\":{round},\"label\":{},\"messages\":{messages}}}",
+        "{{\"v\":{VERSION},\"kind\":\"context\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"label\":{},\"messages\":{messages}}}",
         quoted(delegate),
         quoted(&label.to_string()),
     )
@@ -131,10 +157,10 @@ pub struct Counts<'a> {
 }
 
 /// The line for one request and what it cost.
-pub fn request_line(delegate: &str, round: usize, counts: &Counts<'_>) -> String {
+pub fn request_line(at_ms: u64, delegate: &str, round: usize, counts: &Counts<'_>) -> String {
     let outcome = if counts.failed { "failed" } else { "answered" };
     format!(
-        "{{\"v\":{VERSION},\"kind\":\"request\",\"delegate\":{},\"round\":{round},\"provider\":{},\"model\":{},\"outcome\":\"{outcome}\",\"tokens\":{},\"input_tokens\":{},\"output_tokens\":{}}}",
+        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"provider\":{},\"model\":{},\"outcome\":\"{outcome}\",\"tokens\":{},\"input_tokens\":{},\"output_tokens\":{}}}",
         quoted(delegate),
         quoted(counts.provider),
         quoted(counts.model),
@@ -202,6 +228,7 @@ fn kept_of(label: Label) -> (bool, bool, bool) {
 /// by the same rule as its words, since their arguments are the model's output as much as the
 /// words are. An untrusted answer writes no `tool_calls` key and only the count in `calls`.
 pub fn answer_line(
+    at_ms: u64,
     delegate: &str,
     round: usize,
     label: Label,
@@ -218,7 +245,7 @@ pub fn answer_line(
         String::new()
     };
     format!(
-        "{{\"v\":{VERSION},\"kind\":\"answer\",\"delegate\":{},\"round\":{round},\"label\":{},\"text\":{},\"reference\":{},\"calls\":{}{tool_calls}}}",
+        "{{\"v\":{VERSION},\"kind\":\"answer\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"label\":{},\"text\":{},\"reference\":{},\"calls\":{}{tool_calls}}}",
         quoted(delegate),
         quoted(&label.to_string()),
         optional(text),
@@ -236,7 +263,7 @@ mod tests {
     #[test]
     fn a_trusted_answer_is_escaped_so_one_answer_is_one_line() {
         let words = "say \"hi\"\nthen {\"kind\":\"answer\"}\\ \u{1}\u{7f}\ttab\r";
-        let line = answer_line("d1", 0, Label::trusted_public(), Some(words), None, &[]);
+        let line = answer_line(0, "d1", 0, Label::trusted_public(), Some(words), None, &[]);
 
         assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
         assert!(
@@ -258,7 +285,15 @@ mod tests {
                 name: "SECRET-TOOL",
                 arguments: Some("SECRET-ARGUMENTS"),
             }];
-            let line = answer_line("d1", 2, label, Some("SECRET-WORDS"), Some("ref:4"), &secret);
+            let line = answer_line(
+                0,
+                "d1",
+                2,
+                label,
+                Some("SECRET-WORDS"),
+                Some("ref:4"),
+                &secret,
+            );
 
             assert!(!line.contains("SECRET-WORDS"), "{line}");
             assert!(!line.contains("SECRET-TOOL"), "{line}");
@@ -276,6 +311,7 @@ mod tests {
     #[test]
     fn a_trusted_answer_keeps_its_words_and_the_label_it_was_given() {
         let line = answer_line(
+            0,
             "d2.1",
             0,
             Label::trusted_private(),
@@ -316,6 +352,7 @@ mod tests {
     #[test]
     fn a_request_line_holds_each_count_it_was_given() {
         let line = request_line(
+            1500,
             "d1",
             1,
             &Counts {
@@ -330,7 +367,35 @@ mod tests {
 
         assert_eq!(
             line,
-            r#"{"v":1,"kind":"request","delegate":"d1","round":1,"provider":"p","model":"m","outcome":"answered","tokens":30,"input_tokens":20,"output_tokens":10}"#
+            r#"{"v":1,"kind":"request","at_ms":1500,"delegate":"d1","round":1,"provider":"p","model":"m","outcome":"answered","tokens":30,"input_tokens":20,"output_tokens":10}"#
         );
+    }
+
+    /// Rejects a line that leaves the time out, or writes the same time for every kind of line, or
+    /// writes the worker count where the time belongs: a reader subtracts these figures and cuts a
+    /// request's tokens at a time.
+    #[test]
+    fn every_line_carries_the_time_it_was_written_at() {
+        let label = Label::trusted_public();
+        assert_eq!(
+            workers_line(42, 3),
+            r#"{"v":1,"kind":"workers","at_ms":42,"workers":3}"#
+        );
+        let delegate = delegate_line(7, "d1", "reader", Some("m"), None);
+        let context = context_line(8, "d1", 0, label, 2);
+        let answer = answer_line(9, "d1", 0, label, Some("w"), None, &[]);
+        assert!(
+            delegate.contains(r#""kind":"delegate","at_ms":7,"#),
+            "{delegate}"
+        );
+        assert!(
+            context.contains(r#""kind":"context","at_ms":8,"#),
+            "{context}"
+        );
+        assert!(answer.contains(r#""kind":"answer","at_ms":9,"#), "{answer}");
+        for line in [&delegate, &context, &answer] {
+            assert!(line.starts_with('{') && line.ends_with('}'), "{line}");
+            assert!(!line.contains('\n'), "{line}");
+        }
     }
 }

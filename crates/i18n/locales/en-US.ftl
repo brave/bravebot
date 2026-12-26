@@ -66,7 +66,7 @@ cli-usage-sessions-list = List the sessions recorded for this directory
 cli-usage-sessions-delete = Delete one recorded session, its trail and its search index
 cli-usage-sessions-purge = Delete every session recorded for this directory
 cli-usage-sessions-import = Copy sessions another agent kept for this directory
-cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]; or compare <file> --baseline <id> sets recorded swarm runs side by side
+cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]; or compare <file or records> --baseline <id> sets recorded swarm runs side by side; or confirm <record> records what a run reached
 cli-usage-schedule = Run a saved prompt from a cron expression; takes add, list, remove, pause, resume, pending, clear, run-now and history
 cli-usage-skill-eval = Run a skill's saved cases with and without it and report both scores; takes --model, --max-rounds <n>, --max-tokens <n> and --trust-workspace
 cli-usage-trigger-add = Store a prompt to run when a delivery signed for an event arrives at serve; --dangerously-skip-permissions lets its runs write
@@ -7002,14 +7002,26 @@ stats-unreadable = { $count ->
     [one] 1 entry in the sessions directory could not be read as a record and is not counted.
    *[other] { $count } entries in the sessions directory could not be read as records and are not counted.
     }
-# What `bravebot stats compare` says (CLI-44). The figures are numbers the person wrote in their own
-# file of runs, and a run's id is cleaned of anything a terminal would act on before it is said.
-compare-usage = stats compare takes the file of recorded runs and --baseline with the id of the run to compare the others with, each once
+# What `bravebot stats compare` and `bravebot stats confirm` say (CLI-44). The figures are numbers the
+# person wrote in their own file of runs, or the driver counted into the record of a swarm run, and
+# the words are the person's own. A run's id is cleaned of anything a terminal would act on before it
+# is said.
+compare-usage = stats compare takes either one file of recorded runs or the records of swarm runs, and --baseline with the id of the run to compare the others with, once
 compare-file-unreadable = stats compare could not read that file, which has to be a file of at most 8 MiB
 compare-file-malformed = that file is not a list of runs. Each run needs an id, task, model, revision, milestone, an outcome of finished, failed or stopped, and a number of workers
-compare-duplicate-id = two runs in the file are called { $id }, so a baseline could name either
+compare-not-a-record = one of the files is not the record of a swarm run, and records cannot be mixed with a file of runs
+compare-confirmation-malformed = the confirmation beside one of the records cannot be read. Write it again with stats confirm
+# $task, $milestone, $revision and $outcome are the words the person typed, $seconds the time they gave.
+confirm-usage = stats confirm takes the record of a swarm run or its id, --task, --milestone, --revision and --outcome with finished, failed or stopped, each once, and --at with the whole seconds from the start of the run to the moment the milestone was confirmed, which a finished run needs
+confirm-word-refused = a task, milestone or revision has to be one to 60 characters with no control characters, no marks that reorder text and no run of spaces
+confirm-record-unreadable = stats confirm could not read that record, which has to be a file of at most 8 MiB
+confirm-not-a-record = that file is not the record of a swarm run
+confirm-not-written = the confirmation could not be written beside the record
+confirm-done = Recorded the run as { $outcome } for { $task } at { $revision }, towards { $milestone }.
+confirm-done-at = Recorded the run as { $outcome } for { $task } at { $revision }, with { $milestone } confirmed at { $seconds } seconds.
+compare-duplicate-id = two runs are called { $id }, so a baseline could name either
 compare-no-workers = the run { $id } has no workers
-compare-no-baseline = no run in the file is called { $id }
+compare-no-baseline = no run is called { $id }
 # $baseline, $task, $model, $revision and $milestone are the baseline's own words. Every row under it
 # is a run of that task and model at that revision, working towards that milestone.
 compare-scope = Runs of { $task } on { $model } at { $revision } towards { $milestone }, compared with { $baseline }. Times are seconds from the start of setup to the moment the milestone was confirmed.

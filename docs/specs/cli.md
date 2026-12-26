@@ -3358,6 +3358,40 @@ are required and each is taken once, in either order. A word that opens with `-`
 run with no workers and a baseline no run is called are refused with the status for an argument
 (CLI-6) and print no figures.
 
+`stats compare` also takes the records of swarm runs ([DELEGATE-64](delegation.md#DELEGATE-64))
+in place of the file, each named by its path or by the id that names it in the `swarm-runs`
+directory, and the baseline is the id of one of them, which is its file name without `.jsonl`. A word
+that names a file in the working directory is that file, and is taken for an id only where it names
+no file and is made of hexadecimal digits and `-`. A
+single file that is not a swarm record is the list of runs above, read as before. A record is read
+for the numbers and fixed words of its lines only: `kind`, `at_ms`, `workers`, `delegate`, a
+delegate line's `model` and a request line's `input_tokens` and `output_tokens`. No answer's text,
+tool call or other key is read, and a line that holds a forged `kind` inside a string is one string,
+not a line. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
+`at_ms` of a `delegate` line, and the model is the models the delegates ran on, each once, joined by
+`+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
+its `request` lines whose `at_ms` is no later than the confirmed time, so a run's tokens are those
+spent by the moment the person confirmed. A delegate with no `request` line has no figure, so the
+run's tokens are incomplete and the coverage is drawn out of all its delegates, which can be more
+than its `workers`.
+
+A record holds no outcome, milestone or confirmation, because it is written by the run alone. The
+person confirms it with `bravebot stats confirm <record> --task <word> --milestone <word>
+--revision <word> --outcome <finished|failed|stopped> [--at <seconds>]`, each flag once. It writes
+the person's typed words, the outcome and the time, `--at` seconds from the start of the turn that
+ran the swarm, which is the clock of `at_ms`, as `confirmed_ms` in whole milliseconds, to
+`<run>.confirm.json` beside the record, and writes nothing taken from the record, which it opens
+only to check that it is one and leaves as it was. A `finished` outcome needs `--at`. For every
+outcome, `--at` is refused where it is zero or where its milliseconds do not fit in a number, and
+nothing is written. The sidecar name replaces the record's extension, so a record `<run>.jsonl` and
+a file `<run>.json` in one directory have the same sidecar.
+A word that is empty, is more than 60 characters, has a control character or a mark that reorders
+text, or has a run of white space or white space at either end is refused and not cleaned, so the
+file holds what was typed. A record with no confirmation beside it has no time, so it is not
+confirmed: it is listed under `Not compared:` and gives no ratio, and its answer's text, which may
+say the milestone was reached, is not read. A confirmation that cannot be read, or that is more than
+8 MiB, is refused.
+
 A run is compared when its task, model, revision and milestone are equal to the baseline's, its
 outcome is `finished` and its `confirmed_ms` is more than zero. The table has a row for each, the
 baseline first, with the workers, the setup time and the elapsed time in whole seconds, the input
@@ -3370,23 +3404,23 @@ compared:` in the order of the file with its reason: the names of the fields in 
 from the baseline, that it ended on an error, that it was stopped, or that the milestone was not
 confirmed. A run that failed or was stopped is listed so whatever else it carries.
 
-A token figure is complete only where `usage` has exactly one entry for each worker and every entry
-has both figures. Otherwise the run shows `-` for its tokens and for its token ratio, shows the
-number of workers that are covered, and keeps its speedup. A baseline with incomplete tokens gives
-no run a token ratio. A baseline that failed, was stopped or has no confirmed time is left out, and
-no run has a ratio. The output says so, and the runs that match it are drawn with `-` for both
-ratios. The sums and the ratios stop at the largest number a count holds.
+A token figure is complete only where `usage` has exactly one entry for each worker (each delegate,
+for a record) and every entry has both figures. Otherwise the run shows `-` for its tokens and for
+its token ratio, shows the number of workers that are covered, and keeps its speedup. A baseline
+with incomplete tokens gives no run a token ratio. A baseline that failed, was stopped or has no
+confirmed time is left out, and no run has a ratio. The output says so, and the runs that match it
+are drawn with `-` for both ratios. The sums and the ratios stop at the largest number a count
+holds.
 
-It writes nothing and starts no worker. It reads no session record, no report and no model output:
-the decisions are comparisons of the equality of four words, a fixed outcome word and numbers the
-person wrote, so a report that claims the milestone was reached confirms nothing, and no figure is
-extrapolated or rerun. Only a run's `id`, `task`, `model`, `revision` and `milestone`, which the
-person wrote, are words that are not fixed. The sentence that says what the figures are draws those
-five of the baseline, the table and the list under `Not compared:` draw the `id` of each run, and
-each word is drawn with the characters a terminal would act on removed and cut to 60 characters.
-The figures the table is built from are the person's, and the record of a session does not keep the
-time a milestone was confirmed or what each worker spent, so a swarm's comparison is taken from a
-file the person keeps.
+`stats compare` writes nothing and starts no worker, and `stats confirm` writes only the one file
+above. Neither reads a report or model output: the decisions are comparisons of the equality of
+four words, a fixed outcome word and numbers the person wrote or the driver counted, so a report
+that claims the milestone was reached confirms nothing, and no figure is extrapolated or rerun. Only
+a run's `id`, `task`, `model`, `revision` and `milestone`, which the person wrote or, for the
+model, which the run's own `delegate` lines name, are words that are not fixed. The sentence that
+says what the figures are draws those five of the baseline, the table and the list under `Not
+compared:` draw the `id` of each run, and each word is drawn with the characters a terminal would
+act on removed and cut to 60 characters.
 
 **Why.** A person choosing how many workers to give a task needs to know what the extra workers
 bought in time and what they cost in tokens, for the same task, model and revision, measured to a
@@ -3395,15 +3429,22 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 
 **Known costs.**
 
-- The comparison needs a file the person writes. The record keeps a session's total tokens and turn
-  times ([SESSION-11](sessions.md#SESSION-11), [SESSION-12](sessions.md#SESSION-12)) and not the
-  number of workers, the time of a milestone or what each worker spent, so `stats compare` cannot
-  read them from the records. Recording them is a change to the record that this command does not
-  make.
+- The moment a milestone was reached is the person's to say, with `stats confirm`. The record
+  keeps the number of workers, the time of each line and what each request spent, and the
+  person's confirmation is a separate file, so a record that was never confirmed cannot be
+  compared. The record of a session keeps its total tokens and turn times
+  ([SESSION-11](sessions.md#SESSION-11), [SESSION-12](sessions.md#SESSION-12)) and nothing of
+  this.
 - A run is as comparable as the person says it is. Two runs given equal words for a task are taken
   as one task, and the command cannot tell that they were not.
 - A speedup of runs whose setup differs includes the difference, since the elapsed time includes
   setup. The setup time is drawn beside it so the two can be told apart.
+- A request that is still running at the confirmed time has no line yet, so the tokens it spends
+  are not counted. A request is written when it ends.
+- A delegate that waits for a pool slot or for the gate on first requests is already counted in
+  `workers`, because the count starts when the driver starts the delegate's thread
+  ([DELEGATE-64](delegation.md#DELEGATE-64)). The figure can be more than the number of delegates
+  that ran at the same moment.
 
 `verified-by: bravebot_session::compare::five_workers_at_sixty_minutes_and_twenty_at_thirty_read_two_times_and_one_and_a_half`
 `verified-by: bravebot_session::compare::a_run_that_differs_in_one_of_task_model_revision_or_milestone_is_left_out_by_name`
@@ -3417,6 +3458,20 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_session::compare::a_left_out_baseline_is_listed_in_the_order_of_the_file`
 `verified-by: bravebot_session::compare::a_baseline_with_incomplete_tokens_gives_no_run_a_token_ratio_and_keeps_the_speedups`
 `verified-by: bravebot_session::compare::a_file_with_a_repeated_id_or_no_workers_or_the_wrong_shape_is_refused`
+`verified-by: bravebot_session::recorded::a_run_takes_its_workers_setup_and_usage_up_to_the_confirmed_time_from_the_record`
+`verified-by: bravebot_session::recorded::a_record_with_no_confirmation_is_left_out_as_unconfirmed`
+`verified-by: bravebot_session::recorded::a_delegate_with_no_request_line_is_not_measured_and_withholds_the_token_ratio`
+`verified-by: bravebot_session::recorded::delegates_beyond_the_peak_are_each_measured`
+`verified-by: bravebot_session::recorded::an_answer_that_claims_success_or_forges_a_line_confirms_and_changes_nothing`
+`verified-by: bravebot_session::recorded::the_model_is_the_set_of_models_the_delegates_ran_on`
+`verified-by: bravebot_session::recorded::a_typed_word_is_stored_as_typed_or_refused`
+`verified-by: bravebot_session::recorded::the_confirmation_file_holds_only_what_was_typed`
+`verified-by: bravebot_cli::confirm::each_part_is_read_once_and_a_finished_run_needs_its_time`
+`verified-by: bravebot_cli::running::stats_compare_reads_recorded_swarm_runs_the_person_confirmed`
+`verified-by: bravebot_cli::running::stats_confirm_writes_only_what_the_person_typed_beside_the_record`
+`verified-by: bravebot_cli::running::stats_confirm_refuses_a_time_of_zero_or_too_large_for_milliseconds`
+`verified-by: bravebot_cli::running::stats_confirm_and_compare_take_a_run_by_the_id_that_names_it_in_swarm_runs`
+`verified-by: bravebot_cli::running::stats_compare_refuses_a_confirmation_it_cannot_read_and_prints_no_figures`
 `verified-by: bravebot_session::compare::a_ratio_is_cut_to_hundredths_and_the_largest_figures_do_not_wrap`
 `verified-by: bravebot_cli::compare::a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused`
 `verified-by: bravebot_cli::compare::the_table_shows_two_times_the_speed_for_one_and_a_half_times_the_tokens`

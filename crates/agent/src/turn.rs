@@ -3163,6 +3163,9 @@ struct State<'s> {
     swarm_record_unopened: bool,
     /// Whether this delegate's own line has been written to the record.
     swarm_noted_delegate: bool,
+    /// When this turn began, which the record's `at_ms` counts from, so the first delegate's is the
+    /// run's setup time.
+    swarm_began: Instant,
 }
 
 impl State<'_> {
@@ -4624,6 +4627,7 @@ where
         swarm_record_tried: false,
         swarm_record_unopened: false,
         swarm_noted_delegate: false,
+        swarm_began: began,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -6811,6 +6815,7 @@ mod tests {
             .unwrap()
             .with_replay(Some(Replay::from_lines(
                 &bravebot_core::swarm_record::answer_line(
+                    0,
                     &delegate,
                     0,
                     bravebot_core::label::Label::trusted_public(),

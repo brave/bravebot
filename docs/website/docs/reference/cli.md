@@ -1366,14 +1366,37 @@ too large or not a number, a repeated option and any other word are refused with
 
 ```sh
 bravebot stats compare <file> --baseline <id>
+bravebot stats compare <record> <record> … --baseline <id>
+bravebot stats confirm <record> --task <word> --milestone <word> --revision <word> --outcome <finished|failed|stopped> [--at <seconds>]
 ```
 
 Sets recorded runs of one task at different swarm sizes side by side. `<file>` is a JSON file you
 write, with a `runs` list. Each run has an `id`, `task`, `model`, `revision`, `milestone`, an
 `outcome` of `finished`, `failed` or `stopped`, and `workers`. It may have `setup_ms`,
 `confirmed_ms` (milliseconds from the start of setup to the moment you confirmed the milestone was
-reached) and `usage`, one `input_tokens` and `output_tokens` entry for each worker. The session
-records do not keep these figures, so the file is yours. It writes nothing and starts no worker.
+reached) and `usage`, one `input_tokens` and `output_tokens` entry for each worker. It writes
+nothing and starts no worker.
+
+Instead of a file you can name the [swarm run records](../security/swarm-run-record.md) themselves,
+each by its path or by its name in `swarm-runs` without `.jsonl`, and the baseline is one record's
+name. A record holds the number of workers, the time of each line and what each request spent,
+written by the run. It holds nothing you decided, so you confirm it:
+
+```sh
+bravebot stats confirm 1766500000-0123456789abcdef --task fix-build --milestone tests-pass \
+  --revision abc --outcome finished --at 3600
+```
+
+`--at` is the whole seconds from the start of the turn that ran the swarm to the moment you
+confirmed the milestone, on the clock of the record's `at_ms`. Every outcome refuses `--at 0`, and so
+does a number of seconds whose milliseconds do not fit in a number. A `finished` outcome needs it.
+The command writes your words, the outcome and the time to `<name>.confirm.json` beside the record,
+and nothing from the record. A word that is empty, longer than 60 characters, holds a control
+character or a mark that reorders text, or has a run of spaces or a space at either end is refused,
+not cleaned. The comparison counts each delegate's tokens up to that time, takes the model from the
+delegates' own `delegate` lines and the workers from the largest `workers` line, and shows a
+delegate with no request line as not covered. A record you have not confirmed is listed under
+`Not compared:` and gets no ratio. The text of an answer is never read.
 
 ```
 $ bravebot stats compare runs.json --baseline five

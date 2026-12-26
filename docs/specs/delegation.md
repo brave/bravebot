@@ -3167,22 +3167,34 @@ A limit that lived in a board would be a limit per board, which the person did n
 not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
 which does not make the directory either. The file is private: mode 0600 in a directory of mode 0700
 ([STATE-1](state-directory.md#STATE-1)). Every delegate of the run, at any depth, appends to the
-one file through one shared writer. Each line is one JSON object with `"v":1`. A key is only
-ever added within version 1. The kinds are:
+one file through one shared writer. Each line is one JSON object with `"v":1`. A key or a kind is
+only ever added within version 1. Every line has `at_ms`, the whole milliseconds from the start of
+the turn that ran the swarm to the moment the line was written, from a monotonic clock, so two
+lines can be subtracted and a figure can be cut at a time. The kinds are:
 
+- `workers`: `workers`, the most delegates the driver has seen running at once so far, counted from
+  the start of a delegate's thread to its end, nested delegates included. A line is written when
+  that number has risen since the last such line, at the time it rose, so the run's worker count
+  is the largest `workers` and its `at_ms` says when that size was reached. The number is the
+  driver's own count and holds no byte a model wrote.
 - `delegate`: `delegate` (its number), `definition`, `model` and `effort`, once before the
-  delegate's first request.
+  delegate's first request. The least `at_ms` of these is the run's setup time: the time from the
+  start of the turn to the first delegate.
 - `context`: `delegate`, `round`, `label` and `messages`, before each request. The label is the
   meet of the labels of everything put in the delegate's context so far. The conversation keeps no
   label for each message, so the running meet is what the record can hold.
 - `request`: `delegate`, `round`, `provider`, `model`, `outcome` (`answered` or `failed`),
   `tokens`, `input_tokens` and `output_tokens`, as the request's own usage stated them. The
-  planner's requests are not in the file.
+  planner's requests are not in the file. It is written when the reply was counted, so the sum of
+  `tokens` over the `request` lines whose `at_ms` is no later than a time is the usage up to it.
 - `answer`: `delegate`, `round`, `label`, `text`, `tool_calls`, `reference` and `calls`.
 
 The `context`, `request` and `answer` lines of one reply carry the same `round`, counted from 0 for
 each delegate, so a reader that joins them by delegate and round pairs each request with its own
 answer.
+
+A replay does not read `at_ms`: the time a recorded run took is not replayed, and the replayed
+run writes its own times.
 
 **What the record never holds.** The text and the tool calls of an answer (as JSON text) are
 stored only when the answer's label is trusted. Otherwise the line holds the label, the count of
@@ -3247,6 +3259,9 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_core::swarm_record::a_trusted_answer_is_escaped_so_one_answer_is_one_line`
 `verified-by: bravebot_core::swarm_record::an_untrusted_answer_has_no_text_and_keeps_its_label_and_reference`
 `verified-by: bravebot_core::swarm_record::a_trusted_answer_keeps_its_words_and_the_label_it_was_given`
+`verified-by: bravebot_agent::swarm_record::a_swarm_run_records_its_workers_and_when_each_line_was_written`
+`verified-by: bravebot_agent::swarm_record::the_peak_is_the_most_running_at_once_and_each_rise_is_written_once`
+`verified-by: bravebot_core::swarm_record::every_line_carries_the_time_it_was_written_at`
 `verified-by: bravebot_core::swarm_record::a_request_line_holds_each_count_it_was_given`
 
 <a id="DELEGATE-65"></a>
