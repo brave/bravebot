@@ -1367,7 +1367,7 @@ too large or not a number, a repeated option and any other word are refused with
 ```sh
 bravebot stats compare <file> --baseline <id>
 bravebot stats compare <record> <record> … --baseline <id>
-bravebot stats confirm <record> --task <word> --milestone <word> --revision <word> --outcome <finished|failed|stopped> [--at <seconds>]
+bravebot stats confirm [<record>] --task <word> --milestone <word> --revision <word> --outcome <finished|failed|stopped> [--at <seconds>]
 ```
 
 Sets recorded runs of one task at different swarm sizes side by side. `<file>` is a JSON file you
@@ -1391,7 +1391,8 @@ bravebot stats confirm 1766500000-0123456789abcdef --task fix-build --milestone 
 confirmed the milestone, on the clock of the record's `at_ms`. Every outcome refuses `--at 0`, and so
 does a number of seconds whose milliseconds do not fit in a number. A `finished` outcome needs it.
 The command writes your words, the outcome and the time to `<name>.confirm.json` beside the record,
-and nothing from the record. A word that is empty, longer than 60 characters, holds a control
+and nothing from the record. Leave out the record to confirm the latest one in `swarm-runs`. The
+command prints the name it used, and refuses with status 2 when there is no record. A word that is empty, longer than 60 characters, holds a control
 character or a mark that reorders text, or has a run of spaces or a space at either end is refused,
 not cleaned. The comparison counts each delegate's tokens up to that time, takes the model from the
 delegates' own `delegate` lines and the workers from the largest `workers` line, and shows a

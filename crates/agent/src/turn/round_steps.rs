@@ -523,6 +523,14 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 released.usage,
                 released.completed,
             );
+            crate::swarm_record::note_spend(
+                state.swarm_record.as_ref(),
+                policy,
+                state.steps,
+                crate::outcome::Purpose::Check,
+                released.usage,
+                released.completed,
+            );
             if released.stopped.is_some() {
                 stopped = released.stopped;
             }
@@ -639,6 +647,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
             }),
             Some(_) => None,
         },
+        state.swarm_record.as_ref(),
     )?;
     // The size the last reply reported is of the conversation before it was shortened. Kept, the
     // projection below would count a request that is no longer the one that will be sent. The
@@ -2290,6 +2299,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     retries: &mut Retries,
     retrieving: Option<Retrieving<'_>>,
     afterwards: Option<AfterCompacting<'_>>,
+    record: Option<&crate::swarm_record::SwarmRecord>,
 ) -> Result<bool, TurnError> {
     // Before the request rather than after the reply that overflowed. The figure being
     // compared is the last round's, so this is one round late by construction, which is why
@@ -2351,6 +2361,14 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             && let Some(usage) = error.completed_usage()
         {
             account.add_request(crate::outcome::Purpose::Compaction, usage);
+            crate::swarm_record::note_spend(
+                record,
+                policy,
+                steps,
+                crate::outcome::Purpose::Compaction,
+                usage,
+                false,
+            );
             reporter.spent(crate::outcome::Spent {
                 timing: spent.finish(&*account),
                 ..*account
@@ -2360,6 +2378,14 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             Ok(Some(done)) => {
                 shortened = true;
                 account.add_request(crate::outcome::Purpose::Compaction, done.usage);
+                crate::swarm_record::note_spend(
+                    record,
+                    policy,
+                    steps,
+                    crate::outcome::Purpose::Compaction,
+                    done.usage,
+                    true,
+                );
                 spent.compactions += 1;
                 // The figure measured the conversation the summary replaced.
                 reporter.spent(crate::outcome::Spent {

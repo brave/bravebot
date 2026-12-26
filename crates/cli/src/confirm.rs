@@ -1,4 +1,4 @@
-//! `bravebot stats confirm <record> --task <word> --milestone <word> --revision <word> --outcome
+//! `bravebot stats confirm [<record>] --task <word> --milestone <word> --revision <word> --outcome
 //! <finished|failed|stopped> [--at <seconds>]`: the person's confirmation of what a swarm run
 //! reached, written beside its record (CLI-44).
 //!
@@ -12,7 +12,9 @@
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
 use bravebot_session::compare::Outcome;
-use bravebot_session::recorded::{Confirmation, confirmation_path, is_a_record, resolved};
+use bravebot_session::recorded::{
+    Confirmation, confirmation_path, is_a_record, latest_record, resolved,
+};
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
@@ -20,8 +22,9 @@ use std::process::ExitCode;
 /// What was asked for, once the words are read.
 #[derive(Debug, PartialEq, Eq)]
 struct Request {
-    /// The record's path, or a run's id as it is named in the swarm-runs directory.
-    record: String,
+    /// The record's path, or a run's id as it is named in the swarm-runs directory. None names the
+    /// latest record in that directory.
+    record: Option<String>,
     task: String,
     milestone: String,
     revision: String,
@@ -46,7 +49,15 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     ) else {
         return fail(Ending::Argument, t!(confirm_word_refused));
     };
-    let path = resolved(Path::new(&request.record));
+    let (path, named_by_latest) = match &request.record {
+        Some(record) => (resolved(Path::new(record)), false),
+        None => {
+            let Some(latest) = latest_record() else {
+                return fail(Ending::Argument, t!(confirm_no_record));
+            };
+            (latest, true)
+        }
+    };
     let Some(text) = crate::compare::read_file(&path) else {
         return fail(Ending::Argument, t!(confirm_record_unreadable));
     };
@@ -75,11 +86,23 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
         ),
     };
     // A closed stdout is a caller that stopped reading, as it is for the comparison.
+    let mut out = std::io::stdout().lock();
+    if named_by_latest {
+        let id = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a caller that stopped reading is not a failure of the confirmation, which is written"
+        )]
+        let _ = writeln!(out, "{}", t!(confirm_latest, id = id));
+    }
     #[expect(
         clippy::let_underscore_must_use,
         reason = "a caller that stopped reading is not a failure of the confirmation, which is written"
     )]
-    let _ = writeln!(std::io::stdout().lock(), "{line}");
+    let _ = writeln!(out, "{line}");
     ExitCode::SUCCESS
 }
 
@@ -92,8 +115,9 @@ fn outcome_word(outcome: Outcome) -> &'static str {
     }
 }
 
-/// The record and each flag once, in any order. A repeated flag, a missing part, a word that opens
-/// with `-` where a value belongs, an outcome that is not one of the three words, a time that is not
+/// The record, which may be left out, and each flag once, in any order. A repeated flag, a missing
+/// part, a word that opens with `-` where a value belongs, an outcome that is not one of the three
+/// words, a time that is not
 /// a whole number of seconds above zero whose milliseconds fit in a number, and a `finished`
 /// outcome with no time are refused.
 fn read(words: &[String]) -> Option<Request> {
@@ -152,7 +176,7 @@ fn read(words: &[String]) -> Option<Request> {
         return None;
     }
     Some(Request {
-        record: record?,
+        record,
         task: task?,
         milestone: milestone?,
         revision: revision?,
@@ -178,7 +202,7 @@ mod tests {
     #[test]
     fn each_part_is_read_once_and_a_finished_run_needs_its_time() {
         let expected = Some(Request {
-            record: "r.jsonl".to_string(),
+            record: Some("r.jsonl".to_string()),
             task: "fix".to_string(),
             milestone: "green".to_string(),
             revision: "abc".to_string(),
@@ -203,6 +227,12 @@ mod tests {
             ))
             .is_some_and(|request| request.at_seconds.is_none())
         );
+        assert!(
+            read(&words(
+                "--task fix --milestone green --revision abc --outcome failed"
+            ))
+            .is_some_and(|request| request.record.is_none())
+        );
         for muddled in [
             "r.jsonl --task fix --milestone green --revision abc --outcome finished",
             "r.jsonl --task fix --task fix --milestone green --revision abc --outcome failed",
@@ -213,7 +243,6 @@ mod tests {
             "r.jsonl --task fix --milestone green --revision abc --outcome finished --at 18446744073709552",
             "r.jsonl --task --milestone green --revision abc --outcome failed",
             "r.jsonl --task fix --milestone green --outcome failed",
-            "--task fix --milestone green --revision abc --outcome failed",
             "a b --task fix --milestone green --revision abc --outcome failed",
         ] {
             assert_eq!(read(&words(muddled)), None, "{muddled}");

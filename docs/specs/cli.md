@@ -3370,20 +3370,24 @@ tool call or other key is read, and a line that holds a forged `kind` inside a s
 not a line. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
 `at_ms` of a `delegate` line, and the model is the models the delegates ran on, each once, joined by
 `+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
-its `request` lines whose `at_ms` is no later than the confirmed time, so a run's tokens are those
-spent by the moment the person confirmed. A delegate with no `request` line has no figure, so the
+its `request` lines, whatever their `purpose`, whose `at_ms` is no later than the confirmed time, so
+a run's tokens are those spent by the moment the person confirmed, including a delegate's
+compactions, processors, checks and server-list checks. A delegate with no `request` line has no figure, so the
 run's tokens are incomplete and the coverage is drawn out of all its delegates, which can be more
 than its `workers`.
 
 A record holds no outcome, milestone or confirmation, because it is written by the run alone. The
-person confirms it with `bravebot stats confirm <record> --task <word> --milestone <word>
+person confirms it with `bravebot stats confirm [<record>] --task <word> --milestone <word>
 --revision <word> --outcome <finished|failed|stopped> [--at <seconds>]`, each flag once. It writes
 the person's typed words, the outcome and the time, `--at` seconds from the start of the turn that
 ran the swarm, which is the clock of `at_ms`, as `confirmed_ms` in whole milliseconds, to
 `<run>.confirm.json` beside the record, and writes nothing taken from the record, which it opens
 only to check that it is one and leaves as it was. A `finished` outcome needs `--at`. For every
 outcome, `--at` is refused where it is zero or where its milliseconds do not fit in a number, and
-nothing is written. The sidecar name replaces the record's extension, so a record `<run>.jsonl` and
+nothing is written. An omitted `<record>` is the latest record in the swarm-runs directory, the
+greatest `<seconds>-<hex>` name with the seconds compared as numbers, found from the file names
+alone, and `stats confirm` prints its id before the confirmation line. A directory with no record
+is refused with status 2 and nothing is written. A swarm run prints no id. The sidecar name replaces the record's extension, so a record `<run>.jsonl` and
 a file `<run>.json` in one directory have the same sidecar.
 A word that is empty, is more than 60 characters, has a control character or a mark that reorders
 text, or has a run of white space or white space at either end is refused and not cleaned, so the
@@ -3471,6 +3475,11 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_cli::running::stats_confirm_writes_only_what_the_person_typed_beside_the_record`
 `verified-by: bravebot_cli::running::stats_confirm_refuses_a_time_of_zero_or_too_large_for_milliseconds`
 `verified-by: bravebot_cli::running::stats_confirm_and_compare_take_a_run_by_the_id_that_names_it_in_swarm_runs`
+`verified-by: bravebot_cli::running::stats_confirm_with_no_record_confirms_the_latest_and_says_which`
+`verified-by: bravebot_cli::running::stats_confirm_with_no_record_and_no_swarm_run_is_refused_and_writes_nothing`
+`verified-by: bravebot_session::recorded::the_latest_record_is_the_greatest_name_by_seconds_then_hex`
+`verified-by: bravebot_session::recorded::requests_of_every_purpose_are_summed_up_to_the_confirmed_time`
+`verified-by: bravebot_session::recorded::a_delegate_with_only_spend_lines_is_measured`
 `verified-by: bravebot_cli::running::stats_compare_refuses_a_confirmation_it_cannot_read_and_prints_no_figures`
 `verified-by: bravebot_session::compare::a_ratio_is_cut_to_hundredths_and_the_largest_figures_do_not_wrap`
 `verified-by: bravebot_cli::compare::a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused`

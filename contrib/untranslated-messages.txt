@@ -160,6 +160,8 @@ fr:compare-why-unconfirmed
 fr:configured-start-heading
 fr:confirm-done
 fr:confirm-done-at
+fr:confirm-latest
+fr:confirm-no-record
 fr:confirm-not-a-record
 fr:confirm-not-written
 fr:confirm-record-unreadable

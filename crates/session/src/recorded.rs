@@ -9,7 +9,7 @@
 //!
 //! A record is read for the numbers and the fixed words of its lines and for nothing else: `kind`,
 //! `at_ms`, `workers`, `delegate`, a delegate line's `model`, and a request line's `input_tokens`
-//! and `output_tokens`. The `text` of an answer, its tool calls and every other key are never
+//! and `output_tokens`, whatever its `purpose`. The `text` of an answer, its tool calls and every other key are never
 //! extracted, so what a delegate or a tool said cannot change a figure. A line that is not a JSON
 //! object of version 1 is not read.
 
@@ -108,6 +108,34 @@ pub fn resolved(word: &Path) -> PathBuf {
         return directory.join(format!("{id}.jsonl"));
     }
     word.to_path_buf()
+}
+
+/// The latest record in the swarm-records directory, if it holds one.
+pub fn latest_record() -> Option<PathBuf> {
+    latest_in(&records_directory()?)
+}
+
+/// The record in `directory` with the greatest name. A record is named `<seconds>-<hex>.jsonl`, as
+/// the run writes it, and names are ordered by the seconds as numbers and then by the hex as a
+/// number. A file of any other name, such as a confirmation, is not a record. Only the names are
+/// read.
+fn latest_in(directory: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(directory)
+        .ok()?
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            let (seconds, hex) = name.strip_suffix(".jsonl")?.split_once('-')?;
+            if !hex.chars().all(|c| c.is_ascii_hexdigit()) || hex.is_empty() {
+                return None;
+            }
+            let key = (
+                seconds.parse::<u64>().ok()?,
+                u64::from_str_radix(hex, 16).ok()?,
+            );
+            Some((key, name))
+        })
+        .max()
+        .map(|(_, name)| directory.join(name))
 }
 
 /// The keys of a line that are read. Any other key is skipped by the parser and is never held.
@@ -488,6 +516,76 @@ mod tests {
         );
     }
 
+    fn spend(at_ms: u64, id: &str, purpose: &str, input: u64, output: u64) -> String {
+        format!(
+            r#"{{"v":1,"kind":"request","at_ms":{at_ms},"delegate":"{id}","round":0,"purpose":"{purpose}","outcome":"answered","tokens":{},"input_tokens":{input},"output_tokens":{output}}}"#,
+            input + output
+        )
+    }
+
+    /// A delegate's compaction, processor and check lines are summed with its round replies up to
+    /// the confirmed time, and a line after that time is left out.
+    ///
+    /// Rejects: a reader that sums only the lines holding a provider and a model or whose purpose
+    /// is `planner` (the total would be 30 and 10), and one that ignores `at_ms` on a line with no
+    /// provider (the late compaction's 500 and 50 would be in the sum).
+    #[test]
+    fn requests_of_every_purpose_are_summed_up_to_the_confirmed_time() {
+        let text = record(&[
+            workers(0, 1),
+            delegate(0, "d1", "m"),
+            request(10_000, "d1", 30, 10),
+            spend(20_000, "d1", "compaction", 400, 40),
+            spend(30_000, "d1", "processor", 50, 5),
+            spend(40_000, "d1", "check", 6, 1),
+            spend(120_000, "d1", "compaction", 500, 50),
+        ]);
+
+        let run = run_of("one", &text, Some(&confirmed(1)));
+
+        assert_eq!(
+            run.usage,
+            vec![WorkerUsage {
+                input_tokens: Some(486),
+                output_tokens: Some(56)
+            }]
+        );
+    }
+
+    /// A delegate whose only lines are spend lines is measured, so the run's tokens stay complete
+    /// and keep the token ratio.
+    ///
+    /// Rejects: a reader that counts a delegate as measured only when it has a planner request
+    /// line, which would make this run partial and withhold the ratio.
+    #[test]
+    fn a_delegate_with_only_spend_lines_is_measured() {
+        let only = record(&[
+            workers(0, 1),
+            delegate(0, "d1", "m"),
+            spend(10, "d1", "processor", 30, 10),
+        ]);
+        let baseline = record(&[
+            workers(0, 1),
+            delegate(0, "d1", "m"),
+            request(10, "d1", 60, 20),
+        ]);
+        let runs = [
+            run_of("baseline", &baseline, Some(&confirmed(60))),
+            run_of("only", &only, Some(&confirmed(30))),
+        ];
+
+        let comparison = compare(&runs, "baseline").expect("a baseline");
+
+        assert_eq!(
+            comparison.rows[1].tokens,
+            Tokens::Complete {
+                input: 30,
+                output: 10
+            }
+        );
+        assert!(comparison.rows[1].token_ratio.is_some());
+    }
+
     /// More delegates than ever ran at once are all measured: the peak is the workers and every
     /// delegate is a unit of coverage, so a swarm that ran twelve delegates five at a time still has
     /// a complete token figure.
@@ -656,5 +754,35 @@ mod tests {
             "not json\n{\"kind\":\"workers\",\"workers\":4}\n"
         ));
         assert!(!is_a_record(""));
+    }
+
+    /// The latest record is the greatest `<seconds>-<hex>` name, the seconds compared as numbers,
+    /// and a confirmation, a name of another shape and a missing directory are not records.
+    ///
+    /// Rejects: comparing names as text (`9-ff` would follow `10-01`), taking the first entry
+    /// listed, and counting `.confirm.json` or an unrelated `.jsonl` file as a record.
+    #[test]
+    fn the_latest_record_is_the_greatest_name_by_seconds_then_hex() {
+        let directory = crate::testutil::scratch_dir("recorded-latest-record");
+        std::fs::remove_dir_all(&directory).ok();
+        assert_eq!(latest_in(&directory), None);
+        std::fs::create_dir_all(&directory).expect("create the directory");
+        assert_eq!(latest_in(&directory), None);
+        for name in [
+            "9-ff.jsonl",
+            "10-01.jsonl",
+            "10-0a.jsonl",
+            "99-ff.confirm.json",
+            "100-zz.jsonl",
+            "zzz-01.jsonl",
+            "latest.jsonl",
+        ] {
+            std::fs::write(directory.join(name), "").expect("write a file");
+        }
+
+        let latest = latest_in(&directory);
+
+        std::fs::remove_dir_all(&directory).ok();
+        assert_eq!(latest, Some(directory.join("10-0a.jsonl")));
     }
 }

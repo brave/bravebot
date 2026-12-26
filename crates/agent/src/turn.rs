@@ -4390,6 +4390,14 @@ where
             cost.usage,
             cost.cache_misses,
         );
+        crate::swarm_record::note_spend(
+            task.swarm_record.as_ref(),
+            policy,
+            0,
+            crate::outcome::Purpose::Server,
+            cost.usage,
+            true,
+        );
     }
     // Held events of a server the person named, or one a rule they wrote names with a fixed
     // question, are read by a processor and the planner is told one sentence and a reference to a
@@ -5608,6 +5616,14 @@ where
                 file_wait_by_tool,
                 &mut output,
             );
+            crate::swarm_record::note_spend(
+                state.swarm_record.as_ref(),
+                policy,
+                state.steps.saturating_sub(1),
+                output.purpose,
+                output.usage,
+                output.requested(),
+            );
             crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
             // The board a `team_board` call declared is kept by the conversation, and the tasks
             // the driver's record says may start do so now (DELEGATE-37, DELEGATE-38).
@@ -6076,6 +6092,14 @@ where
                             state.spent.inference += interval.duration();
                         }
                         state.account.add_unbudgeted_call(
+                            crate::outcome::Purpose::Check,
+                            released.usage,
+                            released.completed,
+                        );
+                        crate::swarm_record::note_spend(
+                            state.swarm_record.as_ref(),
+                            policy,
+                            state.steps.saturating_sub(1),
                             crate::outcome::Purpose::Check,
                             released.usage,
                             released.completed,
