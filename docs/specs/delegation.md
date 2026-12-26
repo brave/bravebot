@@ -3183,10 +3183,16 @@ lines can be subtracted and a figure can be cut at a time. The kinds are:
 - `context`: `delegate`, `round`, `label` and `messages`, before each request. The label is the
   meet of the labels of everything put in the delegate's context so far. The conversation keeps no
   label for each message, so the running meet is what the record can hold.
-- `request`: `delegate`, `round`, `provider`, `model`, `outcome` (`answered` or `failed`),
-  `tokens`, `input_tokens` and `output_tokens`, as the request's own usage stated them. The
-  planner's requests are not in the file. It is written when the reply was counted, so the sum of
-  `tokens` over the `request` lines whose `at_ms` is no later than a time is the usage up to it.
+- `request`: `delegate`, `round`, `purpose`, `outcome` (`answered` or `failed`), `tokens`,
+  `input_tokens` and `output_tokens`, as the request's own usage stated them, and for a round reply
+  also `provider` and `model`. The planner's requests are not in the file. `purpose` is a fixed
+  word: `planner` for a delegate's round reply, and for any other request the delegate's context
+  paid for, `compaction`, `processor`, `check`, `server`, `advisor` or `image`. A line with no
+  `purpose` is a round reply. A line is written when the request was counted, so the sum of `tokens`
+  over the `request` lines whose `at_ms` is no later than a time is the delegate's usage up to it.
+  A delegate's own child's totals, which the parent adds to its account, are written in the
+  child's lines only, and a request is written once, by the delegate whose context paid for it.
+  Only a round reply is paired with an `answer` line.
 - `answer`: `delegate`, `round`, `label`, `text`, `tool_calls`, `reference` and `calls`.
 
 The `context`, `request` and `answer` lines of one reply carry the same `round`, counted from 0 for
@@ -3263,6 +3269,10 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record::the_peak_is_the_most_running_at_once_and_each_rise_is_written_once`
 `verified-by: bravebot_core::swarm_record::every_line_carries_the_time_it_was_written_at`
 `verified-by: bravebot_core::swarm_record::a_request_line_holds_each_count_it_was_given`
+`verified-by: bravebot_core::swarm_record::a_spend_line_holds_its_purpose_word_and_each_count`
+`verified-by: bravebot_agent::swarm_record::a_spend_line_is_not_paired_with_the_answer_after_it`
+`verified-by: bravebot_agent::swarm_record::a_delegates_compaction_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_processor_call_is_a_request_line_of_the_record`
 
 <a id="DELEGATE-65"></a>
 ### DELEGATE-65: a definition of the person's own may declare the shape of its delegate's answer, and an answer is released through that shape only, as the driver's own text of what fit

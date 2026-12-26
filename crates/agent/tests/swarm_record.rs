@@ -104,14 +104,29 @@ fn swarm(name: &str, met: Integrity, delegates: Option<[Vec<String>; 2]>) -> Ran
 
 /// [`swarm`], with the model taking `pause` before it replies to each request, so the record's
 /// times have a known lower bound.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn swarm_pausing(
     name: &str,
     met: Integrity,
     delegates: Option<[Vec<String>; 2]>,
     pause: std::time::Duration,
 ) -> Ran {
+    swarm_with(name, met, delegates, pause, None, Vec::new())
+}
+
+/// [`swarm_pausing`], with the context budget a config sets where `budget` is given, and with
+/// `others` answering the requests that carry their marker ahead of the two tasks' rules, such as a
+/// request for a summary or one a processor makes.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn swarm_with(
+    name: &str,
+    met: Integrity,
+    delegates: Option<[Vec<String>; 2]>,
+    pause: std::time::Duration,
+    budget: Option<u64>,
+    others: Vec<(&'static str, Vec<String>)>,
+) -> Ran {
     let scratch = Scratch::new(name);
+    std::fs::write(scratch.path.join("notes.txt"), "some notes").expect("a file to list");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let before = state_records();
     let mut rules = vec![(
@@ -124,6 +139,7 @@ fn swarm_pausing(
             answer_with_usage("the team is done", PLANNER_USAGE),
         ],
     )];
+    rules.extend(others);
     if let Some([first, second]) = delegates {
         rules.push((FIRST, first));
         rules.push((SECOND, second));
@@ -131,7 +147,10 @@ fn swarm_pausing(
     let (endpoint, received) = serve_by_marker_before_reply(rules, move |_| {
         std::thread::sleep(pause);
     });
-    let mut config = config_for(&endpoint);
+    let mut config = match budget {
+        Some(budget) => config_with_budget(&endpoint, budget),
+        None => config_for(&endpoint),
+    };
     config.swarm = true;
     let mut asked = answers::Answers::new(RunDecision::reject());
     let mut conversation = Conversation::new();
@@ -1033,4 +1052,172 @@ fn a_shaped_delegate_in_a_swarm_run_is_recorded_and_replayed_with_no_request() {
     assert_ne!(again, original);
     assert_eq!(ordered(&again, "answer"), ordered(&original, "answer"));
     assert_eq!(ordered(&again, "request"), ordered(&original, "request"));
+}
+
+/// A config whose conversations are compacted at `budget` tokens rather than a real window's.
+fn config_with_budget(endpoint: &str, budget: u64) -> bravebot_config::Config {
+    bravebot_config::Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some(endpoint.to_string()),
+        "BRAVEBOT_CONTEXT_BUDGET" => Some(budget.to_string()),
+        _ => None,
+    })
+    .expect("config")
+}
+
+/// A tool call the scripted model makes, with the usage the backend reports for the request.
+fn tool_request_with_usage(
+    tool: &str,
+    arguments: &str,
+    (prompt, completion): (u64, u64),
+) -> String {
+    serde_json::json!({
+        "model": "test-model",
+        "choices": [{"message": {"role": "assistant", "tool_calls": [{
+            "id": "c1",
+            "type": "function",
+            "function": {"name": tool, "arguments": arguments},
+        }]}}],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion},
+    })
+    .to_string()
+}
+
+/// The request lines of a record whose `purpose` is `purpose`.
+fn requests_for<'a>(lines: &'a [serde_json::Value], purpose: &str) -> Vec<&'a serde_json::Value> {
+    of_kind(lines, "request")
+        .into_iter()
+        .filter(|line| line["purpose"] == purpose)
+        .collect()
+}
+
+/// What a request for a summary is recognised by.
+const A_SUMMARY_ASKING: &str = "Summarise everything above";
+
+/// What a processor's request is recognised by: the line its system prompt puts before the
+/// planner's instruction. The delegate's own requests carry the instruction but not this line.
+const A_PROCESSOR_ASKING: &str = "Your instruction, from the operator";
+
+/// A delegate whose conversation is past the context budget has its conversation summarised, and
+/// the record holds a `request` line with purpose `compaction` for the summary's tokens, beside
+/// the lines of its round replies. The summary carries no provider and no model, and the sum of
+/// every request line is the tokens the run spent.
+///
+/// Rejects: a record that holds only the round replies, which leaves the 440 tokens of the summary
+/// out of the sum, and one that writes the summary's line for the planner's compaction too.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_compaction_is_a_request_line_of_the_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-compaction");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    let ran = swarm_with(
+        "swarm-record-compaction-run",
+        Integrity::Trusted,
+        Some([
+            // More rounds than a conversation keeps, each reporting a request far past the budget.
+            (0..20)
+                .map(|_| {
+                    tool_request_with_usage("list_files", r#"{"directory":"."}"#, (50_000, 10))
+                })
+                .chain(std::iter::once(answer_with_usage(
+                    FIRST_WORDS,
+                    DELEGATE_USAGE,
+                )))
+                .collect(),
+            vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+        ]),
+        std::time::Duration::ZERO,
+        Some(1_000),
+        vec![(
+            A_SUMMARY_ASKING,
+            (0..30)
+                .map(|_| answer_with_usage(&format!("what was done for {FIRST}"), (400, 40)))
+                .collect(),
+        )],
+    );
+
+    let lines = lines_of(&ran.record.expect("a record"));
+    let compactions = requests_for(&lines, "compaction");
+    assert!(!compactions.is_empty(), "{lines:?}\n{}", ran.said.len());
+    for line in &compactions {
+        assert_eq!(line["tokens"], 440, "{line}");
+        assert_eq!(line["input_tokens"], 400, "{line}");
+        assert_eq!(line["output_tokens"], 40, "{line}");
+        assert_eq!(line["outcome"], "answered", "{line}");
+        assert!(line["at_ms"].is_u64(), "{line}");
+        assert!(
+            line.get("provider").is_none() && line.get("model").is_none(),
+            "{line}"
+        );
+    }
+    let spent_by = |purpose: &str| -> u64 {
+        requests_for(&lines, purpose)
+            .into_iter()
+            .filter_map(|line| line["tokens"].as_u64())
+            .sum()
+    };
+    assert_eq!(spent_by("compaction"), 440 * compactions.len() as u64);
+    assert_eq!(requests_for(&lines, "planner").len(), 22, "{lines:?}");
+    let total: u64 = of_kind(&lines, "request")
+        .into_iter()
+        .filter_map(|line| line["tokens"].as_u64())
+        .sum();
+    assert_eq!(total, spent_by("planner") + spent_by("compaction"));
+}
+
+/// A delegate's `spawn_processor` call is a `request` line with purpose `processor` for the tokens
+/// the processor spent, and the sum of every request line includes it.
+///
+/// Rejects: a record that leaves out what a processor spent for a delegate, which the run's
+/// token total then misses while the run still counts as measured.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_processor_call_is_a_request_line_of_the_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-processor");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    let ran = swarm_with(
+        "swarm-record-processor-run",
+        Integrity::Trusted,
+        Some([
+            vec![
+                tool_request("list_files", r#"{"directory":"."}"#),
+                tool_request(
+                    "spawn_processor",
+                    r#"{"reads":["ref:1"],"instruction":"PROCESSOR-ASKING"}"#,
+                ),
+                answer_with_usage(FIRST_WORDS, DELEGATE_USAGE),
+            ],
+            vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+        ]),
+        std::time::Duration::ZERO,
+        None,
+        vec![(
+            A_PROCESSOR_ASKING,
+            vec![answer_with_usage("the files", (300, 30))],
+        )],
+    );
+
+    let lines = lines_of(&ran.record.expect("a record"));
+    let processed = requests_for(&lines, "processor");
+    assert_eq!(processed.len(), 1, "{lines:?}\n{}", ran.said.len());
+    let line = processed[0];
+    assert_eq!(line["tokens"], 330, "{line}");
+    assert_eq!(line["input_tokens"], 300, "{line}");
+    assert_eq!(line["output_tokens"], 30, "{line}");
+    assert!(
+        line.get("provider").is_none() && line.get("model").is_none(),
+        "{line}"
+    );
+    let total: u64 = of_kind(&lines, "request")
+        .into_iter()
+        .filter_map(|line| line["tokens"].as_u64())
+        .sum();
+    assert_eq!(total, 330 + 10 + 10);
 }

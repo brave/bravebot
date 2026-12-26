@@ -7012,7 +7012,10 @@ compare-file-malformed = that file is not a list of runs. Each run needs an id, 
 compare-not-a-record = one of the files is not the record of a swarm run, and records cannot be mixed with a file of runs
 compare-confirmation-malformed = the confirmation beside one of the records cannot be read. Write it again with stats confirm
 # $task, $milestone, $revision and $outcome are the words the person typed, $seconds the time they gave.
-confirm-usage = stats confirm takes the record of a swarm run or its id, --task, --milestone, --revision and --outcome with finished, failed or stopped, each once, and --at with the whole seconds from the start of the run to the moment the milestone was confirmed, which a finished run needs
+confirm-usage = stats confirm takes the record of a swarm run or its id, which may be left out to name the latest record, --task, --milestone, --revision and --outcome with finished, failed or stopped, each once, and --at with the whole seconds from the start of the run to the moment the milestone was confirmed, which a finished run needs
+# $id is the name of the record that was confirmed, without its extension.
+confirm-latest = Confirming the latest record, { $id }.
+confirm-no-record = there is no record of a swarm run to confirm. Name one, or run a swarm first
 confirm-word-refused = a task, milestone or revision has to be one to 60 characters with no control characters, no marks that reorder text and no run of spaces
 confirm-record-unreadable = stats confirm could not read that record, which has to be a file of at most 8 MiB
 confirm-not-a-record = that file is not the record of a swarm run

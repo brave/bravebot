@@ -35754,3 +35754,140 @@ fn stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures() {
         assert!(stderr.starts_with("BB1002: "), "{arguments:?}: {stderr}");
     }
 }
+
+/// CLI-44: `stats confirm` with no record confirms the latest record in the swarm-runs directory,
+/// the greatest `<seconds>-<hex>` name with the seconds compared as numbers, writes the
+/// confirmation beside it alone and prints the id it used. A confirmation file in the directory is
+/// not a record.
+///
+/// Rejects: taking the oldest record, taking the first entry the directory lists, comparing the
+/// names as text (`9-ff` is after `1766500000-0a5` as text and before it as a number), counting a
+/// `.confirm.json` file as a record, and confirming without printing which run it was.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_confirm_with_no_record_confirms_the_latest_and_says_which() {
+    let spending = Spending::new("cli-running-stats-confirm-latest");
+    let one = spending.checkout("one");
+    let (older_id, newer_id) = ("9-ff", "1766500000-0a5");
+    let older = swarm_record(&spending, older_id, 5, 20_000, None);
+    let newer = swarm_record(&spending, newer_id, 20, 7_500, None);
+    let stray = older.with_file_name("1766500009-0d8.confirm.json");
+    std::fs::write(&stray, "{}").expect("write a confirmation with no record");
+    let before = std::fs::read(&older).expect("read the older record");
+
+    let state = spending.scratch.path.display().to_string();
+    let output = bravebot_started_in(
+        &spending.scratch.path,
+        &one,
+        &[("BRAVEBOT_HOME", &state)],
+        &[
+            "stats",
+            "confirm",
+            "--task",
+            "fix-build",
+            "--milestone",
+            "tests-pass",
+            "--revision",
+            "abc",
+            "--outcome",
+            "finished",
+            "--at",
+            "1800",
+        ],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(newer.with_extension("confirm.json")).expect("the sidecar"),
+    )
+    .expect("json");
+    assert_eq!(
+        written,
+        serde_json::json!({"task": "fix-build", "milestone": "tests-pass", "revision": "abc",
+            "outcome": "finished", "confirmed_ms": 1_800_000}),
+    );
+    assert!(
+        !older.with_extension("confirm.json").exists(),
+        "the older record was confirmed"
+    );
+    assert_eq!(std::fs::read(&older).expect("read the record"), before);
+    assert_eq!(std::fs::read_to_string(&stray).expect("the stray"), "{}");
+    assert!(
+        stdout.contains(newer_id),
+        "the id was not printed: {stdout}"
+    );
+    assert!(!stdout.contains(older_id), "{stdout}");
+}
+
+/// CLI-44: `stats confirm` with no record is refused with the argument status, writes nothing and
+/// prints the refusal where the swarm-runs directory is absent, is empty or holds only a
+/// confirmation file.
+///
+/// Rejects: creating the directory or a confirmation when there is no record, counting a
+/// `.confirm.json` file as a record, and succeeding with nothing confirmed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_confirm_with_no_record_and_no_swarm_run_is_refused_and_writes_nothing() {
+    let spending = Spending::new("cli-running-stats-confirm-none");
+    let one = spending.checkout("one");
+    let directory = spending.scratch.path.join("swarm-runs");
+    let state = spending.scratch.path.display().to_string();
+    let confirm = || {
+        bravebot_started_in(
+            &spending.scratch.path,
+            &one,
+            &[("BRAVEBOT_HOME", &state)],
+            &[
+                "stats",
+                "confirm",
+                "--task",
+                "fix-build",
+                "--milestone",
+                "tests-pass",
+                "--revision",
+                "abc",
+                "--outcome",
+                "failed",
+            ],
+        )
+    };
+    let names = || -> Vec<String> {
+        std::fs::read_dir(&directory)
+            .map(|entries| {
+                entries
+                    .map(|entry| {
+                        entry
+                            .expect("an entry")
+                            .file_name()
+                            .to_string_lossy()
+                            .into()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    for held in [None, Some(false), Some(true)] {
+        if let Some(stray) = held {
+            std::fs::create_dir_all(&directory).expect("create the directory");
+            if stray {
+                std::fs::write(directory.join("1766500000-0a5.confirm.json"), "{}")
+                    .expect("write a confirmation");
+            }
+        }
+        let before = names();
+
+        let output = confirm();
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{held:?}: {stderr}");
+        assert_eq!(stdout, "", "{held:?}");
+        assert!(
+            stderr.starts_with("BB1002: ") && stderr.contains("no record of a swarm run"),
+            "{held:?}: {stderr}"
+        );
+        assert_eq!(names(), before, "{held:?} wrote a file");
+        assert_eq!(directory.exists(), held.is_some(), "{held:?}");
+    }
+}

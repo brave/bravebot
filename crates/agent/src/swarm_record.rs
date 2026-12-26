@@ -328,6 +328,68 @@ pub(crate) fn note_request<S: bravebot_core::event::Sink>(
     write_line(record, policy, &line);
 }
 
+/// What a `request` line says a charge of `purpose` was for, or `None` for a purpose whose tokens
+/// are written elsewhere: a round reply by [`note_request`], and a delegate's own total, which the
+/// child's lines already hold and which the parent adds to its own account.
+fn spending_of(purpose: crate::outcome::Purpose) -> Option<bravebot_core::swarm_record::Spending> {
+    use bravebot_core::swarm_record::Spending;
+    match purpose {
+        crate::outcome::Purpose::Compaction => Some(Spending::Compaction),
+        crate::outcome::Purpose::Processor => Some(Spending::Processor),
+        crate::outcome::Purpose::Check => Some(Spending::Check),
+        crate::outcome::Purpose::Server => Some(Spending::Server),
+        crate::outcome::Purpose::Advisor => Some(Spending::Advisor),
+        crate::outcome::Purpose::Image => Some(Spending::Image),
+        crate::outcome::Purpose::Planner
+        | crate::outcome::Purpose::Delegate
+        | crate::outcome::Purpose::Manifest
+        | crate::outcome::Purpose::Goal
+        | crate::outcome::Purpose::Side => None,
+    }
+}
+
+/// Write the line for tokens a delegate's context spent on a request that is not one of its round
+/// replies: a compaction, a processor, a check, an advisor or an image. The line holds the driver's
+/// counts and a fixed word and nothing the model wrote.
+///
+/// Nothing is written for a call that made no request and spent nothing, and nothing for a purpose
+/// [`spending_of`] has no word for.
+pub(crate) fn note_spend<S: bravebot_core::event::Sink>(
+    record: Option<&SwarmRecord>,
+    policy: &mut bravebot_core::policy::Policy<'_, S>,
+    round: usize,
+    purpose: crate::outcome::Purpose,
+    usage: bravebot_aichat::protocol::Usage,
+    completed: bool,
+) {
+    let Some(record) = of_a_delegate(record, policy) else {
+        return;
+    };
+    let Some(spending) = spending_of(purpose) else {
+        return;
+    };
+    if !completed && usage.total() == 0 {
+        return;
+    }
+    let delegate = policy
+        .delegate_id()
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    let line = bravebot_core::swarm_record::spend_line(
+        record.at_ms(),
+        &delegate,
+        round,
+        spending,
+        &bravebot_core::swarm_record::Spend {
+            tokens: usage.total(),
+            input_tokens: usage.prompt_tokens,
+            output_tokens: usage.completion_tokens,
+            failed: !completed,
+        },
+    );
+    write_line(record, policy, &line);
+}
+
 /// What an answer line needs besides the answer: the run's record, the round and how many calls
 /// the reply asked for. Built by the round from the driver's own counts.
 #[derive(Clone, Copy)]
@@ -475,7 +537,11 @@ impl Replay {
             match line.get("kind").and_then(serde_json::Value::as_str) {
                 Some("request")
                     if line.get("outcome").and_then(serde_json::Value::as_str)
-                        == Some("answered") =>
+                        == Some("answered")
+                        && line
+                            .get("purpose")
+                            .and_then(serde_json::Value::as_str)
+                            .is_none_or(|purpose| purpose == "planner") =>
                 {
                     seen.entry(delegate.to_string())
                         .or_default()
@@ -643,7 +709,9 @@ impl Recorded {
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 mod tests {
     use super::*;
-    use bravebot_core::swarm_record::{Counts, RecordedCall, answer_line, request_line};
+    use bravebot_core::swarm_record::{
+        Counts, RecordedCall, Spend, Spending, answer_line, request_line, spend_line,
+    };
 
     fn request(delegate: &str, input: u64, output: u64) -> String {
         request_line(
@@ -699,6 +767,50 @@ mod tests {
         let recorded = Replay::from_lines(&lines)
             .next_for("d1")
             .expect("an answer for d1");
+        assert_eq!(
+            (recorded.provider.as_str(), recorded.model.as_str()),
+            ("aichat", "the-model")
+        );
+        assert_eq!((recorded.input_tokens, recorded.output_tokens), (7, 3));
+    }
+
+    /// A request line of any purpose other than `planner` is left out of the pairing, so the
+    /// request and answer of a round keep their counts when a compaction, a processor or a check
+    /// line was written between them.
+    ///
+    /// Rejects: a reader that pairs by position over every answered request line, which gives the
+    /// answer the compaction's counts (500 and 50) in place of the round reply's (7 and 3).
+    #[test]
+    fn a_spend_line_is_not_paired_with_the_answer_after_it() {
+        let compaction = spend_line(
+            0,
+            "d1",
+            0,
+            Spending::Compaction,
+            &Spend {
+                tokens: 550,
+                input_tokens: 500,
+                output_tokens: 50,
+                failed: false,
+            },
+        );
+        let lines = [
+            compaction,
+            request("d1", 7, 3),
+            answer_line(
+                0,
+                "d1",
+                0,
+                Label::trusted_public(),
+                Some("words"),
+                None,
+                &[],
+            ),
+        ]
+        .join("\n");
+        let replay = Replay::from_lines(&lines);
+        let recorded = replay.next_for("d1").expect("an answer for d1");
+
         assert_eq!(
             (recorded.provider.as_str(), recorded.model.as_str()),
             ("aichat", "the-model")

@@ -18,7 +18,8 @@
 //! {"v":1,"kind":"workers","at_ms":N,"workers":N}
 //! {"v":1,"kind":"delegate","at_ms":N,"delegate":"d1","definition":"reader","model":"m"|null,"effort":"high"|null}
 //! {"v":1,"kind":"context","at_ms":N,"delegate":"d1","round":0,"label":"(T,pub)","messages":3}
-//! {"v":1,"kind":"request","at_ms":N,"delegate":"d1","round":0,"provider":"p","model":"m","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
+//! {"v":1,"kind":"request","at_ms":N,"delegate":"d1","round":0,"purpose":"planner","provider":"p","model":"m","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
+//! {"v":1,"kind":"request","at_ms":N,"delegate":"d1","round":0,"purpose":"compaction"|"processor"|"check"|"server"|"advisor"|"image","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
 //! {"v":1,"kind":"answer","at_ms":N,"delegate":"d1","round":0,"label":"(U,priv)","text":"..."|null,"reference":"ref:3"|null,"calls":N,"tool_calls":[{"id":"c1"|null,"name":"read_file","arguments":"{...}"|null}]}
 //! ```
 //!
@@ -43,7 +44,12 @@
 //! * `request` holds the counts the backend reported for one request, as `Served` does for a
 //!   turn's own requests, written when the reply was counted, so the sum of `tokens` over the
 //!   lines whose `at_ms` is no later than a time is the usage up to it. A request that failed
-//!   after the backend measured it is written with `"outcome":"failed"`.
+//!   after the backend measured it is written with `"outcome":"failed"`. `purpose` is `planner` for
+//!   a round reply, which pairs with the `answer` line of its round, and one of the other words
+//!   for a request the delegate's context made besides its round replies: a compaction, a
+//!   processor, a check, a check of a server's tool list, an advisor or an image. Those lines have no `provider` or `model`, pair
+//!   with no answer, and count toward the same sum. A request a delegate's own child made is in
+//!   the child's lines and in none of the parent's. A line with no `purpose` is a planner request.
 //! * A replayed run writes its own `at_ms` and does not read them: the time a recorded run took is
 //!   not replayed.
 //! * `answer` is the model's reply for that round, with the label the kernel gave it from the
@@ -156,17 +162,81 @@ pub struct Counts<'a> {
     pub failed: bool,
 }
 
-/// The line for one request and what it cost.
+/// The line for one round reply of the delegate's planner and what it cost.
 pub fn request_line(at_ms: u64, delegate: &str, round: usize, counts: &Counts<'_>) -> String {
     let outcome = if counts.failed { "failed" } else { "answered" };
     format!(
-        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"provider\":{},\"model\":{},\"outcome\":\"{outcome}\",\"tokens\":{},\"input_tokens\":{},\"output_tokens\":{}}}",
+        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"purpose\":\"planner\",\"provider\":{},\"model\":{},\"outcome\":\"{outcome}\",\"tokens\":{},\"input_tokens\":{},\"output_tokens\":{}}}",
         quoted(delegate),
         quoted(counts.provider),
         quoted(counts.model),
         counts.tokens,
         counts.input_tokens,
         counts.output_tokens,
+    )
+}
+
+/// What a delegate's request other than a round reply was made for: the closed set the driver
+/// assigns at each place it charges one, never from a reply or a tool result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spending {
+    /// A summary that shortened the delegate's conversation.
+    Compaction,
+    /// A processor reading content nobody vouched for.
+    Processor,
+    /// A check over content nobody vouched for, before it is released.
+    Check,
+    /// The check on the tool list of a server the delegate was given.
+    Server,
+    /// An advisor's answer.
+    Advisor,
+    /// An image generated for the delegate.
+    Image,
+}
+
+impl Spending {
+    /// The word the line carries in `purpose`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Compaction => "compaction",
+            Self::Processor => "processor",
+            Self::Check => "check",
+            Self::Server => "server",
+            Self::Advisor => "advisor",
+            Self::Image => "image",
+        }
+    }
+}
+
+/// The tokens one request that is not a round reply came to, as the backend counted them.
+pub struct Spend {
+    pub tokens: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Whether the request did not complete after the backend measured what it cost.
+    pub failed: bool,
+}
+
+/// The line for one request a delegate made besides its round replies, and what it cost.
+///
+/// It holds no provider and no model, because the driver does not hold them where these requests
+/// are charged, and it is never paired with an answer: a replay reads only lines whose `purpose` is
+/// `planner` or absent.
+pub fn spend_line(
+    at_ms: u64,
+    delegate: &str,
+    round: usize,
+    purpose: Spending,
+    spend: &Spend,
+) -> String {
+    let outcome = if spend.failed { "failed" } else { "answered" };
+    format!(
+        "{{\"v\":{VERSION},\"kind\":\"request\",\"at_ms\":{at_ms},\"delegate\":{},\"round\":{round},\"purpose\":\"{}\",\"outcome\":\"{outcome}\",\"tokens\":{},\"input_tokens\":{},\"output_tokens\":{}}}",
+        quoted(delegate),
+        purpose.word(),
+        spend.tokens,
+        spend.input_tokens,
+        spend.output_tokens,
     )
 }
 
@@ -367,8 +437,42 @@ mod tests {
 
         assert_eq!(
             line,
-            r#"{"v":1,"kind":"request","at_ms":1500,"delegate":"d1","round":1,"provider":"p","model":"m","outcome":"answered","tokens":30,"input_tokens":20,"output_tokens":10}"#
+            r#"{"v":1,"kind":"request","at_ms":1500,"delegate":"d1","round":1,"purpose":"planner","provider":"p","model":"m","outcome":"answered","tokens":30,"input_tokens":20,"output_tokens":10}"#
         );
+    }
+
+    /// Rejects a spend line that writes a different word for a purpose, leaves a count out, writes
+    /// a provider or a model it does not hold, or marks a failed request as answered.
+    #[test]
+    fn a_spend_line_holds_its_purpose_word_and_each_count() {
+        let spend = |failed| Spend {
+            tokens: 30,
+            input_tokens: 20,
+            output_tokens: 10,
+            failed,
+        };
+
+        assert_eq!(
+            spend_line(7, "d1.2", 3, Spending::Compaction, &spend(false)),
+            r#"{"v":1,"kind":"request","at_ms":7,"delegate":"d1.2","round":3,"purpose":"compaction","outcome":"answered","tokens":30,"input_tokens":20,"output_tokens":10}"#
+        );
+        assert!(
+            spend_line(7, "d1", 0, Spending::Check, &spend(true))
+                .contains(r#""purpose":"check","outcome":"failed""#)
+        );
+        for (purpose, word) in [
+            (Spending::Processor, "processor"),
+            (Spending::Server, "server"),
+            (Spending::Advisor, "advisor"),
+            (Spending::Image, "image"),
+        ] {
+            let line = spend_line(0, "d1", 0, purpose, &spend(false));
+            assert!(line.contains(&format!(r#""purpose":"{word}""#)), "{line}");
+            assert!(
+                !line.contains("provider") && !line.contains("\"model\""),
+                "{line}"
+            );
+        }
     }
 
     /// Rejects a line that leaves the time out, or writes the same time for every kind of line, or
