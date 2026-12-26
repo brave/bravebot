@@ -13023,8 +13023,10 @@ mod tests {
 
     /// A path whose directory `/add-dir` refuses as a credential location is not refused with
     /// `/add-dir` as the way to reach it, and no `request_path` can open it either. A read is left
-    /// the drop, and a write or a directory is offered nothing here. A path beside a credential
-    /// location is still offered the directory.
+    /// the drop, and a write or a directory is offered nothing here. A path that names the
+    /// credential location itself is told why, the same as one inside it, but offered no drop,
+    /// since a directory cannot be dropped. A path beside a credential location is still offered
+    /// the directory.
     ///
     /// The failure this rejects is choosing the remedy without asking the question
     /// [`Workspace::resolve_directory`] asks, which sends a person to a command that refuses the
@@ -13051,7 +13053,7 @@ mod tests {
                 .resolve(&named)
                 .expect_err("outside the workspace");
             let expected = if itself {
-                Remedy::Nothing
+                Remedy::CredentialItself
             } else {
                 Remedy::Credential
             };
@@ -13198,8 +13200,8 @@ mod tests {
             );
         }
 
-        // A name for the location itself is a directory, which cannot be dropped, so it is offered
-        // nothing.
+        // A name for the location itself is a directory, which cannot be dropped, so it is told
+        // the same reason as a path inside it but kept apart so no drop is ever offered for it.
         for location in &locations {
             let named = location.display().to_string();
             let error = workspace
@@ -13209,7 +13211,7 @@ mod tests {
                 matches!(
                     &error,
                     WorkspaceError::Escapes {
-                        remedy: Remedy::Nothing,
+                        remedy: Remedy::PersistenceItself,
                         ..
                     }
                 ),
@@ -13859,9 +13861,11 @@ mod tests {
     }
 
     /// TRUST-10, SANDBOX-18: a destination in a credential location is offered no directory, and
-    /// one naming the location itself is offered nothing.
+    /// one naming the location itself is told the same reason, kept apart so it is never offered
+    /// a drop.
     ///
-    /// The regression it rejects: `/add-dir` named for a directory it refuses to open.
+    /// The regression it rejects: `/add-dir` named for a directory it refuses to open, and the
+    /// location itself given the bare nothing remedy, which names no reason.
     #[test]
     fn a_redirection_into_a_credential_location_is_offered_no_directory() {
         let (home, project) = home_and_project("redirect-remedy-credential");
@@ -13876,7 +13880,7 @@ mod tests {
         );
         assert_eq!(
             destination_remedy(&workspace, &home.join(".ssh")),
-            Remedy::Nothing
+            Remedy::CredentialItself
         );
         let _ = std::fs::remove_dir_all(home.parent().expect("base"));
     }
