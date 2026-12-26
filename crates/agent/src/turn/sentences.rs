@@ -360,14 +360,19 @@ pub(super) fn run_advice(
             )
         }
         (true, _, ReadOutputIs::ByACheck) => {
-            let not_returned = match ((tool == "run" || tool == "job_output") && read_asked, bytes)
-            {
-                (false, _) => "",
-                (true, Some(bytes)) if bytes <= cap => {
+            let not_returned = match (tool, read_asked, bytes) {
+                ("run", false, _) => {
+                    " To have what a command prints come back in \
+                         the result that ran it, call run with read: \
+                         true."
+                }
+                (tool, true, Some(bytes))
+                    if (tool == "run" || tool == "job_output") && bytes <= cap =>
+                {
                     " Your read: true did not return it in this \
                      result, so read_output is the way to see it."
                 }
-                (true, _) => {
+                (tool, true, _) if tool == "run" || tool == "job_output" => {
                     " It is longer than a run's result may hold, so \
                      it was left out of this one. read_output is not \
                      held to that size and is the way to see all of \
@@ -376,6 +381,7 @@ pub(super) fn run_advice(
                      tail -n 100 or grep, stdin_ref set to the \
                      reference, and read: true."
                 }
+                _ => "",
             };
             format!(
                 "\n\nThis is about the command rather than about \
@@ -896,20 +902,40 @@ mod tests {
                 )
             );
         }
-        for (tool, asked) in [("run", false), ("job_output", false)] {
-            assert_eq!(
-                advice(
-                    true,
-                    false,
-                    ReadOutputIs::ByACheck,
-                    tool,
-                    asked,
-                    Some(1),
-                    10
-                ),
-                format!("{ABOUT}{DELEGATE} To read a file, use read_file.")
-            );
-        }
+    }
+
+    /// RUN-ADVICE-1 (brave/bravebot#5505): a check-answered run that did not ask to read is told
+    /// the same `read: true` route an unasked run already is, so it does not spend a separate
+    /// `read_output` round trip for what it could have gotten in the first result.
+    #[test]
+    fn a_check_answering_offers_the_read_flag_to_a_run_that_did_not_ask() {
+        assert_eq!(
+            advice(
+                true,
+                false,
+                ReadOutputIs::ByACheck,
+                "run",
+                false,
+                Some(1),
+                10
+            ),
+            format!(
+                "{ABOUT} To have what a command prints come back in the result that ran it, call run with read: true.{DELEGATE} To read a file, use read_file."
+            )
+        );
+        // job_output takes no `read` flag of its own, so it is not offered one.
+        assert_eq!(
+            advice(
+                true,
+                false,
+                ReadOutputIs::ByACheck,
+                "job_output",
+                false,
+                Some(1),
+                10
+            ),
+            format!("{ABOUT}{DELEGATE} To read a file, use read_file.")
+        );
     }
 
     #[test]
