@@ -769,4 +769,8 @@ fn a_pull_request_created_in_one_turn_is_linked_by_a_later_turns_command() {
         &["./gh pr view 4376"],
     );
     assert!(links(&unkept).is_empty(), "{:?}", links(&unkept));
+    assert_eq!(
+        unkept.awaited_link, None,
+        "a front end that keeps no links waits for nothing"
+    );
 }

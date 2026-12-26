@@ -4605,6 +4605,56 @@ fn a_link_recorded_in_a_turn_that_then_fails_still_leaves_the_turn() {
     assert_eq!(completed.decisions.links[0].url, issue);
 }
 
+/// PANEL-18: the wait for a link a command's creation leaves is handed back with the decisions
+/// however the turn ends, so a turn that creates a pull request and then has its next request
+/// refused still leaves the session waiting for the link.
+///
+/// The regression it rejects: handing the wait back only with an outcome that completed, which
+/// loses the wait of every turn that ends in an error.
+#[cfg(unix)]
+#[test]
+fn a_wait_for_a_link_created_in_a_turn_that_then_fails_still_leaves_the_turn() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new("await-link-then-failed");
+    let stub = scratch.path.join("gh");
+    std::fs::write(&stub, "#!/bin/sh\nexit 0\n").expect("write the stub");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+        .expect("make the stub executable");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_script(vec![
+        Served::Reply(tool_request(
+            "run",
+            &json!({"command": "./gh pr create --title x", "directory": "."}).to_string(),
+        )),
+        Served::Status(401),
+    ]);
+    let config = config_for(&endpoint);
+
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("open a pull request").keeping_links(true),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve_always()),
+        &mut bravebot_agent::IgnoreReports,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert!(completed.outcome.is_err(), "the turn was meant to fail");
+    assert_eq!(
+        completed.decisions.awaited_link,
+        Some(bravebot_agent::links::LinkKind::PullRequest),
+        "the wait for the pull request the turn created was lost"
+    );
+}
+
 /// And a turn nothing will ask again is offered nothing, whatever it was asked to watch. A
 /// one-shot run prints its reply and exits, and a session running a sentence this program wrote
 /// keeps no loop over it, so a wait asked for on either is discarded the moment the turn ends.
