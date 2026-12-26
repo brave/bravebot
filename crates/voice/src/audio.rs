@@ -14,8 +14,9 @@
 //! conversion code. A device that cannot be opened at that format fails the open with an
 //! [`AudioError`], and the session ends through [`crate::VoiceEvent::AudioUnavailable`] instead of
 //! pretending to listen. A device that stops working after the open is reported through
-//! [`AudioIO::failure`]. Only the system default microphone and speaker are used; no device is
-//! chosen by name.
+//! [`AudioIO::failure`]. The system default microphone and speaker are used unless the person
+//! names others with `voice.inputDevice` and `voice.outputDevice` ([`AudioDevices`], matched by
+//! [`crate::devices`]).
 //!
 //! Assistant audio goes through a [`crate::playback::PlaybackQueue`] that holds back the start of
 //! each stretch of audio until 100 ms of it is queued, so network jitter does not reach the
@@ -44,10 +45,15 @@ pub enum AudioError {
     LibraryUnavailable(String),
     /// A device that was open was removed, or kept failing.
     DeviceLost(String),
+    /// The system does not allow this program to use the microphone. Holds what the person can do.
+    PermissionDenied(String),
     /// Native audio is not implemented for this operating system.
     Unsupported,
     Config(String),
     Stream(String),
+    /// The microphone or speaker the person named in the voice settings cannot be used: no device
+    /// has that name, or several do. Holds what to change.
+    ChosenDevice(String),
 }
 
 impl fmt::Display for AudioError {
@@ -59,9 +65,18 @@ impl fmt::Display for AudioError {
                 write!(f, "the system audio library could not be loaded: {msg}")
             }
             Self::DeviceLost(msg) => write!(f, "the audio device stopped working: {msg}"),
+            Self::PermissionDenied(msg) => {
+                write!(f, "microphone access is not allowed: {msg}")
+            }
             Self::Unsupported => f.write_str("native audio is not available on this platform"),
             Self::Config(msg) => write!(f, "audio device configuration failed: {msg}"),
             Self::Stream(msg) => write!(f, "audio stream failed: {msg}"),
+            Self::ChosenDevice(msg) => {
+                write!(
+                    f,
+                    "the device named in the voice settings cannot be used: {msg}"
+                )
+            }
         }
     }
 }
@@ -76,6 +91,24 @@ impl std::error::Error for AudioError {}
 #[cfg(any(target_os = "linux", test))]
 pub(crate) const fn is_function_pointer_sized<T>() -> bool {
     std::mem::size_of::<T>() == std::mem::size_of::<*mut std::ffi::c_void>()
+}
+
+/// Keep the first failure for [`AudioIO::failure`].
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) fn record_failure(slot: &std::sync::Mutex<Option<AudioError>>, error: AudioError) {
+    if let Ok(mut held) = slot.lock() {
+        held.get_or_insert(error);
+    }
+}
+
+/// The devices a person asked for in the voice settings. A side left `None` uses the system
+/// default device, which is also what a name that is blank is read as.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AudioDevices {
+    /// `voice.inputDevice`: the microphone.
+    pub input: Option<String>,
+    /// `voice.outputDevice`: the speaker.
+    pub output: Option<String>,
 }
 
 /// Narrow interface for microphone input and speaker output at 24 kHz mono PCM16.
@@ -137,7 +170,7 @@ struct Unsupported(std::convert::Infallible);
     not(any(target_os = "macos", target_os = "windows", target_os = "linux"))
 ))]
 impl Unsupported {
-    fn open() -> Result<Self, AudioError> {
+    fn open(_devices: &AudioDevices) -> Result<Self, AudioError> {
         Err(AudioError::Unsupported)
     }
 }
@@ -174,8 +207,15 @@ pub type CpalAudio = NativeAudio;
 impl NativeAudio {
     /// Open the system default microphone and speaker streams at 24 kHz mono PCM16.
     pub fn open() -> Result<Self, AudioError> {
+        Self::open_with(&AudioDevices::default())
+    }
+
+    /// Open the microphone and speaker `devices` names, or the system default for a side it does
+    /// not name, at 24 kHz mono PCM16. A name no device has, or several have, is refused with
+    /// [`AudioError::ChosenDevice`] and the default device is not used in its place.
+    pub fn open_with(devices: &AudioDevices) -> Result<Self, AudioError> {
         Ok(Self {
-            inner: Backend::open()?,
+            inner: Backend::open(devices)?,
         })
     }
 }
@@ -270,7 +310,10 @@ mod tests {
     /// Rejects: an unsupported target that reports a missing device.
     #[test]
     fn a_target_with_no_backend_refuses_the_open_as_unsupported() {
-        assert!(matches!(Unsupported::open(), Err(AudioError::Unsupported)));
+        assert!(matches!(
+            Unsupported::open(&AudioDevices::default()),
+            Err(AudioError::Unsupported)
+        ));
         assert!(
             AudioError::Unsupported
                 .to_string()

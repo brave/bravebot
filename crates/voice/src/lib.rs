@@ -39,17 +39,24 @@ mod audio_macos;
 )]
 mod audio_windows;
 pub mod config;
+mod devices;
+#[cfg(any(target_os = "macos", test))]
+mod health;
 mod heard;
 pub mod openai;
 pub(crate) mod playback;
 pub mod provider;
 pub(crate) mod queue;
 mod reply;
+#[cfg(any(target_os = "macos", test))]
+mod ring;
 pub mod session;
 #[cfg(any(target_os = "windows", test))]
 mod wave_buffer;
 
-pub use audio::{AudioError, AudioIO, CpalAudio, NativeAudio, NullAudio, SAMPLE_RATE};
+pub use audio::{
+    AudioDevices, AudioError, AudioIO, CpalAudio, NativeAudio, NullAudio, SAMPLE_RATE,
+};
 pub use config::{
     VoiceConfig, VoiceConfigError, VoiceProviderKind, provider_in, resolve_voice_config,
     resolve_voice_config_in,

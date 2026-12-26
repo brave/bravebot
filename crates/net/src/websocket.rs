@@ -3574,18 +3574,17 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (mut tcp, _) = listener.accept().unwrap();
-            // A handshake record that states 16384 bytes, then one byte every 20 ms.
-            let mut sent = 0usize;
+            // A handshake record that states 16384 bytes, then one byte every 20 ms until the
+            // client closes the connection. Returns whether the client closed it.
             let started = Instant::now();
             tcp.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]).unwrap();
             while started.elapsed() < Duration::from_secs(30) {
                 std::thread::sleep(Duration::from_millis(20));
                 if tcp.write_all(&[0]).is_err() {
-                    break;
+                    return true;
                 }
-                sent += 1;
             }
-            sent
+            false
         });
         let mut sink = bravebot_core::event::NullSink;
         let mut policy = fetch_policy(&mut sink);
@@ -3608,13 +3607,17 @@ mod tests {
         };
         assert!(message.contains("not complete within"), "{message}");
         assert!(
+            elapsed >= Duration::from_millis(400),
+            "the handshake was refused after {elapsed:?}, before its deadline of 400 ms"
+        );
+        assert!(
             elapsed < Duration::from_secs(3),
             "the handshake took {elapsed:?} against a deadline of 400 ms"
         );
-        let sent = server.join().unwrap();
+        let closed_by_client = server.join().unwrap();
         assert!(
-            sent >= 5,
-            "the peer sent {sent} bytes, too few to show a dribble was cut off"
+            closed_by_client,
+            "the client left the connection open after it gave up on the handshake"
         );
     }
 

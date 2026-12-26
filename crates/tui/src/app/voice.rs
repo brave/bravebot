@@ -1039,6 +1039,10 @@ mod tests {
             transcription_model: "gpt-4o-mini-transcribe".to_string(),
             api_key: bravebot_config::Secret::new("sk-tui-test-key"),
             instructions: "delegate tools".to_string(),
+            noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+            half_duplex: false,
+            input_device: None,
+            output_device: None,
         }
     }
 

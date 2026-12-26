@@ -1,7 +1,7 @@
 //! Voice session controller: coordinates audio I/O, the realtime provider, barge-in, transcript
 //! events, and delegated task handoffs to bravebot's planner.
 
-use crate::audio::{AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
+use crate::audio::{AudioDevices, AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
 use crate::config::{VoiceConfig, VoiceProviderKind};
 use crate::heard::{Due, Said, Talk};
 use crate::openai::OpenAiRealtime;
@@ -328,8 +328,12 @@ impl VoiceHandle {
         permissions: Permissions,
         sink: S,
     ) -> Self {
-        Self::start_live_with(config, permissions, sink, || {
-            CpalAudio::open().map(|audio| Box::new(audio) as Box<dyn AudioIO>)
+        let devices = AudioDevices {
+            input: config.input_device.clone(),
+            output: config.output_device.clone(),
+        };
+        Self::start_live_with(config, permissions, sink, move || {
+            CpalAudio::open_with(&devices).map(|audio| Box::new(audio) as Box<dyn AudioIO>)
         })
     }
 
@@ -362,6 +366,7 @@ impl VoiceHandle {
     {
         let model = config.model.clone();
         let voice = config.voice.clone();
+        let half_duplex = config.half_duplex;
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
         let (cmd_rx, event_tx) = (Arc::clone(&commands), Arc::clone(&events));
@@ -403,6 +408,7 @@ impl VoiceHandle {
                         connect: &mut connect,
                         backoff,
                     }),
+                    half_duplex,
                 );
             })
             .ok();
@@ -426,6 +432,27 @@ impl VoiceHandle {
         Self::start_with_trail(provider, audio, model, voice, NullSink)
     }
 
+    /// [`VoiceHandle::start_with`] with half duplex as `half_duplex` says: while the assistant
+    /// speaks, the microphone is not sent to the provider ([`VoiceConfig::half_duplex`]).
+    pub fn start_with_half_duplex(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+        half_duplex: bool,
+    ) -> Self {
+        Self::start_gated(
+            provider,
+            audio,
+            model,
+            voice,
+            task_result_plan(),
+            NullSink,
+            None,
+            half_duplex,
+        )
+    }
+
     /// Like [`VoiceHandle::start_with`], recording the session's gate decisions to `sink`.
     pub fn start_with_trail<S: Sink + Send + 'static>(
         provider: Box<dyn VoiceProvider>,
@@ -442,6 +469,7 @@ impl VoiceHandle {
             task_result_plan(),
             sink,
             None,
+            false,
         )
     }
 
@@ -465,9 +493,14 @@ impl VoiceHandle {
             task_result_plan(),
             sink,
             Some((reconnect, backoff)),
+            false,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the one constructor every start function ends in"
+    )]
     fn start_gated<S: Sink + Send + 'static>(
         provider: Box<dyn VoiceProvider>,
         audio: Box<dyn AudioIO>,
@@ -476,6 +509,7 @@ impl VoiceHandle {
         plan: ReleasePlan,
         mut sink: S,
         reconnect: Option<(Reconnect, Backoff)>,
+        half_duplex: bool,
     ) -> Self {
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
@@ -497,6 +531,7 @@ impl VoiceHandle {
                     plan,
                     &mut sink,
                     reconnecting,
+                    half_duplex,
                 );
             })
             .ok();
@@ -587,6 +622,10 @@ fn emit_state(event_tx: &Events, current: &mut VoiceState, next: VoiceState) {
 #[expect(
     clippy::too_many_arguments,
     reason = "the loop's own state, passed on rather than bundled in a type used once"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match with an arm for each provider event"
 )]
 fn handle_provider_event(
     event: ProviderEvent,
@@ -697,6 +736,14 @@ fn handle_provider_event(
         }
         ProviderEvent::CancelRequested { call_id } => {
             event_tx.send(VoiceEvent::CancelTask { call_id });
+        }
+        ProviderEvent::SilenceRequested { call_id } => {
+            // The call is answered at once and no response is requested, so the model stays
+            // silent. It is not held for a quiet moment as a task's result is: an output added to
+            // the conversation asks for nothing, and the answer carries no content.
+            if let Err(err) = provider.send(ClientCommand::AnswerSilently { call_id }) {
+                event_tx.send(VoiceEvent::Error(err.to_string()));
+            }
         }
         ProviderEvent::Error(message) => {
             event_tx.send(VoiceEvent::Error(message));
@@ -832,6 +879,10 @@ pub const TASK_RESULT_LOST: &str =
     "A task finished after the voice connection was replaced, so its result was not spoken.";
 
 #[expect(clippy::too_many_lines, reason = "one loop of one voice session")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the one loop every start function ends in"
+)]
 fn run_voice_loop<S: Sink>(
     mut provider: Box<dyn VoiceProvider>,
     mut audio: Box<dyn AudioIO>,
@@ -840,6 +891,7 @@ fn run_voice_loop<S: Sink>(
     plan: ReleasePlan,
     sink: &mut S,
     reconnecting: Option<Reconnecting<'_>>,
+    half_duplex: bool,
 ) {
     // The policy lives as long as the session so the trail holds every release. Routing is
     // never read here: the voice session sends no effect that content could steer. Beginning
@@ -933,10 +985,14 @@ fn run_voice_loop<S: Sink>(
         }
 
         // 2. Capture and forward microphone audio unless muted. It is forwarded while a delegated
-        // task runs, so the person can steer or cancel it by voice.
+        // task runs, so the person can steer or cancel it by voice. With half duplex on, it is also
+        // withheld while the assistant speaks, in the state and for as long as the speaker still
+        // plays what was queued, so the service does not hear the assistant's own voice. The
+        // service then cannot hear the person either, which ends barge-in by voice.
         let mut did_work = false;
-        if muted {
-            // Discard any residual captured audio while muted.
+        if muted || (half_duplex && (state == VoiceState::Speaking || audio.pending_playback() > 0))
+        {
+            // Discard any residual captured audio while muted or gated.
             mic_buf.clear();
             let mut discard = Vec::new();
             audio.drain_mic(&mut discard);
@@ -1431,6 +1487,202 @@ mod tests {
         );
     }
 
+    /// An audio device whose speaker never finishes what it was handed, and whose microphone
+    /// holds the samples a test puts in `mic`. `queued` is shared so a test can say the speaker
+    /// has finished playing.
+    struct EchoAudio {
+        mic: Arc<Mutex<Vec<i16>>>,
+        queued: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl AudioIO for EchoAudio {
+        fn drain_mic(&mut self, out: &mut Vec<i16>) {
+            out.append(&mut self.mic.lock().unwrap());
+        }
+
+        fn queue_playback(&mut self, samples: &[i16]) {
+            self.queued.fetch_add(samples.len(), Ordering::SeqCst);
+        }
+
+        fn clear_playback(&mut self) {
+            self.queued.store(0, Ordering::SeqCst);
+        }
+
+        fn pending_playback(&self) -> usize {
+            self.queued.load(Ordering::SeqCst)
+        }
+
+        fn set_muted(&mut self, _muted: bool) {}
+    }
+
+    /// Put `samples` in the shared microphone and wait until the session has taken them, which is
+    /// the end of the pass that read them, then do it once more so the pass that read the first
+    /// batch has finished sending or discarding it. Fails with `what` at the deadline.
+    fn wait_until_microphone_is_read(mic: &Mutex<Vec<i16>>, samples: usize, what: &str) {
+        for _ in 0..2 {
+            mic.lock().unwrap().extend(vec![5_i16; samples]);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !mic.lock().unwrap().is_empty() {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    /// Whether microphone audio captured while the assistant speaks reaches the provider, for a
+    /// session started with `half_duplex`.
+    fn microphone_reaches_the_provider_while_speaking(half_duplex: bool) -> bool {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mic = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with_half_duplex(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([created("r1"), audio("r1", "item_1", 64)]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(EchoAudio {
+                mic: Arc::clone(&mic),
+                queued: Arc::default(),
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            half_duplex,
+        );
+        drain_until(&handle, |e| {
+            *e == VoiceEvent::StateChanged(VoiceState::Speaking)
+        });
+        mic.lock().unwrap().extend([5_i16; 64]);
+        let deadline =
+            std::time::Instant::now() + Duration::from_secs(if half_duplex { 1 } else { 5 });
+        let mut reached = false;
+        while !reached && std::time::Instant::now() < deadline {
+            reached = sent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(samples) if samples.len() == 64));
+            thread::sleep(Duration::from_millis(5));
+        }
+        handle.stop_and_join();
+        reached
+    }
+
+    /// With half duplex on, microphone audio captured while the assistant speaks is not sent to the
+    /// provider, and with it off the same audio is sent, so the person can still interrupt.
+    ///
+    /// Rejects a loop that ignores the setting and always forwards the microphone, which lets the
+    /// assistant's own voice from the speakers reach the service, and one that always withholds it,
+    /// which ends interrupting by voice for a person who did not choose that.
+    #[test]
+    fn half_duplex_withholds_the_microphone_while_the_assistant_speaks() {
+        assert!(
+            microphone_reaches_the_provider_while_speaking(false),
+            "the microphone was withheld with half duplex off"
+        );
+        assert!(
+            !microphone_reaches_the_provider_while_speaking(true),
+            "the microphone was sent while the assistant spoke with half duplex on"
+        );
+    }
+
+    /// With half duplex on, microphone audio captured after the reply has ended, while the speaker
+    /// still plays what was queued, is not sent to the provider.
+    ///
+    /// Rejects a gate that looks only at the state, which opens the microphone as soon as the
+    /// provider reports the reply done, while the speaker is still playing its tail. Once the
+    /// speaker has played everything, the same session sends the microphone.
+    #[test]
+    fn half_duplex_withholds_the_microphone_while_queued_playback_remains() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mic = Arc::new(Mutex::new(Vec::new()));
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut handle = VoiceHandle::start_with_half_duplex(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([
+                    created("r1"),
+                    audio("r1", "item_1", 64),
+                    ProviderEvent::AssistantAudioDone,
+                ]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(EchoAudio {
+                mic: Arc::clone(&mic),
+                queued: Arc::clone(&queued),
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            true,
+        );
+        let events = drain_until(&handle, |e| {
+            *e == VoiceEvent::StateChanged(VoiceState::Listening)
+        });
+        assert!(
+            events.contains(&VoiceEvent::StateChanged(VoiceState::Speaking))
+                && events.last() == Some(&VoiceEvent::StateChanged(VoiceState::Listening)),
+            "the session did not go from Speaking to Listening: {events:?}"
+        );
+        assert!(
+            queued.load(Ordering::SeqCst) > 0,
+            "the speaker was not handed any audio"
+        );
+        wait_until_microphone_is_read(
+            &mic,
+            64,
+            "the session did not read the microphone while queued playback remained",
+        );
+        assert!(
+            !sent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(_))),
+            "the microphone was sent while queued playback remained"
+        );
+
+        // The speaker has played what it was handed, so the same session forwards the microphone.
+        queued.store(0, Ordering::SeqCst);
+        mic.lock().unwrap().extend([5_i16; 64]);
+        wait_until_sent(
+            &sent,
+            |c| matches!(c, ClientCommand::SendAudio(samples) if samples.len() == 64),
+            "the microphone was not sent after the queued playback was played",
+        );
+        handle.stop_and_join();
+    }
+
+    /// A `remain_silent` call is answered with one function call output and nothing else: no
+    /// request for a spoken reply, no status sentence and no delegated task.
+    ///
+    /// Rejects a loop that answers it as a task result (`SendToolResult`, which asks for a response
+    /// and so makes the model speak) or that leaves the call unanswered.
+    #[test]
+    fn a_remain_silent_call_is_answered_without_a_spoken_reply() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([ProviderEvent::SilenceRequested {
+                    call_id: "call_s".to_string(),
+                }]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sent.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        // The loop would send a result or a sentence within a few passes, so wait past them.
+        thread::sleep(Duration::from_millis(300));
+        handle.stop_and_join();
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [ClientCommand::AnswerSilently {
+                call_id: "call_s".to_string()
+            }]
+        );
+    }
+
     /// Microphone audio of a person speaking while a delegated task runs goes to the provider, so
     /// the person can steer or cancel the task by voice, and a muted microphone sends none.
     ///
@@ -1766,6 +2018,7 @@ mod tests {
             plan,
             trail.clone(),
             None,
+            false,
         );
         drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
         handle.complete_task("call_9".to_string(), summary.to_string());
@@ -1892,6 +2145,10 @@ mod tests {
             transcription_model: "gpt-4o-mini-transcribe".to_string(),
             api_key: bravebot_config::Secret::new("sk-unused"),
             instructions: "x".to_string(),
+            noise_reduction: crate::config::NoiseReduction::NearField,
+            half_duplex: false,
+            input_device: None,
+            output_device: None,
         };
         let mut handle =
             VoiceHandle::start_live_with(config, Permissions::default(), NullSink, || {
@@ -1915,6 +2172,53 @@ mod tests {
             ]
         );
         handle.stop_and_join();
+    }
+
+    /// A microphone the system does not allow ends the session as unavailable before it has
+    /// listened, with the refusal and where to change it, and the session continues as text.
+    ///
+    /// Rejects: a session that treats a refused open as success and shows "listening" over a
+    /// microphone that delivers silence, and a refusal that reaches the person as a generic error
+    /// and not as the unavailable-audio message.
+    #[test]
+    fn a_refused_microphone_ends_the_session_as_unavailable_without_listening() {
+        let config = VoiceConfig {
+            provider: crate::config::VoiceProviderKind::OpenAiRealtime,
+            endpoint: "ws://127.0.0.1:9/realtime".to_string(),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: bravebot_config::Secret::new("sk-unused"),
+            instructions: "x".to_string(),
+            noise_reduction: crate::config::NoiseReduction::NearField,
+            half_duplex: false,
+            input_device: None,
+            output_device: None,
+        };
+        let mut handle =
+            VoiceHandle::start_live_with(config, Permissions::default(), NullSink, || {
+                crate::health::microphone_access(2)
+                    .map(|()| Box::new(NullAudio::default()) as Box<dyn AudioIO>)
+            });
+
+        let events = every_event_until_stopped(&handle);
+        handle.stop_and_join();
+
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                VoiceEvent::AudioUnavailable(message)
+                    if message.contains("not allowed") && message.contains("System Settings")
+            )),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, VoiceEvent::StateChanged(VoiceState::Listening))),
+            "{events:?}"
+        );
+        assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
     }
 
     /// A device that is lost while the session runs ends it with the device's failure, after the
