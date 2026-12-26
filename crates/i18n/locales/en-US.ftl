@@ -6606,9 +6606,9 @@ delegate-rounds-not-a-count = { $definition } was skipped: its rounds must be a 
 # A definition's budget line is not a count of tokens above zero, so the file did not load. The
 # definition is its file's path. "budget" is the key and stays as it is.
 delegate-budget-not-a-count = { $definition } was skipped: its budget must be a count of tokens above zero, such as 500k or 2m
-# A definition's answer line is not a shape the result-shape grammar reads, so the file did not
-# load. The definition is its file's path. "answer" is the key and stays as it is.
-delegate-answer-not-a-shape = { $definition } was skipped: its answer must be a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
+# A definition's answer line is not a shape the result-shape grammar reads, so the definition loaded
+# with no answer shape. The definition is its file's path. "answer" is the key and stays as it is.
+delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its answer line is not a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
 # A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) declared an
 # answer shape, so the file did not load. The definition is its file's path. "answer" and the path
 # are typed and stay as they are.

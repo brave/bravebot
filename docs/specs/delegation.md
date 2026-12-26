@@ -3231,7 +3231,9 @@ reach no record the planner or the trail reads as content.
 A definition file may hold the key `answer`, whose value is one shape in the grammar of
 [SERVERS-33](mcp-servers.md#SERVERS-33): an object of field names, each an enum, a number or integer
 in a range, a boolean, an id, or a short list of these. The driver keeps the canonical text of the
-shape on the definition. A value the grammar cannot read refuses the file, with a notice naming it.
+shape on the definition. A value the grammar cannot read keeps no shape: the definition still loads,
+as it did while `answer` was a key nothing read, and a notice names the file and says it loaded with
+no answer shape.
 A shape is read only from a definition in `~/.bravebot/agents`. A definition from a plugin or from
 the project's `.bravebot/agents` that declares one is not loaded, and the notice says the shape is
 read only from the person's own directory. A later definition of the same name that declares no
@@ -3277,7 +3279,7 @@ The turn that asks a delegate for such an answer is [DELEGATE-66](#DELEGATE-66).
 `verified-by: bravebot_agent::delegate::a_delegate_that_met_untrusted_content_gets_only_the_readers_text_back_and_stays_private`
 `verified-by: bravebot_agent::turn::two_answers_that_do_not_fit_give_the_caller_one_fixed_sentence_and_are_each_counted`
 `verified-by: bravebot_agent::agents::an_answer_line_is_read_as_the_canonical_text_of_its_shape`
-`verified-by: bravebot_agent::agents::an_answer_line_that_is_not_a_shape_is_not_a_definition`
+`verified-by: bravebot_agent::agents::an_answer_line_that_is_not_a_shape_loads_the_definition_with_no_shape_and_a_notice`
 `verified-by: bravebot_agent::agents::an_answer_shape_from_a_file_that_is_not_the_persons_is_refused`
 `verified-by: bravebot_agent::agents::a_project_definition_that_declares_an_answer_shape_is_not_discovered`
 `verified-by: bravebot_agent::plugin_sources::a_plugin_definition_that_declares_an_answer_shape_is_refused`

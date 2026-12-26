@@ -4668,7 +4668,7 @@ delegate-rounds-not-a-count =
 delegate-budget-not-a-count =
     { $definition } a été ignoré : son budget (budget) doit être un nombre de jetons supérieur à zéro, comme 500k ou 2m
 delegate-answer-not-a-shape =
-    { $definition } a été ignoré : sa réponse (answer) doit être une forme de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
+    { $definition } a été chargé sans forme de réponse : sa ligne de réponse (answer) n'est pas une forme de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
 delegate-answer-not-owned =
     { $definition } a été ignoré : une forme de réponse (answer) n'est lue que d'une définition dans ~/.bravebot/agents
 delegate-answer-names-no-definition =

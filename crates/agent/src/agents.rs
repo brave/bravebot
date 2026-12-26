@@ -105,6 +105,9 @@ enum Read {
         no_effort: Option<String>,
         /// The `writes:` patterns that cannot be read, as the file wrote them.
         unread_writes: Vec<String>,
+        /// Whether an `answer:` line was written that the shape grammar cannot read. The
+        /// definition loads with no shape (DELEGATE-65).
+        answer_not_a_shape: bool,
     },
     /// Not a definition at all: no `name`, so nothing claimed to be one.
     ///
@@ -120,9 +123,6 @@ enum Read {
     NotACount,
     /// A definition whose `budget:` is not a count of tokens above zero, which is also not loaded.
     NotABudget,
-    /// A definition whose `answer:` is not a shape the SERVERS-33 grammar reads, which is also not
-    /// loaded (DELEGATE-65).
-    NotAShape,
     /// A definition declaring an `answer:` shape in a file that is not the person's own: a
     /// plugin's or the project's (DELEGATE-65). Not loaded, since the shape decides what of a
     /// delegate's answer is released and only the person may decide that.
@@ -266,18 +266,20 @@ fn read_definition(text: &str, origin: &str) -> Read {
     }
 
     // The shape its delegate's answer is read by (DELEGATE-65), kept as the canonical text the
-    // reader is given. Refused whole where the grammar cannot read it, for the reason `rounds:` is:
-    // its author believes the shape is in force. Whether the file may declare one at all is decided
-    // by where it was read, in `owned_only`.
+    // reader is given. A line the grammar cannot read keeps no shape and the definition still
+    // loads, as it did while `answer` was a key nothing read, and the line is said back to whoever
+    // wrote it. Whether the file may declare one at all is decided by where it was read, in
+    // `owned_only`.
+    let mut answer_not_a_shape = false;
     if let Some(written) = declared
         .get("answer")
         .map(|a| a.trim())
         .filter(|a| !a.is_empty())
     {
-        let Ok(shape) = bravebot_config::shape::Shape::parse_text(written) else {
-            return Read::NotAShape;
-        };
-        definition = definition.with_answer(shape.to_value().to_string());
+        match bravebot_config::shape::Shape::parse_text(written) {
+            Ok(shape) => definition = definition.with_answer(shape.to_value().to_string()),
+            Err(_) => answer_not_a_shape = true,
+        }
     }
 
     // `project` and `local` are one file here, since whether it is committed is the person's to
@@ -332,6 +334,7 @@ fn read_definition(text: &str, origin: &str) -> Read {
         no_checkout,
         no_effort,
         unread_writes,
+        answer_not_a_shape,
     }
 }
 
@@ -1009,6 +1012,7 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             no_checkout,
             no_effort,
             unread_writes,
+            answer_not_a_shape,
         } => {
             if declares_servers {
                 notices.push(Notice::from_message(t!(
@@ -1057,6 +1061,12 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
                     levels = Effort::ALL.map(Effort::as_str).join(", ")
                 )));
             }
+            if answer_not_a_shape {
+                notices.push(Notice::from_message(t!(
+                    delegate_answer_not_a_shape,
+                    definition = origin
+                )));
+            }
             if !unread_writes.is_empty() {
                 notices.push(Notice::from_message(t!(
                     delegate_writes_not_read,
@@ -1079,7 +1089,7 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             }
         }
         Read::NotOne => return,
-        refused @ (Read::NotACount | Read::NotABudget | Read::NotAShape | Read::AnswerNotOwned) => {
+        refused @ (Read::NotACount | Read::NotABudget | Read::AnswerNotOwned) => {
             notices.extend(refusal(&refused, origin).map(Notice::from_message));
             return;
         }
@@ -1093,7 +1103,6 @@ fn refusal(read: &Read, origin: &str) -> Option<String> {
     match read {
         Read::NotACount => Some(t!(delegate_rounds_not_a_count, definition = origin)),
         Read::NotABudget => Some(t!(delegate_budget_not_a_count, definition = origin)),
-        Read::NotAShape => Some(t!(delegate_answer_not_a_shape, definition = origin)),
         Read::AnswerNotOwned => Some(t!(delegate_answer_not_owned, definition = origin)),
         _ => None,
     }
@@ -1704,7 +1713,6 @@ mod tests {
             Read::NotOne => panic!("not read as a definition at all"),
             Read::NotACount => panic!("skipped: its rounds are not a count"),
             Read::NotABudget => panic!("skipped: its budget is not a count of tokens"),
-            Read::NotAShape => panic!("skipped: its answer is not a shape"),
             Read::AnswerNotOwned => panic!("skipped: its answer shape is not the person's"),
             Read::Skipped(why) => panic!("skipped: {why}"),
         }
@@ -2495,11 +2503,17 @@ mod tests {
         assert_eq!(read("answer:\n").answer(), None);
     }
 
-    /// DELEGATE-65. An `answer:` line the grammar cannot read refuses the file, with a notice
-    /// naming it, since its author believes the shape is in force. Rejects a reader that loads the
-    /// definition with no shape in place of the one written.
+    /// DELEGATE-65. An `answer:` line the grammar cannot read keeps no shape and the definition
+    /// still loads, as it did while `answer` was a key nothing read, with a notice naming the file.
+    /// Rejects a reader that drops the definition, one that keeps the written text as a shape, and
+    /// one that loads it without saying so.
     #[test]
-    fn an_answer_line_that_is_not_a_shape_is_not_a_definition() {
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    fn an_answer_line_that_is_not_a_shape_loads_the_definition_with_no_shape_and_a_notice() {
         for written in [
             "free text",
             "{}",
@@ -2511,10 +2525,16 @@ mod tests {
             let text = format!(
                 "---\nname: verdict\ndescription: d\nkind: reader\nanswer: '{written}'\n---\n"
             );
-            assert!(
-                matches!(read_definition(&text, "test"), Read::NotAShape),
-                "'{written}' was read as a shape"
-            );
+            let Read::Definition {
+                definition,
+                answer_not_a_shape,
+                ..
+            } = read_definition(&text, "test")
+            else {
+                panic!("'{written}' dropped the definition");
+            };
+            assert!(answer_not_a_shape, "'{written}' was read as a shape");
+            assert_eq!(definition.answer(), None, "'{written}' kept as a shape");
         }
         let mut definitions = Definitions::default();
         let mut notices = Vec::new();
@@ -2527,14 +2547,15 @@ mod tests {
             &mut definitions,
             &mut notices,
         );
-        assert!(definitions.get("verdict").is_none());
+        let loaded = definitions.get("verdict").expect("the definition loads");
+        assert_eq!(loaded.answer(), None);
         let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
         assert_eq!(
             said,
             [
-                "~/.bravebot/agents/verdict.md was skipped: its answer must be a shape of fields, \
-                 each an enum, a number or integer in a range, a boolean, an id, or a short list \
-                 of these"
+                "~/.bravebot/agents/verdict.md loaded with no answer shape: its answer line is not \
+                 a shape of fields, each an enum, a number or integer in a range, a boolean, an \
+                 id, or a short list of these"
             ]
         );
     }
