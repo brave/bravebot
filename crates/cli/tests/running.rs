@@ -29813,6 +29813,7 @@ fn an_output_schema_that_cannot_be_honoured_is_refused_before_the_run() {
 /// flag or the file, and no request reaches the gateway.
 /// Rejects a run that reports the complaint and goes on, which would run the definition unshaped.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_answer_shape_that_cannot_be_used_is_refused_before_the_run() {
     let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
     let scratch =
