@@ -1414,6 +1414,7 @@ measurement shows it is common.
 `verified-by: bravebot_agent::turn::a_delegates_model_request_is_reported_with_the_delegate_that_made_it`
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked`
 `verified-by: bravebot_agent::tools::tests::delegate_refusal::a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_denial`
+`verified-by: bravebot_agent::tools::tests::delegate_refusal::a_name_no_tool_has_is_told_so_rather_than_refused_as_one_a_kind_may_not_call`
 `verified-by: bravebot_agent::delegate_tool_limit::a_delegate_may_not_call_a_tool_the_command_line_took_away`
 `verified-by: bravebot_agent::turn::a_delegates_inherited_system_message_is_its_parents_without_the_kept_facts_block`
 `verified-by: bravebot_agent::turn::a_delegates_kind_body_and_limits_come_after_the_shared_part`
