@@ -336,11 +336,7 @@ mod tests {
         let deadline = Instant::now() + limit;
         let mut seen = 0usize;
         let mut out = [0i16; 5];
-        while seen < TOTAL {
-            if Instant::now() >= deadline {
-                stop.store(true, Ordering::Relaxed);
-                panic!("the reader saw {seen} of {TOTAL} samples after {limit:?}");
-            }
+        while seen < TOTAL && Instant::now() < deadline {
             let count = ring.pop_into(&mut out);
             for sample in &out[..count] {
                 assert_eq!(*sample, i16::try_from(seen % 30_000).unwrap_or(0), "{seen}");
@@ -348,7 +344,12 @@ mod tests {
             }
             thread::yield_now();
         }
+        stop.store(true, Ordering::Relaxed);
         writer.join().unwrap();
+        assert_eq!(
+            seen, TOTAL,
+            "the reader saw {seen} of {TOTAL} samples after {limit:?}"
+        );
         assert_eq!(ring.len(), 0);
     }
 }
