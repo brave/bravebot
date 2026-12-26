@@ -2282,6 +2282,10 @@ fn fire_compacted<R: Reporter>(
     clippy::too_many_arguments,
     reason = "the arguments are the turn's collaborators, its spend and step counters, the compaction flag and the hooks"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the steps of one compaction share the turn's counters and are read in order"
+)]
 pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     config: &Config,
     egress: &Egress,
