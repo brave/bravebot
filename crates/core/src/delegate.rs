@@ -374,6 +374,14 @@ pub struct Definition {
     /// than taken over, since a figure only restricts and a later definition may lower it and
     /// may not take it away.
     budget: Option<u64>,
+    /// The shape its delegate's answer is read by, as the canonical text of one shape in the
+    /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-65).
+    ///
+    /// `None` is no shape, and no answer of its delegate is released by one. Read only from a
+    /// definition in the person's own directory, which is decided where the file is read. Kept by
+    /// a later definition of the same name that declares none, so a later source cannot take away
+    /// the shape the person wrote.
+    answer: Option<String>,
     /// Whether a run under it keeps a memory, a file in the working directory named after it.
     ///
     /// Set only for a name a path segment can be made of, which is decided where the file is read.
@@ -426,6 +434,7 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            answer: None,
             memory: false,
             checkout: false,
             writes: Vec::new(),
@@ -456,6 +465,7 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            answer: None,
             memory: false,
             checkout: false,
             writes: Vec::new(),
@@ -584,6 +594,19 @@ impl Definition {
     /// Hold its delegate to this many tokens, beyond which it loses its tools and answers.
     pub fn with_budget(mut self, tokens: u64) -> Self {
         self.budget = Some(tokens);
+        self
+    }
+
+    /// The canonical text of the shape its delegate's answer is read by, where the person's own
+    /// definition declared one (DELEGATE-65).
+    pub fn answer(&self) -> Option<&str> {
+        self.answer.as_deref()
+    }
+
+    /// Read its delegate's answer by this shape, the canonical text of one shape in the SERVERS-33
+    /// grammar. The caller has read the shape and held it to a definition of the person's own.
+    pub fn with_answer(mut self, shape: impl Into<String>) -> Self {
+        self.answer = Some(shape.into());
         self
     }
 
@@ -962,6 +985,9 @@ impl Definitions {
             (Some(asked), Some(held)) => Some(asked.min(held)),
             (asked, held) => asked.or(held),
         };
+        if definition.answer.is_none() {
+            definition.answer = existing.answer.take();
+        }
         definition.kind = loaded;
         definition.writes = writes;
         definition.tools = tools;
@@ -1053,6 +1079,21 @@ impl Definitions {
     /// a path or a table key, so a name naming a traversal or a capability matches nothing.
     pub fn get(&self, name: &str) -> Option<&Definition> {
         self.entries.iter().find(|entry| entry.name == name)
+    }
+
+    /// Give the definition `name` selects the answer shape the person declared for it on the
+    /// command line (DELEGATE-65, CLI-45), replacing any its file declared. Returns whether a
+    /// definition of that name is in the set. The shape is the canonical text of one the SERVERS-33
+    /// grammar read; the name and the shape come from the person's own command line, never from a
+    /// call's arguments.
+    pub fn declare_answer(&mut self, name: &str, shape: &str) -> bool {
+        match self.entries.iter_mut().find(|entry| entry.name == name) {
+            Some(entry) => {
+                entry.answer = Some(shape.to_string());
+                true
+            }
+            None => false,
+        }
     }
 
     /// Every name, in the order the planner is told about them.
@@ -1524,6 +1565,9 @@ pub struct DelegateSpec {
     /// Whether the definition that selected it gives it a checkout of its own, whatever the call
     /// asked.
     checkout: bool,
+    /// The shape its definition gives its answer, as canonical text, where it gives one. Such a
+    /// delegate is one request with no tools and no servers (DELEGATE-66).
+    answer: Option<String>,
     /// The limits on the files it may write, read by the run that started it: those of every
     /// delegate above it and those of its own definition (DELEGATE-28).
     writes: Vec<Permissions>,
@@ -1579,6 +1623,7 @@ impl DelegateSpec {
             prompt: definition.prompt().to_string(),
             memory: definition.keeps_memory(),
             checkout: definition.asks_for_checkout(),
+            answer: definition.answer().map(str::to_string),
             writes: Vec::new(),
             task: task.into(),
             capabilities,
@@ -1751,6 +1796,13 @@ impl DelegateSpec {
     /// without one.
     pub fn asks_for_checkout(&self) -> bool {
         self.checkout
+    }
+
+    /// The shape its definition gives its answer, where it gives one: the canonical text the
+    /// shape gate reads the answer against (DELEGATE-65). A delegate with one is a single request
+    /// that holds no tools and no servers (DELEGATE-66).
+    pub fn answer(&self) -> Option<&str> {
+        self.answer.as_deref()
     }
 
     /// The delegate's name in the audit trail. Driver-minted, never derived from content.
@@ -3593,6 +3645,49 @@ mod tests {
                 .len(),
             2,
             "a repeated limit was kept twice"
+        );
+    }
+
+    /// DELEGATE-65: a later definition of the same name that declares no answer shape keeps the
+    /// one the person wrote, so a project or plugin file of that name cannot take the shape away
+    /// and leave a delegate whose answer is released whole.
+    ///
+    /// Rejects: a merge that takes the later definition's absent shape in place of the earlier one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_take_an_answer_shape_away() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("grader", "home", Kind::Reader, None, "", "~/a.md")
+                .with_answer("{\"verdict\":[\"pass\",\"fail\"]}"),
+        );
+
+        definitions.insert(Definition::from_file(
+            "grader",
+            "project",
+            Kind::Reader,
+            None,
+            "",
+            ".b.md",
+        ));
+        assert_eq!(
+            definitions.get("grader").expect("selectable").answer(),
+            Some("{\"verdict\":[\"pass\",\"fail\"]}"),
+            "a later definition declaring no answer shape lifted the earlier one"
+        );
+
+        definitions.insert(Definition::from_file(
+            "grader",
+            "again",
+            Kind::Reader,
+            None,
+            "",
+            ".c.md",
+        ));
+        assert_eq!(
+            definitions.get("grader").expect("selectable").answer(),
+            Some("{\"verdict\":[\"pass\",\"fail\"]}"),
+            "a third definition declaring no answer shape lifted the one the first two kept"
         );
     }
 

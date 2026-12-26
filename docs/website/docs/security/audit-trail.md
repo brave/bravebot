@@ -251,7 +251,9 @@ twenty minutes and produced nothing can be told apart this way from one that ran
 same cause is in the note you are shown. The planner is told only that the delegate did not finish,
 except when the cause was a rate limit, an outage, a connection that went silent or a reply that
 stopped: it is then also told which, and that starting the same delegate again meets the same
-ending, and for the last two that the task should be split into smaller replies or writes.
+ending, and for the last two that the task should be split into smaller replies or writes. When the
+cause was a refused answer, the planner is told one fixed sentence that contains no byte of the
+answer, and not that starting the delegate again meets the same ending.
 
 Each [checkout](../customize/agents.md#a-checkout-of-its-own) made for a delegate, and each one
 removed, is recorded as well.

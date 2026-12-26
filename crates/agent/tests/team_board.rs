@@ -18,7 +18,9 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
-use mock_model::{Scratch, answers, config_for, reply_with, serve_by_marker, tool_request};
+use mock_model::{
+    Scratch, answers, config_for, reply_with, serve_by_marker, tool_request, tool_request_saying,
+};
 
 const PLANNER: &str = "COORDINATE-THE-TEAM";
 const FIRST: &str = "TASK-FIRST-MARKER";
@@ -1061,6 +1063,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: report.map(str::to_string),
@@ -1175,6 +1178,7 @@ fn a_resumed_board_does_not_start_a_finished_task_whose_report_was_not_kept() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -1609,6 +1613,175 @@ fn a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_rec
             "a refused message reached the receiver"
         );
     }
+}
+
+/// DELEGATE-43, DELEGATE-44. A task whose context has met untrusted content hands a peer a
+/// reference to text it holds: the send of `refs` alone is taken, the receiver's request holds the
+/// driver's template naming a fresh reference, and no byte of the file's content reaches either the
+/// receiver or the sender's own requests. The reference named is `ref:0`, which is the sender's own
+/// first reply and not the file: the file is read in the same round and takes the next name. That
+/// reply carries words, so the slot the receiver is handed holds bytes a leak would show.
+///
+/// Rejects: a fallen sender refused for a send of references alone, a reference that arrives with
+/// the carried slot's words, and a receiver frame that the sender's words could shape.
+#[test]
+fn a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_text() {
+    const SECRET: &str = "THE-FILES-OWN-CONTENT-NOBODY-READS";
+    const CARRIED: &str = "THE-CARRIED-SLOTS-OWN-WORDS";
+    let mut conversation = Conversation::new();
+    let note = serde_json::json!({"target": "second", "refs": ["ref:0"]}).to_string();
+    let read = serde_json::json!({"path": "found.txt", "why": "read it"}).to_string();
+    let bodies = run_turn_with_file(
+        "team-message-reference",
+        ("found.txt", SECRET),
+        Integrity::Untrusted,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (
+                FIRST,
+                vec![
+                    tool_request_saying(CARRIED, "read_file", &read),
+                    tool_request("message_session", &note),
+                    reply_with(FIRST_WORDS),
+                ],
+            ),
+        ],
+    );
+    assert!(
+        bodies
+            .iter()
+            .all(|body| !body.contains(SECRET) && !body.contains(CARRIED)),
+        "the file's content or the carried reply's words reached a planner"
+    );
+    let first = requests_of(&bodies, FIRST);
+    assert!(
+        first
+            .iter()
+            .any(|body| body.contains("the message is held for the task 'second'")),
+        "the send of a reference alone was not taken"
+    );
+    let second = requests_of(&bodies, SECOND);
+    assert!(!second.is_empty(), "the second task never started");
+    for body in &second {
+        assert!(
+            body.contains("A message from another task of your team reached you."),
+            "the reference did not reach the receiver in the driver's frame"
+        );
+        assert!(
+            body.contains("Sender: task \\\"first\\\", delegate d1."),
+            "the frame did not name the sender by task id and delegate number"
+        );
+        assert!(
+            body.contains("ref:0") && !body.contains("Its text, labelled"),
+            "the frame did not hand over a fresh reference in place of text"
+        );
+        assert!(
+            !body.contains(CARRIED),
+            "the carried slot's words reached the receiver"
+        );
+    }
+}
+
+/// DELEGATE-45. A reference that a quarantined `read_file` returned names a slot that waits on its
+/// file, and nothing on the send path reads the file, so naming it in `refs` is refused. The
+/// sender is told that a reference to a file nothing has read yet holds no text, and nothing
+/// reaches the receiver. `ref:0` is the sender's own first reply; the file's reference is `ref:1`.
+///
+/// Rejects: a refusal that does not say why the reference holds no text, and a send that queues a
+/// message for a slot with no text.
+#[test]
+fn a_reference_to_a_file_nothing_has_read_is_refused_and_the_sender_is_told_why() {
+    const SECRET: &str = "THE-FILES-OWN-CONTENT-NOBODY-READS";
+    let mut conversation = Conversation::new();
+    let note = serde_json::json!({"target": "second", "refs": ["ref:1"]}).to_string();
+    let read = serde_json::json!({"path": "found.txt", "why": "read it"}).to_string();
+    let bodies = run_turn_with_file(
+        "team-message-unread-reference",
+        ("found.txt", SECRET),
+        Integrity::Untrusted,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (
+                FIRST,
+                vec![
+                    tool_request("read_file", &read),
+                    tool_request("message_session", &note),
+                    reply_with(FIRST_WORDS),
+                ],
+            ),
+        ],
+    );
+    assert!(
+        bodies.iter().all(|body| !body.contains(SECRET)),
+        "the file's content reached a planner"
+    );
+    let first = requests_of(&bodies, FIRST);
+    assert!(
+        first.iter().any(|body| body.contains(
+            "names no text this delegate holds, so nothing was sent; name only references you \
+             were given, and note that a reference to a file nothing has read yet holds no text"
+        )),
+        "the sender was not told that a reference to an unread file holds no text"
+    );
+    assert!(
+        first
+            .iter()
+            .all(|body| !body.contains("the message is held for the task")),
+        "a reference to an unread file was sent"
+    );
+    for body in requests_of(&bodies, SECOND) {
+        assert!(
+            !body.contains("reached you"),
+            "a refused message reached the receiver"
+        );
+    }
+}
+
+/// [`run_turn`] in swarm mode with one file written into the workspace first, so a delegate's
+/// `read_file` of it puts untrusted content in that delegate's quarantine.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_turn_with_file(
+    name: &str,
+    (file, content): (&str, &str),
+    met: Integrity,
+    conversation: &mut Conversation,
+    rules: Vec<(&'static str, Vec<String>)>,
+) -> Vec<String> {
+    let mut boards = Boards::default();
+    let scratch = Scratch::new(name);
+    std::fs::write(scratch.path.join(file), content).expect("write the file");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+        max_retries: Some(2),
+        ..bravebot_config::provider::Patience::default()
+    });
+    config.swarm = true;
+    let egress = bravebot_net::Egress::new();
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut sink = RecordingSink::new();
+    let completed = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new(PLANNER)
+            .with_delegates_that_have_met(met)
+            .offering_every_tool_in_full(),
+        conversation,
+        &mut asked,
+        &mut boards,
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    received.try_iter().collect()
 }
 
 /// A delegate can name another state or id in its report or mail. Only the receiver
@@ -3621,6 +3794,7 @@ fn a_board_held_at_a_target_of_zero_gives_up_its_places_in_a_pool() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -3824,6 +3998,7 @@ fn a_restored_board_waits_for_a_free_slot_before_it_starts_a_task() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -3882,6 +4057,7 @@ fn a_restored_task_naming_a_pool_the_settings_no_longer_declare_is_failed() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -4149,6 +4325,7 @@ fn a_retried_task_of_a_full_pool_starts_when_the_other_holder_gives_the_slot_up(
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,

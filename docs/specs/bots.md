@@ -1028,7 +1028,7 @@ both flags, with `--resume`/`-r`, `--continue`/`-c`, `--fork`/`-f` and `--from-p
 `-p`/`--print`, `--mode` (a manifest run included), each other flag that begins a one-shot run
 (`--model`, `--advisor`, `--processor-model`, `--effort`, `--file`, `--session-ref`, `--add-dir`,
 `--trust-workspace`, `--trace`, `--json`, `--json-stream`, `--input-format`, `--trust-input-lines`,
-`--output-schema`, `--goal`, `--max-rounds`, `--max-tokens` and `--max-seconds`) and a bare task; with `--plain` and
+`--output-schema`, `--answer-shape`, `--goal`, `--max-rounds`, `--max-tokens` and `--max-seconds`) and a bare task; with `--plain` and
 `--bg`; and with each command that starts neither a session nor a task (`doctor`, `update`,
 `bug-report`, `auth`, `mcp`, `permissions`, `sessions`, `stats`, `attach`, `reply`,
 `import-leo-creds`, `import-providers`, `completion` and `shell-init`). A test reads the command line's own lists of

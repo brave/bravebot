@@ -4,6 +4,7 @@
 //! is the planner's own words and is never read by anything that decides where it goes.
 
 use crate::label::Label;
+use crate::value::Labelled;
 
 /// The most characters a message may hold. A sender refuses a longer one (MSG-1) and a receiver
 /// refuses one as well, because it cannot rely on the sender having done so (MSG-6).
@@ -22,6 +23,12 @@ pub const MOST_TEAM_HELD_UNREAD: usize = 8;
 /// (DELEGATE-56). A longer list is refused whole and nothing is delivered. The word that means every
 /// reachable peer ([`EVERYONE`]) is not counted: the board bounds what it expands to.
 pub const MOST_TEAM_RECIPIENTS: usize = 16;
+
+/// How many reference ids one message of a team's delegate may name in its `refs` list
+/// (DELEGATE-45). A longer list, and a list that names one id twice, is refused whole and nothing is
+/// sent, so a sender chooses neither how many copies a receiver's quarantine takes from one message
+/// nor a repeated line in the receiver's frame.
+pub const MOST_TEAM_REFERENCES: usize = 8;
 
 /// The recipient that means every task of the board the sender may reach (DELEGATE-56). Not a valid
 /// task id ([`crate::board::valid_id`] takes only ASCII letters, digits, `.`, `_` and `-`), so it
@@ -107,6 +114,12 @@ pub struct TeamSent {
     pub label: Label,
     /// How many characters the text held.
     pub length: usize,
+    /// How many references the message carried (DELEGATE-45). No id is kept.
+    pub references: usize,
+    /// Where the message held typed fields, how many fields the board's shape declares and how
+    /// many outcomes that shape allows, both from the board's declaration (DELEGATE-43). No value
+    /// is kept.
+    pub fields: Option<(usize, u128)>,
     /// What became of it, in a word from a fixed set.
     pub outcome: &'static str,
 }
@@ -118,32 +131,203 @@ impl TeamSent {
             Some(to) => format!("delegate {to}"),
             None => "a task whose delegate has not started".to_string(),
         };
+        let carried = if self.references == 0 {
+            String::new()
+        } else {
+            format!(" carrying {} reference(s)", self.references)
+        };
+        let typed = match self.fields {
+            Some((named, outcomes)) => format!(
+                " with typed fields of a shape that declares {named} field(s) and allows \
+                 {outcomes} outcome(s)"
+            ),
+            None => String::new(),
+        };
         format!(
-            "a message of {} character(s) from delegate {} to {to}, labelled {}: {}",
+            "a message of {} character(s){carried}{typed} from delegate {} to {to}, labelled {}: {}",
             self.length, self.from, self.label, self.outcome
         )
     }
 }
 
-/// A message the policy layer let through: the name the planner gave the target, the words, and
-/// the label the sender's own context gives them.
+/// The reference ids a delegate of a team named in a message's `refs` field, carried as the planner
+/// wrote them and read by nothing on the way (DELEGATE-45).
 ///
-/// Only [`crate::policy::Policy::before_message`] makes one, so the label is never the planner's
-/// choice and no text changes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Each id is a planner argument, labelled as one, and is never compared, searched or measured
+/// here: the only thing this type tells anyone is how many ids the call held, which is the shape of
+/// the call. The ids are never taken from the message's text. Resolving an id against the sender's
+/// own quarantine is the work of the gate that accepts a reference for a message, and nothing else
+/// may read one.
+#[derive(Debug, Clone, Default)]
+pub struct CarriedReferences(Vec<Labelled<String>>);
+
+impl CarriedReferences {
+    /// The ids of one call, in the order written.
+    pub fn new(ids: Vec<Labelled<String>>) -> Self {
+        Self(ids)
+    }
+
+    /// A message that names no reference.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// How many ids the call held.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the call held none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each id with its label, to be handed unread to the gate that resolves it.
+    pub fn iter(&self) -> impl Iterator<Item = &Labelled<String>> {
+        self.0.iter()
+    }
+}
+
+/// The typed fields one call of a delegate of a team put in a message, with the shape the board
+/// declared for them (DELEGATE-43, TEAMBOARD-12).
+///
+/// `shape` is the driver's canonical text of the board's declaration and `outcomes` the number of
+/// texts the reader can write for it, both from the board record a clean context wrote. `value` is
+/// the call's `fields` as the planner wrote them, labelled as the planner argument it is, and read
+/// only by the shape reader the send gate hands it to.
+#[derive(Debug, Clone)]
+pub struct TypedFields {
+    shape: String,
+    outcomes: u128,
+    value: Labelled<String>,
+}
+
+impl TypedFields {
+    /// The fields of one call, under the board's declared shape.
+    pub fn new(shape: String, outcomes: u128, value: Labelled<String>) -> Self {
+        Self {
+            shape,
+            outcomes,
+            value,
+        }
+    }
+
+    /// The canonical text of the board's declared shape.
+    pub fn shape(&self) -> &str {
+        &self.shape
+    }
+
+    /// How many texts the reader can write for the board's shape.
+    pub fn outcomes(&self) -> u128 {
+        self.outcomes
+    }
+
+    /// The call's fields, unread.
+    pub fn value(&self) -> &Labelled<String> {
+        &self.value
+    }
+}
+
+/// What the references of one message resolved to: a copy of the content of each slot the sender
+/// named, in the order named, each under its slot's own label (DELEGATE-45).
+///
+/// Only [`crate::policy::Policy::accept_reference_for_message`] makes one, at the moment it checks
+/// the ids against the sender's own quarantine, so what reaches the receiver is what the slot held
+/// when it was checked and nothing a later write could change. No id travels: the receiver keeps
+/// each copy under a name minted in its own quarantine. Nothing here reads a byte.
+#[derive(Debug, Clone, Default)]
+pub struct CarriedCopies(Vec<Labelled<String>>);
+
+impl CarriedCopies {
+    pub(crate) fn new(copies: Vec<Labelled<String>>) -> Self {
+        Self(copies)
+    }
+
+    /// A message that carries no reference.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// How many references the message carries.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether it carries none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each copy, still labelled, to be written into the receiver's quarantine.
+    pub fn iter(&self) -> impl Iterator<Item = &Labelled<String>> {
+        self.0.iter()
+    }
+
+    /// Each copy, still labelled, taken out to be written into the receiver's quarantine.
+    pub fn into_copies(self) -> Vec<Labelled<String>> {
+        self.0
+    }
+}
+
+/// A message the policy layer let through: the name the planner gave the target, the words, the
+/// reference ids it named apart from the words, and the label the sender's own context gives them.
+///
+/// Only [`crate::policy::Policy::before_message`] and
+/// [`crate::policy::Policy::before_team_message`] make one, so the label is never the planner's
+/// choice and no text changes it. It has no equality, since comparing two would read the ids.
+#[derive(Debug, Clone)]
 pub struct SessionMessage {
     target: String,
     text: String,
+    references: CarriedReferences,
     label: Label,
+    /// Whether the call held `text`. A message from a context that has met something untrusted
+    /// never does (DELEGATE-43).
+    worded: bool,
+    /// What the shape reader wrote of the call's typed fields, trusted at the sender's
+    /// confidentiality, where it held any (DELEGATE-43).
+    fields: Option<Labelled<String>>,
 }
 
 impl SessionMessage {
-    pub(crate) fn new(target: String, text: String, label: Label) -> Self {
+    pub(crate) fn new(
+        target: String,
+        text: String,
+        references: CarriedReferences,
+        label: Label,
+    ) -> Self {
         Self {
             target,
             text,
+            references,
             label,
+            worded: true,
+            fields: None,
         }
+    }
+
+    /// This message, marked as holding text or not.
+    #[must_use]
+    pub(crate) fn worded(mut self, worded: bool) -> Self {
+        self.worded = worded;
+        self
+    }
+
+    /// This message, with what the shape reader wrote of its typed fields.
+    #[must_use]
+    pub(crate) fn with_fields(mut self, fields: Option<Labelled<String>>) -> Self {
+        self.fields = fields;
+        self
+    }
+
+    /// Whether the sender gave text. Where it did not, the receiver is shown none.
+    pub fn is_worded(&self) -> bool {
+        self.worded
+    }
+
+    /// What the shape reader wrote of the typed fields, under the label the gate gave it.
+    pub fn fields(&self) -> Option<&Labelled<String>> {
+        self.fields.as_ref()
     }
 
     /// The session's name as the planner wrote it, to be compared with the roster.
@@ -154,6 +338,12 @@ impl SessionMessage {
     /// The words to carry to the receiver.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The reference ids the sender named in the `refs` field, carried unread. A message between
+    /// sessions names none.
+    pub fn references(&self) -> &CarriedReferences {
+        &self.references
     }
 
     /// The label the words are sent under: the integrity of the context that wrote them, and

@@ -763,6 +763,7 @@ impl Conversation {
                     members: members.clone(),
                 })
                 .collect();
+            first.fields = self.board.message_fields().map(str::to_string);
         }
         rows
     }
@@ -808,6 +809,7 @@ impl Conversation {
             mail.open_work(bravebot_core::work::WorkList::default());
         }
         mail.declare_groups(board.groups().to_vec());
+        mail.declare_fields(board.message_fields());
         mail.declare_shared_goal(board.shared_goal());
         let (per_target, held_unread) = self.mail.bounds();
         mail.bound(per_target, held_unread);
@@ -2465,6 +2467,11 @@ pub struct StoredTask {
     /// checked against the tasks as a written call is, and one that fails restores no group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<StoredGroup>,
+    /// The canonical text of the typed fields the board declared (TEAMBOARD-12), on the first row
+    /// with `board_target`. Left out where it declared none, which is where a record written
+    /// without it reads. A text the shape grammar cannot read restores no field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<String>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2548,6 +2555,7 @@ impl StoredTask {
             open_work: None,
             shared_goal: false,
             groups: Vec::new(),
+            fields: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2688,6 +2696,11 @@ fn restored_board(
     let stored_work = rows.first_mut().and_then(|row| row.open_work.take());
     let stored_shared_goal = rows.first().is_some_and(|row| row.shared_goal);
     let stored_groups = take_stored_groups(&mut rows);
+    // The record can be edited, so a text the shape grammar cannot read restores no field.
+    let stored_fields = rows
+        .first_mut()
+        .and_then(|row| row.fields.take())
+        .filter(|text| bravebot_config::shape::Shape::parse_text(text).is_ok());
     // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
     let revision = rows
         .first()
@@ -2699,7 +2712,8 @@ fn restored_board(
     )
     .at_revision(revision)
     .with_open_work(stored_work.is_some())
-    .with_shared_goal(stored_shared_goal);
+    .with_shared_goal(stored_shared_goal)
+    .with_message_fields(stored_fields);
     // The record can be edited, so the groups are checked against the tasks as a written call is,
     // and a record whose groups fail restores none: a board with fewer groups sends nothing a group
     // would have allowed.
@@ -2722,6 +2736,7 @@ fn restored_board(
         mail.open_work(restored_work_list(&board, stored_work));
     }
     mail.declare_groups(board.groups().to_vec());
+    mail.declare_fields(board.message_fields());
     mail.declare_shared_goal(board.shared_goal());
     (board, std::sync::Arc::new(mail))
 }
@@ -4220,6 +4235,78 @@ mod tests {
         assert!(edited.board().groups().is_empty(), "a bad group was kept");
         assert!(edited.mail().group_rows().is_empty());
         assert_eq!(edited.board().tasks().len(), 3);
+    }
+
+    /// TEAMBOARD-12. The typed fields a board declared are part of the record: they come back on
+    /// the restored board and in the mailbox, which is where a send's fields are read against them,
+    /// and a record written before fields existed reads as a board that declares none.
+    ///
+    /// Rejects: fields dropped by a save, a restored board whose mailbox declares no fields (so
+    /// every typed send after a resume is refused), and an older record that fails to read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_typed_fields_survive_a_save_and_an_older_record_has_none() {
+        let declared = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+            pool: None,
+        };
+        let shape: serde_json::Value =
+            serde_json::from_str(r#"{"status":{"type":"enum","values":["found","missing"]}}"#)
+                .expect("json");
+        let canonical = bravebot_config::shape::Shape::parse(&shape)
+            .expect("a shape")
+            .to_value()
+            .to_string();
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![declared("peer-1"), declared("peer-2")])
+                .expect("a board")
+                .with_message_fields(Some(canonical.clone())),
+        );
+        let written = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+        let restored = Conversation::restored(serde_json::from_str(&written).expect("reads"));
+        assert_eq!(restored.board().message_fields(), Some(canonical.as_str()));
+        assert_eq!(
+            restored.mail().fields().map(|(text, _)| text),
+            Some(canonical.clone())
+        );
+        assert_eq!(
+            restored.mail().fields().map(|(_, outcomes)| outcomes),
+            Some(2)
+        );
+        assert_eq!(
+            restored.stored_board()[0].fields.as_deref(),
+            Some(canonical.as_str())
+        );
+
+        let mut older = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        older["board"][0]
+            .as_object_mut()
+            .expect("a row")
+            .remove("fields")
+            .expect("the fields are written on the first row");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        let resumed = Conversation::restored(older);
+        assert!(resumed.board().message_fields().is_none());
+        assert!(resumed.mail().fields().is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
+
+        // The record can be edited: a text the shape grammar cannot read restores no field on the
+        // board or in the mailbox, and a record saved again does not carry it.
+        let mut unreadable = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        unreadable["board"][0]["fields"] = serde_json::json!("not a shape {");
+        let unreadable: Snapshot =
+            serde_json::from_value(unreadable).expect("an edited record reads");
+        let resumed = Conversation::restored(unreadable);
+        assert!(resumed.mail().fields().is_none());
+        assert!(resumed.board().message_fields().is_none());
+        assert!(resumed.stored_board()[0].fields.is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
     }
 
     /// DELEGATE-63. A task's pool is part of the record: it comes back on the restored board and on

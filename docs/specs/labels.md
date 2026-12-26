@@ -14,6 +14,7 @@ guards:
       - crates/agent/src/classifier.rs: 1
       - crates/agent/src/commit_message.rs: 1
       - crates/agent/src/conversation.rs: 1
+      - crates/agent/src/delegate.rs: 8
       - crates/agent/src/hunks.rs: 2
       - crates/agent/src/kept_answers.rs: 2
       - crates/agent/src/lsp.rs: 6
@@ -27,7 +28,7 @@ guards:
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
-      - crates/agent/src/turn.rs: 1
+      - crates/agent/src/turn.rs: 7
       - crates/agent/src/workspace.rs: 53
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
@@ -42,7 +43,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 4
-      - crates/core/src/policy.rs: 180
+      - crates/core/src/policy.rs: 188
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -82,7 +83,7 @@ guards:
       - crates/aichat/tests/client.rs: 14
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 91
+      - crates/core/src/policy.rs: 97
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 8
@@ -95,7 +96,7 @@ guards:
       - crates/agent/src/attached.rs: 1
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
-      - crates/agent/src/tools/message.rs: 3
+      - crates/agent/src/tools/message.rs: 4
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/wait_for_message.rs: 1
       - crates/agent/src/tools/work_items.rs: 3
@@ -130,12 +131,12 @@ guards:
       - crates/ui-bridge/tests/workspace.rs: 2
   - symbol: Labelled::relabel
     sites:
-      - crates/core/src/policy.rs: 2
+      - crates/core/src/policy.rs: 3
       - crates/core/src/slot.rs: 1
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 84
+      - crates/core/src/policy.rs: 90
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -146,7 +147,7 @@ guards:
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::home_of
     sites:
-      - crates/core/src/policy.rs: 1
+      - crates/core/src/policy.rs: 2
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::origin_of
     sites:
@@ -188,7 +189,7 @@ guards:
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/lsp.rs: 4
       - crates/agent/src/tools/image_generate.rs: 1
-      - crates/agent/src/turn.rs: 17
+      - crates/agent/src/turn.rs: 18
       - crates/core/src/policy.rs: 17
   - symbol: Policy::render_in_place
     sites:
@@ -227,10 +228,11 @@ guards:
       - crates/agent/src/aside.rs: 1
       - crates/agent/src/classifier.rs: 1
       - crates/agent/src/compact.rs: 1
+      - crates/agent/src/delegate.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/manifest.rs: 1
       - crates/agent/src/tools.rs: 2
-      - crates/agent/src/turn.rs: 2
+      - crates/agent/src/turn.rs: 3
       - crates/core/src/policy.rs: 4
   - symbol: Policy::declassify_into_workspace
     sites:
@@ -262,6 +264,20 @@ guards:
     sites:
       - crates/agent/src/mcp.rs: 1
       - crates/core/src/policy.rs: 5
+  - symbol: Policy::read_a_delegate_answer
+    sites:
+      - crates/agent/src/delegate.rs: 1
+      - crates/core/src/policy.rs: 10
+  - symbol: Policy::read_typed_fields
+    sites:
+      - crates/core/src/policy.rs: 2
+  - symbol: Policy::a_declared_recipient
+    sites:
+      - crates/core/src/policy.rs: 2
+  - symbol: Policy::a_declared_group
+    sites:
+      - crates/agent/src/tools/message.rs: 1
+      - crates/core/src/policy.rs: 3
   - symbol: Policy::adopt_edited_body
     sites:
       - crates/agent/src/tools.rs: 1
@@ -296,6 +312,12 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 1
       - crates/core/src/policy.rs: 4
+  - symbol: Policy::accept_reference_for_message
+    sites:
+      - crates/agent/src/delegate.rs: 1
+      - crates/agent/src/tools/message.rs: 4
+      - crates/agent/src/turn.rs: 2
+      - crates/core/src/policy.rs: 15
   - symbol: Policy::decode_transport
     sites:
       - crates/agent/src/images.rs: 1
@@ -334,6 +356,7 @@ guards:
       - crates/agent/src/manifest.rs: 1
       - crates/agent/src/processor.rs: 1
       - crates/agent/src/tools.rs: 1
+      - crates/agent/src/turn.rs: 1
       - crates/agent/tests/workspace.rs: 1
       - crates/choice/src/lib.rs: 2
       - crates/core/src/policy.rs: 28
@@ -758,7 +781,14 @@ caller that passed them a fetched page or a redirect target would get it back as
 a slot name, and the label would not show it. A caller's argument is the only thing that makes
 the result the planner's own, so each is counted per file in `guards` like
 `Policy::read_planner_argument`, which makes the same two refusals, and a spec that only names
-either one does not account for a new caller of it.
+either one does not account for a new caller of it. `Policy::accept_reference_for_message` is
+counted per file for the same reason: it takes the ids a delegate's planner wrote in a message's
+`refs` field, each `(U,pub)`, and returns a copy of the slot each names in the sender's own
+quarantine. It refuses a private name, a name that store holds no text under, and a slot bound to a
+file or holding a decoding, since the copy keeps only the label. It does not
+refuse a context that has met something untrusted, because the copy is only written into the
+receiver's quarantine under the slot's own label, so a caller that passed it another delegate's
+store or used a copy as a destination, a `path_ref` or a release would change what it decides.
 
 `verified-by: bravebot_agent::tools::tests::activity::a_call_line_names_its_reference_inside_the_kernel`
 `verified-by: bravebot_agent::tools::tests::todos::a_task_list_is_named_inside_the_reshape_that_builds_it`
@@ -884,6 +914,8 @@ and the content has no say in it.
 | a server's tool list a person vouched for, or the mode that answers for them | trusted and public, from `Policy::promote_a_tool_list`, because a person read the whole list as it is drawn and said yes, every session, since nothing the driver runs compares a server's bytes with an earlier list | `verified-by: bravebot_core::policy::a_tool_list_reaches_the_planner_only_through_an_endorsement` `verified-by: bravebot_agent::mcp::a_list_is_asked_about_every_session_and_a_yes_records_nothing` |
 | where a remote server's reply pointed, once a person says the server moved there | trusted and public, from `Policy::promote_a_server_move`, because a person read the url as it is drawn and the declaration it is written into is theirs | `verified-by: bravebot_core::policy::a_server_move_is_promoted_only_through_an_endorsement` |
 | the text of a tool's result from a server the person's configuration declares trusted, or one that fits the shape the person's configuration declares for that tool | trusted and public, from `Policy::promote_a_trusted_result` and `Policy::read_a_shaped_result`, because the person wrote the declaration and the result is released on it alone, whatever the result says. The label is a constant of the gate and is never chosen from the result. A shaped result is released only as the text the reader wrote from a fixed template, and one that does not fit stays untrusted and private as the reference it was. The label goes forward as any other: the planner being shown the result meets the context with it, so a context that fell stays fallen, and a value made from the result takes the taint of everything it was made with. The comparison of a result with its shape is the thirteenth entry of [Known costs](#known-costs) | `verified-by: bravebot_core::policy::a_result_is_read_by_its_shape_only_through_the_grant_for_its_tool` `verified-by: bravebot_core::policy::a_trusted_result_does_not_raise_a_context_that_fell_and_its_label_carries_forward` `verified-by: bravebot_agent::mcp::a_result_of_a_server_declared_trusted_reaches_the_planner_and_one_of_an_undeclared_server_does_not` `verified-by: bravebot_agent::mcp::a_result_that_fits_a_declared_shape_reaches_the_planner_in_the_drivers_template` `verified-by: bravebot_agent::mcp::a_result_that_does_not_fit_a_declared_shape_stays_held_back` |
+| the answer of a delegate whose definition has an `answer` shape, declared in a definition in the person's own `~/.bravebot/agents` or given by `--answer-shape` on the command line ([DELEGATE-65](delegation.md#DELEGATE-65), [CLI-45](cli.md#CLI-45)) | trusted, at the confidentiality of the context the answer was written in, from `Policy::read_a_delegate_answer`, which spends a `delegate_answer` grant minted from the definition and releases only the text the shape reader wrote. An answer that does not fit releases nothing | `verified-by: bravebot_core::policy::a_delegate_answer_is_read_by_its_shape_only_through_the_grant_for_its_definition` `verified-by: bravebot_core::policy::a_delegate_answer_keeps_the_confidentiality_of_the_context_it_was_written_in` `verified-by: bravebot_agent::delegate::an_answer_that_reads_as_an_instruction_releases_nothing_of_itself` `verified-by: bravebot_agent::delegate::a_delegate_that_met_untrusted_content_gets_only_the_readers_text_back_and_stays_private` |
+| the typed fields of a team message from a delegate whose context met untrusted content, against the `fields` the board declares ([TEAMBOARD-12](tools/team-board.md#TEAMBOARD-12)) | trusted, at the confidentiality of the sender's context, from `Policy::read_typed_fields`, which spends a `board_fields` grant minted from the board's declaration and releases only the text the shape reader wrote. The receiver sees them in a template the driver writes. A message with any free text, or with a field that does not fit, releases nothing | `verified-by: bravebot_core::policy::a_typed_field_from_a_fallen_context_is_released_trusted_at_its_senders_confidentiality` `verified-by: bravebot_agent::tools::tests::team_board::typed_fields_that_fit_are_delivered_in_the_template_and_a_misfit_refuses_the_whole_send` |
 | a part of a server's tool result: its text, and each picture it carries | untrusted and private, the capability's own label, the same for a picture as for the text and the same whatever the parts hold. Which parts are taken, and under which of four media types, is decided by the transport crate from the `type`, the `mimeType` and the size of the data the server wrote, and is the eighth entry of [Known costs](#known-costs) | `verified-by: bravebot_mcp::stdio::a_tool_result_picture_is_labelled_untrusted_and_private` `verified-by: bravebot_mcp::http::a_tool_result_picture_is_labelled_untrusted_and_private` |
 | the text of a prompt a person ran from a server | untrusted and private, the capability's own label, whoever chose the prompt and typed its arguments, because choosing to run a prompt does not vouch for what it says ([MCP-11](mcp.md#MCP-11)) | `verified-by: bravebot_mcp::stdio::a_prompt_text_is_labelled_untrusted_and_private` `verified-by: bravebot_mcp::http::a_prompt_text_is_labelled_untrusted_and_private` `verified-by: bravebot_agent::mcp::a_prompt_a_person_ran_reaches_the_server_with_their_arguments_and_the_planner_gets_a_reference` |
 | the text and the sender of an event a listed local server left | untrusted and private, the capability's own label, for the text and for the sender alike, whoever is named in the server's list and whatever the event says. Whether it is held is decided by the transport crate from the sender the server wrote, compared whole with the person's list, and from two bounds, which is the twelfth entry of [Known costs](#known-costs). The sender is carried beside the text and is in no label ([MCP-17](mcp.md#MCP-17), [SERVERS-29](mcp-servers.md#SERVERS-29)) | `verified-by: bravebot_mcp::stdio::an_event_from_a_listed_sender_is_held_untrusted_and_private_while_a_call_waits_and_between_calls` `verified-by: bravebot_agent::mcp::an_event_is_held_as_the_capabilitys_label_and_told_in_one_sentence_whatever_it_says` |
@@ -1009,7 +1041,7 @@ arrives at all.
 
 ## Known costs
 
-- **Thirteen places do look at untrusted bytes in order to decide something.** Three are in the policy
+- **Fifteen places do look at untrusted bytes in order to decide something.** Three are in the policy
   layer, the fourth is the search, which is in `bravebot-agent`, the fifth is the diagnostics
   sentence, the sixth is `read_git` and the seventh is the text-or-binary sniff and decoding of a
   read, which are in `bravebot-agent` too, the eighth is the choice of which parts of a tool
@@ -1019,8 +1051,12 @@ arrives at all.
   of a request's framing and path, which is in `bravebot-cli`, the eleventh is the device
   listener's reading of a connection before it is a device, which is in `bravebot-listener`, and the
   twelfth is the comparison of the sender of a server's event with the senders the person listed,
-  which is in `bravebot-mcp`, and the thirteenth is the read of a tool's result against the shape
-  the person declared for that tool, which is in `bravebot-mcp` too. The clauses above say
+  which is in `bravebot-mcp`, the thirteenth is the read of a tool's result against the shape
+  the person declared for that tool, which is in `bravebot-mcp` too, and the fourteenth is the read
+  of a delegate's answer against the shape its definition declares, which uses the same reader, and the fifteenth
+  is the read of a team message from a delegate whose context met untrusted content: its typed fields
+  against the shapes the board declares, with the same reader, and its recipient against the board's
+  declared names. The clauses above say
   nothing may, so these are exceptions, and they are written down rather than left to be found.
 
   The first is splitting a processor's answer. A processor hands back a single piece of text that
@@ -1681,8 +1717,72 @@ arrives at all.
   `Policy::read_a_shaped_result` are pinned under `guards`, so a new caller moves a count and
   `make check-spec` reports it.
 
+- **The fourteenth is the read of a delegate's answer against the shape its definition declares.**
+  A definition of the person's own in `~/.bravebot/agents` may declare an `answer` shape
+  ([DELEGATE-65](delegation.md#DELEGATE-65)), and `--answer-shape name=path` on the command line
+  sets one on the definition of that name ([CLI-45](cli.md#CLI-45)).
+  `Policy::read_a_delegate_answer` spends the `delegate_answer` grant minted from that declaration,
+  hands the answer's text for the width of one call to `bravebot_mcp::shape::read_under`, the
+  reader of the thirteenth entry with a heading built from the definition's name, and branches on
+  one bit, whether the reader gave back a text.
+  It releases that text trusted, at the confidentiality of the context the answer was written in,
+  and never on a byte of the answer. An answer that does not fit releases nothing, keeps the label
+  of its context, and gives the caller one fixed sentence that is the same for every such answer.
+
+  What a delegate whose context met hostile content buys with it is the one bit of whether its
+  answer fit and the values the shape allows. The shape bounds that: the trail entry for each call
+  names how many outcomes the shape allows, counted from the shape alone by `Shape::outcomes`, and
+  one answer carries at most log2 of that many bits. A shape of one enum of two words carries one
+  bit, and the same costs per field as the thirteenth entry apply. A refused answer is counted in
+  the trail under the fixed cause `answer-refused` with no byte of the answer. No branch reads the
+  outcome count yet; a release weighed by it is
+  [#3498](https://github.com/brave/bravebot/issues/3498) and is not built.
+
+  What is **not** on the list: the label of a released answer, which is trusted from the person's
+  declaration with the confidentiality its context had ([LABEL-8](#LABEL-8)), the answer's text in
+  any sentence the driver writes, in the trail or in the diagnostic log, and a shape declared in a
+  definition file outside `~/.bravebot/agents`, which is not read. The callers of
+  `Policy::read_a_delegate_answer` are pinned under `guards`.
+
+- **The fifteenth is the read of a team message from a delegate whose context met untrusted
+  content.** Such a delegate may send a message holding no text, only reference ids and the typed
+  fields the board declares in the shape grammar ([DELEGATE-43](delegation.md#DELEGATE-43)). The
+  gate hands each field's value, for the width of one call, to the shape reader of the thirteenth
+  entry with the field's declared shape, and branches on one bit per field, whether the reader gave
+  back a text. It compares each recipient the call names, by `target`, by each entry of `to` or as
+  the members of a `group`, with the other tasks the board declared when the sender started, and a
+  `group` with the board's declared group names, each as a closed list, and branches on whether it
+  is one of them. It releases each field as
+  the reader's text, trusted, at the confidentiality of the sender's context, and the recipient as
+  the board's own name for it. A message any part of which does not fit releases nothing.
+
+  What a steered sender buys is the choice among the values the shapes allow and the choice among the
+  declared recipients: log2 of the product of the shapes' outcome counts, counted from the shapes
+  alone by `Shape::outcomes` and carried in `TypedFields::outcomes`, plus log2 of the number of
+  declared recipients, per message. An id
+  field is the largest of these, and the board declares it, in a context that had met nothing
+  untrusted ([DELEGATE-37](delegation.md#DELEGATE-37)), so the sender cannot widen it. The reference
+  ids of such a message are not read by the shape reader: they are accepted by
+  `Policy::accept_reference_for_message`, the gate of [DELEGATE-45](delegation.md#DELEGATE-45). It
+  looks each id the fallen planner wrote up in the sender's own quarantine and branches on what the
+  slot under it is: whether it holds text, is a picture, is still unread, is bound to a file, holds a
+  decoding, or holds nothing. A name
+  that is not text refuses the send. So which of the sender's own written slots exist is a choice
+  the steered planner can probe, one bit per id. A list of more than `MOST_TEAM_REFERENCES` (8) ids,
+  and a list that names an id twice, is refused whole, so a repeat is not the sender's to choose.
+  The sender still chooses which slots it names, how many (one to eight, a number the receiver's
+  frame states) and their order. The total length of the fields the reader wrote
+  also decides the refusal for a message over the character bound of
+  [DELEGATE-46](delegation.md#DELEGATE-46), which is a bit about the fields' lengths and not their
+  words.
+
+  What is **not** on the list: the label of a carried reference, which is the slot's own, any byte of
+  a field that did not fit, which is in no sentence the driver writes, in the trail or in the
+  diagnostic log, and the text of a message from a clean context, which is not read. The callers of
+  the gate are pinned under `guards`.
+
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
-  cut are not one of the thirteen.** A listing with a depth takes at most 200 files and at most 200
+  cut are not one of the fifteen.** A listing with a depth takes at most 200 files and at most 200
   subdirectories from any one directory ([LIST-5](tools/list-files.md#LIST-5)). The walk sorts a
   directory's files by name, drops each file the include pattern does not match or a permission
   rule covers, and keeps the first 200 of the rest, so which 200 are kept is decided by the name
@@ -1723,7 +1823,7 @@ arrives at all.
   word the sentence made from a name, is a violation and not covered here.
 
 - **A listing's walk is stopped by a clock and skips a directory a pattern's prefix rules out, and
-  neither is one of the thirteen.** `Workspace::list` gives the walk a deadline, `search.maxSeconds`
+  neither is one of the fifteen.** `Workspace::list` gives the walk a deadline, `search.maxSeconds`
   from the time of the call ([LIST-4](tools/list-files.md#LIST-4)). `walk_filtered` asks the clock
   before each file and each subdirectory it takes, and stops when it has run out. That is a
   comparison of the time with the deadline, which no name enters, and it decides where the walk
@@ -1744,7 +1844,7 @@ arrives at all.
   with it, is a violation and not covered here.
 
 - **The reason a checkout's refused filesystem entry is named is chosen from the entry's spelling,
-  and is not one of the thirteen.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
+  and is not one of the fifteen.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
   or `denyWrite` cannot be applied ([SANDBOX-25](sandboxing.md#SANDBOX-25)). Where the project or
   local settings file of a checkout wrote that entry, the sentence the planner reads names the list,
   one reason and the file, and not the spelling. The reason is one of six sentences the driver
@@ -1759,7 +1859,7 @@ arrives at all.
   What the planner can learn is which of those six the first refused entry hit: one of six, about
   2.6 bits, and for the last one that the wildcard's directory held more entries than a pattern may
   visit. This is a branch on bytes a checkout wrote whose result reaches the planner, and it is
-  recorded here for that reason. It is not counted among the thirteen because the same function, reading
+  recorded here for that reason. It is not counted among the fifteen because the same function, reading
   the same text, already decided that the entry is refused and the stage not started, which the
   planner was already told, and because the sentence chosen carries no byte of the entry. The file
   that holds the entry is a checkout's file the person did not trust, and its author wrote the entry
@@ -1771,7 +1871,7 @@ arrives at all.
   purpose is a violation and not covered here.
 
 - **Whether a `run` line is refused for standing for too many names, for reading too many
-  directories, or for a pattern reaching a name that is not valid UTF-8 is not one of the thirteen,
+  directories, or for a pattern reaching a name that is not valid UTF-8 is not one of the fifteen,
   and is one bit per call about a directory nobody vouched for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4)
   bounds a word at 100 arguments and a walk at
   4,096 directories. The compile compares the number of names the patterns matched with the first,
@@ -1975,7 +2075,7 @@ arrives at all.
   [edit-file.md](tools/edit-file.md#known-costs).
 
 - **A scheduled `--quiet` run reads one driver-computed boolean (`silent`) from its one-shot `--json`
-  output to decide whether to skip delivery, and is not one of the thirteen.** Only when the one-shot
+  output to decide whether to skip delivery, and is not one of the fifteen.** Only when the one-shot
   driver runs a `--quiet` scheduled entry (`BRAVEBOT_SCHEDULE_ENTRY` naming a stored entry beside
   `BRAVEBOT_SCHEDULE_QUIET=1`, setting `Task::check_quiet_marker`), `is_silent_answer` inside
   `bravebot-agent` checks `answer.label().is_trusted()` while the policy is still open and reads
@@ -1986,30 +2086,30 @@ arrives at all.
   object ([CLI-12](cli.md#CLI-12)), set to `true` only when the run ended cleanly with
   `outcome.silent`. `bravebot-schedule` scans only that top-level boolean outside JSON strings
   (rejecting multiline output, nested keys, duplicate keys and malformed output) and never decodes
-  `reply` or any untrusted field. It is not counted among the thirteen because no untrusted byte is
+  `reply` or any untrusted field. It is not counted among the fifteen because no untrusted byte is
   compared: an untrusted answer can never set `silent` to `true` or suppress delivery. A change that
   reads `reply` directly in `bravebot-schedule`, or that drops the `Policy::read_trusted_content`
   gate or the trusted-label requirement, is a violation of shape 1 or 3 and is not covered here.
 
-- **A provider-stated cost is kept or dropped by a validity filter, and is not one of the thirteen.**
+- **A provider-stated cost is kept or dropped by a validity filter, and is not one of the fifteen.**
   An OpenAI-compatible reply may state `usage.cost` and `usage.currency` ([BACKEND-31](backends.md#BACKEND-31),
   [SESSION-43](sessions.md#SESSION-43)). `Costs::micros_of` and the read of `currency` in
   `bravebot-aichat` keep the figure only where it is a JSON number that is finite, not negative and
   at most 1e9, and where the currency is absent or `USD`. Any other figure is dropped and the reply
   is not failed. That is a branch on bytes a service wrote, taken in the transport crate, which is
-  not the driver and holds no `declassify`. It is not counted among the thirteen because it chooses
+  not the driver and holds no `declassify`. It is not counted among the fifteen because it chooses
   only whether a number is kept: no limit, budget, stop, route or label reads the number, and the
   number reaches the display as digits the driver formatted. A change that lets a limit, a gate or
   a label depend on the stated cost, or that keeps a stated word from the reply, is a violation of
   shape 1 and is not covered here.
 
-- **The voice mint reply is parsed and refused on its shape, and is not one of the thirteen.**
+- **The voice mint reply is parsed and refused on its shape, and is not one of the fifteen.**
   `bravebot-voice` posts the OpenAI key to the client-secrets endpoint, takes the reply through
   `Policy::decode_transport`, and reads it as JSON for a non-empty string `value` (or
   `client_secret.value`). It refuses the reply where the body is cut or larger than 16 KiB, is not
   an object, or holds no such string or an empty one, and the refusal names no text of the reply.
   That is a branch on bytes a service wrote, taken in the transport crate, which is not the driver.
-  It is not counted among the thirteen because it decides only whether the voice session starts. The
+  It is not counted among the fifteen because it decides only whether the voice session starts. The
   secret is carried unchanged into the `Authorization` header of the WebSocket upgrade request,
   and nothing else is read from the reply: no route, limit, stop or label depends on it. A change
   that reads another field of the reply, or that lets the value pick the host the upgrade goes to,

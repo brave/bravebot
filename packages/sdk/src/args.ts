@@ -10,6 +10,7 @@ export const FLAG_OPTIONS = {
   model: '--model',
   effort: '--effort',
   outputSchema: '--output-schema',
+  answerShapes: '--answer-shape',
   maxRounds: '--max-rounds',
   maxTokens: '--max-tokens',
   tools: '--tools',
@@ -65,6 +66,19 @@ function flagsOf(options: CommonOptions): string[] {
   if (options.model !== undefined) flags.push('--model', text('model', options.model))
   if (options.effort !== undefined) flags.push('--effort', text('effort', options.effort))
   if (options.outputSchema !== undefined) flags.push('--output-schema', text('outputSchema', options.outputSchema))
+  if (options.answerShapes !== undefined) {
+    const shapes: unknown = options.answerShapes
+    if (typeof shapes !== 'object' || shapes === null || Array.isArray(shapes) || Object.keys(shapes).length === 0) {
+      throw new ArgumentError('answerShapes must map at least one definition name to the path of a shape file')
+    }
+    // One flag per definition, in the order the names were given. A name holding `=` would move
+    // the split the command line makes, so it is refused rather than passed on.
+    for (const [name, path] of Object.entries(shapes as Record<string, unknown>)) {
+      const definition = text('a definition name in answerShapes', name)
+      if (definition.includes('=')) throw new ArgumentError('a definition name in answerShapes must not hold "="')
+      flags.push('--answer-shape', `${definition}=${text(`answerShapes.${definition}`, path)}`)
+    }
+  }
   if (options.maxRounds !== undefined) flags.push('--max-rounds', count('maxRounds', options.maxRounds))
   if (options.maxTokens !== undefined) flags.push('--max-tokens', count('maxTokens', options.maxTokens))
   if (options.tools !== undefined) {

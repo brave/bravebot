@@ -76,6 +76,9 @@ pub(crate) struct Invocation {
     pub(crate) resume: Option<continued::Resume>,
     /// The file holding the JSON Schema the reply must match (CLI-28).
     pub(crate) output_schema: Option<String>,
+    /// Each `--answer-shape name=path`: a delegate definition's name and the file holding the
+    /// answer shape the person declares for it (CLI-45).
+    pub(crate) answer_shapes: Vec<(String, String)>,
     /// The condition the run works towards until a judge says it holds (CLI-35).
     pub(crate) goal: Option<String>,
     /// Whether stdin carries lines that start turns, steer them and answer their questions
@@ -183,6 +186,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut stream = false;
     let mut resume = None;
     let mut output_schema = None;
+    let mut answer_shapes = Vec::new();
     let mut goal = None;
     let mut input_lines = false;
     let mut trust_input_lines = false;
@@ -287,6 +291,20 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 }
                 _ => return Err(t!(cli_output_schema_needs_a_path).to_string()),
             },
+            // Refused unless it is a name, `=` and a path, both non-blank, for the reason a blank
+            // `--output-schema` is: a script that computed an empty variable asked for a shape and
+            // would otherwise get a delegate whose whole report reaches the planner, untold.
+            "--answer-shape" => match args
+                .get(index + 1)
+                .and_then(|value| value.split_once('='))
+                .map(|(name, path)| (name.trim(), path.trim()))
+            {
+                Some((name, path)) if !name.is_empty() && !path.is_empty() => {
+                    answer_shapes.push((name.to_string(), path.to_string()));
+                    index += 2;
+                }
+                _ => return Err(t!(cli_answer_shape_needs_a_value).to_string()),
+            },
             // Refused when blank or when it is the next flag, as the words of `--system-prompt` are:
             // a script that computed an empty variable asked for a condition and would otherwise
             // run once untold, or take the flag after it for the condition and lose that flag.
@@ -388,6 +406,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
         stream,
         resume,
         output_schema,
+        answer_shapes,
         goal,
         input_lines,
         trust_input_lines,
@@ -407,12 +426,13 @@ pub(crate) struct Given {
     pub(crate) agent: bool,
     pub(crate) advisor: bool,
     pub(crate) output_schema: bool,
+    pub(crate) answer_shapes: bool,
     pub(crate) goal: bool,
 }
 
 /// The first of the flags a manifest run cannot take that this invocation gave, as the sentence that
-/// refuses it, in the order the checks run: agent, advisor, output schema, goal, tools, system
-/// prompts, resume. `None` for any other mode.
+/// refuses it, in the order the checks run: agent, advisor, output schema, answer shapes, goal,
+/// tools, system prompts, resume. `None` for any other mode.
 pub(crate) fn manifest_conflict(
     mode: Mode,
     given: Given,
@@ -437,6 +457,11 @@ pub(crate) fn manifest_conflict(
     // a schema.
     if given.output_schema {
         return Some(t!(cli_output_schema_not_with_a_manifest).to_string());
+    }
+    // A manifest run is not given a definition's name by the command line, as `--agent` is refused,
+    // so a shape declared for a definition's answer would be taken and hold nothing (CLI-45).
+    if given.answer_shapes {
+        return Some(t!(cli_answer_shape_not_with_a_manifest).to_string());
     }
     // A manifest run is planned once and run from the plan, so there is no conversation to send
     // the work back into when a judge says the condition is not met.

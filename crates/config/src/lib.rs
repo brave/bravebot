@@ -1518,6 +1518,11 @@ pub struct Config {
     /// The most delegates one turn may have running at once, from the `maxRunningDelegates`
     /// setting. `None` leaves the kernel's own bound in force (`delegation.md` DELEGATE-7).
     pub max_running_delegates: Option<u32>,
+    /// The answer shapes the person's own command line declared with `--answer-shape`, each the
+    /// name of a definition and the canonical text of a shape the SERVERS-33 grammar read. Set only
+    /// by the command line, never by a settings file (`cli.md` CLI-45, `delegation.md`
+    /// DELEGATE-65).
+    pub delegate_answers: Vec<(String, String)>,
     /// Whether swarm mode is on, from the `swarm` setting, which only the person's own file and the
     /// file `--settings` names can state. `false` leaves delegation as it was without the setting
     /// (`delegation.md` DELEGATE-36).
@@ -2170,6 +2175,7 @@ impl Config {
             named_image_model: None,
             defer_mcp_tools_above: None,
             max_running_delegates: None,
+            delegate_answers: Vec::new(),
             swarm: false,
             swarm_message_allowance: None,
             max_delegate_depth: DEFAULT_MAX_DELEGATE_DEPTH,

@@ -500,7 +500,9 @@ minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of its rounds. It is 
 that the delegate did not finish, except for a rate-limited, unavailable, transport or incomplete
 ending, which it is told by name and with the sentence that starting the same delegate again meets
 the same limit, silence or stop
-([BACKEND-37](backends.md#BACKEND-37), [DELEGATE-26](delegation.md#DELEGATE-26)).
+([BACKEND-37](backends.md#BACKEND-37), [DELEGATE-26](delegation.md#DELEGATE-26)), or for a refused
+answer (cause `answer-refused`), which it is told by the one fixed sentence of
+[DELEGATE-65](delegation.md#DELEGATE-65) with no byte of the answer.
 
 **Why.** Without it, a delegate that ran for 26 minutes and then did not finish leaves the reader of
 the trail unable to tell whether it ran out of rounds, lost its backend or was stopped. Each calls

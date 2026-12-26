@@ -47,7 +47,7 @@ use bravebot_aichat::{Completion, Subscription};
 /// never labelled better than the recorded one was (LABEL-7).
 ///
 /// Decided from the delegate's id and whether an answer is left, never from what an answer says.
-pub(super) fn replayed_reply<S: Sink>(
+pub(crate) fn replayed_reply<S: Sink>(
     record: Option<&crate::swarm_record::SwarmRecord>,
     sent_to: &mut Option<(String, String)>,
     policy: &mut Policy<'_, S>,
@@ -2836,6 +2836,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         conversation.board().shared_goal(),
         conversation.board().open_work(),
         policy.team_message_characters(),
+        conversation.board().message_fields(),
     );
     let inherited = super::Inherited {
         tools: team_tools,

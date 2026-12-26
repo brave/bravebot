@@ -247,12 +247,15 @@ NUMBERS = {
     "eleven": 11,
     "twelve": 12,
     "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
 }
 PLACES = re.compile(
     r"\b(" + "|".join(NUMBERS) + r")\s+places?\s+(?:in|do|that)", re.IGNORECASE
 )
-# How the public page counts them: `## Thirteen deliberate exceptions`, and a sentence saying that
-# bytes nobody vouched for decide something "in thirteen places".
+# How the public page counts them: a heading that gives the count in words before "deliberate
+# exceptions", and a sentence saying that bytes nobody vouched for decide something in that many
+# places.
 EXCEPTIONS_HEADING = re.compile(
     r"^#{1,6}\s+(" + "|".join(NUMBERS) + r")\s+deliberate\s+exceptions\b", re.IGNORECASE
 )

@@ -90,6 +90,13 @@ pub(super) fn team_board<S: Sink>(
         Ok(board) => board,
         Err(fault) => return Produced::problem(format!("refused: {fault}")),
     };
+    // The typed fields a message may hold are read after the gate has accepted the board, so only a
+    // context that has met nothing untrusted declares them (TEAMBOARD-12). A declaration the
+    // shape grammar cannot read refuses the board, as a bad group does.
+    let board = match fields_in(arguments) {
+        Ok(fields) => board.with_message_fields(fields),
+        Err(refusal) => return Produced::problem(refusal),
+    };
     let starting = board.starting_ids().join(", ");
     let starting = match starting.is_empty() {
         true => "none".to_string(),
@@ -165,6 +172,42 @@ fn append<S: Sink>(
     produced.board = Some(appended);
     produced.appended = true;
     produced
+}
+
+/// The canonical text of the typed fields a `team_board` call declares for its messages, in the
+/// shape grammar of SERVERS-33 (TEAMBOARD-12), or `None` where it declares none. A value the
+/// grammar cannot read is refused with the call, naming the field where one field is at fault.
+fn fields_in(arguments: &Value) -> Result<Option<String>, String> {
+    match arguments.get("fields") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => bravebot_config::shape::Shape::parse(value)
+            .map(|shape| Some(shape.to_value().to_string()))
+            .map_err(|_| {
+                let named = unreadable_field(value)
+                    .map(|name| format!(". The grammar cannot read the field {name}"))
+                    .unwrap_or_default();
+                format!(
+                    "refused: 'fields' must name at most the fields a result shape may, each an \
+                     enum of listed values, a number or integer in a range, a boolean, an id of \
+                     bounded length and fixed alphabet, or a short list of integers, enums or \
+                     ids{named}"
+                )
+            }),
+    }
+}
+
+/// The first field of a `fields` object, in name order, that the shape grammar cannot read on its
+/// own, quoted and cut to 40 characters, so a refused board names it (TEAMBOARD-12). `None` where
+/// the fault is the whole object: not an object, empty, or holding too many fields. Only a board
+/// call the gate has accepted, from a context that has met nothing untrusted, reaches this.
+fn unreadable_field(value: &Value) -> Option<String> {
+    value.as_object()?.iter().find_map(|(name, spec)| {
+        let mut alone = serde_json::Map::new();
+        alone.insert(name.clone(), spec.clone());
+        bravebot_config::shape::Shape::parse(&Value::Object(alone))
+            .is_err()
+            .then(|| format!("{:?}", name.chars().take(40).collect::<String>()))
+    })
 }
 
 /// The revision an append names, or `None` for a call that writes a board. A value that is not a

@@ -636,6 +636,11 @@ pub struct Board {
     /// Set by the driver from the planner's own call or from a session record, and by nothing a
     /// peer says.
     groups: Vec<CommunicationGroup>,
+    /// The canonical text of the typed fields a message between the tasks of this board may hold,
+    /// in the shape grammar of SERVERS-33 (TEAMBOARD-12). Set by the driver from the planner's own
+    /// `team_board` call, which only a context that has met nothing untrusted may make, and by
+    /// nothing a peer says.
+    message_fields: Option<String>,
 }
 
 impl Board {
@@ -668,7 +673,22 @@ impl Board {
             open_work: false,
             shared_goal: false,
             groups: Vec::new(),
+            message_fields: None,
         })
+    }
+
+    /// This board with the canonical text of the typed fields its messages may hold
+    /// (TEAMBOARD-12), which the caller read with the shape grammar of SERVERS-33.
+    #[must_use]
+    pub fn with_message_fields(mut self, fields: Option<String>) -> Self {
+        self.message_fields = fields;
+        self
+    }
+
+    /// The canonical text of the typed fields this board's messages may hold, where it declares
+    /// any (TEAMBOARD-12).
+    pub fn message_fields(&self) -> Option<&str> {
+        self.message_fields.as_deref()
     }
 
     /// The faults a list of tasks can have as a board, shared by a declared board and by the
@@ -785,6 +805,8 @@ impl Board {
             shared_goal: self.shared_goal,
             // An append keeps the groups as declared: a task it adds is a member of none.
             groups: self.groups.clone(),
+            // An append keeps the typed fields as declared.
+            message_fields: self.message_fields.clone(),
         })
     }
 
