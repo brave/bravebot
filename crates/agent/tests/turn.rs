@@ -65817,6 +65817,66 @@ fn a_shaped_delegate_spends_the_wallet_the_turn_lent_it() {
     );
 }
 
+/// DELEGATE-29, DELEGATE-65. A delegate whose definition declares an `answer:` shape and whose
+/// reply does not fit the shape still reports what that request cost, so the parent's account, the
+/// trail and the board charge it. Rejects an answer path that publishes usage only when the answer
+/// is released, which leaves a refused answer's request at 0 tokens.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_shaped_delegate_whose_answer_is_refused_reports_what_its_request_cost() {
+    let scratch = Scratch::new("shaped-delegate-refused-usage");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![(
+        "SHAPED-REFUSED-USAGE",
+        vec![reply_saying_with_usage(
+            r#"{"verdict": "MAYBE-LATER"}"#,
+            120,
+            7,
+        )],
+    )]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut sink = RecordingSink::new();
+    let ended = bravebot_agent::delegate::run(
+        &seeded_verdict("SHAPED-REFUSED-USAGE"),
+        &config,
+        &egress,
+        &workspace,
+        None,
+        None,
+        None,
+        None,
+        bravebot_agent::PermissionMode::Ask,
+        false,
+        &bravebot_config::Attribution::default(),
+        None,
+        None,
+        bravebot_agent::exec::Deadlines::BUILT_IN,
+        false,
+        bravebot_sandbox::SandboxMode::default(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        None,
+        None,
+    );
+
+    assert!(
+        ended.delegated.is_err(),
+        "the answer did not fit the shape, so it was released"
+    );
+    let spent = reporter
+        .spent
+        .last()
+        .expect("the refused answer's request was not reported");
+    assert_eq!(spent.tokens, 127, "the request's tokens");
+    assert_eq!(spent.budgeted_tokens, 127, "the budgeted part");
+    assert_eq!(spent.requests, 1, "the request count");
+}
+
 /// The requests the delegate given `task` sent: the ones carrying its task and not the parent's
 /// marker.
 fn the_delegates_requests<'a>(requests: &'a [String], task: &str) -> Vec<&'a String> {

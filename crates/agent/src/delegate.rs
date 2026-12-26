@@ -1482,6 +1482,18 @@ fn answer_once(
             true,
         );
     }
+    // What the request measured is published before any way out below, so a reply that cannot be
+    // used still reaches the parent's account, the trail and the board as what it cost. The
+    // partial figure a failed delegate hands back is the last one published here.
+    let measured = match &completion {
+        Ok(done) => Some(done.usage),
+        Err(error) => error.completed_usage(),
+    };
+    if let Some(usage) = measured {
+        let mut account = crate::outcome::Spent::default();
+        account.add_request(crate::outcome::Purpose::Delegate, usage);
+        reporter.spent(account);
+    }
     // The backend's own error, so a stop is recorded as stopped and a limit or an outage keeps
     // its category and the sentence the caller is told (DELEGATE-26).
     let completion = completion.map_err(TurnError::from)?;

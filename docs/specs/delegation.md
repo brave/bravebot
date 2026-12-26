@@ -3327,6 +3327,7 @@ next recorded answer for this delegate and no model request is sent.
 `verified-by: bravebot_agent::turn::a_delegate_may_start_a_shaped_delegate_and_it_counts_against_the_ceiling`
 `verified-by: bravebot_agent::turn::a_shaped_delegate_starts_with_nobody_asked`
 `verified-by: bravebot_agent::turn::a_shaped_delegate_spends_the_wallet_the_turn_lent_it`
+`verified-by: bravebot_agent::turn::a_shaped_delegate_whose_answer_is_refused_reports_what_its_request_cost`
 `verified-by: bravebot_agent::turn::stopping_a_shaped_delegate_ends_its_request_and_is_recorded_as_stopped`
 `verified-by: bravebot_agent::delegate::the_stop_watcher_of_a_shaped_delegate_ends_when_its_request_panics`
 `verified-by: bravebot_agent::turn::a_shaped_delegate_that_met_an_outage_or_a_limit_tells_the_caller_its_category`
