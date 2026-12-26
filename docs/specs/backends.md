@@ -3490,6 +3490,18 @@ names is set by the arm of the stream decoder that routes the event, one arm for
 one for `error`, and travels with the decoded failure. It is not read from the event's `type` again
 afterwards, so it never depends on the type the service wrote.
 
+A refusal the service reports in the body of a reply it had already answered with a success status
+(an invalid request, one too large, one naming something not found, the service declining to write
+the reply, or the conversation filling the model's window) has no status to tell it by, so the
+diagnosis keeps which of the five it was (`Diagnosis::in_reply`), chosen by the client comparing the
+service's code with its closed list and never from a reply's text. The line says that kind in the
+program's own sentence and says that no HTTP status came with it, so the missing status is
+explained, and ends with the next step of a refused request. The desktop window is sent the same
+line, joined into one sentence, and draws it in place of its own words for a refusal. The note to the
+planner after a failed turn gives the same kind in a fixed sentence
+([TURN-13](turns.md#TURN-13)). A refusal of any of these kinds except the window filling is sent
+again once, as [TURN-19](turns.md#TURN-19) says.
+
 A reply stopped at its output ceiling reports that ceiling alongside the category. It is this
 program's own configured figure rather than anything a service said, so it is not a detail taken
 from a reply, and without it the report names a limit and no way to change it. The line names
@@ -3614,6 +3626,8 @@ planner.
 `verified-by: bravebot_session::sessions::a_failure_with_no_account_in_it_keeps_its_category_line_its_status_and_its_count`
 `verified-by: bravebot_session::sessions::a_refused_request_names_its_backend_and_the_fields_the_retries_left_out`
 `verified-by: bravebot_session::sessions::a_refused_request_names_the_model_the_turn_ran_on`
+`verified-by: bravebot_session::sessions::a_refusal_reported_in_the_reply_says_which_one_and_that_no_status_came`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_refusal_reported_in_the_reply`
 `verified-by: bravebot_session::sessions::an_unrecognised_failure_is_said_in_its_own_sentence_with_the_refused_next_step`
 `verified-by: bravebot_aichat::client::an_unlisted_failure_in_a_responses_stream_is_written_once_and_not_asked_for_again`
 `verified-by: bravebot_tui::sessions::a_rejected_turn_names_the_configured_model_and_none_of_the_services_words`

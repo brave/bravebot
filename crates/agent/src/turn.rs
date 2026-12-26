@@ -12771,6 +12771,61 @@ mod tests {
         );
     }
 
+    /// TURN-19: a refusal the service reported in a reply is asked for again once, and an answered
+    /// request in between clears the count, so a long turn comes back from a second one later. A
+    /// second refusal with nothing answered between ends the turn.
+    ///
+    /// Rejects a count that is never cleared (the later refusal ends a turn that answered in between),
+    /// and no retry at all (the first refusal ends the turn).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_refusal_reported_in_the_reply_is_asked_again_and_a_later_one_after_an_answer_is_too() {
+        use crate::backend::BackendError;
+        use bravebot_aichat::ChatError;
+        use bravebot_aichat::anthropic::protocol::Failure;
+        use ceiling::*;
+        let refused = || {
+            Err(BackendError::from(ChatError::Reported {
+                failure: Failure::NotFound,
+            }))
+        };
+        let calls = [("read_file", r#"{"path":"absent.txt"}"#)];
+        let (outcome, reporter, bodies, _, _) = traced(
+            "reported-refusal-asked-again",
+            vec![
+                refused(),
+                said("", &calls, None),
+                refused(),
+                said("done", &[], None),
+            ],
+        );
+        let outcome = outcome.expect("both refusals were asked again");
+        assert_eq!(outcome.reply_for_display(), "done");
+        assert_eq!(bodies.len(), 4, "{bodies:#?}");
+        assert!(
+            reporter
+                .narration
+                .iter()
+                .all(|line| !line.contains("not found")),
+            "the person was told of the retry: {:?}",
+            reporter.narration
+        );
+
+        // Two in a row, with nothing answered between, end the turn as the refusal it was.
+        let (outcome, _, bodies, _, _) = traced(
+            "reported-refusal-twice",
+            vec![refused(), refused(), said("never asked for", &[], None)],
+        );
+        let error = outcome.expect_err("a second refusal in a row ended the turn");
+        let why = error
+            .ending()
+            .diagnosis()
+            .expect("the turn ended in a failure");
+        assert_eq!(why.category, crate::outcome::Category::Refused);
+        assert_eq!(why.in_reply, Some(crate::outcome::RefusalKind::NotFound));
+        assert_eq!(bodies.len(), 2, "{bodies:#?}");
+    }
+
     /// The failure in #973: a model asked for one long script spends the whole ceiling on one
     /// write_file argument, and the turn ended there with nothing written. The planner is told
     /// what happened and how to do the work instead, the person is told why the turn went on, and
