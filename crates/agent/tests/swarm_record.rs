@@ -139,6 +139,7 @@ fn swarm_with(
 /// What a swarm turn is set up with beyond its scripts: the kind of the two delegates, whether the
 /// turn asks for its content checks to answer for the person, and whether a program a delegate
 /// runs is approved.
+#[derive(Clone, Copy)]
 struct Shape {
     kind: &'static str,
     auto_vetting: bool,

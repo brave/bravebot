@@ -2013,6 +2013,7 @@ mod tests {
         ///
         /// Rejects: a fallback built from the receipt or the chunk count that is marked stated.
         #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn a_stream_with_no_usage_chunk_states_no_usage() {
             let mut accumulated = StreamAccumulator::new();
             accumulated.push(
