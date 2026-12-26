@@ -1488,10 +1488,11 @@ mod tests {
     }
 
     /// An audio device whose speaker never finishes what it was handed, and whose microphone
-    /// holds the samples a test puts in `mic`.
+    /// holds the samples a test puts in `mic`. `queued` is shared so a test can say the speaker
+    /// has finished playing.
     struct EchoAudio {
         mic: Arc<Mutex<Vec<i16>>>,
-        queued: usize,
+        queued: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl AudioIO for EchoAudio {
@@ -1500,18 +1501,32 @@ mod tests {
         }
 
         fn queue_playback(&mut self, samples: &[i16]) {
-            self.queued += samples.len();
+            self.queued.fetch_add(samples.len(), Ordering::SeqCst);
         }
 
         fn clear_playback(&mut self) {
-            self.queued = 0;
+            self.queued.store(0, Ordering::SeqCst);
         }
 
         fn pending_playback(&self) -> usize {
-            self.queued
+            self.queued.load(Ordering::SeqCst)
         }
 
         fn set_muted(&mut self, _muted: bool) {}
+    }
+
+    /// Put `samples` in the shared microphone and wait until the session has taken them, which is
+    /// the end of the pass that read them, then do it once more so the pass that read the first
+    /// batch has finished sending or discarding it. Fails with `what` at the deadline.
+    fn wait_until_microphone_is_read(mic: &Mutex<Vec<i16>>, samples: usize, what: &str) {
+        for _ in 0..2 {
+            mic.lock().unwrap().extend(vec![5_i16; samples]);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !mic.lock().unwrap().is_empty() {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     /// Whether microphone audio captured while the assistant speaks reaches the provider, for a
@@ -1526,7 +1541,7 @@ mod tests {
             }),
             Box::new(EchoAudio {
                 mic: Arc::clone(&mic),
-                queued: 0,
+                queued: Arc::default(),
             }),
             "gpt-realtime".to_string(),
             "alloy".to_string(),
@@ -1573,11 +1588,13 @@ mod tests {
     /// still plays what was queued, is not sent to the provider.
     ///
     /// Rejects a gate that looks only at the state, which opens the microphone as soon as the
-    /// provider reports the reply done, while the speaker is still playing its tail.
+    /// provider reports the reply done, while the speaker is still playing its tail. Once the
+    /// speaker has played everything, the same session sends the microphone.
     #[test]
     fn half_duplex_withholds_the_microphone_while_queued_playback_remains() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let mic = Arc::new(Mutex::new(Vec::new()));
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut handle = VoiceHandle::start_with_half_duplex(
             Box::new(MockProvider {
                 incoming: VecDeque::from([
@@ -1589,7 +1606,7 @@ mod tests {
             }),
             Box::new(EchoAudio {
                 mic: Arc::clone(&mic),
-                queued: 0,
+                queued: Arc::clone(&queued),
             }),
             "gpt-realtime".to_string(),
             "alloy".to_string(),
@@ -1603,21 +1620,33 @@ mod tests {
                 && events.last() == Some(&VoiceEvent::StateChanged(VoiceState::Listening)),
             "the session did not go from Speaking to Listening: {events:?}"
         );
-        mic.lock().unwrap().extend([5_i16; 64]);
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        while std::time::Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        handle.stop_and_join();
-        let reached = sent
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| matches!(c, ClientCommand::SendAudio(samples) if samples.len() == 64));
         assert!(
-            !reached,
+            queued.load(Ordering::SeqCst) > 0,
+            "the speaker was not handed any audio"
+        );
+        wait_until_microphone_is_read(
+            &mic,
+            64,
+            "the session did not read the microphone while queued playback remained",
+        );
+        assert!(
+            !sent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(_))),
             "the microphone was sent while queued playback remained"
         );
+
+        // The speaker has played what it was handed, so the same session forwards the microphone.
+        queued.store(0, Ordering::SeqCst);
+        mic.lock().unwrap().extend([5_i16; 64]);
+        wait_until_sent(
+            &sent,
+            |c| matches!(c, ClientCommand::SendAudio(samples) if samples.len() == 64),
+            "the microphone was not sent after the queued playback was played",
+        );
+        handle.stop_and_join();
     }
 
     /// A `remain_silent` call is answered with one function call output and nothing else: no
