@@ -1744,9 +1744,13 @@ fn take_team_messages<S: Sink>(
     {
         // What the ids the sender named resolved to when it sent (DELEGATE-45).
         let handed = hand_over_references(policy, conversation, references);
-        // A message with no text is shown none, and its typed fields only as the shape reader wrote
-        // them, in the driver's fixed template (DELEGATE-43).
+        // The message's own label holds the receiver's context whatever it carries: a private
+        // sender's message that names only public slots is still private news (DELEGATE-44).
+        // Where there is text the branch below holds it, once the text has been shown.
         let Some(text) = crate::messages::said_of(worded, text) else {
+            policy.heard_from_teammate(label);
+            // A message with no text is shown none, and its typed fields only as the shape reader
+            // wrote them, in the driver's fixed template (DELEGATE-43).
             let mut told = team_frame(&from_task, from, label, &Body::Empty);
             let provenance =
                 present_team_fields(policy, conversation, fields, &mut told, &mut refused)
@@ -10756,6 +10760,48 @@ mod tests {
                 !third_policy.context_label().is_public(),
                 "the third task stayed public"
             );
+        }
+
+        /// DELEGATE-44, DELEGATE-45. A message with no text that a private sender sent, naming only
+        /// public slots, makes the receiver's context private: the message's own label holds the
+        /// context whatever it carries, as a message with text does.
+        ///
+        /// Rejects: a receiver that holds its context at the label of the copies only, so a private
+        /// sender's references-only message leaves it public.
+        #[test]
+        fn a_references_only_message_from_a_private_sender_makes_the_receiver_private() {
+            use bravebot_core::label::Label;
+
+            for (label, private) in [
+                (Label::trusted_private(), true),
+                (Label::trusted_public(), false),
+            ] {
+                let mail = std::sync::Arc::new(crate::messages::TeamMail::new(vec![
+                    "one".to_string(),
+                    "two".to_string(),
+                ]));
+                let from = bravebot_core::delegate::DelegateId::nth(1);
+                let (task, _) = a_team_task(&mail);
+                mail.send_shaped(
+                    ("one", "two", from),
+                    label,
+                    copies_of(&["PUBLIC-PAGE"], Label::untrusted_public()),
+                    None,
+                );
+                let mut sink = bravebot_core::event::RecordingSink::new();
+                let mut policy = begun(&mut sink).with_swarm(true);
+                let mut conversation = Conversation::new();
+                assert!(
+                    policy.context_label().is_public(),
+                    "the control: it began public"
+                );
+                the_one_handed(&task, &mut policy, &mut conversation);
+                assert_eq!(
+                    !policy.context_label().is_public(),
+                    private,
+                    "the receiver's context after a message labelled {label}"
+                );
+            }
         }
 
         /// DELEGATE-45, DELEGATE-35, LABEL-10. A receiver may hand a carried reference to a

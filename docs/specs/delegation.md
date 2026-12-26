@@ -2490,6 +2490,7 @@ planner is given the name and not the content.
 `verified-by: bravebot_agent::tools::tests::team_board::a_message_to_a_task_whose_delegate_has_ended_is_refused_and_nothing_is_held`
 `verified-by: bravebot_agent::turn::a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected`
 `verified-by: bravebot_agent::turn::a_message_holding_text_and_typed_fields_reaches_the_receiver_with_both`
+`verified-by: bravebot_agent::turn::a_references_only_message_from_a_private_sender_makes_the_receiver_private`
 
 <a id="DELEGATE-45"></a>
 ### DELEGATE-45: a message names references in a field of its own and carries no file or content, starts nothing and changes nothing of its receiver
