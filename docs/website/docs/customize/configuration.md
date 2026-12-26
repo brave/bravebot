@@ -394,7 +394,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `planModel` | the model a turn that begins in plan mode runs on ([below](#planmodel)) |
 | `processorModel` | the model an isolated processor runs on ([below](#processormodel)) |
 | `commitMessage.instructions` | the format `/commit-message` follows when none is typed ([below](#commitmessageinstructions)) |
-| `voice.provider`, `voice.endpoint`, `voice.model`, `voice.voice` | the realtime provider, its WebSocket address, its model and the voice a live voice session uses. Your own file and the file `--settings` names only ([below](#voice-keys)) |
+| `voice.provider`, `voice.endpoint`, `voice.model`, `voice.voice`, `voice.noiseReduction`, `voice.halfDuplex`, `voice.inputDevice`, `voice.outputDevice` | the realtime provider, its WebSocket address, its model, the voice, the microphone noise reduction, whether the microphone is withheld while the assistant speaks, and the microphone and speaker to use. Your own file and the file `--settings` names only ([below](#voice-keys)) |
 | `references` | directories outside the project that the planner may consult, each with a name and a description ([below](#references)) |
 | `agent` | the definition every turn of a session is addressed to when `--agent` names none ([below](#agent)) |
 | `effort` | how hard the model is asked to think when nobody has chosen ([below](#effort)) |
@@ -707,7 +707,7 @@ sent to a host. The value must be an absolute path.
 { "voice": { "provider": "openai-realtime", "model": "gpt-realtime", "voice": "marin" } }
 ```
 
-What `/voice on` and `F7` start. Each key is a string, and a blank or non-string value states nothing.
+What `/voice on` and `F7` start. `provider`, `endpoint`, `model` and `voice` are strings, and a blank or non-string value states nothing.
 
 | Key | What it holds | Default |
 |---|---|---|
@@ -715,6 +715,11 @@ What `/voice on` and `F7` start. Each key is a string, and a blank or non-string
 | `endpoint` | the WebSocket address of the service. An API key is sent only to the host it belongs to, whichever source named the address | `wss://api.openai.com/v1/realtime` |
 | `model` | the model the service runs | `gpt-realtime` |
 | `voice` | the voice the model speaks with. It must be one the provider has, checked when voice starts, in any case | `alloy` |
+| `noiseReduction` | the noise reduction the service applies to your microphone before it listens: `near_field` (a headset), `far_field` (a laptop microphone across the room) or `off`. It keeps the assistant's own voice from the speakers from being heard as you. Any case; another word is refused when voice starts | `near_field` |
+| `halfDuplex` | `true` stops sending your microphone while the assistant speaks. Use it with speakers and no headphones, when the assistant answers itself. The service then cannot hear you during a reply, so speaking over the assistant does not interrupt it. A string or number states nothing | `false` |
+| `inputDevice`, `outputDevice` | The microphone and the speaker to use, by name. A name is matched without regard to case, and part of a name is enough when only one device has it. A name that no device has, or that fits several, ends voice with a message that lists the devices, and the session continues as text. On Linux the value is an ALSA name from `aplay -L`, such as `pulse`. A name that is blank or not a string states nothing. The device is chosen when voice starts, so a change of the system default device is not followed while voice runs. Restart voice to use it | the system default |
+
+The voice model also has a `remain_silent` tool for what it heard needing no reply, such as its own voice. A call to it is answered without a spoken reply.
 
 Each key is settled on its own, strongest first: a choice made in the session with `/voice provider`,
 `/voice model` or `/voice voice`; then the variable `BRAVEBOT_VOICE_PROVIDER`, `BRAVEBOT_VOICE_ENDPOINT`,

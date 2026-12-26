@@ -2026,18 +2026,23 @@ model is needed to read it out.
 
 ## Known costs
 
-- **Voice audio uses the system default devices and the operating system's own format
-  conversion (CMD-38).** The voice session opens the default microphone and speaker at 24 kHz mono
-  PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. No
-  device can be chosen by name, and a change of the default device while voice runs is not followed:
-  a device that disappears ends the session on Linux, and on macOS and Windows the session
-  keeps running on a stream that no longer delivers audio.
-- **The Windows and macOS backends do not report a device lost after the open (CMD-38).** winmm
-  results of `waveInPrepareHeader`, `waveInAddBuffer`, `waveOutPrepareHeader` and `waveOutWrite` are
-  dropped, so a failed call sounds like silence. macOS does not ask for microphone permission or check
-  it, so with it denied the indicator reads "listening" and the microphone delivers silence.
-- **CoreAudio callbacks take a `Mutex` and can allocate on the audio thread (CMD-38).** A callback
-  that waits on the lock held by the session thread can drop audio.
+- **Voice audio uses the operating system's own format conversion, and a change of the default
+  device is not followed (CMD-38).** The voice session opens its microphone and speaker at 24 kHz mono
+  PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. A
+  device is chosen by name with `voice.inputDevice` and `voice.outputDevice`, and the system default
+  is used otherwise. No backend watches for a change of the default device or reopens a device: the
+  session ends as a lost device when the stream the operating system moves or removes stops
+  delivering, and the person restarts voice to use the new default. A person who wants another
+  device names it, and the named device is not replaced by the default.
+- **A winmm device is named by its first 31 characters (CMD-38).** The Windows backend lists devices
+  with `waveInGetDevCapsW` and `waveOutGetDevCapsW`, which keep that much of a name, so two devices
+  that differ only after it are refused as one name that fits several.
+- **The macOS device check is a stall watch and does not name the device (CMD-38).** The backend
+  reports a lost microphone or speaker when its queue has run no callback for three seconds, and a
+  microphone the system refuses when the status read once a second says so, so a device that
+  disappears is reported up to three seconds after it did. The microphone status is read through
+  the Objective-C runtime (`AVCaptureDevice authorizationStatusForMediaType:`) and not through a
+  crate.
 - **A reply longer than five minutes loses its end (CMD-38).** Audio past the playback queue's cap is
   not queued so memory stays bounded. The pre-roll is fixed at 100 ms and is not adapted to the
   jitter of a connection.
@@ -2556,6 +2561,18 @@ result is sent when no response is being generated, whether or not the person is
 speech-stopped event that never arrives cannot leave a call unanswered. The voice session's events
 are drained on every frame of the turn and not only between turns.
 
+The voice model has a second tool, `remain_silent`, declared after `run_task` and `cancel_task`, for
+what it heard needing no spoken reply, such as its own voice from the speakers picked up by the
+microphone. A call to it is answered at once with one function call output holding no text and no
+request for a response, so the model says nothing until the person speaks or a later sentence asks
+for a reply. The call starts no task, is not held for a quiet moment, and the program reads nothing
+from it. Two settings of the `voice` block cut the echo itself ([CMD-37](#CMD-37)). The session
+update asks the service to reduce noise on the microphone audio, `near_field` unless the person
+chose another, and the loop sends no microphone audio while the assistant speaks when `halfDuplex`
+is on. That is off by default, because the service then cannot hear the person during a reply, so
+speaking over the assistant does not interrupt it. A person using speakers without headphones turns
+it on.
+
 The stopped turn of a voice task never puts the voice model's words in the box.
 
 A confirmed task begins a turn that is not the person's typing. A `@path` in it vouches for no
@@ -2622,17 +2639,30 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_tui::app::voice::a_message_that_asks_nothing_is_not_said_to_the_voice_model`
 `verified-by: bravebot_tui::app::voice::the_stopped_turn_of_a_voice_task_never_puts_the_voice_models_words_in_the_box`
 `verified-by: bravebot_voice::openai::cancel_task_is_declared_and_its_call_is_read`
+`verified-by: bravebot_voice::openai::remain_silent_is_declared_and_its_answer_asks_for_no_response`
+`verified-by: bravebot_voice::openai::the_session_update_carries_the_configured_noise_reduction`
+`verified-by: bravebot_voice::session::a_remain_silent_call_is_answered_without_a_spoken_reply`
+`verified-by: bravebot_voice::session::half_duplex_withholds_the_microphone_while_the_assistant_speaks`
 `verified-by: bravebot_voice::openai::encodes_an_announcement_as_a_system_message_and_a_response_request`
 
 <a id="CMD-37"></a>
 ### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
 
-The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds four keys,
-`provider`, `endpoint`, `model` and `voice`, each a non-blank string. Each key is settled on its own,
-strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds eight keys.
+`provider`, `endpoint`, `model` and `voice` are each a non-blank string. `noiseReduction` is a
+non-blank string, one of `near_field`, `far_field` and `off`, compared without regard to case, and a
+word that is none of them is refused with the list before any connection. It defaults to `near_field`.
+`halfDuplex` is a boolean, and a string or a number states nothing. It defaults to `false`. Both are
+the person's answer to the assistant's voice being heard by the microphone ([CMD-36](#CMD-36)).
+`inputDevice` and `outputDevice` are each a non-blank string naming the microphone and the speaker
+to open, and a blank string, a number or a boolean states none. Unstated, the side uses the system
+default device ([CMD-38](#CMD-38)).
+Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
 voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
 `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
-default. A project or local settings file naming the block is ignored and reported
+default. `noiseReduction`, `halfDuplex`, `inputDevice` and `outputDevice` have no variable and no
+`/voice` word, and are read from
+the block only. A project or local settings file naming the block is ignored and reported
 ([BACKEND-24](backends.md#BACKEND-24)).
 
 The provider named is one of those the build can speak, which is `openai-realtime`, and a name that
@@ -2670,6 +2700,10 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_tui::app::voice::a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one`
 `verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
 `verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
+`verified-by: bravebot_config::voice::the_echo_keys_are_read_as_a_word_and_a_real_boolean`
+`verified-by: bravebot_config::voice::the_device_keys_are_read_as_non_blank_names`
+`verified-by: bravebot_voice::config::echo_settings_default_to_noise_reduction_on_and_half_duplex_off`
+`verified-by: bravebot_voice::config::device_names_reach_the_configuration_for_their_own_side`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`
 
 <a id="CMD-38"></a>
@@ -2688,6 +2722,40 @@ recovered with `snd_pcm_recover`, a full device buffer is retried, and a device 
 with no recovery, or ten recoveries in a row that fail end the stream and the session. A successful
 transfer resets the count.
 
+On macOS the microphone status is read before the device is opened, and a microphone that the person
+denied or a policy restricts ends the session as an audio failure that says microphone access is not
+allowed and where to change it, so the indicator never reads "listening". The status is read again
+once a second while voice runs, so an answer given at the system's prompt after the open is
+followed, and a microphone or speaker queue that has run no callback for three seconds ends the
+session as a lost device. The wait for the microphone starts again while the status is "not
+determined", since the system's prompt is on screen. The two callbacks take no lock and allocate
+nothing.
+
+The microphone and the speaker are the system default devices unless `voice.inputDevice` or
+`voice.outputDevice` ([CMD-37](#CMD-37)) names one. A name is compared with the names of the devices
+that have a stream in that direction, without regard to case and without the spaces at its ends. A
+name equal to one device's name chooses it. Otherwise a name that is part of exactly one device's
+name chooses that device. A name that fits no device, or fits several and equals none, ends the
+session as an audio failure that names the setting, says which of the two it was and lists the
+devices (or the several it fits), and the default device is not used in its place. On Linux the name
+is an ALSA PCM name as `aplay -L` lists it (`pulse`, `plughw:CARD=Device,DEV=0`), passed to
+`snd_pcm_open` as written, and one ALSA refuses ends the session the same way. On macOS the device's
+UID is set on the queue before it starts. On Windows the name is compared with the 31 characters
+winmm keeps of a device's name, and the device's number is opened.
+
+The session opens its devices once. It does not watch for a change of the system default device and
+does not reopen a device when one happens. Where the operating system moves a stream on the default
+device to the new default, voice continues on the new device, and where it does not, the stream ends
+and the session ends as a lost device ([Known costs](#known-costs)). A device the person named is
+never replaced by the default. The person restarts voice to use another device.
+
+On Windows the result of every `waveInPrepareHeader`, `waveInAddBuffer`, `waveInStart`,
+`waveOutPrepareHeader`, `waveOutWrite` and `waveOutReset` is checked. A result that is not
+`MMSYSERR_NOERROR` ends the loop and is reported through the same path as on Linux and macOS: a
+removed device, a driver that is gone or a handle that is no longer valid is a lost device, and
+any other result is a stream failure, and both name the call and the code. A failed call is
+never heard as silence.
+
 On every backend the speaker is fed from one queue. A stretch of reply audio is held back until 100 ms
 of it is queued, or until its first sample has waited 150 ms, and after the speaker has played
 everything queued or a barge-in cleared the queue the next audio is held the same way, so network
@@ -2701,6 +2769,16 @@ session that cannot use audio can still be used as text.
 `verified-by: bravebot_voice::audio_linux::a_failed_dlopen_reports_an_unavailable_library`
 `verified-by: bravebot_voice::audio::a_missing_audio_library_is_not_described_as_a_missing_microphone`
 `verified-by: bravebot_voice::audio::a_target_with_no_backend_refuses_the_open_as_unsupported`
+`verified-by: bravebot_voice::devices::a_whole_name_finds_its_device_in_any_case`
+`verified-by: bravebot_voice::devices::part_of_a_name_finds_the_one_device_that_has_it`
+`verified-by: bravebot_voice::devices::a_name_that_fits_several_devices_is_refused_with_the_ones_it_fits`
+`verified-by: bravebot_voice::devices::a_name_that_fits_no_device_is_refused_and_does_not_fall_back`
+`verified-by: bravebot_voice::devices::a_refused_name_is_not_described_as_a_missing_default_device`
+`verified-by: bravebot_voice::devices::an_alsa_name_is_the_default_unless_one_is_given`
+`verified-by: bravebot_voice::wave_buffer::a_winmm_result_is_ok_only_for_zero_and_a_failure_names_the_call`
+`verified-by: bravebot_voice::wave_buffer::a_removed_device_is_lost_and_other_failures_are_stream_failures`
+`verified-by: bravebot_voice::wave_buffer::a_failed_open_says_whether_the_default_or_a_named_device_was_asked_for`
+`verified-by: bravebot_voice::wave_buffer::a_name_is_cut_where_winmm_cuts_a_device_name`
 `verified-by: bravebot_voice::session::audio_that_cannot_be_opened_ends_the_session_as_unavailable_before_connecting`
 `verified-by: bravebot_voice::session::a_device_lost_mid_session_ends_the_session_and_closes_the_provider`
 `verified-by: bravebot_voice::audio_linux::a_device_that_is_gone_is_lost_at_once_without_asking_alsa_to_recover`
@@ -2712,6 +2790,13 @@ session that cannot use audio can still be used as text.
 `verified-by: bravebot_voice::playback::audio_after_the_queue_ran_dry_waits_for_its_pre_roll`
 `verified-by: bravebot_voice::playback::clearing_the_queue_makes_the_next_audio_wait_for_its_pre_roll`
 `verified-by: bravebot_voice::playback::a_reply_longer_than_the_queue_keeps_its_start`
+`verified-by: bravebot_voice::session::a_refused_microphone_ends_the_session_as_unavailable_without_listening`
+`verified-by: bravebot_voice::health::a_denied_or_restricted_microphone_is_refused_and_an_unasked_one_is_not`
+`verified-by: bravebot_voice::health::a_refusal_given_after_the_open_ends_the_session`
+`verified-by: bravebot_voice::health::a_stream_that_stopped_calling_back_is_lost_after_the_limit`
+`verified-by: bravebot_voice::health::an_unanswered_microphone_prompt_is_not_a_stalled_microphone`
+`verified-by: bravebot_voice::ring::a_writer_and_a_reader_on_two_threads_lose_and_repeat_nothing`
+`verified-by: bravebot_voice::playback::the_atomic_gate_holds_back_each_stretch_the_way_the_queue_does`
 `verified-by: bravebot_tui::app::voice::a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so`
 
 ## Running one task on several models
