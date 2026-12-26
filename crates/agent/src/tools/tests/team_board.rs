@@ -3392,8 +3392,9 @@ fn an_append_keeps_the_fields_the_board_was_declared_with() {
     widened["fields"] = json!({"note": {"type": "id", "max_len": 64}});
     let (said, board, _) = append_call(&widened, Integrity::Trusted, Some(held), true);
     let fields = board.as_ref().and_then(Board::message_fields);
-    assert!(
-        fields.is_none() || fields == Some(canonical.as_str()),
+    assert_eq!(
+        fields,
+        Some(canonical.as_str()),
         "an append changed the board's fields: {said}"
     );
 }
