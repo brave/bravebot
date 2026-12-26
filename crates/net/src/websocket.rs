@@ -13,6 +13,7 @@ use crate::transport::{ProxyHop, Transport};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bravebot_core::event::Sink;
+use bravebot_core::paging::within;
 use bravebot_core::policy::{Denial, Policy};
 use bravebot_core::url::{host_of, socket_of};
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
@@ -21,7 +22,7 @@ use rustls::pki_types::ServerName;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -31,11 +32,35 @@ const MID_FRAME_DEADLINE: Duration = Duration::from_secs(15);
 /// RFC 6455 §1.3 WebSocket handshake GUID.
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-/// Maximum WebSocket message size (16 MiB) to bound memory on malformed frames.
+/// Hard limit (16 MiB) on the payload of one WebSocket frame. A connection's message cap is never
+/// above it.
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// Default cap (4 MiB) on one assembled message. An event of the realtime voice protocol is far
+/// smaller, so a connection holds a message to this unless [`WebSocket::set_max_message_bytes`]
+/// changes it, and never above [`MAX_FRAME_BYTES`].
+const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Most bytes of a payload that are allocated and asked of the socket at once. A payload is read in
+/// pieces this size, so the buffer grows with what has arrived and a frame that states a length it
+/// never sends allocates little.
+const PAYLOAD_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Maximum HTTP upgrade response/request header block size.
 const MAX_HANDSHAKE_BYTES: usize = 32 * 1024;
+
+/// How long the whole HTTP head of an upgrade request, an upgrade response or a proxy's answer to
+/// CONNECT may take to arrive, from the first read. The socket's own read timeout restarts at each
+/// byte, so without this a peer that sends one byte just inside it holds the handshake for as long
+/// as 32 KiB of such bytes take. No other constant bounds a handshake.
+const HANDSHAKE_HEAD_DEADLINE: Duration = Duration::from_secs(15);
+
+/// How long a client's whole handshake may take from the connected socket: for a `wss` target the
+/// TLS handshake, then the upgrade request and the head of the answer. A TLS read keeps reading the
+/// socket until a record is whole, and the socket's read timeout restarts at each read, so a peer
+/// that sends a byte now and then keeps one call inside the TLS library for as long as it likes.
+/// The deadline is therefore enforced on the socket and not between reads.
+const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(15);
 
 const OP_CONT: u8 = 0x0;
 const OP_TEXT: u8 = 0x1;
@@ -105,6 +130,10 @@ pub enum WsError {
     Tls(String),
     Handshake(String),
     Io(String),
+    /// The peer sent a frame, or frames in an order, that RFC 6455 does not allow. A new connection
+    /// to the same peer would be refused the same way, so a caller does not retry on it as it does
+    /// on [`WsError::Io`].
+    Protocol(String),
     Closed,
     /// The peer answered none of the keepalive pings sent to it.
     KeepaliveTimeout,
@@ -120,6 +149,7 @@ impl fmt::Display for WsError {
             Self::Tls(msg) => write!(f, "WebSocket TLS error: {msg}"),
             Self::Handshake(msg) => write!(f, "WebSocket handshake failed: {msg}"),
             Self::Io(msg) => write!(f, "WebSocket I/O error: {msg}"),
+            Self::Protocol(msg) => write!(f, "WebSocket protocol error: {msg}"),
             Self::Closed => write!(f, "WebSocket closed"),
             Self::KeepaliveTimeout => write!(f, "WebSocket peer did not answer a keepalive ping"),
         }
@@ -404,10 +434,79 @@ fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsError> 
     Ok(buf)
 }
 
-/// Read HTTP headers until `\r\n\r\n`, returning the header text.
-fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
+/// How a handshake watched by [`bound_handshake`] stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HandshakeState {
+    Running,
+    Done,
+    TimedOut,
+}
+
+/// Run `handshake`, and shut down `socket` if it has not returned within `deadline`, which ends a
+/// call blocked in it on that socket, whatever the peer sends. `socket` is a second handle to the
+/// one `handshake` uses. A handshake that the deadline ended returns an error that says so, in
+/// place of the error the shut down socket gave it. One that returned first is never cut off: the
+/// state is decided under a lock by whichever of the two gets there first.
+fn bound_handshake<T>(
+    socket: TcpStream,
+    deadline: Duration,
+    handshake: impl FnOnce() -> Result<T, WsError>,
+) -> Result<T, WsError> {
+    let state = Arc::new((Mutex::new(HandshakeState::Running), Condvar::new()));
+    let watch = Arc::clone(&state);
+    let watchdog = std::thread::Builder::new()
+        .name("websocket-handshake-deadline".to_string())
+        .spawn(move || {
+            let (lock, changed) = &*watch;
+            let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let (mut guard, _) = changed
+                .wait_timeout_while(guard, deadline, |s| *s == HandshakeState::Running)
+                .unwrap_or_else(PoisonError::into_inner);
+            if *guard == HandshakeState::Running {
+                *guard = HandshakeState::TimedOut;
+                drop(socket.shutdown(Shutdown::Both));
+            }
+        })
+        .map_err(|err| WsError::Io(err.to_string()))?;
+    let result = handshake();
+    let timed_out = {
+        let (lock, changed) = &*state;
+        let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if *guard == HandshakeState::Running {
+            *guard = HandshakeState::Done;
+        }
+        changed.notify_all();
+        *guard == HandshakeState::TimedOut
+    };
+    drop(watchdog.join());
+    if timed_out {
+        return Err(WsError::Handshake(format!(
+            "WebSocket handshake not complete within {deadline:?}"
+        )));
+    }
+    result
+}
+
+/// Read HTTP headers until `\r\n\r\n`, returning the header text, within
+/// [`HANDSHAKE_HEAD_DEADLINE`] of the first read. Public for the fuzz targets, which read a head
+/// from a byte slice. The client and `accept_loopback` both read a head with it.
+#[doc(hidden)]
+pub fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
+    read_http_head_within(stream, HANDSHAKE_HEAD_DEADLINE, &Instant::now)
+}
+
+/// [`read_http_head`] with the whole-head `deadline` and the clock handed in, so a test drives
+/// the deadline without waiting. The bytes are read one at a time and never past `\r\n\r\n`, since
+/// what follows the head is the frame stream. The deadline is checked after every read, so a peer
+/// that sends one byte per read timeout is cut off when it passes.
+fn read_http_head_within(
+    stream: &mut impl Read,
+    deadline: Duration,
+    now: &dyn Fn() -> Instant,
+) -> Result<String, WsError> {
     let mut buf = Vec::with_capacity(512);
     let mut byte = [0u8; 1];
+    let started = now();
     while buf.len() < MAX_HANDSHAKE_BYTES {
         let n = stream
             .read(&mut byte)
@@ -422,10 +521,65 @@ fn read_http_head(stream: &mut impl Read) -> Result<String, WsError> {
             return String::from_utf8(buf)
                 .map_err(|_| WsError::Handshake("non-UTF-8 handshake headers".to_string()));
         }
+        if now().saturating_duration_since(started) >= deadline {
+            return Err(WsError::Handshake(format!(
+                "handshake headers not complete within {deadline:?}"
+            )));
+        }
     }
     Err(WsError::Handshake(
         "handshake headers too large".to_string(),
     ))
+}
+
+/// Check the head of a server's answer to the upgrade request: status 101, a
+/// `Sec-WebSocket-Accept` header equal to `expected_accept`, `Upgrade: websocket` and a
+/// `Connection` header that lists `upgrade` (RFC 6455 section 4.1). Header names and the values
+/// of `Upgrade` and `Connection` are compared without case. Public for the fuzz targets.
+#[doc(hidden)]
+pub fn check_upgrade_response(head: &str, expected_accept: &str) -> Result<(), WsError> {
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    if !status_line.starts_with("HTTP/1.1 101") {
+        return Err(WsError::Handshake(format!(
+            "server refused WebSocket upgrade: {status_line}"
+        )));
+    }
+
+    let mut accept_ok = false;
+    let mut upgrade_ok = false;
+    let mut connection_ok = false;
+    for line in lines {
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let name = k.trim();
+        if name.eq_ignore_ascii_case("sec-websocket-accept") {
+            accept_ok |= v.trim() == expected_accept;
+        } else if name.eq_ignore_ascii_case("upgrade") {
+            upgrade_ok |= v.trim().eq_ignore_ascii_case("websocket");
+        } else if name.eq_ignore_ascii_case("connection") {
+            connection_ok |= v
+                .split(',')
+                .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
+        }
+    }
+    if !accept_ok {
+        return Err(WsError::Handshake(
+            "missing or invalid Sec-WebSocket-Accept header".to_string(),
+        ));
+    }
+    if !upgrade_ok {
+        return Err(WsError::Handshake(
+            "missing or invalid Upgrade header: expected websocket".to_string(),
+        ));
+    }
+    if !connection_ok {
+        return Err(WsError::Handshake(
+            "missing or invalid Connection header: expected upgrade".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Turns a host and port into the addresses to connect to. [`system_resolver`] in the product; a
@@ -863,6 +1017,8 @@ impl WsWriter {
 pub struct WsReader {
     shared: Arc<Shared>,
     mid_frame_deadline: Duration,
+    /// Most bytes one assembled message may hold. At most [`MAX_FRAME_BYTES`].
+    max_message_bytes: usize,
     /// Answers pings on the connection this reads.
     pong: WsWriter,
 }
@@ -898,7 +1054,12 @@ impl WsReader {
         let mut assembled: Vec<u8> = Vec::new();
 
         loop {
-            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none())? else {
+            let room = Room {
+                held: assembled.len(),
+                most: self.max_message_bytes,
+            };
+            let Some((fin, opcode, payload)) = self.read_frame(fragmented_op.is_none(), room)?
+            else {
                 return Ok(None);
             };
             match opcode {
@@ -917,127 +1078,279 @@ impl WsReader {
                     })));
                 }
                 OP_TEXT | OP_BINARY => {
-                    if fin && fragmented_op.is_none() {
+                    if fragmented_op.is_some() {
+                        return Err(protocol_error(
+                            "data frame began while a fragmented message was open",
+                        ));
+                    }
+                    if fin {
                         return decode_data_message(opcode, payload);
                     }
                     fragmented_op = Some(opcode);
-                    assembled.extend_from_slice(&payload);
-                    if assembled.len() > MAX_FRAME_BYTES {
-                        return Err(WsError::Io(
-                            "WebSocket message exceeds size cap".to_string(),
-                        ));
-                    }
+                    append_within(&mut assembled, &payload, self.max_message_bytes)?;
                 }
                 OP_CONT => {
-                    assembled.extend_from_slice(&payload);
-                    if assembled.len() > MAX_FRAME_BYTES {
-                        return Err(WsError::Io(
-                            "WebSocket message exceeds size cap".to_string(),
-                        ));
+                    if fragmented_op.is_none() {
+                        return Err(protocol_error("continuation frame with no message open"));
                     }
+                    append_within(&mut assembled, &payload, self.max_message_bytes)?;
                     if fin && let Some(op) = fragmented_op.take() {
                         return decode_data_message(op, assembled);
                     }
                 }
                 other => {
-                    return Err(WsError::Io(format!("unsupported WebSocket opcode {other}")));
+                    return Err(protocol_error(&format!("reserved opcode {other}")));
                 }
             }
         }
-    }
-
-    fn read_exact_bytes(
-        &mut self,
-        buf: &mut [u8],
-        allow_initial_timeout: bool,
-    ) -> Result<bool, WsError> {
-        let mut offset = 0;
-        let started = Instant::now();
-        while offset < buf.len() {
-            if self.shared.is_broken() {
-                return Err(WsError::Closed);
-            }
-            let step = self.shared.lock_for_read().read(&mut buf[offset..]);
-            match step {
-                Ok(0) => return Err(WsError::Closed),
-                Ok(n) => offset += n,
-                Err(err) if would_block(&err) => {
-                    if offset == 0 && allow_initial_timeout {
-                        return Ok(false);
-                    }
-                    if started.elapsed() >= self.mid_frame_deadline {
-                        return Err(WsError::Io(
-                            "WebSocket timed out mid-frame waiting for peer".to_string(),
-                        ));
-                    }
-                }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) => return Err(WsError::Io(err.to_string())),
-            }
-        }
-        Ok(true)
     }
 
     fn read_frame(
         &mut self,
         allow_initial_timeout: bool,
+        room: Room,
     ) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
-        let mut head = [0u8; 2];
-        match self.read_exact_bytes(&mut head[..1], allow_initial_timeout) {
-            Ok(false) => return Ok(None),
-            Ok(true) => {}
-            Err(WsError::Closed) => return Ok(Some((true, OP_EOF, Vec::new()))),
-            Err(err) => return Err(err),
-        }
-        self.read_exact_bytes(&mut head[1..2], false)?;
-
-        let fin = (head[0] & 0x80) != 0;
-        let opcode = head[0] & 0x0F;
-        let masked = (head[1] & 0x80) != 0;
-        let len_code = head[1] & 0x7F;
-
-        let payload_len: usize = match len_code {
-            0..=125 => usize::from(len_code),
-            126 => {
-                let mut ext = [0u8; 2];
-                self.read_exact_bytes(&mut ext, false)?;
-                usize::from(u16::from_be_bytes(ext))
-            }
-            127 => {
-                let mut ext = [0u8; 8];
-                self.read_exact_bytes(&mut ext, false)?;
-                let len64 = u64::from_be_bytes(ext);
-                usize::try_from(len64)
-                    .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
-            }
-            _ => return Err(WsError::Io("invalid WebSocket length code".to_string())),
-        };
-
-        if payload_len > MAX_FRAME_BYTES {
-            return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
-        }
-
-        let mask = if masked {
-            let mut m = [0u8; 4];
-            self.read_exact_bytes(&mut m, false)?;
-            Some(m)
+        let peer = if self.pong.is_client {
+            FramePeer::Server
         } else {
-            None
+            FramePeer::Client
         };
-
-        let mut payload = vec![0u8; payload_len];
-        if payload_len > 0 {
-            self.read_exact_bytes(&mut payload, false)?;
+        let frame = read_frame_from(
+            &mut SharedRead(&self.shared),
+            peer,
+            allow_initial_timeout,
+            self.mid_frame_deadline,
+            room,
+        )?;
+        if let Some((_, opcode, _)) = &frame
+            && *opcode != OP_EOF
+        {
+            self.shared.note_heard();
         }
-        if let Some(m) = mask {
-            for (i, byte) in payload.iter_mut().enumerate() {
-                *byte ^= m[i & 3];
-            }
-        }
-        self.shared.note_heard();
-
-        Ok(Some((fin, opcode, payload)))
+        Ok(frame)
     }
+}
+
+/// The read side of [`Shared`] as a [`Read`]: each call takes `io` for that call alone, and a
+/// connection that is already broken reads as the end of the stream.
+struct SharedRead<'a>(&'a Shared);
+
+impl Read for SharedRead<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.0.is_broken() {
+            return Ok(0);
+        }
+        self.0.lock_for_read().read(buf)
+    }
+}
+
+/// Fill `buf` from `src`. Returns `Ok(false)` when `src` timed out before the first byte and
+/// `allow_initial_timeout` is set, and an error when it times out later than `mid_frame_deadline`
+/// after the call began or ends before `buf` is full.
+fn read_exact_within(
+    src: &mut impl Read,
+    buf: &mut [u8],
+    allow_initial_timeout: bool,
+    mid_frame_deadline: Duration,
+) -> Result<bool, WsError> {
+    let mut offset = 0;
+    let started = Instant::now();
+    while offset < buf.len() {
+        match src.read(&mut buf[offset..]) {
+            Ok(0) => return Err(WsError::Closed),
+            Ok(n) => offset += n,
+            Err(err) if would_block(&err) => {
+                if offset == 0 && allow_initial_timeout {
+                    return Ok(false);
+                }
+                if started.elapsed() >= mid_frame_deadline {
+                    return Err(WsError::Io(
+                        "WebSocket timed out mid-frame waiting for peer".to_string(),
+                    ));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(WsError::Io(err.to_string())),
+        }
+    }
+    Ok(true)
+}
+
+/// Who sent the frames being read. RFC 6455 section 5.1 has a client mask every frame it sends and a
+/// server mask none, so the sender decides whether a frame is well formed.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FramePeer {
+    Client,
+    Server,
+}
+
+/// The error for a frame or a sequence of frames that RFC 6455 does not allow. The connection is
+/// closed after it, since the position in the byte stream no longer means anything.
+fn protocol_error(what: &str) -> WsError {
+    WsError::Protocol(what.to_string())
+}
+
+/// How much of a message is already held, and the most it may hold, as a frame is about to be
+/// read. A data frame whose payload would take the message past `most` is refused before the
+/// payload is read.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// Bytes of the message in the frames already read.
+    pub held: usize,
+    /// Most bytes the message may hold. Never taken as more than [`MAX_FRAME_BYTES`].
+    pub most: usize,
+}
+
+impl Room {
+    /// A message with nothing held, at the cap of one frame. Public for the fuzz targets.
+    pub const EMPTY: Room = Room {
+        held: 0,
+        most: MAX_FRAME_BYTES,
+    };
+}
+
+/// Append `payload` to `message` unless the message would hold more than `most` bytes. The sum is
+/// taken by [`within`], so a length from outside cannot overflow it, and nothing is allocated
+/// before the answer.
+fn append_within(message: &mut Vec<u8>, payload: &[u8], most: usize) -> Result<(), WsError> {
+    if within(message.len(), payload.len(), most).is_none() {
+        return Err(message_cap_error());
+    }
+    message.extend_from_slice(payload);
+    Ok(())
+}
+
+fn message_cap_error() -> WsError {
+    WsError::Io("WebSocket message exceeds size cap".to_string())
+}
+
+/// Read `len` bytes of payload from `src`, in pieces of at most [`PAYLOAD_CHUNK_BYTES`]. The buffer
+/// grows as bytes arrive, so a peer that states a length and sends less makes the reader allocate
+/// what arrived and one piece more, not the length it stated. The deadline is for the whole payload.
+fn read_payload(
+    src: &mut impl Read,
+    len: usize,
+    mid_frame_deadline: Duration,
+) -> Result<Vec<u8>, WsError> {
+    let started = Instant::now();
+    let mut payload: Vec<u8> = Vec::new();
+    while payload.len() < len {
+        let held = payload.len();
+        let piece = (len - held).min(PAYLOAD_CHUNK_BYTES);
+        payload.resize(held + piece, 0);
+        let remaining = mid_frame_deadline.saturating_sub(started.elapsed());
+        read_exact_within(src, &mut payload[held..], false, remaining)?;
+    }
+    Ok(payload)
+}
+
+/// Read one frame from `src`: `(fin, opcode, unmasked payload)`. `Ok(None)` is a timeout before the
+/// first byte, which `allow_initial_timeout` permits. The end of `src` before the first byte is the
+/// frame `(true, OP_EOF, [])`. A frame with a reserved bit set or a reserved opcode, one whose
+/// masking is not what `peer` must send, and a control frame that is fragmented or longer than 125
+/// bytes are refused from the two header bytes, before the length or the payload is read. A frame
+/// that states more than [`MAX_FRAME_BYTES`], and a data frame that would take the message past
+/// `room`, are refused
+/// from the stated length, before any payload is allocated or read. The payload is then read in
+/// pieces, so what is allocated follows what arrives. Public for the fuzz targets, which read
+/// frames from a byte slice.
+#[doc(hidden)]
+pub fn read_frame_from(
+    src: &mut impl Read,
+    peer: FramePeer,
+    allow_initial_timeout: bool,
+    mid_frame_deadline: Duration,
+    room: Room,
+) -> Result<Option<(bool, u8, Vec<u8>)>, WsError> {
+    let mut head = [0u8; 2];
+    match read_exact_within(
+        src,
+        &mut head[..1],
+        allow_initial_timeout,
+        mid_frame_deadline,
+    ) {
+        Ok(false) => return Ok(None),
+        Ok(true) => {}
+        Err(WsError::Closed) => return Ok(Some((true, OP_EOF, Vec::new()))),
+        Err(err) => return Err(err),
+    }
+    read_exact_within(src, &mut head[1..2], false, mid_frame_deadline)?;
+
+    let fin = (head[0] & 0x80) != 0;
+    let opcode = head[0] & 0x0F;
+    let masked = (head[1] & 0x80) != 0;
+    let len_code = head[1] & 0x7F;
+
+    if head[0] & 0x70 != 0 {
+        return Err(protocol_error(
+            "reserved bits set and no extension negotiated",
+        ));
+    }
+    match (peer, masked) {
+        (FramePeer::Server, true) => {
+            return Err(protocol_error("masked frame from the server"));
+        }
+        (FramePeer::Client, false) => {
+            return Err(protocol_error("unmasked frame from the client"));
+        }
+        (FramePeer::Server, false) | (FramePeer::Client, true) => {}
+    }
+    if matches!(opcode, 0x3..=0x7 | 0xB..=0xF) {
+        return Err(protocol_error(&format!("reserved opcode {opcode}")));
+    }
+    if opcode & 0x08 != 0 {
+        if !fin {
+            return Err(protocol_error("fragmented control frame"));
+        }
+        if len_code > 125 {
+            return Err(protocol_error("control frame longer than 125 bytes"));
+        }
+    }
+
+    let payload_len: usize = match len_code {
+        0..=125 => usize::from(len_code),
+        126 => {
+            let mut ext = [0u8; 2];
+            read_exact_within(src, &mut ext, false, mid_frame_deadline)?;
+            usize::from(u16::from_be_bytes(ext))
+        }
+        127 => {
+            let mut ext = [0u8; 8];
+            read_exact_within(src, &mut ext, false, mid_frame_deadline)?;
+            let len64 = u64::from_be_bytes(ext);
+            usize::try_from(len64)
+                .map_err(|_| WsError::Io("WebSocket frame too large".to_string()))?
+        }
+        _ => return Err(WsError::Io("invalid WebSocket length code".to_string())),
+    };
+
+    if payload_len > MAX_FRAME_BYTES {
+        return Err(WsError::Io("WebSocket frame exceeds size cap".to_string()));
+    }
+    if opcode & 0x08 == 0
+        && within(room.held, payload_len, room.most.min(MAX_FRAME_BYTES)).is_none()
+    {
+        return Err(message_cap_error());
+    }
+
+    let mask = if masked {
+        let mut m = [0u8; 4];
+        read_exact_within(src, &mut m, false, mid_frame_deadline)?;
+        Some(m)
+    } else {
+        None
+    };
+
+    let mut payload = read_payload(src, payload_len, mid_frame_deadline)?;
+    if let Some(m) = mask {
+        for (i, byte) in payload.iter_mut().enumerate() {
+            *byte ^= m[i & 3];
+        }
+    }
+
+    Ok(Some((fin, opcode, payload)))
 }
 
 impl WebSocket {
@@ -1062,6 +1375,7 @@ impl WebSocket {
         let reader = WsReader {
             shared,
             mid_frame_deadline: MID_FRAME_DEADLINE,
+            max_message_bytes: MAX_MESSAGE_BYTES,
             pong: writer.clone(),
         };
         Ok(Self {
@@ -1098,12 +1412,28 @@ impl WebSocket {
         headers: &[(&str, &str)],
         timeout: Duration,
     ) -> Result<Self, WsError> {
+        Self::connect_within(policy, transport, url, headers, timeout, HANDSHAKE_DEADLINE)
+    }
+
+    /// [`WebSocket::connect_with_transport`] with the deadline for the handshake handed in, so a
+    /// test drives it without waiting.
+    fn connect_within<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        transport: &Transport,
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+        handshake_deadline: Duration,
+    ) -> Result<Self, WsError> {
         let target = parse_target(url)?;
         policy
             .before_network(&target.policy_url)
             .map_err(WsError::Policy)?;
 
         let tcp = open_tcp(&target, transport, timeout, &system_resolver)?;
+        let closer = tcp
+            .try_clone()
+            .map_err(|err| WsError::Io(err.to_string()))?;
 
         let mut stream = if target.tls {
             let tls_config = transport.rustls_client_config().map_err(WsError::Tls)?;
@@ -1144,36 +1474,17 @@ impl WebSocket {
         }
         req.push_str("\r\n");
 
-        stream
-            .write_all(req.as_bytes())
-            .map_err(|err| WsError::Handshake(err.to_string()))?;
-        stream
-            .flush()
-            .map_err(|err| WsError::Handshake(err.to_string()))?;
-
-        let head = read_http_head(&mut stream)?;
-        let mut lines = head.split("\r\n");
-        let status_line = lines.next().unwrap_or("");
-        if !status_line.starts_with("HTTP/1.1 101") {
-            return Err(WsError::Handshake(format!(
-                "server refused WebSocket upgrade: {status_line}"
-            )));
-        }
-
-        let mut accept_ok = false;
-        for line in lines {
-            if let Some((k, v)) = line.split_once(':')
-                && k.trim().eq_ignore_ascii_case("sec-websocket-accept")
-                && v.trim() == expected_accept
-            {
-                accept_ok = true;
-            }
-        }
-        if !accept_ok {
-            return Err(WsError::Handshake(
-                "missing or invalid Sec-WebSocket-Accept header".to_string(),
-            ));
-        }
+        // The TLS handshake runs inside the first write, so the deadline starts before it.
+        let head = bound_handshake(closer, handshake_deadline, || {
+            stream
+                .write_all(req.as_bytes())
+                .map_err(|err| WsError::Handshake(err.to_string()))?;
+            stream
+                .flush()
+                .map_err(|err| WsError::Handshake(err.to_string()))?;
+            read_http_head(&mut stream)
+        })?;
+        check_upgrade_response(&head, &expected_accept)?;
 
         Self::from_stream(stream, true, rng, Some(timeout))
     }
@@ -1233,6 +1544,14 @@ impl WebSocket {
     #[cfg(test)]
     fn set_mid_frame_deadline(&mut self, deadline: Duration) {
         self.reader.mid_frame_deadline = deadline;
+    }
+
+    /// Set the most bytes one assembled message may hold on this connection. A larger value is
+    /// lowered to the 16 MiB hard limit of one frame, so no setting lets a peer send more than that.
+    /// The default is 4 MiB. A message over the cap ends the connection with an error, and the
+    /// frame that crosses it is refused before its payload is read.
+    pub fn set_max_message_bytes(&mut self, most: usize) {
+        self.reader.max_message_bytes = most.min(MAX_FRAME_BYTES);
     }
 
     /// Set how long one frame may take to leave before the connection is closed.
@@ -2090,7 +2409,7 @@ mod tests {
             ws.set_read_timeout(Some(Duration::from_millis(20)))
                 .unwrap();
             ws.set_mid_frame_deadline(Duration::from_secs(5));
-            ws.reader.read_frame(false).unwrap()
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
         });
         let mut sink = bravebot_core::event::NullSink;
         let mut policy = fetch_policy(&mut sink);
@@ -2272,7 +2591,7 @@ mod tests {
             ws.set_read_timeout(Some(Duration::from_millis(20)))
                 .unwrap();
             ws.set_mid_frame_deadline(Duration::from_secs(5));
-            ws.reader.read_frame(false).unwrap()
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
         });
         assert!(matches!(
             read_until_message(&mut client),
@@ -2315,7 +2634,7 @@ mod tests {
             ws.set_read_timeout(Some(Duration::from_millis(20)))
                 .unwrap();
             ws.set_mid_frame_deadline(Duration::from_secs(5));
-            ws.reader.read_frame(false).unwrap()
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
         });
         let (_reader, writer) = client.split();
         writer
@@ -2380,7 +2699,7 @@ mod tests {
             ws.set_mid_frame_deadline(Duration::from_secs(5));
             let mut pings = 0;
             while !server_stop.load(std::sync::atomic::Ordering::Acquire) {
-                if let Ok(Some((_, OP_PING, payload))) = ws.reader.read_frame(true) {
+                if let Ok(Some((_, OP_PING, payload))) = ws.reader.read_frame(true, Room::EMPTY) {
                     pings += 1;
                     drop(ws.writer.write_frame(OP_PONG, &payload));
                 }
@@ -2411,5 +2730,910 @@ mod tests {
             pings >= 2,
             "the fixture sent {pings} pings, too few to show anything"
         );
+    }
+
+    /// The error text of a refused frame, or `None` for a frame that was read.
+    fn frame_refusal(peer: FramePeer, bytes: &[u8]) -> Option<String> {
+        let mut src = bytes;
+        match read_frame_from(
+            &mut src,
+            peer,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        ) {
+            Err(WsError::Protocol(msg)) => Some(msg),
+            Err(other) => Some(format!("unexpected error {other:?}")),
+            Ok(_) => None,
+        }
+    }
+
+    /// A protocol violation is its own error, with the text it had as an I/O error, so a caller
+    /// tells it from a failure of the network by the variant and a person still reads the cause.
+    /// An implementation that returns it as `WsError::Io` fails the match below.
+    #[test]
+    fn a_protocol_violation_is_its_own_error_and_reads_as_before() {
+        let err = read_frame_from(
+            &mut &[0xC1, 0x01, b'x'][..],
+            FramePeer::Server,
+            false,
+            Duration::ZERO,
+            Room::EMPTY,
+        )
+        .unwrap_err();
+        assert!(matches!(err, WsError::Protocol(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "WebSocket protocol error: reserved bits set and no extension negotiated"
+        );
+    }
+
+    /// A frame RFC 6455 does not allow is refused from its two header bytes, so a length the peer
+    /// states for it is neither read nor allocated. Every case here is only the two header bytes, so
+    /// an implementation that reads the extended length or the payload first fails with the end of
+    /// the stream and not with the protocol error. A reserved bit is refused whichever of the three
+    /// it is. A masked frame from a server and an unmasked one from a client are each refused, and
+    /// the frames the other direction sends are read. A control frame of 125 bytes is read, and one
+    /// that states 126 or more is refused.
+    #[test]
+    fn a_frame_the_peer_may_not_send_is_refused_from_its_header() {
+        let refused = [
+            (FramePeer::Server, vec![0xC1, 0x00], "reserved bits"),
+            (FramePeer::Server, vec![0xA1, 0x00], "reserved bits"),
+            (FramePeer::Server, vec![0x91, 0x00], "reserved bits"),
+            (FramePeer::Client, vec![0xC1, 0x80], "reserved bits"),
+            (
+                FramePeer::Server,
+                vec![0x81, 0x80],
+                "masked frame from the server",
+            ),
+            (
+                FramePeer::Client,
+                vec![0x81, 0x00],
+                "unmasked frame from the client",
+            ),
+            (FramePeer::Server, vec![0x83, 0x7F], "reserved opcode 3"),
+            (FramePeer::Server, vec![0x07, 0x00], "reserved opcode 7"),
+            (FramePeer::Server, vec![0x8B, 0x7E], "reserved opcode 11"),
+            (FramePeer::Server, vec![0x8F, 0x00], "reserved opcode 15"),
+            (FramePeer::Client, vec![0x84, 0x80], "reserved opcode 4"),
+            (FramePeer::Server, vec![0x89, 0x7E], "longer than 125"),
+            (FramePeer::Server, vec![0x89, 0x7F], "longer than 125"),
+            (FramePeer::Server, vec![0x88, 0x7E], "longer than 125"),
+            (FramePeer::Client, vec![0x8A, 0xFE], "longer than 125"),
+            (
+                FramePeer::Server,
+                vec![0x09, 0x00],
+                "fragmented control frame",
+            ),
+            (
+                FramePeer::Server,
+                vec![0x08, 0x00],
+                "fragmented control frame",
+            ),
+            (
+                FramePeer::Server,
+                vec![0x0A, 0x00],
+                "fragmented control frame",
+            ),
+        ];
+        for (peer, bytes, expected) in refused {
+            let refusal = frame_refusal(peer, &bytes);
+            assert!(
+                refusal.as_deref().is_some_and(|msg| msg.contains(expected)),
+                "{peer:?} {bytes:02x?} was answered {refusal:?}, not a refusal for {expected}"
+            );
+        }
+
+        let masked = [0x81, 0x81, 1, 2, 3, 4, b'x' ^ 1];
+        let read = read_frame_from(
+            &mut &masked[..],
+            FramePeer::Client,
+            false,
+            Duration::ZERO,
+            Room::EMPTY,
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_TEXT, b"x".to_vec())));
+        let read = read_frame_from(
+            &mut &[0x81, 0x01, b'x'][..],
+            FramePeer::Server,
+            false,
+            Duration::ZERO,
+            Room::EMPTY,
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_TEXT, b"x".to_vec())));
+        let mut ping = vec![0x89, 125];
+        ping.extend_from_slice(&[7; 125]);
+        let read = read_frame_from(
+            &mut &ping[..],
+            FramePeer::Server,
+            false,
+            Duration::ZERO,
+            Room::EMPTY,
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_PING, vec![7; 125])));
+    }
+
+    /// A server that sends a frame it must not, or frames in an order RFC 6455 does not allow, ends
+    /// the session: the read fails with a protocol error, the connection is closed, and the peer
+    /// sees the end of the stream. An implementation that reports the error and leaves the socket
+    /// open lets the server keep sending into a stream whose position means nothing, and the peer
+    /// would read no end. A data frame begun while a fragmented message is open and a continuation
+    /// with no message open are each refused, which a reader that joins every frame it is sent into
+    /// one message accepts.
+    #[test]
+    fn a_frame_sequence_that_breaks_the_protocol_ends_the_session_and_closes_the_socket() {
+        let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+            ("reserved bit", vec![0xC1, 0x01, b'x'], "reserved bits"),
+            (
+                "masked server frame",
+                vec![0x81, 0x81, 1, 2, 3, 4, b'x' ^ 1],
+                "masked frame from the server",
+            ),
+            (
+                "oversized ping",
+                vec![0x89, 0x7E, 0x00, 0x7E],
+                "longer than 125",
+            ),
+            (
+                "fragmented ping",
+                vec![0x09, 0x00],
+                "fragmented control frame",
+            ),
+            (
+                "reserved data opcode",
+                vec![0x83, 0x01, b'x'],
+                "reserved opcode 3",
+            ),
+            (
+                "reserved control opcode",
+                vec![0x8B, 0x00],
+                "reserved opcode 11",
+            ),
+            (
+                "text inside an open message",
+                vec![0x01, 0x01, b'a', 0x81, 0x01, b'b'],
+                "while a fragmented message was open",
+            ),
+            (
+                "binary inside an open message",
+                vec![0x01, 0x01, b'a', 0x82, 0x01, b'b'],
+                "while a fragmented message was open",
+            ),
+            (
+                "continuation with nothing open",
+                vec![0x80, 0x01, b'a'],
+                "continuation frame with no message open",
+            ),
+            (
+                "continuation after a finished message",
+                vec![0x81, 0x01, b'a', 0x80, 0x01, b'b'],
+                "continuation frame with no message open",
+            ),
+        ];
+        for (name, bytes, expected) in cases {
+            let (mut client, server) = connect_to(move |mut ws| {
+                ws.write_raw(&bytes);
+                ws.set_read_timeout(Some(Duration::from_millis(20)))
+                    .unwrap();
+                ws.set_mid_frame_deadline(Duration::from_secs(5));
+                ws.reader.read_frame(false, Room::EMPTY).unwrap()
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut outcome = Ok(None);
+            while Instant::now() < deadline
+                && matches!(outcome, Ok(None | Some(WsMessage::Text(_))))
+            {
+                outcome = client.read();
+            }
+            assert!(
+                matches!(&outcome, Err(WsError::Protocol(msg)) if msg.contains(expected)),
+                "{name}: expected a protocol error for {expected}, got {outcome:?}"
+            );
+            assert!(
+                client.writer.is_closed(),
+                "{name}: the socket was left open"
+            );
+            assert_eq!(
+                server.join().unwrap(),
+                Some((true, OP_EOF, Vec::new())),
+                "{name}: the peer did not see the connection end"
+            );
+        }
+    }
+
+    /// A message sent in fragments is read whole, with a ping between its fragments answered and
+    /// not mistaken for a new message. An implementation that refuses every control frame inside a
+    /// fragmented message, or any continuation, fails here.
+    #[test]
+    fn a_fragmented_message_with_a_ping_between_its_fragments_is_read_whole() {
+        let (mut client, server) = connect_to(|ws| {
+            ws.write_raw(&[
+                0x01, 0x01, b'a', 0x89, 0x01, b'p', 0x00, 0x01, b'b', 0x80, 0x01, b'c',
+            ]);
+            ws
+        });
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("abc".to_string())
+        );
+        drop(server.join().unwrap());
+    }
+
+    /// The stand-in server reads the frames of a client, which are masked, and refuses one that is
+    /// not, so the server side of the same check is held as the client side is. An implementation
+    /// that applies the client's rule to both ends refuses the masked frames every client sends.
+    #[test]
+    fn the_stand_in_server_reads_a_masked_client_frame_and_refuses_an_unmasked_one() {
+        let (mut client, server) = connect_to(|mut ws| {
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut first = None;
+            while first.is_none() && Instant::now() < deadline {
+                first = ws.read().unwrap();
+            }
+            let mut second = Ok(None);
+            while Instant::now() < deadline && matches!(second, Ok(None)) {
+                second = ws.read();
+            }
+            (first, second)
+        });
+        client.send_text("masked").unwrap();
+        client.write_raw(&[0x81, 0x01, b'u']);
+        let (first, second) = server.join().unwrap();
+        assert_eq!(first, Some(WsMessage::Text("masked".to_string())));
+        assert!(
+            matches!(&second, Err(WsError::Protocol(msg)) if msg.contains("unmasked frame from the client")),
+            "{second:?}"
+        );
+    }
+
+    /// A reader over `data` that records the longest buffer it was asked to fill and how many
+    /// bytes it handed out, and reports the end of the stream after `data`.
+    struct Recording<'a> {
+        data: &'a [u8],
+        largest_buffer: usize,
+        handed_out: usize,
+    }
+
+    impl<'a> Recording<'a> {
+        fn new(data: &'a [u8]) -> Self {
+            Self {
+                data,
+                largest_buffer: 0,
+                handed_out: 0,
+            }
+        }
+    }
+
+    impl Read for Recording<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.largest_buffer = self.largest_buffer.max(buf.len());
+            let n = buf.len().min(self.data.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            self.handed_out += n;
+            Ok(n)
+        }
+    }
+
+    /// The header of an unmasked frame from a server that states `len` bytes of payload.
+    fn header_stating(opcode: u8, fin: bool, len: usize) -> Vec<u8> {
+        let mut header = vec![if fin { 0x80 } else { 0 } | opcode, 127];
+        header.extend_from_slice(&(len as u64).to_be_bytes());
+        header
+    }
+
+    /// NET-16. A frame that states more than the message may still hold is refused from its stated
+    /// length, before any payload is read: the reader is handed the header and nothing more, and
+    /// has read none of the bytes after it. An implementation that reads the payload and then
+    /// compares ends with the end of the stream here, and not with the cap error. A frame that
+    /// states exactly what fits is read, and one byte more is refused, so the comparison is
+    /// neither `>=` nor off by one. The room left by the fragments already held counts, so a frame
+    /// that fits alone and not beside them is refused.
+    #[test]
+    fn a_frame_that_states_more_than_the_message_may_hold_is_refused_before_its_payload_is_read() {
+        let most = 1000;
+        let over = header_stating(OP_BINARY, true, most + 1);
+        let mut trailing = over.clone();
+        trailing.extend_from_slice(&vec![9; most + 1]);
+        let mut src = Recording::new(&trailing);
+        let refused = read_frame_from(
+            &mut src,
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room { held: 0, most },
+        );
+        assert!(
+            matches!(&refused, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            src.handed_out,
+            over.len(),
+            "payload bytes were read before the length was checked"
+        );
+
+        let mut exact = header_stating(OP_BINARY, true, most);
+        exact.extend_from_slice(&vec![7; most]);
+        let read = read_frame_from(
+            &mut &exact[..],
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room { held: 0, most },
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_BINARY, vec![7; most])));
+
+        let beside = read_frame_from(
+            &mut &exact[..],
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room { held: 1, most },
+        );
+        assert!(
+            matches!(&beside, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{beside:?}"
+        );
+
+        let huge = read_frame_from(
+            &mut &header_stating(OP_BINARY, true, usize::MAX)[..],
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        );
+        assert!(
+            matches!(&huge, Err(WsError::Io(msg)) if msg.contains("frame exceeds size cap")),
+            "{huge:?}"
+        );
+    }
+
+    /// NET-16. Fragments whose sum is over the cap are refused at the fragment that crosses it, with
+    /// the message error and not the frame error, since each fragment is far below the 16 MiB frame
+    /// limit. With the default cap of 4 MiB, two fragments of 3 MiB are refused; an implementation
+    /// that holds the message to the frame limit reads both and returns a 6 MiB message.
+    #[test]
+    fn fragments_whose_sum_is_over_the_message_cap_are_refused_at_the_one_that_crosses_it() {
+        const THREE_MIB: usize = 3 * 1024 * 1024;
+        let (mut client, server) = connect_to(|ws| {
+            let mut bytes = header_stating(OP_TEXT, false, THREE_MIB);
+            bytes.extend_from_slice(&vec![b'a'; THREE_MIB]);
+            bytes.extend_from_slice(&header_stating(OP_CONT, true, THREE_MIB));
+            bytes.extend_from_slice(&vec![b'a'; THREE_MIB]);
+            ws.write_raw(&bytes);
+            ws
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut outcome = Ok(None);
+        while Instant::now() < deadline && matches!(outcome, Ok(None)) {
+            outcome = client.read();
+        }
+        assert!(
+            matches!(&outcome, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{outcome:?}"
+        );
+        assert!(client.writer.is_closed(), "the socket was left open");
+        drop(server.join().unwrap());
+    }
+
+    /// NET-16. A message of exactly the cap is read, in one frame or in fragments, and the cap
+    /// itself is 4 MiB by default. An implementation that refuses a message that reaches the cap
+    /// (`>=`), or one whose default is lower than 4 MiB, fails here.
+    #[test]
+    fn a_message_of_exactly_the_cap_is_read() {
+        const TWO_MIB: usize = 2 * 1024 * 1024;
+        let (mut client, server) = connect_to(|ws| {
+            let mut bytes = header_stating(OP_TEXT, false, TWO_MIB);
+            bytes.extend_from_slice(&vec![b'a'; TWO_MIB]);
+            bytes.extend_from_slice(&header_stating(OP_CONT, true, TWO_MIB));
+            bytes.extend_from_slice(&vec![b'b'; TWO_MIB]);
+            ws.write_raw(&bytes);
+            ws
+        });
+        let message = read_until_message(&mut client);
+        let expected = format!("{}{}", "a".repeat(TWO_MIB), "b".repeat(TWO_MIB));
+        assert!(
+            message == WsMessage::Text(expected),
+            "the 4 MiB message differs"
+        );
+        drop(server.join().unwrap());
+
+        let (mut client, server) = connect_to(|ws| {
+            ws.write_raw(&[
+                0x81, 10, b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9',
+            ]);
+            ws.write_raw(&[
+                0x81, 11, b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'x',
+            ]);
+            ws
+        });
+        client.set_max_message_bytes(10);
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("0123456789".to_string())
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut outcome = Ok(None);
+        while Instant::now() < deadline && matches!(outcome, Ok(None)) {
+            outcome = client.read();
+        }
+        assert!(
+            matches!(&outcome, Err(WsError::Io(msg)) if msg.contains("message exceeds size cap")),
+            "{outcome:?}"
+        );
+        drop(server.join().unwrap());
+    }
+
+    /// NET-16. The per-connection setter lowers the cap and cannot raise it past the 16 MiB frame
+    /// limit. An implementation that stores the value as given lets a caller remove the hard limit.
+    #[test]
+    fn the_message_cap_setter_is_clamped_to_the_frame_limit() {
+        let (mut client, server) = connect_to(|ws| ws);
+        assert_eq!(client.reader.max_message_bytes, 4 * 1024 * 1024);
+        client.set_max_message_bytes(10);
+        assert_eq!(client.reader.max_message_bytes, 10);
+        client.set_max_message_bytes(usize::MAX);
+        assert_eq!(client.reader.max_message_bytes, MAX_FRAME_BYTES);
+        client.set_max_message_bytes(MAX_FRAME_BYTES + 1);
+        assert_eq!(client.reader.max_message_bytes, MAX_FRAME_BYTES);
+        drop(server.join().unwrap());
+    }
+
+    /// NET-16. A payload is read in pieces that grow with what arrived. A header that states 15 MiB
+    /// and is followed by the end of the stream fails with the connection closed, and no read was
+    /// asked to fill more than one piece, so nothing near 15 MiB was allocated. An implementation
+    /// that allocates the stated length and reads into it asks for a 15 MiB buffer. A payload that
+    /// does arrive, across several pieces, is returned whole.
+    #[test]
+    fn a_payload_is_read_in_pieces_that_grow_with_what_arrived() {
+        let claimed = 15 * 1024 * 1024;
+        let header = header_stating(OP_BINARY, true, claimed);
+        let mut src = Recording::new(&header);
+        let read = read_frame_from(
+            &mut src,
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        );
+        assert!(matches!(read, Err(WsError::Closed)), "{read:?}");
+        assert!(
+            src.largest_buffer <= PAYLOAD_CHUNK_BYTES,
+            "a read was asked to fill {} bytes",
+            src.largest_buffer
+        );
+
+        let sent: Vec<u8> = (0..3 * PAYLOAD_CHUNK_BYTES + 5)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+        let mut whole = header_stating(OP_BINARY, true, sent.len());
+        whole.extend_from_slice(&sent);
+        let mut src = Recording::new(&whole);
+        let read = read_frame_from(
+            &mut src,
+            FramePeer::Server,
+            false,
+            Duration::from_millis(50),
+            Room::EMPTY,
+        );
+        assert_eq!(read.unwrap(), Some((true, OP_BINARY, sent)));
+        assert!(src.largest_buffer <= PAYLOAD_CHUNK_BYTES);
+    }
+
+    /// A reader that hands out one byte per read and moves a test clock on by `step` at each
+    /// read, standing in for a peer that sends a byte just inside the socket's read timeout.
+    struct Dribble<'a> {
+        data: &'a [u8],
+        clock: &'a std::cell::Cell<Instant>,
+        step: Duration,
+        reads: usize,
+    }
+
+    impl Read for Dribble<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.reads += 1;
+            self.clock.set(self.clock.get() + self.step);
+            let n = buf.len().min(self.data.len()).min(1);
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            Ok(n)
+        }
+    }
+
+    /// NET-16. A head that does not finish within the deadline is refused with an error that says
+    /// so, however slowly each byte arrives, and the reads stop at the deadline. An implementation
+    /// with no overall deadline reads the whole head and returns it, or reads on until the 32 KiB
+    /// limit. A head that finishes in time is read whole, and the bytes after `\r\n\r\n` are left
+    /// in the stream for the frame reader: an implementation that reads past the head takes them.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_head_that_dribbles_in_past_the_deadline_is_refused_and_one_in_time_is_read_to_its_end() {
+        let head = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n";
+        let clock = std::cell::Cell::new(Instant::now());
+        let now = || clock.get();
+
+        let mut slow = Dribble {
+            data: head,
+            clock: &clock,
+            step: Duration::from_secs(1),
+            reads: 0,
+        };
+        let err = read_http_head_within(&mut slow, Duration::from_secs(5), &now);
+        let Err(WsError::Handshake(message)) = err else {
+            panic!("a head that took longer than the deadline was returned: {err:?}");
+        };
+        assert!(message.contains("not complete within"), "{message}");
+        assert_eq!(slow.reads, 5, "the reads continued past the deadline");
+
+        let mut framed = head.to_vec();
+        framed.extend_from_slice(b"\x81\x02hi");
+        let mut quick = Dribble {
+            data: &framed,
+            clock: &clock,
+            step: Duration::from_millis(1),
+            reads: 0,
+        };
+        let read = read_http_head_within(&mut quick, Duration::from_secs(5), &now).unwrap();
+        assert_eq!(read.as_bytes(), head);
+        assert_eq!(quick.data, b"\x81\x02hi", "bytes after the head were read");
+    }
+
+    const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+
+    fn response(headers: &str) -> String {
+        format!("HTTP/1.1 101 Switching Protocols\r\n{headers}\r\n")
+    }
+
+    /// NET-16. A 101 with the right accept value is refused when `Upgrade: websocket` or a
+    /// `Connection` that lists `upgrade` is missing or says something else. An implementation that
+    /// checks the accept value alone passes each of these. Header names and the two values are
+    /// compared without case and `Connection` is a comma separated list, so an implementation that
+    /// compares the whole `Connection` value to `Upgrade` refuses `keep-alive, Upgrade`, and one
+    /// that compares case-sensitively refuses `WebSocket`.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_101_without_upgrade_websocket_and_connection_upgrade_is_refused() {
+        let accept = format!("Sec-WebSocket-Accept: {ACCEPT}\r\n");
+        for (what, headers, named) in [
+            (
+                "no Upgrade",
+                format!("Connection: Upgrade\r\n{accept}"),
+                "Upgrade header",
+            ),
+            (
+                "no Connection",
+                format!("Upgrade: websocket\r\n{accept}"),
+                "Connection header",
+            ),
+            (
+                "Upgrade of another protocol",
+                format!("Upgrade: h2c\r\nConnection: Upgrade\r\n{accept}"),
+                "Upgrade header",
+            ),
+            (
+                "Connection without the token",
+                format!("Upgrade: websocket\r\nConnection: keep-alive\r\n{accept}"),
+                "Connection header",
+            ),
+            (
+                "Connection naming a longer token",
+                format!("Upgrade: websocket\r\nConnection: upgraded\r\n{accept}"),
+                "Connection header",
+            ),
+        ] {
+            let err = check_upgrade_response(&response(&headers), ACCEPT);
+            let Err(WsError::Handshake(message)) = err else {
+                panic!("{what}: a response missing a required header was accepted: {err:?}");
+            };
+            assert!(message.contains(named), "{what}: {message}");
+        }
+        for headers in [
+            format!("Upgrade: websocket\r\nConnection: Upgrade\r\n{accept}"),
+            format!("upgrade: WebSocket\r\nCONNECTION: keep-alive, Upgrade\r\n{accept}"),
+        ] {
+            check_upgrade_response(&response(&headers), ACCEPT).unwrap();
+        }
+    }
+
+    /// NET-16. The client refuses a server that answers a real upgrade with the accept value
+    /// computed from the key it sent and no `Connection` header. The stand-in reads the request
+    /// with `read_http_head`, as `accept_loopback` does. An implementation that does not check
+    /// the header in the connect path completes the handshake.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_client_refuses_an_upgrade_answered_without_a_connection_header() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let head = read_http_head(&mut tcp).unwrap();
+            let key = head
+                .split("\r\n")
+                .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+                .unwrap()
+                .to_string();
+            let reply = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                 Sec-WebSocket-Accept: {}\r\n\r\n",
+                compute_accept_key(&key)
+            );
+            drop(tcp.write_all(reply.as_bytes()));
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("ws://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(2),
+        );
+        let Err(WsError::Handshake(message)) = err else {
+            panic!(
+                "an upgrade without a Connection header was accepted: {:?}",
+                err.err()
+            );
+        };
+        assert!(message.contains("Connection header"), "{message}");
+        server.join().unwrap();
+    }
+
+    /// NET-16. A binary message in three fragments is joined in order, with a ping between the
+    /// fragments answered with its own payload ([RFC 6455 section 5.4]). An implementation that
+    /// drops the fragments of a binary message, joins them out of order, or treats the ping as the
+    /// end of the message fails here.
+    ///
+    /// [RFC 6455 section 5.4]: https://www.rfc-editor.org/rfc/rfc6455#section-5.4
+    #[test]
+    fn a_binary_message_in_three_fragments_is_joined_with_a_ping_between_them_answered() {
+        let (mut client, server) = connect_to(|mut ws| {
+            ws.write_raw(&[
+                0x02, 0x02, 1, 2, 0x89, 0x01, b'p', 0x00, 0x02, 3, 4, 0x80, 0x01, 5,
+            ]);
+            ws.set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            ws.set_mid_frame_deadline(Duration::from_secs(5));
+            ws.reader.read_frame(false, Room::EMPTY).unwrap()
+        });
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Binary(vec![1, 2, 3, 4, 5])
+        );
+        client.writer.flush_pong();
+        assert_eq!(
+            server.join().unwrap(),
+            Some((true, OP_PONG, b"p".to_vec())),
+            "the ping between the fragments was not answered with its payload"
+        );
+    }
+
+    /// NET-16. A text message is decoded after its fragments are joined, so a character whose bytes
+    /// are split across two fragments is read whole. An implementation that decodes each fragment
+    /// as it arrives refuses the first fragment here as invalid UTF-8.
+    #[test]
+    fn a_character_split_across_text_fragments_is_decoded_after_the_fragments_are_joined() {
+        let euro = "\u{20ac}".as_bytes();
+        assert_eq!(euro.len(), 3);
+        let (mut client, server) = connect_to(move |ws| {
+            ws.write_raw(&[0x01, 0x02, euro[0], euro[1], 0x80, 0x01, euro[2]]);
+            ws
+        });
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("\u{20ac}".to_string())
+        );
+        drop(server.join().unwrap());
+    }
+
+    /// What the server half of a `wss` test saw: the request head and the first frame.
+    type WssServed = Result<(String, Option<(bool, u8, Vec<u8>)>), String>;
+
+    /// The server half of one connection over TLS: reads the upgrade request, answers it, reads the
+    /// first frame the client sends, answers it with a text frame, and returns the request head and
+    /// that frame. A handshake that fails returns the error text.
+    fn serve_one_wss_connection(
+        listener: std::net::TcpListener,
+    ) -> std::thread::JoinHandle<WssServed> {
+        std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().map_err(|err| err.to_string())?;
+            tcp.set_read_timeout(Some(Duration::from_secs(5)))
+                .map_err(|err| err.to_string())?;
+            let conn = rustls::ServerConnection::new(crate::fixtures::server_config(false))
+                .map_err(|err| err.to_string())?;
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            let head = read_http_head(&mut tls).map_err(|err| err.to_string())?;
+            let key = head
+                .split("\r\n")
+                .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+                .ok_or("no Sec-WebSocket-Key")?;
+            let reply = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                compute_accept_key(key)
+            );
+            tls.write_all(reply.as_bytes())
+                .map_err(|err| err.to_string())?;
+            let frame = read_frame_from(
+                &mut tls,
+                FramePeer::Client,
+                false,
+                Duration::from_secs(5),
+                Room::EMPTY,
+            )
+            .map_err(|err| err.to_string())?;
+            tls.write_all(&[0x81, 5, b'r', b'e', b'p', b'l', b'y'])
+                .map_err(|err| err.to_string())?;
+            tls.flush().map_err(|err| err.to_string())?;
+            // Held open until the client has read its answer and closed, or five seconds pass.
+            drop(read_frame_from(
+                &mut tls,
+                FramePeer::Client,
+                false,
+                Duration::from_secs(5),
+                Room::EMPTY,
+            ));
+            Ok((head, frame))
+        })
+    }
+
+    /// NET-16. A `wss://` connection to a TLS server on loopback whose certificate the transport
+    /// trusts completes the upgrade and carries frames in both directions: the client's masked text
+    /// frame reaches the server unmasked correctly and the server's frame is read. The certificate
+    /// is trusted through `TrustRoots::Named`, so an implementation that ignores the named roots and
+    /// uses the bundled ones refuses the server's certificate, and one that sends the upgrade in the
+    /// clear never reaches a TLS server.
+    #[test]
+    fn a_wss_connection_to_a_tls_server_it_trusts_carries_frames_both_ways() {
+        let dir = tempfile::tempdir().unwrap();
+        let authority = dir.path().join("authority.pem");
+        crate::fixtures::write_authority(&authority);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = serve_one_wss_connection(listener);
+
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(
+            TrustRoots::Named {
+                file: Some(authority),
+                directory: None,
+            },
+            None,
+            None,
+        );
+        let mut client = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("wss://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        client.send_text("hello over tls").unwrap();
+        assert_eq!(
+            read_until_message(&mut client),
+            WsMessage::Text("reply".to_string())
+        );
+        drop(client);
+        let (head, frame) = server.join().unwrap().unwrap();
+        assert!(head.starts_with("GET /rt HTTP/1.1\r\n"), "{head}");
+        assert_eq!(frame, Some((true, OP_TEXT, b"hello over tls".to_vec())));
+    }
+
+    /// NET-16. A `wss://` connection to a TLS server whose certificate the transport does not trust
+    /// is refused before any upgrade request is sent. An implementation that does not verify the
+    /// server's certificate completes the upgrade, and the server reads the request.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_wss_connection_to_a_certificate_it_does_not_trust_is_refused_before_the_upgrade() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = serve_one_wss_connection(listener);
+
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let err = WebSocket::connect_with_transport(
+            &mut policy,
+            &transport,
+            &format!("wss://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(5),
+        );
+        let Err(WsError::Handshake(message)) = err else {
+            panic!(
+                "a certificate no root vouches for was accepted: {:?}",
+                err.err()
+            );
+        };
+        assert!(message.contains("UnknownIssuer"), "{message}");
+        let served = server.join().unwrap();
+        assert!(served.is_err(), "the server read an upgrade: {served:?}");
+    }
+
+    /// NET-16. A `wss://` peer that starts a TLS record and then sends a byte now and then, each
+    /// inside the socket's read timeout, is cut off at the handshake deadline. The TLS read waits for
+    /// the whole record, so a deadline checked between reads never runs. An implementation that
+    /// checks the clock only between reads of the head keeps the call here for as long as the
+    /// record takes, which at one byte per 20 ms is minutes, and the test fails on the elapsed time.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_wss_peer_that_dribbles_a_tls_record_is_cut_off_at_the_handshake_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            // A handshake record that states 16384 bytes, then one byte every 20 ms.
+            let mut sent = 0usize;
+            let started = Instant::now();
+            tcp.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]).unwrap();
+            while started.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(20));
+                if tcp.write_all(&[0]).is_err() {
+                    break;
+                }
+                sent += 1;
+            }
+            sent
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let started = Instant::now();
+        let err = WebSocket::connect_within(
+            &mut policy,
+            &transport,
+            &format!("wss://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(5),
+            Duration::from_millis(400),
+        );
+        let elapsed = started.elapsed();
+        let Err(WsError::Handshake(message)) = err else {
+            panic!(
+                "a handshake that never finished was not refused: {:?}",
+                err.err()
+            );
+        };
+        assert!(message.contains("not complete within"), "{message}");
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "the handshake took {elapsed:?} against a deadline of 400 ms"
+        );
+        let sent = server.join().unwrap();
+        assert!(
+            sent >= 5,
+            "the peer sent {sent} bytes, too few to show a dribble was cut off"
+        );
+    }
+
+    /// A handshake that finishes before its deadline returns its own result and leaves the socket
+    /// open. An implementation whose timer shuts the socket down whether or not the handshake is
+    /// over breaks the connection that was just opened.
+    #[test]
+    fn a_handshake_that_finishes_in_time_leaves_the_socket_open() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let closer = client.try_clone().unwrap();
+        let result = bound_handshake(closer, Duration::from_millis(200), || Ok(7));
+        assert_eq!(result.unwrap(), 7);
+        std::thread::sleep(Duration::from_millis(400));
+        client.write_all(b"x").unwrap();
+        let mut byte = [0u8; 1];
+        server.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"x");
     }
 }

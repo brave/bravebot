@@ -233,8 +233,10 @@ body. Under it a line says that small or faint writing may not show at that size
 copy.
 
 **What a promotion does.** The result tells the planner the picture is attached. Its next request
-carries the picture in a message of its own after that round's results, beside the driver's words
-naming the reference it was held under and saying it came from a file and not from the user, since
+carries the picture in a message of its own after that round's results, followed by the driver's
+words naming the reference it was held under and saying it came from a file and not from the user.
+The words come last so the message ends in text, where the request's cache breakpoint lands
+([BACKEND-27](../backends.md#BACKEND-27)). The picture is not carried inside the result, since
 no backend here is built to carry a picture inside a tool result. The session record tags that
 message as the driver's ([LAYER-6](../layering.md#LAYER-6)), so a cut never counts it as a prompt
 the person typed and the desktop window draws it back as a picture let through; the terminal
@@ -306,6 +308,7 @@ refusal is VET-3's, word for word.
   as a pasted picture does ([PASTE-9](../pasting.md#PASTE-9)).
 
 `verified-by: bravebot_agent::turn::a_picture_a_person_opens_and_lets_through_is_attached_after_the_results`
+`verified-by: bravebot_agent::turn::a_vetted_picture_is_attached_before_the_words_that_describe_it`
 `verified-by: bravebot_agent::turn::a_picture_a_person_keeps_out_is_never_attached`
 `verified-by: bravebot_agent::mcp::vet_content_attaches_a_servers_picture_after_a_person_says_yes`
 `verified-by: bravebot_agent::mcp::a_servers_picture_a_person_keeps_out_is_never_attached`

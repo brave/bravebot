@@ -809,3 +809,110 @@ fn a_run_whose_record_cannot_be_made_finishes_and_says_so_once() {
         ran.said
     );
 }
+
+const SHAPED: &str = "ASK-FOR-A-SHAPED-VERDICT";
+const SHAPED_TASK: &str = "SHAPED-DELEGATE-TASK";
+const SHAPED_ANSWER: &str = r#"{"verdict": "pass"}"#;
+
+/// Run one swarm turn whose planner starts the `verdict` definition, which declares an answer
+/// shape. `reply` is what the model says for the delegate, and none means the model has no reply
+/// for it. Returns the number of requests the delegate sent and the record the run wrote.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn shaped_swarm(name: &str, reply: Option<&str>) -> (usize, Option<PathBuf>) {
+    let scratch = Scratch::new(name);
+    let home = Scratch::new(&format!("{name}-home"));
+    std::fs::create_dir_all(home.path.join("agents")).expect("the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("verdict.md"),
+        "---\nname: verdict\ndescription: Says pass or fail.\nkind: reader\nanswer: \
+         {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n---\n\n\
+         SAY-PASS-OR-FAIL\n",
+    )
+    .expect("the definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let before = state_records();
+    let arguments = format!(r#"{{"kind":"verdict","task":"{SHAPED_TASK}"}}"#);
+    let mut rules = vec![(
+        SHAPED,
+        vec![
+            tool_request("spawn_agent", &arguments),
+            reply_with("waiting"),
+            reply_with("done"),
+        ],
+    )];
+    if let Some(reply) = reply {
+        rules.push((SHAPED_TASK, vec![answer_with_usage(reply, DELEGATE_USAGE)]));
+    }
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new(SHAPED).with_home(Some(home.path.clone())),
+        &mut Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    let requests = received
+        .try_iter()
+        .filter(|body| body.contains(SHAPED_TASK) && !body.contains(SHAPED))
+        .count();
+    let record = state_records()
+        .into_iter()
+        .find(|path| !before.contains(path));
+    (requests, record)
+}
+
+/// A delegate whose definition declares an answer shape, started in a swarm run, writes the
+/// delegate, context, request and answer lines of its one request to the run's record, and a run
+/// replayed from that record sends the delegate no request and writes the same lines again
+/// (DELEGATE-64, DELEGATE-66).
+///
+/// Rejects: a shaped delegate that writes nothing to the record, and one that calls its model
+/// while BRAVEBOT_SWARM_REPLAY names a record.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_shaped_delegate_in_a_swarm_run_is_recorded_and_replayed_with_no_request() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-shaped");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let (sent, record) = shaped_swarm("swarm-record-shaped-run", Some(SHAPED_ANSWER));
+    assert_eq!(sent, 1, "the control: the shaped delegate sent no request");
+    let original = record.expect("the run wrote a record");
+    let lines = lines_of(&original);
+    for kind in ["delegate", "context", "request", "answer"] {
+        assert_eq!(of_kind(&lines, kind).len(), 1, "{kind} lines: {lines:?}");
+    }
+    let request = of_kind(&lines, "request")[0];
+    assert_eq!(request["round"], 0, "{request}");
+    assert_eq!(
+        request["tokens"],
+        DELEGATE_USAGE.0 + DELEGATE_USAGE.1,
+        "{request}"
+    );
+    assert_eq!(request["outcome"], "answered", "{request}");
+    let answer = of_kind(&lines, "answer")[0];
+    assert_eq!(answer["label"], "(T,pub)", "{answer}");
+    assert_eq!(answer["text"], SHAPED_ANSWER, "{answer}");
+
+    set_environment(&state, Some(&original));
+    let (sent, again) = shaped_swarm("swarm-record-shaped-replay", None);
+    assert_eq!(
+        sent, 0,
+        "a replayed shaped delegate sent a request to the model"
+    );
+    let again = again.expect("the replayed run wrote a record");
+    assert_ne!(again, original);
+    assert_eq!(ordered(&again, "answer"), ordered(&original, "answer"));
+    assert_eq!(ordered(&again, "request"), ordered(&original, "request"));
+}

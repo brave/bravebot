@@ -2235,6 +2235,78 @@ fn a_resumed_conversation_releases_a_result_only_under_the_declaration_it_is_sta
     }
 }
 
+/// DELEGATE-66. A delegate whose definition declares an answer shape is sent one request holding
+/// no tool list and no server's tools, while its parent's own request lists the weather server's
+/// tool. Rejects sending the shaped delegate its parent's tool list, as a delegate of the planner
+/// loop is sent (DELEGATE-35), and offering it the servers its parent reached.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_with_an_answer_shape_is_offered_no_tools() {
+    let scratch = Scratch::new("shaped-delegate-tools");
+    let home = Scratch::new("shaped-delegate-tools-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("verdict.md"),
+        "---\nname: verdict\ndescription: Says pass or fail.\nkind: reader\nanswer: \
+         {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n---\n\n\
+         SAY-PASS-OR-FAIL\n",
+    )
+    .expect("write the definition");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"verdict","task":"VERDICT-TASK-TOOLS"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("relayed"),
+            ],
+        ),
+        (
+            "VERDICT-TASK-TOOLS",
+            vec![reply_with(r#"{\"verdict\": \"pass\"}"#)],
+        ),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session)),
+        &mut asked,
+    );
+    let sent = rounds(&chat);
+    assert!(
+        sent.iter()
+            .filter(|body| body.contains(PARENT))
+            .any(|body| body.contains(FORECAST)),
+        "the parent was not offered the server's tool, so the delegate's lack of one shows nothing"
+    );
+    let body = sent
+        .iter()
+        .find(|body| body.contains("VERDICT-TASK-TOOLS") && !body.contains(PARENT))
+        .expect("the shaped delegate sent no request");
+    let request: Value = serde_json::from_str(body).expect("a request");
+    assert!(
+        request.get("tools").is_none_or(Value::is_null),
+        "the shaped delegate was offered tools: {}",
+        request["tools"]
+    );
+    assert!(
+        !body.contains("mcp__"),
+        "the shaped delegate was offered a server's tool"
+    );
+    assert!(
+        body.contains("SAY-PASS-OR-FAIL"),
+        "the definition's body did not reach the delegate"
+    );
+}
+
 /// What the checking chat server says about a check whose request holds the forecast payload.
 enum OutputCheck {
     /// Answer with this reply (a `reply_with` body).

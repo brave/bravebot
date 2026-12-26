@@ -2198,7 +2198,10 @@ front of the last one are identical to a round ago.
 **Rolling rather than fixed.** Each request writes the round before it into the cache and reads
 back everything older, which is what makes the second breakpoint worth a cache write. A conversation
 ending in an image or a tool call is left with the breakpoints on the schemas and the system prompt,
-and costs a cache write and nothing else. A request whose conversation no later request sends is
+and costs a cache write and nothing else. The message that attaches a picture `vet_content` let
+through puts the picture first and the driver's words after it ([VET-4](tools/vet-content.md#VET-4)),
+so the conversation after a picture ends in text and the breakpoint lands there. A request whose
+conversation no later request sends is
 left the same way: the write on the end of that exchange is charged above the tokens it covers and
 buys a cache nothing reads back, while the prompt in front of it is the same bytes every time such a
 request is made. Which requests those are is the caller's to say, and
@@ -3315,7 +3318,9 @@ not told to split the task, since smaller replies do not help a connection that 
 incomplete ending whose reply began and then went quiet past the gap says so. The sentence is
 chosen from the closed category name the trail records and the closed name of the cause, which the
 trail does not record ([TRACE-8](trace.md#TRACE-8)), so no word of the service's answer is carried,
-and every other category is still not named to the planner. A delegate that was stopped, or whose
+and every other category is still not named to the planner. A delegate whose answer did not fit its
+declared shape ends under the cause `answer-refused`, which is not a backend category, and is told
+the one fixed sentence of [DELEGATE-65](delegation.md#DELEGATE-65). A delegate that was stopped, or whose
 thread the driver lost, did not fail in this sense, and
 [DELEGATE-26](delegation.md#DELEGATE-26) says which fixed sentence the planner is told for it. A
 delegate the person stopped whose last request then failed is told that the person stopped it

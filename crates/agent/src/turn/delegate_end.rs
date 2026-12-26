@@ -27,6 +27,14 @@ pub(super) fn finish_of<T>(
     match (delegated, ran) {
         (_, None) => Finish::Lost,
         (Ok(_), Some((took, rounds))) => Finish::Answered { took, rounds },
+        // A refused typed answer has its own fixed name, so the trail counts it apart from every
+        // other failure and the caller's sentence is chosen from the name alone (DELEGATE-65).
+        (Err(TurnError::AnswerRefused), Some((took, rounds))) => Finish::Failed {
+            took,
+            rounds,
+            why: ANSWER_REFUSED,
+            cause: None,
+        },
         (Err(error), Some((took, rounds))) => match error.ending() {
             crate::outcome::Ending::Stopped { .. } => Finish::Stopped { took, rounds },
             ending => {
@@ -72,6 +80,10 @@ impl StoppedBy {
         }
     }
 }
+
+/// The fixed name a [`Finish::Failed`] gives a delegate whose answer did not fit the shape its
+/// definition declares, in the trail and in the person's note (DELEGATE-65, TRACE-8).
+pub(super) const ANSWER_REFUSED: &str = "answer-refused";
 
 /// The cause a [`Finish::Failed`] names, read back from its fixed name.
 fn cause_named(name: &str) -> Option<crate::outcome::TransportCause> {
@@ -184,6 +196,16 @@ pub(super) fn unfinished_account(
     // a lost thread as lost, and a failure after the person's stop of this delegate is told as
     // that stop as well as the failure.
     let reached = ran.is_some_and(|(_, rounds)| rounds >= bound);
+    // An answer that did not fit is not helped by more rounds: the delegate had one request.
+    if matches!(finish, Finish::Failed { why, .. } if *why == ANSWER_REFUSED) {
+        return (
+            t!(delegate_answer_refused).to_string(),
+            format!(
+                "{TOOL_BUDGET_SPENT} The delegate {id} did not finish. {}",
+                crate::turn::ANSWER_REFUSED_SENTENCE
+            ),
+        );
+    }
     let bound_text = match reached {
         true => format!(
             " It had spent its limit of {}, so the same task will not get further.",
@@ -1379,6 +1401,20 @@ mod tests {
         assert_eq!(
             note(Finish::Lost, Some((took, 0)), 0).0,
             "le delegue n'a pas pu terminer, apres avoir atteint sa limite de 0 tour"
+        );
+
+        // A refused answer's note is the catalog's sentence, and the planner reads the driver's
+        // fixed sentence for it in every language (DELEGATE-65).
+        let refused = note(failed(super::ANSWER_REFUSED, None, 1), Some((took, 1)), 1);
+        assert_eq!(
+            refused.0,
+            "la reponse du delegue ne correspond pas a la forme que declare sa definition, donc \
+             rien n'en est montre"
+        );
+        assert!(
+            refused.1.contains(crate::turn::ANSWER_REFUSED_SENTENCE),
+            "{}",
+            refused.1
         );
 
         // What the planner reads is the same in French as in the reference.

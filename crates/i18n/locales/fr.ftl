@@ -192,6 +192,7 @@ cli-option-input-format = Lire des tours sur stdin en lignes JSON avec lines (im
 cli-option-trust-input-lines = Tenir les lignes de stdin pour vos propres mots et non ceux d'un programme (demande --input-format lines)
 cli-option-approve-input-lines = Laisser le programme qui envoie les lignes approuver ou refuser chaque écriture, exécution ou récupération une fois l'appel montré (demande --input-format lines)
 cli-option-output-schema = Exiger que la réponse respecte le schéma JSON de ce fichier ; avec --json, la valeur est dans « structured »
+cli-option-answer-shape = Donner à la définition de délégué appelée nom la forme de réponse du fichier au chemin donné : elle répond une fois, sans outils, et seul ce qui respecte la forme parvient au planificateur
 cli-option-goal = Travailler vers cette condition : après chaque tour, un juge dit si elle est remplie, et le travail est renvoyé jusqu'à ce qu'elle le soit ; termine avec le statut 7 si elle ne l'est jamais
 cli-option-max-rounds = Arrêter l'exécution quand l'agent demande plus de cycles d'appels d'outils que ce nombre, avec le statut 8
 cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8 ; une exécution dont la requête suivante dépasserait ce nombre répond à sa dernière requête sans outils, aussi avec le statut 8
@@ -326,6 +327,9 @@ cli-goal-stalled =
     l'objectif a renvoyé le travail sans qu'un tour fasse d'appel d'outil, et a cessé de le renvoyer
 cli-goal-failed = l'objectif n'a pas pu être vérifié : { $problem }
 cli-output-schema-needs-a-path = --output-schema demande le chemin d'un fichier de schéma JSON
+cli-answer-shape-needs-a-value = --answer-shape demande le nom d'une définition et le chemin d'un fichier de forme, sous la forme nom=chemin
+cli-answer-shape-unreadable = --answer-shape n'a pas pu lire { $path } : { $problem }
+cli-answer-shape-not-a-shape = { $path } n'est pas une forme de réponse : ce doit être un objet JSON de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
 cli-input-format-unknown = --input-format accepte lines
 cli-trust-input-lines-needs-lines = --trust-input-lines demande --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines demande --input-format lines
@@ -335,6 +339,7 @@ cli-input-lines-no-prompt = aucune ligne prompt n'est arrivée avant la fin de l
 cli-input-lines-session-lost = la session que cette exécution poursuit n'est plus lisible, donc le tour n'a pas été exécuté : { $problem }
 cli-input-lines-session-unsaved = le tour précédent n'a écrit aucun enregistrement de session, donc il n'y a rien à poursuivre et le tour n'a pas été exécuté
 cli-output-schema-not-with-a-manifest = --output-schema est incompatible avec --mode manifest, qui donne une réponse par étape et aucune pour l'exécution
+cli-answer-shape-not-with-a-manifest = --answer-shape est incompatible avec --mode manifest, qui ne reçoit aucune définition de délégué dont tenir la réponse à une forme
 cli-max-rounds-needs-a-count = --max-rounds demande un nombre entier de 1 à { $most }
 cli-max-tokens-needs-a-count = --max-tokens demande un nombre entier de jetons, 1 ou plus
 cli-max-seconds-needs-a-count = --max-seconds demande un nombre entier de secondes, 1 ou plus
@@ -1864,6 +1869,7 @@ delegate-unfinished = le delegue n'a pas pu terminer
 delegate-unfinished-why = le delegue n'a pas pu terminer ({ $why })
 delegate-unfinished-why-cause = le delegue n'a pas pu terminer ({ $why } : { $cause })
 delegate-stopped = le delegue a ete arrete
+delegate-answer-refused = la reponse du delegue ne correspond pas a la forme que declare sa definition, donc rien n'en est montre
 
 delegate-cause-connection = la connexion a echoue
 delegate-cause-begin = la reponse n'a pas commence
@@ -4605,6 +4611,10 @@ processor-model-not-served =
 processor-model-substituted = Un processeur a demandé { $model } et un autre modèle a répondu
 set-link-recorded-issue = lien de ticket enregistré : { $url }
 set-link-recorded-pull-request = lien de demande de fusion enregistré : { $url }
+team-message-sent-to-many = { $total ->
+    [one] message envoyé à { $accepted } sur { $total } tâche
+   *[other] message envoyé à { $accepted } sur { $total } tâches
+    }
 
 tool-picture = { $bytes ->
     [one] une image, { $media }, { $bytes } octet, gardée sous { $slot } et tenue hors de portée du modèle
@@ -4657,6 +4667,12 @@ delegate-rounds-not-a-count =
     { $definition } a été ignoré : son nombre de cycles (rounds) doit être un entier supérieur à zéro
 delegate-budget-not-a-count =
     { $definition } a été ignoré : son budget (budget) doit être un nombre de jetons supérieur à zéro, comme 500k ou 2m
+delegate-answer-not-a-shape =
+    { $definition } a été chargé sans forme de réponse : sa ligne de réponse (answer) n'est pas une forme de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
+delegate-answer-not-owned =
+    { $definition } a été ignoré : une forme de réponse (answer) n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-answer-names-no-definition =
+    --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =
     { $definition } demande { $asked } cycles, plus que les { $most } permis à un { $kind } : son délégué en reçoit { $most }
 delegate-memory-not-kept =

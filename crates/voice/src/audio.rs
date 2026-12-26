@@ -68,6 +68,16 @@ impl fmt::Display for AudioError {
 
 impl std::error::Error for AudioError {}
 
+/// Whether `T` is as wide as the `*mut c_void` that `dlsym` returns, which is what the ALSA loader
+/// copies into it. A type of another width is refused before the address is copied.
+///
+/// The Linux loader calls this. It is here, and not in `audio_linux`, so that a test on any host
+/// runs it.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) const fn is_function_pointer_sized<T>() -> bool {
+    std::mem::size_of::<T>() == std::mem::size_of::<*mut std::ffi::c_void>()
+}
+
 /// Narrow interface for microphone input and speaker output at 24 kHz mono PCM16.
 pub trait AudioIO: Send {
     /// Drain any newly captured microphone samples into `out`.
@@ -266,6 +276,23 @@ mod tests {
                 .to_string()
                 .contains("not available on this platform")
         );
+    }
+
+    /// The loader copies a symbol's address into `T` only where `T` is as wide as a function
+    /// pointer, so a narrower or a wider type is refused instead of read past its end or half
+    /// filled.
+    ///
+    /// Rejects: a check that is always true, one that accepts any `T` no wider than a pointer
+    /// (`u8`), and one that accepts any `T` no narrower than a pointer (two words).
+    #[test]
+    fn only_a_type_as_wide_as_a_function_pointer_may_hold_a_symbol_address() {
+        assert!(is_function_pointer_sized::<unsafe extern "C" fn()>());
+        assert!(is_function_pointer_sized::<
+            unsafe extern "C" fn(*mut u8, i32) -> i32,
+        >());
+        assert!(is_function_pointer_sized::<*mut std::ffi::c_void>());
+        assert!(!is_function_pointer_sized::<u8>());
+        assert!(!is_function_pointer_sized::<[usize; 2]>());
     }
 
     /// A device that does not override the hook never reports a failure.

@@ -275,6 +275,12 @@ fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter
                 }
             },
             Err(_) if incoming.is_closed() => return,
+            // A frame RFC 6455 does not allow would be refused again by a new connection to the
+            // same server, so it ends the session and is not retried.
+            Err(WsError::Protocol(msg)) => {
+                fail(incoming, writer, VoiceError::Protocol(msg));
+                return;
+            }
             Err(err) => {
                 fail(incoming, writer, VoiceError::Network(err.to_string()));
                 return;

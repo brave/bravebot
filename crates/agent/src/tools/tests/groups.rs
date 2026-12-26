@@ -218,13 +218,12 @@ fn a_member_reaches_only_the_other_members_that_have_not_ended() {
 }
 
 /// DELEGATE-57. A send names one audience: a group with a target or a list is refused whole. A
-/// delegate whose context has met untrusted content cannot send to a group, and its refusal names no
-/// group or member.
+/// delegate whose context has met untrusted content may send to a group only reference ids and
+/// typed fields: a group send of text from it is refused, and the refusal names no group or member.
 ///
-/// Rejects: a send that takes a group and a task together, and a group path that skips the gate for
-/// the sender's context.
+/// Rejects: a send that takes a group and a task together, and a fallen group path that sends text.
 #[test]
-fn a_group_is_the_only_audience_of_a_send_and_a_fallen_context_cannot_use_one() {
+fn a_group_is_the_only_audience_of_a_send_and_a_fallen_context_sends_it_no_text() {
     let mail = a_board(&[("pair", &["one", "two"])]);
     for arguments in [
         json!({"group": "pair", "target": "three", "text": "BOTH"}),
@@ -352,7 +351,7 @@ fn groups_and_the_wait_are_refused_outside_a_team_board() {
 fn the_wait_belongs_to_the_delegates_of_a_shared_goal_board_and_no_other() {
     let names = |shared_goal: bool| {
         let mut offered = Vec::new();
-        super::super::offer_team_tools(&mut offered, shared_goal, false, 4_000);
+        super::super::offer_team_tools(&mut offered, shared_goal, false, 4_000, None);
         offered
             .into_iter()
             .map(|tool| tool.function.name)

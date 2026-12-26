@@ -200,6 +200,8 @@ cli-option-input-format = Read turns from stdin as JSON lines when given lines (
 cli-option-trust-input-lines = Treat the lines on stdin as your own words and not a program's (needs --input-format lines)
 cli-option-approve-input-lines = Let the program sending the lines approve or decline each write, run or fetch after it is shown the call (needs --input-format lines)
 cli-option-output-schema = Require the reply to match the JSON Schema in this file; with --json the value is in "structured"
+# The usage line for --answer-shape. "name=path" is typed and stays as it is.
+cli-option-answer-shape = Give the delegate definition called name the answer shape in the file at path, so it answers once with no tools and only what fits the shape reaches the planner
 cli-option-goal = Work towards this condition: after each turn a judge says whether it holds, and the work goes back until it does; exits with status 7 if it never does
 cli-option-max-rounds = Stop the run when the agent asks for more than this many rounds of tool calls, ending on status 8
 cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8; a run projected to pass it answers on its last request without tools, also ending on status 8
@@ -378,6 +380,13 @@ cli-goal-stalled =
     the goal has sent the work back without a turn making a tool call, and has stopped sending it
 cli-goal-failed = the goal could not be checked: { $problem }
 cli-output-schema-needs-a-path = --output-schema requires the path of a JSON Schema file
+# --answer-shape takes a definition's name, then "=", then the path of a file holding the shape.
+# "--answer-shape" is typed and stays as it is.
+cli-answer-shape-needs-a-value = --answer-shape requires a definition's name and the path of a shape file, as name=path
+# The file --answer-shape named could not be read. The path is as typed; the problem is the system's.
+cli-answer-shape-unreadable = --answer-shape could not read { $path }: { $problem }
+# The file --answer-shape named does not hold a shape the result-shape grammar reads. The path is as typed.
+cli-answer-shape-not-a-shape = { $path } is not an answer shape: it must be a JSON object of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
 cli-input-format-unknown = --input-format takes lines
 cli-trust-input-lines-needs-lines = --trust-input-lines requires --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines requires --input-format lines
@@ -387,6 +396,7 @@ cli-input-lines-no-prompt = no prompt line arrived before the input ended
 cli-input-lines-session-lost = the session this run carries on from cannot be read back, so the turn was not run: { $problem }
 cli-input-lines-session-unsaved = the turn before this one wrote no session record, so there is nothing to carry on from and the turn was not run
 cli-output-schema-not-with-a-manifest = --output-schema cannot be used with --mode manifest, which has a reply for each step and none for the run
+cli-answer-shape-not-with-a-manifest = --answer-shape cannot be used with --mode manifest, which is not given a delegate definition to hold an answer to a shape
 cli-max-rounds-needs-a-count = --max-rounds requires a whole number from 1 to { $most }
 cli-max-tokens-needs-a-count = --max-tokens requires a whole number of tokens, 1 or more
 cli-max-seconds-needs-a-count = --max-seconds requires a whole number of seconds, 1 or more
@@ -2472,6 +2482,9 @@ delegate-unfinished = the delegate could not finish
 delegate-unfinished-why = the delegate could not finish ({ $why })
 delegate-unfinished-why-cause = the delegate could not finish ({ $why }: { $cause })
 delegate-stopped = the delegate was stopped
+# A delegate whose answer did not fit the shape its definition declares. The same words for every
+# such answer: nothing it wrote is shown.
+delegate-answer-refused = the delegate's answer did not fit the shape its definition declares, so nothing of it is shown
 
 # Which part of a request ended, said after the failure's name in the note above.
 delegate-cause-connection = the connection failed
@@ -6498,6 +6511,12 @@ processor-model-substituted = A processor asked for { $model } and was answered 
 # the person typed, so it is shown in full.
 set-link-recorded-issue = issue link recorded: { $url }
 set-link-recorded-pull-request = pull request link recorded: { $url }
+# The transcript line for a team message a delegate whose context met untrusted content sent to
+# several tasks at once, with references or typed fields: how many of the tasks it named accepted it.
+team-message-sent-to-many = { $total ->
+    [one] message sent to { $accepted } of { $total } task
+   *[other] message sent to { $accepted } of { $total } tasks
+    }
 
 # The row for a picture the driver holds in a slot, whether a file was read as one or a server's
 # tool result carried it, drawn inside the margin that marks content nobody vouched for. The media
@@ -6587,6 +6606,16 @@ delegate-rounds-not-a-count = { $definition } was skipped: its rounds must be a 
 # A definition's budget line is not a count of tokens above zero, so the file did not load. The
 # definition is its file's path. "budget" is the key and stays as it is.
 delegate-budget-not-a-count = { $definition } was skipped: its budget must be a count of tokens above zero, such as 500k or 2m
+# A definition's answer line is not a shape the result-shape grammar reads, so the definition loaded
+# with no answer shape. The definition is its file's path. "answer" is the key and stays as it is.
+delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its answer line is not a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
+# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) declared an
+# answer shape, so the file did not load. The definition is its file's path. "answer" and the path
+# are typed and stay as they are.
+delegate-answer-not-owned = { $definition } was skipped: an answer shape is read only from a definition in ~/.bravebot/agents
+# --answer-shape on the command line named a definition this run does not have, so the shape applies
+# to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
+delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it
 # A definition asked for more rounds than its kind may make. The kind is its key's value (reader,
 # checker or worker), left as written because it is typed.
 delegate-rounds-held = { $definition } asks for { $asked } rounds, more than the { $most } a { $kind } may make, so its delegate is given { $most }

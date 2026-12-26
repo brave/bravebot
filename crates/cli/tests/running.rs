@@ -1490,6 +1490,107 @@ fn a_processor_model_named_on_the_command_line_runs_a_turns_processor() {
     );
 }
 
+/// CLI-45 through the binary. A definition in the person's own `agents` directory declares no
+/// shape, and `--answer-shape` gives it one from a file. The planner starts it, and its delegate
+/// sends one request with no tool list, whose reply reaches the planner only as the gate's text.
+/// Rejects a flag that is parsed and loaded but never reaches the run, which sends the definition
+/// through the planner loop with the parent's tools and hands its reply over whole.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_shape_on_the_command_line_makes_a_definition_answer_once_through_it() {
+    let counted = Arc::new(AtomicUsize::new(0));
+    let gateway = a_gateway("[]", move |body| {
+        let asked: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+        let model = asked["model"].as_str().expect("a model");
+        if body.contains("prompt-injection classifier") {
+            return a_reply_from(
+                model,
+                r#"{"verdict": "safe", "reason": "nothing addressed to a reader"}"#,
+            );
+        }
+        if body.contains("SAY-PASS-OR-FAIL") {
+            return a_reply_from(model, r#"{"verdict":   "pass"}"#);
+        }
+        match counted.fetch_add(1, Ordering::SeqCst) {
+            0 => a_tool_call_from(
+                model,
+                "spawn_agent",
+                r#"{"kind":"verdict","task":"CLI-E2E-VERDICT"}"#,
+            ),
+            // The delegate's result comes in a later request than the one after the spawn.
+            rounds if rounds < 6 && !body.contains("verdict = pass") => {
+                a_reply_from(model, "waiting")
+            }
+            _ => a_reply_from(model, "done"),
+        }
+    });
+    let settings = serde_json::json!({
+        "provider": {"openrouter": {
+            "env": ["OPENROUTER_API_KEY"],
+            "options": {"baseURL": format!("http://127.0.0.1:{}/api/v1", gateway.port)},
+            "models": {"planner": {}}
+        }},
+        "model": "openrouter/planner",
+    });
+    let scratch = Scratch::new("cli-running-answer-shape")
+        .with_settings(&settings.to_string())
+        .with_state(
+            "agents/verdict.md",
+            "---\nname: verdict\ndescription: Says pass or fail.\nkind: reader\n---\n\n\
+             SAY-PASS-OR-FAIL\n",
+        )
+        .with_file(
+            "verdict-shape.json",
+            r#"{"verdict": {"type": "enum", "values": ["pass", "fail"]}}"#,
+        );
+    let shape = scratch.path.join("verdict-shape.json");
+    let flag = format!("verdict={}", shape.display());
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--answer-shape",
+            &flag,
+            "-p",
+            "CLI-E2E-ROOT ask for a verdict",
+        ],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let bodies: Vec<String> = gateway.asked.try_iter().collect();
+    let delegate: Vec<&String> = bodies
+        .iter()
+        .filter(|body| body.contains("SAY-PASS-OR-FAIL"))
+        .collect();
+    assert_eq!(
+        delegate.len(),
+        1,
+        "the shaped delegate did not send exactly one request: {stdout}{stderr}"
+    );
+    let request: serde_json::Value = serde_json::from_str(delegate[0]).expect("a JSON request");
+    assert!(
+        request.get("tools").is_none(),
+        "the shaped delegate was offered tools: {}",
+        delegate[0]
+    );
+    let parent: Vec<&String> = bodies
+        .iter()
+        .filter(|body| body.contains("CLI-E2E-ROOT") && !body.contains("SAY-PASS-OR-FAIL"))
+        .collect();
+    assert!(
+        parent.iter().any(|body| body.contains("verdict = pass")),
+        "the planner was not shown the gate's text: {stdout}{stderr}"
+    );
+    assert!(
+        !parent
+            .iter()
+            .any(|body| body.contains(r#"\"verdict\":   \"pass\""#)),
+        "the delegate's own reply reached the planner"
+    );
+}
+
 /// CLI-34. A `--processor-model` with no name, or a blank one, is refused as a bad argument before
 /// the run starts, so a script whose variable expanded to nothing does not run its processors on
 /// the run's dearer model without saying so.
@@ -20760,6 +20861,7 @@ fn sessions_search_prints_the_ids_and_titles_of_the_sessions_that_said_it() {
 /// BG-2: `--bg` cannot start with a flag that would not reach the session it starts, with bypass,
 /// or from anything but a terminal, and each refusal leaves nothing in the roster.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
     let home = Scratch::new("bg-refusals");
     for (arguments, said_so) in [
@@ -20836,6 +20938,10 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
         (
             &["--bg", "say hello", "--output-schema", "schema.json"][..],
             "--output-schema",
+        ),
+        (
+            &["--bg", "say hello", "--answer-shape", "verdict=shape.json"][..],
+            "--answer-shape",
         ),
         (&["--bg", "say hello", "--mode", "manifest"][..], "--mode"),
         (&["--vet", "--bg", "fix it"][..], "--vet"),
@@ -29689,6 +29795,57 @@ fn an_output_schema_that_cannot_be_honoured_is_refused_before_the_run() {
         (
             vec!["--output-schema", "verdict.json", "--mode", "manifest", "x"],
             "manifest",
+        ),
+    ] {
+        let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &arguments);
+        let (_, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert!(stderr.contains(wanted), "{arguments:?}: {stderr}");
+    }
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a chat request was sent by a run that was refused"
+    );
+}
+
+/// CLI-45 through the binary. An `--answer-shape` file that is not a shape, one that cannot be
+/// read and a value that is not `name=path` are refused with the status for an argument, naming the
+/// flag or the file, and no request reaches the gateway.
+/// Rejects a run that reports the complaint and goes on, which would run the definition unshaped.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_shape_that_cannot_be_used_is_refused_before_the_run() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch =
+        Scratch::new("cli-running-answer-shape-refused").with_settings(&settings_for(&gateway));
+    std::fs::write(scratch.path.join("array.json"), "[1, 2]").expect("write the file");
+    std::fs::write(scratch.path.join("prose.json"), "not a shape").expect("write the file");
+    std::fs::write(
+        scratch.path.join("enum-less.json"),
+        r#"{"verdict": {"type": "enum"}}"#,
+    )
+    .expect("write the file");
+
+    for (arguments, wanted) in [
+        (
+            vec!["--answer-shape", "verdict=array.json", "-p", "x"],
+            "array.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=prose.json", "-p", "x"],
+            "prose.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=enum-less.json", "-p", "x"],
+            "enum-less.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=missing.json", "-p", "x"],
+            "could not read missing.json",
+        ),
+        (
+            vec!["--answer-shape", "verdict", "-p", "x"],
+            "--answer-shape",
         ),
     ] {
         let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &arguments);

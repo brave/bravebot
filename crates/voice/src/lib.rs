@@ -46,6 +46,8 @@ pub mod provider;
 pub(crate) mod queue;
 mod reply;
 pub mod session;
+#[cfg(any(target_os = "windows", test))]
+mod wave_buffer;
 
 pub use audio::{AudioError, AudioIO, CpalAudio, NativeAudio, NullAudio, SAMPLE_RATE};
 pub use config::{

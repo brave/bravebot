@@ -10,7 +10,9 @@
 //! `snd_pcm_recover`, and a device that is gone, or that does not recover, ends the stream and is
 //! reported through [`AudioIO::failure`].
 
-use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE};
+use crate::audio::{
+    AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE, is_function_pointer_sized,
+};
 use crate::playback::PlaybackQueue;
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
@@ -56,8 +58,25 @@ struct AlsaFns {
     close: FnClose,
 }
 
+/// Look up the symbol `name` in the library `handle` and read its address as a `T`.
+///
+/// # Safety
+///
+/// `handle` must be a handle returned by `dlopen` that has not been passed to `dlclose`, and the
+/// result must not be used after it is. `T` must be an `unsafe extern "C" fn` pointer type with the
+/// signature the library gives `name`. Nothing here can check the signature, so a mismatch is a
+/// call through a pointer of the wrong type. A `T` that is not as wide as a function pointer is
+/// refused with [`AudioError::Config`] before the symbol is looked up.
 unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError> {
-    // SAFETY: `handle` is a valid `dlopen` handle and `name` is a NUL-terminated C string.
+    if !is_function_pointer_sized::<T>() {
+        return Err(AudioError::Config(format!(
+            "ALSA symbol {} is read as a {}-byte type, not a function pointer",
+            name.to_string_lossy(),
+            std::mem::size_of::<T>()
+        )));
+    }
+    // SAFETY: `handle` is a live `dlopen` handle by this function's contract and `name` is a
+    // NUL-terminated C string.
     let ptr = unsafe { libc::dlsym(handle, name.as_ptr()) };
     if ptr.is_null() {
         return Err(AudioError::Config(format!(
@@ -65,7 +84,10 @@ unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError>
             name.to_string_lossy()
         )));
     }
-    // SAFETY: POSIX guarantees `dlsym` returns a function pointer convertible to `T` for matching C ABI symbols.
+    // SAFETY: `ptr` is the non-null address of the symbol, and `T` is a function pointer type that
+    // matches the symbol, by this function's contract. `transmute_copy` reads `size_of::<T>()`
+    // bytes from `&ptr`, and the check above made `T` as wide as a function pointer, which is as
+    // wide as `ptr`.
     Ok(unsafe { std::mem::transmute_copy(&ptr) })
 }
 
@@ -591,6 +613,37 @@ mod tests {
             AlsaFns::load(c"/dev/null/libasound.so.2"),
             Err(AudioError::LibraryUnavailable(_))
         ));
+    }
+
+    /// `getpid` is in the process's own symbol table, so no ALSA is needed to look it up.
+    fn process_handle() -> *mut c_void {
+        // SAFETY: a null name asks for the handle of the running program, which stays valid.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { libc::dlopen(ptr::null(), libc::RTLD_LAZY) }
+    }
+
+    /// A symbol read into a type of another width is refused with a configuration error that
+    /// names the symbol, and a function pointer type is read.
+    ///
+    /// Rejects: a `load_sym` with no size check, which copies the address into a `u8` and returns
+    /// `Ok`.
+    #[test]
+    fn a_symbol_is_not_read_into_a_type_that_is_not_a_function_pointer_wide() {
+        let handle = process_handle();
+        assert!(!handle.is_null());
+        // SAFETY: `handle` is the live handle of the running program and `u8` is refused before
+        // the symbol is read.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let refused = unsafe { load_sym::<u8>(handle, c"getpid") };
+        let Err(AudioError::Config(message)) = refused else {
+            unreachable!("a one-byte type was accepted: {refused:?}");
+        };
+        assert!(message.contains("getpid"), "{message}");
+        // SAFETY: `handle` is the live handle of the running program and `getpid` is
+        // `extern "C" fn() -> c_int`.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let read = unsafe { load_sym::<unsafe extern "C" fn() -> c_int>(handle, c"getpid") };
+        assert!(read.is_ok());
     }
 
     fn errno(code: c_int) -> isize {

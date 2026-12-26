@@ -153,8 +153,9 @@ crates/core/src/policy.rs::rules_for_mcp: r => ensures r == spec_rules_for_mcp(*
 crates/core/src/policy.rs::rules_for_event: r => ensures r == spec_rules_for_event(*self, alias@, question),
 crates/core/src/policy.rs::promote_a_tool_list: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_tools"@, "alias"@, alias@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::promote_a_trusted_result: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_result"@, "tool"@, named@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
-crates/core/src/policy.rs::release_for_its_shape: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_result"@, "tool"@, named@),
+crates/core/src/policy.rs::release_for_its_shape: r => ensures r is Ok <==> spec_granted(*old(self), grant@, spent_on@, named@),
 crates/core/src/policy.rs::label_a_shaped_result: r => ensures r is Some <==> read is Some, r is Some ==> crate::value::spec_label_of(&r->Some_0) == crate::spec::trusted_public(),
+crates/core/src/policy.rs::label_a_delegate_answer: r => ensures r is Some <==> read is Some, r is Some ==> crate::value::spec_label_of(&r->Some_0).integrity == Integrity::Trusted, r is Some ==> crate::value::spec_label_of(&r->Some_0).confidentiality == was.confidentiality,
 crates/core/src/policy.rs::observe: r => ensures r is Ok ==> crate::spec::output_label_is_untrusted(capability, Some(r->Ok_0)), r is Err ==> crate::spec::output_label_is_untrusted(capability, None),
 crates/core/src/policy.rs::environment_admits: r => ensures r == crate::spec::environment_admits( spec_environment_of(program@), spec_inherited(*self), ),
 crates/core/src/policy.rs::inherited_names: r => ensures r is Some <==> spec_inherited(*self) is Some, r is Some ==> r->Some_0@ == spec_inherited(*self)->Some_0,
@@ -174,6 +175,7 @@ crates/core/src/policy.rs::refuse_untrusted: r => ensures r is Ok <==> label.int
 crates/core/src/policy.rs::read_trusted_content: r => ensures r is Ok <==> crate::value::spec_label_of(value).integrity == Integrity::Trusted,
 crates/core/src/policy.rs::promote_reference_for_read: r => ensures r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::release_reference_image: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, path@),
+crates/core/src/policy.rs::label_typed_fields: r => ensures r is Some <==> read is Some, r is Some ==> crate::value::spec_label_of(&r->Some_0).integrity == Integrity::Trusted, r is Some ==> crate::value::spec_label_of(&r->Some_0).confidentiality == was.confidentiality,
 crates/core/src/policy.rs::may_read_an_event: r => ensures r is Err <==> (spec_rules_for_event(*old(self), alias@, question) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny) || (by_rule && spec_rules_for_event(*old(self), alias@, question) != crate::permissions::Decision::Ruled(crate::permissions::Ruling::Allow))),
 crates/core/src/policy.rs::trusted_label_of_picture: r => ensures r is Ok <==> label.integrity == Integrity::Trusted, r is Ok ==> r->Ok_0 == label,
 crates/core/src/policy.rs::declassify_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
@@ -189,6 +191,14 @@ crates/core/src/policy.rs::read_planner_argument: r => ensures r is Ok <==> crat
 crates/core/src/policy.rs::promote_confined_read: r => ensures r is Ok <==> crate::spec::the_planner_may_decide( crate::value::spec_label_of(proposed), spec_context(*old(self)), ), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
 crates/core/src/policy.rs::consume_grant: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, concrete@), r is Ok ==> exists|i: int| 0 <= i < spec_grants(*old(self)).len() && grant_is_for( #[trigger] spec_grants(*old(self))[i], tool@, field@, concrete@, ) && spec_grants(*final(self)) == spec_grants(*old(self)).remove(i), r is Err ==> spec_grants(*final(self)) == spec_grants(*old(self)),
 crates/core/src/policy.rs::a_team_may_act: r => ensures r ==> swarm, r ==> integrity == Integrity::Trusted, (swarm && integrity == Integrity::Trusted) ==> r,
+crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
+crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,
+crates/core/src/policy.rs::a_reference_list_fits: r => ensures r ==> count <= most, (count <= most) ==> r,
+crates/core/src/policy.rs::a_reference_is_new: r => ensures r ==> !repeated, (!repeated) ==> r,
+crates/core/src/policy.rs::a_slot_may_be_carried: r => ensures r ==> text, r ==> !picture, r ==> !unread, r ==> !decoded, r ==> anywhere, (text && !picture && !unread && !decoded && anywhere) ==> r,
+crates/core/src/policy.rs::a_reference_may_be_carried: r => ensures r ==> held, r ==> name.confidentiality == Confidentiality::Public, (held && name.confidentiality == Confidentiality::Public) ==> r,
+crates/core/src/policy.rs::a_declared_name_is_accepted: r => ensures r ==> listed, r ==> !sender, (listed && !sender) ==> r,
+crates/core/src/policy.rs::a_carried_reference_keeps: r => ensures r == slot,
 crates/core/src/policy.rs::audited_name: r => ensures r is Some <==> crate::spec::audited_name(*resolved, cfg!(windows)) is Some, r is Some ==> r->Some_0@ == crate::spec::audited_name(*resolved, cfg!(windows))->Some_0,
 crates/core/src/policy.rs::path_as_text: r => ensures r is Some <==> crate::spec::path_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::path_text(*path)->Some_0,
 crates/core/src/policy.rs::file_name_as_text: r => ensures r is Some <==> crate::spec::file_name_text(*path) is Some, r is Some ==> r->Some_0@ == crate::spec::file_name_text(*path)->Some_0,
@@ -268,6 +278,7 @@ crates/core/src/scope.rs::holds_all_between/loop: invariant at <= wanted.len(), 
 crates/core/src/scope.rs::flagged: r => ensures (r@.len() == 0) == (!flags.project && !flags.directories && !flags.trusted && !flags.distrusted && !flags.undecided && !flags.programs && !flags.exposed && !flags.mcp_servers && !flags.references && !flags.skill_directories && !flags.checkouts && !flags.language_servers && !flags.standing_answers && !flags.allow && !flags.ask && !flags.deny && !flags.confinement && !flags.approvals && !flags.reads_stay_in_workspace && !flags.auto_vetting && !flags.confined_lines),
 crates/core/src/scope.rs::covers: r => ensures (r is Covered) == crate::spec::scope_covered(*self, *current),
 crates/core/src/slot.rs::as_str: r => ensures r@ == crate::policy::spec_slot_name(*self),
+crates/core/src/slot.rs::a_slot_may_be_an_effects_input: r => ensures r ==> !decoded, r ==> !carried, (!decoded && !carried) ==> r,
 crates/core/src/swarm_record.rs::kept_of: r => ensures r.0 == (label.integrity == Integrity::Trusted), r.1 == (label.integrity != Integrity::Trusted), r.2 == (label.integrity == Integrity::Trusted),
 crates/core/src/trust.rs::weakest_decision: r => ensures r is None <==> matching@.len() == 0, r is Some ==> exists|i: int| 0 <= i < matching@.len() && #[trigger] matching@[i] == r->Some_0, r is Some ==> forall|i: int| 0 <= i < matching@.len() ==> crate::spec::grants_no_more(r->Some_0, #[trigger] matching@[i]),
 crates/core/src/trust.rs::weakest_decision/loop: invariant 1 <= at <= matching.len(), exists|i: int| 0 <= i < at && #[trigger] matching@[i] == weakest, forall|i: int| 0 <= i < at ==> crate::spec::grants_no_more(weakest, #[trigger] matching@[i]), decreases matching.len() - at,
@@ -420,6 +431,8 @@ crates/core/src/policy.rs::rules_for_event: assumes external_body
 crates/core/src/policy.rs::allow_a_trusted_result: assumes external_body
 crates/core/src/policy.rs::read_a_shaped_result: assumes external
 crates/core/src/policy.rs::allow_a_shaped_result: assumes external_body
+crates/core/src/policy.rs::read_a_delegate_answer: assumes external
+crates/core/src/policy.rs::allow_a_delegate_answer: assumes external_body
 crates/core/src/policy.rs::record_observed: assumes external_body
 crates/core/src/policy.rs::inherited_names: assumes external_body
 crates/core/src/policy.rs::refuse_a_deny_rule: assumes external_body
@@ -430,6 +443,13 @@ crates/core/src/policy.rs::absorb: assumes external_body
 crates/core/src/policy.rs::allow_promoted_reference: assumes external_body
 crates/core/src/policy.rs::path_of_reference: assumes external_body
 crates/core/src/policy.rs::allow_a_reference_image: assumes external_body
+crates/core/src/policy.rs::before_team_message: assumes external
+crates/core/src/policy.rs::withdraw_board_fields: assumes external
+crates/core/src/policy.rs::decide_team_message: assumes external
+crates/core/src/policy.rs::a_declared_recipient: assumes external
+crates/core/src/policy.rs::a_declared_group: assumes external
+crates/core/src/policy.rs::read_typed_fields: assumes external
+crates/core/src/policy.rs::allow_typed_fields: assumes external_body
 crates/core/src/policy.rs::refuse_an_event_no_rule_allows: assumes external_body
 crates/core/src/policy.rs::allow_an_event_read: assumes external_body
 crates/core/src/policy.rs::refuse_wrong_kind: assumes external_body
@@ -442,6 +462,7 @@ crates/core/src/policy.rs::allow_checkout_into_workspace: assumes external_body
 crates/core/src/policy.rs::record_into_workspace: assumes external_body
 crates/core/src/policy.rs::allow_note: assumes external_body
 crates/core/src/policy.rs::keep_note: assumes external_body
+crates/core/src/policy.rs::accept_reference_for_message: assumes external
 crates/core/src/policy.rs::consume_grant: assumes external_body
 crates/core/src/policy.rs::path_as_text: assumes external_body
 crates/core/src/policy.rs::file_name_as_text: assumes external_body
