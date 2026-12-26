@@ -6751,6 +6751,7 @@ fn work(work: Work) {
     if let Some(stored) = state.handle.as_ref() {
         task = task.with_injected_facts(stored.injected_facts().clone());
         task = task.with_loaded_tools(stored.loaded_tools().to_vec());
+        task = task.with_awaited_link(stored.awaited_link());
     }
     for file in &files {
         task = task.with_file(file);
@@ -6862,6 +6863,7 @@ fn work(work: Work) {
         completed.decisions.loaded_tools.clone(),
     );
     keep_the_links_of(&mut state, &project, &mut completed);
+    keep_the_awaited_link_of(&mut state, &project, completed.decisions.awaited_link);
     state.answers.adopt(completed.decisions);
     let outcome = completed.outcome;
 
@@ -7652,6 +7654,21 @@ fn keep_the_links_of(
     let links = std::mem::take(&mut completed.decisions.links);
     if !links.is_empty() {
         state.handle_or_begin(project).apply_links(&links);
+    }
+}
+
+/// Keep the kind of item a command created that no call has named yet on the session's record, so
+/// the first call of any later turn that names one sets the link (PANEL-18). Whatever the turn's
+/// ending. A session that has no record and waits for nothing opens none.
+fn keep_the_awaited_link_of(
+    state: &mut State,
+    project: &Path,
+    awaited: Option<bravebot_agent::links::LinkKind>,
+) {
+    if let Some(stored) = state.handle.as_mut() {
+        stored.set_awaited_link(awaited);
+    } else if awaited.is_some() {
+        state.handle_or_begin(project).set_awaited_link(awaited);
     }
 }
 

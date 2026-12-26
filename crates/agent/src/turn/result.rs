@@ -502,6 +502,10 @@ pub struct Decisions {
     /// (SETLINK-2). A link is written to the record at once (PANEL-12), so a turn that failed
     /// after recording one still leaves it. A turn that answered has the same list on its outcome.
     pub links: Vec<crate::links::LinkSet>,
+    /// The kind of item a command created and no call has named yet, however the turn ended
+    /// (PANEL-18), so a later turn's first call that names one sets the link. The session record
+    /// holds it, as it holds the loaded tools.
+    pub awaited_link: Option<crate::links::LinkKind>,
 }
 
 impl Decisions {
@@ -518,6 +522,7 @@ impl Decisions {
             injected_facts: task.injected_facts.clone(),
             loaded_tools: task.loaded_tools.clone(),
             links: Vec::new(),
+            awaited_link: task.awaited_link,
         }
     }
 }

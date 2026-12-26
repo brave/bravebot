@@ -2908,6 +2908,9 @@ struct Reported<'a> {
     // The links `set_link` recorded, written when the rounds end whatever way they ended, so a
     // turn that fails after recording one still hands it back (SETLINK-2).
     links: &'a mut Vec<crate::links::LinkSet>,
+    // The kind of item a command created that no call has named yet, written when the rounds end
+    // whatever way they ended, so the next turn's first call naming one sets the link (PANEL-18).
+    awaited_link: &'a mut Option<crate::links::LinkKind>,
 }
 
 /// Whether a tool's result is text a program printed, which is shown to the planner with its
@@ -3269,6 +3272,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     let mut injected_facts = task.injected_facts.clone();
     let mut loaded_tools = task.loaded_tools.clone();
     let mut links = Vec::new();
+    let mut awaited_link = task.awaited_link;
     let mut outcome = answer_the_turn(
         inputs,
         &mut channels,
@@ -3287,6 +3291,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
             injected_facts: &mut injected_facts,
             loaded_tools: &mut loaded_tools,
             links: &mut links,
+            awaited_link: &mut awaited_link,
         },
     );
     let decisions = Decisions {
@@ -3297,6 +3302,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
         injected_facts,
         loaded_tools,
         links,
+        awaited_link,
     };
     if let Ok(outcome) = &mut outcome {
         outcome.trust = decisions.trust.clone();
@@ -3359,6 +3365,7 @@ where
         injected_facts: injected_slot,
         loaded_tools: loaded_slot,
         links: links_slot,
+        awaited_link: awaited_slot,
     } = reported;
     let sources = workspace.sources();
     let conversation = &mut *channels.conversation;
@@ -4391,6 +4398,11 @@ where
         offers_read_output,
         offers_vet_content,
     };
+    // Where an earlier turn's command created an item no call has named yet, this turn goes on
+    // waiting for it, unless the record now holds that link or the front end keeps none (PANEL-18).
+    let awaiting = task
+        .awaited_link
+        .filter(|kind| tools::keeps_links(task.keeps_links) && !task.held_links.holds(*kind));
     let mut state = State {
         steps: 0,
         deadline: task
@@ -4445,7 +4457,7 @@ where
         // about several files.
         watches: Vec::new(),
         links: Vec::new(),
-        inferring: crate::links::Inferring::default(),
+        inferring: crate::links::Inferring::waiting_for(awaiting),
         references: Vec::new(),
         armed: 0,
         // How many questions the planner has put to its advisor this turn, which the bound on them
@@ -4561,6 +4573,7 @@ where
         worked_out,
     );
     *links_slot = state.links.clone();
+    *awaited_slot = state.inferring.awaiting();
     *loaded_slot = state.loaded_tools.clone();
 
     let completion = match completion {

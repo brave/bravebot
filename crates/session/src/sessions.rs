@@ -670,6 +670,13 @@ pub struct Record {
     /// Empty for a record written before the loads were kept.
     #[serde(default)]
     pub loaded_tools: Vec<String>,
+    /// The kind of item a command of the session created that no later call has named yet
+    /// (`issue` or `pull_request`), so the first call of any later turn that names one sets the
+    /// session's link ([PANEL-18](info-panel.md#PANEL-18)).
+    ///
+    /// Absent for a record written before it was kept, and for a word this build does not know.
+    #[serde(default)]
+    pub awaited_link: Option<String>,
     /// What every turn of the session did, added in order, from which a resume works out what was
     /// left open ([OPEN-6](open-loops.md#OPEN-6)). Nothing done in a record that does not say.
     #[serde(default)]
@@ -792,6 +799,25 @@ fn read_stored_references<'de, D: serde::Deserializer<'de>>(
             .collect(),
         _ => Vec::new(),
     })
+}
+
+/// The word a record keeps for the kind of item a session is waiting to learn the number of
+/// (PANEL-18), the same word [`StoredReference`] writes for a kind.
+fn awaited_word(kind: LinkKind) -> String {
+    match kind {
+        LinkKind::Issue => "issue",
+        LinkKind::PullRequest => "pull_request",
+    }
+    .to_string()
+}
+
+/// The kind a record's word names, or `None` for a word this build does not know.
+fn awaited_kind(word: &str) -> Option<LinkKind> {
+    match word {
+        "issue" => Some(LinkKind::Issue),
+        "pull_request" => Some(LinkKind::PullRequest),
+        _ => None,
+    }
 }
 
 /// An issue or pull request the session met, as it is written down.
@@ -2789,6 +2815,8 @@ pub struct Handle {
     injected_facts: std::collections::BTreeSet<String>,
     /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
     loaded_tools: Vec<String>,
+    /// The kind of item a command created that no later call has named yet (PANEL-18).
+    awaited_link: Option<LinkKind>,
     /// What every turn of the session did (OPEN-6).
     work: bravebot_agent::Work,
     /// The files the session wrote (OPEN-6).
@@ -3006,6 +3034,7 @@ impl Handle {
             notes: Vec::new(),
             injected_facts: std::collections::BTreeSet::new(),
             loaded_tools: Vec::new(),
+            awaited_link: None,
             work: bravebot_agent::Work::default(),
             written: Vec::new(),
             agent: None,
@@ -3087,6 +3116,7 @@ impl Handle {
             notes: record.notes.clone(),
             injected_facts: record.injected_facts.clone(),
             loaded_tools: record.loaded_tools.clone(),
+            awaited_link: record.awaited_link.as_deref().and_then(awaited_kind),
             work: record.work,
             written: record.written.clone(),
             agent: record.agent.clone(),
@@ -3380,6 +3410,18 @@ impl Handle {
         self.loaded_tools = loaded;
     }
 
+    /// The kind of item a command created that no later call has named yet, which the next turn
+    /// begins by waiting for (PANEL-18).
+    pub fn awaited_link(&self) -> Option<LinkKind> {
+        self.awaited_link
+    }
+
+    /// Take the kind a turn ended still waiting for, or `None` where it ended waiting for none.
+    /// Written with the record at the turn's save.
+    pub fn set_awaited_link(&mut self, awaited: Option<LinkKind>) {
+        self.awaited_link = awaited;
+    }
+
     /// What every turn of the session did (OPEN-6).
     pub fn work(&self) -> bravebot_agent::Work {
         self.work
@@ -3529,6 +3571,7 @@ impl Handle {
             notes: self.notes.clone(),
             injected_facts: self.injected_facts.clone(),
             loaded_tools: self.loaded_tools.clone(),
+            awaited_link: self.awaited_link.map(awaited_word),
             work: self.work,
             written: self.written.clone(),
             references: self.references.iter().map(StoredReference::of).collect(),
@@ -3740,6 +3783,7 @@ impl Handle {
         record.notes = self.notes.clone();
         record.injected_facts = self.injected_facts.clone();
         record.loaded_tools = self.loaded_tools.clone();
+        record.awaited_link = self.awaited_link.map(awaited_word);
         record.work = self.work;
         record.written = self.written.clone();
         record.references = self.references.iter().map(StoredReference::of).collect();
@@ -9926,6 +9970,7 @@ mod tests {
             notes: Vec::new(),
             injected_facts: Default::default(),
             loaded_tools: Vec::new(),
+            awaited_link: None,
             served: Vec::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -12920,6 +12965,59 @@ mod tests {
         let resumed =
             Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
         assert_eq!(resumed.loaded_tools(), ["repo_map", "lsp"]);
+    }
+
+    /// PANEL-18: the kind of item a command created and no call has named yet is kept in the record,
+    /// so a resumed session still waits for it, and a turn that ends waiting for nothing clears it.
+    ///
+    /// The faults it rejects: a record that does not keep it (a resumed session never links the
+    /// item), one that keeps the wrong kind, and one that keeps it after a turn took the link.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_kind_a_session_awaits_survives_resume_and_is_cleared_by_a_turn_that_took_it() {
+        use bravebot_agent::links::LinkKind;
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-awaited-resume");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_awaited_link(Some(LinkKind::PullRequest));
+        save_a_turn_session(&mut handle);
+
+        let record = load(&root, handle.id()).expect("the record");
+        assert_eq!(record.awaited_link.as_deref(), Some("pull_request"));
+        drop(handle);
+        let mut resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert_eq!(resumed.awaited_link(), Some(LinkKind::PullRequest));
+
+        resumed.set_awaited_link(None);
+        save_a_turn_session(&mut resumed);
+        let cleared = load(&root, resumed.id()).expect("the record");
+        assert_eq!(cleared.awaited_link, None);
+    }
+
+    /// PANEL-18: a record written before the wait was kept, or one that holds a word this build does
+    /// not know, reads as waiting for nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_old_record_and_an_unknown_word_read_as_awaiting_no_link() {
+        let mut written = serde_json::to_value(a_record()).expect("serialises");
+        let object = written.as_object_mut().expect("an object");
+        object.remove("awaited_link").expect("the field is written");
+        let record: Record =
+            serde_json::from_value(written.clone()).expect("an older record reads");
+        assert_eq!(record.awaited_link, None);
+
+        written["awaited_link"] = serde_json::json!("discussion");
+        let strange: Record = serde_json::from_value(written).expect("the record reads");
+        assert_eq!(
+            strange
+                .awaited_link
+                .as_deref()
+                .and_then(super::awaited_kind),
+            None
+        );
     }
 
     /// TOOL-8: a record written before the loads were kept reads as having loaded none.

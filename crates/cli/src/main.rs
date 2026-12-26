@@ -2448,6 +2448,8 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         loaded_tools,
         // A run from the command line opens no panel and keeps no link.
         links: _,
+        // Nor an item to wait for.
+        awaited_link: _,
     } = completed.decisions;
     if let Ok(finished) = &completed.outcome {
         // Only a turn that answered leaves anything for the next, as one that wrote a record does:

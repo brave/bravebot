@@ -220,6 +220,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
         notes: Vec::new(),
         injected_facts: Default::default(),
         loaded_tools: Vec::new(),
+        awaited_link: None,
         served: Vec::new(),
         work: Default::default(),
         written: Vec::new(),

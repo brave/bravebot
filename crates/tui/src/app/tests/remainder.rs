@@ -1409,6 +1409,7 @@ fn a_failed_turn_that_set(links: Vec<bravebot_agent::links::LinkSet>) -> Finishe
             injected_facts: Default::default(),
             loaded_tools: Vec::new(),
             links,
+            awaited_link: None,
         }),
         work: Default::default(),
         outcome: Err(turn::TurnError::Precommit("the request failed".to_string())),
