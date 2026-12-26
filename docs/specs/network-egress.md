@@ -733,7 +733,9 @@ new session does not speak before the person does.
 ### NET-16: a frame that RFC 6455 does not allow ends the connection
 
 A WebSocket frame is refused, and the connection closed with an error that names the cause, when it
-sets any of the three reserved bits (no extension is negotiated), when a client reads a frame the
+sets any of the three reserved bits (no extension is negotiated), when it uses an opcode that RFC 6455
+reserves (3 to 7 and 11 to 15, [section 5.2](https://www.rfc-editor.org/rfc/rfc6455#section-5.2)),
+when a client reads a frame the
 server masked, when the stand-in server reads a frame a client did not mask
 ([RFC 6455 section 5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.1)), when a control frame is
 fragmented, or when a control frame states a payload longer than 125 bytes. These are decided from the
@@ -761,7 +763,13 @@ for the whole head, `HANDSHAKE_HEAD_DEADLINE` (15 seconds, the same as `MID_FRAM
 `WRITE_DEADLINE`, since no handshake constant existed), started at the first read and checked after
 each. The socket's read timeout restarts at every byte, so a peer that sends a byte inside it would
 otherwise hold the handshake until 32 KiB had arrived. A head that is not complete at the deadline
-is refused with an error that says so. The client, the proxy's answer to CONNECT and the stand-in
+is refused with an error that says so. For a `wss://` target the whole client handshake has one more
+bound, `HANDSHAKE_DEADLINE` (15 seconds), that covers the TLS handshake, the upgrade request and the
+head of the answer. It is enforced on the socket: a timer thread shuts the connection down at the
+deadline, because a TLS read keeps reading until a record is whole and the socket's read timeout
+restarts at each read, so a peer that sends a byte now and then would never let control reach a
+check between reads. The refusal says the handshake was not complete within the deadline. A handshake
+that finishes first is not cut off. The client, the proxy's answer to CONNECT and the stand-in
 server's `accept_loopback` all read a head with `read_http_head`. A 101 answer is accepted only
 with the right `Sec-WebSocket-Accept`, `Upgrade: websocket` and a `Connection` header that lists
 `upgrade` ([RFC 6455 section 4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1)). Header
@@ -775,6 +783,8 @@ chosen allocation or a wait, and joining the frames into a message would pass of
 `verified-by: bravebot_net::websocket::a_frame_the_peer_may_not_send_is_refused_from_its_header`
 `verified-by: bravebot_net::websocket::a_frame_sequence_that_breaks_the_protocol_ends_the_session_and_closes_the_socket`
 `verified-by: bravebot_net::websocket::a_protocol_violation_is_its_own_error_and_reads_as_before`
+`verified-by: bravebot_net::websocket::a_wss_peer_that_dribbles_a_tls_record_is_cut_off_at_the_handshake_deadline`
+`verified-by: bravebot_net::websocket::a_handshake_that_finishes_in_time_leaves_the_socket_open`
 `verified-by: bravebot_voice::realtime_e2e::a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_not_reopened`
 `verified-by: bravebot_net::websocket::a_fragmented_message_with_a_ping_between_its_fragments_is_read_whole`
 `verified-by: bravebot_net::websocket::a_binary_message_in_three_fragments_is_joined_with_a_ping_between_them_answered`

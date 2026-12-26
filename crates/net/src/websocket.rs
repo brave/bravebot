@@ -22,7 +22,7 @@ use rustls::pki_types::ServerName;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -54,6 +54,13 @@ const MAX_HANDSHAKE_BYTES: usize = 32 * 1024;
 /// byte, so without this a peer that sends one byte just inside it holds the handshake for as long
 /// as 32 KiB of such bytes take. No other constant bounds a handshake.
 const HANDSHAKE_HEAD_DEADLINE: Duration = Duration::from_secs(15);
+
+/// How long a client's whole handshake may take from the connected socket: for a `wss` target the
+/// TLS handshake, then the upgrade request and the head of the answer. A TLS read keeps reading the
+/// socket until a record is whole, and the socket's read timeout restarts at each read, so a peer
+/// that sends a byte now and then keeps one call inside the TLS library for as long as it likes.
+/// The deadline is therefore enforced on the socket and not between reads.
+const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(15);
 
 const OP_CONT: u8 = 0x0;
 const OP_TEXT: u8 = 0x1;
@@ -425,6 +432,59 @@ fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsError> 
     rng.fill(&mut buf)
         .map_err(|_| WsError::Io("system CSPRNG failed".to_string()))?;
     Ok(buf)
+}
+
+/// How a handshake watched by [`bound_handshake`] stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HandshakeState {
+    Running,
+    Done,
+    TimedOut,
+}
+
+/// Run `handshake`, and shut down `socket` if it has not returned within `deadline`, which ends a
+/// call blocked in it on that socket, whatever the peer sends. `socket` is a second handle to the
+/// one `handshake` uses. A handshake that the deadline ended returns an error that says so, in
+/// place of the error the shut down socket gave it. One that returned first is never cut off: the
+/// state is decided under a lock by whichever of the two gets there first.
+fn bound_handshake<T>(
+    socket: TcpStream,
+    deadline: Duration,
+    handshake: impl FnOnce() -> Result<T, WsError>,
+) -> Result<T, WsError> {
+    let state = Arc::new((Mutex::new(HandshakeState::Running), Condvar::new()));
+    let watch = Arc::clone(&state);
+    let watchdog = std::thread::Builder::new()
+        .name("websocket-handshake-deadline".to_string())
+        .spawn(move || {
+            let (lock, changed) = &*watch;
+            let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let (mut guard, _) = changed
+                .wait_timeout_while(guard, deadline, |s| *s == HandshakeState::Running)
+                .unwrap_or_else(PoisonError::into_inner);
+            if *guard == HandshakeState::Running {
+                *guard = HandshakeState::TimedOut;
+                drop(socket.shutdown(Shutdown::Both));
+            }
+        })
+        .map_err(|err| WsError::Io(err.to_string()))?;
+    let result = handshake();
+    let timed_out = {
+        let (lock, changed) = &*state;
+        let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if *guard == HandshakeState::Running {
+            *guard = HandshakeState::Done;
+        }
+        changed.notify_all();
+        *guard == HandshakeState::TimedOut
+    };
+    drop(watchdog.join());
+    if timed_out {
+        return Err(WsError::Handshake(format!(
+            "WebSocket handshake not complete within {deadline:?}"
+        )));
+    }
+    result
 }
 
 /// Read HTTP headers until `\r\n\r\n`, returning the header text, within
@@ -1039,7 +1099,7 @@ impl WsReader {
                     }
                 }
                 other => {
-                    return Err(WsError::Io(format!("unsupported WebSocket opcode {other}")));
+                    return Err(protocol_error(&format!("reserved opcode {other}")));
                 }
             }
         }
@@ -1188,10 +1248,11 @@ fn read_payload(
 
 /// Read one frame from `src`: `(fin, opcode, unmasked payload)`. `Ok(None)` is a timeout before the
 /// first byte, which `allow_initial_timeout` permits. The end of `src` before the first byte is the
-/// frame `(true, OP_EOF, [])`. A frame with a reserved bit set, one whose masking is not what
-/// `peer` must send, and a control frame that is fragmented or longer than 125 bytes are refused
-/// from the two header bytes, before the length or the payload is read. A frame that states more
-/// than [`MAX_FRAME_BYTES`], and a data frame that would take the message past `room`, are refused
+/// frame `(true, OP_EOF, [])`. A frame with a reserved bit set or a reserved opcode, one whose
+/// masking is not what `peer` must send, and a control frame that is fragmented or longer than 125
+/// bytes are refused from the two header bytes, before the length or the payload is read. A frame
+/// that states more than [`MAX_FRAME_BYTES`], and a data frame that would take the message past
+/// `room`, are refused
 /// from the stated length, before any payload is allocated or read. The payload is then read in
 /// pieces, so what is allocated follows what arrives. Public for the fuzz targets, which read
 /// frames from a byte slice.
@@ -1235,6 +1296,9 @@ pub fn read_frame_from(
             return Err(protocol_error("unmasked frame from the client"));
         }
         (FramePeer::Server, false) | (FramePeer::Client, true) => {}
+    }
+    if matches!(opcode, 0x3..=0x7 | 0xB..=0xF) {
+        return Err(protocol_error(&format!("reserved opcode {opcode}")));
     }
     if opcode & 0x08 != 0 {
         if !fin {
@@ -1348,12 +1412,28 @@ impl WebSocket {
         headers: &[(&str, &str)],
         timeout: Duration,
     ) -> Result<Self, WsError> {
+        Self::connect_within(policy, transport, url, headers, timeout, HANDSHAKE_DEADLINE)
+    }
+
+    /// [`WebSocket::connect_with_transport`] with the deadline for the handshake handed in, so a
+    /// test drives it without waiting.
+    fn connect_within<S: Sink>(
+        policy: &mut Policy<'_, S>,
+        transport: &Transport,
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+        handshake_deadline: Duration,
+    ) -> Result<Self, WsError> {
         let target = parse_target(url)?;
         policy
             .before_network(&target.policy_url)
             .map_err(WsError::Policy)?;
 
         let tcp = open_tcp(&target, transport, timeout, &system_resolver)?;
+        let closer = tcp
+            .try_clone()
+            .map_err(|err| WsError::Io(err.to_string()))?;
 
         let mut stream = if target.tls {
             let tls_config = transport.rustls_client_config().map_err(WsError::Tls)?;
@@ -1394,14 +1474,16 @@ impl WebSocket {
         }
         req.push_str("\r\n");
 
-        stream
-            .write_all(req.as_bytes())
-            .map_err(|err| WsError::Handshake(err.to_string()))?;
-        stream
-            .flush()
-            .map_err(|err| WsError::Handshake(err.to_string()))?;
-
-        let head = read_http_head(&mut stream)?;
+        // The TLS handshake runs inside the first write, so the deadline starts before it.
+        let head = bound_handshake(closer, handshake_deadline, || {
+            stream
+                .write_all(req.as_bytes())
+                .map_err(|err| WsError::Handshake(err.to_string()))?;
+            stream
+                .flush()
+                .map_err(|err| WsError::Handshake(err.to_string()))?;
+            read_http_head(&mut stream)
+        })?;
         check_upgrade_response(&head, &expected_accept)?;
 
         Self::from_stream(stream, true, rng, Some(timeout))
@@ -2710,6 +2792,11 @@ mod tests {
                 vec![0x81, 0x00],
                 "unmasked frame from the client",
             ),
+            (FramePeer::Server, vec![0x83, 0x7F], "reserved opcode 3"),
+            (FramePeer::Server, vec![0x07, 0x00], "reserved opcode 7"),
+            (FramePeer::Server, vec![0x8B, 0x7E], "reserved opcode 11"),
+            (FramePeer::Server, vec![0x8F, 0x00], "reserved opcode 15"),
+            (FramePeer::Client, vec![0x84, 0x80], "reserved opcode 4"),
             (FramePeer::Server, vec![0x89, 0x7E], "longer than 125"),
             (FramePeer::Server, vec![0x89, 0x7F], "longer than 125"),
             (FramePeer::Server, vec![0x88, 0x7E], "longer than 125"),
@@ -2792,6 +2879,16 @@ mod tests {
                 "fragmented ping",
                 vec![0x09, 0x00],
                 "fragmented control frame",
+            ),
+            (
+                "reserved data opcode",
+                vec![0x83, 0x01, b'x'],
+                "reserved opcode 3",
+            ),
+            (
+                "reserved control opcode",
+                vec![0x8B, 0x00],
+                "reserved opcode 11",
             ),
             (
                 "text inside an open message",
@@ -3463,5 +3560,80 @@ mod tests {
         assert!(message.contains("UnknownIssuer"), "{message}");
         let served = server.join().unwrap();
         assert!(served.is_err(), "the server read an upgrade: {served:?}");
+    }
+
+    /// NET-16. A `wss://` peer that starts a TLS record and then sends a byte now and then, each
+    /// inside the socket's read timeout, is cut off at the handshake deadline. The TLS read waits for
+    /// the whole record, so a deadline checked between reads never runs. An implementation that
+    /// checks the clock only between reads of the head keeps the call here for as long as the
+    /// record takes, which at one byte per 20 ms is minutes, and the test fails on the elapsed time.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_wss_peer_that_dribbles_a_tls_record_is_cut_off_at_the_handshake_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            // A handshake record that states 16384 bytes, then one byte every 20 ms.
+            let mut sent = 0usize;
+            let started = Instant::now();
+            tcp.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]).unwrap();
+            while started.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(20));
+                if tcp.write_all(&[0]).is_err() {
+                    break;
+                }
+                sent += 1;
+            }
+            sent
+        });
+        let mut sink = bravebot_core::event::NullSink;
+        let mut policy = fetch_policy(&mut sink);
+        let transport = Transport::stated(TrustRoots::Bundled, None, None);
+        let started = Instant::now();
+        let err = WebSocket::connect_within(
+            &mut policy,
+            &transport,
+            &format!("wss://127.0.0.1:{port}/rt"),
+            &[],
+            Duration::from_secs(5),
+            Duration::from_millis(400),
+        );
+        let elapsed = started.elapsed();
+        let Err(WsError::Handshake(message)) = err else {
+            panic!(
+                "a handshake that never finished was not refused: {:?}",
+                err.err()
+            );
+        };
+        assert!(message.contains("not complete within"), "{message}");
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "the handshake took {elapsed:?} against a deadline of 400 ms"
+        );
+        let sent = server.join().unwrap();
+        assert!(
+            sent >= 5,
+            "the peer sent {sent} bytes, too few to show a dribble was cut off"
+        );
+    }
+
+    /// A handshake that finishes before its deadline returns its own result and leaves the socket
+    /// open. An implementation whose timer shuts the socket down whether or not the handshake is
+    /// over breaks the connection that was just opened.
+    #[test]
+    fn a_handshake_that_finishes_in_time_leaves_the_socket_open() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let closer = client.try_clone().unwrap();
+        let result = bound_handshake(closer, Duration::from_millis(200), || Ok(7));
+        assert_eq!(result.unwrap(), 7);
+        std::thread::sleep(Duration::from_millis(400));
+        client.write_all(b"x").unwrap();
+        let mut byte = [0u8; 1];
+        server.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"x");
     }
 }
