@@ -279,6 +279,7 @@ impl Response {
         Some(Usage {
             prompt_tokens: self.prompt_eval_count?,
             completion_tokens: self.eval_count.unwrap_or(0),
+            usage_stated: true,
             ..Usage::default()
         })
     }

@@ -523,6 +523,14 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 released.usage,
                 released.completed,
             );
+            crate::swarm_record::note_spend(
+                state.swarm_record.as_ref(),
+                policy,
+                state.steps,
+                crate::outcome::Purpose::Check,
+                released.usage,
+                released.completed,
+            );
             if released.stopped.is_some() {
                 stopped = released.stopped;
             }
@@ -639,6 +647,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
             }),
             Some(_) => None,
         },
+        state.swarm_record.as_ref(),
     )?;
     // The size the last reply reported is of the conversation before it was shortened. Kept, the
     // projection below would count a request that is no longer the one that will be sent. The
@@ -725,6 +734,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             policy,
             state.steps,
             &served,
+            completion.usage.usage_stated,
             false,
         );
         policy.record_request_served(
@@ -1606,7 +1616,14 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let budget = seeded.spec.budget();
         let stop = seeded.stop.clone();
         let stopped_by = stop.clone();
+        // Counted as running from here, where the driver starts the thread, until the thread ends
+        // by any route (the guard drops on a return and on an unwind).
+        let running = seeded
+            .swarm_record
+            .as_ref()
+            .map(crate::swarm_record::SwarmRecord::delegate_running);
         let handle = scope.spawn(move || {
+            let _running = running;
             // Made as the delegate starts and removed as this thread ends, whichever way it ends
             // (the guard drops on a return and on an unwind). Named from the delegate's number,
             // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
@@ -2266,6 +2283,10 @@ fn fire_compacted<R: Reporter>(
     clippy::too_many_arguments,
     reason = "the arguments are the turn's collaborators, its spend and step counters, the compaction flag and the hooks"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the steps of one compaction share the turn's counters and are read in order"
+)]
 pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     config: &Config,
     egress: &Egress,
@@ -2283,6 +2304,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     retries: &mut Retries,
     retrieving: Option<Retrieving<'_>>,
     afterwards: Option<AfterCompacting<'_>>,
+    record: Option<&crate::swarm_record::SwarmRecord>,
 ) -> Result<bool, TurnError> {
     // Before the request rather than after the reply that overflowed. The figure being
     // compared is the last round's, so this is one round late by construction, which is why
@@ -2344,6 +2366,14 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             && let Some(usage) = error.completed_usage()
         {
             account.add_request(crate::outcome::Purpose::Compaction, usage);
+            crate::swarm_record::note_spend(
+                record,
+                policy,
+                steps,
+                crate::outcome::Purpose::Compaction,
+                usage,
+                false,
+            );
             reporter.spent(crate::outcome::Spent {
                 timing: spent.finish(&*account),
                 ..*account
@@ -2353,6 +2383,14 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             Ok(Some(done)) => {
                 shortened = true;
                 account.add_request(crate::outcome::Purpose::Compaction, done.usage);
+                crate::swarm_record::note_spend(
+                    record,
+                    policy,
+                    steps,
+                    crate::outcome::Purpose::Compaction,
+                    done.usage,
+                    true,
+                );
                 spent.compactions += 1;
                 // The figure measured the conversation the summary replaced.
                 reporter.spent(crate::outcome::Spent {
@@ -2920,6 +2958,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             config.swarm,
             task.delegate.is_some(),
             workspace.state_directory(),
+            state.swarm_began,
         )
         .cloned();
         crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
@@ -3251,6 +3290,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         config.swarm,
         task.delegate.is_some(),
         workspace.state_directory(),
+        state.swarm_began,
     )
     .cloned();
     start_delegates(

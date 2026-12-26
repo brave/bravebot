@@ -14,7 +14,10 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::{Integrity, Label};
 use bravebot_core::programs::TrustedPrograms;
-use mock_model::{Scratch, answers, config_for, reply_with, serve_by_marker, tool_request};
+use mock_model::{
+    Scratch, answers, config_for, reply_with, serve_by_marker, serve_by_marker_before_reply,
+    tool_request,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -45,10 +48,11 @@ fn answer_with_usage(content: &str, (prompt, completion): (u64, u64)) -> String 
     .to_string()
 }
 
-fn the_board() -> String {
+/// The board of two tasks whose delegates are of `kind`.
+fn the_board_of(kind: &str) -> String {
     serde_json::json!({"tasks": [
-        {"id": "first", "title": "first", "instruction": FIRST, "kind": "reader"},
-        {"id": "second", "title": "second", "instruction": SECOND, "kind": "reader"},
+        {"id": "first", "title": "first", "instruction": FIRST, "kind": kind},
+        {"id": "second", "title": "second", "instruction": SECOND, "kind": kind},
     ]})
     .to_string()
 }
@@ -95,29 +99,105 @@ fn scripts() -> [Vec<String>; 2] {
 /// where `delegates` holds their replies, the first and the second task's delegate in order.
 /// Where it holds none, the model has no reply for a delegate, so a request from one is refused
 /// and counted.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn swarm(name: &str, met: Integrity, delegates: Option<[Vec<String>; 2]>) -> Ran {
+    swarm_pausing(name, met, delegates, std::time::Duration::ZERO)
+}
+
+/// [`swarm`], with the model taking `pause` before it replies to each request, so the record's
+/// times have a known lower bound.
+fn swarm_pausing(
+    name: &str,
+    met: Integrity,
+    delegates: Option<[Vec<String>; 2]>,
+    pause: std::time::Duration,
+) -> Ran {
+    swarm_with(name, met, delegates, pause, None, Vec::new())
+}
+
+/// [`swarm_pausing`], with the context budget a config sets where `budget` is given, and with
+/// `others` answering the requests that carry their marker ahead of the two tasks' rules, such as a
+/// request for a summary or one a processor makes.
+fn swarm_with(
+    name: &str,
+    met: Integrity,
+    delegates: Option<[Vec<String>; 2]>,
+    pause: std::time::Duration,
+    budget: Option<u64>,
+    others: Vec<(&'static str, Vec<String>)>,
+) -> Ran {
+    swarm_shaped(
+        name,
+        met,
+        delegates,
+        pause,
+        budget,
+        others,
+        Shape::default(),
+    )
+}
+
+/// What a swarm turn is set up with beyond its scripts: the kind of the two delegates, whether the
+/// turn asks for its content checks to answer for the person, and whether a program a delegate
+/// runs is approved.
+#[derive(Clone, Copy)]
+struct Shape {
+    kind: &'static str,
+    auto_vetting: bool,
+    approving_runs: bool,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self {
+            kind: "reader",
+            auto_vetting: false,
+            approving_runs: false,
+        }
+    }
+}
+
+/// [`swarm_with`], with the delegates and the turn set up as `shape` says.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn swarm_shaped(
+    name: &str,
+    met: Integrity,
+    delegates: Option<[Vec<String>; 2]>,
+    pause: std::time::Duration,
+    budget: Option<u64>,
+    others: Vec<(&'static str, Vec<String>)>,
+    shape: Shape,
+) -> Ran {
     let scratch = Scratch::new(name);
+    std::fs::write(scratch.path.join("notes.txt"), "some notes").expect("a file to list");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let before = state_records();
     let mut rules = vec![(
         PLANNER,
         vec![
-            tool_request("team_board", &the_board()),
+            tool_request("team_board", &the_board_of(shape.kind)),
             answer_with_usage("waiting", PLANNER_USAGE),
             answer_with_usage("waiting", PLANNER_USAGE),
             answer_with_usage("waiting", PLANNER_USAGE),
             answer_with_usage("the team is done", PLANNER_USAGE),
         ],
     )];
+    rules.extend(others);
     if let Some([first, second]) = delegates {
         rules.push((FIRST, first));
         rules.push((SECOND, second));
     }
-    let (endpoint, received) = serve_by_marker(rules);
-    let mut config = config_for(&endpoint);
+    let (endpoint, received) = serve_by_marker_before_reply(rules, move |_| {
+        std::thread::sleep(pause);
+    });
+    let mut config = match budget {
+        Some(budget) => config_with_budget(&endpoint, budget),
+        None => config_for(&endpoint),
+    };
     config.swarm = true;
-    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut asked = answers::Answers::new(match shape.approving_runs {
+        true => RunDecision::approve(),
+        false => RunDecision::reject(),
+    });
     let mut conversation = Conversation::new();
     let mut reporter = bravebot_agent::report::RecordingReporter::default();
     let mut sink = RecordingSink::new();
@@ -127,6 +207,7 @@ fn swarm(name: &str, met: Integrity, delegates: Option<[Vec<String>; 2]>) -> Ran
         &workspace,
         &Task::new(PLANNER)
             .with_delegates_that_have_met(met)
+            .with_auto_vetting(shape.auto_vetting)
             .offering_every_tool_in_full(),
         &mut conversation,
         &mut asked,
@@ -195,11 +276,18 @@ fn of_kind<'a>(lines: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_json
 }
 
 /// The lines of `kind` in the record at `path`, ordered by delegate and round, so two runs whose
-/// delegates ran in another order against the clock can be compared line for line.
+/// delegates ran in another order against the clock can be compared line for line. The time each
+/// line was written at is left out, because two runs never write a line at the same time.
 fn ordered(path: &Path, kind: &str) -> Vec<serde_json::Value> {
     let mut found: Vec<_> = of_kind(&lines_of(path), kind)
         .into_iter()
         .cloned()
+        .map(|mut line| {
+            if let Some(fields) = line.as_object_mut() {
+                fields.remove("at_ms");
+            }
+            line
+        })
         .collect();
     found.sort_by_key(|line| (line["delegate"].to_string(), line["round"].as_u64()));
     found
@@ -777,6 +865,113 @@ fn a_run_that_is_not_a_swarm_run_writes_no_record() {
     );
 }
 
+/// A swarm run's record says how many delegates ran at once and when, and stamps every line with
+/// the time since the turn began, so the setup time and the tokens spent up to a time can be read
+/// from the file. The model takes 200 ms to reply, so the planner's first request, which comes
+/// before any delegate, and each delegate request have a known lower bound.
+///
+/// Rejects: a record with no `workers` line, one that counts the configured target or the number of
+/// delegates ever started in place of the most seen at once, a clock that starts when the file is
+/// made (the first delegate's `at_ms` then holds none of the planner's request before it), a
+/// request line stamped before its reply came back, an `at_ms` that goes back within a delegate,
+/// and a line that leaves `at_ms` out.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_swarm_run_records_its_workers_and_when_each_line_was_written() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-timing-state");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let pause = std::time::Duration::from_millis(200);
+    let ran = swarm_pausing(
+        "swarm-record-timing",
+        Integrity::Trusted,
+        Some(scripts()),
+        pause,
+    );
+    let record = ran.record.expect("the run wrote a record");
+    let lines = lines_of(&record);
+    let at = |line: &serde_json::Value| line["at_ms"].as_u64().expect("every line has at_ms");
+    assert!(lines.iter().all(|line| line["at_ms"].is_u64()), "{lines:?}");
+    let pause_ms = u64::try_from(pause.as_millis()).expect("small");
+
+    // The most delegates seen running at once, from the driver's count.
+    let workers = of_kind(&lines, "workers");
+    let peak = workers
+        .iter()
+        .filter_map(|line| line["workers"].as_u64())
+        .max();
+    assert_eq!(peak, Some(2), "two delegates ran at once: {workers:?}");
+    for pair in workers.windows(2) {
+        assert!(
+            pair[0]["workers"].as_u64() < pair[1]["workers"].as_u64(),
+            "a workers line that is not a new peak: {workers:?}"
+        );
+    }
+
+    // Setup: the planner's own request, which took `pause`, came before the first delegate.
+    let first = of_kind(&lines, "delegate")
+        .into_iter()
+        .map(at)
+        .min()
+        .expect("a delegate line");
+    assert!(
+        first >= pause_ms,
+        "the first delegate's at_ms {first} does not include the planner's request"
+    );
+
+    // Usage up to a time: each request is written after its reply, and times of one delegate do not
+    // go back.
+    for delegate in ["d1", "d2"] {
+        let own: Vec<_> = lines
+            .iter()
+            .filter(|line| line["delegate"] == delegate)
+            .collect();
+        assert!(!own.is_empty(), "{delegate} wrote nothing: {lines:?}");
+        for pair in own.windows(2) {
+            assert!(at(pair[0]) <= at(pair[1]), "{delegate}: {own:?}");
+        }
+        for request in own.iter().filter(|line| line["kind"] == "request") {
+            let context = own
+                .iter()
+                .find(|line| line["kind"] == "context" && line["round"] == request["round"])
+                .expect("a context line before the request");
+            assert!(
+                at(request) >= at(context) + pause_ms,
+                "{delegate} round {}: the request line is stamped before the reply came back",
+                request["round"]
+            );
+        }
+    }
+    let spent_through = |cut: u64| -> u64 {
+        of_kind(&lines, "request")
+            .into_iter()
+            .filter(|line| at(line) <= cut)
+            .filter_map(|line| line["tokens"].as_u64())
+            .sum()
+    };
+    let total: u64 = of_kind(&lines, "request")
+        .into_iter()
+        .filter_map(|line| line["tokens"].as_u64())
+        .sum();
+    // Two delegate requests report usage: the first one's tool call carries none, so its line
+    // holds no count and the delegate that sent it is one a reader of the record cannot measure.
+    let requests = of_kind(&lines, "request");
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    let countless: Vec<_> = requests
+        .iter()
+        .filter(|line| line.get("tokens").is_none())
+        .collect();
+    assert_eq!(countless.len(), 1, "{requests:?}");
+    assert_eq!(countless[0]["delegate"], "d1", "{countless:?}");
+    for field in ["input_tokens", "output_tokens"] {
+        assert!(countless[0].get(field).is_none(), "{countless:?}");
+    }
+    assert_eq!(total, 2 * (DELEGATE_USAGE.0 + DELEGATE_USAGE.1));
+    assert_eq!(spent_through(first), 0, "tokens before the first delegate");
+    assert_eq!(spent_through(u64::MAX), total);
+}
+
 /// A swarm run whose state directory cannot hold the record finishes anyway, and the trail says
 /// once that the record could not be made.
 ///
@@ -915,4 +1110,344 @@ fn a_shaped_delegate_in_a_swarm_run_is_recorded_and_replayed_with_no_request() {
     assert_ne!(again, original);
     assert_eq!(ordered(&again, "answer"), ordered(&original, "answer"));
     assert_eq!(ordered(&again, "request"), ordered(&original, "request"));
+}
+
+/// A config whose conversations are compacted at `budget` tokens rather than a real window's.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn config_with_budget(endpoint: &str, budget: u64) -> bravebot_config::Config {
+    bravebot_config::Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some(endpoint.to_string()),
+        "BRAVEBOT_CONTEXT_BUDGET" => Some(budget.to_string()),
+        _ => None,
+    })
+    .expect("config")
+}
+
+/// A tool call the scripted model makes, with the usage the backend reports for the request.
+fn tool_request_with_usage(
+    tool: &str,
+    arguments: &str,
+    (prompt, completion): (u64, u64),
+) -> String {
+    serde_json::json!({
+        "model": "test-model",
+        "choices": [{"message": {"role": "assistant", "tool_calls": [{
+            "id": "c1",
+            "type": "function",
+            "function": {"name": tool, "arguments": arguments},
+        }]}}],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion},
+    })
+    .to_string()
+}
+
+/// The request lines of a record whose `purpose` is `purpose`.
+fn requests_for<'a>(lines: &'a [serde_json::Value], purpose: &str) -> Vec<&'a serde_json::Value> {
+    of_kind(lines, "request")
+        .into_iter()
+        .filter(|line| line["purpose"] == purpose)
+        .collect()
+}
+
+/// What a request for a summary is recognised by.
+const A_SUMMARY_ASKING: &str = "Summarise everything above";
+
+/// What a processor's request is recognised by: the line its system prompt puts before the
+/// planner's instruction. The delegate's own requests carry the instruction but not this line.
+const A_PROCESSOR_ASKING: &str = "Your instruction, from the operator";
+
+/// A delegate whose conversation is past the context budget has its conversation summarised, and
+/// the record holds a `request` line with purpose `compaction` for the summary's tokens, beside
+/// the lines of its round replies. The summary carries no provider and no model, and the sum of
+/// every request line is the tokens the run spent.
+///
+/// Rejects: a record that holds only the round replies, which leaves the 440 tokens of the summary
+/// out of the sum, and one that writes the summary's line for the planner's compaction too.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_compaction_is_a_request_line_of_the_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-compaction");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    let ran = swarm_with(
+        "swarm-record-compaction-run",
+        Integrity::Trusted,
+        Some([
+            // More rounds than a conversation keeps, each reporting a request far past the budget.
+            (0..20)
+                .map(|_| {
+                    tool_request_with_usage("list_files", r#"{"directory":"."}"#, (50_000, 10))
+                })
+                .chain(std::iter::once(answer_with_usage(
+                    FIRST_WORDS,
+                    DELEGATE_USAGE,
+                )))
+                .collect(),
+            vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+        ]),
+        std::time::Duration::ZERO,
+        Some(1_000),
+        vec![(
+            A_SUMMARY_ASKING,
+            (0..30)
+                .map(|_| answer_with_usage(&format!("what was done for {FIRST}"), (400, 40)))
+                .collect(),
+        )],
+    );
+
+    let lines = lines_of(&ran.record.expect("a record"));
+    let compactions = requests_for(&lines, "compaction");
+    assert!(!compactions.is_empty(), "{lines:?}\n{}", ran.said.len());
+    for line in &compactions {
+        assert_eq!(line["tokens"], 440, "{line}");
+        assert_eq!(line["input_tokens"], 400, "{line}");
+        assert_eq!(line["output_tokens"], 40, "{line}");
+        assert_eq!(line["outcome"], "answered", "{line}");
+        assert!(line["at_ms"].is_u64(), "{line}");
+        assert!(
+            line.get("provider").is_none() && line.get("model").is_none(),
+            "{line}"
+        );
+    }
+    let spent_by = |purpose: &str| -> u64 {
+        requests_for(&lines, purpose)
+            .into_iter()
+            .filter_map(|line| line["tokens"].as_u64())
+            .sum()
+    };
+    assert_eq!(spent_by("compaction"), 440 * compactions.len() as u64);
+    assert_eq!(requests_for(&lines, "planner").len(), 22, "{lines:?}");
+    let total: u64 = of_kind(&lines, "request")
+        .into_iter()
+        .filter_map(|line| line["tokens"].as_u64())
+        .sum();
+    assert_eq!(total, spent_by("planner") + spent_by("compaction"));
+}
+
+/// A delegate's `spawn_processor` call is a `request` line with purpose `processor` for the tokens
+/// the processor spent, and the sum of every request line includes it.
+///
+/// Rejects: a record that leaves out what a processor spent for a delegate, which the run's
+/// token total then misses while the run still counts as measured.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_processor_call_is_a_request_line_of_the_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-processor");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    let ran = swarm_with(
+        "swarm-record-processor-run",
+        Integrity::Trusted,
+        Some([
+            vec![
+                tool_request("list_files", r#"{"directory":"."}"#),
+                tool_request(
+                    "spawn_processor",
+                    r#"{"reads":["ref:1"],"instruction":"PROCESSOR-ASKING"}"#,
+                ),
+                answer_with_usage(FIRST_WORDS, DELEGATE_USAGE),
+            ],
+            vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+        ]),
+        std::time::Duration::ZERO,
+        None,
+        vec![(
+            A_PROCESSOR_ASKING,
+            vec![answer_with_usage("the files", (300, 30))],
+        )],
+    );
+
+    let lines = lines_of(&ran.record.expect("a record"));
+    let processed = requests_for(&lines, "processor");
+    assert_eq!(processed.len(), 1, "{lines:?}\n{}", ran.said.len());
+    let line = processed[0];
+    assert_eq!(line["tokens"], 330, "{line}");
+    assert_eq!(line["input_tokens"], 300, "{line}");
+    assert_eq!(line["output_tokens"], 30, "{line}");
+    assert!(
+        line.get("provider").is_none() && line.get("model").is_none(),
+        "{line}"
+    );
+    let total: u64 = of_kind(&lines, "request")
+        .into_iter()
+        .filter_map(|line| line["tokens"].as_u64())
+        .sum();
+    assert_eq!(total, 330 + 10 + 10);
+}
+
+/// What a content check's request is recognised by: the classifier's rules, which nothing else sends.
+const A_CHECK_ASKING: &str = "prompt-injection classifier";
+
+/// What the backend reports for a check: 100 tokens, 90 of them the content it read.
+const CHECK_USAGE: (u64, u64) = (90, 10);
+
+/// A check that finds nothing in what it read.
+fn a_check_finding_nothing() -> String {
+    answer_with_usage(
+        r#"{"verdict": "safe", "reason": "a few words and nothing else"}"#,
+        CHECK_USAGE,
+    )
+}
+
+/// The swarm turn of two worker delegates, in a turn whose content checks answer for the person and
+/// whose programs are approved. The first delegate says `first`, the second says its words and
+/// stops, and the one check any request makes is answered as [`a_check_finding_nothing`] does.
+fn swarm_of_workers_checked(name: &str, first: Vec<String>, pause: std::time::Duration) -> Ran {
+    swarm_shaped(
+        name,
+        Integrity::Trusted,
+        Some([first, vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)]]),
+        pause,
+        None,
+        vec![(A_CHECK_ASKING, vec![a_check_finding_nothing()])],
+        Shape {
+            kind: "worker",
+            auto_vetting: true,
+            approving_runs: true,
+        },
+    )
+}
+
+/// The one `check` request line of the run's record, after asserting its purpose, outcome, counts
+/// and that it holds no provider or model, and that the run's request lines sum to at least the
+/// check and the two delegates' final replies.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_check_line(ran: &Ran) -> serde_json::Value {
+    let lines = lines_of(ran.record.as_ref().expect("a record"));
+    let checks = requests_for(&lines, "check");
+    assert_eq!(checks.len(), 1, "{lines:?}\n{}", ran.said.len());
+    let line = checks[0].clone();
+    assert_eq!(line["tokens"], 100, "{line}");
+    assert_eq!(line["input_tokens"], 90, "{line}");
+    assert_eq!(line["output_tokens"], 10, "{line}");
+    assert_eq!(line["outcome"], "answered", "{line}");
+    assert!(line["at_ms"].is_u64(), "{line}");
+    assert!(
+        line.get("provider").is_none() && line.get("model").is_none(),
+        "{line}"
+    );
+    let total: u64 = of_kind(&lines, "request")
+        .into_iter()
+        .filter_map(|line| line["tokens"].as_u64())
+        .sum();
+    assert!(total >= 100 + 10 + 10, "{lines:?}");
+    line
+}
+
+/// A delegate whose program asked to read what it printed has that output checked before it is
+/// read, and the record holds a `request` line with purpose `check` for the check's tokens.
+///
+/// Rejects: a record that leaves out what a check cost a delegate, which the run's token total
+/// then misses while the run still counts as measured.
+#[test]
+fn a_delegates_check_of_a_runs_output_is_a_request_line_of_the_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-run-check");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    let ran = swarm_of_workers_checked(
+        "swarm-record-run-check-run",
+        vec![
+            tool_request("run", r#"{"command":"cat notes.txt","read":true}"#),
+            answer_with_usage(FIRST_WORDS, DELEGATE_USAGE),
+        ],
+        std::time::Duration::ZERO,
+    );
+
+    the_check_line(&ran);
+}
+
+/// A delegate whose background job ended after a look that asked to read has the job's output
+/// checked when the round ends, and the record holds a `request` line with purpose `check` for it.
+///
+/// Rejects: a record that leaves out what the check of a finished job cost a delegate.
+#[test]
+fn a_delegates_check_of_a_finished_jobs_output_is_a_request_line_of_the_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-job-check");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    // The job ends while the delegate goes on asking for listings that differ, so that none is
+    // refused as a repeat, and each reply waits long enough for the job to end in the meantime.
+    let mut first = vec![
+        tool_request(
+            "run",
+            r#"{"command":"sh -c 'sleep 1; echo some words'","background":true}"#,
+        ),
+        tool_request("job_output", r#"{"job":"job:1","read":true}"#),
+    ];
+    first.extend((1..=40).map(|depth| {
+        tool_request(
+            "list_files",
+            &format!(r#"{{"directory":".","depth":{depth}}}"#),
+        )
+    }));
+    first.push(answer_with_usage(FIRST_WORDS, DELEGATE_USAGE));
+    let ran = swarm_of_workers_checked(
+        "swarm-record-job-check-run",
+        first,
+        std::time::Duration::from_millis(60),
+    );
+
+    the_check_line(&ran);
+}
+
+/// A delegate whose summary of its conversation came back unusable after the backend measured it
+/// has that request written with purpose `compaction` and outcome `failed`, with the counts.
+///
+/// Rejects: a record that leaves out what a failed summary cost a delegate, which the run's
+/// token total then misses.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_failed_compaction_is_a_failed_request_line_of_the_record() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-failed-compaction");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+
+    let ran = swarm_with(
+        "swarm-record-failed-compaction-run",
+        Integrity::Trusted,
+        Some([
+            (0..20)
+                .map(|_| {
+                    tool_request_with_usage("list_files", r#"{"directory":"."}"#, (50_000, 10))
+                })
+                .chain(std::iter::once(answer_with_usage(
+                    FIRST_WORDS,
+                    DELEGATE_USAGE,
+                )))
+                .collect(),
+            vec![answer_with_usage(SECOND_WORDS, DELEGATE_USAGE)],
+        ]),
+        std::time::Duration::ZERO,
+        Some(1_000),
+        vec![(
+            A_SUMMARY_ASKING,
+            // A reply with no words, which no summary can be made of.
+            (0..30).map(|_| answer_with_usage("", (400, 40))).collect(),
+        )],
+    );
+
+    let lines = lines_of(&ran.record.expect("a record"));
+    let compactions = requests_for(&lines, "compaction");
+    assert!(!compactions.is_empty(), "{lines:?}\n{}", ran.said.len());
+    for line in &compactions {
+        assert_eq!(line["outcome"], "failed", "{line}");
+        assert_eq!(line["tokens"], 440, "{line}");
+        assert_eq!(line["input_tokens"], 400, "{line}");
+        assert_eq!(line["output_tokens"], 40, "{line}");
+        assert!(
+            line.get("provider").is_none() && line.get("model").is_none(),
+            "{line}"
+        );
+    }
 }

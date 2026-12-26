@@ -3163,6 +3163,9 @@ struct State<'s> {
     swarm_record_unopened: bool,
     /// Whether this delegate's own line has been written to the record.
     swarm_noted_delegate: bool,
+    /// When this turn began, which the record's `at_ms` counts from, so the first delegate's is the
+    /// run's setup time.
+    swarm_began: Instant,
 }
 
 impl State<'_> {
@@ -4387,6 +4390,14 @@ where
             cost.usage,
             cost.cache_misses,
         );
+        crate::swarm_record::note_spend(
+            task.swarm_record.as_ref(),
+            policy,
+            0,
+            crate::outcome::Purpose::Server,
+            cost.usage,
+            true,
+        );
     }
     // Held events of a server the person named, or one a rule they wrote names with a fixed
     // question, are read by a processor and the planner is told one sentence and a reference to a
@@ -4624,6 +4635,7 @@ where
         swarm_record_tried: false,
         swarm_record_unopened: false,
         swarm_noted_delegate: false,
+        swarm_began: began,
     };
     let completion = std::thread::scope(|scope| {
         // Started by this turn and not yet collected. A delegate cannot outlive the scope, which is
@@ -5203,6 +5215,7 @@ where
                     policy,
                     state.steps,
                     &served,
+                    usage.usage_stated,
                     true,
                 );
                 policy.record_request_served(
@@ -5603,6 +5616,14 @@ where
                 file_wait,
                 file_wait_by_tool,
                 &mut output,
+            );
+            crate::swarm_record::note_spend(
+                state.swarm_record.as_ref(),
+                policy,
+                state.steps.saturating_sub(1),
+                output.purpose,
+                output.usage,
+                output.requested(),
             );
             crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
             // The board a `team_board` call declared is kept by the conversation, and the tasks
@@ -6072,6 +6093,14 @@ where
                             state.spent.inference += interval.duration();
                         }
                         state.account.add_unbudgeted_call(
+                            crate::outcome::Purpose::Check,
+                            released.usage,
+                            released.completed,
+                        );
+                        crate::swarm_record::note_spend(
+                            state.swarm_record.as_ref(),
+                            policy,
+                            state.steps.saturating_sub(1),
                             crate::outcome::Purpose::Check,
                             released.usage,
                             released.completed,
@@ -6811,6 +6840,7 @@ mod tests {
             .unwrap()
             .with_replay(Some(Replay::from_lines(
                 &bravebot_core::swarm_record::answer_line(
+                    0,
                     &delegate,
                     0,
                     bravebot_core::label::Label::trusted_public(),
@@ -8844,6 +8874,7 @@ mod tests {
                             report,
                             kind: "one-round".to_string(),
                             usage: bravebot_aichat::protocol::Usage {
+                                usage_stated: true,
                                 cost: Default::default(),
                                 prompt_tokens: 900,
                                 completion_tokens: 200,
@@ -9504,6 +9535,7 @@ mod tests {
         let collected = take_back_an_ended_delegate(
             &mut account,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 1200,
                 completion_tokens: 30,

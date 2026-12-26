@@ -485,6 +485,8 @@ impl From<WireUsage> for Usage {
             },
             // This API states no cost (SESSION-43).
             cost: Costs::default(),
+            // The prompt count is the figure a reply states or does not.
+            usage_stated: usage.prompt_token_count.is_some(),
         }
     }
 }

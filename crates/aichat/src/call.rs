@@ -911,6 +911,7 @@ mod tests {
                 stated: true,
             },
             cost: crate::protocol::Costs::default(),
+            usage_stated: true,
         };
         let mut spent = Spent::default();
         spent.begin_call();

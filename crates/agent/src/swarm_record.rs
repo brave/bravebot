@@ -24,6 +24,20 @@ struct Shared {
     path: PathBuf,
     /// Set by the first failed write, so the trail hears of one failure and not one per line.
     failed: AtomicBool,
+    /// When the turn that runs the swarm began, which every line's `at_ms` counts from.
+    began: std::time::Instant,
+    /// How many delegates are running, and the rises of that number nobody has written yet.
+    running: Mutex<Running>,
+}
+
+/// The driver's count of running delegates. The driver raises it as it starts a delegate's thread
+/// and the thread's end lowers it.
+#[derive(Default)]
+struct Running {
+    now: usize,
+    highest: usize,
+    /// Each time `highest` rose and the `at_ms` it did, until a line is written for it.
+    unwritten: Vec<(u64, usize)>,
 }
 
 /// An open record, cloned into every delegate's task so all of a run's lines go to one file.
@@ -50,11 +64,17 @@ impl SwarmRecord {
     ///
     /// Fails where the directory or the file cannot be made, and the caller then runs without a
     /// record.
+    pub fn begin(state: &Path) -> std::io::Result<Self> {
+        Self::begin_at(state, std::time::Instant::now())
+    }
+
+    /// [`SwarmRecord::begin`], with every line's `at_ms` counted from `began`, the instant the turn
+    /// that runs the swarm began, so the first delegate's `at_ms` is the run's setup time.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the low 64 bits of an unpredictable number are as unpredictable as the whole"
     )]
-    pub fn begin(state: &Path) -> std::io::Result<Self> {
+    pub fn begin_at(state: &Path, began: std::time::Instant) -> std::io::Result<Self> {
         let directory = state.join(DIRECTORY);
         crate::home::create_directory(&directory)?;
         let seconds = std::time::SystemTime::now()
@@ -64,19 +84,53 @@ impl SwarmRecord {
             "{seconds}-{:016x}.jsonl",
             crate::home::unpredictable() as u64
         );
-        Self::open(&directory.join(name))
+        Self::open(&directory.join(name), began)
     }
 
-    fn open(path: &Path) -> std::io::Result<Self> {
+    fn open(path: &Path, began: std::time::Instant) -> std::io::Result<Self> {
         let file = crate::home::append_to_file(path)?;
         Ok(Self {
             shared: Arc::new(Shared {
                 file: Mutex::new(file),
                 path: path.to_path_buf(),
                 failed: AtomicBool::new(false),
+                began,
+                running: Mutex::new(Running::default()),
             }),
             replay: None,
         })
+    }
+
+    /// The whole milliseconds since the turn began, from a monotonic clock, for a line's `at_ms`.
+    pub fn at_ms(&self) -> u64 {
+        u64::try_from(self.shared.began.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Count one more delegate running, until the returned guard is dropped. Called by the driver
+    /// as it starts a delegate's thread, so the count never rests on what a delegate did.
+    #[must_use]
+    pub(crate) fn delegate_running(&self) -> DelegateRunning {
+        let at_ms = self.at_ms();
+        if let Ok(mut running) = self.shared.running.lock() {
+            running.now += 1;
+            if running.now > running.highest {
+                running.highest = running.now;
+                let highest = running.highest;
+                running.unwritten.push((at_ms, highest));
+            }
+        }
+        DelegateRunning {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// The rises of the running count that have no line yet, taken so each is written once.
+    fn take_rises(&self) -> Vec<(u64, usize)> {
+        self.shared
+            .running
+            .lock()
+            .map(|mut running| std::mem::take(&mut running.unwritten))
+            .unwrap_or_default()
     }
 
     /// This record, with `replay` as the source of its delegates' answers.
@@ -107,6 +161,20 @@ impl SwarmRecord {
     }
 }
 
+/// One delegate counted as running in a record, until it is dropped, which is when the delegate's
+/// thread ends by any route.
+pub(crate) struct DelegateRunning {
+    shared: Arc<Shared>,
+}
+
+impl Drop for DelegateRunning {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.shared.running.lock() {
+            running.now = running.now.saturating_sub(1);
+        }
+    }
+}
+
 /// The record this run's delegates write to, made the first time the turn the person asked for
 /// starts a delegate in a swarm and kept in `held` for the rest of the turn.
 ///
@@ -125,6 +193,7 @@ pub(crate) fn for_run<'h>(
     swarm: bool,
     is_a_delegate: bool,
     state: Option<&Path>,
+    began: std::time::Instant,
 ) -> Option<&'h SwarmRecord> {
     if held.is_none()
         && !*tried
@@ -138,7 +207,7 @@ pub(crate) fn for_run<'h>(
         // run it replays. The replay is named by the person's environment alone
         // ([`crate::home::REPLAY_VARIABLE`]) and takes effect here, in a swarm run's own turn, for
         // the delegates it starts: the planner's requests are not read from it.
-        match SwarmRecord::begin(state) {
+        match SwarmRecord::begin_at(state, began) {
             Ok(record) => {
                 *held =
                     Some(record.with_replay(
@@ -202,10 +271,20 @@ pub(crate) fn note_before_a_request<S: bravebot_core::event::Sink>(
     let Some(record) = of_a_delegate(record, policy) else {
         return;
     };
+    // The rises of the running count the driver made since the last line, each at the time it
+    // rose, written ahead of the delegate that reaches this point first.
+    for (at_ms, workers) in record.take_rises() {
+        write_line(
+            record,
+            policy,
+            &bravebot_core::swarm_record::workers_line(at_ms, workers),
+        );
+    }
     if !*noted {
         *noted = true;
         if let Some(spec) = spec {
             let line = bravebot_core::swarm_record::delegate_line(
+                record.at_ms(),
                 &spec.id().to_string(),
                 spec.definition(),
                 Some(model),
@@ -214,16 +293,20 @@ pub(crate) fn note_before_a_request<S: bravebot_core::event::Sink>(
             write_line(record, policy, &line);
         }
     }
-    let line = policy.swarm_context_line(round, messages);
+    let line = policy.swarm_context_line(record.at_ms(), round, messages);
     write_line(record, policy, &line);
 }
 
 /// Write the line for one request the delegate sent and what the backend counted for it.
+///
+/// `stated` is whether the service stated the usage `served` was made from. Where it did not, the
+/// line holds no count.
 pub(crate) fn note_request<S: bravebot_core::event::Sink>(
     record: Option<&SwarmRecord>,
     policy: &mut bravebot_core::policy::Policy<'_, S>,
     round: usize,
     served: &crate::outcome::Served,
+    stated: bool,
     failed: bool,
 ) {
     let Some(record) = of_a_delegate(record, policy) else {
@@ -234,6 +317,7 @@ pub(crate) fn note_request<S: bravebot_core::event::Sink>(
         .map(|id| id.to_string())
         .unwrap_or_default();
     let line = bravebot_core::swarm_record::request_line(
+        record.at_ms(),
         &delegate,
         round,
         &bravebot_core::swarm_record::Counts {
@@ -242,7 +326,71 @@ pub(crate) fn note_request<S: bravebot_core::event::Sink>(
             tokens: served.tokens,
             input_tokens: served.input_tokens,
             output_tokens: served.output_tokens,
+            stated,
             failed,
+        },
+    );
+    write_line(record, policy, &line);
+}
+
+/// What a `request` line says a charge of `purpose` was for, or `None` for a purpose whose tokens
+/// are written elsewhere: a round reply by [`note_request`], and a delegate's own total, which the
+/// child's lines already hold and which the parent adds to its own account.
+fn spending_of(purpose: crate::outcome::Purpose) -> Option<bravebot_core::swarm_record::Spending> {
+    use bravebot_core::swarm_record::Spending;
+    match purpose {
+        crate::outcome::Purpose::Compaction => Some(Spending::Compaction),
+        crate::outcome::Purpose::Processor => Some(Spending::Processor),
+        crate::outcome::Purpose::Check => Some(Spending::Check),
+        crate::outcome::Purpose::Server => Some(Spending::Server),
+        crate::outcome::Purpose::Advisor => Some(Spending::Advisor),
+        crate::outcome::Purpose::Image => Some(Spending::Image),
+        crate::outcome::Purpose::Planner
+        | crate::outcome::Purpose::Delegate
+        | crate::outcome::Purpose::Manifest
+        | crate::outcome::Purpose::Goal
+        | crate::outcome::Purpose::Side => None,
+    }
+}
+
+/// Write the line for tokens a delegate's context spent on a request that is not one of its round
+/// replies: a compaction, a processor, a check, an advisor or an image. The line holds the driver's
+/// counts and a fixed word and nothing the model wrote.
+///
+/// Nothing is written for a call that made no request and spent nothing, and nothing for a purpose
+/// [`spending_of`] has no word for.
+pub(crate) fn note_spend<S: bravebot_core::event::Sink>(
+    record: Option<&SwarmRecord>,
+    policy: &mut bravebot_core::policy::Policy<'_, S>,
+    round: usize,
+    purpose: crate::outcome::Purpose,
+    usage: bravebot_aichat::protocol::Usage,
+    completed: bool,
+) {
+    let Some(record) = of_a_delegate(record, policy) else {
+        return;
+    };
+    let Some(spending) = spending_of(purpose) else {
+        return;
+    };
+    if !completed && usage.total() == 0 {
+        return;
+    }
+    let delegate = policy
+        .delegate_id()
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    let line = bravebot_core::swarm_record::spend_line(
+        record.at_ms(),
+        &delegate,
+        round,
+        spending,
+        &bravebot_core::swarm_record::Spend {
+            tokens: usage.total(),
+            input_tokens: usage.prompt_tokens,
+            output_tokens: usage.completion_tokens,
+            stated: usage.usage_stated,
+            failed: !completed,
         },
     );
     write_line(record, policy, &line);
@@ -285,7 +433,13 @@ pub(crate) fn note_answer<S: bravebot_core::event::Sink>(
             arguments: call.function.arguments.as_deref(),
         })
         .collect();
-    let line = policy.swarm_answer_line(swarm.round, answer, reference.as_deref(), &calls);
+    let line = policy.swarm_answer_line(
+        record.at_ms(),
+        swarm.round,
+        answer,
+        reference.as_deref(),
+        &calls,
+    );
     write_line(record, policy, &line);
 }
 
@@ -324,6 +478,9 @@ pub struct Recorded {
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Whether the request line held token counts. A line without them was written for a reply
+    /// whose service stated no usage, and the replay hands that reply back as unstated too.
+    pub stated: bool,
 }
 
 impl Replay {
@@ -361,10 +518,14 @@ impl Replay {
     }
 
     /// The answers in `text`, which is a record's lines.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the lines with the pairing state it shares"
+    )]
     pub fn from_lines(text: &str) -> Self {
         #[derive(Default)]
         struct Pending {
-            requests: Vec<(String, String, u64, u64)>,
+            requests: Vec<(String, String, u64, u64, bool)>,
             answers: Vec<(Label, String, Vec<serde_json::Value>)>,
         }
         let mut seen: std::collections::HashMap<String, Pending> = std::collections::HashMap::new();
@@ -389,7 +550,11 @@ impl Replay {
             match line.get("kind").and_then(serde_json::Value::as_str) {
                 Some("request")
                     if line.get("outcome").and_then(serde_json::Value::as_str)
-                        == Some("answered") =>
+                        == Some("answered")
+                        && line
+                            .get("purpose")
+                            .and_then(serde_json::Value::as_str)
+                            .is_none_or(|purpose| purpose == "planner") =>
                 {
                     seen.entry(delegate.to_string())
                         .or_default()
@@ -399,6 +564,7 @@ impl Replay {
                             words("model"),
                             count("input_tokens"),
                             count("output_tokens"),
+                            line.contains_key("input_tokens"),
                         ));
                 }
                 Some("answer") => {
@@ -449,7 +615,7 @@ impl Replay {
                     .answers
                     .into_iter()
                     .map(|(label, text, calls)| {
-                        let (provider, model, input_tokens, output_tokens) =
+                        let (provider, model, input_tokens, output_tokens, stated) =
                             requests.next().unwrap_or_default();
                         Recorded {
                             label,
@@ -459,6 +625,7 @@ impl Replay {
                             model,
                             input_tokens,
                             output_tokens,
+                            stated,
                         }
                     })
                     .collect();
@@ -534,11 +701,13 @@ impl Recorded {
                 .ok()
             })
             .collect();
-        let usage = serde_json::from_value(serde_json::json!({
-            "prompt_tokens": self.input_tokens,
-            "completion_tokens": self.output_tokens,
-        }))
-        .unwrap_or_default();
+        let mut usage: bravebot_aichat::protocol::Usage =
+            serde_json::from_value(serde_json::json!({
+                "prompt_tokens": self.input_tokens,
+                "completion_tokens": self.output_tokens,
+            }))
+            .unwrap_or_default();
+        usage.usage_stated = self.stated;
         bravebot_aichat::Completion {
             content: bravebot_core::value::Labelled::new(
                 self.text.clone(),
@@ -557,10 +726,13 @@ impl Recorded {
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 mod tests {
     use super::*;
-    use bravebot_core::swarm_record::{Counts, RecordedCall, answer_line, request_line};
+    use bravebot_core::swarm_record::{
+        Counts, RecordedCall, Spend, Spending, answer_line, request_line, spend_line,
+    };
 
     fn request(delegate: &str, input: u64, output: u64) -> String {
         request_line(
+            0,
             delegate,
             0,
             &Counts {
@@ -569,6 +741,7 @@ mod tests {
                 tokens: input + output,
                 input_tokens: input,
                 output_tokens: output,
+                stated: true,
                 failed: false,
             },
         )
@@ -582,6 +755,7 @@ mod tests {
     #[test]
     fn a_failed_request_line_is_not_paired_with_the_answer_after_it() {
         let failed = request_line(
+            0,
             "d1",
             0,
             &Counts {
@@ -590,6 +764,7 @@ mod tests {
                 tokens: 99,
                 input_tokens: 90,
                 output_tokens: 9,
+                stated: true,
                 failed: true,
             },
         );
@@ -597,12 +772,113 @@ mod tests {
         let lines = [
             failed,
             request("d1", 7, 3),
-            answer_line("d1", 0, Label::trusted_public(), Some("words"), None, &[]),
+            answer_line(
+                0,
+                "d1",
+                0,
+                Label::trusted_public(),
+                Some("words"),
+                None,
+                &[],
+            ),
         ]
         .join("\n");
         let recorded = Replay::from_lines(&lines)
             .next_for("d1")
             .expect("an answer for d1");
+        assert_eq!(
+            (recorded.provider.as_str(), recorded.model.as_str()),
+            ("aichat", "the-model")
+        );
+        assert_eq!((recorded.input_tokens, recorded.output_tokens), (7, 3));
+    }
+
+    /// A request line that holds no counts was written for a reply whose service stated no usage,
+    /// and the answer paired with it replays as unstated, with zero counts, while an answer paired
+    /// with a line that holds counts replays as stated.
+    ///
+    /// Rejects: a replay that hands a countless line back as stated, which would read as a
+    /// reply the service measured at zero tokens.
+    #[test]
+    fn a_countless_request_line_replays_its_answer_as_unstated() {
+        let countless = request_line(
+            0,
+            "d1",
+            0,
+            &Counts {
+                provider: "aichat",
+                model: "the-model",
+                tokens: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                stated: false,
+                failed: false,
+            },
+        );
+        assert!(!countless.contains("input_tokens"), "{countless}");
+        let answer = |delegate: &str| {
+            answer_line(
+                0,
+                delegate,
+                0,
+                Label::trusted_public(),
+                Some("words"),
+                None,
+                &[],
+            )
+        };
+        let lines = [countless, answer("d1"), request("d2", 7, 3), answer("d2")].join("\n");
+        let replay = Replay::from_lines(&lines);
+
+        let unstated = replay.next_for("d1").expect("an answer for d1");
+        let stated = replay.next_for("d2").expect("an answer for d2");
+
+        assert!(!unstated.stated);
+        assert!(!unstated.as_completion("m").usage.usage_stated);
+        assert_eq!((unstated.input_tokens, unstated.output_tokens), (0, 0));
+        assert!(stated.stated);
+        assert!(stated.as_completion("m").usage.usage_stated);
+        assert_eq!((stated.input_tokens, stated.output_tokens), (7, 3));
+    }
+
+    /// A request line of any purpose other than `planner` is left out of the pairing, so the
+    /// request and answer of a round keep their counts when a compaction, a processor or a check
+    /// line was written between them.
+    ///
+    /// Rejects: a reader that pairs by position over every answered request line, which gives the
+    /// answer the compaction's counts (500 and 50) in place of the round reply's (7 and 3).
+    #[test]
+    fn a_spend_line_is_not_paired_with_the_answer_after_it() {
+        let compaction = spend_line(
+            0,
+            "d1",
+            0,
+            Spending::Compaction,
+            &Spend {
+                tokens: 550,
+                input_tokens: 500,
+                output_tokens: 50,
+                stated: true,
+                failed: false,
+            },
+        );
+        let lines = [
+            compaction,
+            request("d1", 7, 3),
+            answer_line(
+                0,
+                "d1",
+                0,
+                Label::trusted_public(),
+                Some("words"),
+                None,
+                &[],
+            ),
+        ]
+        .join("\n");
+        let replay = Replay::from_lines(&lines);
+        let recorded = replay.next_for("d1").expect("an answer for d1");
+
         assert_eq!(
             (recorded.provider.as_str(), recorded.model.as_str()),
             ("aichat", "the-model")
@@ -626,6 +902,7 @@ mod tests {
         let lines = [
             request("d1", 7, 3),
             answer_line(
+                0,
                 "d1",
                 0,
                 Label::trusted_public(),
@@ -672,6 +949,7 @@ mod tests {
         let lines = [
             request("d1", 1, 1),
             answer_line(
+                0,
                 "d1",
                 0,
                 Label::untrusted_public(),
@@ -680,7 +958,15 @@ mod tests {
                 &[],
             ),
             request("d1", 2, 2),
-            answer_line("d1", 1, Label::trusted_public(), Some("second"), None, &[]),
+            answer_line(
+                0,
+                "d1",
+                1,
+                Label::trusted_public(),
+                Some("second"),
+                None,
+                &[],
+            ),
             "not json".to_string(),
             "[1,2]".to_string(),
             "{\"kind\":\"answer\",\"label\":\"(T,pub)\",\"text\":\"no delegate\"}".to_string(),
@@ -734,7 +1020,15 @@ mod tests {
         let runs = state.join(DIRECTORY);
         std::fs::create_dir_all(&runs).expect("directory");
         std::fs::create_dir_all(state.join("elsewhere")).expect("directory");
-        let line = answer_line("d1", 0, Label::trusted_public(), Some("words"), None, &[]);
+        let line = answer_line(
+            0,
+            "d1",
+            0,
+            Label::trusted_public(),
+            Some("words"),
+            None,
+            &[],
+        );
         let mut bytes = line.clone().into_bytes();
         bytes.push(b'\n');
         bytes.extend_from_slice(&[0xE2, 0x82, b'\n']);
@@ -795,5 +1089,39 @@ mod tests {
         let recorded = Replay::from_lines(line).next_for("d1").expect("an answer");
         assert_eq!(recorded.label, Label::untrusted_private());
         assert!(recorded.text.is_empty() && recorded.calls.is_empty());
+    }
+
+    /// The peak is the most delegates running at once, written once for each new high: two that
+    /// overlap raise it to two, and a third that starts after both ended does not raise it, nor does
+    /// it write a line.
+    ///
+    /// Rejects: a count that counts the delegates started in the run (three), one that never falls
+    /// when a delegate ends (three), and one that writes a line for a start that is not a new high.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing the scratch directory may find nothing to remove"
+    )]
+    #[test]
+    fn the_peak_is_the_most_running_at_once_and_each_rise_is_written_once() {
+        let state = crate::testutil::scratch_dir("peak-running");
+        let record = SwarmRecord::begin(&state).expect("a record");
+        let first = record.delegate_running();
+        let second = record.delegate_running();
+        drop(first);
+        drop(second);
+        let third = record.delegate_running();
+        let rises = record.take_rises();
+        assert_eq!(
+            rises.iter().map(|rise| rise.1).collect::<Vec<_>>(),
+            [1, 2],
+            "{rises:?}"
+        );
+        assert!(rises[0].0 <= rises[1].0, "{rises:?}");
+        assert!(record.take_rises().is_empty(), "a rise was written twice");
+        drop(third);
+        let fourth = record.delegate_running();
+        assert!(record.take_rises().is_empty(), "{:?}", record.take_rises());
+        drop(fourth);
+        let _ = std::fs::remove_dir_all(&state);
     }
 }

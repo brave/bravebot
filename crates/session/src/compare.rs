@@ -11,10 +11,10 @@
 //! the person wrote about the run, and no comparison leaves out a mismatch silently: each run
 //! that is not in the table is returned with the reason.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// How a run ended, as the person recorded it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
     /// The run ended with its work done.
@@ -62,6 +62,19 @@ pub struct Run {
     /// What each worker spent up to the milestone, one entry for each worker.
     #[serde(default)]
     pub usage: Vec<WorkerUsage>,
+    /// The number of entries `usage` needs to cover the run, where it is not `workers`. A file's
+    /// run never has it, so a file's `usage` has one entry for each of its `workers`. A run built
+    /// from a swarm record ([`crate::recorded`]) has `workers` as the most delegates running at
+    /// once and this as the count of every delegate that ran, which can be more.
+    #[serde(skip)]
+    pub delegates: Option<u64>,
+}
+
+impl Run {
+    /// How many entries of `usage` cover the run: its delegates where it has them, else its workers.
+    pub fn expected(&self) -> u64 {
+        self.delegates.unwrap_or(self.workers)
+    }
 }
 
 #[derive(Deserialize)]
@@ -85,6 +98,13 @@ pub enum Fault {
 /// The runs a file holds.
 pub fn parse(text: &str) -> Result<Vec<Run>, Fault> {
     let Runs { runs } = serde_json::from_str(text).map_err(|_| Fault::Unreadable)?;
+    validate(&runs)?;
+    Ok(runs)
+}
+
+/// Refuse runs two of which share an id, or one of which has no workers. A list from a file and a
+/// list built from swarm records ([`crate::recorded`]) are held to the same two rules.
+pub fn validate(runs: &[Run]) -> Result<(), Fault> {
     for (at, run) in runs.iter().enumerate() {
         if runs[..at].iter().any(|earlier| earlier.id == run.id) {
             return Err(Fault::DuplicateId(run.id.clone()));
@@ -93,7 +113,7 @@ pub fn parse(text: &str) -> Result<Vec<Run>, Fault> {
             return Err(Fault::NoWorkers(run.id.clone()));
         }
     }
-    Ok(runs)
+    Ok(())
 }
 
 /// What a run's workers spent in all, or how many of them were measured.
@@ -109,7 +129,8 @@ impl Tokens {
     fn of(run: &Run) -> Self {
         let measured: Vec<(u64, u64)> = run.usage.iter().filter_map(|u| u.both()).collect();
         let covered = measured.len() as u64;
-        if covered == run.workers && run.usage.len() as u64 == run.workers {
+        let expected = run.expected();
+        if covered == expected && run.usage.len() as u64 == expected {
             let input = measured
                 .iter()
                 .fold(0u64, |sum, (i, _)| sum.saturating_add(*i));
@@ -119,7 +140,7 @@ impl Tokens {
             Self::Complete { input, output }
         } else {
             Self::Partial {
-                covered: covered.min(run.workers),
+                covered: covered.min(expected),
             }
         }
     }
@@ -303,6 +324,7 @@ mod tests {
             usage: (0..workers)
                 .map(|_| spent(each / 4 * 3, each / 4))
                 .collect(),
+            delegates: None,
         }
     }
 
