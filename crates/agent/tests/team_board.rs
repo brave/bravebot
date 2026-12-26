@@ -2818,16 +2818,16 @@ fn an_untrusted_planner_context_puts_no_question_and_is_told_the_held_back_tasks
 #[test]
 fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
     use bravebot_core::ask::Answer;
+    // A board written again replaces the one before it only where none of its tasks is running. The
+    // delegates end on their own threads, so how many planner requests come before the first
+    // board's last task ends is not fixed. The second board is therefore handed to the first
+    // request that holds the report of docs, the last task of the first board to end (ship stays
+    // held back by the declined answer), and not to the Nth planner request.
+    const FIRST_DOCS_WORDS: &str = "FIRST-BOARD-DOCS-REPORT";
     let second = a_checked_board();
     let mut conversation = Conversation::new();
-    let mut waiting = vec![
-        tool_request("team_board", &a_checked_board()),
-        reply_with("waiting"),
-        reply_with("waiting"),
-        reply_with("waiting"),
-        tool_request("team_board", &second),
-    ];
-    waiting.extend((0..8).map(|_| reply_with("waiting")));
+    let mut waiting = vec![tool_request("team_board", &a_checked_board())];
+    waiting.extend((0..12).map(|_| reply_with("waiting")));
     waiting.push(reply_with("the team is done"));
     let (_bodies, _trail, asked, _) = run_asking(
         "team-accept-two-boards",
@@ -2838,6 +2838,9 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
         PLANNER,
         &mut conversation,
         vec![
+            // Before the planner's own rule, since a planner request replays what came before.
+            // It has one reply, so only the first request holding the report gets the board.
+            (FIRST_DOCS_WORDS, vec![tool_request("team_board", &second)]),
             (PLANNER, waiting),
             (
                 BUILD,
@@ -2850,7 +2853,7 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
             (SHIP, vec![reply_with("shipped"), reply_with("shipped")]),
             (
                 DOCS,
-                vec![reply_with("documented"), reply_with("documented")],
+                vec![reply_with(FIRST_DOCS_WORDS), reply_with("documented")],
             ),
         ],
         vec![Answer::Declined, Answer::Declined],
