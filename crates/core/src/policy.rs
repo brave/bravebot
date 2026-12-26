@@ -13348,7 +13348,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         named: &crate::message::CarriedReferences,
         own: &crate::slot::SlotStore,
     ) -> Gated<crate::message::CarriedCopies> {
-        if named.len() > crate::message::MOST_TEAM_REFERENCES {
+        if !a_reference_list_fits(named.len(), crate::message::MOST_TEAM_REFERENCES) {
             return Err(self.deny(
                 "reference",
                 Principle::Confinement,
@@ -13371,7 +13371,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let written = id.clone().declassify(&proof);
             // The only comparison of an id: with the ids before it in the same list, so that a
             // slot is copied once per message.
-            if seen.contains(&written) {
+            if !a_reference_is_new(seen.contains(&written)) {
                 return Err(self.deny(
                     "reference",
                     Principle::Confinement,
@@ -13385,16 +13385,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let slot = SlotId::new(written);
             // Metadata about a name: whether the sender's store holds text under it, and whether
             // that text is a picture or still waiting on its file. No byte of the slot is read.
-            let held = own.holds_text(&slot) && !own.is_a_picture(&slot) && !own.is_unread(&slot);
             // The copy keeps only the slot's label, so a slot bound to one file, to the scratch
             // directory or to no file, and a slot holding a decoding, would arrive as text that
             // may be written anywhere and as the file's own bytes. Such a slot is not carried.
-            let free = !own.is_decoded(&slot)
-                && matches!(
+            let carried = a_slot_may_be_carried(
+                own.holds_text(&slot),
+                own.is_a_picture(&slot),
+                own.is_unread(&slot),
+                own.is_decoded(&slot),
+                matches!(
                     own.home_of(&slot, &PathAuthority::mint()),
                     crate::slot::Home::Anywhere
-                );
-            if !a_reference_may_be_carried(held && free, id.label()) {
+                ),
+            );
+            if !a_reference_may_be_carried(carried, id.label()) {
                 return Err(self.deny(
                     "reference",
                     Principle::Confinement,
@@ -13827,6 +13831,66 @@ fn a_team_message_fits(text: usize, fields: usize, most: usize) -> bool {
     fields <= most && text <= most - fields
 }
 
+/// Whether a message of `count` reference ids fits the cap of `most` (DELEGATE-45). The count is
+/// the length of the planner's own list, which is not read for anything else here.
+///
+/// [`Policy::accept_reference_for_message`] asks this before it looks at any id.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> count <= most,
+        (count <= most) ==> r,
+))]
+fn a_reference_list_fits(count: usize, most: usize) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    count <= most
+}
+
+/// Whether an id is new to its message: it does not repeat an earlier one, so a slot is copied
+/// once per message (DELEGATE-45). `repeated` is whether an id before it in the same list is the
+/// same written name.
+///
+/// [`Policy::accept_reference_for_message`] asks this of each id.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> !repeated,
+        (!repeated) ==> r,
+))]
+fn a_reference_is_new(repeated: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    !repeated
+}
+
+/// Whether the slot a reference id names is of a kind a message may carry: it holds text, is not a
+/// picture, is not still waiting on its file, is not a decoding, and may be written anywhere
+/// (DELEGATE-45). The copy keeps only the slot's label, so any other kind would arrive as text the
+/// receiver may write anywhere or as the file's own bytes.
+///
+/// [`Policy::accept_reference_for_message`] asks this of each id, from the slot store's metadata
+/// about the name and no byte of the slot.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each flag is one separate fact about the slot's metadata, and the contract names each"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> text,
+        r ==> !picture,
+        r ==> !unread,
+        r ==> !decoded,
+        r ==> anywhere,
+        (text && !picture && !unread && !decoded && anywhere) ==> r,
+))]
+fn a_slot_may_be_carried(
+    text: bool,
+    picture: bool,
+    unread: bool,
+    decoded: bool,
+    anywhere: bool,
+) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    text && !picture && !unread && !decoded && anywhere
+}
+
 /// Whether a reference id a delegate named in a message may be carried: the sender's own store
 /// holds text under it, and the name is public (DELEGATE-45). Not the context's integrity: what is
 /// carried is only ever copied into another quarantine under its own label.
@@ -14162,7 +14226,7 @@ mod tests {
 
     /// The text of a composed processor input, for a test that is about the fences rather than
     /// about the shape of the request.
-    fn joined_text(pieces: Vec<crate::processor::Piece>) -> String {
+    fn joined_text(pieces: &[crate::processor::Piece]) -> String {
         pieces
             .iter()
             .filter_map(crate::processor::Piece::text)
@@ -15811,7 +15875,7 @@ five
             .compose_processor_input(&spec, &slots)
             .expect("composed");
         let proof = Declassification::authorise("test");
-        let input = joined_text(input.declassify(&proof));
+        let input = joined_text(&input.declassify(&proof));
 
         assert!(
             input.contains("--- begin ref:2 (the document to answer about) ---"),
@@ -29554,7 +29618,7 @@ five
             let label = input.label();
             let proof = Declassification::authorise("test");
             let pieces = input.declassify(&proof);
-            let text = joined_text(pieces);
+            let text = joined_text(&pieces);
             assert!(text.contains("fetched from the web"));
             assert!(
                 !text.contains("read from the workspace"),

@@ -1482,6 +1482,42 @@ mutation: a_reference_may_be_carried carries an id whose name is private
 file: crates/core/src/policy.rs
 replace: held && name.confidentiality == Confidentiality::Public => held
 
+mutation: a_reference_list_fits lets a list one reference over the cap through
+file: crates/core/src/policy.rs
+replace: count <= most => count <= most + 1
+
+mutation: a_reference_list_fits refuses a list of exactly the cap
+file: crates/core/src/policy.rs
+replace: count <= most => count < most
+
+mutation: a_reference_is_new accepts an id that repeats an earlier one
+file: crates/core/src/policy.rs
+replace: !repeated => true
+
+mutation: a_reference_is_new refuses an id that is new
+file: crates/core/src/policy.rs
+replace: !repeated => repeated
+
+mutation: a_slot_may_be_carried carries a slot that holds no text
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => !picture && !unread && !decoded && anywhere
+
+mutation: a_slot_may_be_carried carries a slot that holds a picture
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !unread && !decoded && anywhere
+
+mutation: a_slot_may_be_carried carries a slot still waiting on its file
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !picture && !decoded && anywhere
+
+mutation: a_slot_may_be_carried carries a slot that holds a decoding
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !picture && !unread && anywhere
+
+mutation: a_slot_may_be_carried carries a slot bound to one file, to the scratch directory or to no file
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !picture && !unread && !decoded
+
 mutation: a_declared_name_is_accepted accepts a name the board did not declare
 file: crates/core/src/policy.rs
 replace: listed && !sender => !sender
