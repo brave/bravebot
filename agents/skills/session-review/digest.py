@@ -17,7 +17,11 @@ What it counts, and from where:
   no messages in the record, so it has no counts from them.
 - Tool calls are in `tool_calls` on assistant messages, not in the audit trail. The trail's
   `action_field` events cover a few file tools only.
-- Permission mode, approvals and refusals are gates in the trail.
+- Permission mode, approvals and refusals are gates in the trail. Each prompt writes two `approval`
+  entries, the reason it was asked and then its answer. They are counted once, under a fixed word
+  for the reason (`prompt_reasons`), matched from the sentence and never copied.
+- `run_shapes` counts each program a `run` call started, and for a few well-known programs the first
+  word after it (`git commit`, `npm test`); any other program is `other`.
 - A turn's `activity` is copied from the record's `timing` entry for it (docs/specs/sessions.md
   SESSION-40), with the share of the turn's read tokens the service served from its cache. That
   share is of the turn's spend less what the model wrote, and the spend includes requests made
@@ -26,7 +30,9 @@ What it counts, and from where:
 
 import difflib
 import json
+import os
 import re
+import shlex
 import statistics
 from collections import Counter
 from pathlib import Path
@@ -44,6 +50,61 @@ BYPASS_ANSWER = "answered by bypass mode"
 LEFT_TO_PERSON = "left to the confirmer"
 # The `permission_mode` gate's detail: "the turn began in <mode> mode" (crates/core/src/policy.rs).
 MODE = re.compile(r"\bbegan in (\S+) mode$")
+
+
+# What an `approval` gate entry says, as a fixed word. A detail is only matched here and never
+# copied: the detail of a vouched line carries the command line. Each row is the word, whether a
+# person was asked, and the sentence crates/core/src/policy.rs writes; the first match wins.
+APPROVAL_REASONS = (
+    ("auto", False, r"^answered by auto mode"),
+    ("bypass", False, r"^answered by bypass mode"),
+    ("rule_ask", True, r"^a rule in the settings file says ask"),
+    ("rule_allow", False, r"^a rule in the settings file says allow"),
+    ("left_to_confirmer", True, r"left to the confirmer"),
+    ("run_unprovable", True, r"^nothing can establish that a program changes nothing"),
+    ("run_unsandboxed", True, r"^the planner asked for this line to run with no sandbox"),
+    ("run_requested", True, r"^the planner asked for .* on this line|is lent .* which a person kept"),
+    ("run_private_value", True, r"registered as private"),
+    ("run_private_input", True, r"^private input into a program"),
+    ("run_writes", True, r"^the line names files to write"),
+    ("run_outside_root", True, r"^the line runs outside the workspace root"),
+    ("run_assignment", True, r"^the line writes an assignment in front of a program"),
+    ("run_fed_reference", True, r"^the line is fed a reference"),
+    ("fetch_host_unknown", True, r"^nothing says who .* is, asking"),
+    ("write_untrusted_into_trusted", True, r"untrusted data into a trusted path"),
+    ("write_protected_path", True, r"a path where a write runs code later"),
+    ("vouch_quarantined", True, r"quarantined, so the user is offered"),
+    ("directory_trust", False, r"closed sandbox in the directory the person trusted"),
+    ("read_proven", False, r"^every step is an audited call that reads"),
+    ("remembered", False, r"asked at a prompt for this exact line to be remembered"),
+    ("vouched", False, r"the user vouched for this command|every step is a command the user vouched"),
+    ("trusted_write", False, r"\btrusted data to a trusted path"),
+)
+APPROVAL_REASONS = tuple((word, asked, re.compile(pattern)) for word, asked, pattern in APPROVAL_REASONS)
+ASKED_REASONS = frozenset(word for word, asked, _ in APPROVAL_REASONS if asked) | {"other_asked"}
+# The word before the colon in a refused approval's reason, when it is one of these tools.
+REFUSED_TOOLS = frozenset({"run", "read_file", "write_file", "edit_file", "fetch_url", "download_url", "web_search", "vet_content", "read_output"})
+
+# The programs a run line is reported by, and for some the first word after it. Anything else is
+# `other`, so a name or word the project made up never reaches the digest.
+SHAPE_SUBCOMMANDS = {
+    "git": "status diff log show add commit checkout switch branch restore stash merge rebase fetch pull push remote reset worktree cherry-pick tag blame grep ls-files rev-parse for-each-ref config clone init mv rm",
+    "npm": "install ci test run view ls outdated audit publish pack uninstall dedupe start build",
+    "yarn": "install add test run build",
+    "pnpm": "install add test run build",
+    "cargo": "build check test run clippy fmt doc bench add install",
+    "gh": "pr issue api run release repo label auth",
+    "go": "build test run vet mod fmt",
+    "docker": "ps run build compose images logs exec",
+    "pip": "install list show",
+    "brew": "install list info",
+}
+SHAPE_SUBCOMMANDS = {program: frozenset(words.split()) for program, words in SHAPE_SUBCOMMANDS.items()}
+SHAPE_PROGRAMS = SHAPE_SUBCOMMANDS.keys() | frozenset(
+    "ls cat head tail wc sort uniq grep rg find diff jq sed awk cp mv rm mkdir touch node npx python python3 make cmake pytest jest tsc eslint prettier curl wget ssh kubectl terraform bravebot echo which pwd env true sh bash uv".split()
+)
+SEPARATORS = frozenset({"|", "||", "&&", ";", "&"})
+MAX_SHAPES_PER_LINE = 20
 
 
 def is_count(value):
@@ -72,6 +133,57 @@ def result_chars(message):
     if isinstance(content, list):
         return sum(len(part.get("text", "")) for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
     return 0
+
+
+def approval_reason(kind, gate_event):
+    """The fixed word for an `approval` entry: what answered or asked, and whether a person was asked."""
+    if kind == "gate_blocked":
+        reason = gate_event.get("reason")
+        tool = reason.split(":", 1)[0].strip() if isinstance(reason, str) and ":" in reason else ""
+        return ("refused_" + (tool if tool in REFUSED_TOOLS else "other")), False
+    detail = gate_event.get("detail")
+    detail = detail if isinstance(detail, str) else ""
+    for word, asked, pattern in APPROVAL_REASONS:
+        if pattern.search(detail):
+            return word, asked
+    return ("other_asked", True) if detail.rstrip().endswith(", asking") else ("other_no_prompt", False)
+
+
+def run_shapes(arguments):
+    """The program, and for a few the first word after it, of each stage of a `run` call's line."""
+    try:
+        command = json.loads(arguments).get("command")
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(command, str):
+        return []
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return []
+    stages, current = [], []
+    for token in tokens:
+        if token in SEPARATORS:
+            stages.append(current)
+            current = []
+        else:
+            current.append(token)
+    stages.append(current)
+    shapes = []
+    for words in stages[:MAX_SHAPES_PER_LINE]:
+        while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
+            words.pop(0)
+        if not words:
+            continue
+        program = os.path.basename(words[0])
+        if program not in SHAPE_PROGRAMS:
+            shapes.append("other")
+            continue
+        word = words[1] if len(words) > 1 else ""
+        shapes.append(f"{program} {word}" if word in SHAPE_SUBCOMMANDS.get(program, ()) else program)
+    return shapes
 
 
 def read_audit(path):
@@ -143,29 +255,57 @@ def serial_read_rounds(rounds):
     return total
 
 
+# The entries `Policy::record_answer` writes after the entry that gave the reason for asking. They
+# answer that prompt and are not a decision of their own.
+ANSWER_REASONS = frozenset({"auto", "bypass", "left_to_confirmer"})
+
+
 def audit_by_turn(events):
-    """Mode, approvals and refusals per turn, and the trail's event counts."""
+    """Mode, approvals and refusals per turn, and the trail's event counts.
+
+    A prompt writes two `approval` entries: the reason it was asked, then the answer. They are one
+    decision in `reasons`. A prompt left to the confirmer is counted under its reason, and one a mode
+    answered is counted under that mode, since nobody was asked.
+    """
     turns = {}
+    pending = {}
     kinds = Counter()
     for entry in events:
         event = entry["event"]
         kind = event.get("kind")
         kinds[kind if isinstance(kind, str) else "unknown"] += 1
-        row = turns.setdefault(entry["turn"], {"mode": None, "approvals": Counter(), "refusals": Counter(), "same": Counter(), "declassified": 0})
+        row = turns.setdefault(entry["turn"], {"mode": None, "approvals": Counter(), "reasons": Counter(), "refusals": Counter(), "same": Counter(), "declassified": 0})
         gate, detail = event.get("gate"), event.get("detail")
         detail = detail if isinstance(detail, str) else ""
         if kind == "gate_passed" and gate == "permission_mode" and MODE.search(detail):
             row["mode"] = MODE.search(detail).group(1)
         elif kind == "gate_passed" and gate == "approval":
             row["approvals"]["bypass" if BYPASS_ANSWER in detail else "asked" if LEFT_TO_PERSON in detail else "other"] += 1
+            word, asked = approval_reason(kind, event)
+            turn = entry["turn"]
+            waiting = pending.pop(turn, None)
+            if word in ANSWER_REASONS:
+                # The answer to the reason before it, when that reason asked.
+                row["reasons"][waiting if word == "left_to_confirmer" and waiting else word] += 1
+            else:
+                if waiting:
+                    row["reasons"][waiting] += 1
+                if asked:
+                    pending[turn] = word
+                else:
+                    row["reasons"][word] += 1
         elif kind == "gate_blocked":
             reason = event.get("reason")
             row["refusals"][gate if isinstance(gate, str) else "unknown"] += 1
             row["same"][(gate, reason if isinstance(reason, str) else "")] += 1
             if gate == "approval":
                 row["approvals"]["refused"] += 1
+                row["reasons"][approval_reason(kind, event)[0]] += 1
         elif kind == "declassified":
             row["declassified"] += 1
+    # A reason with no answer after it, as a fetch outside auto mode writes.
+    for turn, word in pending.items():
+        turns[turn]["reasons"][word] += 1
     return turns, kinds
 
 
@@ -214,6 +354,7 @@ def build(record, events=None, from_turn=0):
     by_turn = {number: Counter() for number in ranges}
     sizes = {number: [0, ("", 0)] for number in ranges}
     repeats = {number: Counter() for number in ranges}
+    shapes = {number: Counter() for number in ranges}
     seen_reads, seen_runs = {}, {}
     for call in calls:
         number = owner.get(call["index"])
@@ -227,6 +368,8 @@ def build(record, events=None, from_turn=0):
             seen_reads.clear()
             seen_runs.clear()
         elif name == "run":
+            if number is not None:
+                shapes[number].update(run_shapes(call["arguments"]))
             if key in seen_runs and number is not None:
                 repeats[number]["repeated_runs"] += 1
             seen_runs[key] = call["index"]
@@ -282,6 +425,7 @@ def build(record, events=None, from_turn=0):
                     "reread_after_compaction": repeats[number]["reread_after_compaction"],
                     "repeated_runs": repeats[number]["repeated_runs"],
                     "serial_read_rounds": serial_read_rounds(rounds[number]),
+                    "run_shapes": dict(sorted(shapes[number].items())),
                 }
             )
         tasks = Counter(t.get("status") for t in todos.get(number, []) if isinstance(t, dict))
@@ -296,6 +440,8 @@ def build(record, events=None, from_turn=0):
                     changes.append({"turn": number, "from": previous_mode, "to": mode})
                 previous_mode = mode
             row["approvals"] = dict(sorted(audit["approvals"].items()))
+            row["prompt_reasons"] = dict(sorted(audit["reasons"].items()))
+            row["prompts_asked"] = sum(n for word, n in audit["reasons"].items() if word in ASKED_REASONS)
             row["refusals"] = dict(sorted(audit["refusals"].items()))
             row["most_repeated_refusal"] = max(audit["same"].values(), default=0)
             row["declassified"] = audit["declassified"]
