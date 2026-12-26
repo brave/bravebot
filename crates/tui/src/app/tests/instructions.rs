@@ -1458,6 +1458,9 @@ fn a_pull_request_a_turn_creates_is_awaited_by_the_record_afterwards() {
     );
     let mut session = Session::new("none");
     bypassing(&mut session);
+    // The test is about what the turn records after a command ran, so the stub runs unconfined and
+    // the result does not depend on how quickly the machine starts a confined program.
+    session.set_sandbox_mode(bravebot_sandbox::SandboxMode::Off);
     let prompt = "open a pull request";
     type_line(&mut session, prompt);
     session.submit().expect("the prompt is sent");
