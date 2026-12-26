@@ -2444,6 +2444,7 @@ else to say reports it, and its report is labelled ([DELEGATE-40](#DELEGATE-40))
 `verified-by: bravebot_agent::tools::tests::team_board::typed_fields_that_fit_are_delivered_in_the_template_and_a_misfit_refuses_the_whole_send`
 `verified-by: bravebot_agent::team_board::a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_receiver`
 `verified-by: bravebot_agent::team_board::a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_text`
+`verified-by: bravebot_agent::team_board::a_reference_to_a_file_nothing_has_read_is_refused_and_the_sender_is_told_why`
 `verified-by: bravebot_agent::tools::tests::team_board::an_integer_outside_its_range_and_a_boolean_that_is_not_one_refuse_the_whole_send`
 `verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_refusal_is_the_same_whatever_the_call_held`
 `verified-by: bravebot_agent::tools::tests::team_board::a_fallen_senders_reference_keeps_the_label_of_the_slot_it_names`
@@ -2520,6 +2521,12 @@ slot holding a decoding of a file in another encoding, are not accepted: the rec
 would be text that `write_file` may put anywhere, or a decoding written as the file's own bytes. The
 refusal is the whole call, as for a slot that holds a picture. The check reads the slot's home and
 its decoding bit, which are metadata, and no byte of it.
+
+A reference that a quarantined `read_file` returned names a slot that waits on its file and holds no
+text, so it is refused in the same way, and the refusal says that a reference to a file nothing has
+read yet holds no text. The send path reads no file to fill such a slot: opening a file is the work
+of the consumer that needs its bytes, such as `spawn_processor`, and once one has read the file into
+the slot the reference can be sent.
 
 The driver does not read the text to refuse one that looks like a reference, so
 this version does not refuse such a text to its sender (decision D6): a

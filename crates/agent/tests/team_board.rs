@@ -1614,9 +1614,10 @@ fn a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_rec
 }
 
 /// DELEGATE-43, DELEGATE-44. A task whose context has met untrusted content hands a peer a
-/// reference to what it read: the send of `refs` alone is taken, the receiver's request holds the
+/// reference to text it holds: the send of `refs` alone is taken, the receiver's request holds the
 /// driver's template naming a fresh reference, and no byte of the file's content reaches either the
-/// receiver or the sender's own requests.
+/// receiver or the sender's own requests. The reference named is `ref:0`, which is the sender's own
+/// first reply and not the file: the file is read in the same round and takes the next name.
 ///
 /// Rejects: a fallen sender refused for a send of references alone, a reference that arrives with
 /// its content, and a receiver frame that the sender's words could shape.
@@ -1669,6 +1670,63 @@ fn a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_te
         assert!(
             body.contains("ref:0") && !body.contains("Its text, labelled"),
             "the frame did not hand over a fresh reference in place of text"
+        );
+    }
+}
+
+/// DELEGATE-45. A reference that a quarantined `read_file` returned names a slot that waits on its
+/// file, and nothing on the send path reads the file, so naming it in `refs` is refused. The
+/// sender is told that a reference to a file nothing has read yet holds no text, and nothing
+/// reaches the receiver. `ref:0` is the sender's own first reply; the file's reference is `ref:1`.
+///
+/// Rejects: a refusal that does not say why the reference holds no text, and a send that queues a
+/// message for a slot with no text.
+#[test]
+fn a_reference_to_a_file_nothing_has_read_is_refused_and_the_sender_is_told_why() {
+    const SECRET: &str = "THE-FILES-OWN-CONTENT-NOBODY-READS";
+    let mut conversation = Conversation::new();
+    let note = serde_json::json!({"target": "second", "refs": ["ref:1"]}).to_string();
+    let read = serde_json::json!({"path": "found.txt", "why": "read it"}).to_string();
+    let bodies = run_turn_with_file(
+        "team-message-unread-reference",
+        ("found.txt", SECRET),
+        Integrity::Untrusted,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (
+                FIRST,
+                vec![
+                    tool_request("read_file", &read),
+                    tool_request("message_session", &note),
+                    reply_with(FIRST_WORDS),
+                ],
+            ),
+        ],
+    );
+    assert!(
+        bodies.iter().all(|body| !body.contains(SECRET)),
+        "the file's content reached a planner"
+    );
+    let first = requests_of(&bodies, FIRST);
+    assert!(
+        first.iter().any(|body| body.contains(
+            "names no text this delegate holds, so nothing was sent; name only references you \
+             were given, and note that a reference to a file nothing has read yet holds no text"
+        )),
+        "the sender was not told that a reference to an unread file holds no text"
+    );
+    assert!(
+        first
+            .iter()
+            .all(|body| !body.contains("the message is held for the task")),
+        "a reference to an unread file was sent"
+    );
+    for body in requests_of(&bodies, SECOND) {
+        assert!(
+            !body.contains("reached you"),
+            "a refused message reached the receiver"
         );
     }
 }

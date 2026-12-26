@@ -13400,7 +13400,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                     Principle::Confinement,
                     format!(
                         "message_session.refs: reference {place} names no text this delegate \
-                         holds, so nothing was sent; name only references you were given"
+                         holds, so nothing was sent; name only references you were given, and \
+                         note that a reference to a file nothing has read yet holds no text"
                     ),
                 ));
             }
