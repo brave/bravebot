@@ -2528,6 +2528,13 @@ read yet holds no text. The send path reads no file to fill such a slot: opening
 of the consumer that needs its bytes, such as `spawn_processor`, and once one has read the file into
 the slot the reference can be sent.
 
+A `refs` that is given, is not `null` and is not a list of strings is refused as the whole call, for a
+send to one task, to a list, to the board and to a group, from a sender that has met untrusted content
+as from one that has not, and nothing is held for anyone. The refusal is decided by the JSON type of
+the field and of each entry alone, as for the `reads` of `spawn_processor`, and an entry that is not a
+string is refused and not left out. A `refs` that is absent, `null` or an empty list is a message with
+no references.
+
 The driver does not read the text to refuse one that looks like a reference, so
 this version does not refuse such a text to its sender (decision D6): a
 refusal would be a decision taken from the words, which [LABEL-5](labels.md#LABEL-5) forbids. It starts no
@@ -2544,6 +2551,7 @@ its caller's choosing.
 `verified-by: bravebot_agent::tools::tests::team_board::a_messages_words_are_carried_as_text_and_a_text_written_like_a_reference_is_carried_as_the_words_it_is`
 `verified-by: bravebot_agent::tools::tests::team_board::the_references_of_a_message_are_read_from_their_own_field_and_not_from_the_text`
 `verified-by: bravebot_agent::tools::tests::team_board::a_text_written_like_a_reference_carries_no_reference`
+`verified-by: bravebot_agent::tools::tests::team_board::a_refs_that_is_not_a_list_of_strings_refuses_the_call_and_holds_nothing`
 `verified-by: bravebot_agent::tools::tests::team_board::a_clean_senders_references_are_carried_into_the_message_it_sends`
 `verified-by: bravebot_core::policy::a_reference_is_carried_only_from_the_senders_own_written_slots_by_its_own_gate`
 `verified-by: bravebot_core::policy::a_slot_holding_a_picture_is_not_carried_in_a_message`

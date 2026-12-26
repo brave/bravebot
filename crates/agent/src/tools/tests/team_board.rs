@@ -1334,17 +1334,16 @@ fn ids_carried(waiting: &crate::messages::Waiting) -> Vec<String> {
 }
 
 /// DELEGATE-45. The ids of a message are read from `refs` and from nowhere else: a send that gives
-/// `refs` beside a text carries the ids in order, apart from the text, which is held unchanged, and
-/// a member of `refs` that is not a string is left out.
+/// `refs` beside a text carries the ids in order, apart from the text, which is held unchanged.
 ///
-/// Rejects: a parser that folds the ids into the text or the text into the ids, one that reorders
-/// or drops a string id, and one that takes a number for an id.
+/// Rejects: a parser that folds the ids into the text or the text into the ids, and one that reorders
+/// or drops a string id.
 #[test]
 fn the_references_of_a_message_are_read_from_their_own_field_and_not_from_the_text() {
     let mail = a_team();
     let (answers, _) = sent_holding(
         &from_one(&mail),
-        &[json!({"target": "two", "text": "see the two", "refs": ["ref:3", 7, "ref:1"]})],
+        &[json!({"target": "two", "text": "see the two", "refs": ["ref:3", "ref:1"]})],
         Integrity::Trusted,
         &["ref:1", "ref:3"],
         bravebot_core::label::Label::untrusted_public(),
@@ -1357,6 +1356,83 @@ fn the_references_of_a_message_are_read_from_their_own_field_and_not_from_the_te
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].text, "see the two", "the ids reached the text");
     assert_eq!(ids_carried(&waiting[0]), ["ref:3", "ref:1"]);
+}
+
+/// DELEGATE-45. A `refs` that is not a list of strings refuses the whole call, whatever else the
+/// call holds, for every form of send and from a sender that has met untrusted content as from a
+/// clean one: a string, a number, an object and a list with a non-string entry are refused, nothing
+/// is held for anyone, and the sender is not told the message is held. An absent `refs`, `null` and
+/// an empty list are no references, and the message goes as it would without them.
+///
+/// Rejects: a call that reads a wrong `refs` type as no references and queues the rest, and one
+/// that drops a non-string entry and sends the others.
+#[test]
+fn a_refs_that_is_not_a_list_of_strings_refuses_the_call_and_holds_nothing() {
+    let wrong = [
+        json!("ref:0"),
+        json!(0),
+        json!(true),
+        json!({"ref:0": 1}),
+        json!(["ref:0", 7]),
+        json!([null]),
+        json!([["ref:0"]]),
+    ];
+    for met in [Integrity::Trusted, Integrity::Untrusted] {
+        for refs in &wrong {
+            let mail = a_team();
+            mail.declare_groups(vec![(
+                "pair".to_string(),
+                vec!["one".to_string(), "three".to_string()],
+            )]);
+            let mut calls = vec![
+                json!({"target": "two", "refs": refs, "fields": null}),
+                json!({"to": ["two", "three"], "refs": refs}),
+                json!({"group": "pair", "refs": refs}),
+            ];
+            if met == Integrity::Trusted {
+                calls.push(json!({"target": "two", "text": "words", "refs": refs}));
+                calls.push(json!({"to": ["two"], "text": "words", "refs": refs}));
+                calls.push(json!({"group": "pair", "text": "words", "refs": refs}));
+            }
+            let (answers, _) = sent_holding(
+                &from_one(&mail),
+                &calls,
+                met,
+                &["ref:0"],
+                bravebot_core::label::Label::untrusted_public(),
+            );
+            for answer in &answers {
+                assert!(
+                    answer.contains("'refs'") && !answer.contains("held"),
+                    "{met:?} {refs}: {answer:?}"
+                );
+            }
+            for task in ["two", "three"] {
+                assert!(
+                    mail.take(task).is_empty(),
+                    "{met:?} {refs}: a message was held for {task}"
+                );
+            }
+        }
+    }
+    // The same calls with `refs` null, absent or empty are not refused for it.
+    let mail = a_team();
+    let (answers, _) = sent_by(
+        &from_one(&mail),
+        &[
+            json!({"target": "two", "text": "a", "refs": null}),
+            json!({"target": "two", "text": "b"}),
+            json!({"target": "two", "text": "c", "refs": []}),
+        ],
+        Integrity::Trusted,
+    );
+    assert!(
+        answers
+            .iter()
+            .all(|answer| answer.contains("held for the task 'two'")),
+        "{answers:?}"
+    );
+    assert_eq!(texts_held_for(&mail, "two"), ["a", "b", "c"]);
 }
 
 /// DELEGATE-45. A text written like reference names, with no `refs` field, carries no reference:

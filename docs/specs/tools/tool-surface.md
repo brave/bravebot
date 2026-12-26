@@ -11,7 +11,7 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 273
       - crates/agent/src/tools/image_generate.rs: 31
-      - crates/agent/src/tools/message.rs: 52
+      - crates/agent/src/tools/message.rs: 53
       - crates/agent/src/tools/team_board.rs: 12
       - crates/agent/src/tools/wait_for_message.rs: 2
       - crates/agent/src/tools/work_items.rs: 11
@@ -70,7 +70,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |
 | [`advisor`](advisor.md) | none | `question` | the advisor's reply |
-| [`message_session`](../session-messages.md#MSG-1) | `target`, `to`, `group` (a delegate of a team board only, [DELEGATE-56](../delegation.md#DELEGATE-56), [DELEGATE-57](../delegation.md#DELEGATE-57)) | `text`; for a delegate of a team board also `refs`, reference ids carried unread into the receiver's quarantine ([DELEGATE-45](../delegation.md#DELEGATE-45)), and `fields`, values the board declares in the shape grammar ([DELEGATE-43](../delegation.md#DELEGATE-43)) | confirmation that the message is queued in the other session's process |
+| [`message_session`](../session-messages.md#MSG-1) | `target`, `to`, `group` (a delegate of a team board only, [DELEGATE-56](../delegation.md#DELEGATE-56), [DELEGATE-57](../delegation.md#DELEGATE-57)) | `text`; for a delegate of a team board also `refs`, a list of reference ids, strings, carried unread into the receiver's quarantine ([DELEGATE-45](../delegation.md#DELEGATE-45)); a `refs` of another type, or with an entry that is not a string, refuses the call, and `fields`, values the board declares in the shape grammar ([DELEGATE-43](../delegation.md#DELEGATE-43)) | confirmation that the message is queued in the other session's process |
 | [`wait_for_message`](team-board.md#TEAMBOARD-10) (offered only to the delegates of a shared-goal board, [DELEGATE-57](../delegation.md#DELEGATE-57)) | `timeout_seconds` | none | `message`, `timeout` or `cancelled` |
 | [`ask_user`](ask-user.md) | `questions` | none | what the user answered |
 | [`request_path`](request-path.md) | `path`, `write` | none | what the person answered |

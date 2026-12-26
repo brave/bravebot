@@ -33,6 +33,11 @@ pub(super) fn team_message<S: Sink, R: Reporter>(
     reporter: &mut R,
     arguments: &Value,
 ) -> Produced {
+    // A `refs` that is not a list of strings is refused for every form of send before anything else
+    // is read, so a wrong type is never taken for no references (DELEGATE-45).
+    if let Some(problem) = refs_problem(arguments) {
+        return Produced::problem(problem);
+    }
     // A call that gives a `to` list is a send to several tasks or to the board (DELEGATE-56). A call
     // that gives only `target` is the single-task send of DELEGATE-42.
     let fallen = policy.context_integrity() != Integrity::Trusted;
@@ -142,6 +147,22 @@ fn given_string(arguments: &Value, key: &str) -> Option<Labelled<String>> {
     Some(untrusted_argument(raw))
 }
 
+/// The refusal for a `refs` that is given and is not a list of strings, or `None` where `refs` is
+/// absent, `null` or such a list. Reads the JSON type of the field and of each entry, never an id,
+/// as `spawn_processor` does for `reads`.
+fn refs_problem(arguments: &Value) -> Option<&'static str> {
+    let refs = arguments.get("refs").filter(|refs| !refs.is_null())?;
+    let Some(entries) = refs.as_array() else {
+        return Some("error: 'refs' must be a list of reference ids, strings; nothing was sent");
+    };
+    if entries.iter().any(|entry| !entry.is_string()) {
+        return Some(
+            "error: every entry of 'refs' must be a string reference id; nothing was sent",
+        );
+    }
+    None
+}
+
 /// Whether the call's `refs` holds at least one id, the entries [`references_named`] carries. An
 /// absent `refs`, an empty list and a list of no strings hold none, so a message of nothing else is
 /// refused as empty. Reads the JSON type and the count of the planner's own argument, never an id.
@@ -184,9 +205,10 @@ fn typed_fields_named<S: Sink>(
 ///
 /// Read from the field alone and never from `text`: a text that is written like a reference name is
 /// carried as the words it is, and no id is found in it. Whether `refs` was given and which members
-/// are strings is the shape of the call, decided before anything is labelled, as for `reads`; a
-/// member that is not a string is left out, and an absent field is a message with none. Nothing
-/// here reads an id: each is handed unread to the gate that accepts a reference for a message.
+/// are strings is the shape of the call, decided before anything is labelled, as for `reads`; a call
+/// whose `refs` is not a list of strings is refused by [`refs_problem`] before it gets here, and an
+/// absent field is a message with none. Nothing here reads an id: each is handed unread to the gate
+/// that accepts a reference for a message.
 pub(super) fn references_named(arguments: &Value) -> CarriedReferences {
     let ids = arguments
         .get("refs")
