@@ -2696,7 +2696,11 @@ fn restored_board(
     let stored_work = rows.first_mut().and_then(|row| row.open_work.take());
     let stored_shared_goal = rows.first().is_some_and(|row| row.shared_goal);
     let stored_groups = take_stored_groups(&mut rows);
-    let stored_fields = rows.first_mut().and_then(|row| row.fields.take());
+    // The record can be edited, so a text the shape grammar cannot read restores no field.
+    let stored_fields = rows
+        .first_mut()
+        .and_then(|row| row.fields.take())
+        .filter(|text| bravebot_config::shape::Shape::parse_text(text).is_ok());
     // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
     let revision = rows
         .first()
@@ -4290,6 +4294,18 @@ mod tests {
         let resumed = Conversation::restored(older);
         assert!(resumed.board().message_fields().is_none());
         assert!(resumed.mail().fields().is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
+
+        // The record can be edited: a text the shape grammar cannot read restores no field on the
+        // board or in the mailbox, and a record saved again does not carry it.
+        let mut unreadable = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        unreadable["board"][0]["fields"] = serde_json::json!("not a shape {");
+        let unreadable: Snapshot =
+            serde_json::from_value(unreadable).expect("an edited record reads");
+        let resumed = Conversation::restored(unreadable);
+        assert!(resumed.mail().fields().is_none());
+        assert!(resumed.board().message_fields().is_none());
+        assert!(resumed.stored_board()[0].fields.is_none());
         assert_eq!(resumed.board().tasks().len(), 2);
     }
 

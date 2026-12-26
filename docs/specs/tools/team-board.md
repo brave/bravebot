@@ -360,6 +360,9 @@ widen one. A board that declares no field gives such a delegate reference ids al
 The description of `message_session` a delegate of the board is offered names each declared field
 and its shape, from the driver's canonical text of the shape.
 
+A saved record can be edited. A text of the fields that the shape grammar cannot read restores no
+field, on the board or in the mailbox.
+
 `verified-by: bravebot_agent::tools::tests::team_board::a_boards_typed_fields_are_read_in_the_shape_grammar`
 `verified-by: bravebot_agent::conversation::the_typed_fields_survive_a_save_and_an_older_record_has_none`
 `verified-by: bravebot_agent::tools::tests::team_board::a_board_with_a_field_the_shape_grammar_cannot_read_is_refused_whole`
