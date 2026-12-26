@@ -426,12 +426,13 @@ pub(crate) struct Given {
     pub(crate) agent: bool,
     pub(crate) advisor: bool,
     pub(crate) output_schema: bool,
+    pub(crate) answer_shapes: bool,
     pub(crate) goal: bool,
 }
 
 /// The first of the flags a manifest run cannot take that this invocation gave, as the sentence that
-/// refuses it, in the order the checks run: agent, advisor, output schema, goal, tools, system
-/// prompts, resume. `None` for any other mode.
+/// refuses it, in the order the checks run: agent, advisor, output schema, answer shapes, goal,
+/// tools, system prompts, resume. `None` for any other mode.
 pub(crate) fn manifest_conflict(
     mode: Mode,
     given: Given,
@@ -456,6 +457,11 @@ pub(crate) fn manifest_conflict(
     // a schema.
     if given.output_schema {
         return Some(t!(cli_output_schema_not_with_a_manifest).to_string());
+    }
+    // A manifest run is not given a definition's name by the command line, as `--agent` is refused,
+    // so a shape declared for a definition's answer would be taken and hold nothing (CLI-45).
+    if given.answer_shapes {
+        return Some(t!(cli_answer_shape_not_with_a_manifest).to_string());
     }
     // A manifest run is planned once and run from the plan, so there is no conversation to send
     // the work back into when a judge says the condition is not met.

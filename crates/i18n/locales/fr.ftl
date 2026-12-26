@@ -339,6 +339,7 @@ cli-input-lines-no-prompt = aucune ligne prompt n'est arrivée avant la fin de l
 cli-input-lines-session-lost = la session que cette exécution poursuit n'est plus lisible, donc le tour n'a pas été exécuté : { $problem }
 cli-input-lines-session-unsaved = le tour précédent n'a écrit aucun enregistrement de session, donc il n'y a rien à poursuivre et le tour n'a pas été exécuté
 cli-output-schema-not-with-a-manifest = --output-schema est incompatible avec --mode manifest, qui donne une réponse par étape et aucune pour l'exécution
+cli-answer-shape-not-with-a-manifest = --answer-shape est incompatible avec --mode manifest, qui ne reçoit aucune définition de délégué dont tenir la réponse à une forme
 cli-max-rounds-needs-a-count = --max-rounds demande un nombre entier de 1 à { $most }
 cli-max-tokens-needs-a-count = --max-tokens demande un nombre entier de jetons, 1 ou plus
 cli-max-seconds-needs-a-count = --max-seconds demande un nombre entier de secondes, 1 ou plus

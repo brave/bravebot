@@ -396,6 +396,7 @@ cli-input-lines-no-prompt = no prompt line arrived before the input ended
 cli-input-lines-session-lost = the session this run carries on from cannot be read back, so the turn was not run: { $problem }
 cli-input-lines-session-unsaved = the turn before this one wrote no session record, so there is nothing to carry on from and the turn was not run
 cli-output-schema-not-with-a-manifest = --output-schema cannot be used with --mode manifest, which has a reply for each step and none for the run
+cli-answer-shape-not-with-a-manifest = --answer-shape cannot be used with --mode manifest, which is not given a delegate definition to hold an answer to a shape
 cli-max-rounds-needs-a-count = --max-rounds requires a whole number from 1 to { $most }
 cli-max-tokens-needs-a-count = --max-tokens requires a whole number of tokens, 1 or more
 cli-max-seconds-needs-a-count = --max-seconds requires a whole number of seconds, 1 or more

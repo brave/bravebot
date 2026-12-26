@@ -3443,6 +3443,9 @@ follows it, when the value has no `=`, an empty name or an empty path, when the 
 and when what it holds is not a shape the grammar reads. A name that matches no definition of the
 run is said once as a notice and sets nothing.
 
+The flag is also refused with `--mode manifest`, as `--output-schema` and `--agent` are, because a
+manifest run is not given a definition for the shape to hold an answer to.
+
 **Why.** A definition's own file declares a shape only where it is in the person's own
 `~/.bravebot/agents` ([delegation.md](delegation.md#DELEGATE-65)).
 A script that starts a run is the person's too, and has no other way to declare a shape for a
@@ -3451,6 +3454,7 @@ request, and no tool argument names it, so the planner cannot set or change a sh
 
 `verified-by: bravebot_cli::main::an_answer_shape_flag_names_a_definition_and_a_file`
 `verified-by: bravebot_cli::main::an_answer_shape_file_is_read_as_its_canonical_text_or_refused`
+`verified-by: bravebot_cli::main::a_manifest_run_is_refused_the_flags_it_cannot_take_in_order`
 `verified-by: bravebot_agent::turn::a_shape_from_the_command_line_makes_a_definition_answer_through_it`
 `verified-by: bravebot_cli::running::an_answer_shape_on_the_command_line_makes_a_definition_answer_once_through_it`
 `verified-by: bravebot_agent::turn::a_shape_from_the_command_line_replaces_the_shape_the_definition_file_declares`

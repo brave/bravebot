@@ -1265,6 +1265,7 @@ fn prepare_the_run(
             agent: agent.is_some(),
             advisor: advisor.is_some(),
             output_schema: output_schema.is_some(),
+            answer_shapes: !answer_shapes.is_empty(),
             goal: goal.is_some(),
         },
         &prompts,
@@ -7564,6 +7565,7 @@ mod tests {
                     agent: true,
                     advisor: true,
                     output_schema: true,
+                    answer_shapes: true,
                     goal: true,
                 },
                 &words,
@@ -7611,6 +7613,20 @@ mod tests {
         assert_eq!(
             first.as_deref(),
             Some(t!(cli_output_schema_not_with_a_manifest))
+        );
+        let first = manifest_conflict(
+            Mode::Manifest,
+            Given {
+                answer_shapes: true,
+                goal: true,
+                ..Given::default()
+            },
+            &words,
+            Some(&latest),
+        );
+        assert_eq!(
+            first.as_deref(),
+            Some(t!(cli_answer_shape_not_with_a_manifest))
         );
         let first = manifest_conflict(
             Mode::Manifest,
