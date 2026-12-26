@@ -682,7 +682,9 @@ sooner than the 15 second mid-frame deadline, which is the only other thing that
 A connection that ended for a reason a new one may fix is reopened: a network failure, a drop, a silent
 server, a session that reached its time limit, and a close with a code that is not one of 1002, 1003, 1007,
 1008, 1009, 1010, 1015 or 3000 to 4999. Those codes say the request was wrong or is refused, so another
-connection would be refused the same way, and the session stops with the code shown. Each attempt waits
+connection would be refused the same way, and the session stops with the code shown. A frame the server
+sends that RFC 6455 does not allow ([NET-16](#NET-16)) is a protocol error and is not reopened for the same
+reason: the session stops with the cause shown. Each attempt waits
 1, 2, 4 and 8 seconds, and a stop typed while waiting ends the session at once and makes no further attempt.
 The attempts are counted again once a connection has stayed up for 30 seconds, so a server that accepts a
 connection and closes it at once is tried a bounded number of times. The new connection is a new mint request
@@ -722,9 +724,82 @@ new session does not speak before the person does.
 `verified-by: bravebot_voice::session::the_attempt_count_starts_again_after_a_connection_stays_up`
 `verified-by: bravebot_voice::session::a_connection_that_drops_at_once_each_time_is_still_limited`
 `verified-by: bravebot_voice::session::only_closes_that_a_new_connection_may_fix_are_recoverable`
+`verified-by: bravebot_voice::realtime_e2e::a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_not_reopened`
 `verified-by: bravebot_voice::realtime_e2e::a_server_close_is_shown_with_its_code_and_reason_and_is_answered`
 `verified-by: bravebot_voice::realtime_e2e::an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close`
 `verified-by: bravebot_voice::realtime_e2e::a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_new_session`
+
+<a id="NET-16"></a>
+### NET-16: a frame that RFC 6455 does not allow ends the connection
+
+A WebSocket frame is refused, and the connection closed with an error that names the cause, when it
+sets any of the three reserved bits (no extension is negotiated), when it uses an opcode that RFC 6455
+reserves (3 to 7 and 11 to 15, [section 5.2](https://www.rfc-editor.org/rfc/rfc6455#section-5.2)),
+when a client reads a frame the
+server masked, when the stand-in server reads a frame a client did not mask
+([RFC 6455 section 5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.1)), when a control frame is
+fragmented, or when a control frame states a payload longer than 125 bytes. These are decided from the
+two header bytes, so the length such a frame states is never read, allocated or waited for. A text or
+binary frame that begins while a fragmented message is open, and a continuation frame with no message
+open, are refused the same way. The stand-in server keeps reading the masked frames a client sends.
+
+The refusal is `WsError::Protocol`, a variant of its own and not `WsError::Io`, with the text
+`WebSocket protocol error: <cause>`. The voice connection reads it as `VoiceError::Protocol`, which is
+not recoverable ([NET-15](#NET-15)): a new connection to the same server would be refused the same
+way, so the session ends with the cause shown and is not reopened. Any other read failure is a
+network error and is reopened. The voice reader chooses by the variant and never by the error text.
+
+A message is held to 4 MiB (`MAX_MESSAGE_BYTES`) by default, below the 16 MiB (`MAX_FRAME_BYTES`) hard
+limit of one frame. `WebSocket::set_max_message_bytes` sets the cap for one connection and lowers any
+value above 16 MiB to 16 MiB. A text or binary frame whose stated length would take the message past
+the cap, counting the fragments already held, is refused from its header, before any of its payload
+is allocated or read, and a fragment is appended only after the sum is checked, both with
+`bravebot_core::paging::within`. A message of exactly the cap is read. A payload is read in pieces of
+at most 64 KiB, so a frame that states 15 MiB and sends nothing allocates one piece. The voice
+connection uses the default.
+
+The HTTP head of the handshake is read a byte at a time, never past `\r\n\r\n`, within one deadline
+for the whole head, `HANDSHAKE_HEAD_DEADLINE` (15 seconds, the same as `MID_FRAME_DEADLINE` and
+`WRITE_DEADLINE`, since no handshake constant existed), started at the first read and checked after
+each. The socket's read timeout restarts at every byte, so a peer that sends a byte inside it would
+otherwise hold the handshake until 32 KiB had arrived. A head that is not complete at the deadline
+is refused with an error that says so. For a `wss://` target the whole client handshake has one more
+bound, `HANDSHAKE_DEADLINE` (15 seconds), that covers the TLS handshake, the upgrade request and the
+head of the answer. It is enforced on the socket: a timer thread shuts the connection down at the
+deadline, because a TLS read keeps reading until a record is whole and the socket's read timeout
+restarts at each read, so a peer that sends a byte now and then would never let control reach a
+check between reads. The refusal says the handshake was not complete within the deadline. A handshake
+that finishes first is not cut off. The client, the proxy's answer to CONNECT and the stand-in
+server's `accept_loopback` all read a head with `read_http_head`. A 101 answer is accepted only
+with the right `Sec-WebSocket-Accept`, `Upgrade: websocket` and a `Connection` header that lists
+`upgrade` ([RFC 6455 section 4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1)). Header
+names, the `Upgrade` value and the `Connection` tokens are compared without case, and `Connection`
+is a comma separated list.
+
+**Why.** A peer that sends a frame no conforming peer sends has left the byte stream in a state the
+reader cannot interpret, and the length it states comes from outside. Reading on would give it a
+chosen allocation or a wait, and joining the frames into a message would pass off what is not one.
+
+`verified-by: bravebot_net::websocket::a_frame_the_peer_may_not_send_is_refused_from_its_header`
+`verified-by: bravebot_net::websocket::a_frame_sequence_that_breaks_the_protocol_ends_the_session_and_closes_the_socket`
+`verified-by: bravebot_net::websocket::a_protocol_violation_is_its_own_error_and_reads_as_before`
+`verified-by: bravebot_net::websocket::a_wss_peer_that_dribbles_a_tls_record_is_cut_off_at_the_handshake_deadline`
+`verified-by: bravebot_net::websocket::a_handshake_that_finishes_in_time_leaves_the_socket_open`
+`verified-by: bravebot_voice::realtime_e2e::a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_not_reopened`
+`verified-by: bravebot_net::websocket::a_fragmented_message_with_a_ping_between_its_fragments_is_read_whole`
+`verified-by: bravebot_net::websocket::a_binary_message_in_three_fragments_is_joined_with_a_ping_between_them_answered`
+`verified-by: bravebot_net::websocket::a_character_split_across_text_fragments_is_decoded_after_the_fragments_are_joined`
+`verified-by: bravebot_net::websocket::a_wss_connection_to_a_tls_server_it_trusts_carries_frames_both_ways`
+`verified-by: bravebot_net::websocket::a_wss_connection_to_a_certificate_it_does_not_trust_is_refused_before_the_upgrade`
+`verified-by: bravebot_net::websocket::the_stand_in_server_reads_a_masked_client_frame_and_refuses_an_unmasked_one`
+`verified-by: bravebot_net::websocket::a_frame_that_states_more_than_the_message_may_hold_is_refused_before_its_payload_is_read`
+`verified-by: bravebot_net::websocket::fragments_whose_sum_is_over_the_message_cap_are_refused_at_the_one_that_crosses_it`
+`verified-by: bravebot_net::websocket::a_message_of_exactly_the_cap_is_read`
+`verified-by: bravebot_net::websocket::the_message_cap_setter_is_clamped_to_the_frame_limit`
+`verified-by: bravebot_net::websocket::a_payload_is_read_in_pieces_that_grow_with_what_arrived`
+`verified-by: bravebot_net::websocket::a_head_that_dribbles_in_past_the_deadline_is_refused_and_one_in_time_is_read_to_its_end`
+`verified-by: bravebot_net::websocket::a_101_without_upgrade_websocket_and_connection_upgrade_is_refused`
+`verified-by: bravebot_net::websocket::the_client_refuses_an_upgrade_answered_without_a_connection_header`
 
 ## Known costs
 

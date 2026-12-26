@@ -2,7 +2,8 @@
 //! 1. Full TCP + RFC 6455 WebSocket round-trip through `OpenAiRealtime` and `VoiceHandle`
 //!    (upgrade headers, `session.update`, mic PCM16 upload, assistant audio playback, user and
 //!    assistant transcripts, barge-in `response.cancel`, and `run_task` delegation + tool output).
-//! 2. Native `CpalAudio::open()` device lifecycle smoke test (runs when audio devices are present).
+//! 2. Native audio: `NativeAudio::open()` against the real default devices (an ignored test, since it
+//!    opens the microphone), and the headless `NullAudio` and error text (always run).
 
 #![allow(clippy::unwrap_used, reason = "integration tests unwrap fixture setup")]
 
@@ -10,7 +11,7 @@ use bravebot_config::Secret;
 use bravebot_core::event::{Event, NullSink, RecordingSink};
 use bravebot_core::permissions::{Anchors, Permissions};
 use bravebot_net::websocket::{WebSocket, WsMessage};
-use bravebot_voice::audio::{AudioIO, CpalAudio, NullAudio};
+use bravebot_voice::audio::{AudioError, AudioIO, NativeAudio, NullAudio, SAMPLE_RATE};
 use bravebot_voice::config::{VoiceConfig, VoiceProviderKind};
 use bravebot_voice::openai::{
     OpenAiRealtime, RUN_TASK_TOOL_NAME, decode_pcm16_base64, encode_pcm16_base64,
@@ -958,6 +959,76 @@ fn an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close() {
     assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
 }
 
+/// A server that sends a frame RFC 6455 does not allow ends the session with an error that names
+/// the violation, and the session is not reopened: a new connection to the same server would be
+/// refused the same way. The frame is a text frame with the first reserved bit set, written
+/// straight to the socket. An implementation that reports every read failure as a network error
+/// reconnects, so the server sees a second mint request and the person sees no stop. `Stopped` is
+/// sent after any reconnect attempt, so the server checks for a second connection once the test has
+/// seen it, and then dials the listener itself to show that the check sees a connection.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_not_reopened() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stopped_tx, stopped_rx) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_first"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let mut raw = tcp.try_clone().unwrap();
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        read_text_frame(&mut ws);
+        raw.write_all(&[0xC1, 0x01, b'x']).unwrap();
+        raw.flush().unwrap();
+        stopped_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the test did not see the session stop");
+        // Any redial was made before `Stopped`, so one check settles it.
+        listener.set_nonblocking(true).unwrap();
+        let reopened = listener.accept().is_ok();
+        // The same check sees a connection when one is made.
+        let probe = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut check_sees_a_dial = false;
+        while Instant::now() < deadline && !check_sees_a_dial {
+            check_sees_a_dial = listener.accept().is_ok();
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(probe);
+        drop(ws);
+        (reopened, check_sees_a_dial)
+    });
+
+    let mut handle = VoiceHandle::start_live_backed_off(
+        config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        Permissions::default(),
+        NullSink,
+        || Ok(Box::new(NullAudio::default()) as Box<dyn AudioIO>),
+        Backoff {
+            delays: vec![Duration::from_millis(50); 2],
+            stable_after: Duration::from_secs(60),
+        },
+    );
+    let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Stopped));
+    stopped_tx.send(()).unwrap();
+    let (reopened, check_sees_a_dial) = server.join().unwrap();
+    handle.stop_and_join();
+
+    assert!(check_sees_a_dial, "the server's check did not see a dial");
+    assert!(!reopened, "the session dialed the server again");
+    assert!(!events.contains(&VoiceEvent::Reconnected), "{events:?}");
+    let shown = the_error_shown(&events);
+    assert!(shown.contains("protocol error"), "{shown}");
+    assert!(shown.contains("reserved bits"), "{shown}");
+    assert!(!shown.contains("network error"), "{shown}");
+    assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+}
+
 /// A dropped connection is reopened against the same endpoint, and what was said in the first
 /// session is sent into the second as conversation items, so the conversation goes on. The second
 /// connection is a new mint request and a new upgrade, both on the wire here.
@@ -1037,25 +1108,111 @@ fn a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_
     );
 }
 
-#[test]
-fn cpal_audio_smoke_or_graceful_no_device() {
-    match CpalAudio::open() {
-        Ok(mut audio) => {
-            let mut captured = Vec::new();
-            audio.drain_mic(&mut captured);
-            audio.queue_playback(&[0_i16; 240]);
-            audio.set_muted(true);
-            audio.clear_playback();
-            drop(audio);
+/// The text of an audio error says what failed, so a person reading a refused voice session knows
+/// whether to look at the microphone, the speaker or the system audio library.
+fn assert_names_its_cause(err: &AudioError) {
+    let text = err.to_string();
+    match err {
+        AudioError::NoInputDevice => assert!(text.contains("microphone"), "{text}"),
+        AudioError::NoOutputDevice => assert!(text.contains("speaker"), "{text}"),
+        AudioError::LibraryUnavailable(why) => {
+            assert!(
+                text.contains("audio library") && text.contains(why),
+                "{text}"
+            );
         }
-        Err(err) => {
-            // Headless CI machines without audio hardware return a clean AudioError.
-            let msg = err.to_string();
-            assert!(!msg.is_empty());
+        AudioError::DeviceLost(why) => {
+            assert!(
+                text.contains("stopped working") && text.contains(why),
+                "{text}"
+            );
         }
+        AudioError::Unsupported => assert!(text.contains("platform"), "{text}"),
+        AudioError::Config(why) => assert!(
+            text.contains("configuration") && text.contains(why),
+            "{text}"
+        ),
+        AudioError::Stream(why) => assert!(text.contains("stream") && text.contains(why), "{text}"),
     }
-    // NullAudio is always available as the headless fallback.
+}
+
+/// Opens the default microphone and speaker, so it asks for microphone permission where the
+/// system does, and is run by name with `--ignored`.
+///
+/// Rejects: a `queue_playback` that counts more than it was given, a `clear_playback` that leaves
+/// samples pending, a `drain_mic` that returns more than the capture cap, a device that reports a
+/// failure straight after the open, and an open that fails with an error that does not say why.
+#[test]
+#[ignore = "opens the real microphone"]
+fn native_audio_opens_the_default_devices_and_clears_what_it_queued() {
+    let mut audio = match NativeAudio::open() {
+        Ok(audio) => audio,
+        Err(err) => {
+            // A machine with no audio hardware refuses the open with an error naming the cause.
+            assert_names_its_cause(&err);
+            return;
+        }
+    };
+    let mut captured = Vec::new();
+    audio.drain_mic(&mut captured);
+    assert!(
+        captured.len() <= 4 * SAMPLE_RATE as usize,
+        "{}",
+        captured.len()
+    );
+
+    audio.queue_playback(&[0_i16; 240]);
+    assert!(
+        audio.pending_playback() <= 240,
+        "{}",
+        audio.pending_playback()
+    );
+
+    audio.set_muted(true);
+    audio.clear_playback();
+    // The device's own count is stored by its worker thread, so poll until it shows the clear.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while audio.pending_playback() != 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        audio.pending_playback(),
+        0,
+        "playback still pending after the clear"
+    );
+    assert_eq!(audio.failure(), None);
+}
+
+/// The headless fallback holds what it is given until it is cleared, and every audio error says
+/// what failed.
+///
+/// Rejects: a `NullAudio` that forgets queued samples or keeps them pending after a clear, one
+/// that returns microphone samples while muted, and an error whose text drops its cause.
+#[test]
+fn the_headless_audio_holds_queued_samples_until_cleared_and_errors_name_their_cause() {
     let mut null = NullAudio::default();
     null.queue_playback(&[1, 2, 3]);
     assert_eq!(null.played, vec![1, 2, 3]);
+    assert_eq!(null.pending_playback(), 3);
+    null.clear_playback();
+    assert_eq!(null.pending_playback(), 0);
+    assert_eq!(null.clear_count, 1);
+
+    null.mic_queue.extend([7, 8]);
+    null.set_muted(true);
+    let mut captured = Vec::new();
+    null.drain_mic(&mut captured);
+    assert!(captured.is_empty(), "{captured:?}");
+
+    for err in [
+        AudioError::NoInputDevice,
+        AudioError::NoOutputDevice,
+        AudioError::LibraryUnavailable("libasound.so.2: not found".into()),
+        AudioError::DeviceLost("unplugged".into()),
+        AudioError::Unsupported,
+        AudioError::Config("no 24 kHz format".into()),
+        AudioError::Stream("xrun".into()),
+    ] {
+        assert_names_its_cause(&err);
+    }
 }

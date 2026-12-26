@@ -62,6 +62,10 @@ type AudioQueueOutputCallback = unsafe extern "C" fn(
     in_buffer: *mut AudioQueueBuffer,
 );
 
+// SAFETY: Each declaration gives the argument and return types of the function of the same name
+// in `AudioToolbox/AudioQueue.h`: `OSStatus` is `i32`, `UInt32` is `u32`, `Boolean` is `u8`, and the
+// reference types are pointers. `AudioStreamBasicDescription` and `AudioQueueBuffer` are `repr(C)`
+// with the fields of the Apple structs in order. The callers state what each call relies on.
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
     fn AudioQueueNewInput(
@@ -127,6 +131,15 @@ fn release_in_flight(in_flight: &AtomicUsize, count: usize) {
     }
 }
 
+/// The input queue's callback, which CoreAudio calls on its own thread for each filled buffer.
+///
+/// # Safety
+///
+/// CoreAudio calls it, and nothing else may. `user_data` must be null or the pointer
+/// `MacOsAudio::open` passed to `AudioQueueNewInput`, which is the `Arc::into_raw` pointer of a
+/// `SharedState`, and must stay valid until `AudioQueueDispose` returns for the queue (see
+/// `dispose_queue_and_state`). `in_buffer` must be null or a buffer allocated for `in_aq` that
+/// CoreAudio hands to this call, whose `audio_data` holds `audio_data_byte_size` bytes.
 unsafe extern "C" fn input_callback(
     user_data: *mut c_void,
     in_aq: AudioQueueRef,
@@ -138,7 +151,9 @@ unsafe extern "C" fn input_callback(
     if user_data.is_null() || in_buffer.is_null() {
         return;
     }
-    // SAFETY: `user_data` is the `Arc::into_raw` pointer kept alive until `AudioQueueDispose` finishes in `Drop`.
+    // SAFETY: `user_data` is the non-null `Arc::into_raw` pointer of a `SharedState`, which this
+    // function's contract keeps valid until `AudioQueueDispose` returns. It is read as a shared
+    // reference only, and `SharedState` holds only a `Mutex` and atomics.
     let state = unsafe { &*(user_data as *const SharedState) };
     if state.stopping.load(Ordering::Relaxed) {
         return;
@@ -168,6 +183,17 @@ unsafe extern "C" fn input_callback(
     }
 }
 
+/// The output queue's callback, which CoreAudio calls on its own thread each time it returns a
+/// played buffer.
+///
+/// # Safety
+///
+/// CoreAudio calls it, and nothing else may. `user_data` must be null or the pointer
+/// `MacOsAudio::open` passed to `AudioQueueNewOutput`, which is the `Arc::into_raw` pointer of a
+/// `SharedState`, and must stay valid until `AudioQueueDispose` returns for the queue (see
+/// `dispose_queue_and_state`). `in_buffer` must be null or a buffer allocated for `in_aq` that
+/// CoreAudio hands to this call and does not touch until it is enqueued again, with `audio_data`
+/// writable for `audio_data_bytes_capacity` bytes.
 unsafe extern "C" fn output_callback(
     user_data: *mut c_void,
     in_aq: AudioQueueRef,
@@ -176,7 +202,9 @@ unsafe extern "C" fn output_callback(
     if user_data.is_null() || in_buffer.is_null() {
         return;
     }
-    // SAFETY: `user_data` is the `Arc::into_raw` pointer kept alive until `AudioQueueDispose` finishes in `Drop`.
+    // SAFETY: `user_data` is the non-null `Arc::into_raw` pointer of a `SharedState`, which this
+    // function's contract keeps valid until `AudioQueueDispose` returns. It is read as a shared
+    // reference only, and `SharedState` holds only a `Mutex` and atomics.
     let state = unsafe { &*(user_data as *const SharedState) };
     if state.stopping.load(Ordering::Relaxed) {
         return;
@@ -227,13 +255,28 @@ pub(crate) struct MacOsAudio {
     state: Arc<SharedState>,
     in_queue: AudioQueueRef,
     out_queue: AudioQueueRef,
-    /// Raw pointer kept alive until both queues are disposed in `Drop`.
+    /// The `Arc::into_raw` pointer of a second reference to `state`, which the two queues' callbacks
+    /// read. It is released once, by `dispose_queue_and_state` in `Drop`, after both queues are
+    /// disposed.
     state_ptr: *const SharedState,
 }
 
-// SAFETY: `AudioQueueRef` handles are thread-safe Apple opaque pointers managed exclusively by `MacOsAudio`.
+// SAFETY: The raw pointers are the only fields that are not `Send` already. `in_queue` and
+// `out_queue` are opaque `AudioQueueRef` handles, which Audio Queue Services accepts from any
+// thread, and only the owner of the `MacOsAudio` uses them (`clear_playback` through `&mut self` and
+// `Drop`), so no two threads use one at once. `state_ptr` is the `Arc::into_raw` pointer of a
+// `SharedState`, which is `Send` and `Sync` (a `Mutex` and atomics); it is only passed to
+// `Arc::from_raw` once, in `Drop`. `MacOsAudio` is not `Sync`.
 unsafe impl Send for MacOsAudio {}
 
+/// Dispose the queues that exist, then release the reference to the state that `open` leaked with
+/// `Arc::into_raw`.
+///
+/// Every `Arc::into_raw` in `open` is matched by exactly one call of this function. `open` calls it
+/// on each of its failure paths and then returns an error, so no `MacOsAudio` exists and its `Drop`
+/// never runs. On success `open` returns a `MacOsAudio`, whose `Drop` calls it once and which no
+/// other code calls. The queues are disposed first, synchronously, so the callbacks that read
+/// `state_ptr` have returned and cannot start again by the time the reference is released.
 fn dispose_queue_and_state(
     in_queue: Option<AudioQueueRef>,
     out_queue: Option<AudioQueueRef>,
@@ -259,7 +302,10 @@ fn dispose_queue_and_state(
             let _ = AudioQueueDispose(q, 1);
         }
     }
-    // SAFETY: Both queues have been disposed synchronously, so no callback can dereference `state_ptr`.
+    // SAFETY: `state_ptr` came from `Arc::into_raw` in `open` and this function is the only caller
+    // that releases it, once per `open` (see above). Both queues have been disposed synchronously,
+    // so no callback can dereference `state_ptr` afterwards. A queue that `open` never created is
+    // `None` and has no callback.
     let arc = unsafe { Arc::from_raw(state_ptr) };
     drop(arc);
 }
@@ -430,6 +476,10 @@ impl AudioIO for MacOsAudio {
 
 impl Drop for MacOsAudio {
     fn drop(&mut self) {
+        // `stopping` makes a callback that is already running return early. Disposing both queues
+        // then waits for it, and releases `state_ptr` once. Only a `MacOsAudio` that `open`
+        // returned reaches this, and `open` has released `state_ptr` itself on every path that
+        // returns an error.
         self.state.stopping.store(true, Ordering::Relaxed);
         dispose_queue_and_state(Some(self.in_queue), Some(self.out_queue), self.state_ptr);
     }
