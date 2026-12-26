@@ -589,6 +589,32 @@ impl Served {
         ends.last().cloned().unwrap()
     }
 
+    /// Answer the `count`th question to run a line with an approval, once the turn has asked it.
+    /// The turn waits for the answer, so nothing else ends it.
+    fn approve_the_run(&mut self, count: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let asked = |chat: &Self| {
+            chat.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| e.name == "run.request")
+                .map(|e| e.data["request"].clone())
+                .collect::<Vec<_>>()
+        };
+        while asked(self).len() < count && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let asked = asked(self);
+        assert_eq!(asked.len(), count, "the run was not asked about: {asked:?}");
+        let session = self.handle.clone();
+        self.call(
+            "run.reply",
+            json!({"session": session, "request": asked[count - 1], "decision": "approve"}),
+        )
+        .unwrap();
+    }
+
     /// `session.goal.continue`, as the window sends it once a turn has ended.
     fn proceed(&mut self) -> Value {
         let request = Request::parse(
@@ -1249,12 +1275,9 @@ fn a_pull_request_created_in_one_desktop_turn_is_linked_by_a_command_of_the_next
     let stub = project.join("gh");
     std::fs::write(&stub, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let session = chat.handle.clone();
-    chat.call(
-        "session.mode",
-        json!({"session": session, "mode": "bypass"}),
-    )
-    .unwrap();
+    // The chat stays in ask mode and the test approves each run. In bypass mode the macOS runner
+    // refused the stub's profile (`sandbox-exec: data object length 93424 exceeds maximum
+    // (65535)`), so the stub never ran.
     let link = |chat: &Served| {
         let state = Arc::clone(&chat.bridge.open.get(&chat.handle).unwrap().state);
         let state = state.lock().unwrap();
@@ -1268,6 +1291,7 @@ fn a_pull_request_created_in_one_desktop_turn_is_linked_by_a_command_of_the_next
     };
 
     chat.send("open a pull request");
+    chat.approve_the_run(1);
     chat.ended(1);
     let after_the_first = link(&chat);
     assert_eq!(
@@ -1287,6 +1311,7 @@ fn a_pull_request_created_in_one_desktop_turn_is_linked_by_a_command_of_the_next
     );
 
     chat.send("look at it");
+    chat.approve_the_run(2);
     chat.ended(2);
     assert_eq!(
         link(&chat),
