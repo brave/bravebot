@@ -1769,9 +1769,9 @@ arrives at all.
   decoding, or holds nothing. A name
   that is not text refuses the send. So which of the sender's own written slots exist is a choice
   the steered planner can probe, one bit per id. A list of more than `MOST_TEAM_REFERENCES` (8) ids,
-  and a list that names an id twice, is refused whole, so the count of references a message hands over is
-  at most eight and the order of a message's references is the only choice left to the sender
-  beyond which slots it names. The total length of the fields the reader wrote
+  and a list that names an id twice, is refused whole, so a repeat is not the sender's to choose.
+  The sender still chooses which slots it names, how many (one to eight, a number the receiver's
+  frame states) and their order. The total length of the fields the reader wrote
   also decides the refusal for a message over the character bound of
   [DELEGATE-46](delegation.md#DELEGATE-46), which is a bit about the fields' lengths and not their
   words.

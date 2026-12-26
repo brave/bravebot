@@ -3434,10 +3434,11 @@ is typing or while a correction waits, so they need to know which lines went unr
   fallen context.** The gate that accepts a reference for a tool refuses such a context, because
   which reference a fallen planner names is untrusted and must not decide anything. The gate that
   accepts a reference for a message accepts it ([DELEGATE-45](#DELEGATE-45)). An attacker who steers
-  the sender can choose which of the sender's own slots is copied to a peer, and in what order, and
-  nothing else. A message names at most `MOST_TEAM_REFERENCES` (8) slots, each once
-  ([DELEGATE-46](#DELEGATE-46)), and a longer or repeating list is refused whole, so the count and
-  the repeats are not the sender's to choose. The
+  the sender can choose which of the sender's own slots is copied to a peer, how many of them (one
+  to eight), and in what order, and nothing else. A message names at most `MOST_TEAM_REFERENCES`
+  (8) slots, each once ([DELEGATE-46](#DELEGATE-46)), and a longer or repeating list is refused
+  whole, so the repeats are not the sender's to choose and the count is bounded. The count is still
+  the sender's choice, and the receiver's frame states it ([DELEGATE-44](#DELEGATE-44)). The
   copy keeps the slot's label, lands in the receiver's quarantine, and is never a destination, a
   path, a tool argument or a release. The receiver can only hand it to a processor. The cost is that
   a peer may be shown the name of a slot the attacker chose, and a processor the peer starts may read
