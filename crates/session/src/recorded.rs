@@ -807,6 +807,37 @@ mod tests {
         );
     }
 
+    /// Two names that differ only in a byte that is not UTF-8 stay two paths, and each keeps its
+    /// bytes, through both the record-to-confirmation mapping and the resolution of a word.
+    ///
+    /// Rejects: rendering a name lossily, which turns `tool-\xff` into `tool-\u{FFFD}` and makes
+    /// two different files share a confirmation.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_utf8_keeps_its_bytes_in_both_paths() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+        let raw = PathBuf::from(std::ffi::OsString::from_vec(b"tool-\xff.jsonl".to_vec()));
+        let replaced = PathBuf::from("tool-\u{FFFD}.jsonl");
+
+        let (raw_sidecar, replaced_sidecar) =
+            (confirmation_path(&raw), confirmation_path(&replaced));
+        let (raw_word, replaced_word) = (resolved(&raw), resolved(&replaced));
+
+        assert_eq!(
+            raw_sidecar.as_os_str().as_bytes(),
+            b"tool-\xff.confirm.json"
+        );
+        assert_eq!(
+            replaced_sidecar.as_os_str().as_bytes(),
+            "tool-\u{FFFD}.confirm.json".as_bytes()
+        );
+        assert_ne!(raw_sidecar, replaced_sidecar);
+        assert_eq!(raw_word, raw);
+        assert_eq!(replaced_word, replaced);
+        assert_ne!(raw_word, replaced_word);
+    }
+
     /// A text with no `workers` line, or one whose count is zero, is not a record of a run.
     ///
     /// Rejects: treating any text as a record.

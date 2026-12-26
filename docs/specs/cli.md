@@ -3473,6 +3473,7 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_session::recorded::the_model_is_the_set_of_models_the_delegates_ran_on`
 `verified-by: bravebot_session::recorded::a_typed_word_is_stored_as_typed_or_refused`
 `verified-by: bravebot_session::recorded::the_confirmation_file_holds_only_what_was_typed`
+`verified-by: bravebot_session::recorded::a_name_that_is_not_utf8_keeps_its_bytes_in_both_paths`
 `verified-by: bravebot_cli::confirm::each_part_is_read_once_and_a_finished_run_needs_its_time`
 `verified-by: bravebot_cli::running::stats_compare_reads_recorded_swarm_runs_the_person_confirmed`
 `verified-by: bravebot_cli::running::stats_confirm_writes_only_what_the_person_typed_beside_the_record`

@@ -35658,6 +35658,21 @@ fn stats_confirm_and_compare_take_a_run_by_the_id_that_names_it_in_swarm_runs() 
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert_eq!(stdout, "");
     }
+    let (_, refusal) = said(&stats(&[
+        "compare",
+        five_id,
+        twenty_id,
+        "--baseline",
+        five_id,
+    ]));
+    assert!(
+        refusal.contains("is not the record of a swarm run"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("records cannot be mixed with a file of runs"),
+        "{refusal}"
+    );
     assert_eq!(
         std::fs::read(&sidecar).expect("the sidecar"),
         before,

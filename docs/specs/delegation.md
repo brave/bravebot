@@ -3196,10 +3196,13 @@ next across the whole file. The kinds are:
   unstated. The planner's requests are not in the file. `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
   paid for, `compaction`, `processor`, `check`, `server`, `advisor` or `image`. A line with no
-  `purpose` is a round reply. A line is written when the request was counted, so the sum of `tokens`
-  over the `request` lines whose `at_ms` is no later than a time is the delegate's usage up to it.
-  A delegate's own child's totals, which the parent adds to its account, are written in the
-  child's lines only, and a request is written once, by the delegate whose context paid for it.
+  `purpose` is a round reply. A line is written when the request was counted, so for a delegate
+  whose `request` lines all hold counts, the sum of `tokens` over the `request` lines whose `at_ms`
+  is no later than a time is the delegate's usage up to it. A delegate with a `request` line that
+  holds no counts has no usage figure, because the account adds an estimate for that request that
+  the line does not hold. A delegate's own child's totals, which the parent adds to its account,
+  are written in the child's lines only, and a request is written once, by the delegate whose
+  context paid for it.
   Only a round reply is paired with an `answer` line.
 - `answer`: `delegate`, `round`, `label`, `text`, `tool_calls`, `reference` and `calls`.
 
