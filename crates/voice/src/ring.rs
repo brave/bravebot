@@ -173,7 +173,9 @@ impl SampleRing {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
     use std::thread;
+    use std::time::{Duration, Instant};
 
     fn read_all(ring: &SampleRing) -> Vec<i16> {
         let mut out = Vec::new();
@@ -305,12 +307,23 @@ mod tests {
     #[test]
     fn a_writer_and_a_reader_on_two_threads_lose_and_repeat_nothing() {
         const TOTAL: usize = 200_000;
+        let limit = Duration::from_secs(10);
         let ring = Arc::new(SampleRing::new(64));
+        let stop = Arc::new(AtomicBool::new(false));
         let writer = {
             let ring = Arc::clone(&ring);
+            let stop = Arc::clone(&stop);
             thread::spawn(move || {
+                let deadline = Instant::now() + limit;
                 let mut next = 0usize;
                 while next < TOTAL {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "the writer stopped at {next} of {TOTAL} samples after {limit:?}"
+                    );
                     let end = (next + 7).min(TOTAL);
                     let chunk: Vec<i16> = (next..end)
                         .map(|n| i16::try_from(n % 30_000).unwrap_or(0))
@@ -320,9 +333,14 @@ mod tests {
                 }
             })
         };
+        let deadline = Instant::now() + limit;
         let mut seen = 0usize;
         let mut out = [0i16; 5];
         while seen < TOTAL {
+            if Instant::now() >= deadline {
+                stop.store(true, Ordering::Relaxed);
+                panic!("the reader saw {seen} of {TOTAL} samples after {limit:?}");
+            }
             let count = ring.pop_into(&mut out);
             for sample in &out[..count] {
                 assert_eq!(*sample, i16::try_from(seen % 30_000).unwrap_or(0), "{seen}");

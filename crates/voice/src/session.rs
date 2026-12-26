@@ -1569,6 +1569,57 @@ mod tests {
         );
     }
 
+    /// With half duplex on, microphone audio captured after the reply has ended, while the speaker
+    /// still plays what was queued, is not sent to the provider.
+    ///
+    /// Rejects a gate that looks only at the state, which opens the microphone as soon as the
+    /// provider reports the reply done, while the speaker is still playing its tail.
+    #[test]
+    fn half_duplex_withholds_the_microphone_while_queued_playback_remains() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mic = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with_half_duplex(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([
+                    created("r1"),
+                    audio("r1", "item_1", 64),
+                    ProviderEvent::AssistantAudioDone,
+                ]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(EchoAudio {
+                mic: Arc::clone(&mic),
+                queued: 0,
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            true,
+        );
+        let events = drain_until(&handle, |e| {
+            *e == VoiceEvent::StateChanged(VoiceState::Listening)
+        });
+        assert!(
+            events.contains(&VoiceEvent::StateChanged(VoiceState::Speaking))
+                && events.last() == Some(&VoiceEvent::StateChanged(VoiceState::Listening)),
+            "the session did not go from Speaking to Listening: {events:?}"
+        );
+        mic.lock().unwrap().extend([5_i16; 64]);
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        handle.stop_and_join();
+        let reached = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, ClientCommand::SendAudio(samples) if samples.len() == 64));
+        assert!(
+            !reached,
+            "the microphone was sent while queued playback remained"
+        );
+    }
+
     /// A `remain_silent` call is answered with one function call output and nothing else: no
     /// request for a spoken reply, no status sentence and no delegated task.
     ///
