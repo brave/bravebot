@@ -963,11 +963,15 @@ fn an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close() {
 /// the violation, and the session is not reopened: a new connection to the same server would be
 /// refused the same way. The frame is a text frame with the first reserved bit set, written
 /// straight to the socket. An implementation that reports every read failure as a network error
-/// reconnects, so the server sees a second mint request and the person sees no stop.
+/// reconnects, so the server sees a second mint request and the person sees no stop. `Stopped` is
+/// sent after any reconnect attempt, so the server checks for a second connection once the test has
+/// seen it, and then dials the listener itself to show that the check sees a connection.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_not_reopened() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let (stopped_tx, stopped_rx) = std::sync::mpsc::channel::<()>();
     let server = thread::spawn(move || {
         serve_mint(
             &listener,
@@ -981,16 +985,23 @@ fn a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_no
         read_text_frame(&mut ws);
         raw.write_all(&[0xC1, 0x01, b'x']).unwrap();
         raw.flush().unwrap();
-        // A reopened session would dial again within the backoff, which is 50 milliseconds.
+        stopped_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the test did not see the session stop");
+        // Any redial was made before `Stopped`, so one check settles it.
         listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let mut reopened = false;
-        while Instant::now() < deadline && !reopened {
-            reopened = listener.accept().is_ok();
-            thread::sleep(Duration::from_millis(10));
+        let reopened = listener.accept().is_ok();
+        // The same check sees a connection when one is made.
+        let probe = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut check_sees_a_dial = false;
+        while Instant::now() < deadline && !check_sees_a_dial {
+            check_sees_a_dial = listener.accept().is_ok();
+            thread::sleep(Duration::from_millis(5));
         }
+        drop(probe);
         drop(ws);
-        reopened
+        (reopened, check_sees_a_dial)
     });
 
     let mut handle = VoiceHandle::start_live_backed_off(
@@ -1004,9 +1015,11 @@ fn a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_no
         },
     );
     let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Stopped));
-    let reopened = server.join().unwrap();
+    stopped_tx.send(()).unwrap();
+    let (reopened, check_sees_a_dial) = server.join().unwrap();
     handle.stop_and_join();
 
+    assert!(check_sees_a_dial, "the server's check did not see a dial");
     assert!(!reopened, "the session dialed the server again");
     assert!(!events.contains(&VoiceEvent::Reconnected), "{events:?}");
     let shown = the_error_shown(&events);
