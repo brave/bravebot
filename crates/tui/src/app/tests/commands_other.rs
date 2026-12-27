@@ -1302,6 +1302,7 @@ fn a_later_settle_with_a_distrusted_file_refuses_what_an_earlier_one_vouched_for
 /// so a session killed during a call keeps what was said. Rejects a pass that leaves the lines in
 /// the queue, which the queue's own tests and `Handle::add_voice`'s do not show.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_pass_of_the_loop_writes_the_queued_voice_lines_to_the_record() {
     if !crate::test_profile::in_isolated_profile() {
         return;

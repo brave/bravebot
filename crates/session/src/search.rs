@@ -410,6 +410,7 @@ mod tests {
     /// draws those words, and not by a call's start or stop, which have none. Rejects a search
     /// that reads only the conversation.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn what_was_said_on_a_voice_call_is_searched() {
         let mut value: serde_json::Value =
             serde_json::from_str(&record(None, Vec::new())).expect("json");
@@ -1021,6 +1022,7 @@ mod tests {
     /// SESSION-33: an index entry built before voice words were searched is rebuilt, so a session
     /// saved earlier is found by what was said on its calls. Rejects an unraised `INDEX_VERSION`.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_entry_built_before_voice_was_searched_is_rebuilt_to_include_it() {
         if !crate::test_profile::in_isolated_profile() {
             return;

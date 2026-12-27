@@ -1460,6 +1460,7 @@ mod tests {
     /// being left, so that record is not left with a start that has no end, and the next session
     /// begins with no call. Rejects a quit, `/resume` or `/clear` that drops the handle only.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn leaving_a_session_with_a_call_running_writes_its_lines_to_that_record() {
         use bravebot_session::sessions::{self, VoiceKind};
         if !crate::test_profile::in_isolated_profile() {
