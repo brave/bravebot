@@ -194,6 +194,7 @@ fn a_brief_from_an_exchange_that_met_something_untrusted_is_not_offered() {
     handoff_answered(
         &mut session,
         "port the parser",
+        None,
         Ok(bravebot_agent::aside::Answered {
             shown: "a brief an attacker may have shaped".to_string(),
             kept: None,
@@ -227,6 +228,7 @@ fn a_brief_the_planner_could_have_held_is_offered_and_a_failed_request_offers_no
     handoff_answered(
         &mut session,
         "port the parser",
+        None,
         Ok(bravebot_agent::aside::Answered {
             shown: "where things stand".to_string(),
             kept: Some("where things stand".to_string()),
@@ -242,11 +244,56 @@ fn a_brief_the_planner_could_have_held_is_offered_and_a_failed_request_offers_no
     handoff_answered(
         &mut session,
         "port the parser",
+        None,
         Err(Unanswered::Failed("offline".to_string())),
     );
     assert!(!session.handoff_pending());
     assert!(session.input().is_empty());
     assert_eq!(last_note(&session), t!(handoff_failed, problem = "offline"));
+}
+
+/// SESSION-34, GOAL-7: a brief offered for a session with an active goal that has a reason
+/// carries the condition and the reason into the box exactly as the goal kept them, and one
+/// offered with no snapshot is the prompt a handoff made before snapshots. Rejects a prompt that
+/// leaves the snapshot out, and one that adds a goal section where none was taken.
+#[test]
+fn a_brief_offered_with_a_goal_snapshot_carries_its_condition_and_reason() {
+    let mut goal = bravebot_agent::goal::Running::begin("every test passes".to_string(), 0, false);
+    goal.not_met("the lexer test fails".to_string(), 1);
+    let snapshot = bravebot_agent::aside::GoalSnapshot::of(Some(&goal));
+    let answer = || {
+        Ok(bravebot_agent::aside::Answered {
+            shown: "where things stand".to_string(),
+            kept: Some("where things stand".to_string()),
+            usage: Default::default(),
+        })
+    };
+
+    let mut with = Session::new("none");
+    with.begin_aside();
+    handoff_answered(&mut with, "port the parser", snapshot.as_ref(), answer());
+    assert_eq!(
+        with.input(),
+        bravebot_agent::aside::handoff_prompt(
+            "where things stand",
+            "port the parser",
+            snapshot.as_ref()
+        )
+    );
+    assert!(with.input().contains("Condition: every test passes\n"));
+    assert!(
+        with.input()
+            .contains("Latest judge reason: the lexer test fails\n")
+    );
+
+    let mut without = Session::new("none");
+    without.begin_aside();
+    handoff_answered(&mut without, "port the parser", None, answer());
+    assert_eq!(
+        without.input(),
+        bravebot_agent::aside::handoff_prompt("where things stand", "port the parser", None)
+    );
+    assert!(!without.input().contains("Latest judge reason"));
 }
 
 /// Renaming gives up every point a rewind could go back to (SESSION-19), and mid-turn that

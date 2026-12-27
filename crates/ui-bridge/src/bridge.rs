@@ -3238,6 +3238,14 @@ impl Bridge {
         let open = ready_session(&self.open, &handle)?;
 
         let state = Arc::clone(&open.state);
+        // Owned copies of the goal's condition and latest reason, taken before the request so that
+        // what crosses is what the chat held when the person asked (SESSION-34, GOAL-7). The slot
+        // is only read.
+        let snapshot = open
+            .goal
+            .lock()
+            .ok()
+            .and_then(|slot| bravebot_agent::aside::GoalSnapshot::of(slot.running.as_ref()));
         // Taken here, on the thread that holds the state, because a conversation is not `Clone`
         // and what crosses to the worker is the request and not the exchange.
         let (asking, account, trust) = {
@@ -3275,7 +3283,8 @@ impl Bridge {
                 |_written| {},
                 &cancel,
             );
-            let (event, tokens) = crate::handoff::settle(done, &goal, cancel.is_cancelled());
+            let (event, tokens) =
+                crate::handoff::settle(done, &goal, snapshot.as_ref(), cancel.is_cancelled());
             // Charged as the terminal charges an aside: the request was made and spent what it
             // spent, whether or not the brief is offered.
             if tokens > 0

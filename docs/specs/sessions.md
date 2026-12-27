@@ -1957,8 +1957,19 @@ edits it. Enter then starts a new session, as `/clear` does, whose first prompt 
 then; Escape, or emptying the box, drops it, and a prompt typed afterwards is an ordinary prompt.
 The prompt is sent as a line the person typed, because they read and approved it.
 
+Where the session has a goal ([GOAL-7](goal.md#GOAL-7)) that the judge has given a reason for, the
+driver adds a snapshot of it between that sentence and the goal: a sentence saying the goal was
+copied and is not set in the new session, the condition exactly as typed and the latest reason
+exactly as kept. Both are copied before the request is made, and the goal's state (paused, stalled,
+rounds, idle count) is not changed. The snapshot is added whenever a reason exists, including an
+empty one, and is omitted with no goal and before the judge's first reason. A paused or stalled
+goal keeps both values and is snapshotted. A goal that spent its rounds is no longer set, so there
+is nothing to snapshot. The snapshot is prompt text the person reads and edits. It arms no goal in
+the new session, and the driver does not read the brief or the reason to decide whether to add it.
+
 The new record holds the id of the session it came from, which the Sessions screen shows in the
-details; the source's record is not touched and is still resumable. Only the brief crosses. File
+details; the source's record is not touched and is still resumable. Only the brief, and the goal
+snapshot above where there is one, cross. File
 decisions, standing permissions, the trust map, the directories opened and the quarantine are not
 carried, so the new session asks again as after `/clear`. The command is refused, with a line
 saying why and nothing requested, with no goal, and before a turn has ended, because there is no
@@ -1983,6 +1994,12 @@ stay behind because they were given for work that the brief describes only in wo
 
 `verified-by: bravebot_agent::aside::a_handoff_asks_for_a_brief_for_the_goal_over_the_exchange`
 `verified-by: bravebot_agent::aside::the_handed_off_prompt_holds_the_brief_the_notice_and_the_goal_in_that_order`
+`verified-by: bravebot_agent::aside::the_condition_and_latest_reason_cross_exactly_and_before_the_next_goal`
+`verified-by: bravebot_agent::aside::no_snapshot_is_made_without_a_goal_or_without_a_reason_and_the_prompt_is_unchanged`
+`verified-by: bravebot_agent::aside::an_empty_reason_is_carried_as_the_reason`
+`verified-by: bravebot_agent::aside::a_paused_or_stalled_goal_is_snapshotted_and_left_as_it_was`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_brief_offered_with_a_goal_snapshot_carries_its_condition_and_reason`
+`verified-by: bravebot_ui_bridge::handoff::the_window_gets_the_snapshot_only_with_a_brief_that_is_offered`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::the_handoff_command_carries_its_goal_and_is_not_sent_as_a_prompt`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::enter_on_a_proposed_brief_starts_a_session_from_the_edited_text`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_prompt_typed_after_the_brief_was_wiped_out_is_sent_as_a_prompt`
