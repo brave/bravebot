@@ -2690,8 +2690,12 @@ The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: 
 `verified-by: bravebot_session::sessions::voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save`
 `verified-by: bravebot_session::sessions::voice_lines_of_a_session_with_no_record_yet_write_a_first_record`
 `verified-by: bravebot_session::sessions::a_fork_carries_the_voice_lines`
+`verified-by: bravebot_session::sessions::a_resumed_voice_only_session_is_named_by_its_first_prompt`
 `verified-by: bravebot_session::sessions::a_record_from_before_voice_lines_reads_as_having_none`
 `verified-by: bravebot_tui::state::voice::replay_shows_stored_voice_lines_as_voice_entries_and_not_as_conversation`
 `verified-by: bravebot_tui::state::voice::queued_voice_lines_are_taken_once_in_arrival_order`
 `verified-by: bravebot_tui::app::voice::starting_voice_and_the_worker_ending_queue_a_start_and_a_stop_line`
 `verified-by: bravebot_tui::app::voice::stopping_voice_queues_a_stop_line_with_the_provider_session_id`
+`verified-by: bravebot_tui::app::tests::commands_other::resuming_with_a_call_running_writes_the_call_to_the_record_left`
+`verified-by: bravebot_tui::sessions_screen_tests::leaving_for_a_task_of_another_directory_writes_the_running_call_to_this_record`
+`verified-by: bravebot_tui::app::tests::instructions::voice_lines_queued_before_a_turn_are_written_to_the_record_by_the_turn_loop`

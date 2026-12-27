@@ -3226,7 +3226,12 @@ impl Handle {
             project: project.to_path_buf(),
             started: record.started,
             branch: branch_of(project),
-            title: record.title.clone(),
+            // The placeholder a record with no prompt is titled with does not name the session,
+            // so the first prompt typed after a resume still does (SESSION-4).
+            title: match record.turns == 0 && record.title == title_from("") {
+                true => String::new(),
+                false => record.title.clone(),
+            },
             issue: record.issue.clone(),
             pull_request: record.pull_request.clone(),
             handed_off_from: record.handed_off_from.clone(),
@@ -12544,6 +12549,34 @@ mod tests {
         let record = load(&root, handle.id()).ok_or("a record with the lines")?;
         assert_eq!(record.voice.len(), 3);
         assert_eq!(record.voice[2].text, "hi");
+        Ok(())
+    }
+
+    /// SESSION-4, SESSION-44: a session that only talked is titled with a placeholder in its
+    /// record, and the placeholder does not name it once it is resumed, so the first prompt typed
+    /// afterwards does. Rejects a resumed handle that loads the placeholder as its title.
+    #[test]
+    fn a_resumed_voice_only_session_is_named_by_its_first_prompt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-title");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::User, "hello", None)]);
+        let record = load(&root, handle.id()).ok_or("a record with the lines")?;
+        assert_eq!(record.title, "untitled");
+        drop(handle);
+
+        let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+            .ok()
+            .ok_or("the record is free")?;
+        assert!(resumed.title().is_empty());
+        save_a_turn_session(&mut resumed);
+
+        assert_eq!(resumed.title(), "what do the specs say");
+        let after = load(&root, resumed.id()).ok_or("the saved record")?;
+        assert_eq!(after.title, "what do the specs say");
         Ok(())
     }
 

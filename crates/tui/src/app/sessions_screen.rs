@@ -449,6 +449,7 @@ impl Held<'_> {
             if !self.reachable(&task.directory) {
                 return None;
             }
+            super::voice::end_voice_into(self.session, self.stored);
             return Some(Ended::Open(Elsewhere {
                 directory: task.directory.clone(),
                 how: How::Attach(task.id.clone()),
@@ -466,6 +467,7 @@ impl Held<'_> {
             if !self.reachable(&task.directory) {
                 return None;
             }
+            super::voice::end_voice_into(self.session, self.stored);
             return Some(Ended::Open(Elsewhere {
                 directory: task.directory.clone(),
                 how: How::Resume(task.id.clone()),
@@ -497,6 +499,7 @@ impl Held<'_> {
             if !self.reachable(&task.directory) {
                 return None;
             }
+            super::voice::end_voice_into(self.session, self.stored);
             return Some(Ended::Open(Elsewhere {
                 directory: task.directory.clone(),
                 how: How::Fork(task.id.clone()),
@@ -534,6 +537,7 @@ impl Held<'_> {
         if !self.reachable(&directory) {
             return Some(None);
         }
+        super::voice::end_voice_into(self.session, self.stored);
         Some(Some(Ended::Open(Elsewhere {
             directory,
             how: How::Fresh,

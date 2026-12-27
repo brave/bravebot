@@ -524,6 +524,35 @@ pub(super) fn say_typed_to_voice(session: &Session, prompt: &str, wrote: super::
 /// part of a reply still playing. A call still connecting is detached after this.
 const STOP_DRAIN: Duration = Duration::from_millis(500);
 
+/// Start a call from `session` to a listener on this machine, with no sound device, so a test of
+/// another module can leave a session with a call running. The listener is returned and has to be
+/// kept while the call is used.
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+pub(super) fn begin_voice_with_no_sound_device(session: &mut Session) -> std::net::TcpListener {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+    let port = listener.local_addr().expect("an address").port();
+    let voice_config = bravebot_voice::VoiceConfig {
+        provider: bravebot_voice::VoiceProviderKind::OpenAiRealtime,
+        endpoint: format!("ws://127.0.0.1:{port}/realtime"),
+        model: "gpt-realtime".to_string(),
+        voice: "alloy".to_string(),
+        transcription_model: "gpt-4o-mini-transcribe".to_string(),
+        api_key: bravebot_config::Secret::new("sk-tui-test-key"),
+        instructions: "delegate tools".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
+        input_device: None,
+        output_device: None,
+    };
+    begin_voice(session, voice_config, |config, rules, trail| {
+        VoiceHandle::start_live_with(config, rules, trail, || {
+            Ok(Box::new(bravebot_voice::NullAudio::default()) as Box<dyn bravebot_voice::AudioIO>)
+        })
+    });
+    listener
+}
+
 /// Stop an active voice-to-voice session.
 ///
 /// What the worker still sends after it is told to stop is kept: the heard part of a reply that

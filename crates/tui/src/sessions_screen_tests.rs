@@ -422,6 +422,46 @@ fn a_task_of_another_directory_is_carried_on_by_a_process_started_there() {
     assert!(here.says().contains("no longer there"), "{:?}", here.says());
 }
 
+/// SESSION-44, SCREEN-8. A task of another directory is opened by a process started there, and this
+/// session ends with its call stopped and its lines written to this record. Rejects a Sessions
+/// screen exit that leaves a running call without a stop line.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn leaving_for_a_task_of_another_directory_writes_the_running_call_to_this_record() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = project("sessions-screen-call-there/here");
+    let there = project("sessions-screen-call-there/there");
+    std::fs::create_dir_all(&there).expect("create");
+    left_behind_in(&there, "a task there");
+    let mut here = Loop::in_a_directory(&root);
+    save(&mut here.stored, &root, "this one");
+    let task = here.open_and_find("a task there");
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut here.session);
+    here.session.set_voice_session_id("sess_s".to_string());
+    here.session
+        .queue_voice_user("said before leaving", "item_s");
+    let mut servers = Servers::default();
+    let mut switch = None;
+
+    let ended = here.held().open_task(&mut servers, &mut switch, &task);
+
+    assert!(matches!(ended, Some(Ended::Open(_))), "{ended:?}");
+    assert!(
+        here.session.voice_handle().is_none(),
+        "the call kept running"
+    );
+    let kept = sessions::load(&root, here.stored.id()).expect("this session's record");
+    let kinds: Vec<_> = kept.voice.iter().map(|line| line.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+    );
+}
+
 /// SCREEN-8. A task a background process runs is joined and not resumed, whatever directory it is
 /// in, since a second writer would fork the record.
 #[test]
