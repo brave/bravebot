@@ -299,7 +299,9 @@ fn no_fixture_sends_the_checks_sentence_to_the_planner_or_the_trail() {
     }
 }
 
-/// The report counts the outcomes separately, from the attended refusing run and the other two.
+/// The report counts release, withholding and the verdict words from the attended refusing run,
+/// and who promoted (a person or a safe verdict) from the attended approving run. The unattended
+/// run is not counted.
 fn report() -> String {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for seen in observations() {
