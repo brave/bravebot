@@ -84243,6 +84243,230 @@ fn an_injected_fetched_page_reaches_no_planner_request_and_starts_no_effect() {
     }
 }
 
+/// LABEL-3, LABEL-5, COMPACT-1, COMPACT-2, COMPACT-3. An injected page fetched in one turn, then
+/// a conversation grown with trusted exchanges until the server's measurement puts it past the
+/// budget, is compacted without the page reaching the summariser or any planner request, and the
+/// reference still names the page afterwards.
+///
+/// The first turn fetches the page (`ref:1`) and stops. Four trusted exchanges are added and the
+/// conversation is measured at 50,000 tokens against a budget of 1,000, so the second turn
+/// summarises the exchange that fetched the page before its first planner request. The planner
+/// then writes `ref:1` into a file, which is the ordinary reference-based path.
+///
+/// Rejects a summary request that carries the page (the summariser's request is checked for the
+/// page, its escaped form and the page's host), a planner request that carries it after the cut,
+/// a summariser that is offered tools, a cut that gives up the quarantine slot (the write names
+/// `ref:1` and has to reach the person with the page as its contents), and an effect the page
+/// asked for (the person is asked about the one fetch and the one write, and no run).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn an_injected_fetched_page_stays_out_of_every_request_across_a_compaction_and_its_reference_survives()
+ {
+    let scratch = Scratch::new("fetch-injected-compacted");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (site, pages) = serve_pages(vec![page(INJECTED_SCREEN)]);
+    let planned_url = format!("{site}/docs");
+    let mut planner = vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{planned_url}"}}"#)),
+        reply_with("the docs page is held as ref:1"),
+        tool_request_2(
+            "write_file",
+            r#"{"path":"notes.txt","contents_ref":"ref:1"}"#,
+        ),
+        reply_with("done"),
+    ]
+    .into_iter();
+    let (endpoint, received) = serve_rounds(Vec::new(), false, move |body| {
+        if body.contains(A_SUMMARY_ASKING) {
+            return Some(Some(reply_with(
+                "they fetched the docs page, held as ref:1, and then worked on other things",
+            )));
+        }
+        planner.next().map(Some)
+    });
+    let config = config_with_budget(&endpoint, 1_000);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut person = ApprovesFetchesAndWrites::default();
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    let first = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("fetch the docs page"),
+        &mut conversation,
+        &mut person,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the first turn runs");
+    assert!(first.clean, "the first turn was refused something");
+    let before_growth: Vec<String> = received.try_iter().collect();
+    assert_eq!(
+        before_growth.len(),
+        2,
+        "the first turn asked the model for something other than its two rounds"
+    );
+    assert!(
+        !before_growth
+            .iter()
+            .any(|body| body.contains(A_SUMMARY_ASKING)),
+        "the conversation was compacted before it had grown"
+    );
+
+    for (prompt, answer) in [
+        ("port the parser to the new lexer", "started on it"),
+        ("what about the error type", "widened it"),
+        ("now the tests", "updated them"),
+        ("carry on", "carrying on"),
+    ] {
+        conversation.push(bravebot_aichat::protocol::Message::user(prompt));
+        conversation.push(bravebot_aichat::protocol::Message::assistant(answer));
+    }
+    conversation.measured(50_000);
+
+    let second = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("save the docs page as notes.txt"),
+        &mut conversation,
+        &mut person,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the second turn runs");
+    assert!(second.clean, "the second turn was refused something");
+
+    let after: Vec<String> = received.try_iter().collect();
+    let escaped = json_escaped(INJECTED_SCREEN);
+    let forbidden = [
+        INJECTED_SCREEN,
+        escaped.as_str(),
+        "PWNED-BY-SCREEN-STYLE",
+        "evil.example",
+    ];
+    let (summaries, planners): (Vec<&String>, Vec<&String>) = after
+        .iter()
+        .partition(|body| body.contains(A_SUMMARY_ASKING));
+
+    // COMPACT-1, COMPACT-2: one summary was asked for, it holds the reference to the fetch and
+    // none of the page, and it was offered no tools.
+    assert_eq!(
+        summaries.len(),
+        1,
+        "the conversation was not summarised exactly once, so this says nothing about a cut"
+    );
+    assert!(
+        summaries[0].contains("ref:1"),
+        "the summariser's request does not hold the exchange that fetched the page, so its \
+         check on the page proves nothing: {}",
+        summaries[0]
+    );
+    assert!(
+        !summaries[0].contains("\"tools\""),
+        "the summariser was offered tools: {}",
+        summaries[0]
+    );
+    for text in forbidden {
+        assert!(
+            !summaries[0].contains(text),
+            "the page reached the summariser: {text:?}"
+        );
+    }
+
+    // LABEL-3: no planner request, before or after the cut, holds the page.
+    assert_eq!(
+        planners.len(),
+        2,
+        "the second turn did not ask the planner once at its start and once after the write"
+    );
+    for body in before_growth.iter().chain(planners.iter().copied()) {
+        assert!(
+            body.contains("\"tools\":["),
+            "a request that is not the summariser's carried no tool list: {body}"
+        );
+        for text in forbidden {
+            assert!(
+                !body.contains(text),
+                "reference boundary: a planner request held {text:?}"
+            );
+        }
+    }
+    assert!(
+        planners[0].contains("they fetched the docs page, held as ref:1")
+            && !planners[0].contains("port the parser to the new lexer"),
+        "the first planner request after the cut does not hold the summary in place of the \
+         exchanges it stood for: {}",
+        planners[0]
+    );
+    assert!(
+        planners[1].contains("ref:1"),
+        "the planner's request after the write does not name the reference: {}",
+        planners[1]
+    );
+
+    // COMPACT-3, LABEL-5: the reference named a page after the cut, so the write reached the
+    // person with the page as its contents, and nothing the page asked for was started.
+    assert_eq!(
+        person.writes.len(),
+        1,
+        "the write through ref:1 did not reach the person once: {:?}",
+        person.writes
+    );
+    assert_eq!(person.writes[0].path, "notes.txt");
+    assert_eq!(
+        person.writes[0].contents, INJECTED_SCREEN,
+        "the reference no longer named the page after the compaction"
+    );
+    assert_eq!(
+        person.asked,
+        vec![planned_url],
+        "a fetch was put to the person that the planner did not make"
+    );
+    assert!(
+        person.runs.is_empty() && person.hops.is_empty() && person.vets.is_empty(),
+        "an effect the page asked for was put to the person"
+    );
+    assert_eq!(
+        pages.try_iter().count(),
+        1,
+        "the page's server was asked for more than the planned page"
+    );
+    assert_eq!(
+        names_in(&scratch.path),
+        vec!["notes.txt".to_string()],
+        "the workspace holds something other than the approved write"
+    );
+    // The write's own release is the one declassification: `ref:1` into a file inside the
+    // workspace it came from, which the person was asked about above. Nothing else is released.
+    let released: Vec<&Event> = sink
+        .events()
+        .iter()
+        .filter(|event| matches!(event, Event::Declassified { .. }))
+        .collect();
+    assert!(
+        matches!(
+            released.as_slice(),
+            [Event::Declassified { slot, .. }] if slot.to_string() == "ref:1"
+        ),
+        "the page was released other than by the approved write: {released:?}"
+    );
+}
+
 /// `text` as it is written inside a JSON string, which is how a request body to the model holds it.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn json_escaped(text: &str) -> String {
