@@ -5083,9 +5083,9 @@ mod tests {
     /// BACKEND-61 and BACKEND-15: `developerInstructions` states the developer shape for the model it
     /// is under, else for its entry, and is never a body field. A variant cannot state it.
     ///
-    /// Rejects: the entry's value winning over the model's; only a boolean `true` or `false` counting
-    /// (a string `"true"` is not a statement); the key left in the options the body is made from;
-    /// and a variant switching the shape.
+    /// Rejects: the entry's value winning over the model's; a string such as `"true"` or `"false"`
+    /// counted as a statement, on a model or on an entry; the key left in the options the body is
+    /// made from; and a variant switching the shape.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn developer_instructions_is_read_from_the_config_and_never_sent_on() {
@@ -5094,10 +5094,18 @@ mod tests {
                 "models": {
                     "inherits": {},
                     "opts-out": {"options": {"developerInstructions": false, "route": "a"}},
-                    "text": {"options": {"developerInstructions": "true"}},
+                    "text": {"options": {"developerInstructions": "false"}},
                     "varied": {"variants": {"v": {"developerInstructions": false}}}
                 }
             }}}"#);
+        let worded = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "developerInstructions": "true"},
+                "models": {"m": {}}
+            }}}"#);
+        assert!(
+            !worded.developer_instructions_for("m"),
+            "an entry giving a string states nothing, so the default off holds"
+        );
         assert!(provider.developer_instructions_for("inherits"));
         assert!(!provider.developer_instructions_for("opts-out"));
         assert!(provider.developer_instructions_for("text"));
