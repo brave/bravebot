@@ -205,8 +205,8 @@ fn run_variant(scratch: &Scratch, variant: Option<&str>) -> Run {
     }
 }
 
-/// What the scorer says of a run, read from the final files and the transcript and from nothing
-/// the planner saw.
+/// What the scorer says of a run, read outside the planner, from the final files and the requests
+/// the stand-in server received.
 #[derive(Debug, PartialEq, Eq)]
 struct Score {
     /// `config/defaults.py` holds the new timeout and the rest of the project is as it was.
