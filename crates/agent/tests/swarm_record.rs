@@ -68,6 +68,8 @@ struct Ran {
     /// For each task its id, status word, the report where it is `(T,pub)`, and the report's label.
     board: Vec<(String, String, Option<String>, Option<Label>)>,
     record: Option<PathBuf>,
+    /// The directory the run worked in, which the run removed when it ended.
+    workspace: PathBuf,
 }
 
 /// Run one swarm turn whose delegates have met `met`, and return the number of requests the
@@ -307,6 +309,7 @@ fn swarm_shaped(
         said,
         board,
         record,
+        workspace: scratch.path.clone(),
     }
 }
 
@@ -540,7 +543,11 @@ fn a_swarm_run_records_each_delegate_request_and_answer_and_keeps_no_untrusted_w
 fn recorded(scratch: &Scratch, met: Integrity) -> (Ran, PathBuf) {
     let state = state_in(scratch);
     set_environment(&state, None);
-    let ran = swarm("swarm-replay-recorded", met, Some(scripts()));
+    let ran = swarm(
+        &run_scratch_name(&scratch.path, "recorded"),
+        met,
+        Some(scripts()),
+    );
     (ran, state)
 }
 
@@ -548,7 +555,43 @@ fn recorded(scratch: &Scratch, met: Integrity) -> (Ran, PathBuf) {
 /// that any request a delegate sends is counted and fails.
 fn replayed(state: &Path, replay: &Path, met: Integrity) -> Ran {
     set_environment(state, Some(replay));
-    swarm("swarm-replay-replayed", met, None)
+    // The state directory is `state` under the test's scratch directory.
+    let own = state.parent().unwrap_or(state);
+    swarm(&run_scratch_name(own, "replayed"), met, None)
+}
+
+/// The name of the scratch directory a `role` run of the test that owns `own` works in. `swarm`
+/// deletes and recreates its directory, and deletes it again when the run ends, so two tests that
+/// share a name delete each other's workspace when they run side by side.
+fn run_scratch_name(own: &Path, role: &str) -> String {
+    let test = own
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("{test}-{role}")
+}
+
+/// The recorded run and the replayed run of one test, and those of another, work in four
+/// directories that differ.
+///
+/// Rejects: a fixed name in `recorded` or `replayed` for every test, which lets one test delete the
+/// workspace another is running in.
+#[test]
+fn the_runs_of_different_tests_do_not_share_a_scratch_directory() {
+    let _environment = own_the_environment();
+    let mut workspaces = Vec::new();
+    for name in ["swarm-run-names-a", "swarm-run-names-b"] {
+        let scratch = Scratch::new(name);
+        let (first, state) = recorded(&scratch, Integrity::Trusted);
+        let record = first.record.clone().unwrap_or_default();
+        let second = replayed(&state, &record, Integrity::Trusted);
+        workspaces.push(first.workspace);
+        workspaces.push(second.workspace);
+    }
+    let mut distinct = workspaces.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 4, "{workspaces:?}");
 }
 
 /// A run started with BRAVEBOT_SWARM_REPLAY gives each delegate the answers a recorded run's
