@@ -127,9 +127,16 @@ go back rather than putting it back.
 The one record that holds words this session's planner did not hold is a copy of another program's
 session, which [SESSION-32](#SESSION-32) keeps out of every request.
 
+The one other text in a record that the planner did not hold is a voice session's lines, which are
+the person's speech as the provider transcribed it and the words the voice model said
+([SESSION-44](#SESSION-44)). They are kept in a field of their own, apart from the conversation.
+No path leads from that field into a request, and a resume shows them as display-only transcript
+entries, so this text is stored and never read into the planner's context.
+
 **Why.** A record is read back into a later turn's context. Anything written that the planner could
 not have held would enter that context on the next resume, which is the laundering route the whole
-design exists to close.
+design exists to close. The voice lines are not read back into a context, so they do not open that
+route; [SESSION-44](#SESSION-44) pins that no path leads from the field into a request.
 
 `verified-by: bravebot_tui::sessions::what_a_file_nobody_vouched_for_held_is_not_written_down`
 `verified-by: bravebot_tui::sessions::a_path_vouched_for_inside_the_turn_keeps_what_it_held_out_of_the_record`
