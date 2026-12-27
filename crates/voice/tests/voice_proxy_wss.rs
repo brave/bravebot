@@ -72,6 +72,7 @@ fn a_wss_voice_mint_goes_to_the_configured_proxy_and_is_not_held_to_loopback() {
         instructions: "none".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };

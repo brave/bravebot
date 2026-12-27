@@ -70,6 +70,41 @@ impl NoiseReduction {
     }
 }
 
+/// How the end of a spoken turn is found.
+///
+/// `server` is the default: the service detects speech and silence and answers on its own.
+/// `manual` is push to talk: the session turns server detection off, and the person marks the start
+/// and end of a turn, which commits the audio and asks for a response.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VadMode {
+    /// Server voice activity detection. The default.
+    #[default]
+    Server,
+    /// Push to talk.
+    Manual,
+}
+
+impl VadMode {
+    /// Every mode, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::Server, Self::Manual];
+
+    /// The mode a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|mode| mode.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the mode is written with.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 /// Default system instructions for the voice model.
 ///
 /// The voice model is the conversational front-end; actual file/command/search work is delegated
@@ -181,6 +216,8 @@ pub struct VoiceConfig {
     pub noise_reduction: NoiseReduction,
     /// Whether the microphone is not sent while the assistant speaks.
     pub half_duplex: bool,
+    /// How the end of a spoken turn is found.
+    pub vad_mode: VadMode,
     /// The microphone to open, as the person named it, or `None` for the system default.
     pub input_device: Option<String>,
     /// The speaker to open, as the person named it, or `None` for the system default.
@@ -197,6 +234,7 @@ impl fmt::Debug for VoiceConfig {
             .field("transcription_model", &self.transcription_model)
             .field("noise_reduction", &self.noise_reduction)
             .field("half_duplex", &self.half_duplex)
+            .field("vad_mode", &self.vad_mode)
             .field("input_device", &self.input_device)
             .field("output_device", &self.output_device)
             .field("api_key", &"<redacted>")
@@ -219,6 +257,10 @@ pub enum VoiceConfigError {
     },
     /// The noise reduction is not one the realtime API takes.
     UnknownNoiseReduction {
+        name: String,
+    },
+    /// The voice activity detection mode is not one a session can use.
+    UnknownVadMode {
         name: String,
     },
     /// The endpoint is for a host the key may not be sent to. Names the host and why, never a key.
@@ -258,6 +300,14 @@ impl fmt::Display for VoiceConfigError {
                 write!(
                     f,
                     "unknown voice noise reduction `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::UnknownVadMode { name } => {
+                let available: Vec<&str> = VadMode::ALL.iter().map(|mode| mode.word()).collect();
+                write!(
+                    f,
+                    "unknown voice vad mode `{name}` (available: {})",
                     available.join(", ")
                 )
             }
@@ -356,6 +406,11 @@ pub fn resolve_voice_config_in(
             .ok_or_else(|| VoiceConfigError::UnknownNoiseReduction { name: name.clone() })?,
     };
     let half_duplex = chosen.half_duplex.or(settings.half_duplex).unwrap_or(false);
+    let vad_mode = match chosen.vad_mode.as_ref().or(settings.vad_mode.as_ref()) {
+        None => VadMode::Server,
+        Some(name) => VadMode::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownVadMode { name: name.clone() })?,
+    };
     let input_device = chosen
         .input_device
         .clone()
@@ -377,6 +432,7 @@ pub fn resolve_voice_config_in(
         instructions: DEFAULT_VOICE_INSTRUCTIONS.to_string(),
         noise_reduction,
         half_duplex,
+        vad_mode,
         input_device,
         output_device,
     })
@@ -901,6 +957,36 @@ mod tests {
         }
         let chosen = resolve_in(&named("OpenAI-Realtime"), &none, &[]).unwrap();
         assert_eq!(chosen.provider, VoiceProviderKind::OpenAiRealtime);
+    }
+
+    /// With no source stating it, the turn mode is server detection. A file or session choice of
+    /// `manual` selects push to talk, a session choice beats the file, and any other word is refused
+    /// by name with the ones there are.
+    ///
+    /// Rejects a default of push to talk, and a misspelling that falls back to server detection.
+    #[test]
+    fn vad_mode_defaults_to_server_and_is_checked() {
+        let none = VoiceSettings::default();
+        assert_eq!(
+            resolve_in(&none, &none, &[]).unwrap().vad_mode,
+            VadMode::Server
+        );
+        let with = |word: &str| VoiceSettings {
+            vad_mode: Some(word.to_string()),
+            ..VoiceSettings::default()
+        };
+        let file = resolve_in(&with(" Manual "), &none, &[]).unwrap();
+        assert_eq!(file.vad_mode, VadMode::Manual);
+        let chosen = resolve_in(&with("manual"), &with("server"), &[]).unwrap();
+        assert_eq!(chosen.vad_mode, VadMode::Server);
+        let err = resolve_in(&with("push"), &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownVadMode {
+                name: "push".to_string()
+            }
+        );
+        assert!(err.to_string().contains("server, manual"), "{err}");
     }
 
     /// With no source stating them, noise reduction is `near_field` and half duplex is off. A

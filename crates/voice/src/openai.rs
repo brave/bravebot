@@ -7,7 +7,7 @@
 //! Exposes a single `run_task` tool to the voice model so all actual workspace/tool execution
 //! remains in bravebot's existing planner and driver.
 
-use crate::config::{NoiseReduction, PLAIN_WS_PREFIX, VoiceConfig};
+use crate::config::{NoiseReduction, PLAIN_WS_PREFIX, VadMode, VoiceConfig};
 use crate::provider::{ClientCommand, ContextRole, ProviderEvent, VoiceError, VoiceProvider};
 use crate::queue::{Lane, PushError, Queue};
 use base64::Engine as _;
@@ -496,6 +496,15 @@ pub fn build_session_update(config: &VoiceConfig) -> Value {
         NoiseReduction::Off => Value::Null,
         setting => json!({ "type": setting.word() }),
     };
+    let turn_detection = match config.vad_mode {
+        VadMode::Server => json!({
+            "type": "server_vad",
+            "threshold": 0.5,
+            "prefix_padding_ms": 300,
+            "silence_duration_ms": 500
+        }),
+        VadMode::Manual => Value::Null,
+    };
     json!({
         "type": "session.update",
         "session": {
@@ -509,12 +518,7 @@ pub fn build_session_update(config: &VoiceConfig) -> Value {
                     "transcription": {
                         "model": config.transcription_model
                     },
-                    "turn_detection": {
-                        "type": "server_vad",
-                        "threshold": 0.5,
-                        "prefix_padding_ms": 300,
-                        "silence_duration_ms": 500
-                    }
+                    "turn_detection": turn_detection
                 },
                 "output": {
                     "format": { "type": "audio/pcm", "rate": 24000 },
@@ -571,6 +575,7 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
         ClientCommand::CommitAudio => vec![json!({ "type": "input_audio_buffer.commit" })],
         ClientCommand::ClearAudio => vec![json!({ "type": "input_audio_buffer.clear" })],
         ClientCommand::CancelResponse => vec![json!({ "type": "response.cancel" })],
+        ClientCommand::RequestResponse => vec![json!({ "type": "response.create" })],
         ClientCommand::TruncateItem {
             item_id,
             audio_end_ms,
@@ -854,6 +859,7 @@ mod tests {
             instructions: String::new(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         };
@@ -935,6 +941,7 @@ mod tests {
             instructions: "be concise".to_string(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         };
@@ -1219,6 +1226,7 @@ mod tests {
             instructions: String::new(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         };
@@ -1253,6 +1261,7 @@ mod tests {
             instructions: String::new(),
             noise_reduction,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         }
@@ -1279,6 +1288,46 @@ mod tests {
             json!({ "type": "far_field" })
         );
         assert_eq!(input(NoiseReduction::Off)["noise_reduction"], Value::Null);
+    }
+
+    /// Server detection is the default and keeps its thresholds; push to talk turns it off with a
+    /// null `turn_detection`, so the service answers only after a commit and a response request.
+    ///
+    /// Rejects a manual session that still sends `server_vad`, which makes the service cut in on a
+    /// person who holds the key, and a default session that loses its thresholds.
+    #[test]
+    fn the_session_update_turns_server_detection_off_for_push_to_talk() {
+        use crate::config::{NoiseReduction, VadMode};
+        let mut config = echo_config(NoiseReduction::NearField);
+        let server =
+            build_session_update(&config)["session"]["audio"]["input"]["turn_detection"].clone();
+        assert_eq!(
+            server,
+            json!({"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500})
+        );
+        config.vad_mode = VadMode::Manual;
+        let manual =
+            build_session_update(&config)["session"]["audio"]["input"]["turn_detection"].clone();
+        assert_eq!(manual, Value::Null);
+    }
+
+    /// The manual turn commands are encoded as the realtime API names them.
+    ///
+    /// Rejects a mapping that sends the wrong event for commit, clear or a response request.
+    #[test]
+    fn the_manual_turn_commands_are_encoded() {
+        assert_eq!(
+            encode_client_command(ClientCommand::CommitAudio),
+            [json!({"type": "input_audio_buffer.commit"})]
+        );
+        assert_eq!(
+            encode_client_command(ClientCommand::ClearAudio),
+            [json!({"type": "input_audio_buffer.clear"})]
+        );
+        assert_eq!(
+            encode_client_command(ClientCommand::RequestResponse),
+            [json!({"type": "response.create"})]
+        );
     }
 
     /// `remain_silent` is declared after `run_task` and `cancel_task`, its call is read as a request

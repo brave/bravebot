@@ -10,8 +10,8 @@
 //!   hands the resulting summary back to the voice session to speak aloud.
 
 use crate::command_table::{
-    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_PROVIDER, VOICE_STATUS, VOICE_VOICE,
-    VOICE_VOICES,
+    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_PROVIDER, VOICE_STATUS, VOICE_TALK,
+    VOICE_VOICE, VOICE_VOICES,
 };
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
@@ -248,6 +248,7 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
             }
         }
         VOICE_MUTE => toggle_mute(session),
+        VOICE_TALK => toggle_talk(session),
         VOICE_STATUS => report_voice_status(session),
         other => {
             session
@@ -350,6 +351,41 @@ pub(super) fn toggle_mute(session: &mut Session) {
     session.transcript.push(Entry::system(note));
 }
 
+/// Start or end a push-to-talk turn (`F9` or `/voice talk`). The terminal reports no key release,
+/// so one press starts the turn and the next sends it.
+pub(super) fn toggle_talk(session: &mut Session) {
+    let next = !session.voice().talking;
+    let Some(handle) = session.voice_handle() else {
+        session.transcript.push(Entry::system(t!(voice_off_hint)));
+        return;
+    };
+    if !handle.push_to_talk() {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_not_manual)));
+        return;
+    }
+    // A turn started with no connection is dropped, and one started muted records nothing.
+    if next && session.voice().state == bravebot_voice::VoiceState::Connecting {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_connecting)));
+        return;
+    }
+    if next && session.voice().muted {
+        session.transcript.push(Entry::system(t!(voice_talk_muted)));
+        return;
+    }
+    handle.set_talking(next);
+    session.set_voice_talking(next);
+    // Whether an ended turn was sent is the session's to say, in an event.
+    if next {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_started)));
+    }
+}
+
 /// Dispatch a voice action (`/voice`, F7 toggle, F8 mute), returning `true` if handled.
 pub(super) fn try_carry_out_while_working(
     session: &mut Session,
@@ -367,6 +403,10 @@ pub(super) fn try_carry_out_while_working(
         }
         crate::app::Action::ToggleVoiceMute => {
             session.answer_while_working(toggle_mute);
+            true
+        }
+        crate::app::Action::ToggleVoiceTalk => {
+            session.answer_while_working(toggle_talk);
             true
         }
         _ => false,
@@ -428,12 +468,13 @@ where
     let (permissions, trail) = session.voice_connection();
     let handle = start(voice_config, permissions, trail);
     session.set_voice_active(model.clone(), persona.clone());
+    let started = if handle.push_to_talk() {
+        t!(voice_started_push_to_talk, model = model, voice = persona)
+    } else {
+        t!(voice_started, model = model, voice = persona)
+    };
     *session.voice_handle_mut() = Some(handle);
-    session.transcript.push(Entry::system(t!(
-        voice_started,
-        model = model,
-        voice = persona
-    )));
+    session.transcript.push(Entry::system(started));
 }
 
 /// Stop an active voice-to-voice session.
@@ -540,6 +581,14 @@ pub(super) fn drain_voice_events(
                     .transcript
                     .push(Entry::system(t!(voice_reconnected)));
             }
+            VoiceEvent::TurnSent => {
+                session.transcript.push(Entry::system(t!(voice_talk_sent)));
+            }
+            VoiceEvent::NothingSent => {
+                session
+                    .transcript
+                    .push(Entry::system(t!(voice_talk_nothing_sent)));
+            }
             VoiceEvent::Stopped => {
                 stopped = true;
             }
@@ -627,6 +676,193 @@ mod tests {
             handle_key_while_working(&mut session, f8),
             Action::ToggleVoiceMute
         );
+    }
+
+    /// F9 is the push-to-talk key, idle and mid-turn, and with voice off it only says voice is off.
+    ///
+    /// Rejects an F9 that is unbound, and a toggle that changes the talking flag with no session.
+    #[test]
+    fn f9_toggles_push_to_talk_and_does_nothing_with_voice_off() {
+        let mut session = test_session();
+        let f9 = KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE);
+        assert_eq!(handle_key(&mut session, f9), Action::ToggleVoiceTalk);
+        assert_eq!(
+            handle_key_while_working(&mut session, f9),
+            Action::ToggleVoiceTalk
+        );
+        let before = session.transcript.len();
+        toggle_talk(&mut session);
+        assert_eq!(session.transcript.len(), before + 1);
+        assert!(!session.voice().talking);
+    }
+
+    /// A session with server detection answers F9 with how to turn push to talk on.
+    ///
+    /// Rejects a toggle that opens a turn in `server` mode.
+    #[test]
+    fn f9_on_a_server_detection_session_says_how_to_turn_push_to_talk_on() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(ScriptedProvider {
+                events: VecDeque::new(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        toggle_talk(&mut session);
+
+        assert!(!session.voice().talking);
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_talk_not_manual).to_string()]
+        );
+        stop_voice(&mut session);
+    }
+
+    /// A microphone holding the samples a test puts in it.
+    struct SharedMic(std::sync::Arc<std::sync::Mutex<Vec<i16>>>);
+
+    impl bravebot_voice::AudioIO for SharedMic {
+        fn drain_mic(&mut self, out: &mut Vec<i16>) {
+            if let Ok(mut mic) = self.0.lock() {
+                out.append(&mut mic);
+            }
+        }
+
+        fn queue_playback(&mut self, _samples: &[i16]) {}
+
+        fn clear_playback(&mut self) {}
+
+        fn pending_playback(&self) -> usize {
+            0
+        }
+
+        fn set_muted(&mut self, _muted: bool) {}
+    }
+
+    /// On a push-to-talk session F9 opens a turn and the next press ends it, and a turn that
+    /// captured audio is committed and reported as sent. No turn opens while connecting or muted,
+    /// and a lost connection closes the open one.
+    ///
+    /// Rejects a toggle that sends nothing, a sent turn the transcript does not report, and a
+    /// talking flag that disagrees with the session.
+    #[test]
+    fn f9_opens_and_sends_a_turn_only_while_connected_and_unmuted() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        let sent: Sent = Sent::default();
+        let mic = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with_push_to_talk(
+            Box::new(RecordingProvider {
+                events: VecDeque::new(),
+                sent: sent.clone(),
+            }),
+            Box::new(SharedMic(mic.clone())),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking, "a turn opened while connecting");
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        session.set_voice_muted(true);
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking, "a turn opened while muted");
+        session.set_voice_muted(false);
+
+        toggle_talk(&mut session);
+        assert!(session.voice().talking);
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking);
+        // Nothing was captured, so the turn is reported as not sent.
+        let nothing = t!(voice_talk_nothing_sent).to_string();
+        let mut needs_draw = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !system_lines(&session).contains(&nothing) {
+            assert!(Instant::now() < deadline, "the turn was not ended");
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*sent.lock().unwrap(), [ClientCommand::ClearAudio]);
+        assert_eq!(
+            system_lines(&session),
+            [
+                t!(voice_talk_connecting).to_string(),
+                t!(voice_talk_muted).to_string(),
+                t!(voice_talk_started).to_string(),
+                nothing,
+            ]
+        );
+
+        // The turn has opened once the service is told to clear, so what follows is captured in it.
+        sent.lock().unwrap().clear();
+        toggle_talk(&mut session);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sent.lock().unwrap().contains(&ClientCommand::ClearAudio) {
+            assert!(Instant::now() < deadline, "the turn was not opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let audio = vec![2_i16; bravebot_voice::SAMPLE_RATE as usize / 10];
+        mic.lock().unwrap().extend(&audio);
+        toggle_talk(&mut session);
+        let turn_sent = t!(voice_talk_sent).to_string();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(system_lines(&session).contains(&turn_sent)
+            && sent
+                .lock()
+                .unwrap()
+                .contains(&ClientCommand::RequestResponse))
+        {
+            assert!(Instant::now() < deadline, "the turn was not sent");
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [
+                ClientCommand::ClearAudio,
+                ClientCommand::SendAudio(audio),
+                ClientCommand::CommitAudio,
+                ClientCommand::RequestResponse,
+            ]
+        );
+        assert_eq!(system_lines(&session).last(), Some(&turn_sent));
+
+        session.set_voice_talking(true);
+        session.apply_voice_event(&VoiceEvent::Reconnecting {
+            attempt: 1,
+            of: 4,
+            reason: "dropped".to_string(),
+        });
+        assert!(!session.voice().talking);
+        stop_voice(&mut session);
+    }
+
+    /// A push-to-talk session's start message says to press F9, not to speak.
+    ///
+    /// Rejects one start message for both modes.
+    #[test]
+    fn a_push_to_talk_start_says_to_press_f9() {
+        let mut session = test_session();
+        let mut config = voice_config_for(9);
+        config.vad_mode = bravebot_voice::config::VadMode::Manual;
+        let (model, voice) = (config.model.clone(), config.voice.clone());
+
+        begin_voice(&mut session, config, |config, rules, trail| {
+            VoiceHandle::start_live_with(config, rules, trail, || {
+                Err(bravebot_voice::AudioError::NoInputDevice)
+            })
+        });
+
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_started_push_to_talk, model = model, voice = voice).to_string()]
+        );
+        stop_voice(&mut session);
     }
 
     #[test]
@@ -1041,6 +1277,7 @@ mod tests {
             instructions: "delegate tools".to_string(),
             noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         }

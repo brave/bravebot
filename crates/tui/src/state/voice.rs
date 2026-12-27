@@ -30,6 +30,8 @@ pub struct VoiceUi {
     pub state: VoiceState,
     /// Whether microphone input is muted while voice mode is active.
     pub muted: bool,
+    /// Whether a push-to-talk turn is open.
+    pub talking: bool,
     /// Active voice model name, when voice mode is running.
     pub model: Option<String>,
     /// Active voice persona name, when voice mode is running.
@@ -85,14 +87,18 @@ impl VoiceUi {
             | VoiceEvent::CancelTask { .. }
             | VoiceEvent::Error(_)
             | VoiceEvent::AudioUnavailable(_)
-            | VoiceEvent::Reconnecting { .. }
-            | VoiceEvent::Reconnected => {}
+            | VoiceEvent::Reconnected
+            | VoiceEvent::NothingSent
+            | VoiceEvent::TurnSent => {}
+            // The session loop closes an open turn when the connection is lost.
+            VoiceEvent::Reconnecting { .. } => self.talking = false,
         }
     }
 
     /// Clear all active voice state.
     pub fn reset(&mut self) {
         self.state = VoiceState::Off;
+        self.talking = false;
         self.muted = false;
         self.model = None;
         self.voice = None;
@@ -209,6 +215,7 @@ impl Session {
     /// Mark voice mode active with the configured model and voice persona.
     pub fn set_voice_active(&mut self, model: String, voice: String) {
         self.voice.state = VoiceState::Connecting;
+        self.voice.talking = false;
         self.voice.muted = false;
         self.voice.model = Some(model);
         self.voice.voice = Some(voice);
@@ -224,6 +231,11 @@ impl Session {
     /// and reports them via [`VoiceEvent::StateChanged`].
     pub fn set_voice_muted(&mut self, muted: bool) {
         self.voice.muted = muted;
+    }
+
+    /// Update the local flag for an open push-to-talk turn.
+    pub fn set_voice_talking(&mut self, talking: bool) {
+        self.voice.talking = talking;
     }
 
     /// Apply a [`VoiceEvent`] to the session's voice UI state.

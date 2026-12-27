@@ -299,6 +299,7 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
         instructions: "delegate tools".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };
@@ -608,9 +609,92 @@ fn config_for(endpoint: String) -> VoiceConfig {
         instructions: "delegate tools".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     }
+}
+
+/// A configuration with `vadMode` `manual`, started the way a person's is, gives a push-to-talk
+/// session: a turn is cleared, sent, committed and answered over the wire.
+///
+/// Rejects a live start that does not carry the mode into the session loop.
+#[test]
+fn a_manual_configuration_starts_a_push_to_talk_session() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let received = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recorded = Arc::clone(&received);
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::default(),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        loop {
+            let kind = read_text_frame(&mut ws)["type"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let done = kind == "response.create";
+            recorded.lock().unwrap().push(kind);
+            if done {
+                break;
+            }
+        }
+    });
+
+    let mut config = config_for(format!("ws://127.0.0.1:{port}/realtime"));
+    config.vad_mode = bravebot_voice::config::VadMode::Manual;
+    let mic_queue = Arc::new(Mutex::new(VecDeque::new()));
+    let audio = SharedAudio {
+        mic_queue: Arc::clone(&mic_queue),
+        played: Arc::default(),
+        clears: Arc::default(),
+    };
+    let mut handle =
+        VoiceHandle::start_live_with(config, Permissions::default(), NullSink, move || {
+            Ok(Box::new(audio) as Box<dyn AudioIO>)
+        });
+    assert!(handle.push_to_talk());
+
+    let wait_for_frames = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while received.lock().unwrap().len() < count {
+            assert!(
+                Instant::now() < deadline,
+                "the server saw only {:?}",
+                received.lock().unwrap()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // The connection is up once the session update has arrived.
+    wait_for_frames(1);
+    handle.set_talking(true);
+    wait_for_frames(2);
+    mic_queue
+        .lock()
+        .unwrap()
+        .extend(vec![9_i16; SAMPLE_RATE as usize / 10]);
+    wait_for_frames(3);
+    handle.set_talking(false);
+    server.join().unwrap();
+    handle.stop();
+
+    assert_eq!(
+        *received.lock().unwrap(),
+        [
+            "session.update",
+            "input_audio_buffer.clear",
+            "input_audio_buffer.append",
+            "input_audio_buffer.commit",
+            "response.create",
+        ]
+    );
 }
 
 /// While the network write is stalled because the peer reads nothing, a barge-in from the peer
@@ -777,6 +861,7 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
         instructions: "x".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };
@@ -862,6 +947,7 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
         instructions: "x".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };

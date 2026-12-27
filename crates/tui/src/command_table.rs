@@ -274,6 +274,7 @@ pub(crate) const VOICE_COMMAND: &str = "/voice";
 pub(crate) const VOICE_ON: &str = "on";
 pub(crate) const VOICE_OFF: &str = "off";
 pub(crate) const VOICE_MUTE: &str = "mute";
+pub(crate) const VOICE_TALK: &str = "talk";
 pub(crate) const VOICE_STATUS: &str = "status";
 pub(crate) const VOICE_PROVIDER: &str = "provider";
 pub(crate) const VOICE_MODEL: &str = "model";
