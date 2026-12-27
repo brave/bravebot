@@ -2477,6 +2477,22 @@ still calls a missing figure silence, and this clause does not change that prese
 read of zero is a miss with a local cause. A stated read above zero that leaves uncached prompt
 tokens is a miss whose cause is not determined. A stated read that covers the prompt is not a miss.
 
+One amount besides the request's own `Usage` is taken off the prompt, for one kind of request. A
+Responses request to a model whose configured name declares GPT release 6.2 or later, and that
+carries top-level `instructions`, has instructions the service never caches. The client sets an
+estimate of them, one token for each four bytes of their length rounded up and never above 200,000,
+from the length alone, and `cache_miss_category_excluding` takes it, cut to the prompt, off the
+prompt before it compares the stated read above zero with what is left. A read that covers the rest
+is not a miss and a read short of it is a miss whose cause is not determined, with the remainder
+after the estimate as its uncached tokens. The estimate is kept apart from both uncached figures, as
+`instruction_requests` and `instruction_uncached` of the counts, and is set for a request that
+stated a read above zero only. A stated read of zero stays a miss with a local cause, an unstated
+figure stays unstated, and every request to another route, to GPT-6.1 or earlier, in the shape that
+sends the prompt as a developer message ([BACKEND-61](backends.md#BACKEND-61)), or with no
+instructions has no estimate and is classified from its own `Usage` as before. The release and the
+route come from the configuration and the client, never from a reply, and ordinary totals are not
+changed. The exception to [LABEL-5](labels.md#LABEL-5) is written there.
+
 The miss denominator is stated-zero misses plus cause-not-determined misses. The token denominator
 is the uncached prompt tokens of those misses, prompt minus cache read, saturating. The unexplained
 share is the cause-not-determined category over each denominator, truncated the way the hit rate is,
@@ -2485,8 +2501,16 @@ show the sentence when the miss count is above zero and omit it otherwise
 ([CLI-37](cli.md#CLI-37)). The status panel does not read these counts.
 
 A record written before the field was kept reads as zeros, and a record whose counts are all zero
-leaves the field out. The counts are undone, cleared, and carried by a resume with the split.
+leaves the field out. The two instruction fields read as zero in a record written before they were
+kept, and are left out while zero. The counts are undone, cleared, and carried by a resume with the
+split.
 
+`verified-by: bravebot_aichat::protocol::a_full_read_of_the_eligible_prefix_is_not_a_miss_but_a_partial_one_still_is`
+`verified-by: bravebot_aichat::protocol::the_instruction_amount_is_kept_only_where_a_read_was_stated_and_within_the_prompt`
+`verified-by: bravebot_aichat::protocol::the_instruction_estimate_is_derived_from_a_length_and_bounded`
+`verified-by: bravebot_aichat::protocol::only_a_declared_gpt_6_2_or_later_has_uncached_instructions`
+`verified-by: bravebot_aichat::responses::the_uncached_instruction_amount_follows_the_model_and_the_instructions_length`
+`verified-by: bravebot_aichat::call::an_attempts_instruction_amount_is_taken_off_its_own_prompt_and_no_other`
 `verified-by: bravebot_aichat::protocol::an_unstated_usage_is_outside_both_denominators`
 `verified-by: bravebot_aichat::protocol::mixed_misses_exclude_unstated_requests_from_both_shares`
 `verified-by: bravebot_aichat::protocol::an_unexplained_share_truncates_toward_zero`
@@ -2504,6 +2528,7 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_agent::manifest_server_calls::the_checks_of_two_lists_before_a_plan_reach_its_outcome_as_one_request_each`
 `verified-by: bravebot_session::sessions::a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted`
 `verified-by: bravebot_session::sessions::an_old_split_without_cache_miss_counts_reads_as_zeros`
+`verified-by: bravebot_session::sessions::the_instruction_counts_read_as_zeros_in_an_old_record_and_round_trip_when_set`
 `verified-by: bravebot_session::sessions::of_usage_records_one_partial_miss_and_of_spent_copies_counts`
 `verified-by: bravebot_session::stats::merging_spent_rows_adds_cache_miss_counts`
 `verified-by: bravebot_session::stats::an_unexplained_note_is_absent_when_there_are_no_misses`

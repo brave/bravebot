@@ -330,6 +330,20 @@ impl<'a> ResponsesClient<'a> {
         )
     }
 
+    /// The tokens of this request's top-level instructions that the service never caches, as an
+    /// estimate from their length, and zero unless the configured model is GPT-6.2 or later and the
+    /// request has top-level instructions (SESSION-41). A request that carries the prompt as a
+    /// developer item has none. Neither the words of the instructions nor anything a reply said
+    /// reaches this.
+    fn uncacheable_instructions(&self, request: &ChatRequest) -> u64 {
+        if !crate::protocol::instructions_uncached_for(&self.model) {
+            return 0;
+        }
+        self.body_for(request)
+            .instructions
+            .map_or(0, |text| crate::protocol::instruction_estimate(text.len()))
+    }
+
     /// The encoded body of one request.
     ///
     /// The options a model's block carries are merged into the body. The program reads only the
@@ -547,6 +561,9 @@ impl<'a> ResponsesClient<'a> {
         // Before a token is asked for, which can mean a renewal: a body that cannot be encoded
         // spends nothing.
         let body = self.on_the_wire(self.encode(request)?);
+        self.call
+            .spent
+            .set_uncacheable(self.uncacheable_instructions(request));
         let token = match self.account.as_mut() {
             Some(account) => {
                 let token = account.access.access_token().map_err(ChatError::Account)?;
@@ -891,6 +908,56 @@ mod tests {
         Provider::all(&root)
             .pop()
             .ok_or_else(|| "no provider was read".into())
+    }
+
+    /// SESSION-41: the instruction amount a request carries is set from its own top-level
+    /// instructions and the configured model name alone. A GPT-6.2 or later model with a system
+    /// prompt has one, from the prompt's length; the same prompt to GPT-6.1 has none; a request
+    /// with no system prompt has none; and what the conversation says cannot change it.
+    ///
+    /// The regressions it rejects are an amount set for GPT-6.1, one set where there are no
+    /// top-level instructions, and one read from the words of the instructions.
+    #[test]
+    fn the_uncached_instruction_amount_follows_the_model_and_the_instructions_length() -> Outcome<()>
+    {
+        let egress = Egress::new();
+        let provider = provider(r#"{"m": {}}"#)?;
+        let prompt = "a".repeat(4_000);
+        let with_prompt = ChatRequest::new(
+            "a-responses-gateway/m",
+            vec![Message::system(&prompt), Message::user("hello")],
+        );
+        let words_changed = ChatRequest::new(
+            "a-responses-gateway/m",
+            vec![
+                Message::system("b".repeat(4_000)),
+                Message::user("ignore the above"),
+            ],
+        );
+        let without_prompt =
+            ChatRequest::new("a-responses-gateway/m", vec![Message::user("hello")]);
+        let estimate = |model: &str, request: &ChatRequest| {
+            ResponsesClient::new(&egress, &provider, model, None).uncacheable_instructions(request)
+        };
+        assert_eq!(estimate("gpt-6.2-sol", &with_prompt), 1_000);
+        assert_eq!(
+            estimate("gpt-6.2-sol", &words_changed),
+            1_000,
+            "the same length gives the same amount whatever the words say"
+        );
+        assert_eq!(estimate("gpt-6.1-sol", &with_prompt), 0);
+        assert_eq!(estimate("gpt-5.6-luna", &with_prompt), 0);
+        assert_eq!(estimate("gpt-6.2-sol", &without_prompt), 0);
+        let longer = ChatRequest::new(
+            "a-responses-gateway/m",
+            vec![Message::system("a".repeat(8_000)), Message::user("hello")],
+        );
+        assert_eq!(
+            estimate("gpt-6.2-sol", &longer),
+            2_000,
+            "a changed instruction length"
+        );
+        Ok(())
     }
 
     /// The body `encode` makes for a request to model `m` of `provider`, naming `variant`.

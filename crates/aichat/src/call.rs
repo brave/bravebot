@@ -27,6 +27,10 @@ pub struct Spent {
     /// The cache-miss counts of the attempts set aside in `retried`, one request each. Kept apart
     /// from `retried` because that is a sum, and a sum is not one request (SESSION-41).
     pub retried_misses: CacheMissCounts,
+    /// The tokens of the attempt in progress that the service never caches, which only the client
+    /// that built the request sets, from the request's own length and the configured model
+    /// (SESSION-41). Zero for every other request.
+    pub uncacheable: u64,
     /// The fields the call left out of its later requests because the service refused the
     /// request, in the order they were given up
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -40,17 +44,25 @@ impl Spent {
         self.completed = None;
         self.retried = None;
         self.retried_misses = CacheMissCounts::default();
+        self.uncacheable = 0;
         self.conceded = Conceded::default();
+    }
+
+    /// State the tokens of the attempt about to be sent that the service never caches.
+    pub fn set_uncacheable(&mut self, tokens: u64) {
+        self.uncacheable = tokens;
     }
 
     /// Set aside what the call has been billed so far, so that what the next attempt reports
     /// replaces nothing.
     pub fn begin_attempt(&mut self) {
         if let Some(finished) = self.completed {
-            self.retried_misses.record(&finished);
+            self.retried_misses
+                .record_excluding(&finished, self.uncacheable);
         }
         self.retried = self.total();
         self.completed = None;
+        self.uncacheable = 0;
     }
 
     /// Count a request handed to egress.
@@ -82,7 +94,7 @@ impl Spent {
     pub fn cache_misses(&self) -> CacheMissCounts {
         let mut counts = self.retried_misses;
         if let Some(finished) = self.completed {
-            counts.record(&finished);
+            counts.record_excluding(&finished, self.uncacheable);
         }
         counts
     }
@@ -978,6 +990,49 @@ mod tests {
         );
 
         spent.begin_call();
+        assert_eq!(spent.cache_misses(), CacheMissCounts::default());
+    }
+
+    /// SESSION-41: the amount the service never caches belongs to the attempt it was set for. A
+    /// full read of the rest is no miss, the next attempt starts with none, and a new call forgets it.
+    #[test]
+    fn an_attempts_instruction_amount_is_taken_off_its_own_prompt_and_no_other() {
+        let stated = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: crate::protocol::Cached {
+                written_1h_tokens: 0,
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+            cost: crate::protocol::Costs::default(),
+            usage_stated: true,
+        };
+        let mut spent = Spent::default();
+        spent.begin_call();
+        spent.set_uncacheable(100);
+        spent.record(Some(stated(900)));
+        let counts = spent.cache_misses();
+        assert_eq!(
+            counts.cause_not_determined, 0,
+            "the amount was not taken off"
+        );
+        assert_eq!(counts.instruction_requests, 1);
+        assert_eq!(counts.instruction_uncached, 100);
+
+        spent.begin_attempt();
+        assert_eq!(
+            spent.uncacheable, 0,
+            "the next attempt inherited the amount"
+        );
+        spent.record(Some(stated(900)));
+        let counts = spent.cache_misses();
+        assert_eq!(counts.cause_not_determined, 1);
+        assert_eq!(counts.instruction_requests, 1);
+
+        spent.begin_call();
+        assert_eq!(spent.uncacheable, 0);
         assert_eq!(spent.cache_misses(), CacheMissCounts::default());
     }
 

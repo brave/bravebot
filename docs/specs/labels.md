@@ -691,6 +691,17 @@ typed cap, the host's clock and counts a run wrote as numbers. The reply a run p
 the entry's destination and never read for it ([SCHEDULE-14](schedule.md#SCHEDULE-14)), so no
 comparison is made on untrusted bytes.
 
+The cache classification of a request ([SESSION-41](sessions.md#SESSION-41)) is the one display-only
+decision that takes a figure beyond the request's own usage. For a Responses request to a configured
+model that declares GPT release 6.2 or later and that carries top-level instructions, the client
+sets a token estimate from the length in bytes of those instructions, and the classification takes
+it off the prompt before comparing it with the cache read. The route is the client that built the
+request, the release is read from the model name the person configured, and the estimate is a
+length, bounded, and never read from the words of the instructions, a reply or a usage figure. The
+classification only counts and displays: it routes nothing, releases nothing and gates nothing.
+[LABEL-3](#LABEL-3) is unchanged, since nothing reaches the model, and this is the whole of the
+exception to this clause.
+
 An argument naming something the driver minted is held the same way, since the planner is the one
 who picks which of those names a call is about. [routing.md](routing.md) is where that case is
 settled.

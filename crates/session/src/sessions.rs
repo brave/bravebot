@@ -13205,6 +13205,26 @@ mod tests {
     }
 
     #[test]
+    fn the_instruction_counts_read_as_zeros_in_an_old_record_and_round_trip_when_set() {
+        let old = serde_json::from_str::<Split>(
+            r#"{"read":10,"written":2,"cache_misses":{"stated_zero":1,"stated_zero_uncached":40}}"#,
+        )
+        .unwrap_or_default();
+        assert_eq!(old.cache_misses.stated_zero, 1, "the split was defaulted");
+        assert_eq!(old.cache_misses.instruction_requests, 0);
+        assert_eq!(old.cache_misses.instruction_uncached, 0);
+        let written = serde_json::to_string(&old.cache_misses).unwrap_or_default();
+        assert!(!written.contains("instruction"), "{written}");
+
+        let mut split = Split::default();
+        split.cache_misses.instruction_requests = 2;
+        split.cache_misses.instruction_uncached = 700;
+        let text = serde_json::to_string(&split).unwrap_or_default();
+        let back = serde_json::from_str::<Split>(&text).unwrap_or_default();
+        assert_eq!(back.cache_misses, split.cache_misses);
+    }
+
+    #[test]
     fn an_old_split_without_cache_miss_counts_reads_as_zeros() {
         let split = serde_json::from_str::<Split>(
             r#"{"read":10,"written":2,"cache":{"read_tokens":0,"written_tokens":0}}"#,
