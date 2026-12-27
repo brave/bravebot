@@ -1074,6 +1074,14 @@ mutation: completed_integrity ignores that the map distrusted a name before the 
 file: crates/core/src/file_authority.rs
 replace: if let Some(Integrity::Untrusted) = before { => if false {
 
+mutation: trusted_by_the_write marks a trust a person's decision already gave as made by the write, so a paired device's ceiling never sees it
+file: crates/core/src/file_authority.rs
+replace: return !decided; => return true;
+
+mutation: trusted_by_the_write marks a name that is not trusted as made by the write
+file: crates/core/src/file_authority.rs
+replace: if let Some(Integrity::Trusted) = decision { => if true {
+
 mutation: paging::within adds the counts without asking whether they fit, so a sum past usize wraps to a small number that reads as fitting
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if false {

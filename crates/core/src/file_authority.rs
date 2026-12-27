@@ -706,9 +706,10 @@ impl FileEffect {
             settled.push((key, decision, *decided));
         }
         for (key, decision, decided) in settled {
+            let write_made = trusted_by_the_write(decision, decided);
             match decision {
-                Some(Integrity::Trusted) if decided => state.trust.trust(key),
-                Some(Integrity::Trusted) => state.trust.trust_written(key),
+                Some(Integrity::Trusted) if write_made => state.trust.trust_written(key),
+                Some(Integrity::Trusted) => state.trust.trust(key),
                 Some(Integrity::Untrusted) => state.trust.distrust(key),
                 None => state.trust.undecide(key),
             }
@@ -772,6 +773,24 @@ fn completed_integrity(
         return Some(Integrity::Untrusted);
     }
     parent
+}
+
+/// Whether the trust a completed effect records for a name is one the write made (HOST-15):
+/// `decision` is what `completed_integrity` gave the name, and `decided` whether a person's
+/// decision trusted it by a rule of its own before the effect entered.
+///
+/// A trust is the write's only where the name is trusted and no decision already trusted it, so a
+/// trust a person gave stays theirs and is shown to a paired device's ceiling. A name that is not
+/// trusted holds no trust to mark.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (decision == Some(Integrity::Trusted) && !decided),
+))]
+fn trusted_by_the_write(decision: Option<Integrity>, decided: bool) -> bool {
+    if let Some(Integrity::Trusted) = decision {
+        return !decided;
+    }
+    false
 }
 
 /// The directory a key is in, as a key: what decides the key where no rule is written about it.
