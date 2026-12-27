@@ -6255,6 +6255,7 @@ done
     /// that an error reply, `PULL_PUSHES` has it publish a warning when asked, and `PULL_LOG` names
     /// a file it appends to for each pull request.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn diagnose_with(
         name: &str,
         resolve: fn(&str) -> Option<PathBuf>,
@@ -6320,6 +6321,7 @@ done
         "bravebot-lsp-pull-none"
     );
 
+    #[cfg(unix)]
     const A_FULL_PULL_REPORT: &str = r#"PULL_RESULT='{"kind":"full","items":[{"severity":1,"range":{"start":{"line":2,"character":0}},"message":"pulled"},{"severity":2,"range":{"start":{"line":4,"character":0}},"message":"careful"}]}'"#;
 
     /// LSP-12: a server that advertises pull diagnostics and publishes nothing is asked once, and
@@ -6327,6 +6329,7 @@ done
     /// the bound a write waits.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_pull_only_server_reports_its_diagnostics_before_the_bound() {
         let vars = format!("SILENT=1\nPULL=1\n{A_FULL_PULL_REPORT}");
         let (answer, took) = diagnose_with(PULL_ONLY, the_pull_only_server, &vars);
@@ -6353,6 +6356,7 @@ done
     /// where it advertises pull diagnostics and would have answered differently.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_server_that_publishes_is_not_asked_to_pull() {
         let log = crate::testutil::scratch_dir(PULL_PUSH).join("asked");
         let vars = format!("PULL=1\nPULL_LOG={}\n{A_FULL_PULL_REPORT}", log.display());
@@ -6378,6 +6382,7 @@ done
     /// with an error.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_notice_published_after_the_pull_request_wins_over_the_pull_report() {
         let vars = format!("SILENT=1\nPULL=1\nPULL_PUSHES=1\n{A_FULL_PULL_REPORT}");
         let (answer, _) = diagnose_with(PULL_LATE, the_late_pushing_server, &vars);
@@ -6396,6 +6401,7 @@ done
     /// LSP-12: a `full` report with no items is a report of no diagnostics, as an empty notice is.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_empty_pull_report_is_a_clean_report() {
         let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"full\",\"items\":[]}'";
         let (answer, _) = diagnose_with(PULL_EMPTY, the_empty_pull_server, vars);
@@ -6408,6 +6414,7 @@ done
     /// a clean document.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_unchanged_pull_report_is_no_report() {
         let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"unchanged\",\"resultId\":\"1\"}'";
         let (answer, _) = diagnose_with(PULL_SAME, the_unchanged_pull_server, vars);
@@ -6418,6 +6425,7 @@ done
     /// LSP-12: `ServerCancelled` is the server declining, which is no report and not a clean file.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_cancelled_pull_request_is_no_report() {
         let vars = "SILENT=1\nPULL=1\nPULL_ERROR=1\nPULL_RESULT=null";
         let (answer, _) = diagnose_with(PULL_CANCELLED, the_cancelling_server, vars);
@@ -6430,6 +6438,7 @@ done
     /// entry per item.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_hostile_pull_message_changes_neither_the_counts_nor_the_entries() {
         let vars = r#"SILENT=1
 PULL=1
@@ -6459,6 +6468,7 @@ PULL_RESULT='{"kind":"full","items":[{"severity":4,"range":{"start":{"line":0,"c
     /// silent one is still no report.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_silent_server_that_did_not_advertise_pull_diagnostics_is_not_asked() {
         let log = crate::testutil::scratch_dir(PULL_UNADVERTISED).join("asked");
         let vars = format!("SILENT=1\nPULL_LOG={}\n{A_FULL_PULL_REPORT}", log.display());
