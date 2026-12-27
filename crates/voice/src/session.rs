@@ -763,7 +763,8 @@ fn handle_provider_event(
             talk.heard.push(true, &text);
             event_tx.send(VoiceEvent::UserSaid(text));
         }
-        ProviderEvent::AssistantTextDelta { delta, .. } => {
+        ProviderEvent::AssistantTextDelta { response_id, delta } => {
+            replies.text_delta(&response_id, &delta);
             event_tx.send(VoiceEvent::AssistantDelta(delta));
         }
         ProviderEvent::AssistantTextDone { response_id, text } => {
@@ -1004,7 +1005,11 @@ fn run_voice_loop<S: Sink>(
     let mut turn_samples = 0_usize;
     let mut awaiting_reply = false;
     let mut waiting_for_task = false;
-    let mut replies = Replies::default();
+    let mut replies = if text_only {
+        Replies::text_only()
+    } else {
+        Replies::default()
+    };
     let mut talk = Talk {
         text_only,
         ..Talk::default()
@@ -2208,6 +2213,44 @@ mod tests {
             "a text-only session spoke: {events:?}"
         );
         assert_eq!(queued.load(Ordering::SeqCst), 0, "audio was queued");
+    }
+
+    /// A text-only session shows a reply that the person interrupts before its text is complete,
+    /// and records what had arrived. Nothing was queued for the speaker, so nothing can be cut by
+    /// what was heard.
+    ///
+    /// Rejects a barge-in that records a text reply by the share of audio heard, which drops it.
+    #[test]
+    fn a_text_only_reply_interrupted_before_it_is_complete_is_recorded_as_received() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with_text_only(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([
+                    created("r1"),
+                    ProviderEvent::AssistantTextDelta {
+                        response_id: "r1".to_string(),
+                        delta: "hel".to_string(),
+                    },
+                    ProviderEvent::UserSpeechStarted,
+                ]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let events = drain_until(&handle, |e| matches!(e, VoiceEvent::AssistantSaid(_)));
+        handle.stop_and_join();
+        assert!(
+            events.contains(&VoiceEvent::AssistantSaid("hel".to_string())),
+            "the interrupted reply was not recorded: {events:?}"
+        );
+        assert!(
+            sent.lock()
+                .unwrap()
+                .contains(&ClientCommand::CancelResponse),
+            "the response was not cancelled"
+        );
     }
 
     /// A `remain_silent` call is answered with one function call output and nothing else: no
