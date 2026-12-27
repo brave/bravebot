@@ -62,8 +62,11 @@ before it are both identifier characters, or whose last character and the charac
 splits an identifier, and the edit is refused before anything is changed. With `replace_all`
 every occurrence is checked, and one that splits an identifier refuses the call. A passage that
 begins or ends with punctuation or whitespace, a whole identifier, and a passage at either end of
-the file are replaced as before. The check runs on the text the passage is matched against, after
-the missing and ambiguous refusals, so those keep their words. It reads only the trusted running
+the file are replaced, but each end of the passage is judged on its own: an end at punctuation,
+whitespace or the edge of the file does not split an identifier, and the other end is still
+checked. The check runs on the text the passage is matched against, after the missing and
+ambiguous refusals, so a missing or ambiguous passage is reported as such and not as splitting an
+identifier. It reads only the trusted running
 text ([EDIT-2](#EDIT-2), [LABEL-5](../labels.md#LABEL-5)). The rule is language-independent and
 applies to code, comments, strings, prose and non-code files alike; a partial-word edit is made by
 widening the passage to the whole word.

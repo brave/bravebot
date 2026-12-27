@@ -118,8 +118,9 @@ pub fn replace(source: &str, old: &str, new: &str, all: bool) -> Result<Replaced
     }
 
     let occurrences = source.matches(old).count();
-    // Checked after the match count, so a missing or ambiguous passage is refused as it was, and
-    // before anything is replaced. With `all`, every occurrence is checked.
+    // Checked after the match count, so a missing or ambiguous passage is reported as such and not
+    // as splitting an identifier, and before anything is replaced. With `all`, every occurrence
+    // is checked.
     if occurrences > 0
         && (occurrences == 1 || all)
         && source
@@ -152,8 +153,8 @@ fn is_identifier_char(c: char) -> bool {
 /// character and the one before it are both identifier characters, or its last character and the
 /// one after it are.
 ///
-/// A span that begins or ends with punctuation or whitespace never splits one, and neither does a
-/// span at the start or end of `source`.
+/// Each end is judged on its own: an end that is punctuation or whitespace, or that sits at the
+/// start or end of `source`, does not split an identifier, and the other end is still checked.
 #[expect(
     clippy::string_slice,
     reason = "`at` and `len` come from `match_indices`, so both ends of the span are character boundaries"
@@ -1146,7 +1147,7 @@ mod tests {
     }
 
     /// EDIT-1. Whole identifiers, text delimited by punctuation or whitespace, and passages that
-    /// begin or end with such a character themselves are replaced as before.
+    /// begin or end with such a character themselves are replaced.
     #[test]
     fn whole_identifiers_and_punctuation_delimited_text_are_replaced() {
         let contents = |source: &str, old: &str, new: &str| {
@@ -1192,7 +1193,7 @@ mod tests {
         );
     }
 
-    /// A missing or ambiguous passage keeps the refusal it had, whatever its neighbours are.
+    /// A missing or ambiguous passage is reported as such, whatever its neighbours are.
     #[test]
     fn a_missing_or_ambiguous_passage_is_not_reported_as_splitting() {
         assert_eq!(
