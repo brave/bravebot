@@ -1296,7 +1296,8 @@ pub struct CacheMissCounts {
     /// Uncached prompt tokens of stated-zero misses: prompt minus cache read, saturating.
     #[serde(default)]
     pub stated_zero_uncached: u64,
-    /// Uncached prompt tokens of cause-not-determined misses, the same remainder.
+    /// Uncached prompt tokens of cause-not-determined misses, the same remainder less the
+    /// instruction estimate where one applied.
     #[serde(default)]
     pub cause_not_determined_uncached: u64,
     /// Requests classified with an instruction estimate taken off the prompt: a GPT-6.2 or later
@@ -3504,6 +3505,25 @@ mod tests {
         assert_eq!(unstated.unstated, 1);
         assert_eq!(unstated.instruction_requests, 0);
         assert_eq!(unstated.instruction_uncached, 0);
+
+        let mut zero = CacheMissCounts::default();
+        let stated_zero = Usage {
+            prompt_tokens: 100,
+            cached: Cached {
+                read_tokens: 0,
+                stated: true,
+                ..Cached::default()
+            },
+            ..Usage::default()
+        };
+        zero.record_excluding(&stated_zero, 40);
+        assert_eq!(zero.stated_zero, 1);
+        assert_eq!(zero.instruction_requests, 0, "a stated zero kept an amount");
+        assert_eq!(zero.instruction_uncached, 0);
+        assert_eq!(
+            zero.stated_zero_uncached, 100,
+            "the estimate was taken off a stated zero"
+        );
     }
 
     /// The estimate is a length, never above the cap, and rounds up.

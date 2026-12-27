@@ -297,6 +297,7 @@ mod tests {
             context_tokens: 100,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 

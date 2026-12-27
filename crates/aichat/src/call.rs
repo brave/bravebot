@@ -104,10 +104,12 @@ impl Spent {
         self.completed.map(|usage| usage.prompt_tokens)
     }
 
-    /// Add the usage of earlier attempts to the reply the last one produced.
+    /// Add the usage of earlier attempts to the reply the last one produced. The reply's
+    /// uncacheable amount described the last attempt's prompt alone, so a sum of attempts keeps none.
     pub fn bill(&self, completion: &mut Completion) {
         if let Some(usage) = self.retried {
             completion.usage.add_request(usage);
+            completion.uncacheable = 0;
         }
     }
 }
@@ -789,6 +791,7 @@ mod tests {
             context_tokens: 0,
             usage,
             cut_off: None,
+            uncacheable: 0,
         }
     }
 

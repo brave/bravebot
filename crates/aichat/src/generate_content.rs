@@ -353,6 +353,7 @@ impl<'a> GenerateContentClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 
@@ -511,6 +512,7 @@ impl<'a> GenerateContentClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 }

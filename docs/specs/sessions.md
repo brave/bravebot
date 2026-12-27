@@ -2494,9 +2494,11 @@ route come from the configuration and the client, never from a reply, and ordina
 changed. The exception to [LABEL-5](labels.md#LABEL-5) is written there.
 
 The miss denominator is stated-zero misses plus cause-not-determined misses. The token denominator
-is the uncached prompt tokens of those misses, prompt minus cache read, saturating. The unexplained
-share is the cause-not-determined category over each denominator, truncated the way the hit rate is,
-to a tenth of a percent. A zero denominator is not divided. `bravebot stats` and `session.stats`
+is the uncached prompt tokens of those misses, prompt minus cache read, saturating. For a
+cause-not-determined miss with an instruction estimate it is prompt minus the estimate minus cache
+read, saturating. The unexplained share is the cause-not-determined category over each denominator,
+truncated the way the hit rate is, to a tenth of a percent. A zero denominator is not divided.
+`bravebot stats` and `session.stats`
 show the sentence when the miss count is above zero and omit it otherwise
 ([CLI-37](cli.md#CLI-37)). The status panel does not read these counts.
 
@@ -2511,6 +2513,8 @@ split.
 `verified-by: bravebot_aichat::protocol::only_a_declared_gpt_6_2_or_later_has_uncached_instructions`
 `verified-by: bravebot_aichat::responses::the_uncached_instruction_amount_follows_the_model_and_the_instructions_length`
 `verified-by: bravebot_aichat::call::an_attempts_instruction_amount_is_taken_off_its_own_prompt_and_no_other`
+`verified-by: bravebot_aichat::client::a_completed_responses_reply_carries_the_instruction_amount_of_its_request`
+`verified-by: bravebot_agent::outcome::a_completed_request_takes_its_instruction_amount_off_its_prompt_and_a_plain_one_takes_none`
 `verified-by: bravebot_aichat::protocol::an_unstated_usage_is_outside_both_denominators`
 `verified-by: bravebot_aichat::protocol::mixed_misses_exclude_unstated_requests_from_both_shares`
 `verified-by: bravebot_aichat::protocol::an_unexplained_share_truncates_toward_zero`

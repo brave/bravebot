@@ -699,7 +699,12 @@ impl<'a> ResponsesClient<'a> {
                 .open_call()
                 .map(|call| (call.name.as_str(), call.arguments.len()));
             let cut_off = self.cut_off(request, usage, open, thought);
-            return what_was_written(reply.text, label, model, usage, cut_off);
+            return what_was_written(reply.text, label, model, usage, cut_off).map(|written| {
+                Completion {
+                    uncacheable: self.call.spent.uncacheable,
+                    ..written
+                }
+            });
         }
 
         // A whole reply holds no call that is still being written. One that does is a stream that
@@ -720,6 +725,7 @@ impl<'a> ResponsesClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: self.call.spent.uncacheable,
         })
     }
 }

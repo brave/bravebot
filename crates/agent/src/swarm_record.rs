@@ -718,6 +718,7 @@ impl Recorded {
             context_tokens: self.input_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         }
     }
 }
