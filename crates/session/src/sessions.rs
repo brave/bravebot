@@ -3607,13 +3607,18 @@ impl Handle {
 
     /// Add voice lines to this session and write them at once ([SESSION-44](sessions.md#SESSION-44)).
     ///
-    /// The lines reach the record and never the conversation. Where no record can be written they
-    /// are held by the handle only.
+    /// The lines reach the record and never the conversation. A session with no record yet gets a
+    /// first one holding the lines, so a call with no typed turn is kept. Where no record can be
+    /// written they are held by the handle only.
     pub fn add_voice(&mut self, lines: Vec<VoiceLine>) {
         if lines.is_empty() {
             return;
         }
         self.voice.extend(lines);
+        if !self.wrote {
+            self.save_first_record(Vec::new());
+            return;
+        }
         let voice = self.voice.clone();
         self.rewrite(|record| record.voice = voice);
     }
@@ -3795,6 +3800,12 @@ impl Handle {
             }
             return;
         }
+        self.save_first_record(board);
+    }
+
+    /// Write a first record that holds no completed turn, only what the handle holds beside the
+    /// conversation: the board given, the notes and the voice lines.
+    fn save_first_record(&mut self, board: Vec<bravebot_agent::conversation::StoredTask>) {
         // A first turn has no completed exchange to restore yet.
         let mut snapshot = bravebot_agent::Conversation::new().snapshot();
         snapshot.board = board;
@@ -12508,6 +12519,31 @@ mod tests {
         assert_eq!(after.voice.len(), 4);
         assert_eq!(after.voice[3].kind, VoiceKind::Stop);
         assert_eq!(recall(&root, &after).voice, after.voice);
+        Ok(())
+    }
+
+    /// SESSION-44: a call in a session with no typed turn still reaches a record, so a session
+    /// killed after only talking resumes with what was said. Rejects an `add_voice` that amends
+    /// only a record that already exists.
+    #[test]
+    fn voice_lines_of_a_session_with_no_record_yet_write_a_first_record()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-first");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        assert!(load(&root, handle.id()).is_none());
+
+        handle.add_voice(vec![
+            VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", None, None),
+            VoiceLine::said(VoiceKind::User, "hello", Some("item_1")),
+        ]);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::Assistant, "hi", None)]);
+
+        let record = load(&root, handle.id()).ok_or("a record with the lines")?;
+        assert_eq!(record.voice.len(), 3);
+        assert_eq!(record.voice[2].text, "hi");
         Ok(())
     }
 

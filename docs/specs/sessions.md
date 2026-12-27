@@ -1867,7 +1867,9 @@ The Sessions screen narrows its list by what a session's record says as well as 
 and links ([SESSION-3](#SESSION-3)). The words searched are the ones a resumed transcript draws: the
 prompts a person typed, the planner's replies, and the line announcing each call the planner made,
 which names the path, command, address or pattern it was about. A note a person typed on the
-session ([SESSION-36](#SESSION-36)) is searched too, and is shown on a row the same way. A tool
+session ([SESSION-36](#SESSION-36)) is searched too, and is shown on a row the same way, and so are
+the words of a voice call, the person's and the voice model's ([SESSION-44](#SESSION-44)); a call's
+start and stop have no words. A tool
 result, a file a prompt attached, a note the agent composed and a reference the quarantine holds are
 not drawn, so they are not searched ([SESSION-2](#SESSION-2)). A line announcing a call is the one
 the transcript draws, so a command the transcript hides is not searchable either. The trail holds no
@@ -1926,6 +1928,8 @@ same reason: the driver may carry text it did not write but does not decide from
 `verified-by: bravebot_session::search::a_note_is_cleaned_like_any_other_line_before_it_is_compared_or_shown`
 `verified-by: bravebot_session::search::a_note_in_an_imported_session_is_not_searched`
 `verified-by: bravebot_session::search::an_entry_built_before_notes_were_searched_is_rebuilt_to_include_them`
+`verified-by: bravebot_session::search::what_was_said_on_a_voice_call_is_searched`
+`verified-by: bravebot_session::search::an_entry_built_before_voice_was_searched_is_rebuilt_to_include_it`
 `verified-by: bravebot_session::search::a_plain_query_keeps_a_since_word_as_text`
 `verified-by: bravebot_session::search::the_corpus_reads_a_projects_records_and_nothing_else_in_its_directory`
 `verified-by: bravebot_session::search::a_session_saved_before_the_index_is_found_and_indexed`
@@ -2675,15 +2679,16 @@ Where a reply states what it cost, the figure is read from its usage object as a
 <a id="SESSION-44"></a>
 ### SESSION-44: a voice session's start, stop and spoken lines are kept in the record apart from the conversation
 
-A voice session writes its start and its stop to the record, each with the voice model, the voice, the provider's session id where the provider gave one, and for a stop the outcome. The words the person spoke, as the provider transcribed them, and the words the voice model said are written as lines in the same field, each with the provider's item id where there is one, in the order they reached the session. Lines are written to the record on the next pass of the loop after they arrive, so a session killed during a call keeps what was said. A line with nothing in it is not kept.
+A voice session writes its start and its stop to the record, each with the voice model, the voice, the provider's session id where the provider gave one, and for a stop the outcome. The words the person spoke, as the provider transcribed them, and the words the voice model said are written as lines in the same field, each with the provider's item id where there is one, in the order they reached the session. Lines are written to the record on the next pass of the loop after they arrive, including a pass while a turn runs and before a task the voice model asked for is put to the person, and a call with no typed turn gets a first record, so a session killed during a call keeps what was said. A call still running when its session is left, by quitting, `/resume`, `/clear`, a layout change or a departure for a bot or the list, is stopped first: the words the worker still sends, such as the heard part of a reply that was playing, and the stop line are written to the record being left. A line with nothing in it is not kept.
 
 The field is not the conversation. A line is not a message: no path leads from the field into a request ([SESSION-2](#SESSION-2)), and the text, which is the provider's and the person's voice and not the planner's, is data that never decides anything ([LABEL-5](labels.md#LABEL-5)). A resume restores the lines as display-only transcript entries marked as voice's, under the note that the session was resumed, and adds nothing to the conversation. A continuation save and a fork keep the lines. A record written before voice lines were kept reads as having none.
 
 The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: it takes only stamped gate decisions, and no spoken line is written to it.
 
-**Why.** A voice conversation is a session's history like a typed one. Held only in memory, it was gone when the session ended, and a resumed session showed a gap where the call had been.
+**Why.** A voice conversation is a session's history like a typed one. Held only in memory, it would be gone when the session ends, and a resumed session would show a gap where the call had been.
 
 `verified-by: bravebot_session::sessions::voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save`
+`verified-by: bravebot_session::sessions::voice_lines_of_a_session_with_no_record_yet_write_a_first_record`
 `verified-by: bravebot_session::sessions::a_fork_carries_the_voice_lines`
 `verified-by: bravebot_session::sessions::a_record_from_before_voice_lines_reads_as_having_none`
 `verified-by: bravebot_tui::state::voice::replay_shows_stored_voice_lines_as_voice_entries_and_not_as_conversation`
