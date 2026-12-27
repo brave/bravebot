@@ -514,3 +514,4 @@ as outside the workspace ([PATHREQ-7](request-path.md#PATHREQ-7)). The reference
 `verified-by: bravebot_agent::turn::sentences::a_fetch_past_the_cap_names_run_with_curl_only_where_run_is_on_the_list`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_argument_of_fetch_url_and_web_search_states_the_cap`
 `verified-by: bravebot_agent::web_search::a_search_that_asks_to_read_past_the_output_cap_is_told_the_cap_the_size_and_the_cost`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::every_release_matches_the_slot_that_was_checked_and_every_endorsement_is_spent_once`
