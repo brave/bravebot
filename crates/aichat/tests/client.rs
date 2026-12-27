@@ -9511,19 +9511,15 @@ fn a_completed_responses_reply_carries_the_instruction_amount_of_its_request() {
             messages.insert(0, Message::system(text));
         }
 
-        let completion = responses_client(&egress, &provider, model)
+        let uncacheable = responses_client(&egress, &provider, model)
             .complete(
                 &mut policy,
                 &ChatRequest::new(format!("a-responses-gateway/{model}"), messages),
             )
-            .expect("the reply completes");
+            .map(|completion| completion.uncacheable)
+            .ok();
 
-        assert_eq!(
-            completion.uncacheable,
-            expected,
-            "{model} {}",
-            system.is_some()
-        );
+        assert_eq!(uncacheable, Some(expected), "{model} {}", system.is_some());
     }
 }
 
