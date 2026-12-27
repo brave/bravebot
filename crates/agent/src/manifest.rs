@@ -1374,13 +1374,15 @@ fn ask<S: Sink, R: Reporter>(
     let took = asked_at.elapsed();
     accounting.elapsed.inference += took;
     let usage = match &completion {
-        Ok(done) => Some(done.usage),
-        Err(error) => error.completed_usage(),
+        Ok(done) => Some((done.usage, done.uncacheable)),
+        Err(error) => error.completed_usage().map(|usage| (usage, 0)),
     };
-    if let Some(usage) = usage {
-        accounting
-            .spent
-            .add_request(crate::outcome::Purpose::Manifest, usage);
+    if let Some((usage, uncacheable)) = usage {
+        accounting.spent.add_request_excluding(
+            crate::outcome::Purpose::Manifest,
+            usage,
+            uncacheable,
+        );
     }
     accounting.publish(reporter);
     let completion = completion?;

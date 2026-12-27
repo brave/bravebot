@@ -475,6 +475,7 @@ impl<'a> AnthropicClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 
@@ -642,6 +643,7 @@ impl<'a> AnthropicClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 }
@@ -686,6 +688,7 @@ pub(crate) fn what_was_written(
         context_tokens: usage.prompt_tokens,
         usage,
         cut_off: Some(cut_off),
+        uncacheable: 0,
     })
 }
 

@@ -722,9 +722,11 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
     if completion.cut_off.is_some() {
         completion.calls.clear();
     }
-    state
-        .account
-        .add_request(crate::outcome::Purpose::Planner, completion.usage);
+    state.account.add_request_excluding(
+        crate::outcome::Purpose::Planner,
+        completion.usage,
+        completion.uncacheable,
+    );
     state.last_request_tokens = completion.usage.total();
     // Attributed to what the request was sent to, which the round set from the configuration
     // before sending and no reply can change (SESSION-42).

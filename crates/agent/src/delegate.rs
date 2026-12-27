@@ -1490,12 +1490,12 @@ fn answer_once(
     // used still reaches the parent's account, the trail and the board as what it cost. The
     // partial figure a failed delegate hands back is the last one published here.
     let measured = match &completion {
-        Ok(done) => Some(done.usage),
-        Err(error) => error.completed_usage(),
+        Ok(done) => Some((done.usage, done.uncacheable)),
+        Err(error) => error.completed_usage().map(|usage| (usage, 0)),
     };
-    if let Some(usage) = measured {
+    if let Some((usage, uncacheable)) = measured {
         let mut account = crate::outcome::Spent::default();
-        account.add_request(crate::outcome::Purpose::Delegate, usage);
+        account.add_request_excluding(crate::outcome::Purpose::Delegate, usage, uncacheable);
         reporter.spent(account);
     }
     // The backend's own error, so a stop is recorded as stopped and a limit or an outage keeps

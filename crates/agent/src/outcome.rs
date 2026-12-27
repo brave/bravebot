@@ -833,9 +833,15 @@ impl Spent {
     /// not from whether the usage was empty. It is also what records the request's cache figures,
     /// so a call that made no request records nothing.
     pub fn add_request(&mut self, purpose: Purpose, usage: Usage) {
+        self.add_request_excluding(purpose, usage, 0);
+    }
+
+    /// [`Spent::add_request`] for a request whose prompt held `uncacheable` tokens the service
+    /// never caches, which the client estimated from a length (SESSION-41).
+    pub fn add_request_excluding(&mut self, purpose: Purpose, usage: Usage, uncacheable: u64) {
         self.add_usage(purpose, usage);
         self.requests += 1;
-        self.cache_misses.record(&usage);
+        self.cache_misses.record_excluding(&usage, uncacheable);
     }
 
     /// Add a call's usage, counting a request where one completed for it.
@@ -1282,6 +1288,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_completed_request_takes_its_instruction_amount_off_its_prompt_and_a_plain_one_takes_none()
+    {
+        let stated = Usage {
+            usage_stated: true,
+            cost: Costs::default(),
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                written_1h_tokens: 0,
+                read_tokens: 900,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent::default();
+        spent.add_request_excluding(Purpose::Planner, stated, 100);
+        assert_eq!(
+            spent.cache_misses.misses(),
+            0,
+            "the amount was not taken off"
+        );
+        assert_eq!(spent.cache_misses.instruction_requests, 1);
+        assert_eq!(spent.requests, 1);
+
+        let mut plain = Spent::default();
+        plain.add_request(Purpose::Planner, stated);
+        assert_eq!(plain.cache_misses.cause_not_determined, 1);
+        assert_eq!(plain.cache_misses.instruction_requests, 0);
     }
 
     #[test]

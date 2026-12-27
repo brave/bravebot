@@ -910,6 +910,7 @@ impl<'a> BedrockClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 
@@ -964,6 +965,7 @@ impl<'a> BedrockClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: Some(cut_off),
+            uncacheable: 0,
         })
     }
 
@@ -1125,6 +1127,7 @@ impl<'a> BedrockClient<'a> {
             context_tokens: reply.usage.prompt_tokens,
             usage: reply.usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 

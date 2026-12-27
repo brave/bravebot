@@ -1212,13 +1212,64 @@ pub enum CacheMissCategory {
 /// zero. A remainder of zero checked first would call that pair a full hit, and a stated
 /// zero is a miss with a local cause whatever the prompt total is.
 pub fn cache_miss_category(usage: &Usage) -> CacheMissCategory {
+    cache_miss_category_excluding(usage, 0)
+}
+
+/// The most tokens [`instruction_estimate`] returns, so that a long instruction value cannot
+/// stand for a larger part of the prompt than any model reads.
+pub const MAX_INSTRUCTION_ESTIMATE: u64 = 200_000;
+
+/// An estimate of the tokens a top-level instruction value takes, from its length in bytes alone.
+///
+/// One token for every four bytes, rounded up, and never above [`MAX_INSTRUCTION_ESTIMATE`]. The
+/// words are not read, so nothing the instructions say can change it.
+pub fn instruction_estimate(instructions_len: usize) -> u64 {
+    u64::try_from(instructions_len.div_ceil(4))
+        .unwrap_or(MAX_INSTRUCTION_ESTIMATE)
+        .min(MAX_INSTRUCTION_ESTIMATE)
+}
+
+/// Whether the model name declares a GPT release of 6.2 or later, the ones whose Responses
+/// top-level instructions the service never caches.
+///
+/// Reads only the configured name: the digits after `gpt-`, as `major.minor` or `major` alone
+/// (which is minor 0). A prefix up to the last `/` is ignored. A name that does not begin
+/// `gpt-<digits>` is not a release, so `gpt-5.6-luna`, `gpt-6-astra` and `gpt-6.1-sol` are not
+/// and `gpt-6.2-sol`, `gpt-6.10` and `gpt-7` are.
+pub fn instructions_uncached_for(model: &str) -> bool {
+    let name = model.rsplit('/').next().unwrap_or(model);
+    let Some(rest) = name.strip_prefix("gpt-") else {
+        return false;
+    };
+    let mut digits = rest.split(|c: char| !(c.is_ascii_digit() || c == '.'));
+    let release = digits.next().unwrap_or_default();
+    let (major, minor) = release.split_once('.').unwrap_or((release, "0"));
+    let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else {
+        return false;
+    };
+    (major, minor) >= (6, 2)
+}
+
+/// Classify one request whose prompt held `uncacheable` tokens the service never caches.
+///
+/// This is the one place a classification reads a figure other than the request's own `Usage`
+/// ([SESSION-41]). The figure is [`instruction_estimate`] of the top-level instructions of a
+/// GPT-6.2 or later Responses request, which only that client sets from its own request and its
+/// configured model name. It is taken off the prompt before a stated read is compared with it, so
+/// a read that covers the rest is [`CacheMissCategory::NotACause`]. A stated read of zero stays
+/// [`CacheMissCategory::StatedZero`], and a figure of zero is the classification of
+/// [`cache_miss_category`].
+///
+/// [SESSION-41]: ../../../docs/specs/sessions.md#SESSION-41
+pub fn cache_miss_category_excluding(usage: &Usage, uncacheable: u64) -> CacheMissCategory {
     if !usage.cached.stated {
         return CacheMissCategory::Unstated;
     }
     if usage.cached.read_tokens == 0 {
         return CacheMissCategory::StatedZero;
     }
-    if usage.prompt_tokens.saturating_sub(usage.cached.read_tokens) > 0 {
+    let eligible = usage.prompt_tokens.saturating_sub(uncacheable);
+    if eligible.saturating_sub(usage.cached.read_tokens) > 0 {
         return CacheMissCategory::CauseNotDetermined;
     }
     CacheMissCategory::NotACause
@@ -1245,17 +1296,45 @@ pub struct CacheMissCounts {
     /// Uncached prompt tokens of stated-zero misses: prompt minus cache read, saturating.
     #[serde(default)]
     pub stated_zero_uncached: u64,
-    /// Uncached prompt tokens of cause-not-determined misses, the same remainder.
+    /// Uncached prompt tokens of cause-not-determined misses, the same remainder less the
+    /// instruction estimate where one applied.
     #[serde(default)]
     pub cause_not_determined_uncached: u64,
+    /// Requests classified with an instruction estimate taken off the prompt: a GPT-6.2 or later
+    /// Responses request with top-level instructions and a stated read above zero. Not a miss.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub instruction_requests: u64,
+    /// The estimated tokens of those requests' instructions, which the service bills uncached
+    /// and which are in neither uncached figure above.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub instruction_uncached: u64,
 }
 
 impl CacheMissCounts {
     /// Add one request. An unstated figure increments only [`Self::unstated`]. A stated full hit
     /// adds nothing. Each add saturates at `u64::MAX`.
     pub fn record(&mut self, usage: &Usage) {
-        let uncached = usage.prompt_tokens.saturating_sub(usage.cached.read_tokens);
-        match cache_miss_category(usage) {
+        self.record_excluding(usage, 0);
+    }
+
+    /// Add one request whose prompt held an estimated `uncacheable` instruction amount
+    /// ([`cache_miss_category_excluding`]). A request with no such amount, or that stated no read
+    /// above zero, is counted as [`Self::record`] counts it.
+    pub fn record_excluding(&mut self, usage: &Usage, uncacheable: u64) {
+        let applied = if usage.cached.stated && usage.cached.read_tokens > 0 {
+            uncacheable.min(usage.prompt_tokens)
+        } else {
+            0
+        };
+        if applied > 0 {
+            self.instruction_requests = self.instruction_requests.saturating_add(1);
+            self.instruction_uncached = self.instruction_uncached.saturating_add(applied);
+        }
+        let uncached = usage
+            .prompt_tokens
+            .saturating_sub(applied)
+            .saturating_sub(usage.cached.read_tokens);
+        match cache_miss_category_excluding(usage, applied) {
             CacheMissCategory::Unstated => {
                 self.unstated = self.unstated.saturating_add(1);
             }
@@ -1327,6 +1406,12 @@ impl CacheMissCounts {
         self.cause_not_determined_uncached = self
             .cause_not_determined_uncached
             .saturating_add(other.cause_not_determined_uncached);
+        self.instruction_requests = self
+            .instruction_requests
+            .saturating_add(other.instruction_requests);
+        self.instruction_uncached = self
+            .instruction_uncached
+            .saturating_add(other.instruction_uncached);
     }
 
     /// Whether every count is zero, so a record can leave the field out.
@@ -3344,6 +3429,140 @@ mod tests {
             cache_miss_category(&parsed.usage()),
             CacheMissCategory::CauseNotDetermined
         );
+    }
+
+    /// A GPT-6.2 or later Responses prompt of 1,000 tokens that holds 250 of uncached instructions
+    /// and read the other 750 read all it could. Comparing the read with the whole prompt would
+    /// count that as a partial miss, and a read of 749 is still one, with the instruction amount
+    /// kept apart from both uncached figures.
+    #[test]
+    fn a_full_read_of_the_eligible_prefix_is_not_a_miss_but_a_partial_one_still_is() {
+        let usage = |read: u64| Usage {
+            prompt_tokens: 1000,
+            cached: Cached {
+                read_tokens: read,
+                stated: true,
+                ..Cached::default()
+            },
+            ..Usage::default()
+        };
+        assert_eq!(
+            cache_miss_category(&usage(750)),
+            CacheMissCategory::CauseNotDetermined,
+            "without the estimate the read is partial"
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&usage(750), 250),
+            CacheMissCategory::NotACause
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&usage(749), 250),
+            CacheMissCategory::CauseNotDetermined
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&usage(0), 250),
+            CacheMissCategory::StatedZero,
+            "a read of zero stays a miss whatever the instructions were"
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&Usage::default(), 250),
+            CacheMissCategory::Unstated,
+            "absent usage metadata stays unstated"
+        );
+
+        let mut counts = CacheMissCounts::default();
+        counts.record_excluding(&usage(750), 250);
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.instruction_requests, 1);
+        assert_eq!(counts.instruction_uncached, 250);
+        counts.record_excluding(&usage(700), 250);
+        assert_eq!(counts.cause_not_determined, 1);
+        assert_eq!(
+            counts.cause_not_determined_uncached, 50,
+            "the uncached figure leaves the instruction amount out"
+        );
+        assert_eq!(counts.instruction_uncached, 500);
+    }
+
+    /// An estimate larger than the prompt is cut to the prompt, and a request with no stated read
+    /// records no instruction amount, so a figure the service did not report is not invented.
+    #[test]
+    fn the_instruction_amount_is_kept_only_where_a_read_was_stated_and_within_the_prompt() {
+        let mut counts = CacheMissCounts::default();
+        let stated = Usage {
+            prompt_tokens: 100,
+            cached: Cached {
+                read_tokens: 10,
+                stated: true,
+                ..Cached::default()
+            },
+            ..Usage::default()
+        };
+        counts.record_excluding(&stated, 5_000);
+        assert_eq!(counts.instruction_uncached, 100);
+        let mut unstated = CacheMissCounts::default();
+        unstated.record_excluding(&Usage::default(), 5_000);
+        assert_eq!(unstated.unstated, 1);
+        assert_eq!(unstated.instruction_requests, 0);
+        assert_eq!(unstated.instruction_uncached, 0);
+
+        let mut zero = CacheMissCounts::default();
+        let stated_zero = Usage {
+            prompt_tokens: 100,
+            cached: Cached {
+                read_tokens: 0,
+                stated: true,
+                ..Cached::default()
+            },
+            ..Usage::default()
+        };
+        zero.record_excluding(&stated_zero, 40);
+        assert_eq!(zero.stated_zero, 1);
+        assert_eq!(zero.instruction_requests, 0, "a stated zero kept an amount");
+        assert_eq!(zero.instruction_uncached, 0);
+        assert_eq!(
+            zero.stated_zero_uncached, 100,
+            "the estimate was taken off a stated zero"
+        );
+    }
+
+    /// The estimate is a length, never above the cap, and rounds up.
+    #[test]
+    fn the_instruction_estimate_is_derived_from_a_length_and_bounded() {
+        assert_eq!(instruction_estimate(0), 0);
+        assert_eq!(instruction_estimate(1), 1);
+        assert_eq!(instruction_estimate(4), 1);
+        assert_eq!(instruction_estimate(5), 2);
+        assert_eq!(instruction_estimate(4_000), 1_000);
+        assert_eq!(instruction_estimate(usize::MAX), MAX_INSTRUCTION_ESTIMATE);
+    }
+
+    /// Only a name that declares GPT 6.2 or later, from the configured model alone, has uncached
+    /// top-level instructions.
+    #[test]
+    fn only_a_declared_gpt_6_2_or_later_has_uncached_instructions() {
+        for later in [
+            "gpt-6.2",
+            "gpt-6.2-sol",
+            "gpt-6.10",
+            "gpt-7",
+            "openai/gpt-6.3-terra",
+        ] {
+            assert!(instructions_uncached_for(later), "{later}");
+        }
+        for earlier in [
+            "gpt-6.1-sol",
+            "gpt-6-astra",
+            "gpt-6",
+            "gpt-5.6-luna",
+            "gpt-",
+            "gpt-x",
+            "claude-6.2",
+            "my-gpt-6.2",
+            "",
+        ] {
+            assert!(!instructions_uncached_for(earlier), "{earlier}");
+        }
     }
 
     /// A stated read equal to the prompt covered it. Classifying every positive read as a miss

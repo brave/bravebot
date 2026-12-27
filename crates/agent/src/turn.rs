@@ -13245,6 +13245,7 @@ mod tests {
                     ..Usage::default()
                 },
                 cut_off,
+                uncacheable: 0,
             })
         }
 
