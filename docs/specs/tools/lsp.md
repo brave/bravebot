@@ -784,6 +784,26 @@ time after it, since servers publish a quick pass and then refine it. Type error
 build may arrive after the bound, and the wording says a report may be short. A set another run
 holds for the length of a question, a prompt included, is not waited for.
 
+**Pull fallback.** A server whose `initialize` result has a `diagnosticProvider` object has
+advertised pull diagnostics, and the client advertises `textDocument.diagnostic` (without dynamic
+registration) so such a server can use it. Where one of those has published nothing about the file
+1 second after it was sent, it is sent one `textDocument/diagnostic` request, with no
+`previousResultId`, and the request is bounded by what is left of the 3 second wait. Nothing else is
+sent and no other method is chosen by what a server says. A server that publishes inside the
+interval is never asked. What comes back is read by the rule a notice is read by:
+
+- A `full` report is the answer, with its items counted and placed as a notice's are and its
+  messages written as [LSP-13](#LSP-13) writes them. An empty `full` report is a report of no
+  diagnostics, as an empty notice is.
+- An `unchanged` report, a result of any other shape and an error reply, `ServerCancelled` included,
+  are no report: the result says the server did not report, and not that the file is clean.
+- A report names no document and no version, so it is taken as describing the file as sent. A
+  notice published after the request was sent is the answer in place of it.
+
+The capability decides only whether that one request is sent, and the `kind` and `items` of the
+reply decide only whether there is a report. The messages in it are read only into the string
+[LSP-13](#LSP-13) labels, and the type that holds the lines has nowhere for one.
+
 **Why a write or an edit is checked without being asked.** The planner's alternative is a build, and
 a build is a `run` a person approves. This gives the common case, a syntax or type error in the file
 just written or edited, in the same turn and at the cost of one notice from a server somebody already approved. It
@@ -791,6 +811,16 @@ does not replace a build, and OpenCode's own documentation says language-server 
 always a net positive; the cost here is a wait of at most the bound per write.
 
 `verified-by: bravebot_lsp::protocol::a_diagnostic_carries_a_line_and_a_severity_and_no_prose`
+`verified-by: bravebot_lsp::protocol::a_pull_report_is_read_as_a_notice_is_and_only_when_it_is_full`
+`verified-by: bravebot_lsp::protocol::a_server_advertises_pull_diagnostics_with_a_diagnostic_provider_object`
+`verified-by: bravebot_lsp::server::a_pull_only_server_reports_its_diagnostics_before_the_bound`
+`verified-by: bravebot_lsp::server::a_server_that_publishes_is_not_asked_to_pull`
+`verified-by: bravebot_lsp::server::a_notice_published_after_the_pull_request_wins_over_the_pull_report`
+`verified-by: bravebot_lsp::server::an_empty_pull_report_is_a_clean_report`
+`verified-by: bravebot_lsp::server::an_unchanged_pull_report_is_no_report`
+`verified-by: bravebot_lsp::server::a_cancelled_pull_request_is_no_report`
+`verified-by: bravebot_lsp::server::a_hostile_pull_message_changes_neither_the_counts_nor_the_entries`
+`verified-by: bravebot_lsp::server::a_silent_server_that_did_not_advertise_pull_diagnostics_is_not_asked`
 `verified-by: bravebot_lsp::server::a_running_server_reports_the_notice_that_follows_the_file_it_was_sent`
 `verified-by: bravebot_lsp::server::a_silent_server_is_not_reported_as_finding_no_errors`
 `verified-by: bravebot_lsp::server::a_notice_from_before_the_file_changed_is_not_the_answer`

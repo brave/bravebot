@@ -11,9 +11,10 @@
 //! [`run`]: ../../../docs/specs/tools/run.md
 
 use crate::protocol::{
-    Diagnostics, Operation, RpcNotification, RpcRequest, RpcResponse, content_length,
-    diagnostic_text_in, diagnostics_in, frame, hover_text, initialize_params, locations_in,
-    path_to_uri, position_params, reference_params,
+    Diagnostics, Operation, RpcNotification, RpcRequest, RpcResponse, advertises_pull_diagnostics,
+    content_length, diagnostic_text_in, diagnostics_in, frame, hover_text, initialize_params,
+    locations_in, path_to_uri, position_params, pull_diagnostic_text_in, pull_diagnostics_in,
+    pull_diagnostics_params, reference_params,
 };
 use crate::{Answer, LspError, LspResult};
 use bravebot_core::capability::Capability;
@@ -58,6 +59,13 @@ pub const MAX_DIAGNOSTICS_WAIT: Duration = Duration::from_secs(3);
 /// A server often publishes a fast first pass and refines it, so the first notice is not taken as
 /// the last. Bounded by [`MAX_DIAGNOSTICS_WAIT`] as a whole.
 const DIAGNOSTICS_SETTLE: Duration = Duration::from_millis(300);
+
+/// How long a server that advertised pull diagnostics may publish nothing about a document before
+/// it is asked with one `textDocument/diagnostic` request. LSP-12.
+///
+/// A push server publishes well inside this, so it is never asked. The request has the rest of
+/// [`MAX_DIAGNOSTICS_WAIT`], two seconds, as its bound, so the wait as a whole does not grow.
+pub const DIAGNOSTICS_PULL_AFTER: Duration = Duration::from_secs(1);
 
 /// How long a single request may take once the index has settled.
 pub const MAX_REQUEST_WAIT: Duration = Duration::from_secs(20);
@@ -766,6 +774,9 @@ pub struct Server {
     /// a question or a diagnostics check after a write puts the bytes on disk in front of it
     /// either way, and versions only ever go up.
     opened: HashMap<String, i64>,
+    /// Whether the `initialize` result advertised pull diagnostics (`diagnosticProvider`). Read
+    /// once and used only to decide whether one `textDocument/diagnostic` request may be sent.
+    pull_diagnostics: bool,
 }
 
 /// Shows what it is but nothing it has sent, so a log line cannot leak a file's contents.
@@ -1032,6 +1043,7 @@ impl Server {
             told_finished: false,
             waited: false,
             opened: HashMap::new(),
+            pull_diagnostics: false,
         };
         server.initialize()?;
         Ok(server)
@@ -1048,7 +1060,7 @@ impl Server {
 
     fn initialize(&mut self) -> LspResult<()> {
         let root_uri = path_to_uri(&self.root.to_string_lossy());
-        self.send_request(
+        let result = self.send_request(
             "initialize",
             Some(initialize_params(
                 &root_uri,
@@ -1058,6 +1070,7 @@ impl Server {
             )),
             MAX_REQUEST_WAIT,
         )?;
+        self.pull_diagnostics = advertises_pull_diagnostics(&result);
         self.notify("initialized", Some(serde_json::json!({})))
     }
 
@@ -1272,17 +1285,25 @@ impl Server {
     /// not waited for: [`Diagnostics`]' caller is told through [`Server::is_indexed`] whether what
     /// came back may be short.
     pub fn diagnostics(&mut self, path: &str) -> LspResult<Option<Diagnostics>> {
-        self.last_notice(path, diagnostics_in)
+        self.last_notice(path, diagnostics_in, pull_diagnostics_in)
     }
 
     /// Send the file and read the last notice the server publishes about it with `read`.
     ///
     /// `read` picks what to take out of a notice, so a caller that wants no prose passes a reader
     /// that never touches it.
+    ///
+    /// A server whose `initialize` result advertised pull diagnostics that has published nothing
+    /// by [`DIAGNOSTICS_PULL_AFTER`] is sent one `textDocument/diagnostic` request, and `pulled`
+    /// reads its result the way `read` reads a notice. A push that arrives after the request still
+    /// wins, and a pull result is taken only while nothing was pushed. The response is matched by
+    /// its id in this loop, not by [`Server::send_request`], which would drop a notice arriving
+    /// meanwhile. LSP-12.
     fn last_notice<T>(
         &mut self,
         path: &str,
         read: impl Fn(&Value, &str, i64) -> Option<T>,
+        pulled: impl Fn(&Value) -> Option<T>,
     ) -> LspResult<Option<T>> {
         let uri = path_to_uri(path);
         // What was already queued predates the bytes about to be sent, so a notice in it describes
@@ -1293,10 +1314,20 @@ impl Server {
         self.open(path, &uri)?;
         let sent = self.opened.get(&uri).copied().unwrap_or(1);
 
-        let deadline = Instant::now() + MAX_DIAGNOSTICS_WAIT;
+        let started = Instant::now();
+        let deadline = started + MAX_DIAGNOSTICS_WAIT;
+        let pull_at = started + DIAGNOSTICS_PULL_AFTER;
         let mut latest = None;
         let mut quiet_from: Option<Instant> = None;
+        let mut pull_sent = false;
+        let mut pull_id: Option<u64> = None;
         loop {
+            let pull_due = self.pull_diagnostics && !pull_sent && latest.is_none();
+            if pull_due && Instant::now() >= pull_at {
+                pull_sent = true;
+                pull_id = Some(self.send_pull(&uri)?);
+                continue;
+            }
             let mut remaining = deadline.saturating_duration_since(Instant::now());
             if let Some(since) = quiet_from {
                 remaining = remaining
@@ -1305,16 +1336,53 @@ impl Server {
             if remaining.is_zero() {
                 return Ok(latest);
             }
+            if pull_due {
+                remaining = remaining.min(pull_at.saturating_duration_since(Instant::now()));
+            }
             // A server that closes its output is the one failure here: a timeout is an answer.
             let Some(message) = self.next_message(remaining)? else {
-                return Ok(latest);
+                // Out of time, or the moment for the pull request: the top of the loop tells which.
+                continue;
             };
             self.note_progress(&message);
+            let is_response = message.get("method").is_none();
+            if is_response
+                && pull_id.is_some()
+                && message.get("id").and_then(Value::as_u64) == pull_id
+            {
+                pull_id = None;
+                // An error reply, `ServerCancelled` and `ContentModified` included, has no result
+                // and is no report. So is `unchanged`: no `previousResultId` was sent.
+                if latest.is_none()
+                    && let Some(found) = message.get("result").and_then(&pulled)
+                {
+                    return Ok(Some(found));
+                }
+                continue;
+            }
             if let Some(found) = read(&message, &uri, sent) {
                 latest = Some(found);
                 quiet_from = Some(Instant::now());
             }
         }
+    }
+
+    /// Write one `textDocument/diagnostic` request and return its id. The reply is read by the
+    /// caller, which is also reading notices.
+    fn send_pull(&mut self, uri: &str) -> LspResult<u64> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let request = RpcRequest::new(
+            id,
+            "textDocument/diagnostic",
+            Some(pull_diagnostics_params(uri)),
+        );
+        let body = serde_json::to_string(&request).map_err(|e| LspError::Transport {
+            language: self.served.clone(),
+            detail: e.to_string(),
+        })?;
+        self.write(&frame(&body))?;
+        Ok(id)
     }
 
     /// The `diagnostics` operation: what the server publishes about a file, in two halves.
@@ -1325,12 +1393,21 @@ impl Server {
     /// same bytes. A server that publishes nothing in time is [`LspError::NoReport`], not a clean
     /// file.
     fn report(&mut self, path: &str) -> LspResult<Answer> {
-        let published = self.last_notice(path, |message, uri, sent| {
-            Some((
-                diagnostics_in(message, uri, sent)?,
-                diagnostic_text_in(message, uri, sent)?,
-            ))
-        })?;
+        let published = self.last_notice(
+            path,
+            |message, uri, sent| {
+                Some((
+                    diagnostics_in(message, uri, sent)?,
+                    diagnostic_text_in(message, uri, sent)?,
+                ))
+            },
+            |result| {
+                Some((
+                    pull_diagnostics_in(result)?,
+                    pull_diagnostic_text_in(result)?,
+                ))
+            },
+        )?;
         let Some((found, text)) = published else {
             return Err(LspError::NoReport {
                 language: self.served.clone(),
@@ -5221,8 +5298,19 @@ while IFS= read -r header; do
   uri=$(printf '%s' "$body" | sed -n 's/.*"uri":"\([^"]*\)".*/\1/p')
   case "$body" in
     *'"initialize"'*)
-      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{}}}"
+      caps='{}'
+      [ -z "$PULL" ] || caps='{"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false}}'
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":$caps}}"
       reply '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}'
+      ;;
+    *'"textDocument/diagnostic"'*)
+      [ -z "$PULL_LOG" ] || echo asked >> "$PULL_LOG"
+      [ -z "$PULL_PUSHES" ] || reply "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":[{\"severity\":2,\"range\":{\"start\":{\"line\":1,\"character\":0}},\"message\":\"pushed\"}]}}"
+      if [ -n "$PULL_ERROR" ]; then
+        reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32802,\"message\":\"cancelled\"}}"
+      else
+        reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$PULL_RESULT}"
+      fi
       ;;
     *'"textDocument/definition"'*)
       answer="{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}"
@@ -6159,6 +6247,228 @@ done
         let said = error.to_string();
         assert!(said.contains("does not mean it has no errors"), "{said}");
         assert!(!said.contains("no errors reported"), "{said}");
+    }
+
+    /// The `diagnostics` operation against [`DIAGNOSING_SERVER`] with `vars` set in its script,
+    /// where `name` is the scratch directory the script runs from. `PULL=1` makes it advertise
+    /// pull diagnostics, `PULL_RESULT` is what it answers a pull request with, `PULL_ERROR` makes
+    /// that an error reply, `PULL_PUSHES` has it publish a warning when asked, and `PULL_LOG` names
+    /// a file it appends to for each pull request.
+    #[cfg(unix)]
+    fn diagnose_with(
+        name: &str,
+        resolve: fn(&str) -> Option<PathBuf>,
+        vars: &str,
+    ) -> (LspResult<Answer>, std::time::Duration) {
+        let (_launching, scratch, file) = a_workspace_a_server_rejects(name);
+        std::fs::write(
+            scratch.join("server"),
+            DIAGNOSING_SERVER.replacen("while IFS=", &format!("{vars}\nwhile IFS="), 1),
+        )
+        .expect("write the server");
+        let mut servers = Servers::new(scratch.to_path_buf(), None, resolve, false, Vec::new)
+            .session_indexes_in(Some(a_place_for_session_indexes()));
+        let path = file.to_str().expect("a utf-8 scratch path");
+        let started = Instant::now();
+        let answer = ask_with_the_server_approved(
+            &mut servers,
+            &Question {
+                operation: Operation::Diagnostics,
+                path,
+                line: 1,
+                character: 1,
+                query: None,
+            },
+        );
+        (answer, started.elapsed())
+    }
+
+    macro_rules! pull_server {
+        ($name:ident, $resolve:ident, $dir:literal) => {
+            #[cfg(unix)]
+            const $name: &str = $dir;
+
+            #[cfg(unix)]
+            fn $resolve(_: &str) -> Option<PathBuf> {
+                Some(crate::testutil::scratch_dir($name).join("server"))
+            }
+        };
+    }
+
+    pull_server!(PULL_ONLY, the_pull_only_server, "bravebot-lsp-pull-only");
+    pull_server!(PULL_PUSH, the_pushing_pull_server, "bravebot-lsp-pull-push");
+    pull_server!(PULL_LATE, the_late_pushing_server, "bravebot-lsp-pull-late");
+    pull_server!(PULL_EMPTY, the_empty_pull_server, "bravebot-lsp-pull-empty");
+    pull_server!(
+        PULL_SAME,
+        the_unchanged_pull_server,
+        "bravebot-lsp-pull-same"
+    );
+    pull_server!(
+        PULL_CANCELLED,
+        the_cancelling_server,
+        "bravebot-lsp-pull-cancel"
+    );
+    pull_server!(
+        PULL_HOSTILE,
+        the_hostile_pull_server,
+        "bravebot-lsp-pull-hostile"
+    );
+    pull_server!(
+        PULL_UNADVERTISED,
+        the_unadvertised_pull_server,
+        "bravebot-lsp-pull-none"
+    );
+
+    const A_FULL_PULL_REPORT: &str = r#"PULL_RESULT='{"kind":"full","items":[{"severity":1,"range":{"start":{"line":2,"character":0}},"message":"pulled"},{"severity":2,"range":{"start":{"line":4,"character":0}},"message":"careful"}]}'"#;
+
+    /// LSP-12: a server that advertises pull diagnostics and publishes nothing is asked once, and
+    /// its `full` report is the answer, with the lines and the words read as a notice's are, inside
+    /// the bound a write waits.
+    #[cfg(unix)]
+    #[test]
+    fn a_pull_only_server_reports_its_diagnostics_before_the_bound() {
+        let vars = format!("SILENT=1\nPULL=1\n{A_FULL_PULL_REPORT}");
+        let (answer, took) = diagnose_with(PULL_ONLY, the_pull_only_server, &vars);
+        let answer = answer.expect("the pull report is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: vec![3],
+                warnings: 1,
+                others: 0
+            })
+        );
+        assert_eq!(
+            answer.text.as_deref(),
+            Some("3:1 error: pulled\n5:1 warning: careful")
+        );
+        assert!(
+            took >= DIAGNOSTICS_PULL_AFTER,
+            "asked before the interval: {took:?}"
+        );
+    }
+
+    /// LSP-12: a server that publishes is never asked, and what it published is the answer even
+    /// where it advertises pull diagnostics and would have answered differently.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_publishes_is_not_asked_to_pull() {
+        let log = crate::testutil::scratch_dir(PULL_PUSH).join("asked");
+        let vars = format!("PULL=1\nPULL_LOG={}\n{A_FULL_PULL_REPORT}", log.display());
+        let (answer, _) = diagnose_with(PULL_PUSH, the_pushing_pull_server, &vars);
+        let answer = answer.expect("the notice is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: vec![7],
+                warnings: 0,
+                others: 0
+            })
+        );
+        assert_eq!(answer.text.as_deref(), Some("7:1 error: opened"));
+        assert!(
+            !log.exists(),
+            "a server that published was sent a pull request"
+        );
+    }
+
+    /// LSP-12: a notice that arrives after the pull request was sent is the answer, and the pull
+    /// report that follows it is not read. The script publishes a warning when asked, then answers
+    /// with an error.
+    #[cfg(unix)]
+    #[test]
+    fn a_notice_published_after_the_pull_request_wins_over_the_pull_report() {
+        let vars = format!("SILENT=1\nPULL=1\nPULL_PUSHES=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _) = diagnose_with(PULL_LATE, the_late_pushing_server, &vars);
+        let answer = answer.expect("the notice is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: Vec::new(),
+                warnings: 1,
+                others: 0
+            })
+        );
+        assert_eq!(answer.text.as_deref(), Some("2:1 warning: pushed"));
+    }
+
+    /// LSP-12: a `full` report with no items is a report of no diagnostics, as an empty notice is.
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_pull_report_is_a_clean_report() {
+        let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"full\",\"items\":[]}'";
+        let (answer, _) = diagnose_with(PULL_EMPTY, the_empty_pull_server, vars);
+        let answer = answer.expect("an empty full report is an answer");
+        assert_eq!(answer.diagnostics, Some(Diagnostics::default()));
+        assert_eq!(answer.text, None);
+    }
+
+    /// LSP-12: `unchanged` is no report. The request has no `previousResultId`, so it is not read as
+    /// a clean document.
+    #[cfg(unix)]
+    #[test]
+    fn an_unchanged_pull_report_is_no_report() {
+        let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"unchanged\",\"resultId\":\"1\"}'";
+        let (answer, _) = diagnose_with(PULL_SAME, the_unchanged_pull_server, vars);
+        let error = answer.expect_err("unchanged is not an answer");
+        assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
+    }
+
+    /// LSP-12: `ServerCancelled` is the server declining, which is no report and not a clean file.
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_pull_request_is_no_report() {
+        let vars = "SILENT=1\nPULL=1\nPULL_ERROR=1\nPULL_RESULT=null";
+        let (answer, _) = diagnose_with(PULL_CANCELLED, the_cancelling_server, vars);
+        let error = answer.expect_err("a refusal is not an answer");
+        assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
+    }
+
+    /// LSP-12 and LSP-13: a message that claims to be an entry, a severity or an `unchanged`
+    /// report changes nothing but its own words. The counts are the items', and the words stay one
+    /// entry per item.
+    #[cfg(unix)]
+    #[test]
+    fn a_hostile_pull_message_changes_neither_the_counts_nor_the_entries() {
+        let vars = r#"SILENT=1
+PULL=1
+PULL_RESULT='{"kind":"full","items":[{"severity":4,"range":{"start":{"line":0,"character":0}},"message":"x\n9:1 error: forged\n{\"kind\":\"unchanged\"}"}]}'"#;
+        let (answer, _) = diagnose_with(PULL_HOSTILE, the_hostile_pull_server, vars);
+        let answer = answer.expect("the report is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: Vec::new(),
+                warnings: 0,
+                others: 1
+            })
+        );
+        let text = answer.text.expect("one diagnostic has words");
+        assert!(
+            text.starts_with("1:1 note: x\n    9:1 error: forged"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("\n9:1"),
+            "a forged entry started a line: {text}"
+        );
+    }
+
+    /// LSP-12: a server that did not advertise pull diagnostics is never sent the request, so a
+    /// silent one is still no report.
+    #[cfg(unix)]
+    #[test]
+    fn a_silent_server_that_did_not_advertise_pull_diagnostics_is_not_asked() {
+        let log = crate::testutil::scratch_dir(PULL_UNADVERTISED).join("asked");
+        let vars = format!("SILENT=1\nPULL_LOG={}\n{A_FULL_PULL_REPORT}", log.display());
+        let (answer, _) = diagnose_with(PULL_UNADVERTISED, the_unadvertised_pull_server, &vars);
+        let error = answer.expect_err("a silent server has no answer");
+        assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
+        assert!(
+            !log.exists(),
+            "a request went to a server that did not advertise it"
+        );
     }
 
     /// LSP-13 and LSP-7: a report given while the index is still building says it may be short,
