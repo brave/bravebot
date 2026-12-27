@@ -6345,12 +6345,12 @@ done
     const A_FULL_PULL_REPORT: &str = r#"PULL_RESULT='{"kind":"full","items":[{"severity":1,"range":{"start":{"line":2,"character":0}},"message":"pulled"},{"severity":2,"range":{"start":{"line":4,"character":0}},"message":"careful"}]}'"#;
 
     /// LSP-12: a server that advertises pull diagnostics and publishes nothing is asked once, and
-    /// its `full` report is the answer, with the lines and the words read as a notice's are, inside
-    /// the bound a write waits.
+    /// its `full` report is the answer, with the lines and the words read as a notice's are, once the
+    /// wait a write allows has ended.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn a_pull_only_server_reports_its_diagnostics_before_the_bound() {
+    fn a_pull_only_server_reports_its_diagnostics_when_the_wait_ends() {
         let vars = format!("SILENT=1\nPULL=1\n{A_FULL_PULL_REPORT}");
         let (answer, took, asked) = diagnose_with(PULL_ONLY, the_pull_only_server, &vars);
         let answer = answer.expect("the pull report is an answer");

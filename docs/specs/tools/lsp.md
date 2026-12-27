@@ -815,7 +815,7 @@ always a net positive; the cost here is a wait of at most the bound per write.
 `verified-by: bravebot_lsp::protocol::a_diagnostic_carries_a_line_and_a_severity_and_no_prose`
 `verified-by: bravebot_lsp::protocol::a_pull_report_is_read_as_a_notice_is_and_only_when_it_is_full`
 `verified-by: bravebot_lsp::protocol::a_server_advertises_pull_diagnostics_with_a_diagnostic_provider_object`
-`verified-by: bravebot_lsp::server::a_pull_only_server_reports_its_diagnostics_before_the_bound`
+`verified-by: bravebot_lsp::server::a_pull_only_server_reports_its_diagnostics_when_the_wait_ends`
 `verified-by: bravebot_lsp::server::a_server_that_publishes_is_not_asked_to_pull`
 `verified-by: bravebot_lsp::server::a_notice_published_after_the_pull_request_wins_over_the_pull_report`
 `verified-by: bravebot_lsp::server::a_notice_published_after_the_pull_reply_wins_over_the_pull_report`
@@ -899,7 +899,7 @@ only through a processor.
 `verified-by: bravebot_lsp::protocol::every_severity_is_named_in_the_words`
 `verified-by: bravebot_lsp::server::the_diagnostics_operation_answers_lines_and_words_from_one_notice`
 `verified-by: bravebot_lsp::server::a_server_that_publishes_nothing_is_no_report_and_not_a_clean_file`
-`verified-by: bravebot_lsp::server::a_pull_only_server_reports_its_diagnostics_before_the_bound`
+`verified-by: bravebot_lsp::server::a_pull_only_server_reports_its_diagnostics_when_the_wait_ends`
 `verified-by: bravebot_lsp::server::an_unchanged_pull_report_is_no_report`
 `verified-by: bravebot_lsp::server::a_notice_published_after_the_pull_reply_wins_over_the_pull_report`
 `verified-by: bravebot_lsp::server::a_report_given_before_the_index_settled_is_partial`
