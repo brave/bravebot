@@ -25,6 +25,7 @@ pub mod import;
 pub mod indexer;
 pub mod jobs;
 pub mod listing;
+pub mod recorded;
 pub mod retention;
 pub mod retrieve;
 pub mod retriever;

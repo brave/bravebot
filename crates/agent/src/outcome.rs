@@ -880,6 +880,7 @@ mod tests {
 
     fn a_usage(prompt: u64, completion: u64, read: u64, written: u64) -> Usage {
         Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: prompt,
             completion_tokens: completion,
@@ -1286,6 +1287,7 @@ mod tests {
     #[test]
     fn one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss() {
         let stated_zero = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1301,6 +1303,7 @@ mod tests {
         assert_eq!(spent.cache_misses.stated_zero, 1);
         assert_eq!(spent.cache_misses.misses(), 1);
         let full_hit = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1340,6 +1343,7 @@ mod tests {
     #[test]
     fn a_completed_check_records_its_request_and_a_sum_records_nothing() {
         let stated_zero = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1373,6 +1377,7 @@ mod tests {
         spent.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 0,
                 completion_tokens: 0,
@@ -1399,6 +1404,7 @@ mod tests {
         delegate.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 1000,
                 completion_tokens: 0,
@@ -1413,6 +1419,7 @@ mod tests {
         delegate.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 1000,
                 completion_tokens: 0,
@@ -1425,6 +1432,7 @@ mod tests {
             },
         );
         let summed = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 2000,
             completion_tokens: 0,

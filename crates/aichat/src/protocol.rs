@@ -843,6 +843,16 @@ pub struct Usage {
     ///
     /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
     pub cost: Costs,
+    /// Whether the service stated the prompt and completion counts above. False for a default,
+    /// for a count taken from a receipt or a tally of the chunks that arrived, for a reply that
+    /// stated only one of the two counts, and for a reply that held no usage at all, so a record
+    /// can tell a figure the service gave from one that is not. Set where each protocol reads a
+    /// usage object, and never from any other text of the reply. A sum is stated only where each
+    /// request in it was: [`Usage::add`] takes an empty side as holding no request, and
+    /// [`Usage::add_request`] sums two requests that were both made.
+    ///
+    /// Not written with the figures, as [`Cached::stated`] is not.
+    pub usage_stated: bool,
 }
 
 /// The units a provider-reported cost is kept in. A closed set the driver names: a reply never
@@ -973,8 +983,8 @@ impl Costs {
 struct RawUsage {
     #[serde(default, deserialize_with = "when_present")]
     prompt_tokens: Option<u64>,
-    #[serde(default)]
-    completion_tokens: u64,
+    #[serde(default, deserialize_with = "when_present")]
+    completion_tokens: Option<u64>,
     /// `Some(None)` is a details object written as `null`.
     #[serde(default, deserialize_with = "when_present")]
     prompt_tokens_details: Option<Option<RawDetails>>,
@@ -1085,10 +1095,16 @@ impl From<RawUsage> for Usage {
             (Some(hit), Some(miss)) => hit.checked_add(miss).unwrap_or_default(),
             _ => 0,
         });
+        // The counts are figures a reply states or does not. A usage object that holds only one
+        // of the two, or nothing, states no usage. DeepSeek's hit and miss give the prompt count
+        // only, so they need a completion count beside them as the standard prompt count does.
+        let prompt_stated = raw.prompt_tokens.is_some() || (hit.is_some() && miss.is_some());
+        let usage_stated = prompt_stated && raw.completion_tokens.is_some();
         Usage {
             prompt_tokens,
             cost,
-            completion_tokens: raw.completion_tokens,
+            usage_stated,
+            completion_tokens: raw.completion_tokens.unwrap_or_default(),
             cached: Cached {
                 written_1h_tokens: 0,
                 read_tokens: read.or(fallback).unwrap_or_default(),
@@ -1333,13 +1349,42 @@ impl Usage {
     /// Every sum saturates at `u64::MAX`, since a gateway states the counts and can state the
     /// largest number for any of them. A sum that wrapped would be a small wrong figure, and one
     /// that panicked would end the program over a figure that only feeds accounting.
+    ///
+    /// A sum is stated only where each request in it was. A side that holds no figure of any
+    /// kind, such as the default a total starts from or a check that made no request, holds no
+    /// request, so the other side's flag is kept. A reply that stated nothing and measured
+    /// nothing cannot be told from that, so a total that starts from such a reply and adds a
+    /// stated one is stated. [`Usage::add_request`] sums requests that were both made.
     pub fn add(&mut self, other: Self) {
+        let stated = match (self.holds_no_figure(), other.holds_no_figure()) {
+            (_, true) => self.usage_stated,
+            (true, false) => other.usage_stated,
+            (false, false) => self.usage_stated && other.usage_stated,
+        };
         self.prompt_tokens =
             bravebot_core::saturating_token_sum(self.prompt_tokens, other.prompt_tokens);
         self.completion_tokens =
             bravebot_core::saturating_token_sum(self.completion_tokens, other.completion_tokens);
         self.cached.add(other.cached);
         self.cost.add(other.cost);
+        self.usage_stated = stated;
+    }
+
+    /// Add the usage of another request that was made, which is stated only where this one and
+    /// the other both are. A request whose reply held no usage is a request that stated none, so
+    /// unlike [`Usage::add`] an empty side is not skipped.
+    pub fn add_request(&mut self, other: Self) {
+        let stated = self.usage_stated && other.usage_stated;
+        self.add(other);
+        self.usage_stated = stated;
+    }
+
+    /// Whether no count, cache figure or cost is held, whatever the stated flag says.
+    fn holds_no_figure(&self) -> bool {
+        self.prompt_tokens == 0
+            && self.completion_tokens == 0
+            && self.cached == Cached::default()
+            && self.cost == Costs::default()
     }
 
     /// Everything this request cost, in and out. Saturates at `u64::MAX`, as `add` does.
@@ -1992,6 +2037,30 @@ mod tests {
             let (_, _, _, usage) = accumulated.finish();
             assert_eq!(usage.prompt_tokens, 11);
             assert_eq!(usage.completion_tokens, 22);
+            assert!(usage.usage_stated);
+        }
+
+        /// A stream that ends with no usage chunk, or with only the backend's receipt, states no
+        /// usage: the receipt count and the chunk estimate are the driver's tally.
+        ///
+        /// Rejects: a fallback built from the receipt or the chunk count that is marked stated.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_stream_with_no_usage_chunk_states_no_usage() {
+            let mut accumulated = StreamAccumulator::new();
+            accumulated.push(
+                serde_json::from_str(r#"{"choices":[{"delta":{"content":"hello"}}]}"#)
+                    .expect("a chunk"),
+            );
+            assert!(!accumulated.usage().usage_stated);
+            accumulated.push(
+                serde_json::from_str(r#"{"total_tokens":4530,"trimmed_tokens":0}"#)
+                    .expect("a receipt"),
+            );
+            assert!(!accumulated.usage().usage_stated);
+            let (_, _, _, usage) = accumulated.finish();
+            assert_eq!(usage.prompt_tokens, 4530);
+            assert!(!usage.usage_stated);
         }
 
         /// The last chunk of a streamed reply states the cache figures in the same object a whole
@@ -2775,6 +2844,95 @@ mod tests {
         assert_eq!(parsed.usage().prompt_tokens, 120);
         assert_eq!(parsed.usage().completion_tokens, 34);
         assert_eq!(parsed.usage().total(), 154);
+        assert!(parsed.usage().usage_stated);
+    }
+
+    /// A reply with no usage block states no usage, and one with both counts does. The swarm
+    /// record writes no count for the first.
+    ///
+    /// Rejects: a reply whose absent usage block reads as a stated zero, and one stated from a
+    /// single count.
+    #[test]
+    fn a_response_states_usage_only_where_it_holds_both_counts() {
+        let without = r#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(without).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let only_output = r#"{"model":"m","usage":{"completion_tokens":4},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(only_output).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let only_prompt = r#"{"model":"m","usage":{"prompt_tokens":4},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(only_prompt).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        assert_eq!(parsed.usage().prompt_tokens, 4);
+        let only_cache_counts = r#"{"model":"m","usage":{"prompt_cache_hit_tokens":3,
+            "prompt_cache_miss_tokens":1},"choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(only_cache_counts).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let with = r#"{"model":"m","usage":{"prompt_tokens":0,"completion_tokens":0},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(with).unwrap();
+        assert!(parsed.usage().usage_stated);
+        let deepseek = r#"{"model":"m","usage":{"completion_tokens":2,
+            "prompt_cache_hit_tokens":3,"prompt_cache_miss_tokens":1},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(deepseek).unwrap();
+        assert!(parsed.usage().usage_stated);
+    }
+
+    fn counted(prompt: u64, completion: u64, usage_stated: bool) -> Usage {
+        Usage {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            usage_stated,
+            ..Usage::default()
+        }
+    }
+
+    /// A sum is stated only where every request in it was. An empty tally holds no request, so it
+    /// takes the flag of what is added, and a side that holds no figure adds nothing to the flag.
+    ///
+    /// Rejects: a sum that is stated where either part was.
+    #[test]
+    fn a_sum_is_stated_only_where_each_request_in_it_was() {
+        let mut total = Usage::default();
+        total.add(counted(10, 2, true));
+        assert!(total.usage_stated, "an empty tally takes the flag added");
+        total.add(counted(5, 1, true));
+        assert!(total.usage_stated, "stated and stated stays stated");
+        assert_eq!((total.prompt_tokens, total.completion_tokens), (15, 3));
+        total.add(counted(4, 1, false));
+        assert!(
+            !total.usage_stated,
+            "an unstated reply makes the sum unstated"
+        );
+        total.add(counted(1, 1, true));
+        assert!(!total.usage_stated, "a stated reply does not restore it");
+
+        let mut unstated = counted(10, 2, false);
+        unstated.add(counted(5, 1, true));
+        assert!(!unstated.usage_stated, "unstated and stated is unstated");
+
+        let mut stated = counted(10, 2, true);
+        stated.add(Usage::default());
+        assert!(stated.usage_stated, "a side with no figure adds no request");
+    }
+
+    /// A request that was made and whose reply held no usage is unstated, even where it measured
+    /// nothing, so a sum with it is unstated.
+    ///
+    /// Rejects: `add_request` that skips an empty side as `add` does.
+    #[test]
+    fn a_request_that_stated_nothing_makes_the_sum_of_requests_unstated() {
+        let mut sum = counted(10, 2, true);
+        sum.add_request(Usage::default());
+        assert!(!sum.usage_stated);
+        assert_eq!((sum.prompt_tokens, sum.completion_tokens), (10, 2));
+
+        let mut both = counted(10, 2, true);
+        both.add_request(counted(1, 1, true));
+        assert!(both.usage_stated);
     }
 
     /// Not every server reports usage, and a missing count must read as zero rather than
@@ -3253,6 +3411,7 @@ mod tests {
                 stated,
             },
             cost: Costs::default(),
+            usage_stated: true,
         }
     }
 

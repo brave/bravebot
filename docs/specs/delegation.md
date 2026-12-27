@@ -3167,22 +3167,54 @@ A limit that lived in a board would be a limit per board, which the person did n
 not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
 which does not make the directory either. The file is private: mode 0600 in a directory of mode 0700
 ([STATE-1](state-directory.md#STATE-1)). Every delegate of the run, at any depth, appends to the
-one file through one shared writer. Each line is one JSON object with `"v":1`. A key is only
-ever added within version 1. The kinds are:
+one file through one shared writer. Each line is one JSON object with `"v":1`. A key or a kind is
+only ever added within version 1. Every line has `at_ms`, the whole milliseconds from the start of
+the turn that ran the swarm to the moment the line was written, from a monotonic clock, so two
+lines can be subtracted and a figure can be cut at a time. The one exception is `workers`, whose
+`at_ms` is the moment the count rose. The line is written at the delegate's next request, so its
+`at_ms` can be lower than that of lines above it, and `at_ms` does not rise from one line to the
+next across the whole file. The kinds are:
 
+- `workers`: `workers`, the most delegates the driver has seen running at once so far, counted from
+  the start of a delegate's thread to its end, nested delegates included. A line is written when
+  that number has risen since the last such line, at the time it rose, so the run's worker count
+  is the largest `workers` and its `at_ms` says when that size was reached. The number is the
+  driver's own count and holds no byte a model wrote.
 - `delegate`: `delegate` (its number), `definition`, `model` and `effort`, once before the
-  delegate's first request.
+  delegate's first request. The least `at_ms` of these is the run's setup time: the time from the
+  start of the turn to the first delegate.
 - `context`: `delegate`, `round`, `label` and `messages`, before each request. The label is the
   meet of the labels of everything put in the delegate's context so far. The conversation keeps no
   label for each message, so the running meet is what the record can hold.
-- `request`: `delegate`, `round`, `provider`, `model`, `outcome` (`answered` or `failed`),
-  `tokens`, `input_tokens` and `output_tokens`, as the request's own usage stated them. The
-  planner's requests are not in the file.
+- `request`: `delegate`, `round`, `purpose`, `outcome` (`answered` or `failed`), `tokens`,
+  `input_tokens` and `output_tokens`, as the request's own usage stated them, and for a round reply
+  also `provider` and `model`. A line holds token counts only where the service gave both the
+  prompt and the completion count or the counts it gave fix both. Two readers accept less than
+  both counts: a Gemini reply that ended or is whole and holds the prompt count reads a missing
+  completion count as an omitted zero, and an image reply that holds a total with one of the two
+  counts derives the other. A request whose service stated no usage has none of `tokens`,
+  `input_tokens` and `output_tokens`, so a line never holds a zero or an estimate in place of a
+  count the service did not give. A sum of requests is stated only where every request in it was
+  stated, so a retried attempt that stated usage added to a final reply that stated none is
+  unstated. The planner's requests are not in the file. `purpose` is a fixed
+  word: `planner` for a delegate's round reply, and for any other request the delegate's context
+  paid for, `compaction`, `processor`, `check`, `server`, `advisor` or `image`. A line with no
+  `purpose` is a round reply. A line is written when the request was counted, so for a delegate
+  whose `request` lines all hold counts, the sum of `tokens` over the `request` lines whose `at_ms`
+  is no later than a time is the delegate's usage up to it. A delegate with a `request` line that
+  holds no counts has no usage figure, because the account adds an estimate for that request that
+  the line does not hold. A delegate's own child's totals, which the parent adds to its account,
+  are written in the child's lines only, and a request is written once, by the delegate whose
+  context paid for it.
+  Only a round reply is paired with an `answer` line.
 - `answer`: `delegate`, `round`, `label`, `text`, `tool_calls`, `reference` and `calls`.
 
 The `context`, `request` and `answer` lines of one reply carry the same `round`, counted from 0 for
 each delegate, so a reader that joins them by delegate and round pairs each request with its own
 answer.
+
+A replay does not read `at_ms`: the time a recorded run took is not replayed, and the replayed
+run writes its own times.
 
 **What the record never holds.** The text and the tool calls of an answer (as JSON text) are
 stored only when the answer's label is trusted. Otherwise the line holds the label, the count of
@@ -3247,7 +3279,36 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_core::swarm_record::a_trusted_answer_is_escaped_so_one_answer_is_one_line`
 `verified-by: bravebot_core::swarm_record::an_untrusted_answer_has_no_text_and_keeps_its_label_and_reference`
 `verified-by: bravebot_core::swarm_record::a_trusted_answer_keeps_its_words_and_the_label_it_was_given`
+`verified-by: bravebot_agent::swarm_record::a_swarm_run_records_its_workers_and_when_each_line_was_written`
+`verified-by: bravebot_agent::swarm_record::the_peak_is_the_most_running_at_once_and_each_rise_is_written_once`
+`verified-by: bravebot_core::swarm_record::every_line_carries_the_time_it_was_written_at`
 `verified-by: bravebot_core::swarm_record::a_request_line_holds_each_count_it_was_given`
+`verified-by: bravebot_core::swarm_record::a_spend_line_holds_its_purpose_word_and_each_count`
+`verified-by: bravebot_agent::swarm_record::a_spend_line_is_not_paired_with_the_answer_after_it`
+`verified-by: bravebot_agent::swarm_record::a_delegates_compaction_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_processor_call_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_check_of_a_runs_output_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_check_of_a_finished_jobs_output_is_a_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_delegates_failed_compaction_is_a_failed_request_line_of_the_record`
+`verified-by: bravebot_agent::swarm_record::a_countless_request_line_replays_its_answer_as_unstated`
+`verified-by: bravebot_core::swarm_record::a_request_the_service_stated_no_usage_for_holds_no_count`
+`verified-by: bravebot_aichat::protocol::a_response_states_usage_only_where_it_holds_both_counts`
+`verified-by: bravebot_aichat::protocol::a_stream_with_no_usage_chunk_states_no_usage`
+`verified-by: bravebot_aichat::protocol::a_sum_is_stated_only_where_each_request_in_it_was`
+`verified-by: bravebot_aichat::protocol::a_request_that_stated_nothing_makes_the_sum_of_requests_unstated`
+`verified-by: bravebot_aichat::call::a_bill_is_stated_only_where_the_retried_and_the_final_attempts_both_were`
+`verified-by: bravebot_aichat::anthropic::protocol::a_usage_report_states_usage_only_where_it_holds_both_counts`
+`verified-by: bravebot_aichat::anthropic::a_stream_states_usage_only_where_the_service_gave_the_output_count`
+`verified-by: bravebot_aichat::generate_content::protocol::a_usage_report_states_usage_only_where_it_holds_a_prompt_count`
+`verified-by: bravebot_aichat::generate_content::a_stream_states_usage_only_where_the_service_gave_the_whole_bill`
+`verified-by: bravebot_aichat::responses::protocol::a_usage_report_states_usage_only_where_it_holds_both_counts`
+`verified-by: bravebot_aichat::responses::a_stream_states_usage_only_where_the_service_gave_both_counts`
+`verified-by: bravebot_aichat::images::extract_usage_states_usage_only_where_both_counts_are_stated_or_derived`
+`verified-by: bravebot_agent::mcp::a_cost_made_no_request_unless_a_check_completed`
+`verified-by: bravebot_agent::swarm_record::a_request_line_with_no_purpose_is_paired_with_its_answer`
+`verified-by: bravebot_agent::swarm_record::a_delegates_compaction_whose_service_stated_no_usage_is_a_line_with_no_counts`
+`verified-by: bravebot_agent::swarm_record::a_swarm_turn_that_starts_no_delegate_writes_no_record`
+`verified-by: bravebot_agent::swarm_record::a_delegate_holding_a_server_that_checked_nothing_writes_no_server_line`
 
 <a id="DELEGATE-65"></a>
 ### DELEGATE-65: a definition of the person's own may declare the shape of its delegate's answer, and an answer is released through that shape only, as the driver's own text of what fit

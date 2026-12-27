@@ -137,6 +137,7 @@ fr:compare-column-setup
 fr:compare-column-speedup
 fr:compare-column-token-ratio
 fr:compare-column-workers
+fr:compare-confirmation-malformed
 fr:compare-duplicate-id
 fr:compare-field-milestone
 fr:compare-field-model
@@ -147,6 +148,7 @@ fr:compare-file-unreadable
 fr:compare-left-out
 fr:compare-no-baseline
 fr:compare-no-workers
+fr:compare-not-a-record
 fr:compare-ratio
 fr:compare-ratios-withheld
 fr:compare-scope
@@ -156,6 +158,15 @@ fr:compare-why-failed
 fr:compare-why-stopped
 fr:compare-why-unconfirmed
 fr:configured-start-heading
+fr:confirm-done
+fr:confirm-done-at
+fr:confirm-latest
+fr:confirm-no-record
+fr:confirm-not-a-record
+fr:confirm-not-written
+fr:confirm-record-unreadable
+fr:confirm-usage
+fr:confirm-word-refused
 fr:copied-from-bots
 fr:cost-cache-misses
 fr:cost-purpose-advisor

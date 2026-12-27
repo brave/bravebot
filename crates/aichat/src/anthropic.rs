@@ -762,6 +762,8 @@ impl Reply {
         let mut usage = Usage::from(self.reported);
         if !self.counted {
             usage.completion_tokens = self.tally;
+            // The output is the driver's tally of what arrived, not the service's figure.
+            usage.usage_stated = false;
         }
         usage
     }
@@ -1013,6 +1015,56 @@ mod tests {
             reply.text,
             "I will check the tests.\n\nThe fix is signed.\n\nDone."
         );
+    }
+
+    /// A stream states usage only where the service gave the output count at the end. The start of
+    /// the stream holds a stub output count, so a reply that ends without the service's count is
+    /// charged the driver's tally, which is not a figure the service gave.
+    ///
+    /// Rejects: a tally marked stated because the start event held both counts.
+    #[test]
+    fn a_stream_states_usage_only_where_the_service_gave_the_output_count() {
+        let start = StreamEvent::MessageStart {
+            model: None,
+            usage: Some(WireUsage {
+                input_tokens: Some(25),
+                output_tokens: Some(1),
+                ..WireUsage::default()
+            }),
+        };
+        let text = |reply: &mut Reply| {
+            reply.absorb(StreamEvent::BlockStart {
+                index: 0,
+                start: BlockStart::Text,
+            });
+            reply.absorb(StreamEvent::BlockDelta {
+                index: 0,
+                delta: Delta::Text("hello".into()),
+            });
+        };
+
+        let mut tallied = Reply::default();
+        tallied.absorb(start.clone());
+        text(&mut tallied);
+        tallied.absorb(StreamEvent::MessageStop);
+        let usage = tallied.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (25, 1));
+        assert!(!usage.usage_stated);
+
+        let mut counted = Reply::default();
+        counted.absorb(start);
+        text(&mut counted);
+        counted.absorb(StreamEvent::MessageDelta {
+            stop_reason: Some("end_turn".to_string()),
+            usage: Some(WireUsage {
+                output_tokens: Some(15),
+                ..WireUsage::default()
+            }),
+        });
+        counted.absorb(StreamEvent::MessageStop);
+        let usage = counted.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (25, 15));
+        assert!(usage.usage_stated);
     }
 
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
