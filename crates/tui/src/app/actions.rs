@@ -1635,6 +1635,132 @@ mod tests {
         assert_ne!(begun, prompt);
     }
 
+    /// A voice provider that only records what it is sent.
+    struct Recording(std::sync::Arc<std::sync::Mutex<Vec<bravebot_voice::ClientCommand>>>);
+
+    impl bravebot_voice::VoiceProvider for Recording {
+        fn send(
+            &mut self,
+            cmd: bravebot_voice::ClientCommand,
+        ) -> Result<(), bravebot_voice::VoiceError> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(cmd);
+            Ok(())
+        }
+
+        fn poll(
+            &mut self,
+        ) -> Result<Option<bravebot_voice::ProviderEvent>, bravebot_voice::VoiceError> {
+            Ok(None)
+        }
+
+        fn close(&mut self) {}
+    }
+
+    /// Turns sent through `submit` with a voice session live: the prompt this program writes for
+    /// `/help` does not reach the voice model, and the line the person typed after it does.
+    ///
+    /// Rejects a submit path with no forwarding, one that passes the wrong author, and one that
+    /// forwards the program's own prompt as the person's words.
+    #[test]
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    fn a_submitted_line_reaches_the_voice_model_and_a_help_prompt_does_not() {
+        use super::super::{Action, handle_key, undo_tests::endpoint};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::test_profile::project("bravebot-app-submit-to-voice");
+        std::fs::create_dir_all(&root).expect("create");
+        let mut workspace = Workspace::new(&root).expect("a workspace");
+        let (mut config, _requests, server) =
+            endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()], None);
+
+        let sent = std::sync::Arc::default();
+        let mut session = Session::new("none");
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        *session.voice_handle_mut() = Some(bravebot_voice::VoiceHandle::start_with(
+            Box::new(Recording(std::sync::Arc::clone(&sent))),
+            Box::new(bravebot_voice::NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        let state = bravebot_agent::home::profile()
+            .expect("a profile")
+            .join("answers");
+        std::fs::create_dir_all(&state).expect("answers");
+        let mut answers = opening_answers(&mut session, &state, workspace.root());
+        let mut conversation = Conversation::new();
+        let mut stored = Handle::begin(workspace.root(), Front::Terminal, bravebot_stamp::BUILD);
+        let mut scratch = None;
+        let settings = Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        let mut terminal = Terminal::with_options(
+            CrosstermBackend::new(io::stdout()),
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 20, 5)),
+            },
+        )
+        .expect("a terminal");
+        // A terminal nobody types at, so the loop that waits for the turn reads no key.
+        let _idle = crate::input::script::hold_idle();
+        let mut held = Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut workspace,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        };
+
+        for line in ["/help what is this", "hello voice"] {
+            for c in line.chars() {
+                handle_key(
+                    held.session,
+                    KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+                );
+            }
+            let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+            let Action::Submit(prompt) = handle_key(held.session, enter) else {
+                panic!("{line:?} did not send a prompt");
+            };
+            held.submit(&mut terminal, &mut config, prompt)
+                .expect("the turn ran");
+        }
+        server.join().expect("the model finished");
+
+        // Lines go in the order they were given, so a forwarded `/help` prompt would be first.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let first = loop {
+            let typed = sent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .find_map(|c| match c {
+                    bravebot_voice::ClientCommand::TypedText(text) => Some(text.clone()),
+                    _ => None,
+                });
+            if let Some(typed) = typed {
+                break typed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "nothing typed reached the voice model"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(first, "hello voice");
+    }
+
     /// A goal's carry-on is this program's sentence. A refusal leaves the box empty.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]

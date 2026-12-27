@@ -151,11 +151,13 @@ impl Announcements {
     }
 
     /// Drop every held answer, because the session whose calls they answer has been replaced and
-    /// the new one never made them. Returns how many were a task's result, which the person is told
-    /// was not spoken.
+    /// the new one never made them, and every held typed line, which is dropped as one still in
+    /// the command queue is (CMD-40). Returns how many answers were a task's result, which the
+    /// person is told was not spoken.
     pub(crate) fn drop_for_a_replaced_session(&mut self) -> usize {
         let tasks = self.results.iter().filter(|held| held.of_task).count();
         self.results.clear();
+        self.typed.clear();
         tasks
     }
 

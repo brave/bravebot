@@ -923,9 +923,10 @@ fn reconnect(
     }
 }
 
-/// Add what the provider reported being said to the conversation that a reconnect replays. Only
-/// the voice model's own transcripts are kept: a delegated task's result is not, so a replay
-/// releases nothing the release gate has not already passed.
+/// Add what the provider reported being said to the conversation that a reconnect replays. From
+/// the provider only the voice model's own transcripts are kept; the send loop adds the lines the
+/// person typed. A delegated task's result is not kept, so a replay releases nothing the release
+/// gate has not already passed.
 fn remember(history: &mut Vec<ContextItem>, event: &ProviderEvent) {
     let (role, text) = match event {
         ProviderEvent::UserTranscript { text, .. } => (ContextRole::User, text),
@@ -2390,6 +2391,9 @@ mod tests {
         );
         events.send(created("r1")).unwrap();
         handle.say_typed("hello".to_string());
+        // Nothing is sent while the response is active, so no event says the loop considered the
+        // line and held it. This delay is several passes of the loop, which sleeps `IDLE_SLEEP`
+        // between idle passes; the line going out below shows it was held and not lost.
         thread::sleep(Duration::from_millis(300));
         assert!(sent.lock().unwrap().is_empty(), "sent during a response");
 
@@ -2403,6 +2407,8 @@ mod tests {
             |c| *c == ClientCommand::TypedText("hello".to_string()),
             "the typed text was not sent after the response ended",
         );
+        // A second send would be one that should not happen, so there is nothing to wait for.
+        // This delay is several passes of the loop, any of which could send the line again.
         thread::sleep(Duration::from_millis(300));
         let count = sent
             .lock()
@@ -3145,6 +3151,74 @@ mod tests {
                     text: "There are 38 crates.".to_string()
                 },
             ])]
+        );
+    }
+
+    /// A typed line that was sent is replayed into the new session, and one still held when the
+    /// connection drops is neither replayed nor sent.
+    ///
+    /// Rejects a loop that leaves typed lines out of the replay, and one that keeps a held line
+    /// for the replacement session.
+    #[test]
+    fn a_sent_typed_line_is_replayed_and_a_held_one_is_dropped_with_the_connection() {
+        let first_sent = Arc::new(Mutex::new(Vec::new()));
+        let replacement_sent = Arc::new(Mutex::new(Vec::new()));
+        let into_next = Arc::clone(&replacement_sent);
+        let released = Arc::new(AtomicBool::new(false));
+        let mut handle = VoiceHandle::start_with_reconnect(
+            Box::new(HeldFailure {
+                inner: EndingProvider {
+                    events: VecDeque::new(),
+                    end: Some(VoiceError::Dropped),
+                    sent: Arc::clone(&first_sent),
+                },
+                released: Arc::clone(&released),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+            NullSink,
+            Box::new(move || {
+                Ok(Box::new(EndingProvider {
+                    events: VecDeque::new(),
+                    end: None,
+                    sent: Arc::clone(&into_next),
+                }) as Box<dyn VoiceProvider>)
+            }),
+            quick_backoff(3),
+        );
+        handle.say_typed("sent".to_string());
+        wait_until_sent(
+            &first_sent,
+            |c| *c == ClientCommand::TypedText("sent".to_string()),
+            "the first line was not sent",
+        );
+        // The gap between sends holds this line. Commands are taken in order, so the muted state
+        // shows the loop has taken it from the queue and is holding it.
+        handle.say_typed("held".to_string());
+        handle.set_muted(true);
+        drain_until(&handle, |e| {
+            *e == VoiceEvent::StateChanged(VoiceState::Muted)
+        });
+        released.store(true, Ordering::SeqCst);
+        drain_until(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+        handle.say_typed("after".to_string());
+        wait_until_sent(
+            &replacement_sent,
+            |c| matches!(c, ClientCommand::TypedText(_)),
+            "nothing typed was sent on the new connection",
+        );
+        handle.stop_and_join();
+
+        assert_eq!(
+            *replacement_sent.lock().unwrap(),
+            [
+                ClientCommand::ReplayContext(vec![ContextItem {
+                    role: ContextRole::User,
+                    text: "sent".to_string()
+                }]),
+                ClientCommand::TypedText("after".to_string()),
+            ]
         );
     }
 
