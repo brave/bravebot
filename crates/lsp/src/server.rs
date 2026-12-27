@@ -5701,6 +5701,7 @@ done
     ///
     /// [`LAUNCHING`] comes back with them for the reason [`a_workspace_a_server_rejects`] gives.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_launched_builtin_server(
         name: &str,
         end_at: &str,
@@ -5730,6 +5731,7 @@ done
     /// LSP-7: a built-in server that never says its index is built is waited on for the bound once.
     /// Every answer is partial, and none after the first wait waits again.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_builtin_server_that_never_finishes_indexing_is_waited_on_once() {
         let (_launching, scratch, mut server) =
@@ -5763,6 +5765,7 @@ done
     /// LSP-7: the end a built-in server sends after its one wait ran out is still read, ahead of the
     /// answer it was queued before, so that answer is not marked partial.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn an_end_a_builtin_server_sends_after_the_wait_timed_out_settles_the_next_answer() {
         let (_launching, scratch, mut server) =
@@ -5793,6 +5796,7 @@ done
     /// LSP-7: a built-in server that says its index is built is not waited on and its answers make
     /// no partial claim.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_builtin_server_that_finished_indexing_gives_answers_that_are_not_partial() {
         let (_launching, scratch, mut server) =
