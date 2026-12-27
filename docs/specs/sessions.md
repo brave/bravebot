@@ -2671,3 +2671,22 @@ Where a reply states what it cost, the figure is read from its usage object as a
 `verified-by: bravebot_tui::state::tests::cost_says_what_the_services_stated_beside_the_tokens`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_purposes_and_the_stated_cost`
 `verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_stated_cost_or_null`
+
+<a id="SESSION-44"></a>
+### SESSION-44: a voice session's start, stop and spoken lines are kept in the record apart from the conversation
+
+A voice session writes its start and its stop to the record, each with the voice model, the voice, the provider's session id where the provider gave one, and for a stop the outcome. The words the person spoke, as the provider transcribed them, and the words the voice model said are written as lines in the same field, each with the provider's item id where there is one, in the order they reached the session. Lines are written to the record on the next pass of the loop after they arrive, so a session killed during a call keeps what was said. A line with nothing in it is not kept.
+
+The field is not the conversation. A line is not a message: no path leads from the field into a request ([SESSION-2](#SESSION-2)), and the text, which is the provider's and the person's voice and not the planner's, is data that never decides anything ([LABEL-5](labels.md#LABEL-5)). A resume restores the lines as display-only transcript entries marked as voice's, under the note that the session was resumed, and adds nothing to the conversation. A continuation save and a fork keep the lines. A record written before voice lines were kept reads as having none.
+
+The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: it takes only stamped gate decisions, and no spoken line is written to it.
+
+**Why.** A voice conversation is a session's history like a typed one. Held only in memory, it was gone when the session ended, and a resumed session showed a gap where the call had been.
+
+`verified-by: bravebot_session::sessions::voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save`
+`verified-by: bravebot_session::sessions::a_fork_carries_the_voice_lines`
+`verified-by: bravebot_session::sessions::a_record_from_before_voice_lines_reads_as_having_none`
+`verified-by: bravebot_tui::state::voice::replay_shows_stored_voice_lines_as_voice_entries_and_not_as_conversation`
+`verified-by: bravebot_tui::state::voice::queued_voice_lines_are_taken_once_in_arrival_order`
+`verified-by: bravebot_tui::app::voice::starting_voice_and_the_worker_ending_queue_a_start_and_a_stop_line`
+`verified-by: bravebot_tui::app::voice::stopping_voice_queues_a_stop_line_with_the_provider_session_id`

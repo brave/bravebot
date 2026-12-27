@@ -327,8 +327,9 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
 
     let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
     assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::Listening)));
-    assert!(events.contains(&VoiceEvent::UserSaid(
-        "check the workspace status".to_string()
+    assert!(events.iter().any(|e| matches!(
+        e,
+        VoiceEvent::UserSaid { text, .. } if text == "check the workspace status"
     )));
     assert!(events.contains(&VoiceEvent::AssistantSaid(
         "On it, running the workspace check now.".to_string()

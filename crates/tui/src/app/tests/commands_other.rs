@@ -2929,6 +2929,7 @@ fn copy_reaches_the_replies_a_resumed_session_brought_back() {
             todos: Default::default(),
             asides: Vec::new(),
             started: None,
+            voice: Vec::new(),
         },
     );
     answered(&mut session, "third question", "the third answer");

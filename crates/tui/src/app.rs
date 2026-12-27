@@ -3971,6 +3971,12 @@ fn settle_between_frames(
     // answered is taken, before the frame so it is drawn on this pass (INPUT-43).
     session.settle_suggestion();
     *needs_draw |= take_suggestion(session, stored, suggesting);
+    // Voice lines are written to the record on the pass they arrive, so a session killed mid-call
+    // resumes with what was said (SESSION-44).
+    let voice_lines = session.take_voice_lines();
+    if !voice_lines.is_empty() {
+        stored.add_voice(voice_lines);
+    }
     // A question asked beside a turn that has ended since, answered on the pass it arrives. Its
     // row is in the record, so a session left after it resumes with the answer (CMD-8).
     if settle_aside_between_turns(session) {

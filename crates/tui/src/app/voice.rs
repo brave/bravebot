@@ -501,6 +501,13 @@ where
     } else {
         t!(voice_started, model = model, voice = persona)
     };
+    session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
+        bravebot_session::sessions::VoiceKind::Start,
+        &model,
+        &persona,
+        None,
+        None,
+    ));
     *session.voice_handle_mut() = Some(handle);
     session.transcript.push(Entry::system(started));
 }
@@ -522,7 +529,15 @@ pub(super) fn say_typed_to_voice(session: &Session, prompt: &str, wrote: super::
 pub(super) fn stop_voice(session: &mut Session) {
     if let Some(mut handle) = session.voice_handle_mut().take() {
         handle.stop();
+        session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
+            bravebot_session::sessions::VoiceKind::Stop,
+            handle.model(),
+            handle.voice(),
+            session.voice_session_id(),
+            Some("stopped"),
+        ));
     }
+    session.clear_voice_session_id();
     session.set_voice_off();
     session.transcript.push(Entry::system(t!(voice_stopped)));
 }
@@ -573,11 +588,16 @@ pub(super) fn drain_voice_events(
         *needs_draw = true;
         session.apply_voice_event(&event);
         match event {
-            VoiceEvent::UserSaid(text) => {
+            VoiceEvent::UserSaid { text, item_id } => {
                 session.record_voice_user(&text);
+                session.queue_voice_user(&text, &item_id);
+            }
+            VoiceEvent::Ready { session_id } => {
+                session.set_voice_session_id(session_id);
             }
             VoiceEvent::AssistantSaid(text) => {
                 session.record_voice_assistant(&text);
+                session.queue_voice_assistant(&text);
             }
             VoiceEvent::RunTask {
                 call_id,
@@ -638,6 +658,20 @@ pub(super) fn drain_voice_events(
     }
 
     if stopped {
+        // The session ended on its own, so the stop is written here and not by `stop_voice`.
+        let (model, persona) = session
+            .voice_handle()
+            .map(|handle| (handle.model().to_string(), handle.voice().to_string()))
+            .unwrap_or_default();
+        let provider_id = session.voice_session_id().map(str::to_string);
+        session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
+            bravebot_session::sessions::VoiceKind::Stop,
+            &model,
+            &persona,
+            provider_id.as_deref(),
+            Some("ended"),
+        ));
+        session.clear_voice_session_id();
         *session.voice_handle_mut() = None;
         session.set_voice_off();
     }
@@ -1304,6 +1338,46 @@ mod tests {
         assert!(!session.voice_active());
         assert!(session.voice_handle().is_none());
         assert!(session.voice().indicator().is_none());
+    }
+
+    /// SESSION-44: starting voice queues a start line, and the worker ending on its own queues a
+    /// stop line, which `begin_voice_against_a_stand_in` waits for.
+    #[test]
+    fn starting_voice_and_the_worker_ending_queue_a_start_and_a_stop_line() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        begin_voice_against_a_stand_in(&mut session);
+        let lines = session.take_voice_lines();
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(kinds, vec![VoiceKind::Start, VoiceKind::Stop]);
+        assert_eq!(lines[0].model.as_deref(), Some("gpt-realtime"));
+        assert_eq!(lines[1].model.as_deref(), Some("gpt-realtime"));
+        assert_eq!(lines[1].outcome.as_deref(), Some("ended"));
+    }
+
+    /// SESSION-44: a person's `/voice stop` queues a stop line with the provider's session id.
+    #[test]
+    fn stopping_voice_queues_a_stop_line_with_the_provider_session_id() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        begin_voice(
+            &mut session,
+            voice_config_for(port),
+            |config, rules, trail| {
+                VoiceHandle::start_live_with(config, rules, trail, || {
+                    Ok(Box::new(NullAudio::default()) as Box<dyn bravebot_voice::AudioIO>)
+                })
+            },
+        );
+        session.set_voice_session_id("sess_9".to_string());
+        stop_voice(&mut session);
+        let lines = session.take_voice_lines();
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(kinds, vec![VoiceKind::Start, VoiceKind::Stop]);
+        assert_eq!(lines[1].session_id.as_deref(), Some("sess_9"));
+        assert_eq!(lines[1].outcome.as_deref(), Some("stopped"));
     }
 
     /// A voice config for a plain WebSocket endpoint on `port` of this machine.

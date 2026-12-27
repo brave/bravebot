@@ -180,7 +180,15 @@ impl VoiceState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceEvent {
     StateChanged(VoiceState),
-    UserSaid(String),
+    UserSaid {
+        text: String,
+        /// The provider's id for the spoken item.
+        item_id: String,
+    },
+    /// The provider opened its session, with the id it gave it.
+    Ready {
+        session_id: String,
+    },
     AssistantDelta(String),
     AssistantSaid(String),
     /// The voice model handed the planner a task. `said` is the tail of the conversation as the
@@ -746,7 +754,8 @@ fn handle_provider_event(
     talk: &mut Talk,
 ) {
     match event {
-        ProviderEvent::SessionReady { .. } => {
+        ProviderEvent::SessionReady { session_id } => {
+            event_tx.send(VoiceEvent::Ready { session_id });
             let ready_state = if muted {
                 VoiceState::Muted
             } else {
@@ -767,9 +776,9 @@ fn handle_provider_event(
                 emit_state(event_tx, state, VoiceState::Thinking);
             }
         }
-        ProviderEvent::UserTranscript { text, .. } => {
+        ProviderEvent::UserTranscript { text, item_id } => {
             talk.heard.push(true, &text);
-            event_tx.send(VoiceEvent::UserSaid(text));
+            event_tx.send(VoiceEvent::UserSaid { text, item_id });
         }
         ProviderEvent::AssistantTextDelta { response_id, delta } => {
             replies.text_delta(&response_id, &delta);
@@ -1414,7 +1423,13 @@ mod tests {
 
         let events = drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
         assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::Listening)));
-        assert!(events.contains(&VoiceEvent::UserSaid("list the crates".to_string())));
+        assert!(events.contains(&VoiceEvent::Ready {
+            session_id: "sess_1".to_string()
+        }));
+        assert!(events.contains(&VoiceEvent::UserSaid {
+            text: "list the crates".to_string(),
+            item_id: "i1".to_string(),
+        }));
         assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::DelegatedTask)));
         assert!(events.contains(&VoiceEvent::RunTask {
             call_id: "call_1".to_string(),
@@ -1528,7 +1543,7 @@ mod tests {
     }
 
     fn is_user_said_done(event: &VoiceEvent) -> bool {
-        *event == VoiceEvent::UserSaid("done".to_string())
+        matches!(event, VoiceEvent::UserSaid { text, item_id } if text == "done" && item_id == "u")
     }
 
     /// A barge-in 2400 samples into a 4800-sample reply truncates the item at 100 ms, cancels the
