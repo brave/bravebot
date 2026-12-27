@@ -10,8 +10,8 @@
 //!   hands the resulting summary back to the voice session to speak aloud.
 
 use crate::command_table::{
-    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_PROVIDER, VOICE_STATUS, VOICE_VOICE,
-    VOICE_VOICES,
+    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_PROVIDER, VOICE_STATUS, VOICE_TALK,
+    VOICE_VOICE, VOICE_VOICES,
 };
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
@@ -248,6 +248,7 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
             }
         }
         VOICE_MUTE => toggle_mute(session),
+        VOICE_TALK => toggle_talk(session),
         VOICE_STATUS => report_voice_status(session),
         other => {
             session
@@ -350,6 +351,30 @@ pub(super) fn toggle_mute(session: &mut Session) {
     session.transcript.push(Entry::system(note));
 }
 
+/// Start or end a push-to-talk turn (`F9` or `/voice talk`). The terminal reports no key release,
+/// so one press starts the turn and the next sends it.
+pub(super) fn toggle_talk(session: &mut Session) {
+    let next = !session.voice().talking;
+    let Some(handle) = session.voice_handle() else {
+        session.transcript.push(Entry::system(t!(voice_off_hint)));
+        return;
+    };
+    if !handle.push_to_talk() {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_not_manual)));
+        return;
+    }
+    handle.set_talking(next);
+    session.set_voice_talking(next);
+    let note = if next {
+        t!(voice_talk_started)
+    } else {
+        t!(voice_talk_sent)
+    };
+    session.transcript.push(Entry::system(note));
+}
+
 /// Dispatch a voice action (`/voice`, F7 toggle, F8 mute), returning `true` if handled.
 pub(super) fn try_carry_out_while_working(
     session: &mut Session,
@@ -367,6 +392,10 @@ pub(super) fn try_carry_out_while_working(
         }
         crate::app::Action::ToggleVoiceMute => {
             session.answer_while_working(toggle_mute);
+            true
+        }
+        crate::app::Action::ToggleVoiceTalk => {
+            session.answer_while_working(toggle_talk);
             true
         }
         _ => false,
@@ -627,6 +656,24 @@ mod tests {
             handle_key_while_working(&mut session, f8),
             Action::ToggleVoiceMute
         );
+    }
+
+    /// F9 is the push-to-talk key, idle and mid-turn, and with voice off it only says voice is off.
+    ///
+    /// Rejects an F9 that is unbound, and a toggle that changes the talking flag with no session.
+    #[test]
+    fn f9_toggles_push_to_talk_and_does_nothing_with_voice_off() {
+        let mut session = test_session();
+        let f9 = KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE);
+        assert_eq!(handle_key(&mut session, f9), Action::ToggleVoiceTalk);
+        assert_eq!(
+            handle_key_while_working(&mut session, f9),
+            Action::ToggleVoiceTalk
+        );
+        let before = session.transcript.len();
+        toggle_talk(&mut session);
+        assert_eq!(session.transcript.len(), before + 1);
+        assert!(!session.voice().talking);
     }
 
     #[test]
@@ -1041,6 +1088,7 @@ mod tests {
             instructions: "delegate tools".to_string(),
             noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         }

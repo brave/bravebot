@@ -299,6 +299,7 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
         instructions: "delegate tools".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };
@@ -608,6 +609,7 @@ fn config_for(endpoint: String) -> VoiceConfig {
         instructions: "delegate tools".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     }
@@ -777,6 +779,7 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
         instructions: "x".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };
@@ -862,6 +865,7 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
         instructions: "x".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };

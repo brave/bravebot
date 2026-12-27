@@ -17,6 +17,8 @@ pub enum ClientCommand {
     ClearAudio,
     /// Cancel the active assistant response (barge-in). Sent only while a response is active.
     CancelResponse,
+    /// Ask for a response to the audio committed so far (used when manual turn-taking is active).
+    RequestResponse,
     /// Tell the provider how much of an assistant audio item the person heard, so the
     /// conversation it keeps holds the audio they heard and not the audio generated (barge-in).
     TruncateItem { item_id: String, audio_end_ms: u64 },

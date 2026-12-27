@@ -97,6 +97,8 @@ pub enum Action {
     ToggleVoice,
     /// Toggle microphone mute while voice mode is active (`Alt+M`).
     ToggleVoiceMute,
+    /// Start or end a push-to-talk turn while voice mode is active (`F9`).
+    ToggleVoiceTalk,
     /// Ask how the box should edit. Needs the terminal, so the loop runs it.
     ChooseEditing,
     /// Open another directory. Needs the workspace and the trust map, which the loop owns.
@@ -1805,6 +1807,7 @@ fn navigate(session: &mut Session, key: KeyEvent) -> Action {
         // Function keys avoid Alt/Option modifier issues across terminals.
         KeyCode::F(7) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoice,
         KeyCode::F(8) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoiceMute,
+        KeyCode::F(9) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoiceTalk,
         // Before the Tab arm below, since a terminal that has been asked to disambiguate reports
         // this as Tab with a modifier rather than as its own code, and it would otherwise be taken
         // for a completion. Both spellings, because which one arrives is the terminal's choice.

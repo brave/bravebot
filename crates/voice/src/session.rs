@@ -2,7 +2,7 @@
 //! events, and delegated task handoffs to bravebot's planner.
 
 use crate::audio::{AudioDevices, AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
-use crate::config::{VoiceConfig, VoiceProviderKind};
+use crate::config::{VadMode, VoiceConfig, VoiceProviderKind};
 use crate::heard::{Due, Said, Talk};
 use crate::openai::OpenAiRealtime;
 use crate::provider::{
@@ -233,6 +233,9 @@ pub enum VoiceCommand {
     },
     /// Have the voice model say a status sentence the program wrote.
     Announce(String),
+    /// Push to talk: `true` begins a turn, `false` ends it. Has no effect unless the session was
+    /// started with manual turns.
+    Talk(bool),
     Stop,
 }
 
@@ -302,6 +305,7 @@ pub struct VoiceHandle {
     commands: Arc<Queue<VoiceCommand>>,
     events: Arc<Events>,
     worker: Option<JoinHandle<()>>,
+    manual: bool,
 }
 
 impl std::fmt::Debug for VoiceHandle {
@@ -367,6 +371,7 @@ impl VoiceHandle {
         let model = config.model.clone();
         let voice = config.voice.clone();
         let half_duplex = config.half_duplex;
+        let manual = config.vad_mode == VadMode::Manual;
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
         let (cmd_rx, event_tx) = (Arc::clone(&commands), Arc::clone(&events));
@@ -409,6 +414,7 @@ impl VoiceHandle {
                         backoff,
                     }),
                     half_duplex,
+                    manual,
                 );
             })
             .ok();
@@ -419,6 +425,7 @@ impl VoiceHandle {
             commands,
             events,
             worker,
+            manual,
         }
     }
 
@@ -430,6 +437,27 @@ impl VoiceHandle {
         voice: String,
     ) -> Self {
         Self::start_with_trail(provider, audio, model, voice, NullSink)
+    }
+
+    /// [`VoiceHandle::start_with`] with push to talk: the microphone is sent only between
+    /// [`VoiceHandle::set_talking`]`(true)` and `(false)` ([`VadMode::Manual`]).
+    pub fn start_with_push_to_talk(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+    ) -> Self {
+        Self::start_gated(
+            provider,
+            audio,
+            model,
+            voice,
+            task_result_plan(),
+            NullSink,
+            None,
+            false,
+            true,
+        )
     }
 
     /// [`VoiceHandle::start_with`] with half duplex as `half_duplex` says: while the assistant
@@ -450,6 +478,7 @@ impl VoiceHandle {
             NullSink,
             None,
             half_duplex,
+            false,
         )
     }
 
@@ -469,6 +498,7 @@ impl VoiceHandle {
             task_result_plan(),
             sink,
             None,
+            false,
             false,
         )
     }
@@ -494,6 +524,7 @@ impl VoiceHandle {
             sink,
             Some((reconnect, backoff)),
             false,
+            false,
         )
     }
 
@@ -510,6 +541,7 @@ impl VoiceHandle {
         mut sink: S,
         reconnect: Option<(Reconnect, Backoff)>,
         half_duplex: bool,
+        manual: bool,
     ) -> Self {
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
@@ -532,6 +564,7 @@ impl VoiceHandle {
                     &mut sink,
                     reconnecting,
                     half_duplex,
+                    manual,
                 );
             })
             .ok();
@@ -542,6 +575,7 @@ impl VoiceHandle {
             commands,
             events,
             worker,
+            manual,
         }
     }
 
@@ -563,6 +597,18 @@ impl VoiceHandle {
     /// Mute or unmute microphone capture.
     pub fn set_muted(&self, muted: bool) {
         drop(self.commands.push(VoiceCommand::SetMuted(muted)));
+    }
+
+    /// Whether the session was started with push to talk.
+    pub fn push_to_talk(&self) -> bool {
+        self.manual
+    }
+
+    /// Begin or end a push-to-talk turn. Beginning clears audio the service holds and opens the
+    /// microphone; ending closes it, commits the audio and asks for a response. A session that was
+    /// not started with `vadMode` `manual` ignores it.
+    pub fn set_talking(&self, talking: bool) {
+        drop(self.commands.push(VoiceCommand::Talk(talking)));
     }
 
     /// Deliver the planner's completed answer for a delegated `run_task` call.
@@ -794,7 +840,9 @@ fn wait_out(
             }
             // An answer to a call of the lost session has no call to answer, and a status
             // sentence is said again at the next interval once the connection is back.
-            Some(VoiceCommand::Answer { .. } | VoiceCommand::Announce(_)) => {}
+            Some(
+                VoiceCommand::Answer { .. } | VoiceCommand::Announce(_) | VoiceCommand::Talk(_),
+            ) => {}
             None => {
                 if Instant::now() >= until {
                     return false;
@@ -892,6 +940,7 @@ fn run_voice_loop<S: Sink>(
     sink: &mut S,
     reconnecting: Option<Reconnecting<'_>>,
     half_duplex: bool,
+    manual: bool,
 ) {
     // The policy lives as long as the session so the trail holds every release. Routing is
     // never read here: the voice session sends no effect that content could steer. Beginning
@@ -910,6 +959,8 @@ fn run_voice_loop<S: Sink>(
     event_tx.send(VoiceEvent::StateChanged(state));
 
     let mut muted = false;
+    // Push to talk: whether a turn is open. The microphone is sent only while it is.
+    let mut talking = false;
     let mut waiting_for_task = false;
     let mut replies = Replies::default();
     let mut talk = Talk::default();
@@ -970,6 +1021,32 @@ fn run_voice_loop<S: Sink>(
                     talk.announcements.push_result(call_id, output);
                 }
                 Some(VoiceCommand::Announce(text)) => talk.announcements.push(text),
+                Some(VoiceCommand::Talk(begin)) => {
+                    if manual && begin != talking {
+                        talking = begin;
+                        let sent = if begin {
+                            mic_buf.clear();
+                            provider.send(ClientCommand::ClearAudio)
+                        } else {
+                            // Send what was captured before the turn ended, then close it.
+                            audio.drain_mic(&mut mic_buf);
+                            let mut result = Ok(());
+                            while !mic_buf.is_empty() && result.is_ok() {
+                                let take = mic_buf.len().min(MIC_CHUNK_SAMPLES);
+                                let chunk: Vec<i16> = mic_buf.drain(..take).collect();
+                                result = provider.send(ClientCommand::SendAudio(chunk));
+                            }
+                            result
+                                .and_then(|()| provider.send(ClientCommand::CommitAudio))
+                                .and_then(|()| provider.send(ClientCommand::RequestResponse))
+                        };
+                        if let Err(err) = sent {
+                            event_tx.send(VoiceEvent::Error(err.to_string()));
+                            should_stop = true;
+                            break;
+                        }
+                    }
+                }
                 None => break,
             }
         }
@@ -990,7 +1067,9 @@ fn run_voice_loop<S: Sink>(
         // plays what was queued, so the service does not hear the assistant's own voice. The
         // service then cannot hear the person either, which ends barge-in by voice.
         let mut did_work = false;
-        if muted || (half_duplex && (state == VoiceState::Speaking || audio.pending_playback() > 0))
+        if muted
+            || (manual && !talking)
+            || (half_duplex && (state == VoiceState::Speaking || audio.pending_playback() > 0))
         {
             // Discard any residual captured audio while muted or gated.
             mic_buf.clear();
@@ -1566,6 +1645,75 @@ mod tests {
         reached
     }
 
+    /// With push to talk, microphone audio is sent only between the start and end of a turn, the
+    /// start clears the service's buffer, and the end sends the audio, a commit and a response request
+    /// in that order.
+    ///
+    /// Rejects a loop that forwards the microphone outside a turn, one that never commits, and one
+    /// that commits before the last captured audio is sent.
+    #[test]
+    fn push_to_talk_sends_audio_only_inside_a_turn_and_then_commits() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mic = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with_push_to_talk(
+            Box::new(MockProvider {
+                incoming: VecDeque::new(),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(EchoAudio {
+                mic: Arc::clone(&mic),
+                queued: Arc::default(),
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        mic.lock().unwrap().extend([1_i16; 64]);
+        thread::sleep(Duration::from_millis(200));
+        assert!(sent.lock().unwrap().is_empty(), "audio sent outside a turn");
+
+        handle.set_talking(true);
+        wait_until(&sent, |s| s.contains(&ClientCommand::ClearAudio));
+        mic.lock().unwrap().extend([2_i16; 64]);
+        wait_until(&sent, |s| {
+            s.iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(a) if a[0] == 2))
+        });
+        handle.set_talking(false);
+        wait_until(&sent, |s| s.contains(&ClientCommand::RequestResponse));
+        mic.lock().unwrap().extend([3_i16; 64]);
+        thread::sleep(Duration::from_millis(200));
+        handle.stop_and_join();
+
+        let sent = sent.lock().unwrap();
+        let tail: Vec<_> = sent
+            .iter()
+            .filter(|c| !matches!(c, ClientCommand::SendAudio(_)))
+            .cloned()
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                ClientCommand::ClearAudio,
+                ClientCommand::CommitAudio,
+                ClientCommand::RequestResponse
+            ]
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(a) if a[0] != 2)),
+            "audio outside the turn was sent"
+        );
+    }
+
+    fn wait_until(sent: &Arc<Mutex<Vec<ClientCommand>>>, done: impl Fn(&[ClientCommand]) -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !done(&sent.lock().unwrap()) {
+            assert!(std::time::Instant::now() < deadline, "timed out");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// With half duplex on, microphone audio captured while the assistant speaks is not sent to the
     /// provider, and with it off the same audio is sent, so the person can still interrupt.
     ///
@@ -2019,6 +2167,7 @@ mod tests {
             trail.clone(),
             None,
             false,
+            false,
         );
         drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
         handle.complete_task("call_9".to_string(), summary.to_string());
@@ -2147,6 +2296,7 @@ mod tests {
             instructions: "x".to_string(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         };
@@ -2192,6 +2342,7 @@ mod tests {
             instructions: "x".to_string(),
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
+            vad_mode: Default::default(),
             input_device: None,
             output_device: None,
         };

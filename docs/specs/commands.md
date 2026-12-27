@@ -2648,19 +2648,27 @@ the reply exists bound what leaves without the program reading the reply.
 <a id="CMD-37"></a>
 ### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
 
-The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds eight keys.
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds nine keys.
 `provider`, `endpoint`, `model` and `voice` are each a non-blank string. `noiseReduction` is a
 non-blank string, one of `near_field`, `far_field` and `off`, compared without regard to case, and a
 word that is none of them is refused with the list before any connection. It defaults to `near_field`.
 `halfDuplex` is a boolean, and a string or a number states nothing. It defaults to `false`. Both are
 the person's answer to the assistant's voice being heard by the microphone ([CMD-36](#CMD-36)).
+`vadMode` is a non-blank string, `server` or `manual`, compared without regard to case, and a word
+that is neither is refused with the list before any connection. It defaults to `server`, which keeps
+the service's own detection of speech (threshold 0.5, 300 ms of padding, 500 ms of silence). `manual`
+is push to talk: the session update sends `turn_detection: null`, the microphone is sent only between
+the start and the end of a turn, the start sends `input_audio_buffer.clear`, and the end sends the
+remaining audio, `input_audio_buffer.commit` and `response.create`, in that order. The terminal
+reports no key release, so `F9` or `/voice talk` starts a turn and the next press ends it; a session
+not started with `manual` answers with how to turn it on and sends nothing.
 `inputDevice` and `outputDevice` are each a non-blank string naming the microphone and the speaker
 to open, and a blank string, a number or a boolean states none. Unstated, the side uses the system
 default device ([CMD-38](#CMD-38)).
 Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
 voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
 `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
-default. `noiseReduction`, `halfDuplex`, `inputDevice` and `outputDevice` have no variable and no
+default. `noiseReduction`, `halfDuplex`, `vadMode`, `inputDevice` and `outputDevice` have no variable and no
 `/voice` word, and are read from
 the block only. A project or local settings file naming the block is ignored and reported
 ([BACKEND-24](backends.md#BACKEND-24)).

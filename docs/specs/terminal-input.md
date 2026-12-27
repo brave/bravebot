@@ -896,7 +896,7 @@ in force) and the voice mode indicator (while live voice-to-voice mode is active
 no room at all: what is drawn is a mode somebody chose, named in
 [permission-modes.md](permission-modes.md). Voice mode is absent when off so a quiet session spends
 no columns on it; while active it stands beside the modes, is never dropped before the expendable
-parts, and `F7` toggles voice mode while `F8` toggles microphone mute both at rest and mid-turn. A
+parts, and `F7` toggles voice mode while `F8` toggles microphone mute and `F9` starts and sends a push-to-talk turn, both at rest and mid-turn. A
 marker standing there on every session is one people stop reading, and being read is the whole of
 what this one is for.
 

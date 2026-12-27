@@ -22,6 +22,7 @@ pub(crate) const READ: &[&str] = &[
     "voice",
     "noiseReduction",
     "halfDuplex",
+    "vadMode",
     "inputDevice",
     "outputDevice",
 ];
@@ -47,6 +48,9 @@ pub struct VoiceSettings {
     /// Whether the microphone is withheld from the service while the assistant speaks. Off where
     /// no source states it, because it also stops the person interrupting the assistant by voice.
     pub half_duplex: Option<bool>,
+    /// How the end of a spoken turn is found: `server` (the service detects speech) or `manual`
+    /// (push to talk). The voice crate checks the word.
+    pub vad_mode: Option<String>,
     /// The microphone to open, as the person names it. Unstated means the system default. The voice
     /// crate matches the name against the devices of the machine.
     pub input_device: Option<String>,
@@ -67,6 +71,7 @@ impl VoiceSettings {
             voice: word(block, "voice"),
             noise_reduction: word(block, "noiseReduction"),
             half_duplex: flag(block, "halfDuplex"),
+            vad_mode: word(block, "vadMode"),
             input_device: word(block, "inputDevice"),
             output_device: word(block, "outputDevice"),
         }
@@ -86,6 +91,7 @@ impl VoiceSettings {
             (self.voice.is_some(), "voice.voice"),
             (self.noise_reduction.is_some(), "voice.noiseReduction"),
             (self.half_duplex.is_some(), "voice.halfDuplex"),
+            (self.vad_mode.is_some(), "voice.vadMode"),
             (self.input_device.is_some(), "voice.inputDevice"),
             (self.output_device.is_some(), "voice.outputDevice"),
         ]
@@ -155,6 +161,16 @@ mod tests {
         let nothing = read(r#"{"voice": {"noiseReduction": 3, "halfDuplex": "true"}}"#);
         assert!(nothing.is_empty(), "{nothing:?}");
         assert!(read(r#"{"voice": {"halfDuplex": 1}}"#).is_empty());
+    }
+
+    /// `vadMode` is a word; a number or a boolean states nothing.
+    #[test]
+    fn vad_mode_is_read_as_a_non_blank_word() {
+        let stated = read(r#"{"voice": {"vadMode": " manual "}}"#);
+        assert_eq!(stated.vad_mode.as_deref(), Some("manual"));
+        assert_eq!(stated.names().collect::<Vec<_>>(), ["voice.vadMode"]);
+        assert!(read(r#"{"voice": {"vadMode": true}}"#).is_empty());
+        assert!(read(r#"{"voice": {"vadMode": " "}}"#).is_empty());
     }
 
     /// `inputDevice` and `outputDevice` are names, so a blank string, a number or a boolean states
