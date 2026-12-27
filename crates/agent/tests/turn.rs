@@ -120553,6 +120553,41 @@ fn a_missing_passage_among_several_changes_nothing_and_names_the_pair() {
     );
 }
 
+/// EDIT-1: a passage that starts or ends inside an identifier is refused before anybody is asked,
+/// and the file is untouched. The regression it rejects is an edit that changes part of a name.
+#[test]
+fn an_edit_inside_an_identifier_is_refused_without_asking() {
+    let (after, seen, second) = run_one_edit(
+        "edit-inside-identifier",
+        "let foo_bar = 1;\n",
+        r#"{"path":"a.txt","old_text":"foo","new_text":"baz"}"#,
+    );
+    assert_eq!(after, "let foo_bar = 1;\n");
+    assert!(seen.is_empty(), "a refused edit reached the prompt");
+    assert!(second.contains("inside an identifier"), "{second}");
+}
+
+/// EDIT-1 and EDIT-6: a later pair that splits an identifier refuses the whole call, names the
+/// pair, and leaves the file as it was, including what the earlier pairs would have written.
+#[test]
+fn a_later_pair_inside_an_identifier_changes_nothing_and_names_the_pair() {
+    let (after, seen, second) = run_one_edit(
+        "edit-many-inside-identifier",
+        "one two three_four\n",
+        r#"{"path":"a.txt","edits":[
+            {"old_text":"one","new_text":"ONE"},
+            {"old_text":"three","new_text":"THREE"}]}"#,
+    );
+    assert_eq!(after, "one two three_four\n");
+    assert!(seen.is_empty(), "a refused call reached the prompt");
+    assert!(second.contains("edit 2 of 2"), "{second}");
+    assert!(second.contains("inside an identifier"), "{second}");
+    assert!(
+        second.contains("No edit in this call was applied"),
+        "{second}"
+    );
+}
+
 /// EDIT-6 for a missing passage: a several-passage call's excerpt for a failing pair is the lines
 /// of the text the earlier pairs left, which is what the failing pair was actually compared
 /// against, not the file as it was first read.

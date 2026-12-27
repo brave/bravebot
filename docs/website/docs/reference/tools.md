@@ -648,6 +648,10 @@ messages are never shown.
 `old_text` must occur exactly once unless `replace_all` is set. An edit **refuses rather than
 guesses**.
 
+A passage that starts or ends inside an identifier is refused before anything changes, so an edit
+cannot change part of a name. Letters, digits and underscores are identifier characters. With
+`replace_all` every occurrence is checked. To change part of a word, give the whole word.
+
 In a file whose every line ends in `\r\n`, the agent's `\n` is read as `\r\n`, both in the passage it
 looks for and in what it puts there, so the file keeps one terminator throughout. The approval says
 `line endings: CRLF kept`. A file that mixes `\n` and `\r\n` is matched exactly as given.

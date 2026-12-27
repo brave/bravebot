@@ -56,6 +56,24 @@ nothing here is selected from.
 actually happens. The lines closest to a missing passage, or the fact that the replacement is
 already there, let a stale edit be corrected without a round spent reading the file again.
 
+**An exact passage that starts or ends inside an identifier is refused.** Identifier characters
+are alphanumeric characters and underscores. A passage whose first character and the character
+before it are both identifier characters, or whose last character and the character after it are,
+splits an identifier, and the edit is refused before anything is changed. With `replace_all`
+every occurrence is checked, and one that splits an identifier refuses the call. A passage that
+begins or ends with punctuation or whitespace, a whole identifier, and a passage at either end of
+the file are replaced, but each end of the passage is judged on its own: an end at punctuation,
+whitespace or the edge of the file does not split an identifier, and the other end is still
+checked. The check runs on the text the passage is matched against, after the missing and
+ambiguous refusals, so a missing or ambiguous passage is reported as such and not as splitting an
+identifier. It reads only the trusted running
+text ([EDIT-2](#EDIT-2), [LABEL-5](../labels.md#LABEL-5)). The rule is language-independent and
+applies to code, comments, strings, prose and non-code files alike; a partial-word edit is made by
+widening the passage to the whole word.
+
+**Why.** A unique exact substring can be the middle of a name, and an ordinary edit of it changes
+only part of a symbol. This is an exception to "any exact unique passage" above.
+
 **How an edit that is not refused lands.** An approved edit is written as an approved write is
 ([WRITE-10](write-file.md#WRITE-10)).
 
@@ -65,6 +83,14 @@ already there, let a stale edit be corrected without a round spent reading the f
 `verified-by: bravebot_agent::workspace::replacing_a_file_through_a_symlink_inside_the_workspace_keeps_the_link`
 `verified-by: bravebot_agent::workspace::a_link_put_at_the_resolved_name_after_resolving_is_replaced_and_not_followed`
 `verified-by: bravebot_agent::workspace::a_staged_write_records_its_backup_and_every_name_whether_it_lands_or_fails`
+
+`verified-by: bravebot_agent::replace::a_passage_that_starts_inside_an_identifier_is_refused`
+`verified-by: bravebot_agent::replace::a_passage_that_ends_inside_an_identifier_is_refused`
+`verified-by: bravebot_agent::replace::whole_identifiers_and_punctuation_delimited_text_are_replaced`
+`verified-by: bravebot_agent::replace::replace_all_checks_every_occurrence`
+`verified-by: bravebot_agent::replace::a_missing_or_ambiguous_passage_is_not_reported_as_splitting`
+`verified-by: bravebot_agent::turn::an_edit_inside_an_identifier_is_refused_without_asking`
+`verified-by: bravebot_agent::turn::a_later_pair_inside_an_identifier_changes_nothing_and_names_the_pair`
 
 `verified-by: bravebot_agent::turn::an_ambiguous_edit_is_refused_without_asking`
 `verified-by: bravebot_agent::turn::an_edit_of_a_missing_passage_is_refused`
