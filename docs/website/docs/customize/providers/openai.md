@@ -92,6 +92,24 @@ its `baseURL` whatever its id, so it reaches a proxy that serves that route:
 }
 ```
 
+A GPT-6.2 or later model does not cache the system prompt when it is sent in `instructions`, so each request
+bills it as uncached input. Set `developerInstructions` to `true` in the entry's `options`, or in one model's
+`options`, which outranks the entry's, and the request sends the system prompt as the first `developer` message
+of `input` and carries no `instructions`. The prompt can then be read from the cache on the next request. The
+setting is local and is not sent to the service. It is off where unstated, because a service that does not take
+the shape may refuse it:
+
+```json
+{
+  "provider": {
+    "openai": {
+      "npm": "@ai-sdk/openai",
+      "options": { "developerInstructions": true }
+    }
+  }
+}
+```
+
 ## Chat completions
 
 An entry that names `@ai-sdk/openai-compatible` in `npm` is sent requests at `/chat/completions` under its
