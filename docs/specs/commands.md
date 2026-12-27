@@ -2676,9 +2676,13 @@ default device ([CMD-38](#CMD-38)).
 `outputModality` is a non-blank string, `audio` or `text`, compared without regard to case, and a
 word that is neither is refused with the list before any connection. It defaults to `audio`. With
 `text` the session update asks for text output only, the reply arrives as `response.output_text`
-events and is shown and recorded as a spoken reply is, and no audio the provider sends is queued
+events and is shown and recorded when it is complete, and no audio the provider sends is queued
 for playback. The audio devices are still opened, and the microphone is sent as the other settings
-decide. `/voice output [audio | text]` keeps a choice for the next start, and a bare `/voice output`
+decide. Nothing was played, so a reply is not cut to a share by what was heard. When the person
+speaks before a text reply is complete, the text received so far is recorded whole and the complete
+text that may arrive after the cancel is not recorded again. A response cancelled before any text
+arrived records nothing at the cancel, and its complete text is recorded if it arrives later.
+`/voice output [audio | text]` keeps a choice for the next start, and a bare `/voice output`
 lists the words.
 Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
 voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
@@ -2743,6 +2747,11 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_voice::config::output_modality_defaults_to_audio_and_a_choice_beats_the_file`
 `verified-by: bravebot_voice::openai::text_only_asks_for_text_and_reads_the_text_events`
 `verified-by: bravebot_voice::session::a_text_only_session_shows_text_and_plays_no_audio`
+`verified-by: bravebot_voice::session::a_text_only_reply_interrupted_before_it_is_complete_is_recorded_as_received`
+`verified-by: bravebot_voice::reply::a_text_reply_interrupted_before_it_is_complete_is_recorded_as_received`
+`verified-by: bravebot_voice::reply::a_complete_text_reply_is_not_recorded_again_by_a_barge_in`
+`verified-by: bravebot_voice::reply::a_text_reply_cancelled_before_any_text_is_recorded_when_its_text_arrives`
+`verified-by: bravebot_voice::realtime_e2e::a_live_session_plays_audio_only_when_the_configuration_asks_for_audio`
 `verified-by: bravebot_tui::app::voice::voice_output_keeps_a_modality_and_refuses_another_word`
 `verified-by: bravebot_voice::config::echo_settings_default_to_noise_reduction_on_and_half_duplex_off`
 `verified-by: bravebot_voice::config::device_names_reach_the_configuration_for_their_own_side`
