@@ -1665,11 +1665,8 @@ mod tests {
     /// Rejects a submit path with no forwarding, one that passes the wrong author, and one that
     /// forwards the program's own prompt as the person's words.
     #[test]
-    #[expect(
-        clippy::expect_used,
-        clippy::panic,
-        reason = "a test fails by panicking"
-    )]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn a_submitted_line_reaches_the_voice_model_and_a_help_prompt_does_not() {
         use super::super::{Action, handle_key, undo_tests::endpoint};
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
