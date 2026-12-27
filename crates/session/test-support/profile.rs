@@ -40,11 +40,18 @@ pub fn in_isolated_profile() -> bool {
     // child's state in the person's own directory.
     child.env_remove(bravebot_agent::home::STATE_VARIABLE);
     // A build made with Brave's credentials (`.envrc` sets them) serves Brave's backend, and its
-    // roster asks Brave's model listing, so a test's models would depend on the person's
-    // configuration and the network. Removing the variables does not help, since a blank or absent
-    // one falls back to the value baked in at build time. An endpoint nothing listens on makes the
-    // listing fail the same way on every machine.
-    child.env(bravebot_config::env_var::ENDPOINT, "http://127.0.0.1:9");
+    // roster asks Brave's model listing when the signing key, the key id and the endpoint are all
+    // held, so a test's models would depend on the person's configuration and the network. A
+    // build made under direnv bakes the values in, and a blank or absent variable falls back to
+    // them, so removing a variable does not reach. A non-blank endpoint outranks the baked one, so
+    // it names a loopback port nothing listens on: the listing is refused at once and fails the
+    // same way on every machine. A test that needs these sets them on its own child.
+    child.env_remove(bravebot_config::env_var::SIGNING_KEY);
+    child.env_remove(bravebot_config::env_var::KEY_ID);
+    child.env(
+        bravebot_config::env_var::ENDPOINT,
+        format!("http://127.0.0.1:{}", unused_port()),
+    );
     let output = child.output().expect("run isolated session test");
     profile.close().expect("remove isolated session profile");
     assert!(
@@ -54,6 +61,15 @@ pub fn in_isolated_profile() -> bool {
         String::from_utf8_lossy(&output.stderr),
     );
     false
+}
+
+/// A loopback port nothing listens on, so a request to it is refused at once.
+fn unused_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 /// Projects share the child's profile lifetime, including cleanup after a panic.
