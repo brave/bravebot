@@ -2907,7 +2907,9 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
         vec![Answer::Declined, Answer::Declined],
         move |body| {
             let (counts, told) = &*seen;
-            let mut counts = counts.lock().expect("not poisoned");
+            let mut counts = counts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if body.contains(PLANNER) {
                 counts.0 += 1;
                 told.notify_all();
@@ -2922,7 +2924,10 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
             while counts.0 < needed {
                 let left = by.saturating_duration_since(Instant::now());
                 assert!(!left.is_zero(), "the planner's request {needed} never came");
-                counts = told.wait_timeout(counts, left).expect("not poisoned").0;
+                counts = told
+                    .wait_timeout(counts, left)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
             }
         },
     );
