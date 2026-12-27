@@ -1214,6 +1214,78 @@ fn a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_
     );
 }
 
+/// Start a live session on `modality` against a peer that sends audio and then the text of a
+/// reply, and return the samples the speaker was given once the reply is recorded.
+fn samples_played_for(modality: bravebot_voice::config::OutputModality) -> usize {
+    let assistant_b64 = encode_pcm16_base64(&[7_i16; 4]);
+    let (endpoint, release, server) = start_peer_that_never_reads(
+        Duration::from_millis(0),
+        vec![
+            json!({ "type": "session.created", "session": { "id": "s" } }),
+            json!({ "type": "response.created", "response": { "id": "r1" } }),
+            json!({
+                "type": "response.output_audio.delta",
+                "response_id": "r1",
+                "item_id": "i1",
+                "delta": assistant_b64
+            }),
+            json!({
+                "type": "response.output_text.done",
+                "response_id": "r1",
+                "text": "hello"
+            }),
+            json!({ "type": "response.done", "response": { "id": "r1" } }),
+        ],
+    );
+    let mut config = config_for(endpoint);
+    config.output_modality = modality;
+    let played = Arc::new(Mutex::new(Vec::new()));
+    let audio = SharedAudio {
+        mic_queue: Arc::default(),
+        played: Arc::clone(&played),
+        clears: Arc::default(),
+    };
+    let mut handle = VoiceHandle::start_live_backed_off(
+        config,
+        Permissions::default(),
+        NullSink,
+        move || Ok(Box::new(audio) as Box<dyn AudioIO>),
+        Backoff {
+            delays: Vec::new(),
+            stable_after: Duration::from_secs(60),
+        },
+    );
+    let events = wait_for_event(&handle, |e| {
+        matches!(e, VoiceEvent::AssistantSaid(_) | VoiceEvent::Stopped)
+    });
+    handle.stop_and_join();
+    drop(release);
+    server.join().unwrap();
+    assert!(
+        events.contains(&VoiceEvent::AssistantSaid("hello".to_string())),
+        "the reply was not recorded: {events:?}"
+    );
+    played.lock().unwrap().len()
+}
+
+/// The output modality of the configuration decides whether a live session plays the provider's
+/// audio: a text session hands the speaker nothing and an audio session hands it the samples.
+/// Rejects a session start that ignores the configured modality, in either direction.
+#[test]
+fn a_live_session_plays_audio_only_when_the_configuration_asks_for_audio() {
+    use bravebot_voice::config::OutputModality;
+    assert_eq!(
+        samples_played_for(OutputModality::Text),
+        0,
+        "a text-only configuration played audio"
+    );
+    assert_eq!(
+        samples_played_for(OutputModality::Audio),
+        4,
+        "an audio configuration did not play the audio"
+    );
+}
+
 /// The text of an audio error says what failed, so a person reading a refused voice session knows
 /// whether to look at the microphone, the speaker or the system audio library.
 fn assert_names_its_cause(err: &AudioError) {
