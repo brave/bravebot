@@ -887,6 +887,9 @@ pub(super) fn run_turn_animated(
     if let Some(decisions) = &finished.decisions {
         stored.set_injected_facts(decisions.injected_facts.clone());
         stored.set_loaded_tools(decisions.loaded_tools.clone());
+        // Whatever way the turn ended, so a pull request created in this turn is linked by the
+        // first later command in any turn that names it (PANEL-18).
+        stored.set_awaited_link(decisions.awaited_link);
     }
     // And what every turn did, so a resume can say what was left open (OPEN-6).
     let mut whole = session.work();
@@ -983,6 +986,7 @@ pub(super) fn finish_turn(
             loaded_tools: _,
             // Applied to the record above, before the turn was classified.
             links: _,
+            awaited_link: _,
         }) => Carried {
             trust,
             programs,
@@ -1641,6 +1645,9 @@ pub(super) fn the_turn_task(
         // The tools the planner loaded with `load_tool` on this session, so each is offered from
         // the first request (TOOL-8).
         .with_loaded_tools(stored.loaded_tools().to_vec())
+        // The kind of item a command of an earlier turn created, so the first call of this turn that
+        // names one sets the link (PANEL-18).
+        .with_awaited_link(stored.awaited_link())
         // The servers the session started, with a grant naming each. Their tools are offered once
         // a person has read the list, which the turn puts to them before it plans (SERVERS-8).
         .with_mcp(session.servers.session.clone())
