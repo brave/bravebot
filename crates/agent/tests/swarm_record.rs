@@ -68,6 +68,8 @@ struct Ran {
     /// For each task its id, status word, the report where it is `(T,pub)`, and the report's label.
     board: Vec<(String, String, Option<String>, Option<Label>)>,
     record: Option<PathBuf>,
+    /// The directory the run worked in, which the run removed when it ended.
+    workspace: PathBuf,
 }
 
 /// Run one swarm turn whose delegates have met `met`, and return the number of requests the
@@ -307,6 +309,7 @@ fn swarm_shaped(
         said,
         board,
         record,
+        workspace: scratch.path.clone(),
     }
 }
 
@@ -568,25 +571,27 @@ fn run_scratch_name(own: &Path, role: &str) -> String {
     format!("{test}-{role}")
 }
 
-/// Each test's recorded run and replayed run work in directories no other test's runs use, and
-/// the two of one test differ too.
+/// The recorded run and the replayed run of one test, and those of another, work in four
+/// directories that differ.
 ///
-/// Rejects: a fixed name for every test's recorded run or replayed run, which let one test delete
-/// the workspace another was running in.
+/// Rejects: a fixed name in `recorded` or `replayed` for every test, which let one test delete the
+/// workspace another was running in.
 #[test]
 fn the_runs_of_different_tests_do_not_share_a_scratch_directory() {
-    let names: Vec<String> = ["swarm-replay-state", "swarm-replay-labels"]
-        .iter()
-        .flat_map(|test| {
-            let own = Path::new("scratch").join(test);
-            ["recorded", "replayed"].map(|role| run_scratch_name(&own, role))
-        })
-        .collect();
-    let mut distinct = names.clone();
+    let _environment = own_the_environment();
+    let mut workspaces = Vec::new();
+    for name in ["swarm-run-names-a", "swarm-run-names-b"] {
+        let scratch = Scratch::new(name);
+        let (first, state) = recorded(&scratch, Integrity::Trusted);
+        let record = first.record.clone().unwrap_or_default();
+        let second = replayed(&state, &record, Integrity::Trusted);
+        workspaces.push(first.workspace);
+        workspaces.push(second.workspace);
+    }
+    let mut distinct = workspaces.clone();
     distinct.sort();
     distinct.dedup();
-    assert_eq!(distinct.len(), names.len(), "{names:?}");
-    assert_eq!(names[0], "swarm-replay-state-recorded");
+    assert_eq!(distinct.len(), 4, "{workspaces:?}");
 }
 
 /// A run started with BRAVEBOT_SWARM_REPLAY gives each delegate the answers a recorded run's
