@@ -472,6 +472,7 @@ impl Held<'_> {
             }));
         }
         self.session.close_sessions_screen();
+        super::voice::end_voice_into(self.session, self.stored);
         *switch = Some(switch_session(
             self.session,
             self.workspace,
@@ -504,6 +505,7 @@ impl Held<'_> {
         match sessions::fork(Path::new(&task.directory), &task.id) {
             Some(record) => {
                 self.session.close_sessions_screen();
+                super::voice::end_voice_into(self.session, self.stored);
                 *switch = Some(switch_session(
                     self.session,
                     self.workspace,

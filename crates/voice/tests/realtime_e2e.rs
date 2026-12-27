@@ -331,8 +331,9 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
         e,
         VoiceEvent::UserSaid { text, .. } if text == "check the workspace status"
     )));
-    assert!(events.contains(&VoiceEvent::AssistantSaid(
-        "On it, running the workspace check now.".to_string()
+    assert!(events.iter().any(|e| matches!(
+        e,
+        VoiceEvent::AssistantSaid { text, .. } if text == "On it, running the workspace check now."
     )));
     // The task carries the tail of the conversation as the session heard it: the person's words
     // as transcribed, so the planner is not left with the voice model's paraphrase alone.

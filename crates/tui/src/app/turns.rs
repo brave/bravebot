@@ -783,6 +783,8 @@ pub(super) fn run_turn_animated(
         // The voice session is served every frame of a turn, so a person speaking while a voice
         // task runs is heard now, and a `cancel_task` call stops the task.
         voice::serve_voice_during_a_turn(session, &cancel, &mut voice_progress, Instant::now());
+        // Written as they arrive, so a session killed during a long task keeps what was said.
+        voice::flush_voice_lines(session, beside.stored);
         redraw(terminal, session)?;
 
         // Input is polled here rather than in the outer loop, which is blocked for the duration

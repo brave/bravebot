@@ -76,7 +76,7 @@ impl VoiceUi {
             VoiceEvent::AssistantDelta(delta) => {
                 self.streaming_reply.push_str(delta);
             }
-            VoiceEvent::AssistantSaid(_) => {
+            VoiceEvent::AssistantSaid { .. } => {
                 self.streaming_reply.clear();
             }
             VoiceEvent::Stopped => {
@@ -269,18 +269,42 @@ impl Session {
         }
     }
 
-    /// Queue what the voice model said aloud.
-    pub fn queue_voice_assistant(&mut self, text: &str) {
+    /// Queue what the voice model said aloud, with the provider's id for the spoken item where
+    /// there is one.
+    pub fn queue_voice_assistant(&mut self, text: &str, item_id: &str) {
         use bravebot_session::sessions::{VoiceKind, VoiceLine};
         let trimmed = text.trim();
         if !trimmed.is_empty() {
-            self.queue_voice_line(VoiceLine::said(VoiceKind::Assistant, trimmed, None));
+            let item_id = (!item_id.is_empty()).then_some(item_id);
+            self.queue_voice_line(VoiceLine::said(VoiceKind::Assistant, trimmed, item_id));
         }
     }
 
-    /// Remember the provider's id for the running voice session.
+    /// Hold the start of a call until the provider gives its session id, or the call ends.
+    pub fn hold_voice_start(&mut self, model: &str, persona: &str) {
+        self.voice_start = Some((model.to_string(), persona.to_string()));
+    }
+
+    /// Queue the held start line with the session id known now, if one is held.
+    pub fn queue_held_voice_start(&mut self) {
+        use bravebot_session::sessions::{VoiceKind, VoiceLine};
+        if let Some((model, persona)) = self.voice_start.take() {
+            let line = VoiceLine::boundary(
+                VoiceKind::Start,
+                &model,
+                &persona,
+                self.voice_session_id.as_deref(),
+                None,
+            );
+            self.queue_voice_line(line);
+        }
+    }
+
+    /// Remember the provider's id for the running voice session, and queue the call's start line
+    /// with it.
     pub fn set_voice_session_id(&mut self, id: String) {
         self.voice_session_id = Some(id);
+        self.queue_held_voice_start();
     }
 
     /// The provider's id for the running voice session, if it gave one.
@@ -558,6 +582,39 @@ mod tests {
 
         session.replay(&conversation, "title", &recalled);
 
+        // The start and the stop are the system's words, in order around the spoken lines, and the
+        // start names the model and the voice the call used.
+        let system: Vec<_> = session
+            .transcript
+            .iter()
+            .filter(|entry| entry.speaker == Speaker::System)
+            .map(|entry| entry.text.clone())
+            .filter(|text| !text.starts_with("resumed session"))
+            .collect();
+        assert_eq!(
+            system,
+            vec![
+                t!(voice_started, model = "gpt-rt", voice = "alloy").to_string(),
+                t!(voice_stopped).to_string()
+            ]
+        );
+        let order: Vec<_> = session
+            .transcript
+            .iter()
+            .filter(|entry| entry.speaker == Speaker::System || entry.by_voice)
+            .filter(|entry| !entry.text.starts_with("resumed session"))
+            .map(|entry| entry.speaker)
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                Speaker::System,
+                Speaker::User,
+                Speaker::Assistant,
+                Speaker::System
+            ]
+        );
+
         let by_voice: Vec<_> = session
             .transcript
             .iter()
@@ -581,11 +638,12 @@ mod tests {
         let mut session = Session::new("none");
         session.queue_voice_user("  ", "i0");
         session.queue_voice_user("first", "i1");
-        session.queue_voice_assistant("second");
+        session.queue_voice_assistant("second", "i2");
         let lines = session.take_voice_lines();
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, vec!["first", "second"]);
         assert_eq!(lines[0].item_id.as_deref(), Some("i1"));
+        assert_eq!(lines[1].item_id.as_deref(), Some("i2"));
         assert!(session.take_voice_lines().is_empty());
     }
 

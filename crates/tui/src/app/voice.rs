@@ -501,13 +501,8 @@ where
     } else {
         t!(voice_started, model = model, voice = persona)
     };
-    session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
-        bravebot_session::sessions::VoiceKind::Start,
-        &model,
-        &persona,
-        None,
-        None,
-    ));
+    // Queued when the provider gives its session id, or when the call ends without one.
+    session.hold_voice_start(&model, &persona);
     *session.voice_handle_mut() = Some(handle);
     session.transcript.push(Entry::system(started));
 }
@@ -525,10 +520,21 @@ pub(super) fn say_typed_to_voice(session: &Session, prompt: &str, wrote: super::
     }
 }
 
+/// How long stopping a call waits for the worker's last events: what the person said and the heard
+/// part of a reply still playing. A call still connecting is detached after this.
+const STOP_DRAIN: Duration = Duration::from_millis(500);
+
 /// Stop an active voice-to-voice session.
+///
+/// What the worker still sends after it is told to stop is kept: the heard part of a reply that
+/// was playing is written to the record, and only then the stop line.
 pub(super) fn stop_voice(session: &mut Session) {
     if let Some(mut handle) = session.voice_handle_mut().take() {
-        handle.stop();
+        let mut events = handle.stop_and_drain(STOP_DRAIN);
+        // The stop line below is this call's end, so the worker's own end is not written twice.
+        events.retain(|event| *event != VoiceEvent::Stopped);
+        apply_voice_events(session, events, &mut false);
+        session.queue_held_voice_start();
         session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
             bravebot_session::sessions::VoiceKind::Stop,
             handle.model(),
@@ -540,6 +546,31 @@ pub(super) fn stop_voice(session: &mut Session) {
     session.clear_voice_session_id();
     session.set_voice_off();
     session.transcript.push(Entry::system(t!(voice_stopped)));
+}
+
+/// Write the voice lines queued so far to the record `stored` (SESSION-44).
+pub(super) fn flush_voice_lines(
+    session: &mut Session,
+    stored: &mut bravebot_session::sessions::Handle,
+) {
+    let lines = session.take_voice_lines();
+    if !lines.is_empty() {
+        stored.add_voice(lines);
+    }
+}
+
+/// End a call that is still running and write what it left to the record `stored`, as a session is
+/// left: quit, `/resume`, `/clear`, a layout change or a departure for a bot or the list. The stop
+/// line and the last words reach the record they belong to, and the next session starts without a
+/// call (SESSION-44).
+pub(super) fn end_voice_into(
+    session: &mut Session,
+    stored: &mut bravebot_session::sessions::Handle,
+) {
+    if session.voice_handle().is_some() {
+        stop_voice(session);
+    }
+    flush_voice_lines(session, stored);
 }
 
 /// Print current voice mode status into the transcript.
@@ -582,6 +613,16 @@ pub(super) fn drain_voice_events(
         }
     }
 
+    apply_voice_events(session, events, needs_draw)
+}
+
+/// Apply `events` to `session`, the way the loop does for those it drains: transcript, queued
+/// record lines and the state of the call. Returns the task the voice model asked for, if one.
+fn apply_voice_events(
+    session: &mut Session,
+    events: Vec<VoiceEvent>,
+    needs_draw: &mut bool,
+) -> Option<DelegatedVoiceTask> {
     let mut stopped = false;
     let mut delegated = None;
     for event in events {
@@ -595,9 +636,9 @@ pub(super) fn drain_voice_events(
             VoiceEvent::Ready { session_id } => {
                 session.set_voice_session_id(session_id);
             }
-            VoiceEvent::AssistantSaid(text) => {
+            VoiceEvent::AssistantSaid { text, item_id } => {
                 session.record_voice_assistant(&text);
-                session.queue_voice_assistant(&text);
+                session.queue_voice_assistant(&text, &item_id);
             }
             VoiceEvent::RunTask {
                 call_id,
@@ -664,6 +705,7 @@ pub(super) fn drain_voice_events(
             .map(|handle| (handle.model().to_string(), handle.voice().to_string()))
             .unwrap_or_default();
         let provider_id = session.voice_session_id().map(str::to_string);
+        session.queue_held_voice_start();
         session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
             bravebot_session::sessions::VoiceKind::Stop,
             &model,
@@ -1355,7 +1397,110 @@ mod tests {
         assert_eq!(lines[1].outcome.as_deref(), Some("ended"));
     }
 
-    /// SESSION-44: a person's `/voice stop` queues a stop line with the provider's session id.
+    /// SESSION-44: the lines a call queues carry what the provider gave, so a resumed record can be
+    /// matched to the provider's own log of the call. The start line waits for `Ready` to have the
+    /// session id, and a spoken line keeps the id of its item. Rejects a start queued before the id
+    /// is known and an item id dropped on the way to the queue.
+    #[test]
+    fn provider_events_queue_lines_with_the_session_id_and_item_ids() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        session.hold_voice_start("gpt-realtime", "alloy");
+        let mut needs_draw = false;
+
+        apply_voice_events(
+            &mut session,
+            vec![
+                VoiceEvent::UserSaid {
+                    text: "hello".to_string(),
+                    item_id: "item_u".to_string(),
+                },
+                VoiceEvent::Ready {
+                    session_id: "sess_1".to_string(),
+                },
+                VoiceEvent::AssistantSaid {
+                    text: "hi there".to_string(),
+                    item_id: "item_a".to_string(),
+                },
+            ],
+            &mut needs_draw,
+        );
+
+        let lines = session.take_voice_lines();
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![VoiceKind::User, VoiceKind::Start, VoiceKind::Assistant]
+        );
+        assert_eq!(lines[0].item_id.as_deref(), Some("item_u"));
+        assert_eq!(lines[1].session_id.as_deref(), Some("sess_1"));
+        assert_eq!(lines[1].model.as_deref(), Some("gpt-realtime"));
+        assert_eq!(lines[2].item_id.as_deref(), Some("item_a"));
+        assert_eq!(lines[2].text, "hi there");
+    }
+
+    /// SESSION-44: a call that ends before the provider answered still has a start line, so the
+    /// record never holds a stop with nothing it closes.
+    #[test]
+    fn a_call_that_ends_before_the_provider_answers_still_queues_its_start_line() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        session.hold_voice_start("gpt-realtime", "alloy");
+        session.queue_held_voice_start();
+        session.queue_held_voice_start();
+        let kinds: Vec<_> = session
+            .take_voice_lines()
+            .iter()
+            .map(|line| line.kind)
+            .collect();
+        assert_eq!(kinds, vec![VoiceKind::Start]);
+    }
+
+    /// SESSION-44: leaving a session with a call running writes the call's stop line to the record
+    /// being left, so that record is not left with a start that has no end, and the next session
+    /// begins with no call. Rejects a quit, `/resume` or `/clear` that drops the handle only.
+    #[test]
+    fn leaving_a_session_with_a_call_running_writes_its_lines_to_that_record() {
+        use bravebot_session::sessions::{self, VoiceKind};
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::test_profile::project("bravebot-app-voice-leave");
+        std::fs::create_dir_all(&root).expect("create");
+        let mut stored =
+            sessions::Handle::begin(&root, sessions::Front::Terminal, bravebot_stamp::BUILD);
+        let mut session = Session::new("none");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        begin_voice(
+            &mut session,
+            voice_config_for(port),
+            |config, rules, trail| {
+                VoiceHandle::start_live_with(config, rules, trail, || {
+                    Ok(Box::new(NullAudio::default()) as Box<dyn bravebot_voice::AudioIO>)
+                })
+            },
+        );
+        session.set_voice_session_id("sess_7".to_string());
+        session.queue_voice_user("what did I say", "item_1");
+
+        end_voice_into(&mut session, &mut stored);
+
+        assert!(session.voice_handle().is_none());
+        assert!(session.take_voice_lines().is_empty());
+        let record = sessions::load(&root, stored.id()).expect("a record with the call");
+        let kinds: Vec<_> = record.voice.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+        );
+        assert_eq!(record.voice[0].session_id.as_deref(), Some("sess_7"));
+        assert_eq!(record.voice[2].session_id.as_deref(), Some("sess_7"));
+    }
+
+    /// SESSION-44: a person's `/voice off` queues a stop line with the provider's session id,
+    /// because the provider's own log of a call is found by that id and a stop with no id could not
+    /// be matched to it.
     #[test]
     fn stopping_voice_queues_a_stop_line_with_the_provider_session_id() {
         use bravebot_session::sessions::VoiceKind;

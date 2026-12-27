@@ -1298,6 +1298,44 @@ fn a_later_settle_with_a_distrusted_file_refuses_what_an_earlier_one_vouched_for
     assert!(last_note(&session).contains("nothing vouches for"));
 }
 
+/// SESSION-44: a pass of the loop writes the voice lines queued since the last one to the record,
+/// so a session killed during a call keeps what was said. Rejects a pass that leaves the lines in
+/// the queue, which the queue's own tests and `Handle::add_voice`'s do not show.
+#[test]
+fn a_pass_of_the_loop_writes_the_queued_voice_lines_to_the_record() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-voice-settle");
+    std::fs::create_dir_all(&root).unwrap();
+    let (workspace, mut session, mut stored, conversation, answers) = a_fresh_session_at(&root);
+    session.queue_voice_user("rotate the keys", "item_1");
+    session.queue_voice_assistant("rotating them now", "item_2");
+
+    settled(
+        &mut session,
+        &workspace,
+        &mut stored,
+        &conversation,
+        &answers,
+    );
+
+    assert!(session.take_voice_lines().is_empty());
+    let record = bravebot_session::sessions::load(&root, stored.id()).expect("a record");
+    let said: Vec<_> = record
+        .voice
+        .iter()
+        .map(|line| (line.text.as_str(), line.item_id.as_deref()))
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            ("rotate the keys", Some("item_1")),
+            ("rotating them now", Some("item_2"))
+        ]
+    );
+}
+
 /// CMD-17: the project a line's first word is looked up in follows the workspace root the way
 /// `/cd` moves it, through the same per-pass settle. The map is kept the same object across both
 /// settles, and it already vouches for `prompts` by name under either root, so the only thing

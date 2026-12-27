@@ -1046,6 +1046,9 @@ pub struct Session {
     voice_lines: Vec<bravebot_session::sessions::VoiceLine>,
     /// The provider's id for the running voice session, once it has given one.
     voice_session_id: Option<String>,
+    /// The model and voice of a call whose start line is not queued yet. The line waits for the
+    /// provider's session id, so the stored start carries it.
+    voice_start: Option<(String, String)>,
     /// What the person chose with `/voice model`, `/voice voice` and `/voice provider` in this
     /// session. It ranks above the environment and the settings files for the next voice start and
     /// is kept nowhere.
@@ -1744,6 +1747,7 @@ impl Session {
             voice_trail_shown: 0,
             voice_lines: Vec::new(),
             voice_session_id: None,
+            voice_start: None,
             voice_chosen: bravebot_config::voice::VoiceSettings::default(),
             // A unit test that clicks a link must not start the tester's browser; it names an
             // opener of its own to see the address.
