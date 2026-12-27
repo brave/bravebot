@@ -114,6 +114,27 @@ impl Category {
     }
 }
 
+/// Which refusal a service reported in the body of a reply that was answered with a success status,
+/// as one of a closed set
+/// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+///
+/// Chosen by the client that read the reply, by comparing the code the service sent with the list it
+/// holds, so no text from a reply is in it and it may be said back in this program's own words. A
+/// refusal that arrived as a status is told by the status instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The service said the request was not valid.
+    InvalidRequest,
+    /// The service said the request was larger than it takes.
+    RequestTooLarge,
+    /// The service said what the request named was not found.
+    NotFound,
+    /// The service declined to write the reply.
+    Declined,
+    /// The conversation filled the model's window part way through the reply.
+    ContextFull,
+}
+
 /// What is known about a failure, and nothing that is merely available.
 ///
 /// Each field beyond the category is optional, and absent means unknown rather than zero. A
@@ -124,6 +145,12 @@ pub struct Diagnosis {
     pub category: Category,
     /// The status the service answered with, where one arrived.
     pub status: Option<u16>,
+    /// Which refusal the service reported in the body of a reply it had already answered with a
+    /// success status, where that is how the failure arrived ([`RefusalKind`]).
+    ///
+    /// Absent for a refusal that came as a status, which [`Diagnosis::status`] tells, and for every
+    /// failure that is not a refusal. Never from a reply's text.
+    pub in_reply: Option<RefusalKind>,
     /// Requests handed to egress for this call, including retries and capability probes.
     /// Zero means preparation failed first. A policy refusal counts as an attempt.
     pub attempts: Option<u32>,
@@ -287,6 +314,7 @@ impl Diagnosis {
         Self {
             category,
             status: None,
+            in_reply: None,
             attempts: None,
             ceiling: None,
             retry_after: None,
@@ -380,6 +408,12 @@ impl Diagnosis {
     /// The same, with the status a service answered with.
     pub fn with_status(mut self, status: u16) -> Self {
         self.status = Some(status);
+        self
+    }
+
+    /// The same, with the refusal the service reported in the body of a reply.
+    pub fn with_refusal(mut self, refusal: RefusalKind) -> Self {
+        self.in_reply = Some(refusal);
         self
     }
 

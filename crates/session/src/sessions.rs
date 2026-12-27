@@ -1128,7 +1128,10 @@ pub fn failure_words(
         // sentence says both, chosen from the status the network layer parsed and the backend
         // variant that sent the request (BACKEND-37).
         Category::Refused if no_endpoint => t!(failure_gateway_no_endpoint).into(),
-        Category::Refused => t!(failure_refused).into(),
+        Category::Refused => match diagnosis.in_reply {
+            Some(kind) => refusal_in_the_reply_words(kind).into(),
+            None => t!(failure_refused).into(),
+        },
         Category::Transport => transport_words(diagnosis),
         // A reply that began and then went quiet past the gap says the gap, as a transport
         // failure does, since the gap and its setting are what a person can change (BACKEND-37).
@@ -1258,6 +1261,21 @@ pub fn failure_words(
         said = joined.next(said, t!(failure_billing_next));
     }
     said
+}
+
+/// The sentence for a refusal the service reported in the body of a reply it had already answered
+/// with a success status. Each says that no HTTP status came with it, since the line would otherwise
+/// leave the missing status unexplained, and which refusal it was, one of a closed set the client
+/// chose by comparing the service's code with a list ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+fn refusal_in_the_reply_words(kind: bravebot_agent::outcome::RefusalKind) -> &'static str {
+    use bravebot_agent::outcome::RefusalKind;
+    match kind {
+        RefusalKind::InvalidRequest => t!(failure_refused_in_reply_invalid_request),
+        RefusalKind::RequestTooLarge => t!(failure_refused_in_reply_too_large),
+        RefusalKind::NotFound => t!(failure_refused_in_reply_not_found),
+        RefusalKind::Declined => t!(failure_refused_in_reply_declined),
+        RefusalKind::ContextFull => t!(failure_refused_in_reply_context_full),
+    }
 }
 
 /// The request fields the call left out after the service refused the request, in the order it
@@ -5976,6 +5994,84 @@ mod tests {
             "error: the request did not get through. A new message continues from what was already \
              done"
         );
+    }
+
+    /// BACKEND-37, TURN-19: a refusal the service reported in the body of a reply says which of the
+    /// five it was and that no HTTP status came with it, so the missing status is explained, and still
+    /// ends with the next step of a refused request. One that came as a status says the status and
+    /// not the kind, and a failure that is not a refusal says neither.
+    ///
+    /// Rejects the one sentence for every refusal (the person cannot tell an invalid request from the
+    /// window filling), a line that drops the next step, a kind said for a refusal that has a status,
+    /// and a kind said for another category.
+    #[test]
+    fn a_refusal_reported_in_the_reply_says_which_one_and_that_no_status_came() {
+        use bravebot_agent::outcome::RefusalKind;
+        use bravebot_agent::{Category, Diagnosis};
+
+        let next = "Choose another model with `/model`, or run `bravebot doctor` to see the endpoint \
+                    and where the diagnostic log is kept";
+        let mut lines = Vec::new();
+        for (kind, said) in [
+            (
+                RefusalKind::InvalidRequest,
+                "the service said in its reply, with no HTTP status, that the request was not valid",
+            ),
+            (
+                RefusalKind::RequestTooLarge,
+                "the service said in its reply, with no HTTP status, that the request was too large",
+            ),
+            (
+                RefusalKind::NotFound,
+                "the service said in its reply, with no HTTP status, that what the request named was \
+                 not found",
+            ),
+            (
+                RefusalKind::Declined,
+                "the service declined, in its reply and with no HTTP status, to write the reply",
+            ),
+            (
+                RefusalKind::ContextFull,
+                "the conversation filled the model's window while the reply was being written, which \
+                 the service said in its reply with no HTTP status",
+            ),
+        ] {
+            let line = failure_reason(Diagnosis::of(Category::Refused).with_refusal(kind), None);
+            assert_eq!(line, format!("error: {said}. {next}"), "{kind:?}");
+            lines.push(line);
+        }
+        // Five kinds, five lines.
+        lines.sort();
+        lines.dedup();
+        assert_eq!(lines.len(), 5);
+
+        // The model and the count still follow, as for any refused request.
+        let long = failure_reason_with_model(
+            Diagnosis::of(Category::Refused)
+                .with_refusal(RefusalKind::Declined)
+                .after(2),
+            None,
+            Some("m"),
+        );
+        assert!(
+            long.contains(
+                "with no HTTP status, to write the reply, using the model m, after 2 attempts."
+            ),
+            "{long}"
+        );
+
+        // A refusal with a status says the status and none of the kinds.
+        let status = failure_reason(Diagnosis::of(Category::Refused).with_status(400), None);
+        assert!(
+            status.contains("(HTTP 400)") && !status.contains("in its reply"),
+            "{status}"
+        );
+        // Another category says no kind.
+        let other = failure_reason(
+            Diagnosis::of(Category::Unavailable).with_refusal(RefusalKind::NotFound),
+            None,
+        );
+        assert!(!other.contains("in its reply"), "{other}");
     }
 
     /// BACKEND-37: a refused request says which backend it went to and which request fields the
