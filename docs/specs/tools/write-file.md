@@ -469,3 +469,4 @@ Syncing would make every approved write wait for the disk.
 `verified-by: bravebot_agent::workspace::a_stage_replacing_a_file_is_private_until_it_takes_the_files_mode`
 `verified-by: bravebot_agent::workspace::a_staged_replacement_is_a_new_file_at_the_path`
 `verified-by: bravebot_agent::workspace::a_staged_replacement_does_not_keep_extended_attributes`
+`verified-by: bravebot_agent::turn::an_approved_write_that_could_not_land_is_reported_as_failed_beside_one_that_did`

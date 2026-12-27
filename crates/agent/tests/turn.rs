@@ -6955,6 +6955,9 @@ struct RecordingConfirmer {
     /// Whether a `run` line is approved, for the tests where a program rewrites a file between two
     /// writes. Refused unless a test asked.
     runs_approved: bool,
+    /// Cancels this token as it answers a write, the way a person stopping the turn while the
+    /// question is on screen does. The answer it gives is still the one it was built with.
+    cancelling: Option<bravebot_core::cancel::Cancel>,
 }
 
 impl RecordingConfirmer {
@@ -6983,6 +6986,7 @@ impl RecordingConfirmer {
             later: None,
             switching: None,
             runs_approved: false,
+            cancelling: None,
         }
     }
 
@@ -6993,6 +6997,7 @@ impl RecordingConfirmer {
             later: None,
             switching: None,
             runs_approved: false,
+            cancelling: None,
         }
     }
 
@@ -7005,6 +7010,7 @@ impl RecordingConfirmer {
             later: Some(bravebot_agent::WriteDecision::reject()),
             switching: None,
             runs_approved: false,
+            cancelling: None,
         }
     }
 }
@@ -7030,6 +7036,9 @@ impl bravebot_agent::Confirmer for RecordingConfirmer {
         self.seen.push(request.clone());
         if let Some((live, to)) = &self.switching {
             live.set(*to);
+        }
+        if let Some(cancel) = &self.cancelling {
+            cancel.cancel();
         }
         answer
     }
@@ -21115,6 +21124,77 @@ fn a_cancelled_turn_stops_before_running_a_tool() {
     assert!(
         !scratch.path.join("second.txt").exists(),
         "a tool ran after the turn was cancelled"
+    );
+}
+
+/// An approval is not a completion. Two writes in one round are both put to the person and both
+/// approved, and the second cannot land because its path is a directory. The trail the reporter
+/// holds says the first finished with the counts of what it changed and the second failed with
+/// none, so a front end can tell an approved write that completed from one that was approved and
+/// did not.
+///
+/// Rejects a driver that reports a call as finished because it was approved: the second line
+/// would then carry no failure, or the first would carry no counts.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_approved_write_that_could_not_land_is_reported_as_failed_beside_one_that_did() {
+    let scratch = Scratch::new("approved-then-failed");
+    std::fs::create_dir(scratch.path.join("taken")).expect("a directory where the file is wanted");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_sequence(vec![
+        two_tool_requests(
+            ("write_file", r#"{"path":"ok.txt","contents":"landed"}"#),
+            ("write_file", r#"{"path":"taken","contents":"never"}"#),
+        ),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut confirmer = RecordingConfirmer::approving();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("write both"),
+        &mut confirmer,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        confirmer.seen.len(),
+        2,
+        "both writes were put to the person, so both were approved"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("ok.txt")).unwrap(),
+        "landed"
+    );
+    assert!(
+        scratch.path.join("taken").is_dir(),
+        "the directory was replaced"
+    );
+    assert_eq!(reporter.finished.len(), 2, "{:?}", reporter.finished);
+    assert!(!reporter.finished[0].failed, "{:?}", reporter.finished[0]);
+    assert!(
+        reporter.finished[0].written.is_some(),
+        "the write that landed carried no counts"
+    );
+    assert!(
+        reporter.finished[1].failed,
+        "an approved write that did not land was reported as done: {:?}",
+        reporter.finished[1]
+    );
+    assert_eq!(
+        reporter.finished[1].written, None,
+        "a write that changed nothing carried counts"
     );
 }
 
@@ -75420,6 +75500,163 @@ fn a_delegate_cannot_write_outside_the_files_its_definition_names() {
     assert!(
         told > 0,
         "the delegate was not told why its write was refused"
+    );
+}
+
+/// A write a delegate asked for and the person refused leaves no file, and the person was asked
+/// exactly once. The reporter's line for the call is a failure with no counts, so a front end does
+/// not show the refused write as done.
+///
+/// Rejects a delegate path that writes the file after a refusal, one that never puts the
+/// delegate's write to the person, and one that reports a refused call as finished.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_write_a_delegate_asked_for_and_the_person_refused_leaves_no_file() {
+    let scratch = Scratch::new("delegate-write-refused");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "HAVE-THE-WORKER-WRITE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"WRITE-THE-FILE"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("the worker finished"),
+            ],
+        ),
+        (
+            "WRITE-THE-FILE",
+            vec![
+                tool_request("write_file", r#"{"path":"refused.txt","contents":"never"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut confirmer = RecordingConfirmer::rejecting();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("HAVE-THE-WORKER-WRITE"),
+        &mut confirmer,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        confirmer.seen.len(),
+        1,
+        "the delegate's write was not put to the person exactly once"
+    );
+    assert!(
+        confirmer.seen[0].path.ends_with("refused.txt"),
+        "{:?}",
+        confirmer.seen[0].path
+    );
+    assert!(
+        !scratch.path.join("refused.txt").exists(),
+        "a delegate's write the person refused landed"
+    );
+    let delegate_calls: Vec<_> = reporter
+        .finished
+        .iter()
+        .filter(|activity| activity.tool == "write_file")
+        .collect();
+    assert_eq!(delegate_calls.len(), 1, "{:?}", reporter.finished);
+    assert!(
+        delegate_calls[0].failed,
+        "a refused write was reported as done: {:?}",
+        delegate_calls[0]
+    );
+    assert_eq!(delegate_calls[0].written, None);
+}
+
+/// A turn stopped while the person answers a delegate's first write leaves that approved write on
+/// disk and the delegate's second write, requested in the same round, unasked and unwritten. The
+/// stop reaches the per-call check of the loop the delegate runs, so approval of one call is not a
+/// standing permission for the calls after it in the round.
+///
+/// Rejects a loop that ignores the stop between the calls of one round.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a stopped turn reports a cancellation, and the test reads what it left behind instead"
+)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_stopped_after_one_approved_write_asks_for_and_writes_nothing_more() {
+    let scratch = Scratch::new("delegate-write-stopped");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "HAVE-THE-WORKER-WRITE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"WRITE-TWO-FILES"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("the worker stopped"),
+            ],
+        ),
+        (
+            "WRITE-TWO-FILES",
+            vec![
+                two_tool_requests(
+                    ("write_file", r#"{"path":"first.txt","contents":"one"}"#),
+                    ("write_file", r#"{"path":"second.txt","contents":"two"}"#),
+                ),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut confirmer = RecordingConfirmer {
+        cancelling: Some(cancel.clone()),
+        ..RecordingConfirmer::approving()
+    };
+
+    let _ = turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("HAVE-THE-WORKER-WRITE"),
+        &mut confirmer,
+        &mut reporter,
+        &mut sink,
+        bravebot_core::trust::TrustStore::new("/work"),
+        &cancel,
+    );
+
+    assert_eq!(
+        confirmer.seen.len(),
+        1,
+        "the delegate's second write was put to the person after the stop: {:?}",
+        confirmer.seen.iter().map(|s| &s.path).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("first.txt")).unwrap(),
+        "one",
+        "the approved write did not land"
+    );
+    assert!(
+        !scratch.path.join("second.txt").exists(),
+        "a delegate wrote after the turn was stopped"
     );
 }
 

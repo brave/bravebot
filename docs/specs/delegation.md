@@ -869,6 +869,8 @@ Delegation saves context. It never saves an approval.
 `verified-by: bravebot_agent::mcp::a_rule_decides_a_workers_call_to_a_servers_tool_as_the_turns_own`
 `verified-by: bravebot_agent::mcp::a_standing_answer_for_a_servers_tool_decides_a_workers_call_unasked`
 `verified-by: bravebot_agent::mcp::an_approval_given_to_a_turn_or_a_worker_decides_no_other_call`
+`verified-by: bravebot_agent::turn::a_write_a_delegate_asked_for_and_the_person_refused_leaves_no_file`
+`verified-by: bravebot_agent::turn::a_delegate_stopped_after_one_approved_write_asks_for_and_writes_nothing_more`
 
 <a id="DELEGATE-11"></a>
 ### DELEGATE-11: what a person vouched for outlives the delegate
