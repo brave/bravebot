@@ -723,21 +723,45 @@ mod tests {
         stop_voice(&mut session);
     }
 
-    /// On a push-to-talk session F9 opens a turn and the next press ends it. No turn opens while
-    /// connecting or muted, and a lost connection closes the open one.
+    /// A microphone holding the samples a test puts in it.
+    struct SharedMic(std::sync::Arc<std::sync::Mutex<Vec<i16>>>);
+
+    impl bravebot_voice::AudioIO for SharedMic {
+        fn drain_mic(&mut self, out: &mut Vec<i16>) {
+            if let Ok(mut mic) = self.0.lock() {
+                out.append(&mut mic);
+            }
+        }
+
+        fn queue_playback(&mut self, _samples: &[i16]) {}
+
+        fn clear_playback(&mut self) {}
+
+        fn pending_playback(&self) -> usize {
+            0
+        }
+
+        fn set_muted(&mut self, _muted: bool) {}
+    }
+
+    /// On a push-to-talk session F9 opens a turn and the next press ends it, and a turn that
+    /// captured audio is committed and reported as sent. No turn opens while connecting or muted,
+    /// and a lost connection closes the open one.
     ///
-    /// Rejects a toggle that sends nothing, and a talking flag that disagrees with the session.
+    /// Rejects a toggle that sends nothing, a sent turn the transcript does not report, and a
+    /// talking flag that disagrees with the session.
     #[test]
     fn f9_opens_and_sends_a_turn_only_while_connected_and_unmuted() {
         let mut session = test_session();
         session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
         let sent: Sent = Sent::default();
+        let mic = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         *session.voice_handle_mut() = Some(VoiceHandle::start_with_push_to_talk(
             Box::new(RecordingProvider {
                 events: VecDeque::new(),
                 sent: sent.clone(),
             }),
-            Box::new(NullAudio::default()),
+            Box::new(SharedMic(mic.clone())),
             "gpt-realtime".to_string(),
             "alloy".to_string(),
         ));
@@ -773,6 +797,40 @@ mod tests {
                 nothing,
             ]
         );
+
+        // The turn has opened once the service is told to clear, so what follows is captured in it.
+        sent.lock().unwrap().clear();
+        toggle_talk(&mut session);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sent.lock().unwrap().contains(&ClientCommand::ClearAudio) {
+            assert!(Instant::now() < deadline, "the turn was not opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let audio = vec![2_i16; bravebot_voice::SAMPLE_RATE as usize / 10];
+        mic.lock().unwrap().extend(&audio);
+        toggle_talk(&mut session);
+        let turn_sent = t!(voice_talk_sent).to_string();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(system_lines(&session).contains(&turn_sent)
+            && sent
+                .lock()
+                .unwrap()
+                .contains(&ClientCommand::RequestResponse))
+        {
+            assert!(Instant::now() < deadline, "the turn was not sent");
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [
+                ClientCommand::ClearAudio,
+                ClientCommand::SendAudio(audio),
+                ClientCommand::CommitAudio,
+                ClientCommand::RequestResponse,
+            ]
+        );
+        assert_eq!(system_lines(&session).last(), Some(&turn_sent));
 
         session.set_voice_talking(true);
         session.apply_voice_event(&VoiceEvent::Reconnecting {
