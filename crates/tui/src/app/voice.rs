@@ -365,14 +365,25 @@ pub(super) fn toggle_talk(session: &mut Session) {
             .push(Entry::system(t!(voice_talk_not_manual)));
         return;
     }
+    // A turn started with no connection is dropped, and one started muted records nothing.
+    if next && session.voice().state == bravebot_voice::VoiceState::Connecting {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_connecting)));
+        return;
+    }
+    if next && session.voice().muted {
+        session.transcript.push(Entry::system(t!(voice_talk_muted)));
+        return;
+    }
     handle.set_talking(next);
     session.set_voice_talking(next);
-    let note = if next {
-        t!(voice_talk_started)
-    } else {
-        t!(voice_talk_sent)
-    };
-    session.transcript.push(Entry::system(note));
+    // Whether an ended turn was sent is the session's to say, in an event.
+    if next {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_started)));
+    }
 }
 
 /// Dispatch a voice action (`/voice`, F7 toggle, F8 mute), returning `true` if handled.
@@ -457,12 +468,13 @@ where
     let (permissions, trail) = session.voice_connection();
     let handle = start(voice_config, permissions, trail);
     session.set_voice_active(model.clone(), persona.clone());
+    let started = if handle.push_to_talk() {
+        t!(voice_started_push_to_talk, model = model, voice = persona)
+    } else {
+        t!(voice_started, model = model, voice = persona)
+    };
     *session.voice_handle_mut() = Some(handle);
-    session.transcript.push(Entry::system(t!(
-        voice_started,
-        model = model,
-        voice = persona
-    )));
+    session.transcript.push(Entry::system(started));
 }
 
 /// Stop an active voice-to-voice session.
@@ -569,6 +581,14 @@ pub(super) fn drain_voice_events(
                     .transcript
                     .push(Entry::system(t!(voice_reconnected)));
             }
+            VoiceEvent::TurnSent => {
+                session.transcript.push(Entry::system(t!(voice_talk_sent)));
+            }
+            VoiceEvent::NothingSent => {
+                session
+                    .transcript
+                    .push(Entry::system(t!(voice_talk_nothing_sent)));
+            }
             VoiceEvent::Stopped => {
                 stopped = true;
             }
@@ -674,6 +694,117 @@ mod tests {
         toggle_talk(&mut session);
         assert_eq!(session.transcript.len(), before + 1);
         assert!(!session.voice().talking);
+    }
+
+    /// A session with server detection answers F9 with how to turn push to talk on.
+    ///
+    /// Rejects a toggle that opens a turn in `server` mode.
+    #[test]
+    fn f9_on_a_server_detection_session_says_how_to_turn_push_to_talk_on() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(ScriptedProvider {
+                events: VecDeque::new(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        toggle_talk(&mut session);
+
+        assert!(!session.voice().talking);
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_talk_not_manual).to_string()]
+        );
+        stop_voice(&mut session);
+    }
+
+    /// On a push-to-talk session F9 opens a turn and the next press ends it. No turn opens while
+    /// connecting or muted, and a lost connection closes the open one.
+    ///
+    /// Rejects a toggle that sends nothing, and a talking flag that disagrees with the session.
+    #[test]
+    fn f9_opens_and_sends_a_turn_only_while_connected_and_unmuted() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        let sent: Sent = Sent::default();
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with_push_to_talk(
+            Box::new(RecordingProvider {
+                events: VecDeque::new(),
+                sent: sent.clone(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking, "a turn opened while connecting");
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        session.set_voice_muted(true);
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking, "a turn opened while muted");
+        session.set_voice_muted(false);
+
+        toggle_talk(&mut session);
+        assert!(session.voice().talking);
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking);
+        // Nothing was captured, so the turn is reported as not sent.
+        let nothing = t!(voice_talk_nothing_sent).to_string();
+        let mut needs_draw = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !system_lines(&session).contains(&nothing) {
+            assert!(Instant::now() < deadline, "the turn was not ended");
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*sent.lock().unwrap(), [ClientCommand::ClearAudio]);
+        assert_eq!(
+            system_lines(&session),
+            [
+                t!(voice_talk_connecting).to_string(),
+                t!(voice_talk_muted).to_string(),
+                t!(voice_talk_started).to_string(),
+                nothing,
+            ]
+        );
+
+        session.set_voice_talking(true);
+        session.apply_voice_event(&VoiceEvent::Reconnecting {
+            attempt: 1,
+            of: 4,
+            reason: "dropped".to_string(),
+        });
+        assert!(!session.voice().talking);
+        stop_voice(&mut session);
+    }
+
+    /// A push-to-talk session's start message says to press F9, not to speak.
+    ///
+    /// Rejects one start message for both modes.
+    #[test]
+    fn a_push_to_talk_start_says_to_press_f9() {
+        let mut session = test_session();
+        let mut config = voice_config_for(9);
+        config.vad_mode = bravebot_voice::config::VadMode::Manual;
+        let (model, voice) = (config.model.clone(), config.voice.clone());
+
+        begin_voice(&mut session, config, |config, rules, trail| {
+            VoiceHandle::start_live_with(config, rules, trail, || {
+                Err(bravebot_voice::AudioError::NoInputDevice)
+            })
+        });
+
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_started_push_to_talk, model = model, voice = voice).to_string()]
+        );
+        stop_voice(&mut session);
     }
 
     #[test]

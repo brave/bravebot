@@ -87,8 +87,11 @@ impl VoiceUi {
             | VoiceEvent::CancelTask { .. }
             | VoiceEvent::Error(_)
             | VoiceEvent::AudioUnavailable(_)
-            | VoiceEvent::Reconnecting { .. }
-            | VoiceEvent::Reconnected => {}
+            | VoiceEvent::Reconnected
+            | VoiceEvent::NothingSent
+            | VoiceEvent::TurnSent => {}
+            // The session loop closes an open turn when the connection is lost.
+            VoiceEvent::Reconnecting { .. } => self.talking = false,
         }
     }
 
