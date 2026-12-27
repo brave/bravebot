@@ -12453,8 +12453,7 @@ mod tests {
             .remove("notes")
             .expect("the notes are written");
 
-        let record: Record =
-            serde_json::from_value(written).unwrap_or_else(|_| panic!("an older record reads"));
+        let record: Record = serde_json::from_value(written).expect("an older record reads");
 
         assert!(record.notes.is_empty());
     }
@@ -12462,9 +12461,10 @@ mod tests {
     /// SESSION-44: voice lines are written at once, in a field of their own, and a resume restores
     /// them. A continuation save that rebuilt the record without them would drop them.
     #[test]
-    fn voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save() {
+    fn voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save()
+    -> Result<(), Box<dyn std::error::Error>> {
         if !in_isolated_profile() {
-            return;
+            return Ok(());
         }
         let root = an_empty_project("bravebot-session-voice-resume");
         let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
@@ -12475,12 +12475,12 @@ mod tests {
             VoiceLine::said(VoiceKind::Assistant, "there are 38", Some("item_2")),
         ]);
 
-        let record = load(&root, handle.id()).unwrap_or_else(|| panic!("the record"));
+        let record = load(&root, handle.id()).ok_or("the record")?;
         assert_eq!(record.voice.len(), 3);
         assert_eq!(record.voice[0].session_id.as_deref(), Some("sess_1"));
         assert_eq!(record.voice[1].text, "list the crates");
         assert_eq!(record.voice[1].item_id.as_deref(), Some("item_1"));
-        let written = serde_json::to_value(&record).unwrap_or_else(|_| panic!("serialises"));
+        let written = serde_json::to_value(&record)?;
         assert_eq!(written["voice"][2]["kind"], "assistant");
         assert!(
             !written["conversation"]
@@ -12492,7 +12492,7 @@ mod tests {
         let id = handle.id().to_string();
         drop(handle);
         let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
-            .unwrap_or_else(|_| panic!("the record is free"));
+            .map_err(|_| "the record is free")?;
         assert_eq!(resumed.voice(), record.voice.as_slice());
         resumed.add_voice(vec![VoiceLine::boundary(
             VoiceKind::Stop,
@@ -12504,44 +12504,47 @@ mod tests {
         // The record the turn was started from, read before the stop line was added.
         assert!(continue_with_a_turn(&mut resumed, record));
 
-        let after = load(&root, &id).unwrap_or_else(|| panic!("the record"));
+        let after = load(&root, &id).ok_or("the record")?;
         assert_eq!(after.voice.len(), 4);
         assert_eq!(after.voice[3].kind, VoiceKind::Stop);
         assert_eq!(recall(&root, &after).voice, after.voice);
+        Ok(())
     }
 
     /// SESSION-44: a fork is a copy of the record, so it carries the voice lines.
     #[test]
-    fn a_fork_carries_the_voice_lines() {
+    fn a_fork_carries_the_voice_lines() -> Result<(), Box<dyn std::error::Error>> {
         if !in_isolated_profile() {
-            return;
+            return Ok(());
         }
         let root = an_empty_project("bravebot-session-voice-fork");
         let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
         save_a_turn_session(&mut handle);
         handle.add_voice(vec![VoiceLine::said(VoiceKind::User, "carry me", None)]);
 
-        let copy = fork(&root, handle.id()).unwrap_or_else(|| panic!("a fork"));
+        let copy = fork(&root, handle.id()).ok_or("a fork")?;
 
         assert_eq!(copy.voice.len(), 1);
         assert_eq!(copy.voice[0].text, "carry me");
+        Ok(())
     }
 
     /// SESSION-44: a record written before voice lines were kept has no field for them, and reads
     /// as having none.
     #[test]
-    fn a_record_from_before_voice_lines_reads_as_having_none() {
-        let mut written = serde_json::to_value(a_record()).unwrap_or_else(|_| panic!("serialises"));
+    fn a_record_from_before_voice_lines_reads_as_having_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut written = serde_json::to_value(a_record())?;
         written
             .as_object_mut()
-            .unwrap_or_else(|| panic!("an object"))
+            .ok_or("an object")?
             .remove("voice")
-            .unwrap_or_else(|| panic!("the voice lines are written"));
+            .ok_or("the voice lines are written")?;
 
-        let record: Record =
-            serde_json::from_value(written).unwrap_or_else(|_| panic!("an older record reads"));
+        let record: Record = serde_json::from_value(written)?;
 
         assert!(record.voice.is_empty());
+        Ok(())
     }
 
     /// A touched record with one of each kind of name.
