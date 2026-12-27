@@ -1754,7 +1754,10 @@ mod tests {
     impl VoiceProvider for LiveProvider {
         fn send(&mut self, cmd: ClientCommand) -> Result<(), VoiceError> {
             let audio = matches!(cmd, ClientCommand::SendAudio(_));
-            self.sent.lock().unwrap().push(cmd);
+            self.sent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(cmd);
             if audio && let Some((entered, release)) = self.hold.take() {
                 entered.send(()).ok();
                 release.recv_timeout(Duration::from_secs(5)).ok();
@@ -1763,7 +1766,11 @@ mod tests {
         }
 
         fn poll(&mut self) -> Result<Option<ProviderEvent>, VoiceError> {
-            Ok(self.incoming.lock().unwrap().pop_front())
+            Ok(self
+                .incoming
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_front())
         }
 
         fn close(&mut self) {}
