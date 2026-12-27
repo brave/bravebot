@@ -302,7 +302,7 @@ When the host stops this connection for a session ([HOST-15](local-host.md#HOST-
 `verified-by: bravebot_session_client::tests::a_stop_told_before_a_joins_snapshot_is_in_the_view_it_starts`
 `verified-by: bravebot_session_client::view::an_update_leaves_a_stop_and_only_a_snapshot_ends_it`
 `verified-by: bravebot_session_client::tests::a_stop_while_a_snapshot_is_awaited_is_not_ended_by_the_refused_resync`
-`verified-by: bravebot_ui_bridge::session_client::a_turn_started_after_a_write_the_phone_approved_stops_the_phone`
+`verified-by: bravebot_ui_bridge::session_client::a_turn_started_after_a_write_the_phone_approved_does_not_stop_the_phone`
 
 ## Known costs
 

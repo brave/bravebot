@@ -309,7 +309,7 @@ The bridge tells the host of each moment a session can come to reach more, befor
 - when the trust question is answered, with the scope the answer leaves;
 - when the person approves, for the turn, a fetch of a web host or a line run with no sandbox, which no ceiling holds.
 
-A scope that cannot be read is not taken to be inside a ceiling. A write the person approves is inside the session's workspace, and a line run confined is held to the sandbox the scope names, so neither stops a connection.
+A scope that cannot be read is not taken to be inside a ceiling. A write the person approves is inside the session's workspace, and a line run confined is held to the sandbox the scope names, so neither stops a connection. The trust a completed write leaves on the file it wrote ([trust map](trust-map.md#TRUST-4)) is not part of the scope's trusted paths, so the turn that starts after the write stops no connection either. A trust from the person's answer, `/add-dir` or a named file is part of them.
 
 At each of these moments, each attached connection whose ceiling does not cover the session, as `Scope::covers` decides, is stopped for that session:
 

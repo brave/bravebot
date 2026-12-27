@@ -704,7 +704,7 @@ impl FileEffect {
         }
         for (key, decision) in settled {
             match decision {
-                Some(Integrity::Trusted) => state.trust.trust(key),
+                Some(Integrity::Trusted) => state.trust.trust_written(key),
                 Some(Integrity::Untrusted) => state.trust.distrust(key),
                 None => state.trust.undecide(key),
             }
