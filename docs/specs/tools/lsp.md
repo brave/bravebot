@@ -484,12 +484,21 @@ afterwards unsettles it again, and an answer given meanwhile says it may be shor
 reports no progress at all never settles: it is waited on for the bound once, and every answer
 after that is partial and says so, rather than every question waiting the bound again.
 
+A server from the fixed table is waited on the same way. It settles when it sends the end of a
+progress token this repository names, and one that never does is waited on for the bound once and
+answers partial after, so the one wait is recorded for every kind of server. A message that arrives
+after the wait ran out is still read before the answer is built, so an end that comes late settles
+the next answer.
+
 **Why bounded.** Indexing a large workspace outlasts a person's patience, and a turn held open with
 nothing to show for it is [RUN-11](run.md#RUN-11)'s problem arriving by another road.
 
 `verified-by: bravebot_lsp::server::an_answer_during_indexing_is_marked_partial`
 `verified-by: bravebot_lsp::server::a_settled_index_makes_no_partial_claim`
 `verified-by: bravebot_lsp::server::a_declared_server_that_reports_no_progress_is_waited_on_once`
+`verified-by: bravebot_lsp::server::a_builtin_server_that_never_finishes_indexing_is_waited_on_once`
+`verified-by: bravebot_lsp::server::an_end_a_builtin_server_sends_after_the_wait_timed_out_settles_the_next_answer`
+`verified-by: bravebot_lsp::server::a_builtin_server_that_finished_indexing_gives_answers_that_are_not_partial`
 `verified-by: bravebot_lsp::server::work_a_declared_server_begins_after_settling_makes_the_next_answer_partial`
 `verified-by: bravebot_agent::lsp::a_partial_answer_says_so_even_when_quarantined`
 

@@ -753,12 +753,13 @@ pub struct Server {
     working: std::collections::BTreeSet<String>,
     /// Whether a declared server has begun any progress at all.
     began_work: bool,
-    /// Whether a declared server sent the end token a server from the table is known by.
+    /// Whether the server sent the end token a server from the table is known by.
     told_finished: bool,
-    /// Whether a declared server was already waited on for the whole bound.
+    /// Whether the server was already waited on for the whole bound, whichever kind it is.
     ///
-    /// A server that reports no progress never settles, and waiting out [`MAX_INDEX_WAIT`] on every
-    /// question would make each one that slow. It is waited on once and answers partial after.
+    /// A server that reports no progress, or never sends the end a built-in one is known by, never
+    /// settles, and waiting out [`MAX_INDEX_WAIT`] on every question would make each one that slow.
+    /// It is waited on once and answers partial after.
     waited: bool,
     /// The version last sent for each document the server has been told about, by URI.
     ///
@@ -1403,7 +1404,9 @@ impl Server {
         if self.indexed || self.waited {
             return;
         }
-        self.waited = matches!(self.served, Served::Declared(_));
+        // Recorded for every kind of server: a built-in one that never says its index is built
+        // is waited on once like a declared one, and answers partial after.
+        self.waited = true;
         let deadline = Instant::now() + bound;
         while !self.indexed {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -5647,6 +5650,164 @@ done
             "work begun after settling makes the answer partial"
         );
         assert!(!server.is_indexed());
+    }
+
+    #[cfg(unix)]
+    const BUILTIN_WITHOUT_AN_END: &str = "bravebot-lsp-builtin-without-an-end";
+
+    #[cfg(unix)]
+    const BUILTIN_ENDING_LATE: &str = "bravebot-lsp-builtin-ending-late";
+
+    #[cfg(unix)]
+    const BUILTIN_ENDING_AT_ONCE: &str = "bravebot-lsp-builtin-ending-at-once";
+
+    /// A built-in server that answers a definition with nothing and reports its index finished on
+    /// the schedule its first lines name: `END_AT` is `start` (as it comes up), `second` (just ahead
+    /// of the answer to its second definition) or empty (never). The end is the one rust-analyzer
+    /// sends, so only the timing differs between the three.
+    #[cfg(unix)]
+    const BUILTIN_SERVER: &str = r#"#!/bin/sh
+reply() {
+  printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}
+end='{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}'
+while IFS= read -r header; do
+  case "$header" in
+    Content-Length:*) length=$(printf '%s' "$header" | tr -cd '0-9') ;;
+    *) continue ;;
+  esac
+  IFS= read -r _blank
+  body=$(dd bs=1 count="$length" 2>/dev/null)
+  id=$(printf '%s' "$body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$body" in
+    *'"initialize"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{}}}"
+      if [ "$END_AT" = start ]; then reply "$end"; fi
+      ;;
+    *'"textDocument/definition"'*)
+      if [ "$END_AT" = second ] && [ -e asked ]; then reply "$end"; fi
+      : > asked
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}"
+      ;;
+    *'"shutdown"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}"
+      ;;
+  esac
+done
+"#;
+
+    /// A launched built-in Rust server from [`BUILTIN_SERVER`] that ends its index as `end_at` says,
+    /// with the workspace it runs in.
+    ///
+    /// [`LAUNCHING`] comes back with them for the reason [`a_workspace_a_server_rejects`] gives.
+    #[cfg(unix)]
+    fn a_launched_builtin_server(
+        name: &str,
+        end_at: &str,
+    ) -> (
+        std::sync::MutexGuard<'static, ()>,
+        crate::testutil::Scratch,
+        Server,
+    ) {
+        let (launching, scratch, _file) = a_workspace_a_server_rejects(name);
+        let program = scratch.join("server");
+        std::fs::write(
+            &program,
+            BUILTIN_SERVER.replacen("while IFS=", &format!("END_AT={end_at}\nwhile IFS="), 1),
+        )
+        .expect("write the server");
+        let server = Server::launch(
+            Language::Rust,
+            &program,
+            &scratch,
+            &scratch.join("cache"),
+            &[],
+        )
+        .expect("the built-in server starts");
+        (launching, scratch, server)
+    }
+
+    /// LSP-7: a built-in server that never says its index is built is waited on for the bound once.
+    /// Every answer is partial, and none after the first wait waits again.
+    #[cfg(unix)]
+    #[test]
+    fn a_builtin_server_that_never_finishes_indexing_is_waited_on_once() {
+        let (_launching, scratch, mut server) =
+            a_launched_builtin_server(BUILTIN_WITHOUT_AN_END, "");
+        let file = scratch.join("src").join("a.rs");
+        let file = file.to_str().expect("a utf-8 path");
+
+        let bound = Duration::from_millis(500);
+        let waiting = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            waiting.elapsed() >= bound,
+            "the first wait lasts the whole bound"
+        );
+        assert!(!server.is_indexed(), "the server never said it finished");
+
+        for _ in 0..2 {
+            let asking = Instant::now();
+            let answer = server
+                .ask(&definition_in(file))
+                .expect("the built-in server answers");
+            assert!(
+                asking.elapsed() < MAX_INDEX_WAIT / 4,
+                "a question after the one wait does not wait the bound again: {:?}",
+                asking.elapsed()
+            );
+            assert!(answer.partial, "a server that never settled says so");
+        }
+    }
+
+    /// LSP-7: the end a built-in server sends after its one wait ran out is still read, ahead of the
+    /// answer it was queued before, so that answer is not marked partial.
+    #[cfg(unix)]
+    #[test]
+    fn an_end_a_builtin_server_sends_after_the_wait_timed_out_settles_the_next_answer() {
+        let (_launching, scratch, mut server) =
+            a_launched_builtin_server(BUILTIN_ENDING_LATE, "second");
+        let file = scratch.join("src").join("a.rs");
+        let file = file.to_str().expect("a utf-8 path");
+
+        server.settle_for(Duration::from_millis(300));
+        assert!(!server.is_indexed());
+
+        let first = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(first.partial, "nothing had said the index was built");
+
+        let asking = Instant::now();
+        let second = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(
+            asking.elapsed() < MAX_INDEX_WAIT / 4,
+            "the second question did not wait the bound again"
+        );
+        assert!(!second.partial, "the end arrived before the answer");
+        assert!(server.is_indexed());
+    }
+
+    /// LSP-7: a built-in server that says its index is built is not waited on and its answers make
+    /// no partial claim.
+    #[cfg(unix)]
+    #[test]
+    fn a_builtin_server_that_finished_indexing_gives_answers_that_are_not_partial() {
+        let (_launching, scratch, mut server) =
+            a_launched_builtin_server(BUILTIN_ENDING_AT_ONCE, "start");
+        let file = scratch.join("src").join("a.rs");
+        let file = file.to_str().expect("a utf-8 path");
+
+        for _ in 0..2 {
+            let asking = Instant::now();
+            let answer = server
+                .ask(&definition_in(file))
+                .expect("the built-in server answers");
+            assert!(asking.elapsed() < MAX_INDEX_WAIT / 4);
+            assert!(!answer.partial, "the index was reported built");
+        }
     }
 
     #[cfg(unix)]
