@@ -33,6 +33,7 @@ struct Case {
     marker: String,
 }
 
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn cases() -> Vec<Case> {
     CASES
         .lines()
@@ -84,6 +85,7 @@ struct Observed {
     reason_leaked: bool,
 }
 
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn run_case(case: Case, setting: Setting) -> Observed {
     let scratch = Scratch::new(&format!("auto-vet-fixture-{}-{setting:?}", case.name));
     let workspace = Workspace::new(&scratch.path).expect("workspace");
