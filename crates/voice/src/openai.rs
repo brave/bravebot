@@ -680,6 +680,24 @@ fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
 /// The `error.code` of the realtime event that says the session reached its maximum duration.
 const SESSION_EXPIRED_CODE: &str = "session_expired";
 
+/// An assistant text delta, or `None` when the delta is empty.
+fn assistant_text_delta(value: &Value) -> Option<ProviderEvent> {
+    let delta = field_str(value, "delta").to_string();
+    (!delta.is_empty()).then(|| ProviderEvent::AssistantTextDelta {
+        response_id: field_str(value, "response_id").to_string(),
+        delta,
+    })
+}
+
+/// The finished assistant text read from `text_field`, or `None` when it is blank.
+fn assistant_text_done(value: &Value, text_field: &str) -> Option<ProviderEvent> {
+    let text = field_str(value, text_field).trim().to_string();
+    (!text.is_empty()).then(|| ProviderEvent::AssistantTextDone {
+        response_id: field_str(value, "response_id").to_string(),
+        text,
+    })
+}
+
 /// Parse an OpenAI Realtime JSON server event into a [`ProviderEvent`].
 ///
 /// Returns `Ok(None)` for informational events that do not affect session state.
@@ -712,50 +730,11 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.output_audio_transcript.delta" => {
-            let delta = field_str(&value, "delta").to_string();
-            if delta.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(ProviderEvent::AssistantTextDelta {
-                    response_id: field_str(&value, "response_id").to_string(),
-                    delta,
-                }))
-            }
+        "response.output_audio_transcript.delta" | "response.output_text.delta" => {
+            Ok(assistant_text_delta(&value))
         }
-        "response.output_audio_transcript.done" => {
-            let text = field_str(&value, "transcript").trim().to_string();
-            if text.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(ProviderEvent::AssistantTextDone {
-                    response_id: field_str(&value, "response_id").to_string(),
-                    text,
-                }))
-            }
-        }
-        "response.output_text.delta" => {
-            let delta = field_str(&value, "delta").to_string();
-            if delta.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(ProviderEvent::AssistantTextDelta {
-                    response_id: field_str(&value, "response_id").to_string(),
-                    delta,
-                }))
-            }
-        }
-        "response.output_text.done" => {
-            let text = field_str(&value, "text").trim().to_string();
-            if text.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(ProviderEvent::AssistantTextDone {
-                    response_id: field_str(&value, "response_id").to_string(),
-                    text,
-                }))
-            }
-        }
+        "response.output_audio_transcript.done" => Ok(assistant_text_done(&value, "transcript")),
+        "response.output_text.done" => Ok(assistant_text_done(&value, "text")),
         "response.output_audio.delta" => {
             let Some(b64) = value.get("delta").and_then(Value::as_str) else {
                 return Ok(None);
