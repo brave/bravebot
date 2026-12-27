@@ -39,6 +39,12 @@ pub fn in_isolated_profile() -> bool {
     // It answers before the profile variables, so one in the parent's environment would put the
     // child's state in the person's own directory.
     child.env_remove(bravebot_agent::home::STATE_VARIABLE);
+    // A build made with Brave's credentials (`.envrc` sets them) serves Brave's backend, and its
+    // roster asks Brave's model listing, so a test's models would depend on the person's
+    // configuration and the network. Removing the variables does not help, since a blank or absent
+    // one falls back to the value baked in at build time. An endpoint nothing listens on makes the
+    // listing fail the same way on every machine.
+    child.env(bravebot_config::env_var::ENDPOINT, "http://127.0.0.1:9");
     let output = child.output().expect("run isolated session test");
     profile.close().expect("remove isolated session profile");
     assert!(
