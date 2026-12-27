@@ -2702,4 +2702,5 @@ The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: 
 `verified-by: bravebot_tui::sessions_screen_tests::leaving_for_a_task_of_another_directory_writes_the_running_call_to_this_record`
 `verified-by: bravebot_tui::app::tests::instructions::voice_lines_queued_before_a_turn_are_written_to_the_record_by_the_turn_loop`
 `verified-by: bravebot_tui::app::tests::sessions_records::branching_with_a_call_running_ends_the_call_in_the_original_and_leaves_the_copy_with_none`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_refused_branch_with_a_call_running_leaves_the_call_running`
 `verified-by: bravebot_tui::app::voice::stopping_voice_writes_the_reply_still_arriving_and_then_one_stop_line`

@@ -4040,6 +4040,13 @@ impl Handle {
     fn directory(&self) -> Option<PathBuf> {
         writable_project_directory(&self.project)
     }
+
+    /// Whether a record of this session can be written, which an incognito session or a session
+    /// directory that cannot be made never allows. A caller that would change the session before
+    /// a command that needs a record asks this first, so a refusal leaves the session as it was.
+    pub fn can_write_record(&self) -> bool {
+        self.directory().is_some()
+    }
 }
 
 /// [`Handle::append_audit`] for session `id` in `directory`, the directory its record is in.

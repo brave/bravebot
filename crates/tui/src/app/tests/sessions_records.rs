@@ -367,6 +367,60 @@ fn branching_with_a_call_running_ends_the_call_in_the_original_and_leaves_the_co
     assert_eq!(kinds(stored.id()), whole);
 }
 
+/// SESSION-44, SESSION-31. `/branch` that is refused because no record can be written leaves a
+/// running call running, with no stop line queued, and the session as it was. Rejects a branch that
+/// ends the call before it knows the copy can be made.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refused_branch_with_a_call_running_leaves_the_call_running() {
+    use bravebot_session::sessions::{self, VoiceKind};
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-branch-refused-keeps-a-call");
+    std::fs::create_dir_all(&root).expect("create");
+    let (workspace, mut session, mut stored, conversation, mut answers) =
+        a_session_to_branch(&root);
+    let id = stored.id().to_string();
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut session);
+    session.set_voice_session_id("sess_x".to_string());
+    session.queue_voice_user("said before a refused branch", "item_x");
+    let directory = sessions::project_directory(&root).expect("the records directory");
+    std::fs::remove_dir_all(&directory).expect("remove the records");
+    std::fs::write(&directory, b"not a directory").expect("block the directory");
+
+    let branched = branch_session(
+        &mut session,
+        &mut stored,
+        &conversation,
+        &mut answers,
+        &workspace,
+        &[],
+        "",
+    );
+
+    assert!(!branched, "a branch with nowhere to write was made");
+    assert!(
+        session.voice_handle().is_some(),
+        "the refusal ended the call"
+    );
+    assert_eq!(
+        stored.id(),
+        id,
+        "the handle moved although nothing was copied"
+    );
+    let queued: Vec<_> = session
+        .take_voice_lines()
+        .iter()
+        .map(|line| line.kind)
+        .collect();
+    assert!(
+        !queued.contains(&VoiceKind::Stop),
+        "a stop line was queued: {queued:?}"
+    );
+}
+
 /// SESSION-11. The record's `effort` is the level in force when the last turn finished, and a
 /// `/branch` copy's record is written from it. A turn begun at `low` that sees `/effort session
 /// max` carried out while it runs leaves `max` in the record and in the copy, with the effort
