@@ -600,13 +600,59 @@ fn listed_as_stopped(host: &mut Host) -> bool {
 /// The first line of a device's ceiling in the host's `devices` listing, after any `stopped in` line.
 const THE_PROJECT_LINE: &str = "the project directory";
 
-/// A control phone approves a write on its own session, whose workspace the host holds untrusted.
-/// The write stops no connection. The file the person approved is added to the session's trusted
-/// paths, which its ceiling does not include, so the turn that starts next stops the phone. The
-/// client is told what went past, a send is refused with the reason, and the host's `devices` says
-/// where until the person approves the phone, when the host sends the view again and the stop ends.
+/// A control phone's yes to the startup question widens its session past its ceiling and stops it
+/// there (HOST-15). The client is told what went past, a send is refused with the reason, and the
+/// host's `devices` says where until the person approves the phone, when the host sends the view
+/// again and the stop ends.
 #[test]
-fn a_turn_started_after_a_write_the_phone_approved_stops_the_phone() {
+fn a_phones_trust_yes_stops_it_and_the_person_approving_ends_the_stop() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = host_on(&scratch, &kept, &[], &[("test", "none")], "127.0.0.1:0");
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    let client = app.served();
+    let session = block_on(client.create_session("project")).unwrap();
+    block_on(session.answer_trust(true, &[])).unwrap();
+
+    app.until("told it was stopped", |_| {
+        session.view().is_some_and(|view| view.stopped.is_some())
+    });
+    assert_eq!(
+        session.view().unwrap().stopped,
+        Some(vec!["the trusted paths".to_owned()])
+    );
+    assert!(listed_as_stopped(&mut host));
+    let refused = block_on(session.send("anything")).err().unwrap();
+    assert_eq!(
+        refused.refusal_reason(),
+        Some(RefusalReason::PastCeiling),
+        "{refused:?}"
+    );
+
+    host.command(&format!("approve phone {}", session.id()));
+    host.says("approved phone for");
+    app.until("the stop ended", |_| {
+        session.view().is_some_and(|view| view.stopped.is_none())
+    });
+    assert!(!listed_as_stopped(&mut host));
+}
+
+/// A control phone approves a write on its own session, whose workspace the host holds untrusted.
+/// The write stops no connection, and neither does the turn that starts next: the file the person
+/// approved is trusted because a write left it so, which is not a widening of the session's
+/// trusted paths (HOST-15). A send after the write is accepted and the host's `devices` never
+/// lists the phone as stopped.
+#[test]
+fn a_turn_started_after_a_write_the_phone_approved_does_not_stop_the_phone() {
     let scratch = Scratch::new();
     let kept = Kept::default();
     let endpoint = support::a_model_that_writes(std::path::Path::new("notes.md"));
@@ -658,28 +704,21 @@ fn a_turn_started_after_a_write_the_phone_approved_stops_the_phone() {
         "the approved write stopped the phone"
     );
 
+    let first_turn = session.view().unwrap().turn;
     block_on(app.link.send(&session, "write the notes again")).unwrap();
-    app.until("told it was stopped", |_| {
-        session.view().is_some_and(|view| view.stopped.is_some())
+    // Whether the replace asks or not, the second turn ends and the phone is not stopped for it.
+    app.until("the second turn ended", |_| {
+        session.view().is_some_and(|view| {
+            view.turn > first_turn
+                && view.pending.is_none()
+                && format!("{:?}", view.status) == "Completed"
+        })
     });
-    assert_eq!(
-        session.view().unwrap().stopped,
-        Some(vec!["the trusted paths".to_owned()])
+    assert!(session.view().unwrap().stopped.is_none());
+    assert!(
+        !listed_as_stopped(&mut host),
+        "the turn after the approved write stopped the phone"
     );
-    assert!(listed_as_stopped(&mut host));
-    let refused = block_on(session.send("anything")).err().unwrap();
-    assert_eq!(
-        refused.refusal_reason(),
-        Some(RefusalReason::PastCeiling),
-        "{refused:?}"
-    );
-
-    host.command(&format!("approve phone {}", session.id()));
-    host.says("approved phone for");
-    app.until("the stop ended", |_| {
-        session.view().is_some_and(|view| view.stopped.is_none())
-    });
-    assert!(!listed_as_stopped(&mut host));
 }
 
 // ---------------------------------------------------------------- the link
