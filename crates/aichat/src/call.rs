@@ -808,6 +808,38 @@ mod tests {
         assert_eq!(spent.last_prompt_tokens(), Some(20));
     }
 
+    /// SESSION-41: the amount a reply carries describes the last attempt's prompt alone, so a reply
+    /// that has earlier attempts billed onto it carries none, and one with no earlier attempt keeps
+    /// it. Taking the last attempt's amount off the sum of every attempt would hide uncached tokens
+    /// of the earlier ones from the miss counts.
+    ///
+    /// Rejects: an amount kept on a summed usage, and one cleared where nothing was summed.
+    #[test]
+    fn billing_earlier_attempts_onto_a_reply_clears_its_uncacheable_amount() {
+        let retried = Spent {
+            attempts: 2,
+            retried: Some(usage(10, 1)),
+            completed: Some(usage(20, 2)),
+            ..Spent::default()
+        };
+        let mut summed = completion_with(usage(20, 2));
+        summed.uncacheable = 5;
+        retried.bill(&mut summed);
+        assert_eq!(summed.usage, usage(30, 3));
+        assert_eq!(summed.uncacheable, 0);
+
+        let single = Spent {
+            attempts: 1,
+            completed: Some(usage(20, 2)),
+            ..Spent::default()
+        };
+        let mut alone = completion_with(usage(20, 2));
+        alone.uncacheable = 5;
+        single.bill(&mut alone);
+        assert_eq!(alone.usage, usage(20, 2));
+        assert_eq!(alone.uncacheable, 5);
+    }
+
     /// A retried attempt that stated its usage followed by a final reply that stated none is a
     /// sum that is not stated, in the total and in the reply the retry is billed onto. Attempts
     /// that all stated usage give a stated sum.

@@ -2513,6 +2513,7 @@ split.
 `verified-by: bravebot_aichat::protocol::only_a_declared_gpt_6_2_or_later_has_uncached_instructions`
 `verified-by: bravebot_aichat::responses::the_uncached_instruction_amount_follows_the_model_and_the_instructions_length`
 `verified-by: bravebot_aichat::call::an_attempts_instruction_amount_is_taken_off_its_own_prompt_and_no_other`
+`verified-by: bravebot_aichat::call::billing_earlier_attempts_onto_a_reply_clears_its_uncacheable_amount`
 `verified-by: bravebot_aichat::client::a_completed_responses_reply_carries_the_instruction_amount_of_its_request`
 `verified-by: bravebot_agent::outcome::a_completed_request_takes_its_instruction_amount_off_its_prompt_and_a_plain_one_takes_none`
 `verified-by: bravebot_aichat::protocol::an_unstated_usage_is_outside_both_denominators`
