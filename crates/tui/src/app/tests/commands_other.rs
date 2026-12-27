@@ -3286,6 +3286,54 @@ fn resuming_with_a_call_running_writes_the_call_to_the_record_left() {
     );
 }
 
+/// SESSION-44: leaving for another layout with a call running ends the call and writes its lines
+/// to the record of the session left. Rejects a layout change that drops the call without writing
+/// its lines.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn leaving_for_another_layout_with_a_call_running_writes_the_call_to_the_record_left() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-layout-ends-a-call");
+    std::fs::create_dir_all(&root).expect("create");
+    let (mut workspace, mut session, mut stored, mut conversation, mut answers) =
+        a_session_to_branch(&root);
+    let current_id = stored.id().to_string();
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut session);
+    session.set_voice_session_id("sess_l".to_string());
+    session.queue_voice_user("said before changing layout", "item_l");
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let mut servers = crate::state::Servers::default();
+
+    let (_, ended) = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .leave_for_layout(&mut servers, crate::layout::Layout::Default);
+
+    assert!(matches!(ended, Ended::Left(_)), "{ended:?}");
+    assert!(session.voice_handle().is_none(), "the call kept running");
+    drop(stored);
+    let kept = bravebot_session::sessions::load(&root, &current_id)
+        .expect("the session left lost its record");
+    let kinds: Vec<_> = kept.voice.iter().map(|line| line.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+    );
+}
+
 /// CMD-14: `/resume <id>` in a directory that holds no other session is refused without
 /// leaving the session and without repeating the id typed, which may hold an escape. Rejects:
 /// a refusal that formats the typed id into its line, one that ends the session or hands on a

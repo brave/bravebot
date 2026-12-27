@@ -2697,6 +2697,8 @@ The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: 
 `verified-by: bravebot_tui::app::voice::starting_voice_and_the_worker_ending_queue_a_start_and_a_stop_line`
 `verified-by: bravebot_tui::app::voice::stopping_voice_queues_a_stop_line_with_the_provider_session_id`
 `verified-by: bravebot_tui::app::tests::commands_other::resuming_with_a_call_running_writes_the_call_to_the_record_left`
+`verified-by: bravebot_tui::app::tests::commands_other::leaving_for_another_layout_with_a_call_running_writes_the_call_to_the_record_left`
+`verified-by: bravebot_tui::sessions_screen_tests::forking_the_current_session_with_a_call_running_copies_the_whole_call`
 `verified-by: bravebot_tui::sessions_screen_tests::leaving_for_a_task_of_another_directory_writes_the_running_call_to_this_record`
 `verified-by: bravebot_tui::app::tests::instructions::voice_lines_queued_before_a_turn_are_written_to_the_record_by_the_turn_loop`
 `verified-by: bravebot_tui::app::tests::sessions_records::branching_with_a_call_running_ends_the_call_in_the_original_and_leaves_the_copy_with_none`

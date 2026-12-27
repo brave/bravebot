@@ -505,6 +505,11 @@ impl Held<'_> {
                 how: How::Fork(task.id.clone()),
             }));
         }
+        if task.current {
+            // The copy is read from disk, so the call's last lines and its stop line have to be in
+            // the record before it is copied.
+            super::voice::end_voice_into(self.session, self.stored);
+        }
         match sessions::fork(Path::new(&task.directory), &task.id) {
             Some(record) => {
                 self.session.close_sessions_screen();
