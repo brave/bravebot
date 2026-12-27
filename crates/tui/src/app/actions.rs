@@ -930,6 +930,9 @@ impl Held<'_> {
             // Closed for the reason an aside closes it: the request is charged to a turn
             // the snapshot predates.
             self.session.rewind.close();
+            // Owned values taken before the request, so what the goal says later in the request
+            // does not change what crosses (GOAL-7). Nothing in the goal is changed.
+            let snapshot = bravebot_agent::aside::GoalSnapshot::of(self.session.goal());
             let (done, events) = super::ask_animated(
                 terminal,
                 self.session,
@@ -944,7 +947,7 @@ impl Held<'_> {
                 self.workspace,
             )?;
             self.stored.append_audit(self.session.turns, &events);
-            handoff_answered(self.session, goal, done);
+            handoff_answered(self.session, goal, snapshot.as_ref(), done);
         }
         Ok(())
     }
