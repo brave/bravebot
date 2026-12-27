@@ -484,12 +484,27 @@ afterwards unsettles it again, and an answer given meanwhile says it may be shor
 reports no progress at all never settles: it is waited on for the bound once, and every answer
 after that is partial and says so, rather than every question waiting the bound again.
 
+The same holds for a built-in server whose index completion is not recognised: reaching the bound
+records that the wait was spent, whichever kind of server it is, so a later answer that is still
+partial returns without waiting again. Progress already queued from the server is read before
+that is decided, so a completion that arrived after the timeout settles the index and the answer
+is not partial. A structurally valid `$/progress` notification that begins work (a string or
+numeric token and the protocol's own `begin` kind) after a wait that timed out permits one further
+bounded wait, and no more than one for the life of the server. Which notification counts is read
+from the method, the token and `kind` and from nothing a server wrote in prose.
+
 **Why bounded.** Indexing a large workspace outlasts a person's patience, and a turn held open with
 nothing to show for it is [RUN-11](run.md#RUN-11)'s problem arriving by another road.
 
 `verified-by: bravebot_lsp::server::an_answer_during_indexing_is_marked_partial`
 `verified-by: bravebot_lsp::server::a_settled_index_makes_no_partial_claim`
 `verified-by: bravebot_lsp::server::a_declared_server_that_reports_no_progress_is_waited_on_once`
+`verified-by: bravebot_lsp::server::a_builtin_server_with_no_recognised_completion_is_waited_on_once`
+`verified-by: bravebot_lsp::server::a_valid_begin_after_the_wait_permits_one_renewed_wait`
+`verified-by: bravebot_lsp::server::a_begin_queued_after_the_timeout_permits_the_renewed_wait`
+`verified-by: bravebot_lsp::server::a_completion_queued_after_the_timeout_makes_the_answer_complete`
+`verified-by: bravebot_lsp::server::a_settled_builtin_server_answers_without_waiting_or_a_partial_claim`
+`verified-by: bravebot_lsp::server::only_a_well_formed_progress_begin_begins_work`
 `verified-by: bravebot_lsp::server::work_a_declared_server_begins_after_settling_makes_the_next_answer_partial`
 `verified-by: bravebot_agent::lsp::a_partial_answer_says_so_even_when_quarantined`
 
