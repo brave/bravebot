@@ -50,6 +50,7 @@ what catches it.
 `verified-by: bravebot_core::policy::a_summary_of_an_untrusted_conversation_is_refused_rather_than_adopted`
 `verified-by: bravebot_agent::turn::a_summary_of_an_untrusted_conversation_leaves_the_conversation_whole`
 `verified-by: bravebot_agent::turn::compacting_on_request_an_untrusted_conversation_is_refused_and_leaves_no_line`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_stays_out_of_every_request_across_a_compaction_and_its_reference_survives`
 
 **Not a retention guarantee.** This clause decides whether a summary is adopted. It does not say a
 summary keeps what the conversation held, and a summary may contradict a trusted `AGENTS.md` rule.
@@ -68,6 +69,7 @@ It is asked for text and given nothing to act with.
 `verified-by: bravebot_agent::turn::the_summariser_is_offered_no_tools`
 `verified-by: bravebot_agent::turn::the_summarisers_request_through_a_gateway_carries_no_tool_list_its_models_options_state`
 `verified-by: bravebot_agent::turn::compacting_on_request_grants_itself_nothing_but_reaching_the_model`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_stays_out_of_every_request_across_a_compaction_and_its_reference_survives`
 
 <a id="COMPACT-3"></a>
 ### COMPACT-3: three things compaction never touches
@@ -81,6 +83,7 @@ None of these may be relaxed to save room.
 `verified-by: bravebot_agent::conversation::a_reference_minted_before_compaction_still_names_its_content_after_it`
 `verified-by: bravebot_agent::conversation::compaction_does_not_rewind_the_reference_counter`
 `verified-by: bravebot_agent::conversation::compaction_does_not_restore_integrity_the_conversation_had_lost`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_stays_out_of_every_request_across_a_compaction_and_its_reference_survives`
 
 <a id="COMPACT-4"></a>
 ### COMPACT-4: the cut never lands inside a round
