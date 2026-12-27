@@ -1458,11 +1458,17 @@ mod tests {
             split: sessions::Split::of_usage(bravebot_agent::outcome::Purpose::Planner, partial),
             ..Default::default()
         };
-        let right = Spent {
+        let mut right = Spent {
             split: sessions::Split::of_usage(bravebot_agent::outcome::Purpose::Planner, zero),
             ..Default::default()
         };
+        left.split.cache_misses.instruction_requests = 2;
+        left.split.cache_misses.instruction_uncached = 300;
+        right.split.cache_misses.instruction_requests = 1;
+        right.split.cache_misses.instruction_uncached = 50;
         left.merge(right);
+        assert_eq!(left.split.cache_misses.instruction_requests, 3);
+        assert_eq!(left.split.cache_misses.instruction_uncached, 350);
         assert_eq!(left.split.cache_misses.misses(), 2);
         assert_eq!(left.split.cache_misses.unexplained_misses(), 1);
         assert_eq!(

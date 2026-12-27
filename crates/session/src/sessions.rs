@@ -13204,6 +13204,9 @@ mod tests {
         assert!(record.injected_facts.is_empty());
     }
 
+    /// SESSION-41: a record written before the instruction counts existed still loads its split
+    /// with the counts at zero, and counts that are set survive a save and a read. A split that
+    /// failed to parse would be replaced by a default and an older session would lose its figures.
     #[test]
     fn the_instruction_counts_read_as_zeros_in_an_old_record_and_round_trip_when_set() {
         let old = serde_json::from_str::<Split>(

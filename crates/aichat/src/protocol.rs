@@ -1219,7 +1219,7 @@ pub fn cache_miss_category(usage: &Usage) -> CacheMissCategory {
 /// stand for a larger part of the prompt than any model reads.
 pub const MAX_INSTRUCTION_ESTIMATE: u64 = 200_000;
 
-/// A bound on the tokens a top-level instruction value takes, from its length in bytes alone.
+/// An estimate of the tokens a top-level instruction value takes, from its length in bytes alone.
 ///
 /// One token for every four bytes, rounded up, and never above [`MAX_INSTRUCTION_ESTIMATE`]. The
 /// words are not read, so nothing the instructions say can change it.
