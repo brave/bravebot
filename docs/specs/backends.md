@@ -666,7 +666,8 @@ a window the roster reports. A value that is not a whole number above zero state
 A configured model may carry a block of options that reaches the request body as written. Nothing
 here parses or validates the pass-through fields, and they cannot replace what the turn itself put
 in the request. The program reads only the key names this clause lists, the `id` of each `plugins`
-entry, and the local `requestsPerMinute` setting ([BACKEND-55](#BACKEND-55)).
+entry, the local `requestsPerMinute` setting ([BACKEND-55](#BACKEND-55)) and the local
+`developerInstructions` setting ([BACKEND-61](#BACKEND-61)).
 
 It also cannot supply the fields that say which tools a request offers, whether or not the turn set
 them. A request built with no tools (a processor, a check, a classifier, a compaction summary, an
@@ -676,7 +677,7 @@ and skips those keys in `options` and in a chosen variant ([BACKEND-66](#BACKEND
 
 | Protocol | Keys no option supplies |
 |---|---|
-| All gateway protocols | `requestsPerMinute` (a local setting, not a tool key) |
+| All gateway protocols | `requestsPerMinute` and `developerInstructions` (local settings, not tool keys) |
 | Chat-completions | `tools`, `tool_choice`, `functions`, `function_call`, `parallel_tool_calls`, `web_search_options`, and the entries of `plugins` that name the web plugin |
 | Anthropic Messages | `tools`, `tool_choice`, `mcp_servers` |
 | Google generateContent | `tools`, `toolConfig`, `tool_config` |
@@ -699,8 +700,9 @@ client still holds back `tools` and `tool_choice` as fields of the request's own
 reaches the body.
 
 A key outside the list reaches the body as written, and a key in it is dropped without a note.
-`Model::request_options` in the config crate removes `requestsPerMinute` from both model options and
-the chosen variant. A model's own option can set a cap; a variant cannot set or change it.
+`Model::request_options` in the config crate removes `requestsPerMinute` and `developerInstructions` from
+both model options and
+the chosen variant. A model's own option can set a cap or the developer shape; a variant cannot set or change either.
 The config crate reserves no other key, since only a client knows the names its wire uses.
 The Anthropic, Google and Ollama clients hold
 back the tool keys in the table. The Responses client holds back the fields
@@ -5754,8 +5756,18 @@ for as [BACKEND-19](#BACKEND-19) says, at the route that service lists on.
 
 The body is built from the conversation as these fields:
 
-- `instructions` is the system prompt, and is absent where there is none.
-- `input` is the turns in order. A turn's words are a `message` item with its role and `input_text` parts,
+- `instructions` is the system prompt, and is absent where there is none. Where the configuration states
+  `options.developerInstructions: true` for the model, on its entry or on the model, the model's own
+  statement outranking its entry's, `instructions` is absent whatever the conversation holds, and the system
+  prompt is instead the first `input` item, a `message` with the role `developer` and one `input_text` part,
+  before the turns. A GPT-6.2 or later model does not cache what `instructions` holds and does cache a
+  leading developer message, so the prompt is read from the cache on the next request in place of being billed
+  as uncached input each time. The capability is read from the person's own configuration before the body is
+  built, and no byte of a reply, a file or a message reaches the choice ([LABEL-3](labels.md#LABEL-3),
+  [LABEL-5](labels.md#LABEL-5)). Where it is not stated the body is the one without it, so a service that does
+  not take the shape is never sent it. `developerInstructions` is a local setting and does not reach the body
+  ([BACKEND-15](#BACKEND-15)). A request with no system prompt is the same in both shapes.
+- `input` is the turns in order, after the developer item where there is one. A turn's words are a `message` item with its role and `input_text` parts,
   or `output_text` parts for the model's own, and a picture is an `input_image` part holding a data URI. A
   document whose media type is one this API takes, `application/pdf`, is an `input_file` part holding the
   same data URI as `file_data`, under a `filename` made up from the attachment's place in the turn since a
@@ -5780,7 +5792,9 @@ The body is built from the conversation as these fields:
 - No `temperature`, `top_p` or other sampling field is added by this program. On an entry, a model's own
   `options` reach the body as [BACKEND-15](#BACKEND-15) says and carry the fields a person chose to send,
   and none of them supplies or replaces a field the request owns, whether or not the turn set it: the model,
-  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`. Nor do
+  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`. In the
+  developer shape `instructions` and the first item of `input` are still the request's: no option supplies
+  or replaces either. Nor do
   they supply the service's own web retrieval: `web_search_options` and the entries of `plugins` that name
   the web plugin are not merged, as [BACKEND-15](#BACKEND-15) says.
   The ChatGPT account carries no `options` ([CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10)).
@@ -5902,6 +5916,11 @@ clause was written for.
 `verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_in_the_responses_protocol_at_openais_own_api_only`
 `verified-by: bravebot_aichat::responses::protocol::a_request_is_the_body_this_api_states`
+`verified-by: bravebot_aichat::responses::protocol::a_leading_developer_message_replaces_instructions_and_nothing_else`
+`verified-by: bravebot_aichat::responses::an_entry_that_states_developer_instructions_sends_the_prompt_as_input`
+`verified-by: bravebot_aichat::responses::a_models_own_developer_instructions_outranks_its_entrys`
+`verified-by: bravebot_aichat::responses::conversation_text_cannot_select_the_developer_shape`
+`verified-by: bravebot_config::provider::developer_instructions_is_read_from_the_config_and_never_sent_on`
 `verified-by: bravebot_aichat::responses::protocol::a_listed_code_reported_on_the_stream_is_a_refusal_and_no_other_failure`
 `verified-by: bravebot_aichat::responses::protocol::a_call_and_its_result_are_items_beside_the_messages`
 `verified-by: bravebot_aichat::responses::protocol::a_request_offering_no_tools_sends_no_tool_fields_and_its_calls_as_text`

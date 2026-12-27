@@ -565,6 +565,10 @@ pub struct Model {
     /// figure its entry stated. Resolved against the entry by
     /// [`Provider::requests_per_minute_for`].
     pub requests_per_minute: Option<RequestsPerMinute>,
+    /// Whether this model's own `options.developerInstructions` is `true` or `false`, which
+    /// outranks its entry's ([`Provider::developer_instructions_for`]). `None` where it states
+    /// neither.
+    pub developer_instructions: Option<bool>,
     /// Whatever `options` held, merged into the request body. Except for the key names a client
     /// holds back (BACKEND-15) and, for `plugins` at a chat-completions or Responses gateway, the
     /// `id` of each entry, the program reads none of it.
@@ -618,6 +622,7 @@ impl Model {
             merged.entry(key.clone()).or_insert_with(|| value.clone());
         }
         merged.remove(REQUESTS_PER_MINUTE);
+        merged.remove(DEVELOPER_INSTRUCTIONS);
         (!merged.is_empty()).then_some(merged)
     }
 }
@@ -628,6 +633,11 @@ impl Model {
 /// Named here because the read of the figure and the removal of it from a request body both spell
 /// it here, and a gateway must not be sent a field this program invented.
 pub const REQUESTS_PER_MINUTE: &str = "requestsPerMinute";
+
+/// The key that states a Responses route takes the system prompt as a leading `developer` input
+/// item, in a `provider` entry's `options` or in one model's own. Read here and removed from the
+/// request body, since a service was never asked to take a field this program invented.
+pub const DEVELOPER_INSTRUCTIONS: &str = "developerInstructions";
 
 /// How often a request may be sent, where a `provider` entry or one of its models states it.
 ///
@@ -925,6 +935,10 @@ impl From<key_file::Problem> for KeyFileFault {
 /// Not comparable, because one field is a credential and `Secret` refuses equality: an operator
 /// answering a question about a token's bytes recovers them a guess at a time.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent settings, each resolved from its own key: one flag for each"
+)]
 pub struct Provider {
     /// The key this provider had in the block, which is what a picker row names it by.
     ///
@@ -1002,6 +1016,13 @@ pub struct Provider {
     ///
     /// Off unless the block says so: the value lets the host tie a session's requests together.
     pub set_cache_key: bool,
+    /// Whether `options.developerInstructions` is `true`, so a Responses request carries the system
+    /// prompt as a leading `developer` input item and no `instructions`
+    /// ([BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)).
+    ///
+    /// Off unless the block says so, since a route that does not take the shape refuses or
+    /// ignores it.
+    pub developer_instructions: bool,
     /// A reply ceiling somebody exported, which outranks whatever the models state.
     ///
     /// Set where the account's own copy is, once the environment has been read: a block is parsed
@@ -1362,6 +1383,10 @@ impl Provider {
                 .and_then(|options| options.get("setCacheKey"))
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
+            developer_instructions: options
+                .and_then(|options| options.get(DEVELOPER_INSTRUCTIONS))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
             output_budget: None,
             protocol,
             bedrock: None,
@@ -1478,6 +1503,7 @@ impl Provider {
             requests_per_minute: None,
             written_in_entry: false,
             set_cache_key: false,
+            developer_instructions: false,
             output_budget: None,
             protocol,
             bedrock: None,
@@ -1554,6 +1580,7 @@ impl Provider {
                 .and_then(|options| per_minute(options.get("requestsPerMinute"))),
             written_in_entry: true,
             set_cache_key: false,
+            developer_instructions: false,
             output_budget: None,
             protocol: Protocol::ChatCompletions,
             bedrock: Some(bedrock),
@@ -2088,6 +2115,17 @@ impl Provider {
             .requests_per_minute
             .or(self.requests_per_minute)
             .and_then(RequestsPerMinute::at_most)
+    }
+
+    /// Whether a Responses request for `key` carries the system prompt as a leading `developer`
+    /// input item ([BACKEND-61](../../../docs/specs/backends.md#BACKEND-61)).
+    ///
+    /// The model's own statement, else this entry's, else off. Decided from the configuration
+    /// alone: no byte of a reply or of the conversation reaches it.
+    pub fn developer_instructions_for(&self, key: &str) -> bool {
+        self.model(key)
+            .and_then(|model| model.developer_instructions)
+            .unwrap_or(self.developer_instructions)
     }
 
     /// The budget a conversation with `model` gets: [`Provider::window_of`], less the reply's share
@@ -2921,6 +2959,10 @@ fn models(
                 requests_per_minute: entry
                     .and_then(|entry| object(entry, "options"))
                     .and_then(|options| per_minute(options.get("requestsPerMinute"))),
+                developer_instructions: entry
+                    .and_then(|entry| object(entry, "options"))
+                    .and_then(|options| options.get(DEVELOPER_INSTRUCTIONS))
+                    .and_then(serde_json::Value::as_bool),
                 options: entry.and_then(|entry| {
                     object(entry, "options")
                         .filter(|options| !options.is_empty())
@@ -5036,6 +5078,43 @@ mod tests {
             model.variants[0].options.get("disabled").is_none(),
             "the marker was carried into the request options"
         );
+    }
+
+    /// BACKEND-61 and BACKEND-15: `developerInstructions` states the developer shape for the model it
+    /// is under, else for its entry, and is never a body field. A variant cannot state it.
+    ///
+    /// Rejects: the entry's value winning over the model's; only a boolean `true` or `false` counting
+    /// (a string `"true"` is not a statement); the key left in the options the body is made from;
+    /// and a variant switching the shape.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn developer_instructions_is_read_from_the_config_and_never_sent_on() {
+        let provider = one(r#"{"provider": {"gw": {
+                "options": {"baseURL": "https://example.invalid/v1", "developerInstructions": true},
+                "models": {
+                    "inherits": {},
+                    "opts-out": {"options": {"developerInstructions": false, "route": "a"}},
+                    "text": {"options": {"developerInstructions": "true"}},
+                    "varied": {"variants": {"v": {"developerInstructions": false}}}
+                }
+            }}}"#);
+        assert!(provider.developer_instructions_for("inherits"));
+        assert!(!provider.developer_instructions_for("opts-out"));
+        assert!(provider.developer_instructions_for("text"));
+        assert!(provider.developer_instructions_for("varied"));
+        let unlisted = provider.developer_instructions_for("not-a-model");
+        assert!(unlisted, "an unlisted model takes its entry's statement");
+
+        let options = provider
+            .model("opts-out")
+            .and_then(|model| model.request_options(None))
+            .expect("options");
+        assert!(options.get("developerInstructions").is_none());
+        assert_eq!(options.get("route"), Some(&serde_json::json!("a")));
+        let varied = provider
+            .model("varied")
+            .and_then(|model| model.request_options(Some("v")));
+        assert!(varied.is_none_or(|options| options.get("developerInstructions").is_none()));
     }
 
     /// BACKEND-66: the variant chosen wins over the model's own `options` where both set a field, a

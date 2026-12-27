@@ -292,6 +292,28 @@ pub fn request_from(
     }
 }
 
+impl ResponsesRequest {
+    /// Move the system prompt from `instructions` into the first `input` item, as a `developer`
+    /// message ([BACKEND-61](../../../../docs/specs/backends.md#BACKEND-61)).
+    ///
+    /// A GPT-6.2 or later model does not cache what `instructions` holds, and caches a leading
+    /// developer message. Only a route whose trusted configuration says it takes this shape is sent
+    /// it. A request with no system prompt is unchanged, and so is the order of the turns after the
+    /// new first item.
+    pub fn with_leading_developer_message(mut self) -> Self {
+        if let Some(text) = self.instructions.take() {
+            self.input.insert(
+                0,
+                Item::Message {
+                    role: "developer",
+                    content: vec![Part::InputText { text }],
+                },
+            );
+        }
+        self
+    }
+}
+
 fn tool_from(tool: &Tool) -> ToolSpec {
     ToolSpec {
         kind: "function",
@@ -855,6 +877,60 @@ mod tests {
                 "stream": true,
                 "store": false,
             })
+        );
+    }
+
+    /// BACKEND-61: where a route takes the system prompt as a leading developer message, the prompt
+    /// is the first `input` item with the role `developer` and the request carries no `instructions`.
+    /// The turns follow in their own order, and `stream`, `store` and the other fields are as they
+    /// are in the other shape. A request with no system prompt is the same in both shapes.
+    ///
+    /// Rejects: a body that keeps `instructions` beside the developer item, so the prompt is billed
+    /// uncached and sent twice; a developer item placed after the first turn, where it is not a
+    /// prefix; the prompt moved with a turn's role or an `output_text` part; a turn dropped or
+    /// reordered; and a request with no prompt that gains an empty developer item.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_leading_developer_message_replaces_instructions_and_nothing_else() {
+        let messages = vec![
+            say(Role::System, "Be terse."),
+            say(Role::User, "hello"),
+            say(Role::Assistant, "hi"),
+            say(Role::User, "again"),
+        ];
+        let plain =
+            serde_json::to_value(request_from("m", &messages, None, None, None)).expect("encodes");
+        let moved = serde_json::to_value(
+            request_from("m", &messages, None, None, None).with_leading_developer_message(),
+        )
+        .expect("encodes");
+        assert_eq!(
+            moved,
+            json!({
+                "model": "m",
+                "input": [
+                    {"type": "message", "role": "developer",
+                     "content": [{"type": "input_text", "text": "Be terse."}]},
+                    {"type": "message", "role": "user",
+                     "content": [{"type": "input_text", "text": "hello"}]},
+                    {"type": "message", "role": "assistant",
+                     "content": [{"type": "output_text", "text": "hi"}]},
+                    {"type": "message", "role": "user",
+                     "content": [{"type": "input_text", "text": "again"}]},
+                ],
+                "stream": true,
+                "store": false,
+            })
+        );
+        assert_eq!(plain["instructions"], json!("Be terse."));
+
+        let bare = vec![say(Role::User, "hello")];
+        assert_eq!(
+            serde_json::to_value(
+                request_from("m", &bare, None, None, None).with_leading_developer_message()
+            )
+            .expect("encodes"),
+            serde_json::to_value(request_from("m", &bare, None, None, None)).expect("encodes"),
         );
     }
 

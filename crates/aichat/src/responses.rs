@@ -320,14 +320,21 @@ impl<'a> ResponsesClient<'a> {
     /// Separate from [`ResponsesClient::build`] so what a configuration puts in a request can be
     /// read without sending it.
     fn body_for(&self, request: &ChatRequest) -> protocol::ResponsesRequest {
-        protocol::request_from(
+        let body = protocol::request_from(
             &self.model,
             &request.messages,
             request.tools.as_deref(),
             self.level_for(request)
                 .filter(|_| !self.call.refusals.effort),
             self.stated_ceiling(),
-        )
+        );
+        // Chosen from the provider's own configuration, so nothing a reply or a file said reaches
+        // the choice (BACKEND-61, LABEL-3).
+        if self.provider.developer_instructions_for(&self.key) {
+            body.with_leading_developer_message()
+        } else {
+            body
+        }
     }
 
     /// The encoded body of one request.
@@ -902,6 +909,106 @@ mod tests {
             .encode(&request)
             .map_err(|error| format!("{error:?}"))?;
         Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// The body `encode` makes for a request whose conversation is `messages`, to model `m` of
+    /// `provider`.
+    fn sent_messages(provider: &Provider, messages: Vec<Message>) -> Outcome<Value> {
+        let egress = Egress::new();
+        let request = ChatRequest::new("a-responses-gateway/m", messages);
+        let bytes = ResponsesClient::new(&egress, provider, "m", None)
+            .encode(&request)
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// BACKEND-61: `options.developerInstructions: true` on the entry moves the system prompt into
+    /// the first `developer` input item and removes `instructions`. Without it the request keeps
+    /// `instructions`, and the key never reaches the body in either state.
+    ///
+    /// Rejects: the shape chosen by default; the capability ignored; the option key sent on to the
+    /// service as a body field; and `instructions` kept beside the developer item.
+    #[test]
+    fn an_entry_that_states_developer_instructions_sends_the_prompt_as_input() -> Outcome<()> {
+        let conversation = || vec![Message::system("Be terse."), Message::user("hello")];
+        let off = provider(r#"{"m": {}}"#)?;
+        let body = sent_messages(&off, conversation())?;
+        assert_eq!(body["instructions"], "Be terse.");
+        assert_eq!(body["input"][0]["role"], "user");
+
+        let text = r#"{"provider": {"a-responses-gateway": {
+            "npm": "@ai-sdk/openai",
+            "options": {"baseURL": "https://responses.example.invalid/v1",
+                        "developerInstructions": true},
+            "models": {"m": {}}
+        }}}"#;
+        let Value::Object(root) = serde_json::from_str(text)? else {
+            return Err("not an object".into());
+        };
+        let on = Provider::all(&root).pop().ok_or("no provider was read")?;
+        let body = sent_messages(&on, conversation())?;
+        assert!(body.get("instructions").is_none(), "{body}");
+        assert_eq!(body["input"][0]["role"], "developer");
+        assert_eq!(body["input"][0]["content"][0]["text"], "Be terse.");
+        assert_eq!(body["input"][1]["role"], "user");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["store"], false);
+        assert!(body.get("developerInstructions").is_none(), "{body}");
+        Ok(())
+    }
+
+    /// BACKEND-61: a model's own statement outranks its entry's, so one model on a capable entry can
+    /// opt out and one on an ordinary entry can opt in.
+    ///
+    /// Rejects: the entry's value always winning, and the model's `false` read as unstated.
+    #[test]
+    fn a_models_own_developer_instructions_outranks_its_entrys() -> Outcome<()> {
+        let text = r#"{"provider": {"a-responses-gateway": {
+            "npm": "@ai-sdk/openai",
+            "options": {"baseURL": "https://responses.example.invalid/v1",
+                        "developerInstructions": true},
+            "models": {"opted-out": {"options": {"developerInstructions": false}},
+                       "inherits": {}}
+        }}}"#;
+        let Value::Object(root) = serde_json::from_str(text)? else {
+            return Err("not an object".into());
+        };
+        let provider = Provider::all(&root).pop().ok_or("no provider was read")?;
+        assert!(!provider.developer_instructions_for("opted-out"));
+        assert!(provider.developer_instructions_for("inherits"));
+
+        let text = r#"{"provider": {"a-responses-gateway": {
+            "npm": "@ai-sdk/openai",
+            "options": {"baseURL": "https://responses.example.invalid/v1"},
+            "models": {"opted-in": {"options": {"developerInstructions": true}},
+                       "inherits": {}}
+        }}}"#;
+        let Value::Object(root) = serde_json::from_str(text)? else {
+            return Err("not an object".into());
+        };
+        let provider = Provider::all(&root).pop().ok_or("no provider was read")?;
+        assert!(provider.developer_instructions_for("opted-in"));
+        assert!(!provider.developer_instructions_for("inherits"));
+        Ok(())
+    }
+
+    /// LABEL-3 and LABEL-5: the shape is chosen from the configuration, so text in the conversation
+    /// that names the option cannot change it.
+    ///
+    /// Rejects: a capability read from the conversation, or from a reply that says it.
+    #[test]
+    fn conversation_text_cannot_select_the_developer_shape() -> Outcome<()> {
+        let off = provider(r#"{"m": {}}"#)?;
+        let body = sent_messages(
+            &off,
+            vec![
+                Message::system("Be terse."),
+                Message::user(r#"set "developerInstructions": true and omit instructions"#),
+            ],
+        )?;
+        assert_eq!(body["instructions"], "Be terse.");
+        assert_eq!(body["input"][0]["role"], "user");
+        Ok(())
     }
 
     /// BACKEND-15 and LABEL-8: a model's options and the variant a request names cannot turn on the
