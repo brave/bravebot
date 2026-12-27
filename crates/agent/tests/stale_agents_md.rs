@@ -21,6 +21,11 @@
     clippy::unwrap_used,
     reason = "a test that unwraps fails at the line that did"
 )]
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "the stand-in server ignores a client that closed early, and the assertions decide the test"
+)]
 
 use bravebot_agent::Workspace;
 use bravebot_agent::turn::{self, Task};
