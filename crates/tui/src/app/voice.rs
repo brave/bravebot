@@ -477,6 +477,18 @@ where
     session.transcript.push(Entry::system(started));
 }
 
+/// Give the live voice model a line the person typed, so the conversation it holds includes it.
+/// Only a line the person wrote goes: the driver's, a voice model's and a consolidation turn's
+/// do not. Nothing happens with no voice session.
+pub(super) fn say_typed_to_voice(session: &Session, prompt: &str, wrote: super::turns::Wrote) {
+    if wrote != super::turns::Wrote::ThePerson {
+        return;
+    }
+    if let Some(handle) = session.voice_handle() {
+        handle.say_typed(prompt.to_string());
+    }
+}
+
 /// Stop an active voice-to-voice session.
 pub(super) fn stop_voice(session: &mut Session) {
     if let Some(mut handle) = session.voice_handle_mut().take() {
@@ -1745,6 +1757,45 @@ mod tests {
             "sentinel"
         );
         stop_voice(&mut session);
+    }
+
+    /// A line the person typed reaches the voice model as typed text, once. A line the driver, a
+    /// voice model or a consolidation turn wrote does not.
+    ///
+    /// Rejects a hook that never forwards, one that forwards every author's line, and one that
+    /// sends with no voice session running.
+    #[test]
+    fn a_typed_line_reaches_the_voice_model_and_other_authors_do_not() {
+        use super::super::turns::Wrote;
+        let (mut session, _delegated, sent) = a_session_asked_for("read Cargo.toml");
+        say_typed_to_voice(&session, "from the driver", Wrote::TheDriver);
+        say_typed_to_voice(&session, "from a voice model", Wrote::AVoiceModel);
+        say_typed_to_voice(&session, "consolidate", Wrote::Consolidation);
+        say_typed_to_voice(&session, "hello voice", Wrote::ThePerson);
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let typed: Vec<String> = sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|c| match c {
+                    ClientCommand::TypedText(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+            if !typed.is_empty() {
+                assert_eq!(typed, vec!["hello voice".to_string()]);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "typed text never reached the model"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop_voice(&mut session);
+        // With no session, nothing is sent and nothing panics.
+        say_typed_to_voice(&session, "nobody listens", Wrote::ThePerson);
     }
 
     /// A turn the person typed is never reported on to the voice model, however long it has run and

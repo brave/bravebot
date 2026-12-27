@@ -92,6 +92,8 @@ pub(crate) enum Due {
     Result { call_id: String, output: String },
     /// Status sentences the program wrote, said together.
     Say(String),
+    /// Lines the person typed, one per line of text.
+    Typed(String),
 }
 
 /// The answer to a tool call, held until it can be sent.
@@ -108,10 +110,20 @@ struct Held {
 pub(crate) struct Announcements {
     results: VecDeque<Held>,
     waiting: VecDeque<String>,
+    typed: VecDeque<String>,
     last: Option<Instant>,
 }
 
 impl Announcements {
+    /// Hold a line the person typed until a response is not being generated. The oldest line goes
+    /// first when more than the bound wait.
+    pub(crate) fn push_typed(&mut self, text: String) {
+        if self.typed.len() >= MOST_ANNOUNCEMENTS {
+            self.typed.pop_front();
+        }
+        self.typed.push_back(text);
+    }
+
     pub(crate) fn push(&mut self, text: String) {
         if self.waiting.len() >= MOST_ANNOUNCEMENTS {
             self.waiting.pop_front();
@@ -161,7 +173,7 @@ impl Announcements {
             return None;
         }
         let sentence_may_go = !self.waiting.is_empty() && !person_speaking;
-        if self.results.is_empty() && !sentence_may_go {
+        if self.results.is_empty() && self.typed.is_empty() && !sentence_may_go {
             return None;
         }
         if self
@@ -176,6 +188,11 @@ impl Announcements {
         }) = self.results.pop_front()
         {
             return Some(Due::Result { call_id, output });
+        }
+        if !self.typed.is_empty() {
+            return Some(Due::Typed(
+                self.typed.drain(..).collect::<Vec<_>>().join("\n"),
+            ));
         }
         Some(Due::Say(
             self.waiting.drain(..).collect::<Vec<_>>().join(" "),
@@ -234,6 +251,27 @@ mod tests {
         assert_eq!(
             announcements.take_due(false, false, now + ANNOUNCE_GAP),
             Some(Due::Say("three".to_string()))
+        );
+    }
+
+    /// Typed lines wait while a response is active and the gap, go together once, and go while the
+    /// person is marked as speaking.
+    ///
+    /// Rejects typed text sent during a response, which the API refuses, and typed text dropped.
+    #[test]
+    fn typed_lines_wait_for_a_quiet_response_and_go_together() {
+        let mut announcements = Announcements::default();
+        let now = Instant::now();
+        announcements.push_typed("one".to_string());
+        announcements.push_typed("two".to_string());
+        assert_eq!(announcements.take_due(true, false, now), None);
+        assert_eq!(
+            announcements.take_due(false, true, now),
+            Some(Due::Typed("one\ntwo".to_string()))
+        );
+        assert_eq!(
+            announcements.take_due(false, false, now + ANNOUNCE_GAP),
+            None
         );
     }
 

@@ -240,6 +240,8 @@ pub enum VoiceCommand {
     /// Push to talk: `true` begins a turn, `false` ends it. Has no effect unless the session was
     /// started with manual turns.
     Talk(bool),
+    /// Give the voice model a line the person typed.
+    TypedText(String),
     Stop,
 }
 
@@ -636,6 +638,12 @@ impl VoiceHandle {
         drop(self.commands.push(VoiceCommand::Announce(text)));
     }
 
+    /// Give the voice model a line the person typed, as a user message it answers. It is sent when
+    /// no response is being generated, so a reply is never asked for during another.
+    pub fn say_typed(&self, text: String) {
+        drop(self.commands.push(VoiceCommand::TypedText(text)));
+    }
+
     /// Signal the voice session to stop without blocking the caller's thread.
     ///
     /// Detaches the worker handle so stopping while connecting never stalls a UI event loop; the
@@ -849,7 +857,10 @@ fn wait_out(
             // An answer to a call of the lost session has no call to answer, and a status
             // sentence is said again at the next interval once the connection is back.
             Some(
-                VoiceCommand::Answer { .. } | VoiceCommand::Announce(_) | VoiceCommand::Talk(_),
+                VoiceCommand::Answer { .. }
+                | VoiceCommand::Announce(_)
+                | VoiceCommand::Talk(_)
+                | VoiceCommand::TypedText(_),
             ) => {}
             None => {
                 if Instant::now() >= until {
@@ -1084,6 +1095,7 @@ fn run_voice_loop<S: Sink>(
                         }
                     }
                 }
+                Some(VoiceCommand::TypedText(text)) => talk.announcements.push_typed(text),
                 None => break,
             }
         }
@@ -1232,6 +1244,17 @@ fn run_voice_loop<S: Sink>(
                     ClientCommand::SendToolResult { call_id, output }
                 }
                 Due::Say(text) => ClientCommand::Announce(text),
+                Due::Typed(text) => {
+                    // A reconnect replays what was typed, as it replays what was said.
+                    history.push(ContextItem {
+                        role: ContextRole::User,
+                        text: text.chars().take(MOST_REPLAYED_CHARS).collect(),
+                    });
+                    if history.len() > MOST_REPLAYED_LINES {
+                        history.remove(0);
+                    }
+                    ClientCommand::TypedText(text)
+                }
             };
             if let Err(err) = provider.send(command) {
                 event_tx.send(VoiceEvent::Error(err.to_string()));
@@ -2344,6 +2367,50 @@ mod tests {
             |c| *c == ClientCommand::Announce("Working.".to_string()),
             "the status sentence was not sent after the response ended",
         );
+        handle.stop_and_join();
+    }
+
+    /// A line the person typed is held while a response is being generated, and sent once, as typed
+    /// text, after it ends.
+    ///
+    /// Rejects a loop that asks for a response while another is active, and one that sends the
+    /// text twice or never.
+    #[test]
+    fn typed_text_waits_for_the_active_response_and_is_sent_once() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (events, incoming) = mpsc::channel();
+        let mut handle = VoiceHandle::start_with(
+            Box::new(FedProvider {
+                incoming,
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        events.send(created("r1")).unwrap();
+        handle.say_typed("hello".to_string());
+        thread::sleep(Duration::from_millis(300));
+        assert!(sent.lock().unwrap().is_empty(), "sent during a response");
+
+        events
+            .send(ProviderEvent::ResponseDone {
+                response_id: "r1".to_string(),
+            })
+            .unwrap();
+        wait_until_sent(
+            &sent,
+            |c| *c == ClientCommand::TypedText("hello".to_string()),
+            "the typed text was not sent after the response ended",
+        );
+        thread::sleep(Duration::from_millis(300));
+        let count = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| matches!(c, ClientCommand::TypedText(_)))
+            .count();
+        assert_eq!(count, 1);
         handle.stop_and_join();
     }
 

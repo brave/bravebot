@@ -1024,6 +1024,10 @@ impl Held<'_> {
             if !self.address_the_bot_before_the_turn(config, &prompt, wrote) {
                 break;
             }
+            // The line the person typed goes to the voice model too, as their own words. The
+            // condition is who wrote the line and whether a voice session is live, never text the
+            // voice provider sent.
+            super::voice::say_typed_to_voice(self.session, &prompt, wrote);
             // Here as well as at the top of the outer loop, which no turn in this chain
             // goes back round until the last one ends.
             self.session.keep_awake();

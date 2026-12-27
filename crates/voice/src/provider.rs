@@ -33,6 +33,8 @@ pub enum ClientCommand {
     /// Give the voice model a status sentence the program wrote and have it said aloud. The text
     /// is never derived from content a task read.
     Announce(String),
+    /// Give the voice model a line the person typed, as a user message, and have it answer.
+    TypedText(String),
 }
 
 /// Who said a line of the conversation that is replayed into a new session.
