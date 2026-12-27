@@ -2265,7 +2265,8 @@ fn replayed(path: &str, backslash_separates: bool) -> String {
     bravebot_core::spelling::to_key(path, backslash_separates).into_owned()
 }
 
-/// The word for a trusted rule. Anything else reads as untrusted.
+/// The word for a trusted rule. `restored_rules_with` reads `trusted-by-a-write` as trusted too
+/// and `undecided` as undecided; any other word reads as untrusted.
 const TRUSTED: &str = "trusted";
 /// The word for a trust a completed write left. A reader that does not know it reads it as
 /// untrusted, which is the safe direction.
