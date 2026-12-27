@@ -562,7 +562,7 @@ fn replayed(state: &Path, replay: &Path, met: Integrity) -> Ran {
 
 /// The name of the scratch directory a `role` run of the test that owns `own` works in. `swarm`
 /// deletes and recreates its directory, and deletes it again when the run ends, so two tests that
-/// shared a name deleted each other's workspace while they ran side by side.
+/// share a name delete each other's workspace when they run side by side.
 fn run_scratch_name(own: &Path, role: &str) -> String {
     let test = own
         .file_name()
@@ -574,8 +574,8 @@ fn run_scratch_name(own: &Path, role: &str) -> String {
 /// The recorded run and the replayed run of one test, and those of another, work in four
 /// directories that differ.
 ///
-/// Rejects: a fixed name in `recorded` or `replayed` for every test, which let one test delete the
-/// workspace another was running in.
+/// Rejects: a fixed name in `recorded` or `replayed` for every test, which lets one test delete the
+/// workspace another is running in.
 #[test]
 fn the_runs_of_different_tests_do_not_share_a_scratch_directory() {
     let _environment = own_the_environment();
