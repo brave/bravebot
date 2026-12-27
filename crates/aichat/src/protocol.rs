@@ -2560,7 +2560,11 @@ mod tests {
             let calls = acc.tool_calls();
             assert_eq!(calls.len(), 1);
             assert_eq!(calls[0].id.as_deref(), Some("call_1"));
-            assert_eq!(calls[0].arguments().expect("parses")["path"], "a.rs");
+            assert!(
+                calls[0]
+                    .arguments()
+                    .is_ok_and(|args| args["path"] == "a.rs")
+            );
 
             acc.push(chunk(
                 r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2"}]}}]}"#,
