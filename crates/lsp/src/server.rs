@@ -5760,6 +5760,7 @@ done
 
     /// A built-in Rust server running [`UNSETTLED_BUILTIN_SERVER`], and the file it is asked about.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_launched_builtin_server(scratch: &Path, controls: &[&str]) -> (Server, PathBuf) {
         for control in controls {
             std::fs::write(scratch.join(control), "").expect("write a control file");
@@ -5778,6 +5779,7 @@ done
     /// Send a definition request without going through [`Server::ask`], so no wait for the index
     /// comes with it and the progress the server sends is read as it is in the middle of a question.
     #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn send_a_definition_request(server: &mut Server, file: &Path) {
         let uri = path_to_uri(&file.to_string_lossy());
         server
@@ -5801,7 +5803,9 @@ done
                 if relayed.send(message).is_err() {
                     return;
                 }
-                let _ = queued.send(());
+                if queued.send(()).is_err() {
+                    return;
+                }
             }
         });
         signal
@@ -5814,6 +5818,7 @@ done
     /// question wait the whole of [`MAX_INDEX_WAIT`] again.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_builtin_server_with_no_recognised_completion_is_waited_on_once() {
         let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
@@ -5848,6 +5853,7 @@ done
     /// misses a queued one, and a renewal that every later begin earns again.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_valid_begin_after_the_wait_permits_one_renewed_wait() {
         let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
@@ -5890,6 +5896,7 @@ done
     /// Rejects: a settle that returns on a spent wait without reading what is already queued.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_begin_queued_after_the_timeout_permits_the_renewed_wait() {
         let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
@@ -5919,6 +5926,7 @@ done
     /// Rejects: marking the answer from the state at the timeout.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_completion_queued_after_the_timeout_makes_the_answer_complete() {
         let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
@@ -5949,6 +5957,7 @@ done
     /// Rejects: recording a consumed wait that marks a settled server partial.
     #[cfg(unix)]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_settled_builtin_server_answers_without_waiting_or_a_partial_claim() {
         let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
