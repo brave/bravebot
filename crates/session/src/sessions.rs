@@ -3622,6 +3622,10 @@ impl Handle {
         self.voice.extend(lines);
         if !self.wrote {
             self.save_first_record(Vec::new());
+            // Nothing was answered for this record, and a trust map with no rules reads on resume
+            // as an answer that trusts nothing, so the project's trust question would never be
+            // asked. Without the field, a resume asks as it does for a session with no record.
+            self.rewrite(|record| record.trust = None);
             return;
         }
         let voice = self.voice.clone();
@@ -12549,6 +12553,10 @@ mod tests {
         let record = load(&root, handle.id()).ok_or("a record with the lines")?;
         assert_eq!(record.voice.len(), 3);
         assert_eq!(record.voice[2].text, "hi");
+        assert!(
+            record.trust.is_none() && record.trust_map(&root).is_none(),
+            "a record nobody answered for holds no trust map, so a resume asks"
+        );
         Ok(())
     }
 

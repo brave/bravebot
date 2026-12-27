@@ -1555,6 +1555,69 @@ mod tests {
         assert_eq!(lines[1].outcome.as_deref(), Some("stopped"));
     }
 
+    /// SESSION-44: `/voice off` while the model's reply is still arriving writes that reply to the
+    /// record and then exactly one stop line, so the call does not end with its last words missing
+    /// and does not carry the stop line twice (the worker's own end is not written as well).
+    ///
+    /// Rejects a stop that detaches the worker and drops what it still sends, and one that queues
+    /// both its own stop line and the worker's.
+    #[test]
+    fn stopping_voice_writes_the_reply_still_arriving_and_then_one_stop_line() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(ScriptedProvider {
+                events: VecDeque::from([
+                    ProviderEvent::UserTranscript {
+                        item_id: "u1".to_string(),
+                        text: "what is in Cargo.toml".to_string(),
+                    },
+                    ProviderEvent::ResponseCreated {
+                        response_id: "r1".to_string(),
+                    },
+                    ProviderEvent::AssistantTextDone {
+                        response_id: "r1".to_string(),
+                        text: "It lists the workspace members.".to_string(),
+                    },
+                ]),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        // The person's words have been read, so the reply is what the worker still holds.
+        let mut needs_draw = false;
+        let mut lines: Vec<bravebot_session::sessions::VoiceLine> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !lines.iter().any(|line| line.kind == VoiceKind::User) {
+            assert!(Instant::now() < deadline, "the person's words never came");
+            drain_voice_events(&mut session, &mut needs_draw);
+            lines.extend(session.take_voice_lines());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        stop_voice(&mut session);
+
+        lines.extend(session.take_voice_lines());
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|kind| **kind == VoiceKind::Stop)
+                .count(),
+            1,
+            "{kinds:?}"
+        );
+        assert_eq!(kinds.last(), Some(&VoiceKind::Stop), "{kinds:?}");
+        let said: Vec<_> = lines
+            .iter()
+            .filter(|line| line.kind == VoiceKind::Assistant)
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(said, vec!["It lists the workspace members."]);
+    }
+
     /// A voice config for a plain WebSocket endpoint on `port` of this machine.
     fn voice_config_for(port: u16) -> bravebot_voice::VoiceConfig {
         bravebot_voice::VoiceConfig {

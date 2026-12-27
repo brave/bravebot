@@ -322,6 +322,51 @@ fn a_branch_keeps_a_session_only_level_chosen_after_the_last_turn_and_records_it
     );
 }
 
+/// SESSION-44, SESSION-8. `/branch` with a call running ends the call and writes its lines to the
+/// original's record before the copy is read from it, so the original ends with a stop line, the
+/// copy carries the whole call, and the session goes on with no call. Rejects a branch that leaves
+/// the call running on the copy, with no stop line in either record.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn branching_with_a_call_running_ends_the_call_in_the_original_and_leaves_the_copy_with_none() {
+    use bravebot_session::sessions::{self, VoiceKind};
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-branch-ends-a-call");
+    std::fs::create_dir_all(&root).expect("create");
+    let (workspace, mut session, mut stored, conversation, mut answers) =
+        a_session_to_branch(&root);
+    let original_id = stored.id().to_string();
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut session);
+    session.set_voice_session_id("sess_b".to_string());
+    session.queue_voice_user("said before branching", "item_b");
+
+    assert!(branch_session(
+        &mut session,
+        &mut stored,
+        &conversation,
+        &mut answers,
+        &workspace,
+        &[],
+        "",
+    ));
+
+    assert!(session.voice_handle().is_none(), "the call kept running");
+    let kinds = |id: &str| -> Vec<VoiceKind> {
+        sessions::load(&root, id)
+            .expect("a record")
+            .voice
+            .iter()
+            .map(|line| line.kind)
+            .collect()
+    };
+    let whole = vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop];
+    assert_eq!(kinds(&original_id), whole);
+    assert_eq!(kinds(stored.id()), whole);
+}
+
 /// SESSION-11. The record's `effort` is the level in force when the last turn finished, and a
 /// `/branch` copy's record is written from it. A turn begun at `low` that sees `/effort session
 /// max` carried out while it runs leaves `max` in the record and in the copy, with the effort

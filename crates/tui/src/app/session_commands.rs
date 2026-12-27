@@ -799,6 +799,9 @@ pub(super) fn branch_session(
         ));
         return false;
     }
+    // The copy is read from the record, so a running call ends and its lines are written first:
+    // the original keeps the stop line, and the copy begins with no call.
+    super::voice::end_voice_into(session, stored);
     match stored.branch_off(name) {
         Ok(original) => {
             session.rewind.close();
