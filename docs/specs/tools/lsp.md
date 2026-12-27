@@ -798,7 +798,9 @@ interval is never asked. What comes back is read by the rule a notice is read by
 - An `unchanged` report, a result of any other shape and an error reply, `ServerCancelled` included,
   are no report: the result says the server did not report, and not that the file is clean.
 - A report names no document and no version, so it is taken as describing the file as sent. A
-  notice published after the request was sent is the answer in place of it.
+  notice published after the request was sent is the answer in place of it, whether it arrives
+  before or after the reply. The report is held until the wait ends or a notice settles, so a server
+  that only answers pulls takes the whole wait.
 
 The capability decides only whether that one request is sent, and the `kind` and `items` of the
 reply decide only whether there is a report. The messages in it are read only into the string
@@ -816,6 +818,8 @@ always a net positive; the cost here is a wait of at most the bound per write.
 `verified-by: bravebot_lsp::server::a_pull_only_server_reports_its_diagnostics_before_the_bound`
 `verified-by: bravebot_lsp::server::a_server_that_publishes_is_not_asked_to_pull`
 `verified-by: bravebot_lsp::server::a_notice_published_after_the_pull_request_wins_over_the_pull_report`
+`verified-by: bravebot_lsp::server::a_notice_published_after_the_pull_reply_wins_over_the_pull_report`
+`verified-by: bravebot_lsp::server::a_write_is_checked_by_the_pull_report_of_a_server_that_publishes_nothing`
 `verified-by: bravebot_lsp::server::an_empty_pull_report_is_a_clean_report`
 `verified-by: bravebot_lsp::server::an_unchanged_pull_report_is_no_report`
 `verified-by: bravebot_lsp::server::a_cancelled_pull_request_is_no_report`
@@ -839,7 +843,9 @@ always a net positive; the cost here is a wait of at most the bound per write.
 
 The `diagnostics` operation takes a `path` and no position, and asks what a language server makes of
 that file. The server is sent the file as it now stands, as [LSP-12](#LSP-12) sends it, and the notice
-it publishes in reply is the answer. It is a read and is on the closed list of [LSP-1](#LSP-1). Like
+it publishes in reply is the answer. A server that advertised pull diagnostics and has published
+nothing is asked once, and its `full` report is the answer, as [LSP-12](#LSP-12)'s pull fallback
+describes. It is a read and is on the closed list of [LSP-1](#LSP-1). Like
 every operation it starts the server for the file's language when none is running, and that start is
 put to the person under [LSP-5](#LSP-5); a write's or an edit's check never starts one.
 
@@ -876,7 +882,8 @@ refuses the question. A file that is not there is reported as such before a serv
 nobody is asked about one.
 
 **An absent answer is never a clean one.** A server that publishes nothing about the file inside the
-bound is reported as not having reported, in words that cannot be read as "no errors"
+bound, and that either did not advertise pull diagnostics or gave no `full` report to the one request
+it was sent, is reported as not having reported, in words that cannot be read as "no errors"
 ([LSP-6](#LSP-6)'s reason, applied to a file). A report of no errors is worded "no errors reported
 yet" and as nothing stronger, since a server that publishes a quick pass and refines it later has not
 said the file is clean. A report given before the index settled says it may be short
@@ -892,6 +899,9 @@ only through a processor.
 `verified-by: bravebot_lsp::protocol::every_severity_is_named_in_the_words`
 `verified-by: bravebot_lsp::server::the_diagnostics_operation_answers_lines_and_words_from_one_notice`
 `verified-by: bravebot_lsp::server::a_server_that_publishes_nothing_is_no_report_and_not_a_clean_file`
+`verified-by: bravebot_lsp::server::a_pull_only_server_reports_its_diagnostics_before_the_bound`
+`verified-by: bravebot_lsp::server::an_unchanged_pull_report_is_no_report`
+`verified-by: bravebot_lsp::server::a_notice_published_after_the_pull_reply_wins_over_the_pull_report`
 `verified-by: bravebot_lsp::server::a_report_given_before_the_index_settled_is_partial`
 `verified-by: bravebot_agent::lsp::a_diagnostics_answer_is_counts_and_lines_and_not_its_messages`
 `verified-by: bravebot_agent::lsp::a_diagnostics_question_reports_the_lines_and_hands_back_the_messages_as_a_reference`
@@ -990,7 +1000,8 @@ their own merits under [READ-4](read-file.md#READ-4).
   text is behind, where a notice nobody may read tells nobody anything.
 
 - **A server that publishes late, or only when its diagnostics change, can leave a report short or
-  silent.** [LSP-13](#LSP-13) sends the file and reads the notice that follows within a bound. A
+  silent.** [LSP-13](#LSP-13) sends the file and reads the notice that follows within a bound, or the
+  pull report of a server that advertised one. A
   notice published after the bound waits in the queue, and the next question discards it, because it
   describes a version of the file that has since been replaced, and then sends the file again as a
   change that may produce no notice at all. A server that finds the same diagnostics after a change

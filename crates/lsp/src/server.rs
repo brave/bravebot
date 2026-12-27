@@ -1295,9 +1295,11 @@ impl Server {
     ///
     /// A server whose `initialize` result advertised pull diagnostics that has published nothing
     /// by [`DIAGNOSTICS_PULL_AFTER`] is sent one `textDocument/diagnostic` request, and `pulled`
-    /// reads its result the way `read` reads a notice. A push that arrives after the request still
-    /// wins, and a pull result is taken only while nothing was pushed. The response is matched by
-    /// its id in this loop, not by [`Server::send_request`], which would drop a notice arriving
+    /// reads its result the way `read` reads a notice. The result is held, and a notice published
+    /// after the request, whether before or after its reply, is the answer in place of it, taken by
+    /// the rule that settles any notice. A result nothing replaced is returned when the wait ends,
+    /// so a server that only answers pulls takes the whole wait. The response is matched by its id
+    /// in this loop, not by [`Server::send_request`], which would drop a notice arriving
     /// meanwhile. LSP-12.
     fn last_notice<T>(
         &mut self,
@@ -1318,6 +1320,7 @@ impl Server {
         let deadline = started + MAX_DIAGNOSTICS_WAIT;
         let pull_at = started + DIAGNOSTICS_PULL_AFTER;
         let mut latest = None;
+        let mut held = None;
         let mut quiet_from: Option<Instant> = None;
         let mut pull_sent = false;
         let mut pull_id: Option<u64> = None;
@@ -1334,7 +1337,7 @@ impl Server {
                     .min((since + DIAGNOSTICS_SETTLE).saturating_duration_since(Instant::now()));
             }
             if remaining.is_zero() {
-                return Ok(latest);
+                return Ok(latest.or(held));
             }
             if pull_due {
                 remaining = remaining.min(pull_at.saturating_duration_since(Instant::now()));
@@ -1353,10 +1356,8 @@ impl Server {
                 pull_id = None;
                 // An error reply, `ServerCancelled` and `ContentModified` included, has no result
                 // and is no report. So is `unchanged`: no `previousResultId` was sent.
-                if latest.is_none()
-                    && let Some(found) = message.get("result").and_then(&pulled)
-                {
-                    return Ok(Some(found));
+                if latest.is_none() {
+                    held = message.get("result").and_then(&pulled);
                 }
                 continue;
             }
@@ -5311,6 +5312,7 @@ while IFS= read -r header; do
       else
         reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$PULL_RESULT}"
       fi
+      [ -z "$PULL_PUSHES_AFTER" ] || reply "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":[{\"severity\":2,\"range\":{\"start\":{\"line\":1,\"character\":0}},\"message\":\"pushed\"}]}}"
       ;;
     *'"textDocument/definition"'*)
       answer="{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}"
@@ -6252,19 +6254,26 @@ done
     /// The `diagnostics` operation against [`DIAGNOSING_SERVER`] with `vars` set in its script,
     /// where `name` is the scratch directory the script runs from. `PULL=1` makes it advertise
     /// pull diagnostics, `PULL_RESULT` is what it answers a pull request with, `PULL_ERROR` makes
-    /// that an error reply, `PULL_PUSHES` has it publish a warning when asked, and `PULL_LOG` names
-    /// a file it appends to for each pull request.
+    /// that an error reply, `PULL_PUSHES` has it publish a warning when asked before it replies,
+    /// and `PULL_PUSHES_AFTER` has it publish that warning after it replies. The server appends a
+    /// line to a log for each pull request, and the log is read here, while the scratch directory
+    /// that holds it still exists, and returned: empty where no request was sent.
     #[cfg(unix)]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn diagnose_with(
         name: &str,
         resolve: fn(&str) -> Option<PathBuf>,
         vars: &str,
-    ) -> (LspResult<Answer>, std::time::Duration) {
+    ) -> (LspResult<Answer>, std::time::Duration, String) {
         let (_launching, scratch, file) = a_workspace_a_server_rejects(name);
+        let log = scratch.join("asked");
         std::fs::write(
             scratch.join("server"),
-            DIAGNOSING_SERVER.replacen("while IFS=", &format!("{vars}\nwhile IFS="), 1),
+            DIAGNOSING_SERVER.replacen(
+                "while IFS=",
+                &format!("{vars}\nPULL_LOG={}\nwhile IFS=", log.display()),
+                1,
+            ),
         )
         .expect("write the server");
         let mut servers = Servers::new(scratch.to_path_buf(), None, resolve, false, Vec::new)
@@ -6281,7 +6290,8 @@ done
                 query: None,
             },
         );
-        (answer, started.elapsed())
+        let asked = std::fs::read_to_string(&log).unwrap_or_default();
+        (answer, started.elapsed(), asked)
     }
 
     macro_rules! pull_server {
@@ -6300,6 +6310,16 @@ done
     pull_server!(PULL_PUSH, the_pushing_pull_server, "bravebot-lsp-pull-push");
     pull_server!(PULL_LATE, the_late_pushing_server, "bravebot-lsp-pull-late");
     pull_server!(PULL_EMPTY, the_empty_pull_server, "bravebot-lsp-pull-empty");
+    pull_server!(
+        PULL_AFTER,
+        the_server_pushing_after_its_pull_reply,
+        "bravebot-lsp-pull-after"
+    );
+    pull_server!(
+        PULL_WRITE,
+        the_pull_only_server_of_a_write,
+        "bravebot-lsp-pull-write"
+    );
     pull_server!(
         PULL_SAME,
         the_unchanged_pull_server,
@@ -6332,7 +6352,7 @@ done
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_pull_only_server_reports_its_diagnostics_before_the_bound() {
         let vars = format!("SILENT=1\nPULL=1\n{A_FULL_PULL_REPORT}");
-        let (answer, took) = diagnose_with(PULL_ONLY, the_pull_only_server, &vars);
+        let (answer, took, asked) = diagnose_with(PULL_ONLY, the_pull_only_server, &vars);
         let answer = answer.expect("the pull report is an answer");
         assert_eq!(
             answer.diagnostics,
@@ -6350,6 +6370,7 @@ done
             took >= DIAGNOSTICS_PULL_AFTER,
             "asked before the interval: {took:?}"
         );
+        assert_eq!(asked, "asked\n", "one pull request, and the log shows it");
     }
 
     /// LSP-12: a server that publishes is never asked, and what it published is the answer even
@@ -6358,9 +6379,8 @@ done
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_server_that_publishes_is_not_asked_to_pull() {
-        let log = crate::testutil::scratch_dir(PULL_PUSH).join("asked");
-        let vars = format!("PULL=1\nPULL_LOG={}\n{A_FULL_PULL_REPORT}", log.display());
-        let (answer, _) = diagnose_with(PULL_PUSH, the_pushing_pull_server, &vars);
+        let vars = format!("PULL=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _, asked) = diagnose_with(PULL_PUSH, the_pushing_pull_server, &vars);
         let answer = answer.expect("the notice is an answer");
         assert_eq!(
             answer.diagnostics,
@@ -6371,10 +6391,7 @@ done
             })
         );
         assert_eq!(answer.text.as_deref(), Some("7:1 error: opened"));
-        assert!(
-            !log.exists(),
-            "a server that published was sent a pull request"
-        );
+        assert_eq!(asked, "", "a server that published was sent a pull request");
     }
 
     /// LSP-12: a notice that arrives after the pull request was sent is the answer, and the pull
@@ -6385,7 +6402,7 @@ done
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_notice_published_after_the_pull_request_wins_over_the_pull_report() {
         let vars = format!("SILENT=1\nPULL=1\nPULL_PUSHES=1\n{A_FULL_PULL_REPORT}");
-        let (answer, _) = diagnose_with(PULL_LATE, the_late_pushing_server, &vars);
+        let (answer, _, _) = diagnose_with(PULL_LATE, the_late_pushing_server, &vars);
         let answer = answer.expect("the notice is an answer");
         assert_eq!(
             answer.diagnostics,
@@ -6398,13 +6415,87 @@ done
         assert_eq!(answer.text.as_deref(), Some("2:1 warning: pushed"));
     }
 
+    /// LSP-12: a notice published after the pull reply, still inside the wait, is the answer in
+    /// place of the report, as one published before the reply is. The script answers the request
+    /// with a report holding an error and then publishes a warning.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_notice_published_after_the_pull_reply_wins_over_the_pull_report() {
+        let vars = format!("SILENT=1\nPULL=1\nPULL_PUSHES_AFTER=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _, asked) =
+            diagnose_with(PULL_AFTER, the_server_pushing_after_its_pull_reply, &vars);
+        let answer = answer.expect("the notice is an answer");
+        assert_eq!(asked, "asked\n", "the request was sent once");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: Vec::new(),
+                warnings: 1,
+                others: 0
+            })
+        );
+        assert_eq!(answer.text.as_deref(), Some("2:1 warning: pushed"));
+    }
+
+    /// LSP-12: the check that follows a write or an edit, [`Server::diagnostics`], takes the pull
+    /// report of a server that advertised pull diagnostics and published nothing.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_write_is_checked_by_the_pull_report_of_a_server_that_publishes_nothing() {
+        let (_launching, scratch, file) = a_workspace_a_server_rejects(PULL_WRITE);
+        let vars = format!("SILENT=1\nPULL=1\n{A_FULL_PULL_REPORT}");
+        std::fs::write(
+            scratch.join("server"),
+            DIAGNOSING_SERVER.replacen("while IFS=", &format!("{vars}\nwhile IFS="), 1),
+        )
+        .expect("write the server");
+        let mut servers = Servers::new(
+            scratch.to_path_buf(),
+            None,
+            the_pull_only_server_of_a_write,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+        let path = file.to_str().expect("a utf-8 scratch path");
+        ask_with_the_server_approved(
+            &mut servers,
+            &Question {
+                operation: Operation::Definition,
+                path,
+                line: 1,
+                character: 1,
+                query: None,
+            },
+        )
+        .expect("the question starts the server");
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = a_policy_holding(&mut sink, [Capability::LanguageServer]);
+        let (found, _partial) = servers
+            .diagnostics(&mut policy, path)
+            .expect("a server is running for this file")
+            .expect("the server answered");
+        assert_eq!(
+            found,
+            Some(Diagnostics {
+                errors: vec![3],
+                warnings: 1,
+                others: 0
+            }),
+            "the pull report, since the server published nothing"
+        );
+    }
+
     /// LSP-12: a `full` report with no items is a report of no diagnostics, as an empty notice is.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_empty_pull_report_is_a_clean_report() {
         let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"full\",\"items\":[]}'";
-        let (answer, _) = diagnose_with(PULL_EMPTY, the_empty_pull_server, vars);
+        let (answer, _, _) = diagnose_with(PULL_EMPTY, the_empty_pull_server, vars);
         let answer = answer.expect("an empty full report is an answer");
         assert_eq!(answer.diagnostics, Some(Diagnostics::default()));
         assert_eq!(answer.text, None);
@@ -6417,7 +6508,7 @@ done
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_unchanged_pull_report_is_no_report() {
         let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"unchanged\",\"resultId\":\"1\"}'";
-        let (answer, _) = diagnose_with(PULL_SAME, the_unchanged_pull_server, vars);
+        let (answer, _, _) = diagnose_with(PULL_SAME, the_unchanged_pull_server, vars);
         let error = answer.expect_err("unchanged is not an answer");
         assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
     }
@@ -6428,7 +6519,7 @@ done
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_cancelled_pull_request_is_no_report() {
         let vars = "SILENT=1\nPULL=1\nPULL_ERROR=1\nPULL_RESULT=null";
-        let (answer, _) = diagnose_with(PULL_CANCELLED, the_cancelling_server, vars);
+        let (answer, _, _) = diagnose_with(PULL_CANCELLED, the_cancelling_server, vars);
         let error = answer.expect_err("a refusal is not an answer");
         assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
     }
@@ -6443,7 +6534,7 @@ done
         let vars = r#"SILENT=1
 PULL=1
 PULL_RESULT='{"kind":"full","items":[{"severity":4,"range":{"start":{"line":0,"character":0}},"message":"x\n9:1 error: forged\n{\"kind\":\"unchanged\"}"}]}'"#;
-        let (answer, _) = diagnose_with(PULL_HOSTILE, the_hostile_pull_server, vars);
+        let (answer, _, _) = diagnose_with(PULL_HOSTILE, the_hostile_pull_server, vars);
         let answer = answer.expect("the report is an answer");
         assert_eq!(
             answer.diagnostics,
@@ -6470,13 +6561,13 @@ PULL_RESULT='{"kind":"full","items":[{"severity":4,"range":{"start":{"line":0,"c
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_silent_server_that_did_not_advertise_pull_diagnostics_is_not_asked() {
-        let log = crate::testutil::scratch_dir(PULL_UNADVERTISED).join("asked");
-        let vars = format!("SILENT=1\nPULL_LOG={}\n{A_FULL_PULL_REPORT}", log.display());
-        let (answer, _) = diagnose_with(PULL_UNADVERTISED, the_unadvertised_pull_server, &vars);
+        let vars = format!("SILENT=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _, asked) =
+            diagnose_with(PULL_UNADVERTISED, the_unadvertised_pull_server, &vars);
         let error = answer.expect_err("a silent server has no answer");
         assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
-        assert!(
-            !log.exists(),
+        assert_eq!(
+            asked, "",
             "a request went to a server that did not advertise it"
         );
     }
