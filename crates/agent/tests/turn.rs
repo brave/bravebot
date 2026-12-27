@@ -111674,6 +111674,9 @@ fn a_private_context_is_put_to_the_classifier_and_its_word_answers() {
 #[path = "turn/retention.rs"]
 mod retention;
 
+#[path = "turn/auto_vetting_fixtures.rs"]
+mod auto_vetting_fixtures;
+
 #[path = "../test-support/answers.rs"]
 mod retention_answers;
 
