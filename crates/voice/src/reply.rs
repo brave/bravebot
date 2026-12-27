@@ -410,8 +410,9 @@ mod tests {
         assert!(replies.take_said().is_empty());
     }
 
-    /// A text-only response cancelled before any text arrived records nothing for it, and the
-    /// complete text that arrives after the cancel is recorded as it was received.
+    /// A text-only response cancelled before any text arrived records nothing at the cancel, and
+    /// its complete text is recorded when it arrives. Rejects treating it like a spoken reply
+    /// cancelled before any audio, which is marked unheard and drops the text from the transcript.
     #[test]
     fn a_text_reply_cancelled_before_any_text_is_recorded_when_its_text_arrives() {
         let mut replies = Replies::text_only();
