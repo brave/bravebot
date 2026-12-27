@@ -5756,7 +5756,15 @@ done
 "#;
 
     #[cfg(unix)]
-    const BUILTIN_WITHOUT_COMPLETION: &str = "bravebot-lsp-builtin-without-completion";
+    const BUILTIN_UNWAITED_TWICE: &str = "bravebot-lsp-builtin-unwaited-twice";
+    #[cfg(unix)]
+    const BUILTIN_RENEWED_ONCE: &str = "bravebot-lsp-builtin-renewed-once";
+    #[cfg(unix)]
+    const BUILTIN_BEGIN_QUEUED: &str = "bravebot-lsp-builtin-begin-queued";
+    #[cfg(unix)]
+    const BUILTIN_COMPLETION_QUEUED: &str = "bravebot-lsp-builtin-completion-queued";
+    #[cfg(unix)]
+    const BUILTIN_SETTLED: &str = "bravebot-lsp-builtin-settled";
 
     /// A built-in Rust server running [`UNSETTLED_BUILTIN_SERVER`], and the file it is asked about.
     #[cfg(unix)]
@@ -5820,7 +5828,7 @@ done
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_builtin_server_with_no_recognised_completion_is_waited_on_once() {
-        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_UNWAITED_TWICE);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
         let (mut server, file) = a_launched_builtin_server(&scratch, &[]);
         let file = file.to_str().expect("a utf-8 path");
@@ -5855,7 +5863,7 @@ done
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_valid_begin_after_the_wait_permits_one_renewed_wait() {
-        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_RENEWED_ONCE);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
         let (mut server, file) = a_launched_builtin_server(&scratch, &[]);
         let bound = Duration::from_millis(600);
@@ -5898,7 +5906,7 @@ done
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_begin_queued_after_the_timeout_permits_the_renewed_wait() {
-        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_BEGIN_QUEUED);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
         let (mut server, file) = a_launched_builtin_server(&scratch, &["begin_after_answer"]);
         let bound = Duration::from_millis(600);
@@ -5928,7 +5936,7 @@ done
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_completion_queued_after_the_timeout_makes_the_answer_complete() {
-        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_COMPLETION_QUEUED);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
         let (mut server, file) = a_launched_builtin_server(&scratch, &["end_after_answer"]);
         server.settle_for(Duration::from_millis(300));
@@ -5959,7 +5967,7 @@ done
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_settled_builtin_server_answers_without_waiting_or_a_partial_claim() {
-        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_SETTLED);
         std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
         let (mut server, file) = a_launched_builtin_server(&scratch, &["settled"]);
         let file = file.to_str().expect("a utf-8 path");
