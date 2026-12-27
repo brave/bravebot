@@ -1957,13 +1957,22 @@ fn restored_rules_with(root: &Path, rules: &[StoredRule], backslash_separates: b
     for rule in rules.iter().filter(|rule| rule.integrity == TRUSTED) {
         trust.trust(&replayed(&rule.path, backslash_separates));
     }
+    // A trust a completed write left stays one the scope leaves out once the record is read back
+    // (HOST-15).
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.integrity == TRUSTED_BY_A_WRITE)
+    {
+        trust.trust_written(&replayed(&rule.path, backslash_separates));
+    }
     for rule in rules.iter().filter(|rule| rule.integrity == "undecided") {
         trust.undecide(&replayed(&rule.path, backslash_separates));
     }
-    for rule in rules
-        .iter()
-        .filter(|rule| rule.integrity != TRUSTED && rule.integrity != "undecided")
-    {
+    for rule in rules.iter().filter(|rule| {
+        rule.integrity != TRUSTED
+            && rule.integrity != TRUSTED_BY_A_WRITE
+            && rule.integrity != "undecided"
+    }) {
         trust.distrust(&replayed(&rule.path, backslash_separates));
     }
     trust
@@ -1972,10 +1981,11 @@ fn restored_rules_with(root: &Path, rules: &[StoredRule], backslash_separates: b
 /// A trust map as it is written down.
 fn stored_rules(trust: &TrustStore) -> Vec<StoredRule> {
     trust
-        .rules()
-        .map(|(path, integrity)| StoredRule {
+        .rules_with_origin()
+        .map(|(path, integrity, written)| StoredRule {
             path: path.to_string(),
             integrity: match integrity {
+                Some(Integrity::Trusted) if written => TRUSTED_BY_A_WRITE,
                 Some(Integrity::Trusted) => TRUSTED,
                 Some(Integrity::Untrusted) => UNTRUSTED,
                 None => "undecided",
@@ -2257,6 +2267,9 @@ fn replayed(path: &str, backslash_separates: bool) -> String {
 
 /// The word for a trusted rule. Anything else reads as untrusted.
 const TRUSTED: &str = "trusted";
+/// The word for a trust a completed write left. A reader that does not know it reads it as
+/// untrusted, which is the safe direction.
+const TRUSTED_BY_A_WRITE: &str = "trusted-by-a-write";
 const UNTRUSTED: &str = "untrusted";
 
 /// One vouched-for command as it is written down.
@@ -7908,6 +7921,31 @@ mod tests {
             None,
             "a rule about a file name was read as one about a directory on a drive"
         );
+    }
+
+    /// A trust a completed write left keeps its origin through the record, so a resumed session's
+    /// scope still leaves it out (HOST-15), while a trust a person gave reads back as a decision.
+    /// Rejects a record that saves only path and integrity.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_trust_a_write_left_is_still_the_writes_once_the_record_is_read_back() {
+        let root = tempfile::tempdir().expect("a directory to stand for the project");
+        let mut trust = bravebot_agent::workspace::trust_store(root.path());
+        trust.trust("decided.md");
+        trust.trust_written("written.md");
+        let stored = stored_rules(&trust);
+        let read_back = restored_rules_with(root.path(), &stored, true);
+        let origin = |name: &str| {
+            read_back
+                .rules_with_origin()
+                .find(|(path, _, _)| *path == name)
+                .map(|(_, integrity, written)| (integrity, written))
+        };
+        assert_eq!(
+            origin("decided.md"),
+            Some((Some(Integrity::Trusted), false))
+        );
+        assert_eq!(origin("written.md"), Some((Some(Integrity::Trusted), true)));
     }
 
     /// A legacy rule for a relative name that was recorded with the host's backslashes replays as

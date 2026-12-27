@@ -422,9 +422,10 @@ pub struct TrustStore {
     ///
     /// Not a rule and not a decision: such a rule labels what a file holds and grants nothing a
     /// person was asked for, so [`TrustStore::trusted_by_a_write`] lets a reader of the map that
-    /// compares what a session may reach leave it out. A rule that is copied, met with another map
-    /// or read back from a record is not in the set, which counts it as a decision: wrong only in
-    /// the direction that reports more.
+    /// compares what a session may reach leave it out. A rule that is copied keeps its place in
+    /// the set, one met with another map keeps it only where both maps hold it, and one read back
+    /// from a record keeps it through the record's own word for it. A rule with none of these
+    /// counts as a decision: wrong only in the direction that reports more.
     written: std::collections::BTreeSet<String>,
 }
 
@@ -589,6 +590,24 @@ impl TrustStore {
     /// and not by a decision since.
     pub fn trusted_by_a_write(&self, key: &str) -> bool {
         self.written.contains(key)
+    }
+
+    /// Whether the rule at `key`, a key [`TrustStore::keyed`] gave, trusts it and was made by a
+    /// decision: an answer, `/add-dir`, a named file or a record of one, and not a completed write.
+    pub fn trusted_by_a_decision(&self, key: &str) -> bool {
+        self.rules.get(key) == Some(&Some(Integrity::Trusted)) && !self.written.contains(key)
+    }
+
+    /// [`TrustStore::rules`] with whether a completed write made each rule, for a record that has
+    /// to keep the difference (TRUST-4).
+    pub fn rules_with_origin(&self) -> impl Iterator<Item = (&str, Option<Integrity>, bool)> {
+        self.rules.iter().map(|(key, integrity)| {
+            (
+                self.named(key),
+                *integrity,
+                self.written.contains(key.as_str()),
+            )
+        })
     }
 
     /// Record that `path` and everything beneath it is untrusted.
@@ -1742,6 +1761,31 @@ mod tests {
             !store
                 .meet(&TrustStore::new("/work"))
                 .trusted_by_a_write(&store.key("d.md"))
+        );
+    }
+
+    /// A trust a person gave is told from one a write left, and the origin is listed for a record.
+    #[test]
+    fn a_decision_is_told_from_a_write_and_the_origin_is_listed() {
+        let mut store = TrustStore::new("/work");
+        store.trust("a.md");
+        store.trust_written("b.md");
+        store.distrust("c.md");
+        assert!(store.trusted_by_a_decision(&store.key("a.md")));
+        assert!(!store.trusted_by_a_decision(&store.key("b.md")));
+        assert!(!store.trusted_by_a_decision(&store.key("c.md")));
+        assert!(!store.trusted_by_a_decision(&store.key("absent.md")));
+        let listed: Vec<_> = store
+            .rules_with_origin()
+            .map(|(path, integrity, written)| (path.to_owned(), integrity, written))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("a.md".to_owned(), Some(Integrity::Trusted), false),
+                ("b.md".to_owned(), Some(Integrity::Trusted), true),
+                ("c.md".to_owned(), Some(Integrity::Untrusted), false),
+            ]
         );
     }
 
