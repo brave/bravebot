@@ -7658,3 +7658,25 @@ model keeps a Bedrock account's own schedule from being read off Anthropic's API
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_in_the_schedule_says_so_once_at_the_top_of_the_transcript`
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_definitions_own_model_is_what_the_notice_is_read_for_not_the_saved_pick_it_replaces`
 `verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_not_in_the_schedule_says_nothing_about_one`
+
+<a id="BACKEND-81"></a>
+### BACKEND-81: a streamed chat-completions tool call keeps the id it first carried when a later fragment sends an empty one
+
+A streamed reply from Brave's endpoint or from a gateway speaking the OpenAI-compatible protocol
+splits one tool call across fragments that name the call's index. Fragments with the same index are
+one call, in the order the indexes give, and their argument pieces are joined in the order they
+arrive. The call's id is the last non-empty `id` any of its fragments carried: a later fragment
+with a non-empty `id` replaces the one collected, and a later fragment with an empty `id` leaves it
+as it was. A call whose fragments carried no non-empty `id` has none.
+
+**Why.** Some compatible gateways repeat the call's `id` on later fragments as an empty string. Taken
+as sent, that blanks the id the first fragment carried, and the finished call can no longer be
+paired with its result. The only property of the id read here is whether it is empty, which decides
+whether the stored id is replaced and nothing else: no route, label, effect or tool is chosen from
+it, and the id's characters are never compared or searched. The rule of [LABEL-5](labels.md#LABEL-5)
+refuses a decision taken from untrusted content, and this is a bounded fact about the field (empty or
+not) that only keeps a stored value from being blanked.
+
+`verified-by: bravebot_aichat::protocol::an_empty_id_on_a_later_fragment_keeps_the_collected_id`
+`verified-by: bravebot_aichat::protocol::tool_call_fragments_are_reassembled`
+`verified-by: bravebot_aichat::protocol::concurrent_tool_calls_are_kept_separate_and_ordered`

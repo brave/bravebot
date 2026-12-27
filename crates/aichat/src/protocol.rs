@@ -1601,7 +1601,11 @@ impl StreamAccumulator {
                         &mut self.calls.last_mut().expect("just pushed").1
                     }
                 };
-                if let Some(id) = fragment.id {
+                // A gateway may repeat the id on a later fragment, and some send it empty. An
+                // empty id names nothing, so it never replaces one already collected.
+                if let Some(id) = fragment.id
+                    && !id.is_empty()
+                {
                     call.id = Some(id);
                 }
                 if fragment.extra_content.is_some() {
@@ -2538,6 +2542,30 @@ mod tests {
             assert_eq!(calls[0].function.name, "read_file");
             assert_eq!(calls[0].id.as_deref(), Some("call_1"));
             assert_eq!(calls[0].arguments().expect("parses")["path"], "a.rs");
+        }
+
+        /// A gateway that repeats the id empty on a later fragment must not blank the one it sent
+        /// first, or the finished call cannot be matched with its result. A later non-empty id
+        /// still replaces an earlier one, as before.
+        #[test]
+        fn an_empty_id_on_a_later_fragment_keeps_the_collected_id() {
+            let mut acc = StreamAccumulator::new();
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{\"pa"}}]}}]}"#,
+            ));
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"","function":{"arguments":"th\":\"a.rs\"}"}}]}}]}"#,
+            ));
+
+            let calls = acc.tool_calls();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].id.as_deref(), Some("call_1"));
+            assert_eq!(calls[0].arguments().expect("parses")["path"], "a.rs");
+
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2"}]}}]}"#,
+            ));
+            assert_eq!(acc.tool_calls()[0].id.as_deref(), Some("call_2"));
         }
 
         /// Several calls in one round are kept apart by index and come back in that order.
