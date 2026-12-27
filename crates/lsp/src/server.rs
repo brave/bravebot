@@ -622,6 +622,27 @@ fn narrow(path: &Path) {
     }
 }
 
+/// Whether a message is a server beginning a piece of progress work.
+///
+/// Read from the method, from a token that is a string or a number as the protocol says, and from
+/// `kind`, which is one of the protocol's own. Nothing a file or a server wrote in prose is read.
+/// LSP-7 uses it to allow one renewed bounded wait after a timeout.
+pub fn says_progress_began(message: &Value) -> bool {
+    if message.get("method").and_then(Value::as_str) != Some("$/progress") {
+        return false;
+    }
+    let Some(params) = message.get("params") else {
+        return false;
+    };
+    let token = params.get("token");
+    token.is_some_and(|token| token.is_string() || token.is_number())
+        && params
+            .get("value")
+            .and_then(|value| value.get("kind"))
+            .and_then(Value::as_str)
+            == Some("begin")
+}
+
 /// Whether a message is a server saying its initial index is built.
 ///
 /// Read from the shape of a progress notification, never from prose: what is looked at is whether
@@ -755,11 +776,17 @@ pub struct Server {
     began_work: bool,
     /// Whether a declared server sent the end token a server from the table is known by.
     told_finished: bool,
-    /// Whether a declared server was already waited on for the whole bound.
+    /// Whether the server was already waited on for the whole bound, whichever kind it is.
     ///
-    /// A server that reports no progress never settles, and waiting out [`MAX_INDEX_WAIT`] on every
-    /// question would make each one that slow. It is waited on once and answers partial after.
+    /// A server that reports no progress, or none this crate recognises as its index being built,
+    /// never settles, and waiting out [`MAX_INDEX_WAIT`] on every question would make each one that
+    /// slow. It is waited on once and answers partial after. One structurally valid `begin` after
+    /// that clears it once, see [`Server::renewed`].
     waited: bool,
+    /// Whether the bounded wait ended with the index still unsettled.
+    timed_out: bool,
+    /// Whether the one renewed wait LSP-7 allows after a timeout was already given.
+    renewed: bool,
     /// The version last sent for each document the server has been told about, by URI.
     ///
     /// A document already open is changed rather than opened again, which a server may ignore, so
@@ -1031,6 +1058,8 @@ impl Server {
             began_work: false,
             told_finished: false,
             waited: false,
+            timed_out: false,
+            renewed: false,
             opened: HashMap::new(),
         };
         server.initialize()?;
@@ -1355,6 +1384,28 @@ impl Server {
             self.told_finished |= says_indexing_finished(message);
             self.note_declared_progress(message);
         }
+        // LSP-7: a new episode of work after the bounded wait was spent earns one more wait, once.
+        // Read from the method, the token's presence and `kind`, which are protocol structure.
+        if self.waited
+            && self.timed_out
+            && !self.renewed
+            && !self.indexed
+            && says_progress_began(message)
+        {
+            self.waited = false;
+            self.timed_out = false;
+            self.renewed = true;
+        }
+    }
+
+    /// Take what is already queued through [`Server::note_progress`], waiting for nothing.
+    ///
+    /// A completion queued after a timed-out wait settles the index before an answer says whether it
+    /// is partial.
+    fn note_queued_progress(&mut self) {
+        while let Ok(Some(message)) = self.next_message(Duration::ZERO) {
+            self.note_progress(&message);
+        }
     }
 
     /// Settle a declared server from the shape of its progress notifications.
@@ -1400,10 +1451,18 @@ impl Server {
     }
 
     fn settle_for(&mut self, bound: Duration) {
+        self.note_queued_progress();
         if self.indexed || self.waited {
             return;
         }
-        self.waited = matches!(self.served, Served::Declared(_));
+        self.wait_for_index(bound);
+        // Recorded for every kind of server once the wait is over, so a begin that arrives during
+        // the wait is part of it and not a renewal of it.
+        self.waited = true;
+        self.timed_out = !self.indexed;
+    }
+
+    fn wait_for_index(&mut self, bound: Duration) {
         let deadline = Instant::now() + bound;
         while !self.indexed {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -5647,6 +5706,308 @@ done
             "work begun after settling makes the answer partial"
         );
         assert!(!server.is_indexed());
+    }
+
+    /// A built-in language server whose index the client has no recognised completion for, steered
+    /// by files beside it (it runs in the workspace): `settled` makes it report the index built as
+    /// it starts, `begin` makes a definition request begin a piece of progress work before it
+    /// answers, `begin_after_answer` sends that begin in the same write as the answer so it is
+    /// queued behind it, and `end_after_answer` does the same with the end rust-analyzer's last
+    /// indexing pass sends.
+    #[cfg(unix)]
+    const UNSETTLED_BUILTIN_SERVER: &str = r#"#!/bin/sh
+reply() {
+  printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}
+begin='{"jsonrpc":"2.0","method":"$/progress","params":{"token":"later","value":{"kind":"begin"}}}'
+end='{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}'
+while IFS= read -r header; do
+  case "$header" in
+    Content-Length:*) length=$(printf '%s' "$header" | tr -cd '0-9') ;;
+    *) continue ;;
+  esac
+  IFS= read -r _blank
+  body=$(dd bs=1 count="$length" 2>/dev/null)
+  id=$(printf '%s' "$body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$body" in
+    *'"initialize"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{}}}"
+      if [ -e settled ]; then reply "$end"; fi
+      ;;
+    *'"textDocument/definition"'*)
+      if [ -e begin ]; then reply "$begin"; fi
+      answer="{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}"
+      if [ -e begin_after_answer ]; then
+        printf 'Content-Length: %s\r\n\r\n%sContent-Length: %s\r\n\r\n%s' "${#answer}" "$answer" "${#begin}" "$begin"
+      elif [ -e end_after_answer ]; then
+        printf 'Content-Length: %s\r\n\r\n%sContent-Length: %s\r\n\r\n%s' "${#answer}" "$answer" "${#end}" "$end"
+      else
+        reply "$answer"
+      fi
+      ;;
+    *'"shutdown"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}"
+      ;;
+    *'"exit"'*)
+      exit 0
+      ;;
+  esac
+done
+"#;
+
+    #[cfg(unix)]
+    const BUILTIN_WITHOUT_COMPLETION: &str = "bravebot-lsp-builtin-without-completion";
+
+    /// A built-in Rust server running [`UNSETTLED_BUILTIN_SERVER`], and the file it is asked about.
+    #[cfg(unix)]
+    fn a_launched_builtin_server(scratch: &Path, controls: &[&str]) -> (Server, PathBuf) {
+        for control in controls {
+            std::fs::write(scratch.join(control), "").expect("write a control file");
+        }
+        let server = Server::launch(
+            Language::Rust,
+            &scratch.join("server"),
+            scratch,
+            &scratch.join("cache"),
+            &[],
+        )
+        .expect("the built-in server starts");
+        (server, scratch.join("src").join("a.rs"))
+    }
+
+    /// Send a definition request without going through [`Server::ask`], so no wait for the index
+    /// comes with it and the progress the server sends is read as it is in the middle of a question.
+    #[cfg(unix)]
+    fn send_a_definition_request(server: &mut Server, file: &Path) {
+        let uri = path_to_uri(&file.to_string_lossy());
+        server
+            .send_request(
+                "textDocument/definition",
+                Some(position_params(&uri, 1, 1)),
+                Duration::from_secs(10),
+            )
+            .expect("the server answers");
+    }
+
+    /// Report each message once the reader has queued it, so a message sent after an answer is
+    /// certainly waiting in the channel when the receiver gets its signal.
+    #[cfg(unix)]
+    fn relay_queued_messages(server: &mut Server) -> std::sync::mpsc::Receiver<()> {
+        let (relayed, incoming) = std::sync::mpsc::channel();
+        let (queued, signal) = std::sync::mpsc::channel();
+        let reader = std::mem::replace(&mut server.incoming, incoming);
+        std::thread::spawn(move || {
+            for message in reader {
+                if relayed.send(message).is_err() {
+                    return;
+                }
+                let _ = queued.send(());
+            }
+        });
+        signal
+    }
+
+    /// LSP-7: a built-in server whose completion is not recognised is waited on for the bound once,
+    /// as a declared one is. Every answer after that is partial and none waits again.
+    ///
+    /// Rejects: recording the consumed wait for declared servers only, which makes each later
+    /// question wait the whole of [`MAX_INDEX_WAIT`] again.
+    #[cfg(unix)]
+    #[test]
+    fn a_builtin_server_with_no_recognised_completion_is_waited_on_once() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &[]);
+        let file = file.to_str().expect("a utf-8 path");
+
+        let bound = Duration::from_millis(500);
+        let waiting = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            waiting.elapsed() >= bound,
+            "the first wait lasts the whole bound"
+        );
+        assert!(!server.is_indexed(), "no completion was ever reported");
+
+        let asking = Instant::now();
+        let answer = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(
+            asking.elapsed() < MAX_INDEX_WAIT / 2,
+            "a question after the one wait does not wait the bound again"
+        );
+        assert!(answer.partial, "a server that never settled says so");
+    }
+
+    /// LSP-7: a structurally valid `begin` after the bounded wait was spent permits one further
+    /// bounded wait, whether it arrives in the middle of a question or is queued behind an answer,
+    /// and no second one.
+    ///
+    /// Rejects: no renewal at all, a renewal that needs the begin to be read mid-question and so
+    /// misses a queued one, and a renewal that every later begin earns again.
+    #[cfg(unix)]
+    #[test]
+    fn a_valid_begin_after_the_wait_permits_one_renewed_wait() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &[]);
+        let bound = Duration::from_millis(600);
+        server.settle_for(bound);
+
+        // A begin read in the middle of a question.
+        std::fs::write(scratch.join("begin"), "").expect("write a control file");
+        send_a_definition_request(&mut server, &file);
+        std::fs::remove_file(scratch.join("begin")).expect("remove a control file");
+        let renewed = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            renewed.elapsed() >= bound,
+            "a begin after the timeout permits another wait"
+        );
+
+        // The renewal is spent: a further begin, mid-question or queued, earns nothing.
+        std::fs::write(scratch.join("begin_after_answer"), "").expect("write a control file");
+        let queued = relay_queued_messages(&mut server);
+        send_a_definition_request(&mut server, &file);
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer was queued");
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the begin behind it was queued");
+        let again = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            again.elapsed() < bound / 2,
+            "only one renewed wait is allowed"
+        );
+    }
+
+    /// LSP-7: a begin queued behind an answer is read before the wait is decided, so the renewal
+    /// does not depend on a later question having read it.
+    ///
+    /// Rejects: a settle that returns on a spent wait without reading what is already queued.
+    #[cfg(unix)]
+    #[test]
+    fn a_begin_queued_after_the_timeout_permits_the_renewed_wait() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &["begin_after_answer"]);
+        let bound = Duration::from_millis(600);
+        server.settle_for(bound);
+
+        let queued = relay_queued_messages(&mut server);
+        send_a_definition_request(&mut server, &file);
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer was queued");
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the begin behind it was queued");
+        let renewed = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            renewed.elapsed() >= bound,
+            "the queued begin permits another wait"
+        );
+    }
+
+    /// LSP-7: a completion that arrives after the timeout is processed before the answer is marked,
+    /// so the answer is not partial and nothing waits.
+    ///
+    /// Rejects: marking the answer from the state at the timeout.
+    #[cfg(unix)]
+    #[test]
+    fn a_completion_queued_after_the_timeout_makes_the_answer_complete() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &["end_after_answer"]);
+        server.settle_for(Duration::from_millis(300));
+        assert!(!server.is_indexed());
+
+        let queued = relay_queued_messages(&mut server);
+        send_a_definition_request(&mut server, &file);
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer was queued");
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the completion behind it was queued");
+        let file = file.to_str().expect("a utf-8 path");
+        let asking = Instant::now();
+        let answer = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(asking.elapsed() < MAX_INDEX_WAIT / 2);
+        assert!(!answer.partial, "the completion settled the index");
+    }
+
+    /// LSP-7: a built-in server that reports its index built is not waited on and its answers make
+    /// no partial claim.
+    ///
+    /// Rejects: recording a consumed wait that marks a settled server partial.
+    #[cfg(unix)]
+    #[test]
+    fn a_settled_builtin_server_answers_without_waiting_or_a_partial_claim() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_WITHOUT_COMPLETION);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &["settled"]);
+        let file = file.to_str().expect("a utf-8 path");
+
+        let asking = Instant::now();
+        let answer = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(asking.elapsed() < MAX_INDEX_WAIT / 2);
+        assert!(!answer.partial, "its index was reported built");
+        assert!(server.is_indexed());
+    }
+
+    /// LSP-7: only a progress notification with a string or numeric token and the protocol's own
+    /// `begin` kind begins work.
+    #[test]
+    fn only_a_well_formed_progress_begin_begins_work() {
+        let progress = |method: &str, token: Value, kind: &str| {
+            serde_json::json!({
+                "method": method,
+                "params": { "token": token, "value": { "kind": kind } }
+            })
+        };
+        assert!(says_progress_began(&progress(
+            "$/progress",
+            "t".into(),
+            "begin"
+        )));
+        assert!(says_progress_began(&progress(
+            "$/progress",
+            7.into(),
+            "begin"
+        )));
+        assert!(!says_progress_began(&progress(
+            "$/progress",
+            "t".into(),
+            "report"
+        )));
+        assert!(!says_progress_began(&progress(
+            "$/progress",
+            "t".into(),
+            "end"
+        )));
+        assert!(!says_progress_began(&progress(
+            "window/logMessage",
+            "t".into(),
+            "begin"
+        )));
+        assert!(!says_progress_began(&progress(
+            "$/progress",
+            Value::Null,
+            "begin"
+        )));
+        assert!(!says_progress_began(&serde_json::json!({
+            "method": "$/progress",
+            "params": { "value": { "kind": "begin" } }
+        })));
     }
 
     #[cfg(unix)]
