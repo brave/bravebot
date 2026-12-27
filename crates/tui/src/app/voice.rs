@@ -10,8 +10,8 @@
 //!   hands the resulting summary back to the voice session to speak aloud.
 
 use crate::command_table::{
-    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_PROVIDER, VOICE_STATUS, VOICE_TALK,
-    VOICE_VOICE, VOICE_VOICES,
+    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_OUTPUT, VOICE_PROVIDER, VOICE_STATUS,
+    VOICE_TALK, VOICE_VOICE, VOICE_VOICES,
 };
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
@@ -210,7 +210,7 @@ fn ready_voice_task(
     }
 }
 
-/// Handle `/voice [on | off | mute | status | provider | model | voice | voices]`.
+/// Handle `/voice [on | off | mute | status | provider | model | voice | voices | output]`.
 pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argument: &str) {
     let argument = argument.trim();
     let (first, value) = argument
@@ -228,6 +228,7 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
                 value,
             );
         }
+        VOICE_OUTPUT => choose_output(session, value),
         "" => toggle_voice(session, config),
         VOICE_ON => {
             if session.voice_handle().is_some() {
@@ -256,6 +257,33 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
                 .push(Entry::system(t!(voice_unknown_option, option = other)));
         }
     }
+}
+
+/// Handle `/voice output [audio | text]`: list the modalities, or keep a choice for the next voice
+/// start. The word is checked here so a misspelling is refused with the list.
+fn choose_output(session: &mut Session, value: &str) {
+    let line = if value.is_empty() {
+        let names: Vec<&str> = bravebot_voice::config::OutputModality::ALL
+            .iter()
+            .map(|modality| modality.word())
+            .collect();
+        t!(voice_outputs_listed, outputs = names.join(", "))
+    } else {
+        match bravebot_voice::config::OutputModality::parse(value) {
+            Some(modality) => {
+                let word = modality.word().to_string();
+                session.choose_voice(|chosen| chosen.output_modality = Some(word.clone()));
+                t!(voice_choice_set, setting = VOICE_OUTPUT, value = word)
+            }
+            None => t!(
+                voice_choice_refused,
+                error = bravebot_voice::config::VoiceConfigError::UnknownOutputModality {
+                    name: value.to_string()
+                }
+            ),
+        }
+    };
+    session.transcript.push(Entry::system(line));
 }
 
 /// Handle `/voice provider`, `model`, `voice` and `voices`: list what can be chosen, or keep a
@@ -1278,6 +1306,7 @@ mod tests {
             noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            output_modality: bravebot_voice::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
         }
@@ -2169,6 +2198,28 @@ mod tests {
         assert_eq!(
             session.voice_chosen().provider.as_deref(),
             Some("openai-realtime")
+        );
+    }
+
+    /// `/voice output text` keeps the choice, a bare `/voice output` lists the words, and a word that
+    /// is not a modality is refused and keeps nothing.
+    ///
+    /// Rejects a handler that stores the word unchecked, which fails only at the next start.
+    #[test]
+    fn voice_output_keeps_a_modality_and_refuses_another_word() {
+        let mut session = test_session();
+        choose_output(&mut session, "");
+        assert!(
+            system_lines(&session)
+                .iter()
+                .any(|l| l.contains("audio, text"))
+        );
+        choose_output(&mut session, " Speech");
+        assert!(session.voice_chosen().is_empty());
+        choose_output(&mut session, " TEXT ");
+        assert_eq!(
+            session.voice_chosen().output_modality.as_deref(),
+            Some("text")
         );
     }
 

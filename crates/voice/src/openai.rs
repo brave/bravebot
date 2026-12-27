@@ -7,7 +7,7 @@
 //! Exposes a single `run_task` tool to the voice model so all actual workspace/tool execution
 //! remains in bravebot's existing planner and driver.
 
-use crate::config::{NoiseReduction, PLAIN_WS_PREFIX, VadMode, VoiceConfig};
+use crate::config::{NoiseReduction, OutputModality, PLAIN_WS_PREFIX, VadMode, VoiceConfig};
 use crate::provider::{ClientCommand, ContextRole, ProviderEvent, VoiceError, VoiceProvider};
 use crate::queue::{Lane, PushError, Queue};
 use base64::Engine as _;
@@ -505,11 +505,15 @@ pub fn build_session_update(config: &VoiceConfig) -> Value {
         }),
         VadMode::Manual => Value::Null,
     };
+    let modalities = match config.output_modality {
+        OutputModality::Audio => json!(["audio"]),
+        OutputModality::Text => json!(["text"]),
+    };
     json!({
         "type": "session.update",
         "session": {
             "type": "realtime",
-            "output_modalities": ["audio"],
+            "output_modalities": modalities,
             "instructions": config.instructions,
             "audio": {
                 "input": {
@@ -730,6 +734,28 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
+        "response.output_text.delta" => {
+            let delta = field_str(&value, "delta").to_string();
+            if delta.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(ProviderEvent::AssistantTextDelta {
+                    response_id: field_str(&value, "response_id").to_string(),
+                    delta,
+                }))
+            }
+        }
+        "response.output_text.done" => {
+            let text = field_str(&value, "text").trim().to_string();
+            if text.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(ProviderEvent::AssistantTextDone {
+                    response_id: field_str(&value, "response_id").to_string(),
+                    text,
+                }))
+            }
+        }
         "response.output_audio.delta" => {
             let Some(b64) = value.get("delta").and_then(Value::as_str) else {
                 return Ok(None);
@@ -860,6 +886,7 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
         };
@@ -942,6 +969,7 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
         };
@@ -1227,6 +1255,7 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
         };
@@ -1262,6 +1291,7 @@ mod tests {
             noise_reduction,
             half_duplex: false,
             vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
         }
@@ -1327,6 +1357,41 @@ mod tests {
         assert_eq!(
             encode_client_command(ClientCommand::RequestResponse),
             [json!({"type": "response.create"})]
+        );
+    }
+
+    /// A text-only session update asks for text output alone, and the GA text events are read as
+    /// the reply's text.
+    ///
+    /// Rejects an update that still asks for audio in text-only mode and a parser that ignores
+    /// `response.output_text.*`, which leaves the reply unseen.
+    #[test]
+    fn text_only_asks_for_text_and_reads_the_text_events() {
+        let mut config = echo_config(crate::config::NoiseReduction::NearField);
+        config.output_modality = OutputModality::Text;
+        assert_eq!(
+            build_session_update(&config)["session"]["output_modalities"],
+            json!(["text"])
+        );
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.output_text.delta","response_id":"r","delta":"hi"}"#
+            )
+            .unwrap(),
+            Some(ProviderEvent::AssistantTextDelta {
+                response_id: "r".to_string(),
+                delta: "hi".to_string()
+            })
+        );
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.output_text.done","response_id":"r","text":" hi "}"#
+            )
+            .unwrap(),
+            Some(ProviderEvent::AssistantTextDone {
+                response_id: "r".to_string(),
+                text: "hi".to_string()
+            })
         );
     }
 

@@ -2673,11 +2673,17 @@ a `manual` session says to press `F9`.
 `inputDevice` and `outputDevice` are each a non-blank string naming the microphone and the speaker
 to open, and a blank string, a number or a boolean states none. Unstated, the side uses the system
 default device ([CMD-38](#CMD-38)).
+`outputModality` is a non-blank string, `audio` or `text`, compared without regard to case, and a
+word that is neither is refused with the list before any connection. It defaults to `audio`. With
+`text` the session update asks for text output only, the reply arrives as `response.output_text`
+events and is shown and recorded as a spoken reply is, and no audio the provider sends is queued
+for playback. The audio devices are still opened, and the microphone is sent as the other settings
+decide. `/voice output [audio | text]` keeps a choice for the next start, and a bare `/voice output`
+lists the words.
 Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
 voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
 `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
-default. `noiseReduction`, `halfDuplex`, `vadMode`, `inputDevice` and `outputDevice` have no variable and no
-`/voice` word, and are read from
+default. `noiseReduction`, `halfDuplex`, `vadMode`, `outputModality`, `inputDevice` and `outputDevice` have no variable, and `/voice output` is the only one with a `/voice` word. The others are read from
 the block only. A project or local settings file naming the block is ignored and reported
 ([BACKEND-24](backends.md#BACKEND-24)).
 
@@ -2691,7 +2697,7 @@ send a key to a host it does not belong to. A voice session starts the provider 
 names, and the match that does so has no arm for a provider the build does not connect.
 
 The session update sent and the server events read are the GA shape of the Realtime API. An event the
-beta API named (`response.audio.delta`, `response.audio.done` and the beta transcript events) is not read.
+beta API named (`response.audio.delta`, `response.audio.done` and the beta transcript events) is not read. The text events `response.output_text.delta` and `.done` are read as the reply's text.
 
 **Why.** The endpoint is where the credential goes and the model hears the microphone, so a checkout
 that arrives with a clone cannot choose them. A choice that is checked when it is made, and again at
@@ -2733,6 +2739,11 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
 `verified-by: bravebot_config::voice::the_echo_keys_are_read_as_a_word_and_a_real_boolean`
 `verified-by: bravebot_config::voice::the_device_keys_are_read_as_non_blank_names`
+`verified-by: bravebot_config::voice::the_output_modality_key_is_read_as_a_word`
+`verified-by: bravebot_voice::config::output_modality_defaults_to_audio_and_a_choice_beats_the_file`
+`verified-by: bravebot_voice::openai::text_only_asks_for_text_and_reads_the_text_events`
+`verified-by: bravebot_voice::session::a_text_only_session_shows_text_and_plays_no_audio`
+`verified-by: bravebot_tui::app::voice::voice_output_keeps_a_modality_and_refuses_another_word`
 `verified-by: bravebot_voice::config::echo_settings_default_to_noise_reduction_on_and_half_duplex_off`
 `verified-by: bravebot_voice::config::device_names_reach_the_configuration_for_their_own_side`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`

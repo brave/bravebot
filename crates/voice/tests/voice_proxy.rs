@@ -89,6 +89,7 @@ fn a_ws_voice_connection_sends_nothing_to_a_configured_proxy() {
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
         vad_mode: Default::default(),
+        output_modality: bravebot_voice::config::OutputModality::Audio,
         input_device: None,
         output_device: None,
     };
