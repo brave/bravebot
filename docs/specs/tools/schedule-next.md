@@ -195,4 +195,4 @@ endings [LOOP-11](../loop.md#LOOP-11) lists.
 ([SCHED-1](#SCHED-1)). A stop rule fed by the evidence would put test output and patches in that
 decision.
 
-`verified-by: bravebot_agent::loop_saturation_benchmark::recording_the_evidence_ends_no_loop_the_planner_did_not_end`
+`verified-by: by-construction (nothing in the tick path or in this tool's code calls crates/agent/src/saturation.rs yet, and that module imports nothing from repeat.rs or tools.rs, so no figure it holds reaches this tool; the day a tick records evidence, a test must drive that path and compare the tick ends and this tool's results with and without it)`

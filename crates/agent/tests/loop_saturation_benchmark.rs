@@ -1,16 +1,14 @@
 //! A scripted loop with a known improvement ceiling, and the evidence it leaves (LOOP-19).
 //!
-//! The fixture is a self-paced loop of eight ticks. The first three each change a file and end
-//! with a passing program, so the ceiling is tick 3. Ticks 4 to 7 change nothing, run a program
-//! that passes and spend tokens, and the planner asks for another look each time. Tick 8 sends
-//! `schedule_next(stop: true)`. The assertions are about what the evidence shows after the ceiling
-//! and that recording it does not move a single end of a tick.
+//! The fixture is a loop of eight ticks. The first three each change a file and end with a passing
+//! program, so the ceiling is tick 3. Ticks 4 to 8 change nothing, run a program that passes and
+//! spend tokens. The assertions are about what the evidence shows after the ceiling. Nothing in the
+//! tick path records evidence yet, so no test here claims that recording ends no loop.
 
 #[path = "../test-support/mock_model.rs"]
 mod mock_model;
 
 use bravebot_agent::outcome::Work;
-use bravebot_agent::repeat::{Loops, Pacing, Request, Running, TickEnd, Wakeup};
 use bravebot_agent::saturation::{self, Check, Ledger, TickEvidence};
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::event::{Event, RecordingSink};
@@ -32,35 +30,11 @@ fn work_of(tick: usize) -> Work {
     work
 }
 
-fn request() -> Request {
-    Request {
-        pacing: Pacing::SelfPaced,
-        prompt: "improve it".to_string(),
-        adjusted: None,
-    }
-}
-
-/// Runs the eight ticks through a real `Loops`, recording each into `ledger` where one is given,
-/// and returns how each tick ended.
-fn drive(mut ledger: Option<(&mut Ledger, &mut RecordingSink)>) -> Vec<TickEnd> {
-    let now = std::time::Instant::now();
-    let mut loops: Loops = Loops::default();
-    let number = loops.start(Running::begin(request()));
-    let mut ends = Vec::new();
+/// Records the eight ticks of the fixture into `ledger` and `sink`.
+fn drive(ledger: &mut Ledger, sink: &mut RecordingSink) {
     for tick in 1..=8 {
-        loops.get_mut(number).map(Running::dispatching);
-        if let Some((ledger, sink)) = ledger.as_mut() {
-            let evidence = TickEvidence::of_turn(number, tick, TOKENS, work_of(tick));
-            ledger.record(*sink, evidence);
-        }
-        let wakeup = if tick == 8 {
-            Wakeup::finished(false)
-        } else {
-            Wakeup::asked(60, false)
-        };
-        ends.push(loops.tick_ended(Some(wakeup), now));
+        ledger.record(sink, TickEvidence::of_turn(1, tick, TOKENS, work_of(tick)));
     }
-    ends
 }
 
 /// The report of the fixture counts three accepted edits in all and none after the ceiling, and
@@ -69,7 +43,7 @@ fn drive(mut ledger: Option<(&mut Ledger, &mut RecordingSink)>) -> Vec<TickEnd> 
 #[test]
 fn a_loop_past_its_ceiling_shows_its_spend_and_no_accepted_edit() {
     let (mut ledger, mut sink) = (Ledger::default(), RecordingSink::new());
-    drive(Some((&mut ledger, &mut sink)));
+    drive(&mut ledger, &mut sink);
     let summary = ledger.summary(CEILING);
 
     assert_eq!((summary.whole.ticks, summary.whole.accepted_edits), (8, 3));
@@ -84,31 +58,12 @@ fn a_loop_past_its_ceiling_shows_its_spend_and_no_accepted_edit() {
     );
 }
 
-/// The ticks end the same way with the evidence recorded as without it: seven go on and the
-/// eighth ends on the turn's own stop. A wrong implementation that ends the loop once edits stop
-/// arriving ends it at tick 4.
-#[test]
-fn recording_the_evidence_ends_no_loop_the_planner_did_not_end() {
-    let bare = drive(None);
-    let (mut ledger, mut sink) = (Ledger::default(), RecordingSink::new());
-    let recorded = drive(Some((&mut ledger, &mut sink)));
-
-    assert_eq!(bare, recorded);
-    assert!(
-        recorded[..7]
-            .iter()
-            .all(|end| matches!(end, TickEnd::GoesOn(_))),
-        "a tick ended the loop before the planner's stop: {recorded:?}"
-    );
-    assert!(matches!(recorded[7], TickEnd::Ended { .. }));
-}
-
 /// Each tick puts one `loop_evidence` event in the trail, carrying the figures and the label the
 /// driver gave them. A wrong implementation that records nothing leaves the trail without them.
 #[test]
 fn each_tick_leaves_one_labelled_event_in_the_trail() {
     let (mut ledger, mut sink) = (Ledger::default(), RecordingSink::new());
-    drive(Some((&mut ledger, &mut sink)));
+    drive(&mut ledger, &mut sink);
 
     let details: Vec<&str> = sink
         .events()
@@ -150,7 +105,7 @@ fn the_check_comes_from_the_programs_the_turn_ran() {
 #[test]
 fn the_report_is_one_request_with_no_tools_and_quarantined_text() {
     let (mut ledger, mut trail) = (Ledger::default(), RecordingSink::new());
-    drive(Some((&mut ledger, &mut trail)));
+    drive(&mut ledger, &mut trail);
     let summary = ledger.summary(CEILING);
 
     let (endpoint, received) = serve_sequence(vec![reply_with("The loop kept spending.")]);

@@ -631,10 +631,10 @@ what the driver does next ([LABEL-5](labels.md#LABEL-5)), so this only measures.
 from progress evidence is not built.
 
 `verified-by: bravebot_agent::loop_saturation_benchmark::a_loop_past_its_ceiling_shows_its_spend_and_no_accepted_edit`
-`verified-by: bravebot_agent::loop_saturation_benchmark::recording_the_evidence_ends_no_loop_the_planner_did_not_end`
 `verified-by: bravebot_agent::loop_saturation_benchmark::each_tick_leaves_one_labelled_event_in_the_trail`
 `verified-by: bravebot_agent::loop_saturation_benchmark::the_check_comes_from_the_programs_the_turn_ran`
 `verified-by: bravebot_agent::loop_saturation_benchmark::the_report_is_one_request_with_no_tools_and_quarantined_text`
+`verified-by: by-construction (nothing in the tick path calls crates/agent/src/saturation.rs yet, and that module imports nothing from repeat.rs, so no figure it holds can reach what ends or paces a loop; the day a tick records evidence, a test must drive that path and compare the tick ends with and without it)`
 
 ## Known costs
 
