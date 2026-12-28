@@ -457,7 +457,8 @@ fn is_python(name: &str) -> bool {
 }
 
 /// The index of the word a step runs, past the wrappers that start another program: `env` with its
-/// options and `NAME=value` words, `direnv exec <directory>`, `command` and `nohup`.
+/// options and `NAME=value` words, `direnv exec <directory>`, `command`, `nohup`, and the wrappers
+/// the permission table reads with their options (`timeout`, `time`, `nice` and `stdbuf`).
 fn past_wrappers(words: &[&str]) -> Option<usize> {
     let mut at = 0;
     loop {
@@ -477,7 +478,16 @@ fn past_wrappers(words: &[&str]) -> Option<usize> {
             }
             "direnv" if words.get(at + 1) == Some(&"exec") => at += 3,
             "command" | "nohup" => at += 1,
-            _ => return Some(at),
+            program => {
+                // `timeout`, `time`, `nice` and `stdbuf` are read by the table the permission
+                // rules use, so the options and operands each takes are listed in one place.
+                let mut argv: Vec<&str> = words[at..].to_vec();
+                argv[0] = program;
+                match bravebot_core::permissions::wrapped_commands(&argv).first() {
+                    Some(inner) => at = words.len() - inner.len(),
+                    None => return Some(at),
+                }
+            }
         }
     }
 }
@@ -1343,6 +1353,26 @@ mod tests {
                 "direnv exec . python3 agents/skills/pr-fix/pr-fix.py ci 4376",
                 "brave/bravebot#4376 PullRequest named=true",
             ),
+            (
+                "timeout 60 gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "nice -n 5 gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "time -p gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "stdbuf -oL gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "timeout -s KILL 60 python3 pr-fix.py ci 4376",
+                "brave/bravebot#4376 PullRequest named=true",
+            ),
         ] {
             assert_eq!(command(line, None), [want], "{line}");
         }
@@ -1535,6 +1565,8 @@ mod tests {
             "python3 -m pr-fix.py open 1",
             "python3 other.py pr-fix.py open 1",
             "git log --grep gh pr create",
+            "timeout 60 echo gh pr create",
+            "nice git commit -m 'gh pr create'",
             "gh pr view 5 --title 'gh pr create'",
             "gh pr create --help && git commit -m 'gh pr create'",
         ] {
@@ -1569,6 +1601,14 @@ mod tests {
                 LinkKind::PullRequest,
             ),
             ("GH_TOKEN=\"$(cat t)\" gh pr create", LinkKind::PullRequest),
+            ("timeout 60 gh pr create", LinkKind::PullRequest),
+            ("nice gh issue create --title x", LinkKind::Issue),
+            ("time -p gh pr create", LinkKind::PullRequest),
+            ("stdbuf -oL gh pr create", LinkKind::PullRequest),
+            (
+                "timeout -k 5 60 python3 pr-fix.py open 3628",
+                LinkKind::PullRequest,
+            ),
         ] {
             assert_eq!(creation_in_command(line), Some(kind), "{line:?}");
         }

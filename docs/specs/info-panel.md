@@ -677,7 +677,9 @@ of the command, and otherwise from the repository of
 the session's own pull request link, or failing that its issue link, when that is a GitHub address.
 The command is read as `run` reads it, so a quote is respected and a quoted `;`, `|` or `&` does not
 end a step. `gh` and `pr-fix.py` count only as the program of a step: after the `NAME=value` words in
-front of it and after `env`, `direnv exec <directory>`, `command` and `nohup`, and a `pr-fix.py` also
+front of it and after `env`, `direnv exec <directory>`, `command`, `nohup`, `timeout`, `time`, `nice`
+and `stdbuf` (with the options of those four that the wrapper table of [PERM-20](permissions.md#PERM-20)
+reads), and a `pr-fix.py` also
 as the script that is the first operand of `python` or `python3`. The same words as an argument of
 another program or inside a quoted argument, as in `git commit -m 'runs gh pr view 12'`, name
 nothing. A closing keyword and an address are still read in the text of a quoted argument, since a
@@ -872,8 +874,9 @@ A session whose pull request or issue link is empty takes one from the planner's
 with status 0, makes the session wait for an item of that kind. The script is read by its file name,
 so `pr-fix.py` named by a relative path or by an absolute one, which the scripts print, is the same
 step. The program is read where the command is the program of a step, as in PANEL-16: after the
-`NAME=value` words in front of it and after `env`, `direnv exec <directory>`, `command` and
-`nohup`, and `pr-fix.py` as the first operand of `python` or `python3`. The words `gh pr create`
+`NAME=value` words in front of it and after `env`, `direnv exec <directory>`, `command`, `nohup`,
+`timeout`, `time`, `nice` and `stdbuf` (with the options the wrapper table of
+[PERM-20](permissions.md#PERM-20) reads), and `pr-fix.py` as the first operand of `python` or `python3`. The words `gh pr create`
 inside a quoted argument, such as a commit message or an `echo`, or as an argument of another
 program, are not a creation, and the session waits for nothing and the result is not given the
 sentence below. A command that `run` would refuse never ran and is not a creation. The first later call whose arguments

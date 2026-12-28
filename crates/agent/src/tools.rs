@@ -5382,8 +5382,9 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 Produced::new(encoded, shown_path, format!("{media}, {bytes} bytes"))
                     .of_content()
                     .of_a_picture(media, bytes)
-                    // From the name typed alone, as the key of a text read is (READ-8).
-                    .read_as(workspace.window_key(&proposed_path))
+                    // From the name typed alone, as the key of a text read is (READ-8), and from
+                    // the working directory for a relative name, which `/cd` changes.
+                    .read_as(workspace.picture_key(&proposed_path))
             }
             Err(e) => read_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
         });

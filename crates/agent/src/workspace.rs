@@ -5886,6 +5886,21 @@ impl Workspace {
         }
     }
 
+    /// The name a picture or PDF read is recorded under (COMPACT-20): the window key of the name,
+    /// with the working directory in front of a name that is relative to it.
+    ///
+    /// A conversation goes on across `/cd`, and a relative name is another file from another
+    /// directory, so `out.png` read before the move and `out.png` read after it must not share a
+    /// key. A name that reaches outside the working directory already carries its own root.
+    pub(crate) fn picture_key(&self, named: &str) -> String {
+        let key = self.window_key(named);
+        if Path::new(&key).has_root() || key.starts_with('/') {
+            key
+        } else {
+            format!("{}/{key}", self.trust_key(&self.root.to_string_lossy()))
+        }
+    }
+
     /// The name the trust map is asked about for a file a walk of `root` reported as `reported`,
     /// when the call that began the walk typed `typed`.
     ///

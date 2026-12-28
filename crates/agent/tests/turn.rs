@@ -94328,6 +94328,50 @@ fn two_spellings_of_one_name_are_one_picture() {
     assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 1, "{last}");
 }
 
+/// COMPACT-20. A conversation goes on across `/cd`, and `out.png` read from another directory is
+/// another file. Both pictures are sent, since a later read supersedes only a read of the same
+/// file, and the planner has not read the first again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn one_relative_name_read_from_two_directories_is_two_pictures() {
+    let first = Scratch::new("picture-directory-first");
+    let second = Scratch::new("picture-directory-second");
+    std::fs::write(first.path.join("out.png"), a_png()).unwrap();
+    std::fs::write(second.path.join("out.png"), a_png()).unwrap();
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut last = String::new();
+    for directory in [&first, &second] {
+        let workspace = Workspace::new(&directory.path).expect("workspace");
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request("read_file", r#"{"path":"out.png"}"#),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        turn::resume(
+            &config,
+            &egress,
+            &workspace,
+            &Task::new("look at the file"),
+            &mut conversation,
+            &mut bravebot_agent::confirm::Unattended,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("turn runs");
+        last = received.try_iter().last().expect("a request");
+    }
+
+    assert_eq!(last.matches("data:image/png;base64,").count(), 2, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 0, "{last}");
+}
+
 /// COMPACT-20. A PDF is left out as a picture is, and a picture and a PDF with different names
 /// are not taken for one file.
 #[test]

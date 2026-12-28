@@ -655,7 +655,9 @@ name is sent whole. Reads of other names, and a picture or PDF that [VET-4](tool
 attached, are not touched by this paragraph: a vetted file has no name the planner typed, and it is
 left to the step below. What decides it is the name the planner typed, as
 [READ-8](tools/read-file.md#READ-8) keys it (`./a.png` and `a.png` are one name, and a picture and a
-PDF of one name are one file), and the order of the reads. No byte of a file, and no word a file or
+PDF of one name are one file), with the working directory in front of a name that is relative to it,
+since the conversation goes on across `/cd` and the same relative name from another directory is
+another file, and the order of the reads. No byte of a file, and no word a file or
 a provider holds, is looked at. The record is not shortened (COMPACT-6): this leave-out is made in
 assembling the request only.
 
@@ -735,6 +737,7 @@ asking about. A wrong guess costs one request, bounded by the turn's flag.
 `verified-by: bravebot_agent::turn::a_picture_read_six_times_is_sent_once_and_recorded_six_times`
 `verified-by: bravebot_agent::turn::pictures_read_by_two_names_are_both_sent`
 `verified-by: bravebot_agent::turn::two_spellings_of_one_name_are_one_picture`
+`verified-by: bravebot_agent::turn::one_relative_name_read_from_two_directories_is_two_pictures`
 `verified-by: bravebot_agent::turn::a_pdf_read_again_is_left_out_and_a_picture_beside_it_is_not`
 `verified-by: bravebot_agent::conversation::a_picture_read_again_is_left_out_whatever_sits_between_the_reads`
 `verified-by: bravebot_agent::conversation::pictures_of_different_names_and_unnamed_pictures_are_all_sent`

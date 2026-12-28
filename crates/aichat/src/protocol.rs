@@ -3067,6 +3067,10 @@ mod tests {
         assert_eq!(body["messages"][1]["tool_call_id"], "a");
     }
 
+    /// A wire refuses the whole request for a tool name outside its pattern, so the fixed word is
+    /// chosen by exactly this check: a boundary that is too wide sends a name the wire refuses, and
+    /// one that is too narrow replaces a name the wire takes. The samples sit on both sides of each
+    /// limit (64 and 65 characters, `.`, `:`, `/` and a non-ASCII letter).
     #[test]
     fn a_name_is_taken_by_a_wire_only_as_one_to_sixty_four_letters_digits_underscores_and_hyphens()
     {
