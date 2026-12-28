@@ -1199,6 +1199,17 @@ mod tests {
             [pr(4376)]
         );
         assert_eq!(command("pr-fix.py ci 4376 then 4377", None), [pr(4376)]);
+        // A word with one piece that is neither a number nor a pull request address adds none of
+        // its numbers, and an issue address is not a pull request, so it ends the numbers.
+        assert_eq!(command("pr-fix.py ci 4376 4377,abc 4378", None), [pr(4376)]);
+        let after_an_issue = command(
+            "pr-fix.py ci https://github.com/brave/bravebot/issues/9 4377",
+            None,
+        );
+        assert!(
+            after_an_issue.iter().all(|item| !item.contains("#4377")),
+            "{after_an_issue:?}"
+        );
     }
 
     /// PANEL-18. The regression it rejects: a reader that takes any `create` word, that misses the
