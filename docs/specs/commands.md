@@ -2651,7 +2651,7 @@ the reply exists bound what leaves without the program reading the reply.
 <a id="CMD-37"></a>
 ### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
 
-The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds nine keys.
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds ten keys.
 `provider`, `endpoint`, `model` and `voice` are each a non-blank string. `noiseReduction` is a
 non-blank string, one of `near_field`, `far_field` and `off`, compared without regard to case, and a
 word that is none of them is refused with the list before any connection. It defaults to `near_field`.
@@ -2684,8 +2684,8 @@ text that may arrive after the cancel is not recorded again. A response cancelle
 arrived records nothing at the cancel, and its complete text is recorded if it arrives later.
 `/voice output [audio | text]` keeps a choice for the next start, and a bare `/voice output`
 lists the words.
-Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
-voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
+Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model`, `/voice
+voice` or `/voice output`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
 `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
 default. `noiseReduction`, `halfDuplex`, `vadMode`, `outputModality`, `inputDevice` and `outputDevice` have no variable, and `/voice output` is the only one with a `/voice` word. The others are read from
 the block only. A project or local settings file naming the block is ignored and reported
