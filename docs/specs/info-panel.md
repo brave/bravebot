@@ -659,8 +659,11 @@ file. It reads three forms:
   comes first. A `pr-fix.py` step reads differently: its flags come before, between and after its
   pull requests, so it skips the flags it takes (`--wait`, `--use-existing`, `--use-locked`, and
   `--branch`, `--title`, `--body-file`, `--thread`, `--job`, `--target`, `--wait-seconds` with the
-  value each takes) and every number it meets is a pull request. A word that is neither a number
-  nor one of those flags ends the list.
+  value each takes) and every number it meets is a pull request. The steps are `start`, `continue`,
+  `ci`, `comments`, `check`, `push`, `review`, `reply` and `rerun`. Pull requests may be separated
+  by commas, as the script reads them, and a pull request address among them is passed over, since
+  the address is listed on its own. A word that is neither a number, nor a pull request address, nor
+  one of those flags ends the list.
 - The word after `Closes`, `Fixes` or `Resolves` and their other forms, as `#n` or as a full address.
 
 The word `{owner}/{repo}#{n}` is not read, so `src/main.rs#12`, `o/r#5` and `vercel/next.js#5` name

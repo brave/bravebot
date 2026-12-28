@@ -658,7 +658,8 @@ fn the_pull_requests_a_delegates_command_names_are_reported()
 /// pull requests it works on are listed with the session's own.
 ///
 /// The regression it rejects: a delegate seeded with the front end's choice to keep nothing, which
-/// leaves what a delegate works on out of the panel.
+/// leaves what a delegate works on out of the panel, and one seeded without the session's default
+/// repository, which leaves a bare `gh pr view <n>` naming nothing.
 #[test]
 fn the_pull_requests_a_started_delegates_commands_name_reach_the_session()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -680,6 +681,7 @@ fn the_pull_requests_a_started_delegates_commands_name_reach_the_session()
             "FIX-THE-PULL-REQUESTS",
             vec![
                 naming("python3 agents/skills/pr-fix/pr-fix.py ci --wait 4376 4377"),
+                naming("gh pr view 4378"),
                 reply_with("fixed"),
             ],
         ),
@@ -689,7 +691,9 @@ fn the_pull_requests_a_started_delegates_commands_name_reach_the_session()
         &config_for(&endpoint),
         &bravebot_net::Egress::new(),
         &workspace,
-        &Task::new("HAVE-A-DELEGATE-FIX-IT").keeping_links(true),
+        &Task::new("HAVE-A-DELEGATE-FIX-IT")
+            .keeping_links(true)
+            .with_default_repository("brave", "bravebot"),
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut reporter,
         &mut RecordingSink::new(),
@@ -699,7 +703,11 @@ fn the_pull_requests_a_started_delegates_commands_name_reach_the_session()
     assert!(outcome.is_ok());
     assert_eq!(
         shorthands(&reporter.references),
-        ["brave/bravebot#4376", "brave/bravebot#4377"]
+        [
+            "brave/bravebot#4376",
+            "brave/bravebot#4377",
+            "brave/bravebot#4378"
+        ]
     );
     Ok(())
 }

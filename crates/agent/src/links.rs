@@ -301,8 +301,8 @@ const NUMBERED: [&str; 17] = [
 
 /// The `pr-fix.py` steps that take the number of the pull request they work on. `open` is not one:
 /// its number is the issue the pull request closes.
-const PR_FIX_NUMBERED: [&str; 8] = [
-    "start", "continue", "ci", "comments", "check", "push", "review", "reply",
+const PR_FIX_NUMBERED: [&str; 9] = [
+    "start", "continue", "ci", "comments", "check", "push", "review", "reply", "rerun",
 ];
 
 /// The repository `pr-fix.py` works in, which it does not take as an argument.
@@ -324,17 +324,18 @@ const PR_FIX_VALUED: [&str; 7] = [
 
 /// The pull requests a `pr-fix.py` step works on, from the words after the step.
 ///
-/// The script takes its flags before, between and after the numbers, so a flag it knows is skipped
-/// together with the value it takes, and every number met is one pull request. A word that is
-/// neither a number nor a flag the script takes ends the list, so a flag this reader does not know
-/// names nothing after it.
+/// The script takes its flags before, between and after the pull requests, so a flag it knows is
+/// skipped together with the value it takes, and every number met is one pull request. It also
+/// takes several pull requests in one word, separated by commas, and a pull request address in
+/// place of a number, so a word is split at commas and a piece that is a pull request address is
+/// passed over: [`references_in_text`] lists the address itself. A word with a piece that is
+/// neither a number nor a pull request address, and that is not a flag the script takes, ends the
+/// list, so a flag this reader does not know names nothing after it.
 fn pr_fix_numbers(words: &[&str]) -> Vec<u64> {
     let mut numbers = Vec::new();
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
-        if let Some(number) = number_of(word) {
-            numbers.push(number);
-        } else if PR_FIX_VALUED.contains(word) {
+        if PR_FIX_VALUED.contains(word) {
             rest.next();
         } else if PR_FIX_SWITCHES.contains(word)
             || PR_FIX_VALUED.iter().any(|flag| {
@@ -344,7 +345,19 @@ fn pr_fix_numbers(words: &[&str]) -> Vec<u64> {
         {
             continue;
         } else {
-            break;
+            let mut named = Vec::new();
+            for piece in word.split(',').filter(|piece| !piece.is_empty()) {
+                if let Some(number) = number_of(piece) {
+                    named.push(number);
+                } else if reference_in(piece)
+                    .is_some_and(|found| found.kind() == LinkKind::PullRequest)
+                {
+                    continue;
+                } else {
+                    return numbers;
+                }
+            }
+            numbers.extend(named);
         }
     }
     numbers
@@ -1091,7 +1104,7 @@ mod tests {
     #[test]
     fn a_pr_fix_step_names_the_pull_request_it_works_on_and_open_names_none() {
         for step in [
-            "start", "continue", "ci", "comments", "check", "push", "review", "reply",
+            "start", "continue", "ci", "comments", "check", "push", "review", "reply", "rerun",
         ] {
             assert_eq!(
                 command(
@@ -1161,6 +1174,20 @@ mod tests {
             ("pr-fix.py ci --wait 4376 4377", vec![4376, 4377]),
             ("pr-fix.py ci 4376 --wait 4377", vec![4376, 4377]),
             ("pr-fix.py check 4376 --target lint 4377", vec![4376, 4377]),
+            ("pr-fix.py rerun 4376 --job 123", vec![4376]),
+            ("pr-fix.py ci 4376,4377", vec![4376, 4377]),
+            ("pr-fix.py ci 4376,4377,4378 --wait", vec![4376, 4377, 4378]),
+            ("pr-fix.py ci --wait 4376, 4377", vec![4376, 4377]),
+            (
+                "pr-fix.py ci https://github.com/brave/bravebot/pull/4376 4377",
+                vec![4376, 4377],
+            ),
+            // An address is listed with the text the command holds before the numbers are, so it
+            // comes first.
+            (
+                "pr-fix.py ci 4376,https://github.com/brave/bravebot/pull/4377,4378",
+                vec![4377, 4376, 4378],
+            ),
         ] {
             let expected: Vec<String> = numbers.into_iter().map(pr).collect();
             assert_eq!(command(line, None), expected, "{line}");
