@@ -1520,9 +1520,9 @@ fn record_answer<S: Sink>(
 fn attach_vetted_pictures<S: Sink>(
     policy: &mut Policy<'_, S>,
     conversation: &mut Conversation,
-    attached: &mut Vec<bravebot_core::vetting::Attached>,
+    attached: &mut Vec<(bravebot_core::vetting::Attached, Option<String>)>,
 ) {
-    for picture in attached.drain(..) {
+    for (picture, key) in attached.drain(..) {
         let reference = picture.slot().to_string();
         let media = picture.media().to_string();
         let kind = tools::kind_of_file(&media);
@@ -1553,6 +1553,11 @@ fn attach_vetted_pictures<S: Sink>(
             ]),
             Composed::Vetted { reference, media },
         );
+        // Recorded for a read of a name the planner typed, so a later read of the same name leaves
+        // this one out of the request (COMPACT-20).
+        if let Some(key) = key {
+            conversation.picture_read(key);
+        }
     }
 }
 
@@ -6491,7 +6496,7 @@ where
                                 )
                             {
                                 trusted_picture = Some(picture.media().to_string());
-                                attached.push(picture);
+                                attached.push((picture, output.picture_key.clone()));
                             }
                         }
                         // An answer is for one file, however many the processor was given.

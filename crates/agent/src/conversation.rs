@@ -570,6 +570,17 @@ pub struct Conversation {
     /// count covers, so it is sent. Moved where a compaction replaces the messages holding the
     /// media it counted. Not part of a [`Snapshot`], for the reason `masked_before` is not.
     media_dropped: usize,
+    /// Where each picture or PDF a `read_file` of a name the planner typed put in front of it sits in
+    /// `messages`, with the workspace key of that name (COMPACT-20).
+    ///
+    /// The key is made from the typed name alone (READ-8) and compared for equality, so nothing a
+    /// file holds decides which of two reads of one file the request still carries. The messages
+    /// keep every file (COMPACT-6): the request carries [`MEDIA_STUB`] in the place of one whose
+    /// key a later entry repeats. A picture from `vet_content` has no typed name and is not here.
+    /// Positions move where a compaction or an insertion moves the messages. Not part of a
+    /// [`Snapshot`], for the reason `masked_before` is not: a resumed session sends the files
+    /// again until the planner reads one again.
+    read_pictures: Vec<(usize, String)>,
     /// Whether the planner has already been given the count and names of the skills the default
     /// listing leaves out (SKILL-18).
     ///
@@ -741,6 +752,7 @@ impl Conversation {
             opening_end: None,
             masked_before: 0,
             media_dropped: 0,
+            read_pictures: Vec::new(),
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
@@ -949,6 +961,7 @@ impl Conversation {
             0 => 0,
             _ => exchange.iter().take(from).map(media_in).sum(),
         };
+        let superseded = self.superseded_pictures();
         for (index, stored) in exchange.iter().enumerate().skip(from) {
             let message = &stored.message;
             let stub = if self.excerpts_stubbed(index) {
@@ -962,6 +975,11 @@ impl Conversation {
                     let mut stubbed = Message::clone(message);
                     stubbed.content = Content::Text(stub);
                     messages.push((Arc::new(stubbed), Provenance::Driver));
+                }
+                None if held > 0 && superseded.contains(&index) => {
+                    let mut stubbed = Message::clone(message);
+                    stubbed.content = with_all_media_left_out(&message.content);
+                    messages.push((Arc::new(stubbed), stored.provenance()));
                 }
                 None if held > 0 && media_before < self.media_dropped => {
                     let mut stubbed = Message::clone(message);
@@ -1117,6 +1135,33 @@ impl Conversation {
         if let Some(last) = self.messages.len().checked_sub(1) {
             self.reads.record(last, window);
         }
+    }
+
+    /// Record that the message just pushed put a picture or PDF in front of the planner that a
+    /// `read_file` of the name with workspace key `key` read (COMPACT-20).
+    ///
+    /// The key is the planner's own typed name, made without opening the file. A later message
+    /// recorded under the same key replaces this one's media with [`MEDIA_STUB`] in the request.
+    pub fn picture_read(&mut self, key: String) {
+        if let Some(last) = self.messages.len().checked_sub(1) {
+            self.read_pictures.push((last, key));
+        }
+    }
+
+    /// The positions of the messages whose pictures and PDFs a later `read_file` of the same name
+    /// supersedes, so the request carries [`MEDIA_STUB`] for them (COMPACT-20).
+    ///
+    /// Decided from the typed name's key and the order of the reads alone. Nothing a file holds is
+    /// looked at, and a file's type does not enter: a picture and a PDF of one name are one file.
+    fn superseded_pictures(&self) -> std::collections::HashSet<usize> {
+        let mut newer = std::collections::HashSet::new();
+        let mut superseded = std::collections::HashSet::new();
+        for (position, key) in self.read_pictures.iter().rev() {
+            if !newer.insert(key.as_str()) {
+                superseded.insert(*position);
+            }
+        }
+        superseded
     }
 
     /// Record that the message just pushed is the planner's task list, accepted.
@@ -1292,6 +1337,16 @@ impl Conversation {
             self.model_told = self.model_told_before.clone();
         }
         self.messages.drain(mark.0..end);
+        // The same for the pictures a read recorded: those in the opening are gone, and a later
+        // one moves back with the messages after it.
+        let removed_messages = end - mark.0;
+        self.read_pictures
+            .retain(|(position, _)| *position < mark.0 || *position >= end);
+        for (position, _) in &mut self.read_pictures {
+            if *position >= end {
+                *position -= removed_messages;
+            }
+        }
         // The note is said after the opening, so what the drain removed was in front of it.
         if let Some(at) = &mut self.scratch_at
             && *at >= end
@@ -1653,25 +1708,28 @@ impl Conversation {
     /// which changes nothing, so a conversation with no media goes on to COMPACT-14. The
     /// messages keep their media (COMPACT-6): the request carries [`MEDIA_STUB`] in the place of
     /// each part left out, which the next request assembled from this conversation does as well.
+    ///
+    /// A picture or PDF the request already leaves out because a later `read_file` of the same
+    /// name superseded it is not counted as sent, so the refusal step halves what remains.
     pub fn leave_out_older_media(&mut self) -> Option<usize> {
-        let before_the_request: usize = self.messages
-            [..self.retrieval_cut.min(self.messages.len())]
-            .iter()
-            .map(media_in)
-            .sum();
-        let in_the_request: usize = self.messages[self.retrieval_cut.min(self.messages.len())..]
-            .iter()
-            .map(media_in)
-            .sum();
-        // What the request holds of what is left out already, which is none of what sits in front
-        // of its start.
-        let sent =
-            in_the_request.saturating_sub(self.media_dropped.saturating_sub(before_the_request));
+        let superseded = self.superseded_pictures();
+        let cut = self.retrieval_cut.min(self.messages.len());
+        // The place of each part the request carries whole, oldest first.
+        let mut sent_at = Vec::new();
+        let mut place = 0;
+        for (index, stored) in self.messages.iter().enumerate() {
+            let held = media_in(stored);
+            if index >= cut && !superseded.contains(&index) {
+                sent_at.extend((place..place + held).filter(|at| *at >= self.media_dropped));
+            }
+            place += held;
+        }
+        let sent = sent_at.len();
         if sent < 2 {
             return None;
         }
         let kept = sent.div_ceil(2);
-        self.media_dropped = (before_the_request + in_the_request).saturating_sub(kept);
+        self.media_dropped = sent_at[sent - kept];
         Some(sent - kept)
     }
 
@@ -1921,6 +1979,9 @@ impl Conversation {
             self.masked_before += 1;
         }
         for (position, _) in &mut self.reads.shown {
+            after(position);
+        }
+        for (position, _) in &mut self.read_pictures {
             after(position);
         }
         self.messages.insert(
@@ -2232,7 +2293,38 @@ impl Conversation {
         let replaced: Vec<Stored> = self.messages.drain(..boundary).collect();
         self.archive.extend(replaced);
         self.reads.compacted(boundary, 1 + carried.len());
+        // The summary stands for the messages before the boundary, so a picture read in them is
+        // no longer in the request to be superseded.
+        self.read_pictures
+            .retain(|(position, _)| *position >= boundary);
+        for (position, _) in &mut self.read_pictures {
+            *position = *position - boundary + 1 + carried.len();
+        }
 
+        let note = self.compaction_note(summary);
+        self.messages.insert(
+            0,
+            Stored {
+                message: Arc::new(Message::user(note)),
+                composed: Some(Composed::Summary),
+                address: None,
+                source: None,
+            },
+        );
+        for (offset, stored) in carried.into_iter().enumerate() {
+            self.messages.insert(1 + offset, stored);
+        }
+
+        // The figure described a conversation that no longer exists, and nothing has measured
+        // this one. Left alone it would say the context is still full: the gauge would show a
+        // percentage for an exchange that has been shortened underneath it, and the next turn
+        // would open by trying to compact again on the strength of it.
+        self.measured = 0;
+    }
+
+    /// The text of the message that stands in for what `compacted` replaced: the summary, the
+    /// references still live, and what is carried word for word.
+    fn compaction_note(&self, summary: &str) -> String {
         let mut note = format!("{COMPACTED_PREFIX}\n\n{}", summary.trim());
         if let Some(live) = self.live_references() {
             note.push_str("\n\n");
@@ -2254,24 +2346,7 @@ impl Conversation {
             note.push_str("\n\n");
             note.push_str(scratch);
         }
-        self.messages.insert(
-            0,
-            Stored {
-                message: Arc::new(Message::user(note)),
-                composed: Some(Composed::Summary),
-                address: None,
-                source: None,
-            },
-        );
-        for (offset, stored) in carried.into_iter().enumerate() {
-            self.messages.insert(1 + offset, stored);
-        }
-
-        // The figure described a conversation that no longer exists, and nothing has measured
-        // this one. Left alone it would say the context is still full: the gauge would show a
-        // percentage for an exchange that has been shortened underneath it, and the next turn
-        // would open by trying to compact again on the strength of it.
-        self.measured = 0;
+        note
     }
 
     /// What to tell the planner about the references it may still use.
@@ -2993,6 +3068,7 @@ impl Conversation {
             opening_end: None,
             masked_before: 0,
             media_dropped: 0,
+            read_pictures: Vec::new(),
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
@@ -3234,6 +3310,25 @@ fn with_media_left_out(content: &Content, before: usize, dropped: usize) -> Cont
                         false => part.clone(),
                     }
                 }
+                other => other.clone(),
+            })
+            .collect(),
+    )
+}
+
+/// `content` with every picture or PDF replaced by [`MEDIA_STUB`], for a message whose files a
+/// later read of the same name supersedes (COMPACT-20).
+fn with_all_media_left_out(content: &Content) -> Content {
+    let Content::Parts(parts) = content else {
+        return content.clone();
+    };
+    Content::Parts(
+        parts
+            .iter()
+            .map(|part| match part {
+                Part::ImageUrl { .. } => Part::Text {
+                    text: MEDIA_STUB.to_string(),
+                },
                 other => other.clone(),
             })
             .collect(),
@@ -8037,6 +8132,151 @@ mod tests {
 
         assert_eq!(conversation.leave_out_older_media(), Some(1));
         assert_eq!(media_sent(&conversation), ["data:p2"]);
+    }
+
+    /// A message of one picture, recorded as read under `key`.
+    fn a_picture_read(conversation: &mut Conversation, words: &str, url: &str, key: &str) {
+        conversation.push(a_message_with_media(words, &[url]));
+        conversation.picture_read(key.to_string());
+    }
+
+    /// COMPACT-20: a picture whose name a later read repeats is the fixed sentence in the request, a
+    /// picture between the two is sent, and the record keeps all of them.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_picture_read_again_is_left_out_whatever_sits_between_the_reads() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "first", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "second", "data:p2", "other.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "third", "data:p3", "out.png");
+        let before = serde_json::to_string(&conversation.snapshot()).expect("a record");
+
+        assert_eq!(media_sent(&conversation), ["data:p2", "data:p3"]);
+        let text = sent_text(&conversation);
+        assert_eq!(text.matches(MEDIA_STUB).count(), 1, "{text}");
+        assert!(
+            text.contains("first"),
+            "the words beside the file went: {text}"
+        );
+        assert_eq!(conversation.media_left_out(), 0);
+        let after = serde_json::to_string(&conversation.snapshot()).expect("a record");
+        assert_eq!(before, after);
+        assert!(
+            after.contains("data:p1") && !after.contains(MEDIA_STUB),
+            "{after}"
+        );
+    }
+
+    /// COMPACT-20: a read of one name and a read of another leave nothing out, and a picture with no
+    /// recorded name, which is how `vet_content` brings one, is never left out.
+    #[test]
+    fn pictures_of_different_names_and_unnamed_pictures_are_all_sent() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "a.png");
+        a_picture_read(&mut conversation, "two", "data:p2", "b.png");
+        conversation.push(a_message_with_media("vetted", &["data:p3"]));
+        conversation.push(a_message_with_media("vetted", &["data:p4"]));
+
+        assert_eq!(
+            media_sent(&conversation),
+            ["data:p1", "data:p2", "data:p3", "data:p4"]
+        );
+    }
+
+    /// COMPACT-20: the step for a refusal does not count a picture already left out as sent. Of the
+    /// three the request carries, one is left out and two are kept, where counting all four would
+    /// leave out two and keep two.
+    #[test]
+    fn a_refusal_halves_only_what_the_request_still_carries() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        a_picture_read(&mut conversation, "two", "data:p2", "b.png");
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+        a_picture_read(&mut conversation, "four", "data:p4", "c.png");
+        assert_eq!(media_sent(&conversation), ["data:p2", "data:p3", "data:p4"]);
+
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+        assert_eq!(conversation.leave_out_older_media(), None);
+    }
+
+    /// COMPACT-20: a summary replaces the reads it covers, so a read it replaced does not leave out a
+    /// later one, and the positions of the rest move with their messages.
+    #[test]
+    fn a_compaction_keeps_the_recorded_reads_with_their_messages() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "two", "data:p2", "b.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "four", "data:p4", "b.png");
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+
+        conversation.compacted(2, "they read two pictures");
+
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 1);
+    }
+
+    /// COMPACT-20: a read the summary replaced does not leave out a later read of the same name.
+    #[test]
+    fn a_read_the_summary_replaced_no_longer_leaves_out_a_later_one() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "two", "data:p2", "out.png");
+        assert_eq!(media_sent(&conversation), ["data:p2"]);
+
+        conversation.compacted(2, "they read a picture");
+
+        assert_eq!(media_sent(&conversation), ["data:p2"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 0);
+        // A read after the summary supersedes the one before it, which sits at its new position.
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+        assert_eq!(media_sent(&conversation), ["data:p3"]);
+    }
+
+    /// COMPACT-20: a prompt handed back takes the reads it recorded with it.
+    #[test]
+    fn handing_a_prompt_back_forgets_the_reads_it_held() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "old", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        let mark = conversation.mark();
+        a_picture_read(&mut conversation, "typed", "data:p2", "out.png");
+        conversation.opening_done();
+        assert_eq!(media_sent(&conversation), ["data:p2"]);
+
+        assert!(conversation.forget_since(mark));
+
+        assert_eq!(media_sent(&conversation), ["data:p1"]);
+    }
+
+    /// COMPACT-20: excerpts inserted ahead of a recorded read move its position with the message.
+    #[test]
+    fn inserting_excerpts_moves_the_recorded_reads() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        conversation.push(Message::user("the prompt"));
+        conversation.prompt_given();
+        conversation.push(Message::assistant("looking"));
+        a_picture_read(&mut conversation, "two", "data:p2", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+
+        conversation.insert_retrieved("EXCERPTS".into(), vec![(0, 0)], "m".into());
+
+        assert_eq!(media_sent(&conversation), ["data:p3"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 2);
     }
 
     /// COMPACT-18: the result of an old call is a stub in the request and whole in the record, and

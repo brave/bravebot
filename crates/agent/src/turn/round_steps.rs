@@ -3285,7 +3285,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     confirming: &'scope crate::shared::Lent<'_, C>,
     reporting: &'scope crate::shared::Lent<'_, R>,
     recording: &'scope crate::shared::Lent<'_, S>,
-    attached: &mut Vec<bravebot_core::vetting::Attached>,
+    attached: &mut Vec<(bravebot_core::vetting::Attached, Option<String>)>,
     call: &ToolCall,
     took: std::time::Duration,
     stalled: std::time::Duration,
@@ -3340,7 +3340,8 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     if output.run_may_change_files {
         state.worked.count_run_that_may_change_files();
     }
-    attached.extend(output.attached.take());
+    // A picture `vet_content` let through has no name the planner typed, so it carries no key.
+    attached.extend(output.attached.take().map(|picture| (picture, None)));
 
     // The call is over, whatever came of it. Fired here rather than on a successful
     // one because "the call finished" is what a person can point at: a write that was

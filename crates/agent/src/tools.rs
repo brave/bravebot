@@ -348,6 +348,12 @@ pub struct Output {
     /// How many bytes the file `picture` names holds, as the length of what was read. The URI the
     /// slot holds is longer, and the person is told this one.
     pub picture_bytes: usize,
+    /// The workspace key of the name the planner typed to read the picture `picture` names
+    /// (READ-8), which is what tells a read of the same file again from a read of another (COMPACT-20).
+    ///
+    /// Made from the typed name alone, so no byte of the file decides it. Absent for a picture that
+    /// did not come from a `read_file` of a name the planner typed.
+    pub picture_key: Option<String>,
     /// The pictures a server's tool result carried beside its text, in the order the server sent
     /// them, each to be quarantined as a picture of its own (MCP-6). Empty for every other tool.
     pub pictures: Vec<bravebot_mcp::Picture>,
@@ -2208,6 +2214,8 @@ struct Produced {
     picture: Option<String>,
     /// How many bytes the file `picture` names holds, as [`Output::picture_bytes`].
     picture_bytes: usize,
+    /// The workspace key of the name the planner typed for `picture`, as [`Output::picture_key`].
+    picture_key: Option<String>,
     /// The pictures a server's tool result carried beside its text, as [`Output::pictures`].
     pictures: Vec<bravebot_mcp::Picture>,
     /// How many parts of a server's tool result its transport left out, as [`Output::left_out`].
@@ -2306,6 +2314,7 @@ impl Produced {
             read_asked: false,
             picture: None,
             picture_bytes: 0,
+            picture_key: None,
             pictures: Vec::new(),
             left_out: 0,
             respelled: None,
@@ -2445,6 +2454,12 @@ impl Produced {
     fn of_a_picture(mut self, media: &str, bytes: usize) -> Self {
         self.picture = Some(media.to_string());
         self.picture_bytes = bytes;
+        self
+    }
+
+    /// Say which workspace key the planner's typed name of the picture has, as [`Output::picture_key`].
+    fn read_as(mut self, key: String) -> Self {
+        self.picture_key = Some(key);
         self
     }
 
@@ -4312,6 +4327,7 @@ fn output_of(
         read_asked: produced.read_asked,
         picture: produced.picture,
         picture_bytes: produced.picture_bytes,
+        picture_key: produced.picture_key,
         pictures: produced.pictures,
         left_out: produced.left_out,
         respelled: produced.respelled,
@@ -5349,6 +5365,8 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 Produced::new(encoded, shown_path, format!("{media}, {bytes} bytes"))
                     .of_content()
                     .of_a_picture(media, bytes)
+                    // From the name typed alone, as the key of a text read is (READ-8).
+                    .read_as(workspace.window_key(&proposed_path))
             }
             Err(e) => read_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
         });

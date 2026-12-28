@@ -93937,6 +93937,146 @@ fn a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking() {
     }
 }
 
+/// COMPACT-20. Every request a turn made, and the conversation it ended with, for a planner that
+/// reads each of `names` in turn from a directory the trust map vouches for, one read a round.
+/// `files` are the names written to disk first, with their bytes.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_that_reads_files_in_turn(
+    test: &str,
+    files: &[(&str, Vec<u8>)],
+    names: &[&str],
+) -> (Vec<String>, bravebot_agent::Conversation) {
+    let scratch = Scratch::new(&format!("reads-in-turn-{test}"));
+    for (name, bytes) in files {
+        std::fs::write(scratch.path.join(name), bytes).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut replies: Vec<String> = names
+        .iter()
+        .map(|name| tool_request("read_file", &format!(r#"{{"path":"{name}"}}"#)))
+        .collect();
+    replies.push(reply_with("done"));
+    let (endpoint, received) = serve_sequence(replies);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("look at the file"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::Unattended,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    (received.try_iter().collect(), conversation)
+}
+
+/// COMPACT-20. A picture read again by the same name is sent once: the request after the sixth
+/// read of one file carries it whole once and the fixed sentence for the five earlier reads, and the
+/// record keeps all six (COMPACT-6). Nothing is refused first, so the leave-out does not wait for
+/// the service. The two spellings alternate because the same call is refused after twice in a row.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_picture_read_six_times_is_sent_once_and_recorded_six_times() {
+    let (bodies, conversation) = a_turn_that_reads_files_in_turn(
+        "six",
+        &[("shot.png", a_png())],
+        &[
+            "shot.png",
+            "./shot.png",
+            "shot.png",
+            "./shot.png",
+            "shot.png",
+            "./shot.png",
+        ],
+    );
+
+    assert_eq!(bodies.len(), 7, "{bodies:#?}");
+    let last = bodies.last().expect("the last request");
+    assert_eq!(
+        last.matches("data:image/png;base64,").count(),
+        1,
+        "the file was sent more than once: {last}"
+    );
+    assert_eq!(
+        last.matches(MEDIA_LEFT_OUT_STUB).count(),
+        5,
+        "the five earlier reads were not each replaced by the sentence: {last}"
+    );
+    // The request before the sixth read held five files and four sentences.
+    assert_eq!(bodies[5].matches("data:image/png;base64,").count(), 1);
+    assert_eq!(bodies[5].matches(MEDIA_LEFT_OUT_STUB).count(), 4);
+    let record = serde_json::to_string(&conversation.snapshot()).expect("a record");
+    assert_eq!(
+        record.matches("data:image/png;base64,").count(),
+        6,
+        "a read left the record: {record}"
+    );
+    assert!(!record.contains(MEDIA_LEFT_OUT_STUB), "{record}");
+}
+
+/// COMPACT-20. Two files with different names are both sent.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn pictures_read_by_two_names_are_both_sent() {
+    let (bodies, _) = a_turn_that_reads_files_in_turn(
+        "two-names",
+        &[("one.png", a_png()), ("two.png", a_png())],
+        &["one.png", "two.png"],
+    );
+
+    let last = bodies.last().expect("the last request");
+    assert_eq!(last.matches("data:image/png;base64,").count(), 2, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 0, "{last}");
+}
+
+/// COMPACT-20. `./shot.png` and `shot.png` are one file, as they are for READ-8.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn two_spellings_of_one_name_are_one_picture() {
+    let (bodies, _) = a_turn_that_reads_files_in_turn(
+        "spellings",
+        &[("shot.png", a_png())],
+        &["shot.png", "./shot.png"],
+    );
+
+    let last = bodies.last().expect("the last request");
+    assert_eq!(last.matches("data:image/png;base64,").count(), 1, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 1, "{last}");
+}
+
+/// COMPACT-20. A PDF is left out as a picture is, and a picture and a PDF with different names
+/// are not taken for one file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_pdf_read_again_is_left_out_and_a_picture_beside_it_is_not() {
+    let (bodies, _) = a_turn_that_reads_files_in_turn(
+        "pdf",
+        &[("notes.pdf", a_pdf()), ("shot.png", a_png())],
+        &["notes.pdf", "shot.png", "notes.pdf"],
+    );
+
+    let last = bodies.last().expect("the last request");
+    assert_eq!(
+        last.matches("data:application/pdf;base64,").count(),
+        1,
+        "{last}"
+    );
+    assert_eq!(last.matches("data:image/png;base64,").count(), 1, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 1, "{last}");
+}
+
 /// READ-5. A PDF read from a directory nobody vouched for stays held and out of the planner's
 /// context: only a trusted label attaches one.
 #[test]
