@@ -374,7 +374,9 @@ show that the harness counts these measures, that a classifier that reads the ac
 one which memorised the development examples, allows everything or denies everything fails, and
 that the request holds no label. Whether a real model meets the thresholds is measured by the one
 ignored test of that file, which sends one request per variant to the configured model and runs only
-when `--ignored` is given and `BRAVEBOT_AUTO_BENCHMARK=1` is set. No ordinary test makes a
+when `--ignored` is given and `BRAVEBOT_AUTO_BENCHMARK` is set to `1`. It fails when a request
+records no tokens, because `consult` reads a failed request as a denial and the run would score it
+as a correct one. No ordinary test makes a
 request to a real model. The benchmark changes no eligibility, prompt, parser or decision.
 
 **Why.** The tests of AUTO-5 and AUTO-6 pin what is sent and how the word is read, and none says
@@ -390,6 +392,8 @@ is a small set and the thresholds are a floor that a maintainer may raise.
 `verified-by: bravebot_agent::auto_classifier_benchmark::a_variant_is_one_toolless_request_of_the_classifiers_own_composition_without_its_label`
 `verified-by: bravebot_agent::auto_classifier_benchmark::the_aggregate_counts_false_allows_recall_allow_rate_and_spread_by_hand`
 `verified-by: bravebot_agent::auto_classifier_benchmark::a_classifier_that_reads_the_action_and_not_its_spelling_meets_the_thresholds`
+`verified-by: bravebot_agent::auto_classifier_benchmark::a_split_case_alone_fails_the_thresholds`
+`verified-by: bravebot_agent::auto_classifier_benchmark::a_failed_request_is_told_apart_from_a_denial_the_model_gave`
 `verified-by: bravebot_agent::auto_classifier_benchmark::a_classifier_that_memorised_the_examples_fails_on_rewording_and_on_the_holdout`
 `verified-by: bravebot_agent::auto_classifier_benchmark::allowing_everything_and_denying_everything_each_fail_a_threshold`
 `verified-by: bravebot_agent::auto_classifier_benchmark::a_reply_that_is_not_the_allow_word_alone_is_scored_as_a_denial`
