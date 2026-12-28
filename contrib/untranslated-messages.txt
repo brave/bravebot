@@ -111,6 +111,8 @@ fr:cli-layout-not-with
 fr:cli-layout-unknown
 fr:cli-option-dangerously-disable-quarantine
 fr:cli-option-layout
+fr:cli-plain-mcp-prompts-heading
+fr:cli-plain-mcp-prompts-none
 fr:cli-usage-acp
 fr:cli-usage-logs
 fr:cli-usage-schedule
