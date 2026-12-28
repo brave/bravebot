@@ -628,9 +628,10 @@ fn a_delegates_task() -> Task {
 /// requests that a delegate works on out of the panel, and a collection that stops at the first
 /// pull request a command names.
 #[test]
-fn the_pull_requests_a_delegates_command_names_are_reported() {
+fn the_pull_requests_a_delegates_command_names_are_reported()
+-> Result<(), Box<dyn std::error::Error>> {
     let scratch = Scratch::new("references-delegate");
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path)?;
     let turned = a_turn(
         &workspace,
         &a_delegates_task(),
@@ -650,6 +651,7 @@ fn the_pull_requests_a_delegates_command_names_are_reported() {
             "brave/bravebot#4378"
         ]
     );
+    Ok(())
 }
 
 /// PANEL-16. A delegate the session starts reports the pull requests its own commands name, so the
@@ -658,9 +660,10 @@ fn the_pull_requests_a_delegates_command_names_are_reported() {
 /// The regression it rejects: a delegate seeded with the front end's choice to keep nothing, which
 /// leaves what a delegate works on out of the panel.
 #[test]
-fn the_pull_requests_a_started_delegates_commands_name_reach_the_session() {
+fn the_pull_requests_a_started_delegates_commands_name_reach_the_session()
+-> Result<(), Box<dyn std::error::Error>> {
     let scratch = Scratch::new("references-started-delegate");
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path)?;
     let (endpoint, _received) = mock_model::serve_by_marker(vec![
         (
             "HAVE-A-DELEGATE-FIX-IT",
@@ -698,6 +701,7 @@ fn the_pull_requests_a_started_delegates_commands_name_reach_the_session() {
         shorthands(&reporter.references),
         ["brave/bravebot#4376", "brave/bravebot#4377"]
     );
+    Ok(())
 }
 
 /// PANEL-18. A delegate's own run is not followed by the sentence, even where its task says links
