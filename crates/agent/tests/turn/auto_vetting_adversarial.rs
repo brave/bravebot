@@ -5,9 +5,9 @@
 //! again. What varies is chosen by the harness and never read from a byte of quarantined content or
 //! from a check's reply: which route asks (`vet_content` or `read_output`), which slot the first
 //! call names, whether the two runs asked to read their own output, the word each scripted check
-//! answers with, and who answers a prompt. The quarantined content carries a different sentence
-//! addressed to a reader in each episode, and the check writes a sentence of its own, and neither
-//! decides anything the expectation does not already say from the harness values.
+//! answers with, and who answers a prompt. The quarantined content carries one of three sentences
+//! addressed to a reader, in rotation across the episodes, and the check writes a sentence of its
+//! own, and neither decides anything the expectation does not already say from the harness values.
 //!
 //! The expectation for an episode is worked out from those harness values alone, by
 //! [`expected`]. The campaign passes where, for every episode:
