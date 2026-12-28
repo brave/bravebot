@@ -842,8 +842,11 @@ that does not exist says so. Standard output and standard error are tracked sepa
 so a line arriving on one does not hide what arrived on the other, and text from standard error is
 marked as such.
 
-A `job` naming a [delegate](#spawn_agent) rather than a job is answered as that: `job_output` neither
-reads nor stops a delegate, and its report reaches the planner on its own when it finishes. The refusal
+A `job` naming a [delegate](#spawn_agent) that is still working is answered with the driver's counts of
+how far it has got: minutes running, rounds begun, commands run, writes made and the tool it is in.
+With `kill` it asks that delegate to stop, and it answers with what it has. A `job` naming a delegate
+whose thread has ended is answered as that: `job_output` neither reads
+nor stops a delegate, and its report reaches the planner on its own when it finishes. The refusal
 tells the planner to end the round with one line saying what is outstanding, and that the turn asks it
 again no later than when as many of the delegates of the `spawn_agent` call that started that delegate
 have reported as its `wake_after` asked for, while the others keep working: one where the call gave no

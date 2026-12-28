@@ -218,6 +218,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
         history: None,
         asides: Vec::new(),
         notes: Vec::new(),
+        voice: Vec::new(),
         injected_facts: Default::default(),
         loaded_tools: Vec::new(),
         awaited_link: None,

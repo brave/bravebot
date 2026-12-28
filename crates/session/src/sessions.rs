@@ -96,6 +96,100 @@ pub struct Note {
     pub text: String,
 }
 
+/// What a line of a voice session's record is ([SESSION-44](sessions.md#SESSION-44)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceKind {
+    /// The voice session opened.
+    Start,
+    /// The voice session closed.
+    Stop,
+    /// What the person said, as the provider transcribed it.
+    User,
+    /// What the voice model said.
+    Assistant,
+}
+
+/// One line of a voice session: its start or stop, or a spoken line
+/// ([SESSION-44](sessions.md#SESSION-44)).
+///
+/// Kept in the record apart from the conversation, so no path leads from a line into a request.
+/// The text is the provider's, and is data for a reader and never an instruction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceLine {
+    pub kind: VoiceKind,
+    /// What was said. Empty for a start or stop.
+    #[serde(default)]
+    pub text: String,
+    /// The provider's id for the spoken item, where it gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    /// The voice model, on a start or stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The voice, on a start or stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// The provider's session id, on a start or stop where it was known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// How the session ended, on a stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+}
+
+impl VoiceLine {
+    /// A spoken line.
+    pub fn said(kind: VoiceKind, text: &str, item_id: Option<&str>) -> Self {
+        Self {
+            kind,
+            text: text.to_string(),
+            item_id: item_id.map(str::to_string),
+            model: None,
+            voice: None,
+            session_id: None,
+            outcome: None,
+        }
+    }
+
+    /// The program's own sentence for a start or stop line, and `None` for a spoken line, whose
+    /// words are the provider's and are drawn as they are. The terminal and the desktop both use
+    /// this wording ([SESSION-44](sessions.md#SESSION-44)).
+    pub fn sentence(&self) -> Option<String> {
+        match self.kind {
+            VoiceKind::Start => Some(
+                t!(
+                    voice_started,
+                    model = self.model.as_deref().unwrap_or_default(),
+                    voice = self.voice.as_deref().unwrap_or_default()
+                )
+                .to_string(),
+            ),
+            VoiceKind::Stop => Some(t!(voice_stopped).to_string()),
+            VoiceKind::User | VoiceKind::Assistant => None,
+        }
+    }
+
+    /// A start or stop line.
+    pub fn boundary(
+        kind: VoiceKind,
+        model: &str,
+        voice: &str,
+        session_id: Option<&str>,
+        outcome: Option<&str>,
+    ) -> Self {
+        Self {
+            kind,
+            text: String::new(),
+            item_id: None,
+            model: Some(model.to_string()),
+            voice: Some(voice.to_string()),
+            session_id: session_id.map(str::to_string),
+            outcome: outcome.map(str::to_string),
+        }
+    }
+}
+
 /// A question asked beside the work, and the answer it came back with.
 ///
 /// Never in the conversation. The question forked the exchange, was answered over the copy, and
@@ -658,6 +752,12 @@ pub struct Record {
     /// notes were kept.
     #[serde(default)]
     pub notes: Vec<Note>,
+    /// The voice sessions' starts, stops and spoken lines, oldest first
+    /// ([SESSION-44](sessions.md#SESSION-44)).
+    ///
+    /// Beside the conversation and never in it. Empty for a record written before voice was kept.
+    #[serde(default)]
+    pub voice: Vec<VoiceLine>,
     /// The keys of the kept facts already put in front of the planner on this session, so a fact
     /// is injected once per session, across resume ([RECALL-9](recall.md#RECALL-9)).
     ///
@@ -2843,6 +2943,8 @@ pub struct Handle {
     handed_off_from: Option<String>,
     /// The notes the person has typed on this session, oldest first.
     notes: Vec<Note>,
+    /// The voice lines of this session, oldest first.
+    voice: Vec<VoiceLine>,
     /// The keys of the kept facts already injected into a prompt on this session (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
     /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
@@ -3064,6 +3166,7 @@ impl Handle {
             pull_request: None,
             handed_off_from: None,
             notes: Vec::new(),
+            voice: Vec::new(),
             injected_facts: std::collections::BTreeSet::new(),
             loaded_tools: Vec::new(),
             awaited_link: None,
@@ -3141,11 +3244,17 @@ impl Handle {
             project: project.to_path_buf(),
             started: record.started,
             branch: branch_of(project),
-            title: record.title.clone(),
+            // The placeholder a record with no prompt is titled with does not name the session,
+            // so the first prompt typed after a resume still does (SESSION-4).
+            title: match record.turns == 0 && record.title == title_from("") {
+                true => String::new(),
+                false => record.title.clone(),
+            },
             issue: record.issue.clone(),
             pull_request: record.pull_request.clone(),
             handed_off_from: record.handed_off_from.clone(),
             notes: record.notes.clone(),
+            voice: record.voice.clone(),
             injected_facts: record.injected_facts.clone(),
             loaded_tools: record.loaded_tools.clone(),
             awaited_link: record.awaited_link.as_deref().and_then(awaited_kind),
@@ -3519,6 +3628,40 @@ impl Handle {
         }
     }
 
+    /// Add voice lines to this session and write them at once ([SESSION-44](sessions.md#SESSION-44)).
+    ///
+    /// The lines reach the record and never the conversation. A session with no record yet gets a
+    /// first one holding the lines, so a call with no typed turn is kept. Where no record can be
+    /// written they are held by the handle only.
+    pub fn add_voice(&mut self, lines: Vec<VoiceLine>) {
+        if lines.is_empty() {
+            return;
+        }
+        self.voice.extend(lines);
+        if !self.wrote {
+            self.save_first_record(Vec::new());
+            // Nothing was answered for this record, and a trust map with no rules reads on resume
+            // as an answer that trusts nothing, so the project's trust question would never be
+            // asked. Without the field, a resume asks as it does for a session with no record.
+            self.rewrite(|record| record.trust = None);
+            return;
+        }
+        let voice = self.voice.clone();
+        self.rewrite(|record| record.voice = voice);
+    }
+
+    /// Hold voice lines on a session that has no record yet, as a fork does for its parent's
+    /// ([SESSION-44](sessions.md#SESSION-44)). Nothing is written: the first record the session
+    /// saves carries them.
+    pub fn carry_voice(&mut self, lines: Vec<VoiceLine>) {
+        self.voice = lines;
+    }
+
+    /// The voice lines held for this session, oldest first.
+    pub fn voice(&self) -> &[VoiceLine] {
+        &self.voice
+    }
+
     /// Amend the record on disk, if the session has one yet.
     ///
     /// Read, amended and written rather than rebuilt, because everything else in the record belongs
@@ -3601,6 +3744,7 @@ impl Handle {
             pull_request: self.pull_request.clone(),
             handed_off_from: self.handed_off_from.clone(),
             notes: self.notes.clone(),
+            voice: self.voice.clone(),
             injected_facts: self.injected_facts.clone(),
             loaded_tools: self.loaded_tools.clone(),
             awaited_link: self.awaited_link.map(awaited_word),
@@ -3690,6 +3834,12 @@ impl Handle {
             }
             return;
         }
+        self.save_first_record(board);
+    }
+
+    /// Write a first record that holds no completed turn, only what the handle holds beside the
+    /// conversation: the board given, the notes and the voice lines.
+    fn save_first_record(&mut self, board: Vec<bravebot_agent::conversation::StoredTask>) {
         // A first turn has no completed exchange to restore yet.
         let mut snapshot = bravebot_agent::Conversation::new().snapshot();
         snapshot.board = board;
@@ -3813,6 +3963,7 @@ impl Handle {
         // The handle holds every note typed on this session, including ones added after the record
         // this continuation was read from.
         record.notes = self.notes.clone();
+        record.voice = self.voice.clone();
         record.injected_facts = self.injected_facts.clone();
         record.loaded_tools = self.loaded_tools.clone();
         record.awaited_link = self.awaited_link.map(awaited_word);
@@ -3913,6 +4064,13 @@ impl Handle {
     /// This session's own directory, resolved the way every writer resolves one.
     fn directory(&self) -> Option<PathBuf> {
         writable_project_directory(&self.project)
+    }
+
+    /// Whether a record of this session can be written, which an incognito session or a session
+    /// directory that cannot be made never allows. A caller that would change the session before
+    /// a command that needs a record asks this first, so a refusal leaves the session as it was.
+    pub fn can_write_record(&self) -> bool {
+        self.directory().is_some()
     }
 }
 
@@ -4491,6 +4649,8 @@ pub struct Recalled {
     /// When the session began, in seconds since the epoch, for telling its prompts from the
     /// identical ones other sessions stored. `None` where there is no record to say.
     pub started: Option<u64>,
+    /// The voice lines of the session, oldest first, for the transcript only.
+    pub voice: Vec<VoiceLine>,
 }
 
 /// Everything a resumed transcript needs beyond the conversation itself.
@@ -4507,6 +4667,7 @@ pub fn recall(project: &Path, record: &Record) -> Recalled {
             .map(StoredAside::into_aside)
             .collect(),
         started: Some(record.started),
+        voice: record.voice.clone(),
     }
 }
 
@@ -10104,6 +10265,7 @@ mod tests {
             front: None,
             asides: Vec::new(),
             notes: Vec::new(),
+            voice: Vec::new(),
             injected_facts: Default::default(),
             loaded_tools: Vec::new(),
             awaited_link: None,
@@ -12348,6 +12510,187 @@ mod tests {
         assert!(record.notes.is_empty());
     }
 
+    /// SESSION-44: a start and a stop have one wording for every client, built from the stored line,
+    /// and a spoken line has none because its words are the provider's. `carry_voice` holds lines
+    /// without writing a record. Rejects a wrong boundary sentence, a sentence for a spoken line and
+    /// a carry that writes.
+    #[test]
+    fn a_voice_line_words_its_start_and_stop_once_for_every_client() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let start = VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", None, None);
+        let stop = VoiceLine::boundary(VoiceKind::Stop, "gpt-rt", "alloy", None, Some("stopped"));
+        assert_eq!(
+            start.sentence(),
+            Some(t!(voice_started, model = "gpt-rt", voice = "alloy").to_string())
+        );
+        assert_eq!(stop.sentence(), Some(t!(voice_stopped).to_string()));
+        assert_eq!(
+            VoiceLine::said(VoiceKind::User, "hi", None).sentence(),
+            None
+        );
+        assert_eq!(
+            VoiceLine::said(VoiceKind::Assistant, "hello", None).sentence(),
+            None
+        );
+
+        let root = an_empty_project("bravebot-session-voice-carry");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.carry_voice(vec![start.clone(), stop.clone()]);
+        assert_eq!(handle.voice(), [start, stop].as_slice());
+        assert!(
+            load(&root, handle.id()).is_none(),
+            "carrying wrote a record"
+        );
+    }
+
+    /// SESSION-44: voice lines are written at once, in a field of their own, and a resume restores
+    /// them. A continuation save that rebuilt the record without them would drop them.
+    #[test]
+    fn voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-resume");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        handle.add_voice(vec![
+            VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", Some("sess_1"), None),
+            VoiceLine::said(VoiceKind::User, "list the crates", Some("item_1")),
+            VoiceLine::said(VoiceKind::Assistant, "there are 38", Some("item_2")),
+        ]);
+
+        let record = load(&root, handle.id()).ok_or("the record")?;
+        assert_eq!(record.voice.len(), 3);
+        assert_eq!(record.voice[0].session_id.as_deref(), Some("sess_1"));
+        assert_eq!(record.voice[1].text, "list the crates");
+        assert_eq!(record.voice[1].item_id.as_deref(), Some("item_1"));
+        let written = serde_json::to_value(&record)?;
+        assert_eq!(written["voice"][2]["kind"], "assistant");
+        assert!(
+            !written["conversation"]
+                .to_string()
+                .contains("list the crates"),
+            "a voice line reached the conversation"
+        );
+
+        let id = handle.id().to_string();
+        drop(handle);
+        let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+            .map_err(|_| "the record is free")?;
+        assert_eq!(resumed.voice(), record.voice.as_slice());
+        resumed.add_voice(vec![VoiceLine::boundary(
+            VoiceKind::Stop,
+            "gpt-rt",
+            "alloy",
+            None,
+            Some("stopped"),
+        )]);
+        // The record the turn was started from, read before the stop line was added.
+        assert!(continue_with_a_turn(&mut resumed, record));
+
+        let after = load(&root, &id).ok_or("the record")?;
+        assert_eq!(after.voice.len(), 4);
+        assert_eq!(after.voice[3].kind, VoiceKind::Stop);
+        assert_eq!(recall(&root, &after).voice, after.voice);
+        Ok(())
+    }
+
+    /// SESSION-44: a call in a session with no typed turn still reaches a record, so a session
+    /// killed after only talking resumes with what was said. Rejects an `add_voice` that amends
+    /// only a record that already exists.
+    #[test]
+    fn voice_lines_of_a_session_with_no_record_yet_write_a_first_record()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-first");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        assert!(load(&root, handle.id()).is_none());
+
+        handle.add_voice(vec![
+            VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", None, None),
+            VoiceLine::said(VoiceKind::User, "hello", Some("item_1")),
+        ]);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::Assistant, "hi", None)]);
+
+        let record = load(&root, handle.id()).ok_or("a record with the lines")?;
+        assert_eq!(record.voice.len(), 3);
+        assert_eq!(record.voice[2].text, "hi");
+        assert!(
+            record.trust.is_none() && record.trust_map(&root).is_none(),
+            "a record nobody answered for holds no trust map, so a resume asks"
+        );
+        Ok(())
+    }
+
+    /// SESSION-4, SESSION-44: a session that only talked is titled with a placeholder in its
+    /// record, and the placeholder does not name it once it is resumed, so the first prompt typed
+    /// afterwards does. Rejects a resumed handle that loads the placeholder as its title.
+    #[test]
+    fn a_resumed_voice_only_session_is_named_by_its_first_prompt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-title");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::User, "hello", None)]);
+        let record = load(&root, handle.id()).ok_or("a record with the lines")?;
+        assert_eq!(record.title, "untitled");
+        drop(handle);
+
+        let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+            .ok()
+            .ok_or("the record is free")?;
+        assert!(resumed.title().is_empty());
+        save_a_turn_session(&mut resumed);
+
+        assert_eq!(resumed.title(), "what do the specs say");
+        let after = load(&root, resumed.id()).ok_or("the saved record")?;
+        assert_eq!(after.title, "what do the specs say");
+        Ok(())
+    }
+
+    /// SESSION-44: a fork is a copy of the record, so it carries the voice lines.
+    #[test]
+    fn a_fork_carries_the_voice_lines() -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-fork");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::User, "carry me", None)]);
+
+        let copy = fork(&root, handle.id()).ok_or("a fork")?;
+
+        assert_eq!(copy.voice.len(), 1);
+        assert_eq!(copy.voice[0].text, "carry me");
+        Ok(())
+    }
+
+    /// SESSION-44: a record written before voice lines were kept has no field for them, and reads
+    /// as having none.
+    #[test]
+    fn a_record_from_before_voice_lines_reads_as_having_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut written = serde_json::to_value(a_record())?;
+        written
+            .as_object_mut()
+            .ok_or("an object")?
+            .remove("voice")
+            .ok_or("the voice lines are written")?;
+
+        let record: Record = serde_json::from_value(written)?;
+
+        assert!(record.voice.is_empty());
+        Ok(())
+    }
+
     /// A touched record with one of each kind of name.
     fn a_touched_record() -> bravebot_agent::workspace::TouchedRecord {
         bravebot_agent::workspace::TouchedRecord {
@@ -13186,6 +13529,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: true,
+            last_command_not_ended: false,
         };
         handle.set_work(work);
         // A name that is not UTF-8 is kept as its bytes, not its lossy spelling (PATH-001).

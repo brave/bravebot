@@ -505,6 +505,12 @@ pub struct Work {
     /// Whether the last call that ran a program ended badly: a stage exited with a status other
     /// than 0, or the line was stopped (OPEN-1).
     pub last_command_failed: bool,
+    /// Whether the last call that ran a program left it running in the background, so the call
+    /// ended without an exit status for it. The driver may learn one later from `job_output` or
+    /// the look between rounds, but this mark does not take it. False where a program ran to its
+    /// end.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub last_command_not_ended: bool,
 }
 
 impl Work {
@@ -517,6 +523,7 @@ impl Work {
             commands: usize::from(ran_a_program),
             ran_after_last_write: ran_a_program && !changed_a_file,
             last_command_failed: ran_a_program && failed,
+            last_command_not_ended: false,
         });
     }
 
@@ -528,6 +535,7 @@ impl Work {
         self.commands += later.commands;
         if later.commands > 0 {
             self.last_command_failed = later.last_command_failed;
+            self.last_command_not_ended = later.last_command_not_ended;
         }
         if later.writes > 0 {
             self.ran_after_last_write = later.ran_after_last_write;
@@ -1735,12 +1743,14 @@ mod work_tests {
             commands: 0,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let ran = Work {
             writes: 0,
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let mut record = wrote;
         record.then(ran);
@@ -1754,6 +1764,7 @@ mod work_tests {
             commands: 3,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         });
         assert_eq!(
             record,
@@ -1762,7 +1773,38 @@ mod work_tests {
                 commands: 4,
                 ran_after_last_write: true,
                 last_command_failed: false,
+                last_command_not_ended: false,
             }
         );
+    }
+
+    /// LOOP-19. A later record that ran a program sets the mark to its own, so a program left
+    /// running after one that ended marks the record and a program that ended after one left
+    /// running clears it, and a later record that ran none leaves the mark as it was.
+    #[test]
+    fn the_last_program_left_running_is_the_mark_of_the_record_it_is_added_to() {
+        let left_running = Work {
+            writes: 0,
+            commands: 1,
+            ran_after_last_write: true,
+            last_command_failed: false,
+            last_command_not_ended: true,
+        };
+        let ended = Work {
+            last_command_not_ended: false,
+            ..left_running
+        };
+        let mut record = ended;
+        record.then(left_running);
+        assert!(record.last_command_not_ended);
+        record.then(Work::default());
+        assert!(record.last_command_not_ended);
+        record.then(Work {
+            writes: 1,
+            ..Work::default()
+        });
+        assert!(record.last_command_not_ended);
+        record.then(ended);
+        assert!(!record.last_command_not_ended);
     }
 }

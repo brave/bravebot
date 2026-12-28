@@ -327,11 +327,13 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
 
     let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
     assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::Listening)));
-    assert!(events.contains(&VoiceEvent::UserSaid(
-        "check the workspace status".to_string()
+    assert!(events.iter().any(|e| matches!(
+        e,
+        VoiceEvent::UserSaid { text, .. } if text == "check the workspace status"
     )));
-    assert!(events.contains(&VoiceEvent::AssistantSaid(
-        "On it, running the workspace check now.".to_string()
+    assert!(events.iter().any(|e| matches!(
+        e,
+        VoiceEvent::AssistantSaid { text, .. } if text == "On it, running the workspace check now."
     )));
     // The task carries the tail of the conversation as the session heard it: the person's words
     // as transcribed, so the planner is not left with the voice model's paraphrase alone.
@@ -1256,13 +1258,16 @@ fn samples_played_for(modality: bravebot_voice::config::OutputModality) -> usize
         },
     );
     let events = wait_for_event(&handle, |e| {
-        matches!(e, VoiceEvent::AssistantSaid(_) | VoiceEvent::Stopped)
+        matches!(e, VoiceEvent::AssistantSaid { .. } | VoiceEvent::Stopped)
     });
     handle.stop_and_join();
     drop(release);
     server.join().unwrap();
     assert!(
-        events.contains(&VoiceEvent::AssistantSaid("hello".to_string())),
+        events.iter().any(|event| matches!(
+            event,
+            VoiceEvent::AssistantSaid { text, .. } if text == "hello"
+        )),
         "the reply was not recorded: {events:?}"
     );
     played.lock().unwrap().len()

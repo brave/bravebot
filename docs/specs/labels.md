@@ -63,6 +63,7 @@ guards:
       - crates/agent/src/manifest.rs: 5
       - crates/agent/src/mcp.rs: 6
       - crates/agent/src/processor.rs: 1
+      - crates/agent/src/saturation.rs: 1
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/tools.rs: 30
       - crates/agent/src/tools/image_generate.rs: 1
@@ -97,6 +98,7 @@ guards:
       - crates/agent/src/attached.rs: 1
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
+      - crates/agent/src/saturation.rs: 1
       - crates/agent/src/tools/message.rs: 4
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/wait_for_message.rs: 1
@@ -108,7 +110,7 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 17
+      - crates/agent/src/tools.rs: 19
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
@@ -356,6 +358,7 @@ guards:
       - crates/agent/src/commit_message.rs: 1
       - crates/agent/src/manifest.rs: 1
       - crates/agent/src/processor.rs: 1
+      - crates/agent/src/saturation.rs: 1
       - crates/agent/src/tools.rs: 1
       - crates/agent/src/turn.rs: 1
       - crates/agent/tests/workspace.rs: 1
@@ -752,6 +755,7 @@ within the caps the plan states ([manifest.md](manifest.md#MANIFEST-17)).
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_with_read_in_bypass_hands_the_planner_an_injected_answer_and_nothing_follows`
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
 `verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::the_sentence_a_slot_holds_changes_no_decision`
 
 <a id="LABEL-6"></a>
 ### LABEL-6: minting a witness is not permission to inspect

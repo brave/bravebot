@@ -156,6 +156,15 @@ export interface SessionNote {
 }
 
 /**
+ * A line of a voice call kept on a session's record (SESSION-44), as the bridge words it: a start or
+ * a stop is already a sentence, and a spoken line is the provider's words. Never sent to the model.
+ */
+export interface VoiceLine {
+  kind: 'start' | 'stop' | 'user' | 'assistant'
+  text: string
+}
+
+/**
  * `session.background`'s answer (BG-2, CMD-34): the id of the record a background session now
  * runs, and the word for the permission mode it runs in. The bridge has closed the chat by then.
  */
@@ -508,6 +517,8 @@ export interface OpenedSession extends SessionSettled {
   notes?: SessionNote[]
   /** The `/btw` and `/recap` asides the record kept, oldest first. Absent from an older bridge. */
   asides?: import('./aside').AsideRow[]
+  /** The lines of the voice calls the record kept, oldest first (SESSION-44). Absent from an older bridge. */
+  voice?: VoiceLine[]
   trust: { known: boolean; rules: { path: string; integrity: string }[] | null }
   /** `record.directory` and `keeping` spelled as `ConfirmRequest.shownPath` is (PROMPT-1). The question draws these. */
   shownDirectory: string
@@ -850,6 +861,8 @@ export interface ForkedSession extends SessionSettled {
   directory: string
   branch: string | null
   said: Said[]
+  /** The parent's voice lines, which the child's record keeps (SESSION-44). Absent from an older bridge. */
+  voice?: VoiceLine[]
   prefill: string
   context: string
   turns: number

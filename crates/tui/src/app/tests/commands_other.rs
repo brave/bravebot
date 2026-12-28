@@ -1298,6 +1298,45 @@ fn a_later_settle_with_a_distrusted_file_refuses_what_an_earlier_one_vouched_for
     assert!(last_note(&session).contains("nothing vouches for"));
 }
 
+/// SESSION-44: a pass of the loop writes the voice lines queued since the last one to the record,
+/// so a session killed during a call keeps what was said. Rejects a pass that leaves the lines in
+/// the queue, which the queue's own tests and `Handle::add_voice`'s do not show.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_pass_of_the_loop_writes_the_queued_voice_lines_to_the_record() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-voice-settle");
+    std::fs::create_dir_all(&root).unwrap();
+    let (workspace, mut session, mut stored, conversation, answers) = a_fresh_session_at(&root);
+    session.queue_voice_user("rotate the keys", "item_1");
+    session.queue_voice_assistant("rotating them now", "item_2");
+
+    settled(
+        &mut session,
+        &workspace,
+        &mut stored,
+        &conversation,
+        &answers,
+    );
+
+    assert!(session.take_voice_lines().is_empty());
+    let record = bravebot_session::sessions::load(&root, stored.id()).expect("a record");
+    let said: Vec<_> = record
+        .voice
+        .iter()
+        .map(|line| (line.text.as_str(), line.item_id.as_deref()))
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            ("rotate the keys", Some("item_1")),
+            ("rotating them now", Some("item_2"))
+        ]
+    );
+}
+
 /// CMD-17: the project a line's first word is looked up in follows the workspace root the way
 /// `/cd` moves it, through the same per-pass settle. The map is kept the same object across both
 /// settles, and it already vouches for `prompts` by name under either root, so the only thing
@@ -2929,6 +2968,7 @@ fn copy_reaches_the_replies_a_resumed_session_brought_back() {
             todos: Default::default(),
             asides: Vec::new(),
             started: None,
+            voice: Vec::new(),
         },
     );
     answered(&mut session, "third question", "the third answer");
@@ -3192,6 +3232,169 @@ fn resuming_ends_the_session_and_leaves_its_record_resumable() {
     let again = crate::resume::named(&root, &earlier_id, &current_id)
         .expect("the session left cannot be resumed");
     assert_eq!(again.id, current_id);
+}
+
+/// SESSION-44: `/resume` with a call running ends the call and writes its lines to the record of
+/// the session left, so that record holds the start, what was said and the stop, and the session
+/// resumed begins with no call. Rejects a `/resume` that drops the call without writing its lines.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn resuming_with_a_call_running_writes_the_call_to_the_record_left() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-resume-ends-a-call");
+    std::fs::create_dir_all(&root).expect("create");
+    let (_, _, earlier, _, _) = a_session_to_branch(&root);
+    let earlier_id = earlier.id().to_string();
+    drop(earlier);
+    let (mut workspace, mut session, mut stored, mut conversation, mut answers) =
+        a_session_to_branch(&root);
+    let current_id = stored.id().to_string();
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut session);
+    session.set_voice_session_id("sess_r".to_string());
+    session.queue_voice_user("said before resuming", "item_r");
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let mut servers = crate::state::Servers::default();
+    let mut switch = None;
+
+    let ended = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .resume(&mut servers, &mut switch, &earlier_id);
+
+    assert!(matches!(ended, Some(Ended::Left(_))), "{ended:?}");
+    assert!(session.voice_handle().is_none(), "the call kept running");
+    drop(stored);
+    let kept = bravebot_session::sessions::load(&root, &current_id)
+        .expect("the session left lost its record");
+    let kinds: Vec<_> = kept.voice.iter().map(|line| line.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+    );
+}
+
+/// SESSION-44: `/resume` of a record that cannot be resumed, and `/bg` of a session a background
+/// process would not carry, are refused with a call running, and the call stays up with no stop
+/// line queued. Rejects a refusal that ends the call before it is decided.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refused_resume_or_background_with_a_call_running_leaves_the_call_running() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-refusals-keep-a-call");
+    std::fs::create_dir_all(&root).expect("create");
+    // This session has a loop and a goal running, which `/bg` refuses.
+    let (mut workspace, mut session, mut stored, mut conversation, mut answers) =
+        a_session_to_branch(&root);
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut session);
+    session.set_voice_session_id("sess_n".to_string());
+    session.queue_voice_user("said before a refusal", "item_n");
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let mut servers = crate::state::Servers::default();
+    let mut switch = None;
+
+    let resumed = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .resume(&mut servers, &mut switch, "no-such-session");
+    assert!(resumed.is_none(), "{resumed:?}");
+    let backgrounded = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .background();
+    assert!(backgrounded.is_none(), "{backgrounded:?}");
+
+    assert!(switch.is_none());
+    assert!(session.voice_handle().is_some(), "a refusal ended the call");
+    let queued: Vec<_> = session
+        .take_voice_lines()
+        .iter()
+        .map(|line| line.kind)
+        .collect();
+    assert!(
+        !queued.contains(&VoiceKind::Stop),
+        "a stop line was queued: {queued:?}"
+    );
+}
+
+/// SESSION-44: leaving for another layout with a call running ends the call and writes its lines
+/// to the record of the session left. Rejects a layout change that drops the call without writing
+/// its lines.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn leaving_for_another_layout_with_a_call_running_writes_the_call_to_the_record_left() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-layout-ends-a-call");
+    std::fs::create_dir_all(&root).expect("create");
+    let (mut workspace, mut session, mut stored, mut conversation, mut answers) =
+        a_session_to_branch(&root);
+    let current_id = stored.id().to_string();
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut session);
+    session.set_voice_session_id("sess_l".to_string());
+    session.queue_voice_user("said before changing layout", "item_l");
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let mut servers = crate::state::Servers::default();
+
+    let (_, ended) = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .leave_for_layout(&mut servers, crate::layout::Layout::Default);
+
+    assert!(matches!(ended, Ended::Left(_)), "{ended:?}");
+    assert!(session.voice_handle().is_none(), "the call kept running");
+    drop(stored);
+    let kept = bravebot_session::sessions::load(&root, &current_id)
+        .expect("the session left lost its record");
+    let kinds: Vec<_> = kept.voice.iter().map(|line| line.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+    );
 }
 
 /// CMD-14: `/resume <id>` in a directory that holds no other session is refused without

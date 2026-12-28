@@ -18,7 +18,7 @@
 //! cancelling it before it began, so each turn gets a fresh one.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 /// A one-way flag asking a turn to stop.
 ///
@@ -155,9 +155,58 @@ impl Eq for JobStop {}
 /// reach.
 #[derive(Debug, Clone, Default)]
 pub struct DelegateStop {
-    asked: Arc<AtomicBool>,
+    /// Who asked first: [`NOBODY`], [`THE_PERSON`] or [`THE_PLANNER`] (DELEGATE-67). One value,
+    /// so a delegate that reads the ask reads whose it was with it.
+    asked: Arc<AtomicU8>,
     honoured: Arc<AtomicBool>,
     guidance: Arc<std::sync::Mutex<GuidanceInbox>>,
+    progress: Arc<Progress>,
+}
+
+const NOBODY: u8 = 0;
+const THE_PERSON: u8 = 1;
+const THE_PLANNER: u8 = 2;
+
+/// The counts the driver keeps of one running delegate, written by the delegate's own turn and read
+/// by the turn that started it (DELEGATE-67).
+///
+/// Every field is a count, a clock reading or one of the driver's own tool names. None is a byte a
+/// delegate read or wrote, so the planner that is shown them is shown nothing a delegate chose
+/// beyond how far it has got.
+#[derive(Debug)]
+struct Progress {
+    started: std::time::Instant,
+    rounds: AtomicUsize,
+    commands: AtomicUsize,
+    writes: AtomicUsize,
+    tool: std::sync::Mutex<Option<&'static str>>,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            rounds: AtomicUsize::new(0),
+            commands: AtomicUsize::new(0),
+            writes: AtomicUsize::new(0),
+            tool: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+/// How far a running delegate has got, as the driver counted it (DELEGATE-67).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DelegateProgress {
+    /// How long it has run, on the monotonic clock.
+    pub running: std::time::Duration,
+    /// The rounds of tool calls it has begun, the figure its round limit counts.
+    pub rounds: usize,
+    /// The calls that ran a program.
+    pub commands: usize,
+    /// The calls that changed a file.
+    pub writes: usize,
+    /// The built-in tool a call is inside right now, where one is.
+    pub tool: Option<&'static str>,
 }
 
 /// Text entered one key at a time. No attachment, reference or routing fields.
@@ -253,14 +302,21 @@ impl DelegateStop {
         Self::default()
     }
 
-    /// Ask the delegate to stop at its next round.
+    /// Ask the delegate to stop at its next round, for the person.
     pub fn request(&self) {
-        self.asked.store(true, Ordering::Release);
+        self.ask_as(THE_PERSON);
     }
 
     /// Whether the stop has been asked for.
     pub fn is_requested(&self) -> bool {
-        self.asked.load(Ordering::Acquire)
+        self.asked.load(Ordering::Acquire) != NOBODY
+    }
+
+    /// Record the ask unless somebody already made one, and say whether this one was recorded.
+    fn ask_as(&self, who: u8) -> bool {
+        self.asked
+            .compare_exchange(NOBODY, who, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 
     /// Record that the delegate took its tools away because it was asked to.
@@ -268,9 +324,59 @@ impl DelegateStop {
         self.honoured.store(true, Ordering::Release);
     }
 
-    /// Whether the delegate stopped because the person asked.
+    /// Whether the delegate stopped because it was asked, by a person or by the planner.
     pub fn was_honoured(&self) -> bool {
         self.honoured.load(Ordering::Acquire)
+    }
+
+    /// Ask the delegate to stop at its next round on behalf of the planner that started it.
+    ///
+    /// Returns whether this call made the ask. A delegate already asked to stop, by a person or by
+    /// an earlier call, is left as it was, so a person who asked first is still the one the report
+    /// names (DELEGATE-67).
+    pub fn request_by_planner(&self) -> bool {
+        self.ask_as(THE_PLANNER)
+    }
+
+    /// Whether the ask that stopped the delegate came from the planner and not from a person.
+    pub fn was_asked_by_planner(&self) -> bool {
+        self.asked.load(Ordering::Acquire) == THE_PLANNER
+    }
+
+    /// Record that the delegate has begun `rounds` rounds of tool calls.
+    pub fn note_rounds(&self, rounds: usize) {
+        self.progress.rounds.store(rounds, Ordering::Release);
+    }
+
+    /// Record how many calls have run a program and how many have changed a file.
+    pub fn note_work(&self, commands: usize, writes: usize) {
+        self.progress.commands.store(commands, Ordering::Release);
+        self.progress.writes.store(writes, Ordering::Release);
+    }
+
+    /// Record the built-in tool a call is inside, or `None` once the call is over. The name is one
+    /// of the driver's own constants.
+    pub fn note_tool(&self, tool: Option<&'static str>) {
+        *self
+            .progress
+            .tool
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = tool;
+    }
+
+    /// How far the delegate has got, read now.
+    pub fn progress(&self) -> DelegateProgress {
+        DelegateProgress {
+            running: self.progress.started.elapsed(),
+            rounds: self.progress.rounds.load(Ordering::Acquire),
+            commands: self.progress.commands.load(Ordering::Acquire),
+            writes: self.progress.writes.load(Ordering::Acquire),
+            tool: *self
+                .progress
+                .tool
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        }
     }
 }
 
@@ -480,5 +586,66 @@ mod tests {
         stop.honour();
         assert!(remote.was_honoured());
         assert_eq!(stop, remote);
+    }
+
+    /// DELEGATE-67. A planner's ask is recorded as the planner's, a person's ask that came first is
+    /// not taken over by a later planner's, and a planner's ask on a delegate nobody asked is the
+    /// one that sets it.
+    ///
+    /// Rejects a planner's ask that never sets the flag the delegate reads, one that overwrites a
+    /// person's earlier ask, and a person's ask that reads as the planner's.
+    #[test]
+    fn a_stop_names_whoever_asked_first() {
+        let by_person = DelegateStop::new();
+        by_person.request();
+        assert!(
+            !by_person.request_by_planner(),
+            "a second ask took the first's place"
+        );
+        assert!(by_person.is_requested());
+        assert!(!by_person.was_asked_by_planner());
+
+        let by_planner = DelegateStop::new();
+        assert!(by_planner.request_by_planner());
+        assert!(by_planner.is_requested());
+        assert!(by_planner.was_asked_by_planner());
+        assert!(
+            !by_planner.request_by_planner(),
+            "the same ask was taken twice"
+        );
+        by_planner.request();
+        assert!(
+            by_planner.was_asked_by_planner(),
+            "a person's later ask took the planner's place"
+        );
+    }
+
+    /// DELEGATE-67. What the delegate's turn notes is what the planner's turn reads, through a clone,
+    /// and a second delegate's token shares none of it.
+    ///
+    /// Rejects counts kept per handle instead of per delegate, and counts shared between delegates.
+    #[test]
+    fn the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate() {
+        let stop = DelegateStop::new();
+        let other = DelegateStop::new();
+        let planners_view = stop.clone();
+        stop.note_rounds(3);
+        stop.note_work(2, 1);
+        stop.note_tool(Some("run"));
+        let seen = planners_view.progress();
+        assert_eq!((seen.rounds, seen.commands, seen.writes), (3, 2, 1));
+        assert_eq!(seen.tool, Some("run"));
+        stop.note_tool(None);
+        assert_eq!(planners_view.progress().tool, None);
+        let untouched = other.progress();
+        assert_eq!(
+            (
+                untouched.rounds,
+                untouched.commands,
+                untouched.writes,
+                untouched.tool
+            ),
+            (0, 0, 0, None)
+        );
     }
 }

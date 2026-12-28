@@ -1388,6 +1388,73 @@ fn a_tool_the_planner_loads_in_a_turn_is_held_by_the_record_afterwards() {
     );
 }
 
+/// SESSION-44: lines queued while a turn runs are written to the record by the turn's own loop,
+/// and not only between turns, so a session killed during a long task keeps what was said. The
+/// turn runs through `run_turn_animated` against a scripted planner that answers at once.
+///
+/// Rejects: a turn loop that leaves the queued voice lines in the queue.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn voice_lines_queued_before_a_turn_are_written_to_the_record_by_the_turn_loop() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    the_profiles_state_directory();
+    let root = crate::test_profile::project("bravebot-app-turn-writes-voice");
+    std::fs::create_dir_all(&root).expect("create");
+    let workspace = Workspace::new(&root).expect("a workspace");
+    let mut stored = bravebot_session::sessions::Handle::begin(
+        &root,
+        bravebot_session::sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    let (mut config, _requests, server) =
+        undo_tests::endpoint::endpoint(vec![undo_tests::endpoint::answer()], None);
+    let mut session = Session::new("none");
+    bypassing(&mut session);
+    let prompt = "say hello";
+    type_line(&mut session, prompt);
+    session.submit().expect("the prompt is sent");
+    session.queue_voice_user("said while the task ran", "item_t");
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let settings = bravebot_config::Settings::default();
+    let run = RunSettings::from_settings(&settings);
+    let mut terminal = a_fixed_viewport_terminal();
+    let _idle = crate::input::script::hold_idle();
+
+    run_turn_animated(
+        &mut terminal,
+        &mut session,
+        &mut config,
+        &workspace,
+        None,
+        prompt,
+        Wrote::ThePerson,
+        Conversation::new(),
+        trust,
+        TrustedPrograms::new(),
+        None,
+        AskedAbout::default(),
+        bravebot_core::credentials::Exposed::default(),
+        &Permissions::new(),
+        &run,
+        &settings,
+        &mut stored,
+    )
+    .expect("the turn ran");
+    server.join().expect("the model finished");
+
+    assert!(
+        session.take_voice_lines().is_empty(),
+        "the turn left the lines in the queue"
+    );
+    let record =
+        bravebot_session::sessions::load(&root, stored.id()).expect("a record holding the lines");
+    assert_eq!(record.voice.len(), 1);
+    assert_eq!(record.voice[0].text, "said while the task ran");
+}
+
 /// PANEL-18: the terminal builds a turn's task from the kind of item the session record says an
 /// earlier turn's command created, so the first call of the next turn that names one sets the link.
 ///

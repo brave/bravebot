@@ -6,7 +6,7 @@
 //! the session (SESSION-36). A tool result, a file body and a quarantined reference are not drawn,
 //! so none is searched or shown (SESSION-2).
 
-use crate::sessions::{self, Front, Note};
+use crate::sessions::{self, Front, Note, VoiceKind, VoiceLine};
 use bravebot_agent::conversation::{Composed, Conversation, Said, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -182,7 +182,7 @@ pub(crate) const INDEX_EXTENSION: &str = "search";
 
 /// The shape of an index entry. Raised whenever [`lines_of`] would answer differently for the same
 /// record, so an entry built by an older rule is rebuilt rather than trusted.
-const INDEX_VERSION: u32 = 2;
+const INDEX_VERSION: u32 = 3;
 
 /// What one record said, with what it was built from.
 #[derive(Serialize, Deserialize)]
@@ -272,6 +272,9 @@ struct Searched {
     /// Notes a person typed, kept beside the conversation (SESSION-36).
     #[serde(default)]
     notes: Vec<Note>,
+    /// What was said on a voice call, kept beside the conversation (SESSION-44).
+    #[serde(default)]
+    voice: Vec<VoiceLine>,
 }
 
 /// The lines of one record's JSON that a search covers, cleaned.
@@ -298,6 +301,13 @@ pub fn lines_of(record: &str) -> Vec<String> {
         return Vec::new();
     }
     let notes = searched.notes.into_iter().map(|note| note.text);
+    // The words a resumed transcript draws for a call: what the person said and what the voice
+    // model said. A start and a stop have no words.
+    let spoken = searched
+        .voice
+        .into_iter()
+        .filter(|line| matches!(line.kind, VoiceKind::User | VoiceKind::Assistant))
+        .map(|line| line.text);
     Conversation::restored(searched.conversation)
         .recounted()
         .into_iter()
@@ -327,6 +337,7 @@ pub fn lines_of(record: &str) -> Vec<String> {
         // Notes come last: a note is found, but a line of the conversation that holds the same
         // words is the one a row shows.
         .chain(notes)
+        .chain(spoken)
         .flat_map(|text| {
             text.lines()
                 .map(|line| clean(line, LONGEST_LINE))
@@ -393,6 +404,27 @@ mod tests {
             value["front"] = front.into();
         }
         value.to_string()
+    }
+
+    /// SESSION-33: a session is found by what was said on a call in it, as a resumed transcript
+    /// draws those words, and not by a call's start or stop, which have none. Rejects a search
+    /// that reads only the conversation.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn what_was_said_on_a_voice_call_is_searched() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&record(None, Vec::new())).expect("json");
+        value["voice"] = serde_json::json!([
+            { "kind": "start", "model": "gpt-realtime", "voice": "alloy" },
+            { "kind": "user", "text": "open the pod bay doors" },
+            { "kind": "assistant", "text": "I am afraid I cannot" },
+            { "kind": "stop", "outcome": "stopped" }
+        ]);
+        let lines = lines_of(&value.to_string());
+        assert_eq!(
+            lines,
+            ["open the pod bay doors", "I am afraid I cannot"].map(String::from)
+        );
     }
 
     fn record_with_notes(front: Option<&str>, messages: Vec<Stored>, notes: &[&str]) -> String {
@@ -985,6 +1017,45 @@ mod tests {
         let corpus = Corpus::read(&project, |_| true);
 
         assert!(found_in(&corpus, "a1b2", "proxy"));
+    }
+
+    /// SESSION-33: an index entry built before voice words were searched is rebuilt, so a session
+    /// saved earlier is found by what was said on its calls. Rejects an unraised `INDEX_VERSION`.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_entry_built_before_voice_was_searched_is_rebuilt_to_include_it() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let (project, directory) = directory_of("bravebot-search-voice-version");
+        let mut value: serde_json::Value = serde_json::from_str(&record(
+            Some("terminal"),
+            vec![said("rotate the signing keys")],
+        ))
+        .expect("json");
+        value["voice"] = serde_json::json!([
+            { "kind": "user", "text": "what is the weather in lisbon" }
+        ]);
+        let record_path = directory.join("a1b2.json");
+        std::fs::write(&record_path, value.to_string()).expect("write");
+        let (bytes, modified) = stamp(&record_path).expect("a stamp");
+        let old = Indexed {
+            // The version the build before voice words were searched wrote, not relative to the
+            // current one, so an unbumped version leaves this entry current and the test fails.
+            version: 2,
+            bytes,
+            modified,
+            lines: vec!["rotate the signing keys".to_string()],
+        };
+        std::fs::write(
+            entry_of(&directory, "a1b2"),
+            serde_json::to_vec(&old).expect("json"),
+        )
+        .expect("write");
+
+        let corpus = Corpus::read(&project, |_| true);
+
+        assert!(found_in(&corpus, "a1b2", "lisbon"));
     }
 
     #[test]

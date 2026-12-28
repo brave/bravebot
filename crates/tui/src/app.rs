@@ -3578,6 +3578,9 @@ fn event_loop(
         if let Some(delegated) =
             voice::voice_task_to_ask(&mut session, &mut voice_task, &mut needs_draw)
         {
+            // What was said up to the request is written before the question blocks on the person,
+            // so a session killed while the turn runs keeps it (SESSION-44).
+            voice::flush_voice_lines(&mut session, &mut stored);
             if needs_draw {
                 redraw(terminal, &mut session)?;
                 drawn_at = Instant::now();
@@ -3653,6 +3656,7 @@ fn event_loop(
         crate::pointer::show(terminal.backend_mut(), session.pointer_shape())?;
 
         if session.is_quitting() {
+            voice::end_voice_into(&mut session, &mut stored);
             return Ok(left_behind(&stored));
         }
 
@@ -3678,6 +3682,7 @@ fn event_loop(
             continue;
         };
         if let Some(open) = session.take_bot_open() {
+            voice::end_voice_into(&mut session, &mut stored);
             hand_the_session_back(&mut session, &mut workspace, servers);
             *departure = Some(bot::Departure::Bot {
                 slug: open.slug,
@@ -3688,6 +3693,7 @@ fn event_loop(
             return Ok(left_behind(&stored));
         }
         if session.take_return_to_the_list() {
+            voice::end_voice_into(&mut session, &mut stored);
             hand_the_session_back(&mut session, &mut workspace, servers);
             *departure = Some(bot::Departure::List {
                 workspace: session.workspace_to_leave_with(workspace.clone()),
@@ -3738,7 +3744,10 @@ fn event_loop(
             run_settings: &run_settings,
         };
         match action {
-            Action::Quit => return Ok(left_behind(held.stored)),
+            Action::Quit => {
+                voice::end_voice_into(held.session, held.stored);
+                return Ok(left_behind(held.stored));
+            }
             Action::Copy => copy_selection(terminal, held.session, crate::clipboard::copy)?,
             Action::CopyReply(text) => copy_reply(held.session, &text, crate::clipboard::copy),
             Action::OpenUrl(address) => open_link(held.session, &address, false),
@@ -3971,6 +3980,12 @@ fn settle_between_frames(
     // answered is taken, before the frame so it is drawn on this pass (INPUT-43).
     session.settle_suggestion();
     *needs_draw |= take_suggestion(session, stored, suggesting);
+    // Voice lines are written to the record on the pass they arrive, so a session killed mid-call
+    // resumes with what was said (SESSION-44).
+    let voice_lines = session.take_voice_lines();
+    if !voice_lines.is_empty() {
+        stored.add_voice(voice_lines);
+    }
     // A question asked beside a turn that has ended since, answered on the pass it arrives. Its
     // row is in the record, so a session left after it resumes with the answer (CMD-8).
     if settle_aside_between_turns(session) {

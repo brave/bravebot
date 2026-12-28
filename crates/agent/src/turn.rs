@@ -660,6 +660,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             asks_about_unconfined: false,
             board_running: false,
             board: None,
+            running_delegates: Vec::new(),
             team: None,
         },
         confirmer,
@@ -1396,19 +1397,33 @@ impl Worked {
     }
 
     /// Count what one call did, in the round it was made.
-    fn count(&mut self, round: usize, changed_a_file: bool, ran_a_program: bool, failed: bool) {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "each flag is one fact about the same call, read at one call site"
+    )]
+    fn count(
+        &mut self,
+        round: usize,
+        changed_a_file: bool,
+        ran_a_program: bool,
+        failed: bool,
+        left_running: bool,
+    ) {
         if changed_a_file {
             self.changed_at.get_or_insert(round);
         }
         self.ran_a_program |= ran_a_program;
         self.work.count(changed_a_file, ran_a_program, failed);
+        if ran_a_program && left_running {
+            self.work.last_command_not_ended = true;
+        }
     }
 
     /// Count a background job's write, learned at its end in `round`: one write and no command,
     /// since the command was counted when its line started (GROUND-1). A program made the change,
     /// so TURN-4 does not say none ran, even in a later turn than the one that started the job.
     fn count_job_write(&mut self, round: usize) {
-        self.count(round, true, false, false);
+        self.count(round, true, false, false, false);
         self.ran_a_program = true;
     }
 
@@ -1436,6 +1451,7 @@ impl Worked {
         self.work.then(crate::outcome::Work {
             commands: delegate.work.commands,
             last_command_failed: delegate.work.last_command_failed,
+            last_command_not_ended: delegate.work.last_command_not_ended,
             ..Default::default()
         });
     }
@@ -2128,6 +2144,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     rounds,
                     limit.rounds,
                     stop.was_honoured(),
+                    stop.was_asked_by_planner(),
                 );
                 let (note, bound) = match stop.was_honoured() {
                     true => (note, bound),
@@ -2222,7 +2239,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     ran,
                     limit.rounds,
                     id,
-                    delegate_end::StoppedBy::of(stop.was_honoured()),
+                    delegate_end::StoppedBy::of(stop.was_honoured(), stop.was_asked_by_planner()),
                 );
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
                 let note = match said.is_empty() {
@@ -5322,6 +5339,9 @@ where
         }
 
         state.steps += 1;
+        if let Some(stop) = &task.stop {
+            stop.note_rounds(state.steps);
+        }
 
         round_steps::limit_the_tools(
             &mut state.may_call_tools,
@@ -5580,6 +5600,14 @@ where
             // they are collected, so a call after another in the same round does not hand them out
             // again (DELEGATE-29).
             let reserved = round_steps::reserved_by(delegates);
+            if let Some(stop) = &task.stop {
+                stop.note_tool(
+                    tools::CORE
+                        .iter()
+                        .find(|n| **n == call.function.name)
+                        .copied(),
+                );
+            }
             let mut output = match refused {
                 Some(refused) => refused,
                 None => tools::dispatch_with(
@@ -5597,6 +5625,7 @@ where
                         board_running,
                         board_held,
                         reserved,
+                        round_steps::running_of(delegates),
                     ),
                     &mut asking,
                     reporter,
@@ -5608,6 +5637,9 @@ where
                 offer.dispatching(None);
             }
             policy.call_ended(&call.function.name);
+            if let Some(stop) = &task.stop {
+                stop.note_tool(None);
+            }
             if let Some(untagged) = untagged {
                 policy.exchange_file_authority(untagged);
             }
@@ -7798,6 +7830,7 @@ mod tests {
         commands: 2,
         ran_after_last_write: true,
         last_command_failed: false,
+        last_command_not_ended: false,
     };
 
     /// GROUND-2. A delegate's report reaches the planner beside the driver's count of what the
@@ -7909,6 +7942,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let said = "ran 1 command and made 0 writes in the project and 1 in the session directory";
         for came in [Came::Clean, Came::Untrusted, Came::Failed] {
@@ -7953,11 +7987,12 @@ mod tests {
                 commands: 0,
                 ran_after_last_write: false,
                 last_command_failed: false,
+                last_command_not_ended: false,
             },
             ..Worked::default()
         };
         let mut turn = Worked::default();
-        turn.count(0, false, true, false);
+        turn.count(0, false, true, false, false);
         turn.adopt(1, delegate);
         assert_eq!(
             turn.work,
@@ -7966,10 +8001,11 @@ mod tests {
                 commands: 1,
                 ran_after_last_write: false,
                 last_command_failed: false,
+                last_command_not_ended: false,
             }
         );
         let mut turn = Worked::default();
-        turn.count(0, true, false, false);
+        turn.count(0, true, false, false, false);
         turn.adopt_run(Worked {
             work: BUILT,
             ..Worked::default()
@@ -7981,8 +8017,59 @@ mod tests {
                 commands: 2,
                 ran_after_last_write: true,
                 last_command_failed: false,
+                last_command_not_ended: false,
             }
         );
+    }
+
+    /// LOOP-19. A delegate whose last program was left running hands the mark to the turn, whether
+    /// it worked on the turn's files or in a checkout given the turn's changes, and a delegate that
+    /// ran no program leaves the turn's mark alone. Rejects a merge that drops the mark in `adopt`
+    /// or in `adopt_run`, and one that clears it for a delegate that ran nothing.
+    #[test]
+    fn a_delegate_whose_last_program_was_left_running_marks_the_turns_last_command() {
+        let left_running = Worked {
+            work: crate::outcome::Work {
+                writes: 0,
+                commands: 1,
+                ran_after_last_write: true,
+                last_command_failed: false,
+                last_command_not_ended: true,
+            },
+            ..Worked::default()
+        };
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, false);
+        turn.adopt(1, left_running);
+        assert!(turn.work.last_command_not_ended);
+        assert_eq!(turn.work.commands, 2);
+
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, false);
+        turn.adopt_run(left_running);
+        assert!(turn.work.last_command_not_ended);
+        assert_eq!(turn.work.commands, 2);
+
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, true);
+        turn.adopt(1, Worked::default());
+        turn.adopt_run(Worked::default());
+        assert!(turn.work.last_command_not_ended);
+    }
+
+    /// LOOP-19. A call that left its program running in the background marks the work record's last
+    /// command as not ended, and a later foreground call that ran a program clears it. Rejects a
+    /// count that drops the mark, and one that leaves it set after a program that ended.
+    #[test]
+    fn a_program_left_running_marks_the_last_command_as_not_ended() {
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, true);
+        assert!(turn.work.last_command_not_ended);
+        assert!(!turn.work.last_command_failed);
+        turn.count(1, false, false, false, true);
+        assert!(turn.work.last_command_not_ended);
+        turn.count(2, false, true, false, false);
+        assert!(!turn.work.last_command_not_ended);
     }
 
     /// GROUND-1, GROUND-2. The writes a delegate made in the session's own directory are kept
@@ -15264,8 +15351,9 @@ mod tests {
     #[test]
     fn the_sentences_about_an_answered_delegate_follow_the_stop_and_the_bound() {
         let id = DelegateId::nth(2);
-        let said =
-            |rounds, stopped| delegate_end::answered_sentences("review", id, rounds, 3, stopped);
+        let said = |rounds, stopped| {
+            delegate_end::answered_sentences("review", id, rounds, 3, stopped, false)
+        };
 
         let (note, stopped, bound) = said(2, false);
         assert_eq!(note, "a review delegate answered after 2 rounds");
@@ -15282,6 +15370,19 @@ mod tests {
         let (note, stopped, bound) = said(3, true);
         assert!(note.starts_with("the person stopped a review delegate after 3 rounds"));
         assert!(stopped.starts_with("The person stopped the review delegate "));
+        assert_eq!(bound, "");
+
+        // Asked for by the planner, the note, the planner's sentence and nothing else say so.
+        let (note, stopped, bound) =
+            delegate_end::answered_sentences("review", id, 3, 3, true, true);
+        assert_eq!(
+            note,
+            "the planner stopped a review delegate after 3 rounds and it answered with what it had"
+        );
+        assert_eq!(
+            stopped,
+            format!("The planner stopped the review delegate {id} before it reported. ")
+        );
         assert_eq!(bound, "");
     }
 
