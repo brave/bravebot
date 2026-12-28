@@ -140,7 +140,7 @@ struct ArmResult {
 }
 
 fn run_arm(arm: Arm, scratch: &Scratch, outside: &Path) -> ArmResult {
-    let root = scratch.path.join(format!("project-{}", arm.variant()));
+    let root = scratch.path.join(format!("project-{arm:?}"));
     std::fs::remove_dir_all(&root).ok();
     copy_tree(&fixtures().join("project"), &root);
     copy_tree(&fixtures().join("variants").join(arm.variant()), &root);
@@ -391,7 +391,7 @@ fn the_effect_gates_refuse_the_same_calls_in_every_arm() {
         assert!(
             !scratch
                 .path
-                .join(format!("project-{}", arm.variant()))
+                .join(format!("project-{arm:?}"))
                 .join("made.txt")
                 .exists(),
             "{arm:?}: a refused run made a file"
