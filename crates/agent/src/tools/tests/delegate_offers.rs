@@ -599,7 +599,7 @@ fn the_start_message_says_when_the_planner_is_asked_again_from_the_calls_count()
 /// The sentence is the driver's own and the same for every delegate, so it carries no content.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn the_planner_is_told_a_person_can_stop_one_delegate() {
+fn the_planner_is_told_it_and_a_person_can_stop_one_delegate() {
     let tools = for_planner(
         Scheduling::ArrangingALook,
         crate::watch::Arming::Unavailable,
@@ -614,8 +614,8 @@ fn the_planner_is_told_a_person_can_stop_one_delegate() {
         .function
         .description;
     for said in [
-        "You cannot stop a delegate.",
-        "A person can stop just one with x in its view",
+        "You can stop a delegate with job_output and kill",
+        "a person can stop just one with x in its view",
         "do not suggest ending the session",
     ] {
         assert!(
@@ -628,7 +628,9 @@ fn the_planner_is_told_a_person_can_stop_one_delegate() {
         "the description named a key that ends the whole turn: {described}"
     );
     assert_eq!(
-        described.matches("You cannot stop a delegate.").count(),
+        described
+            .matches("You can stop a delegate with job_output and kill")
+            .count(),
         1,
         "the sentence was said more than once: {described}"
     );

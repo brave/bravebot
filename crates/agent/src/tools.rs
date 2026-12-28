@@ -725,6 +725,14 @@ pub struct Tools<'a> {
     /// The board the turn holds, given to a `team_board` call and to no other, which is the board an
     /// append adds to (TEAMBOARD-6). The driver's own record, read from the conversation.
     pub board: Option<bravebot_core::board::Board>,
+    /// The delegates this turn started and has not yet taken back, each with the token the driver
+    /// reads its counts from and that a stop is asked with. Read by `job_output`, which names one
+    /// of them, to say how far it has got or to stop it (DELEGATE-67). Empty for a turn that has
+    /// started none.
+    pub running_delegates: Vec<(
+        bravebot_core::delegate::DelegateId,
+        bravebot_core::cancel::DelegateStop,
+    )>,
     /// What a delegate that is a task of a team sends messages with, or `None` for a turn and for
     /// every delegate the driver did not start from a board (DELEGATE-42).
     ///
@@ -15618,6 +15626,81 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
     produced
 }
 
+/// What a planner is told of a delegate that is still working, and what happens when it asks that
+/// one be stopped (DELEGATE-67).
+///
+/// Every figure is one the driver counted or read from its own clock: the minutes the delegate has
+/// run, the rounds it has begun, the calls that ran a program and the calls that changed a file,
+/// and the built-in tool it is inside. No byte a delegate read or wrote is read, so what the
+/// planner is told is the same words for every delegate that has got as far. A stop is the same
+/// token a person's stop sets, so the delegate finishes the round it is in and answers with what
+/// it has ([DELEGATE-25]). The planner's own call is the only thing that decides it, and it names
+/// a number the kernel minted.
+fn about_a_running_delegate<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    id: bravebot_core::delegate::DelegateId,
+    stop: &bravebot_core::cancel::DelegateStop,
+    kill: bool,
+    waited: bool,
+) -> Produced {
+    let progress = stop.progress();
+    let ran = match progress.running.as_secs() / 60 {
+        0 => "under a minute".to_string(),
+        minutes => tally(
+            usize::try_from(minutes).unwrap_or(usize::MAX),
+            "minute",
+            "minutes",
+        ),
+    };
+    let inside = progress
+        .tool
+        .map_or_else(String::new, |tool| format!(" and is inside {tool} now"));
+    let counts = format!(
+        "It has run for {ran}, begun {}, run {} and made {}{inside}.",
+        tally(progress.rounds, "round", "rounds"),
+        tally(progress.commands, "command", "commands"),
+        tally(progress.writes, "write", "writes"),
+    );
+    let waiting = if waited {
+        " wait_seconds does not wait for a delegate."
+    } else {
+        ""
+    };
+    if kill {
+        let ran_for = progress.running;
+        let asked = stop.request_by_planner();
+        if asked {
+            policy.record_delegate_stop_by_planner(id, ran_for);
+        }
+        let said = if asked {
+            format!(
+                "You asked {id} to stop. It finishes the round it is in and then answers with \
+                 what it has. {counts} Its report reaches you on its own, saying you stopped it.{waiting}"
+            )
+        } else {
+            format!(
+                "{id} was already asked to stop, and the report reaches you on its own. \
+                 {counts}{waiting}"
+            )
+        };
+        let note = format!("asked {id} to stop after {ran}");
+        return Produced::new(Labelled::trusted(said), String::new(), note);
+    }
+    let said = format!(
+        "{id} is a delegate that is still working, not a background job. {counts} These are the \
+         driver's own counts, and what the delegate found reaches you only in its report, which \
+         arrives on its own when it ends. Whether it is stuck or nearly done is not in them. To \
+         end it early, call job_output with job {id} and kill true. The turn asks you again no \
+         later than when as many of the delegates of the spawn_agent call that started {id} have \
+         reported as its wake_after asked for.{waiting}"
+    );
+    Produced::new(
+        Labelled::trusted(said),
+        String::new(),
+        format!("{id}: {counts}"),
+    )
+}
+
 /// What a background pipeline has printed since it was last looked at.
 ///
 /// The job name is routing, and it is the driver's own: a name this module minted and looked up in
@@ -15678,6 +15761,16 @@ fn job_output<S: Sink, R: Reporter>(
         .collect();
 
     let Some(job) = tools.jobs.running.get_mut(&name) else {
+        // A delegate still working is answered with how far it has got, from counts the driver
+        // keeps, and `kill` asks it to stop (DELEGATE-67). Compared with the numbers the kernel
+        // minted, as a job name is with the names the driver handed out.
+        if let Some((id, stop)) = tools
+            .running_delegates
+            .iter()
+            .find(|(id, _)| id.to_string() == name)
+        {
+            return about_a_running_delegate(policy, *id, stop, kill, wait.is_some());
+        }
         // Started, not still running: the kernel does not know which have been collected, so
         // the answer has to hold whether the report is still to come or already above.
         if policy.delegates_started().any(|id| id.to_string() == name) {

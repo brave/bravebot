@@ -1533,10 +1533,23 @@ pub(super) fn limit_the_tools<R: Reporter>(
     if *may_call_tools && let Some(stop) = task.stop.as_ref().filter(|stop| stop.is_requested()) {
         *may_call_tools = false;
         stop.honour();
-        reporter.narration(t!(delegate_stopped_narration).to_string());
+        // Said as whose ask it was (DELEGATE-67): a delegate told a person stopped it, when the
+        // planner that started it did, would report the wrong party. Read from a flag the ask set.
+        let (narration, who) = if stop.was_asked_by_planner() {
+            (
+                t!(delegate_stopped_by_planner_narration).to_string(),
+                "The planner that started you stopped you",
+            )
+        } else {
+            (
+                t!(delegate_stopped_narration).to_string(),
+                "The person stopped you",
+            )
+        };
+        reporter.narration(narration);
         conversation.push_composed_from(
             Message::user(format!(
-                "{TOOL_BUDGET_SPENT} The person stopped you, and you have no more tool \
+                "{TOOL_BUDGET_SPENT} {who}, and you have no more tool \
              calls. Answer now with what you know. If the work is not finished, say \
              what you found and what is left to do."
             )),
@@ -1574,6 +1587,19 @@ pub(super) fn limit_the_tools<R: Reporter>(
             Provenance::Driver,
         );
     }
+}
+
+/// The delegates the turn has started whose threads are still working, with the token the driver
+/// reads each one's counts from (DELEGATE-67). A delegate whose thread has ended is left out: its
+/// report is the answer to a question about it.
+pub(super) fn running_of(
+    delegates: &[Working<'_>],
+) -> Vec<(DelegateId, bravebot_core::cancel::DelegateStop)> {
+    delegates
+        .iter()
+        .filter(|working| !working.handle.is_finished())
+        .map(|working| (working.id, working.stop.clone()))
+        .collect()
 }
 
 /// Start the delegates a call asked for, each on a thread of the turn's scope.
@@ -2650,6 +2676,10 @@ pub(super) fn tools_for_a_call<'a>(
     board_running: bool,
     board: Option<bravebot_core::board::Board>,
     reserved: u64,
+    running_delegates: Vec<(
+        bravebot_core::delegate::DelegateId,
+        bravebot_core::cancel::DelegateStop,
+    )>,
 ) -> tools::Tools<'a> {
     let Inputs {
         config,
@@ -2748,6 +2778,7 @@ pub(super) fn tools_for_a_call<'a>(
         asks_about_unconfined: task.asks_about_unconfined,
         board_running,
         board,
+        running_delegates,
         team: task.team.clone(),
     }
 }
@@ -2957,6 +2988,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             board_running,
             None,
             reserved_by(delegates),
+            running_of(delegates),
         );
         let mut refused: Vec<(usize, String, String)> = std::mem::take(&mut undeclared);
         for (at, id, kind, isolation, _, instruction, reports) in ready {
@@ -3280,6 +3312,9 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
             output.command_failed,
             output.left_running,
         );
+    }
+    if let Some(stop) = &task.stop {
+        stop.note_work(state.worked.work.commands, state.worked.work.writes);
     }
     if output.wrote_in_the_session_directory {
         state.worked.count_session_write();

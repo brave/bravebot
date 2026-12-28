@@ -660,6 +660,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             asks_about_unconfined: false,
             board_running: false,
             board: None,
+            running_delegates: Vec::new(),
             team: None,
         },
         confirmer,
@@ -2143,6 +2144,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     rounds,
                     limit.rounds,
                     stop.was_honoured(),
+                    stop.was_asked_by_planner(),
                 );
                 let (note, bound) = match stop.was_honoured() {
                     true => (note, bound),
@@ -2237,7 +2239,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     ran,
                     limit.rounds,
                     id,
-                    delegate_end::StoppedBy::of(stop.was_honoured()),
+                    delegate_end::StoppedBy::of(stop.was_honoured(), stop.was_asked_by_planner()),
                 );
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
                 let note = match said.is_empty() {
@@ -5337,6 +5339,9 @@ where
         }
 
         state.steps += 1;
+        if let Some(stop) = &task.stop {
+            stop.note_rounds(state.steps);
+        }
 
         round_steps::limit_the_tools(
             &mut state.may_call_tools,
@@ -5595,6 +5600,14 @@ where
             // they are collected, so a call after another in the same round does not hand them out
             // again (DELEGATE-29).
             let reserved = round_steps::reserved_by(delegates);
+            if let Some(stop) = &task.stop {
+                stop.note_tool(
+                    tools::CORE
+                        .iter()
+                        .find(|n| **n == call.function.name)
+                        .copied(),
+                );
+            }
             let mut output = match refused {
                 Some(refused) => refused,
                 None => tools::dispatch_with(
@@ -5612,6 +5625,7 @@ where
                         board_running,
                         board_held,
                         reserved,
+                        round_steps::running_of(delegates),
                     ),
                     &mut asking,
                     reporter,
@@ -5623,6 +5637,9 @@ where
                 offer.dispatching(None);
             }
             policy.call_ended(&call.function.name);
+            if let Some(stop) = &task.stop {
+                stop.note_tool(None);
+            }
             if let Some(untagged) = untagged {
                 policy.exchange_file_authority(untagged);
             }
@@ -15334,8 +15351,9 @@ mod tests {
     #[test]
     fn the_sentences_about_an_answered_delegate_follow_the_stop_and_the_bound() {
         let id = DelegateId::nth(2);
-        let said =
-            |rounds, stopped| delegate_end::answered_sentences("review", id, rounds, 3, stopped);
+        let said = |rounds, stopped| {
+            delegate_end::answered_sentences("review", id, rounds, 3, stopped, false)
+        };
 
         let (note, stopped, bound) = said(2, false);
         assert_eq!(note, "a review delegate answered after 2 rounds");
@@ -15352,6 +15370,19 @@ mod tests {
         let (note, stopped, bound) = said(3, true);
         assert!(note.starts_with("the person stopped a review delegate after 3 rounds"));
         assert!(stopped.starts_with("The person stopped the review delegate "));
+        assert_eq!(bound, "");
+
+        // Asked for by the planner, the note, the planner's sentence and nothing else say so.
+        let (note, stopped, bound) =
+            delegate_end::answered_sentences("review", id, 3, 3, true, true);
+        assert_eq!(
+            note,
+            "the planner stopped a review delegate after 3 rounds and it answered with what it had"
+        );
+        assert_eq!(
+            stopped,
+            format!("The planner stopped the review delegate {id} before it reported. ")
+        );
         assert_eq!(bound, "");
     }
 

@@ -2457,6 +2457,8 @@ delegate-model-refused =
 
 # Said among a delegate's own lines when a person stopped it from the delegate view: the turn goes on.
 delegate-stopped-narration = you stopped this delegate, so it has to finish with what it has
+# The same, where the planner that started the delegate stopped it and a person did not.
+delegate-stopped-by-planner-narration = the planner stopped this delegate, so it has to finish with what it has
 
 # Said among a delegate's own lines when it has spent the token budget its definition or the call
 # set: it loses its tools and answers with what it has. The figure is a count of tokens.
@@ -2504,6 +2506,10 @@ delegate-unfinished-at-limit = { $rounds ->
 delegate-answered-stopped = { $rounds ->
     [one] the person stopped a { $kind } delegate after { $rounds } round and it answered with what it had
    *[other] the person stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
+    }
+delegate-answered-stopped-by-planner = { $rounds ->
+    [one] the planner stopped a { $kind } delegate after { $rounds } round and it answered with what it had
+   *[other] the planner stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
     }
 delegate-answered-at-limit = { $rounds ->
     [one] a { $kind } delegate reached its limit of { $rounds } round and answered with what it had, so it may not be finished

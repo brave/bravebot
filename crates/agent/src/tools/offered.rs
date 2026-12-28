@@ -373,13 +373,14 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
 }
 
 /// What the planner is told about stopping a delegate, in the description of `spawn_agent` and in
-/// the result of a call that started one (DELEGATE-25). Fixed text of the driver's: it names a key
-/// a person presses and says nothing of any delegate's content. A planner not told the route has no
-/// way to know a person can stop one delegate, and the only stop it can name is ending the session
-/// (#5409).
-pub(super) const STOPPING_A_DELEGATE: &str = "You cannot stop a delegate. A person can stop just \
-     one with x in its view, and the turn and the other delegates go on, so when they ask you to \
-     drop a delegate's work, tell them that and do not suggest ending the session.";
+/// the result of a call that started one (DELEGATE-25, DELEGATE-67). Fixed text of the driver's: it
+/// names a key a person presses and the `job_output` call that stops a delegate, and says nothing
+/// of any delegate's content. A planner not told the routes has no way to know one delegate can be
+/// stopped alone, and the only stop it can name is ending the session (#5409).
+pub(super) const STOPPING_A_DELEGATE: &str = "You can stop a delegate with job_output and kill, \
+     and a person can stop just one with x in its view. The turn and the other delegates go on, \
+     so when asked to drop a delegate's work, stop only that one and do not suggest ending the \
+     session.";
 
 /// What `spawn_agent` says about the tools a delegate cannot call, naming each of `vet_content`,
 /// `ask_user`, `fetch_url` and `download_url` only where `beside` says it is on the list. It starts
@@ -501,6 +502,14 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
         [one] => format!("a reference to pass to {one}"),
         [init @ .., last] => format!("a reference to pass to {} or {last}", init.join(", ")),
     };
+    // Only a turn that can start a delegate has one to ask about (DELEGATE-67).
+    let delegate = if beside("spawn_agent") {
+        " Naming a delegate that is still working returns the driver's counts of how far it has \
+         got (minutes running, rounds, commands, writes and the tool it is in), and with kill \
+         stops that delegate, which then answers with what it has."
+    } else {
+        ""
+    };
     format!(
         "See what a background job printed since your last look, and whether it ended. Each \
          look is a slice; the result gives its line range, and earlier slices are in the \
@@ -508,7 +517,7 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
          for every command in the line, otherwise {reference}. wait_seconds waits for new \
          output, the end or a typed line; until_exit waits for the end. A wait stays inside \
          this turn; the job's start says whether it outlives the turn. The same call without \
-         wait_seconds, or on an ended job, is held at the third in a row."
+         wait_seconds, or on an ended job, is held at the third in a row.{delegate}"
     )
 }
 
@@ -1809,7 +1818,7 @@ fn table(
                     },
                     "kill": {
                         "type": "boolean",
-                        "description": "Stop the job after reading."
+                        "description": "Stop the job, or the delegate, after reading."
                     },
                     "wait_seconds": {
                         "type": "integer",

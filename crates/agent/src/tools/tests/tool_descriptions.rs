@@ -680,7 +680,10 @@ fn a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had() {
          read_output, spawn_processor or write_file. wait_seconds waits for new output, the \
          end or a typed line; until_exit waits for the end. A wait stays inside this turn; \
          the job's start says whether it outlives the turn. The same call without \
-         wait_seconds, or on an ended job, is held at the third in a row."
+         wait_seconds, or on an ended job, is held at the third in a row. Naming a delegate that \
+         is still working returns the driver's counts of how far it has got (minutes running, \
+         rounds, commands, writes and the tool it is in), and with kill stops that delegate, \
+         which then answers with what it has."
     );
     let run = description_of(&everything, "run");
     assert!(
@@ -834,6 +837,17 @@ fn the_job_output_description_names_only_the_tools_the_list_holds() {
     let sentence = "otherwise a reference to pass to read_output, spawn_processor or \
                     write_file.";
     assert!(full.contains(sentence), "{full}");
+
+    // A turn that cannot start a delegate is told nothing of asking about one (DELEGATE-67).
+    let delegates = " Naming a delegate that is still working returns the driver's counts of how \
+                     far it has got (minutes running, rounds, commands, writes and the tool it \
+                     is in), and with kill stops that delegate, which then answers with what \
+                     it has.";
+    assert_eq!(
+        description_of(&the_table_without(&["spawn_agent"]), "job_output"),
+        full.replace(delegates, ""),
+    );
+    assert!(full.contains(delegates), "{full}");
     for (gone, expected) in [
         (
             "read_output",

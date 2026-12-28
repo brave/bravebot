@@ -784,10 +784,12 @@ back too, and a parent whose workspace the delegate worked in counts both as its
 [TURN-4](turns.md#TURN-4)'s question and closing line.
 
 The driver's own record of how long the delegate ran, how many rounds it made and how it ended goes
-to the trail and to the person's note ([trace.md](trace.md)). The planner is told none of the
-rounds made, and the time only in whole minutes. It is told only: the sentence naming the round
+to the trail and to the person's note ([trace.md](trace.md)). Once it has ended, the planner is told none of the
+rounds made, and the time only in whole minutes. While it is still working, a planner that asks is
+told the rounds begun so far, with the other counts of [DELEGATE-67](#DELEGATE-67). It is told only: the sentence naming the round
 bound or the token budget a delegate reached ([DELEGATE-26](#DELEGATE-26),
-[DELEGATE-29](#DELEGATE-29)); that the person stopped the delegate before it reported; that a
+[DELEGATE-29](#DELEGATE-29)); that the person or the planner stopped the delegate before it
+reported ([DELEGATE-67](#DELEGATE-67)); that a
 delegate that did not finish did not finish, and for a rate-limited, unavailable, transport or
 incomplete ending the driver's own sentence for that category and no other word of the cause
 ([backends.md](backends.md)); for a delegate whose answer did not fit its declared shape, the one
@@ -1835,14 +1837,15 @@ bytes. The press is a person's input and is neither read from nor written into a
 going the wrong way costs the work of the ones going the right way. The stop is a bound on the same
 futility as the round limit and takes the same way out, which keeps what the delegate found.
 
-**What the planner is told.** The planner has no way to set the token. Its description of
-`spawn_agent` and the result of a call that started a delegate carry one fixed sentence of the
-driver's: it cannot stop a delegate, a person can stop just that one with `x` in its view while the
-turn and the other delegates go on, and when a person asks it to drop a delegate's work it says so
-and does not suggest ending the session (#5409). The sentence names no delegate and holds no
-content, so nothing about it is decided from bytes. A planner not told the route has no way to know
-a person can stop one delegate, and the only stop it can name is ending the session, which ends
-every other delegate too.
+**What the planner is told.** The planner can set the token of one delegate it started, with
+`job_output` and `kill` ([DELEGATE-67](#DELEGATE-67)). Its description of `spawn_agent` and the
+result of a call that started a delegate carry one fixed sentence of the driver's: it can stop a
+delegate with `job_output` and `kill`, a person can stop just that one with `x` in its view while
+the turn and the other delegates go on, and when it is asked to drop a delegate's work it stops only
+that one and does not suggest ending the session (#5409). The sentence names no delegate and holds
+no content, so nothing about it is decided from bytes. A planner not told the routes has no way to
+know one delegate can be stopped alone, and the only stop it can name is ending the session, which
+ends every other delegate too.
 
 `verified-by: bravebot_core::cancel::asking_one_delegate_to_stop_reaches_no_other`
 `verified-by: bravebot_core::cancel::a_clone_of_a_delegates_stop_reaches_the_same_delegate`
@@ -1850,7 +1853,7 @@ every other delegate too.
 `verified-by: bravebot_agent::turn::a_stop_the_delegate_never_acted_on_is_not_reported_as_one`
 `verified-by: bravebot_agent::turn::the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it`
 `verified-by: bravebot_agent::turn::the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_one`
-`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_told_a_person_can_stop_one_delegate`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_told_it_and_a_person_can_stop_one_delegate`
 `verified-by: bravebot_agent::shared::a_stopped_delegates_question_is_declined_and_a_siblings_is_asked`
 `verified-by: bravebot_agent::shared::a_question_waiting_for_the_person_is_declined_when_its_delegate_is_stopped_meanwhile`
 `verified-by: bravebot_agent::shared::a_stopped_delegate_is_refused_what_the_mode_would_have_approved`
@@ -3469,6 +3472,47 @@ is typing or while a correction waits, so they need to know which lines went unr
 `verified-by: bravebot_agent::turn::a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected`
 `verified-by: bravebot_agent::delegate::unread_guidance_returns_once_without_words_in_the_trail`
 `verified-by: bravebot_tui::render::tests::unread_guidance_returns_with_the_report_and_late_sends_are_refused`
+
+<a id="DELEGATE-67"></a>
+### DELEGATE-67: a planner may ask how far a running delegate has got, and may stop it
+
+`job_output` naming a delegate that is still working answers with the driver's counts and no word
+of the delegate's: how many whole minutes it has run, how many rounds of tool calls it has begun,
+how many calls ran a program, how many changed a file, and the built-in tool it is inside, where
+it is inside one. The answer says that the counts do not show whether the delegate is stuck or
+nearly done, that what it found arrives in its report, and how to end it early. A delegate whose
+report has been collected, and a number nothing started, are answered as
+[RUN-14](tools/run.md) says.
+
+`job_output` with `kill` true on a running delegate asks that delegate to stop, with the same token
+a person's stop sets ([DELEGATE-25](#DELEGATE-25)): the delegate finishes the round it is in, loses
+its tools and answers with what it has, and the turn and every other delegate go on. The delegate
+is told that the planner that started it stopped it, and the driver says so beside its report as
+[DELEGATE-25](#DELEGATE-25) says for a person. A delegate already asked to stop is left as it was,
+so whoever asked first is the one named. The trail records the planner's ask as a `delegate_stop`
+entry naming the delegate and how long it had run, once, and only for the ask that took effect.
+
+**What the counts read.** Counters the delegate's own turn writes as it goes: the rounds begun, the
+counts [GROUND-1](grounding.md#GROUND-1) keeps, a name from the driver's own list of built-in
+tools, and the monotonic clock. None is a byte a delegate read or wrote, so the planner is shown
+nothing a delegate chose beyond how far it has got ([DELEGATE-9](#DELEGATE-9)). A tool that is not
+in the driver's list is not named.
+
+**What the stop reads.** The planner's own tool name and arguments, and whether the name is a
+number the kernel minted for a delegate that has not ended. No path, result or report is read, so
+no decision is taken from untrusted bytes ([LABEL-5](labels.md#LABEL-5)). A stop widens nothing: it
+takes tools away from a delegate the planner already started.
+
+**Why.** A planner with no count of a running delegate's progress has nothing to answer "how long
+will it take?" from, and without a way to end work it knows is moot it can only wait for the
+delegate or end the whole turn, which ends every other delegate too.
+
+`verified-by: bravebot_agent::turn::a_planner_can_see_how_far_a_delegate_has_got_and_stop_it`
+`verified-by: bravebot_agent::turn::a_planner_is_told_the_rounds_and_writes_a_delegate_has_made`
+`verified-by: bravebot_agent::turn::a_planner_is_told_the_tool_a_delegate_is_inside`
+`verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
+`verified-by: bravebot_core::cancel::a_stop_names_whoever_asked_first`
+`verified-by: bravebot_core::cancel::the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate`
 
 ## Known costs
 
