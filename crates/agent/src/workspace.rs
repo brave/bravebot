@@ -6298,6 +6298,13 @@ impl Staged {
     /// sees the persistence point `point` recorded sees the sync made, and removing a call removes
     /// the point. The `sync_all` call inside is covered by reasoning only: no test reads back what
     /// a sync changes. In a test a stop armed at `point` fails before the sync, as a crash would.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unused_self,
+            reason = "only a test build records the point, through `self`"
+        )
+    )]
     fn sync_at(&mut self, point: &'static str, file: &std::fs::File) -> std::io::Result<()> {
         #[cfg(test)]
         self.reached(point)?;
