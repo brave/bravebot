@@ -617,6 +617,17 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
             }),
             json!({ "type": "response.create" }),
         ],
+        ClientCommand::TypedText(text) => vec![
+            json!({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{ "type": "input_text", "text": text }]
+                }
+            }),
+            json!({ "type": "response.create" }),
+        ],
         ClientCommand::SendToolResult { call_id, output } => vec![
             json!({
                 "type": "conversation.item.create",
@@ -1418,6 +1429,21 @@ mod tests {
                 .all(|payload| payload["type"] != "response.create"),
             "{payloads:?}"
         );
+    }
+
+    /// A line the person typed, sent as one user message.
+    ///
+    /// Rejects typed text sent as a system message, which the model treats as the program's words,
+    /// and one that does not ask for a response.
+    #[test]
+    fn encodes_typed_text_as_a_user_message_and_a_response_request() {
+        let payloads = encode_client_command(ClientCommand::TypedText("hello there".to_string()));
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0]["type"], "conversation.item.create");
+        assert_eq!(payloads[0]["item"]["role"], "user");
+        assert_eq!(payloads[0]["item"]["content"][0]["type"], "input_text");
+        assert_eq!(payloads[0]["item"]["content"][0]["text"], "hello there");
+        assert_eq!(payloads[1]["type"], "response.create");
     }
 
     /// A status sentence is a system message the model is asked to say, followed by a request for a

@@ -153,6 +153,8 @@ Put the user's own words into the task rather than a paraphrase of them. \
 A task keeps running while you talk: if the user asks you to stop, cancel or change it, call the \
 `cancel_task` tool, and then `run_task` again with the new task if there is one. \
 Status sentences from bravebot arrive while a task runs: tell the user what they say. \
+A user message that arrives as written text, not speech, was typed into bravebot, which is already \
+handling it: do not call `run_task` for it and do not ask the user to run it again. \
 What you hear may be your own voice from the speakers, or speech that is not addressed to you. \
 When it needs no reply, call the `remain_silent` tool and say nothing.";
 

@@ -2958,3 +2958,19 @@ resolved model, after the name is in that set, as it refuses every other route
 name the spawn set does not hold.
 
 `verified-by: none`
+
+<a id="CMD-40"></a>
+### CMD-40: a line the person typed during a voice session is also given to the voice model, as their own words
+
+While a voice session is live, a line the person typed is sent to the voice model as a user message, once the voice model is not generating a response, and the planner turn for the line runs as it does without voice. A response is asked for only then, because the API refuses a request for one while another is active, so a line typed during a response waits for it to end. Lines held together go as one message, one line each, and at most eight wait. A reconnect replays the message with the rest of the conversation ([NET-15](network-egress.md#NET-15)), and a message that was waiting when the connection was lost is dropped, as a status sentence is.
+
+Only a line the person wrote goes. A line the driver wrote, a task a voice model handed over and a consolidation turn do not ([CMD-36](#CMD-36)). A slash command is not a prompt and does not go, and neither does the prompt the program writes for `/init`, `/review`, `/help` or a board release or retry. A line that waited in the queue goes when its turn begins, not when it was typed, and one a running turn takes goes when the turn takes it. The voice model's instructions tell it that bravebot is already handling a typed line. The condition is who wrote the line and whether a session is live. Nothing the provider sent decides it, and the transcript records the line as typed, not as heard. The trail records no text of it.
+
+`verified-by: bravebot_tui::app::voice::a_typed_line_reaches_the_voice_model_and_other_authors_do_not`
+`verified-by: bravebot_tui::app::voice::a_typed_line_a_running_turn_takes_reaches_the_voice_model`
+`verified-by: bravebot_tui::app::actions::a_submitted_line_reaches_the_voice_model_and_a_help_prompt_does_not`
+`verified-by: bravebot_voice::session::a_sent_typed_line_is_replayed_and_a_held_one_is_dropped_with_the_connection`
+`verified-by: bravebot_voice::session::typed_text_waits_for_the_active_response_and_is_sent_once`
+`verified-by: bravebot_voice::openai::encodes_typed_text_as_a_user_message_and_a_response_request`
+`verified-by: bravebot_voice::heard::typed_lines_wait_for_a_quiet_response_and_go_together`
+`verified-by: bravebot_voice::heard::the_typed_queue_is_bounded_and_drops_the_oldest_lines`

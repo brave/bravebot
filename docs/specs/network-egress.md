@@ -691,7 +691,9 @@ connection and closes it at once is tried a bounded number of times. The new con
 and a new upgrade, under the same rules as the first ([NET-14](#NET-14)).
 
 What the person and the voice model said is sent into the new session as conversation items: the last 40
-lines, each cut to 4000 characters, as the voice model's own transcripts of the person and of itself. A
+lines, each cut to 4000 characters, as the voice model's own transcripts of the person and of itself. The
+lines the person typed and the session sent ([CMD-40](commands.md#CMD-40)) are among them, as the
+person's. A
 delegated task's result is not among them, because it passed the release gate once, to the session it was
 sent to, and a replay is not a release. A task the voice model handed over before the connection ended is
 not answered into the new session, whose model never made the call: the person is told that the result was
