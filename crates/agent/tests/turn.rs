@@ -4747,6 +4747,162 @@ fn an_unknown_tool_is_reported_to_the_model() {
     assert!(second.contains("no such tool"), "got: {second}");
 }
 
+/// A call to a name no wire takes is kept in the conversation under a fixed word, so a session
+/// saved after it and restored does not carry the name, and every backend's later request is built
+/// from a conversation that never held it. The result that answers the call keeps the text.
+///
+/// The regression it rejects: leaving the repair to the request builders, which protects each
+/// request but stores the invented name in the snapshot, where a front end or another version that
+/// builds a request without the repair would send it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_conversation_keeps_an_invented_tool_name_only_in_the_result() {
+    let invented = "check the weather now";
+    let scratch = Scratch::new("invented-tool-name-stored");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request(invented, r#"{}"#),
+        reply_with("that tool does not exist"),
+    ]);
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    take_a_turn_reporting(
+        &config_for(&endpoint),
+        &workspace,
+        &mut conversation,
+        Task::new("check it"),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let stored: Vec<_> = conversation
+        .messages()
+        .iter()
+        .filter_map(|stored| stored.message.tool_calls.as_ref())
+        .flatten()
+        .collect();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(stored[0].function.name, "unknown_tool");
+    assert_eq!(stored[0].id, "c1", "the call keeps its id");
+    let results: Vec<String> = conversation
+        .messages()
+        .iter()
+        .filter(|stored| stored.message.tool_call_id.as_deref() == Some("c1"))
+        .map(|stored| format!("{:?}", stored.message.content))
+        .collect();
+    assert!(
+        results.iter().any(|text| text.contains(invented)),
+        "the result lost the model's text: {results:?}"
+    );
+}
+
+/// A call to a name no wire takes is stored under a fixed word, so the next request is not refused
+/// for the name. The model's own text stays in the result that answers the call, and the id keeps
+/// the two together.
+///
+/// The regression it rejects: storing the name as the model wrote it. Every later request of the
+/// conversation then carries a name the service refuses with a 400, and the session cannot go on.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_to_an_invented_tool_name_is_sent_back_under_a_fixed_word() {
+    for invented in ["check the weather now", "tools:weather/get"] {
+        let scratch = Scratch::new("invented-tool-name");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request(invented, r#"{}"#),
+            reply_with("that tool does not exist"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+
+        let task = Task::new("check it");
+        turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .expect("turn runs");
+
+        let _first = received.recv().expect("first request");
+        let second = received.recv().expect("second request");
+        let body: serde_json::Value = serde_json::from_str(&second).expect("a json body");
+        let messages = body["messages"].as_array().expect("messages");
+        let calling = messages
+            .iter()
+            .find(|message| message.get("tool_calls").is_some())
+            .expect("the call is replayed");
+        assert_eq!(calling["tool_calls"][0]["id"], "c1");
+        assert_eq!(calling["tool_calls"][0]["function"]["name"], "unknown_tool");
+        let answer = messages
+            .iter()
+            .find(|message| message["role"] == "tool")
+            .expect("the call is answered");
+        assert_eq!(answer["tool_call_id"], "c1");
+        assert!(
+            answer["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(invented)),
+            "the model's own text is in the result: {answer}"
+        );
+        // The result names it twice, in its header and in `no such tool`; nothing else in the body
+        // does, so the name is not in the replayed call, the offered tools or any other message.
+        let holding: Vec<&serde_json::Value> = messages
+            .iter()
+            .filter(|message| message.to_string().contains(invented))
+            .collect();
+        assert_eq!(holding, [answer], "only the result holds the name: {body}");
+        assert!(
+            !body["tools"].to_string().contains(invented),
+            "the offer does not hold the name"
+        );
+    }
+}
+
+/// A name with a namespace the model wrote is stored as the tool dispatch ran it, and a name that
+/// fits the pattern is stored as written.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_namespaced_or_ordinary_tool_name_is_stored_as_it_dispatches() {
+    for (written, stored) in [
+        ("functions.delete_everything", "delete_everything"),
+        ("delete_everything", "delete_everything"),
+    ] {
+        let scratch = Scratch::new("stored-tool-name");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) =
+            serve_sequence(vec![tool_request(written, r#"{}"#), reply_with("done")]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("go");
+        turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .expect("turn runs");
+        let _first = received.recv().expect("first request");
+        let second = received.recv().expect("second request");
+        let body: serde_json::Value = serde_json::from_str(&second).expect("a json body");
+        let calling = body["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .find(|message| message.get("tool_calls").is_some())
+            .expect("the call is replayed");
+        assert_eq!(calling["tool_calls"][0]["function"]["name"], stored);
+    }
+}
+
 /// A shell the planner asks for by name gets the answer every unknown name gets, and the line it
 /// proposed does not run.
 ///
@@ -98368,6 +98524,103 @@ fn a_refusal_counts_the_cache_probe_as_a_second_request() {
         why.attempts,
         Some(requests as u32),
         "the cache probe was not counted: {why:?}"
+    );
+}
+
+/// Take a turn on `model` that the service refuses as written, twice over because the client sends
+/// the request once more without its cache breakpoints, and say what the failure was told as.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_refused_on(
+    model: &str,
+    conversation: &mut bravebot_agent::Conversation,
+    scratch: &Scratch,
+) -> bravebot_agent::Diagnosis {
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_script(vec![Served::Status(400), Served::Status(400)]);
+    let config = config_for(&endpoint);
+    let outcome = take_a_turn_reporting(
+        &config,
+        &workspace,
+        conversation,
+        Task::new("go").with_model(Some(model.to_string())),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    why_it_failed(&outcome.expect_err("the service refused the request"))
+}
+
+/// BACKEND-37: a refusal of the request as written that repeats on another model, in a later turn
+/// that got no answer, is marked, so the failure line can name the stored conversation.
+///
+/// The regression it rejects: marking every refusal, which sends a person with a bad model name to
+/// `/compact`; and marking none, which leaves the line the issue reported.
+#[test]
+fn a_refusal_that_repeats_on_another_model_is_marked_and_the_first_is_not() {
+    let scratch = Scratch::new("refused-on-two-models");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    let first = a_turn_refused_on("model-a", &mut conversation, &scratch);
+    let second = a_turn_refused_on("model-b", &mut conversation, &scratch);
+
+    assert_eq!(first.status, Some(400), "{first:?}");
+    assert!(
+        !first.repeats_an_earlier_turn,
+        "the first refusal was marked: {first:?}"
+    );
+    assert_eq!(second.status, Some(400), "{second:?}");
+    assert!(
+        second.repeats_an_earlier_turn,
+        "a refusal on a second model was not marked: {second:?}"
+    );
+}
+
+/// BACKEND-37: the same model refusing twice is the model or the request, not evidence about the
+/// stored conversation, so the line stays the one that names `/model`.
+///
+/// The regression it rejects: comparing nothing, so any second refusal is marked.
+#[test]
+fn a_refusal_that_repeats_on_the_same_model_is_not_marked() {
+    let scratch = Scratch::new("refused-on-one-model");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    a_turn_refused_on("model-a", &mut conversation, &scratch);
+    let second = a_turn_refused_on("model-a", &mut conversation, &scratch);
+
+    assert!(
+        !second.repeats_an_earlier_turn,
+        "a second refusal on the same model was marked: {second:?}"
+    );
+}
+
+/// BACKEND-37: a turn that was answered shows the stored conversation was accepted, so a refusal
+/// after it, on a third model, is a first refusal again.
+///
+/// The regression it rejects: never clearing the record, which marks a refusal that has nothing to
+/// do with the conversation after a long healthy session.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answered_turn_clears_the_refusals_met() {
+    let scratch = Scratch::new("refused-then-answered");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    a_turn_refused_on("model-a", &mut conversation, &scratch);
+
+    let (endpoint, _received) = serve_script(vec![Served::Reply(reply_with("fine"))]);
+    take_a_turn_reporting(
+        &config_for(&endpoint),
+        &workspace,
+        &mut conversation,
+        Task::new("go").with_model(Some("model-b".to_string())),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the turn is answered");
+
+    let third = a_turn_refused_on("model-c", &mut conversation, &scratch);
+    assert!(
+        !third.repeats_an_earlier_turn,
+        "a refusal after an answered turn was marked: {third:?}"
     );
 }
 

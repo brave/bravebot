@@ -149,6 +149,23 @@ A call to a built-in the turn holds back and has not loaded ([TOOL-8](#TOOL-8)) 
 unknown name is, with the sentence to call `load_tool` with its name first. It is refused before
 its arguments are checked, it runs nothing, nobody is asked about it, and it is not read ahead.
 
+A call is kept in the conversation under a name a wire takes. Every backend takes a name of 1 to 64
+letters, digits, `_` and `-`, and refuses the whole request for one outside that, so a name
+the model invented that does not fit (a sentence, a path, `tools:weather/get`) would be refused with
+every later request. The driver therefore stores such a call under the fixed word `unknown_tool`,
+which no tool answers to, and sends that word on every wire. A name that fits is stored as it was
+written, whether or not a tool answers to it, so a call to a tool that is offered but refused (a
+delegate's tool the kind does not hold, one taken away by `--tools`, one not yet loaded) keeps its
+own name. The group some models put in front of a name (`functions.todo_write`) is dropped as
+dispatch drops it, and the name that remains is stored. The call keeps its id, and the result that
+answers it says `no such tool` with the name the model wrote, so the model still reads what it
+asked for. The decision is whether the name fits the pattern, a test of the driver's own on a
+string from outside, and the stored name is the name unchanged, the name without the group, or the
+fixed word. The text of a name that does not fit is not in the stored call, the offered tools, or
+any message but that result. A conversation restored from a record, or written by an earlier
+version, that holds such a name is spelled the same way when its request is built on every wire
+([BACKEND-37](../backends.md#BACKEND-37)).
+
 `verified-by: bravebot_agent::turn::an_unknown_tool_is_reported_to_the_model`
 `verified-by: bravebot_agent::turn::a_refused_call_is_reported_as_one`
 `verified-by: bravebot_agent::turn::each_tool_call_is_announced_before_it_runs_and_summarised_after`
@@ -161,6 +178,10 @@ its arguments are checked, it runs nothing, nobody is asked about it, and it is 
 `verified-by: bravebot_agent::turn::a_call_with_an_undeclared_argument_is_not_read_ahead`
 `verified-by: bravebot_agent::mcp::a_server_tool_is_sent_an_argument_its_schema_does_not_declare`
 `verified-by: bravebot_agent::deferred_tools::a_call_to_a_held_back_tool_is_refused_runs_nothing_and_asks_nobody`
+`verified-by: bravebot_agent::turn::a_call_to_an_invented_tool_name_is_sent_back_under_a_fixed_word`
+`verified-by: bravebot_agent::turn::the_conversation_keeps_an_invented_tool_name_only_in_the_result`
+`verified-by: bravebot_agent::turn::a_namespaced_or_ordinary_tool_name_is_stored_as_it_dispatches`
+`verified-by: bravebot_aichat::protocol::a_name_is_taken_by_a_wire_only_as_one_to_sixty_four_letters_digits_underscores_and_hyphens`
 
 <a id="TOOL-7"></a>
 ### TOOL-7: a call whose arguments are not valid JSON is not run, and its error quotes what was received

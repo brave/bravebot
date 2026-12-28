@@ -356,7 +356,10 @@ made for the refusal that follows.
 
 The inputs are the status and the driver's own measurement of the conversation, which is what
 COMPACT-5 decides on. The reply's body is never read, because it is bytes a remote service wrote and
-the driver does not branch on those. A 400 from the ChatGPT account whose body names a model the account
+the driver does not branch on those. This clause is the turn's own single attempt. When the same
+conversation is refused again in a later turn on another model, the failure line the person reads
+names `/compact` and a new session as next steps ([BACKEND-37](backends.md#BACKEND-37)), which the
+person types and which this clause does not replace. A 400 from the ChatGPT account whose body names a model the account
 does not offer is not answered with a compaction: the client that sent the request compares one field of
 the body with that one code and hands the driver the refusal of the model
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8)), not a status, so the driver reads no body and no summary is

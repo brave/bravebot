@@ -5460,6 +5460,8 @@ failure-with-backend = { $what }, sent to { $backend }
 failure-with-model = { $what }, using the model { $model }
 failure-with-conceded = { $what }, with the retries leaving out { $fields }
 failure-refused-next = Choose another model with `/model`, or run `bravebot doctor` to see the endpoint and where the diagnostic log is kept
+# Said instead of failure-refused-next where an earlier turn's request was refused as written on another model too, so the stored conversation may be what is refused (BACKEND-37). Holds nothing the service wrote.
+failure-refused-repeated-next = Another model refused the same conversation, so the conversation may be the cause. Run `/compact` to replace it with a summary or start a new session, and run `bravebot doctor` to see the endpoint and where the diagnostic log is kept
 # Said for a configured gateway's 404 to a chat request, with the status after it. The gateway gives
 # the same answer for a model id it does not have and for an account whose data-policy or privacy
 # settings exclude the model, so the next step names both. Every word is this program's own.

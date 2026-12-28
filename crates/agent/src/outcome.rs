@@ -141,6 +141,11 @@ pub enum RefusalKind {
 /// connection that never reached a server has no status. A counted call can report zero attempts
 /// when preparation failed before egress; an uncounted error leaves attempts absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact about the failure, set by the code that saw it and \
+              read by the front end that words it"
+)]
 pub struct Diagnosis {
     pub category: Category,
     /// The status the service answered with, where one arrived.
@@ -184,6 +189,13 @@ pub struct Diagnosis {
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). False for every failure of a
     /// request that carried no premium key, and never given to the planner.
     pub premium_key: bool,
+    /// Whether this refusal of the request body repeats one an earlier turn of the same
+    /// conversation met on another model, so the stored conversation may be what is refused.
+    ///
+    /// Set by `resume` from the conversation's own record of the earlier refusal (its status and
+    /// the model name the person configured) and never from a reply. False for every other failure,
+    /// and never given to the planner.
+    pub repeats_an_earlier_turn: bool,
     /// Whether signing in to the AWS account again is what mends this failure: AWS would not
     /// resolve the sign-in, or answered a request signed with its credentials with a 401 or 403.
     ///
@@ -320,6 +332,7 @@ impl Diagnosis {
             retry_after: None,
             account: None,
             premium_key: false,
+            repeats_an_earlier_turn: false,
             aws_sign_in: false,
             conceded: Conceded::default(),
             backend: None,
@@ -438,6 +451,12 @@ impl Diagnosis {
     /// The same, marked as a failure of a request that carried the premium key.
     pub fn with_premium_key(mut self) -> Self {
         self.premium_key = true;
+        self
+    }
+
+    /// The same, marked as a refusal that repeats an earlier turn's on another model.
+    pub fn with_repeated_refusal(mut self) -> Self {
+        self.repeats_an_earlier_turn = true;
         self
     }
 

@@ -364,6 +364,7 @@ pub fn resume<S: Sink + Send, C: Confirmer + Send, R: Reporter + Send>(
     let mut decisions = Decisions::initial(task, trust.clone(), programs.clone());
     let mut worked = Worked::default();
     let given = conversation.given();
+    let answered = conversation.answers_given();
     let outcome = run_inner(
         config,
         egress,
@@ -383,6 +384,12 @@ pub fn resume<S: Sink + Send, C: Confirmer + Send, R: Reporter + Send>(
             ..Handback::default()
         },
     );
+    let outcome = note_refusals(
+        outcome,
+        conversation,
+        answered,
+        task.model.as_deref().unwrap_or(&config.default_model),
+    );
     // A turn that answered, and one the person stopped, leave the conversation as the turn made
     // it. One that failed leaves its tool results and nothing that says why they stop, so the
     // driver says so before the next prompt arrives. A turn that failed before it put anything in
@@ -397,6 +404,43 @@ pub fn resume<S: Sink + Send, C: Confirmer + Send, R: Reporter + Send>(
         outcome,
         decisions,
         work: worked.work,
+    }
+}
+
+/// Remember a refusal of the request body that came on a turn's first request, and mark one that
+/// repeats an earlier turn's on another model (BACKEND-37).
+///
+/// Decided from the driver's own state: the status class the error was told by
+/// ([`crate::backend::BackendError::refused_the_body`], which reads the status and never a reply),
+/// whether the turn got any answer into the conversation, and the model names the person
+/// configured or chose. A turn that got an answer, or finished, shows the stored conversation was
+/// accepted, so the record is cleared.
+fn note_refusals(
+    outcome: Result<Outcome, TurnError>,
+    conversation: &mut Conversation,
+    answered: usize,
+    model: &str,
+) -> Result<Outcome, TurnError> {
+    match outcome {
+        Err(TurnError::Chat(error))
+            if conversation.answers_given() == answered && error.refused_the_body() =>
+        {
+            let repeated = conversation.refusal_met(model);
+            Err(TurnError::Chat(match repeated {
+                true => crate::backend::BackendError::AfterARefusal(Box::new(error)),
+                false => error,
+            }))
+        }
+        Err(error) => {
+            if conversation.answers_given() > answered {
+                conversation.refusals_forgotten();
+            }
+            Err(error)
+        }
+        Ok(done) => {
+            conversation.refusals_forgotten();
+            Ok(done)
+        }
     }
 }
 
@@ -5417,7 +5461,15 @@ where
         // A call with no id cannot be answered by id, so the whole round falls back to prose
         // rather than sending calls nothing can be matched to.
         let replayed: Option<Vec<_>> = match &presented {
-            Presentation::Visible(_) => completion.calls.iter().map(ToolCall::as_request).collect(),
+            Presentation::Visible(_) => completion
+                .calls
+                .iter()
+                .map(|call| {
+                    let mut request = call.as_request()?;
+                    request.function.name = tools::stored_name(&request.function.name);
+                    Some(request)
+                })
+                .collect(),
             Presentation::Quarantined(_) => None,
         };
 

@@ -533,6 +533,11 @@ pub struct Conversation {
     /// Carried word for word and put back after the summary (COMPACT-16). Model output the
     /// planner already held, so it comes back at the label of the context it came from.
     carried_task_list: Option<String>,
+    /// The models that refused a turn's request body before the turn got any answer, until a turn
+    /// gets one. Kept in memory only and never recorded in a [`Snapshot`], so a resumed session
+    /// starts with none. The driver's own state: names the person configured or chose, never
+    /// anything a reply held. See [`Conversation::refusal_met`].
+    refused_on: Vec<String>,
     /// Where a delegate's task sits in `messages`, until a compaction takes the message out of the
     /// request.
     ///
@@ -745,6 +750,7 @@ impl Conversation {
             waiting_tasks: None,
             open_tasks_asked: false,
             carried_task_list: None,
+            refused_on: Vec::new(),
             task_at: None,
             carried_task: None,
             brief_at: None,
@@ -877,6 +883,39 @@ impl Conversation {
     /// so a caller that reads it before and after a turn learns whether the turn added anything.
     pub fn given(&self) -> usize {
         self.archive.len() + self.messages.len()
+    }
+
+    /// How many messages the assistant wrote in the conversation, the ones a compaction took out
+    /// of the request included.
+    ///
+    /// A caller that reads it before and after a turn learns whether any request of the turn was
+    /// answered. Counted from the roles of the messages the driver recorded, never from a reply.
+    pub fn answers_given(&self) -> usize {
+        self.archive
+            .iter()
+            .chain(&self.messages)
+            .filter(|stored| stored.message.role == Role::Assistant)
+            .count()
+    }
+
+    /// Record that a turn that got no answer was refused as written on `model`, and say whether
+    /// another model refused the conversation in an earlier turn that got none (BACKEND-37).
+    ///
+    /// Two models refusing the same stored conversation point at the conversation. Compared
+    /// from the model names the person configured or chose, which are the driver's own state:
+    /// nothing a reply held is read.
+    pub fn refusal_met(&mut self, model: &str) -> bool {
+        let repeated = self.refused_on.iter().any(|earlier| earlier != model);
+        if !self.refused_on.iter().any(|earlier| earlier == model) {
+            self.refused_on.push(model.to_string());
+        }
+        repeated
+    }
+
+    /// Forget the refusals met, because a turn got an answer, so what was stored is accepted by
+    /// the model that took it.
+    pub fn refusals_forgotten(&mut self) {
+        self.refused_on.clear();
     }
 
     /// The whole exchange with the system prompt in front, as one request's messages.
@@ -3061,6 +3100,7 @@ impl Conversation {
             waiting_tasks: None,
             open_tasks_asked: false,
             carried_task_list: None,
+            refused_on: Vec::new(),
             task_at: None,
             carried_task: None,
             brief_at: None,

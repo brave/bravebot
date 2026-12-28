@@ -2756,6 +2756,23 @@ pub(crate) fn loads_a_tool(
             || mcp.is_some_and(|offer| offer.is_deferred()))
 }
 
+/// The name a call is kept in the conversation under.
+///
+/// What a call is stored under is sent back with every later request, and a wire refuses a name
+/// outside letters, digits, `_` and `-` or one past 64 characters. The name a tool runs under is
+/// kept where it fits, so the group some models put in front of a name (`functions.todo_write`) is
+/// dropped as [`strip_namespace`] drops it to dispatch. Any other name that does not fit is
+/// replaced by [`bravebot_aichat::protocol::UNKNOWN_TOOL`], which no tool answers to. The model's
+/// own text stays in the result of the call, which says `no such tool` with the name it wrote.
+/// The call keeps its id, so its result still answers it.
+///
+/// The one decision is whether the name fits the pattern, and its outcome is the name unchanged,
+/// the name with the group removed, or a fixed word.
+pub(crate) fn stored_name(name: &str) -> String {
+    let stripped = strip_namespace(name);
+    bravebot_aichat::protocol::wire_tool_name(stripped).to_string()
+}
+
 /// A tool name without the group some models put in front of it.
 ///
 /// Only the one prefix, and only where something is left after it: this is for a name that means
