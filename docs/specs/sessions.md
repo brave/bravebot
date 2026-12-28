@@ -1024,7 +1024,7 @@ prompt written over it would cost them that line.
 `verified-by: bravebot_cli::running::a_continued_task_adds_a_rewind_point_behind_the_ones_its_record_held`
 
 A complete rewind that goes back past the session's first turn removes its record rather than
-leaving one with nothing in it. A rewind with incomplete coverage, failed restorations or changed file decisions saves its state even there, and so does a rewind of a session whose record holds voice lines ([SESSION-44](#SESSION-44)), and a name the user gave the session before that turn stays with
+leaving one with nothing in it, unless the record holds voice lines ([SESSION-44](#SESSION-44)): a call made after that turn wrote them, so the rewind saves the record and keeps them. A rewind with incomplete coverage, failed restorations or changed file decisions saves its state even there, and a name the user gave the session before that turn stays with
 it: the name was not the turn's to give, so it is not the rewind's to take. The directory the
 session was given of its own is not in the project: what a turn wrote there is neither put back nor
 counted against the budget below, for the reasons [trust-map.md](trust-map.md) gives.
