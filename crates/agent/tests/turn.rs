@@ -135647,6 +135647,98 @@ fn the_model_is_stated_again_after_a_compaction() {
     );
 }
 
+/// INSTR-9. A skill the person names that sets the model is stated as the model the turn runs on,
+/// once, in the first request, and the model the task began with is never stated. Rejects: a turn
+/// that states the task's model before the skill moves it and then announces a change nobody made
+/// (the statement made ahead of the named skills).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_model_a_named_skill_sets_is_the_one_the_first_request_names() {
+    let scratch = Scratch::new("model-set-by-named-skill");
+    write_kept_skill(&scratch.path, "cheap", "model: gw/b-model\n");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve(&reply_with("done"));
+    let config = with_two_named_gateway_models(&endpoint);
+
+    take_a_turn(
+        &config,
+        &workspace,
+        &mut bravebot_agent::Conversation::new(),
+        trusting_the_workspace(),
+        Task::new("/cheap go").with_model(Some("gw/a-model".to_string())),
+    )
+    .expect("turn runs");
+
+    let body = received.recv().expect("the request");
+    assert!(
+        body.contains(r#""model":"b-model""#),
+        "the skill's model did not reach the first request, so this proves nothing: {body}"
+    );
+    let words = conversation_words_of(&body);
+    assert!(
+        words.contains("The model answering this conversation is \"Beta\""),
+        "the model the skill set was not stated: {words}"
+    );
+    assert!(
+        !words.contains("Alpha") && !words.contains("changed from"),
+        "the task's model was stated before the skill moved it: {words}"
+    );
+    let stated_at = words
+        .find("The model answering this conversation")
+        .expect("stated");
+    let skill_at = words
+        .find("The user named the skill cheap")
+        .expect("the note that the skill was named");
+    assert!(
+        skill_at < stated_at,
+        "the model was stated in front of the skill that set it: {words}"
+    );
+}
+
+/// INSTR-9. A skill the person names that moves a conversation off the model its earlier turn was
+/// told is announced as a change from that model, in the request the skill's model answers.
+/// Rejects: a model the skill set that is never announced, which leaves the earlier turn's messages
+/// to read as this model's own.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_model_a_named_skill_sets_is_announced_as_a_change_from_the_earlier_turns() {
+    let scratch = Scratch::new("model-changed-by-named-skill");
+    write_kept_skill(&scratch.path, "cheap", "model: gw/b-model\n");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![reply_with("one"), reply_with("two")]);
+    let config = with_two_named_gateway_models(&endpoint);
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    for prompt in ["first", "/cheap go"] {
+        take_a_turn(
+            &config,
+            &workspace,
+            &mut conversation,
+            trusting_the_workspace(),
+            Task::new(prompt).with_model(Some("gw/a-model".to_string())),
+        )
+        .expect("turn runs");
+    }
+
+    let first = received.recv().expect("the first request");
+    assert!(
+        conversation_words_of(&first)
+            .contains("The model answering this conversation is \"Alpha\""),
+        "the first turn did not name its model: {}",
+        conversation_words_of(&first)
+    );
+    let second = received.recv().expect("the second request");
+    assert!(
+        second.contains(r#""model":"b-model""#),
+        "the skill's model did not reach the second request, so this proves nothing: {second}"
+    );
+    let words = conversation_words_of(&second);
+    assert!(
+        words.contains("changed from \"Alpha\" to \"Beta\""),
+        "the model the skill set was not announced as a change: {words}"
+    );
+}
+
 /// INSTR-9. The name a person's configuration gives a model is the one the `/model` picker draws:
 /// an account's entry by its display name, a gateway's model by its block's name, and anything the
 /// configuration does not name by its request name.
