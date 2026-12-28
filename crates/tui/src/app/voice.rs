@@ -496,13 +496,13 @@ where
     let (permissions, trail) = session.voice_connection();
     let handle = start(voice_config, permissions, trail);
     session.set_voice_active(model.clone(), persona.clone());
+    // Queued when the provider gives its session id, or when the call ends without one.
+    session.hold_voice_start(&model, &persona);
     let started = if handle.push_to_talk() {
         t!(voice_started_push_to_talk, model = model, voice = persona)
     } else {
         t!(voice_started, model = model, voice = persona)
     };
-    // Queued when the provider gives its session id, or when the call ends without one.
-    session.hold_voice_start(&model, &persona);
     *session.voice_handle_mut() = Some(handle);
     session.transcript.push(Entry::system(started));
 }
@@ -542,6 +542,7 @@ pub(super) fn begin_voice_with_no_sound_device(session: &mut Session) -> std::ne
         instructions: "delegate tools".to_string(),
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
+        vad_mode: Default::default(),
         input_device: None,
         output_device: None,
     };
