@@ -3750,6 +3750,8 @@ shape only where the person said so.
 `verified-by: bravebot_core::policy::the_number_a_run_sends_is_its_minted_path_and_a_finished_delegates_is_not_reused`
 `verified-by: bravebot_agent::mcp::a_call_carries_the_number_of_the_run_that_made_it_where_the_server_is_declared_to_be_sent_it`
 `verified-by: bravebot_agent::mcp::a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released`
+`verified-by: bravebot_agent::mcp::a_server_declared_for_openshell_with_the_number_and_trusted_is_sent_the_number_and_released`
+`verified-by: bravebot_agent::mcp::an_apply_steps_call_is_sent_the_turns_number_where_the_server_is_declared_to_be_sent_it`
 `verified-by: bravebot_agent::mcp::a_call_to_a_server_sent_the_number_carries_it_beside_an_argument_named_meta`
 `verified-by: bravebot_agent::mcp::a_delegates_call_to_a_server_not_sent_the_number_is_the_turns_bytes_with_its_own_meta_argument`
 `verified-by: bravebot_agent::manifest_server_calls::a_planned_call_to_a_server_declared_to_be_sent_the_number_sends_the_turns`
@@ -3844,6 +3846,10 @@ declaring the server, and it is recorded under the thirteenth Known cost in [lab
 `verified-by: bravebot_agent::mcp::a_trusted_server_that_moved_during_the_turn_is_no_longer_released_as_trusted`
 `verified-by: bravebot_agent::mcp::a_trusted_servers_result_is_not_released_once_its_tool_list_changed_after_it_was_read`
 `verified-by: bravebot_agent::mcp::a_remote_server_declared_with_the_number_and_trusted_is_sent_the_number_and_released`
+`verified-by: bravebot_agent::mcp::a_server_declared_for_openshell_with_the_number_and_trusted_is_sent_the_number_and_released`
+`verified-by: bravebot_agent::mcp::an_apply_steps_result_is_released_by_the_declaration_as_a_turns_is`
+`verified-by: bravebot_agent::mcp::an_update_to_a_plugin_ends_the_release_of_its_trusted_server`
+`verified-by: bravebot_agent::mcp::a_resumed_conversation_releases_a_result_only_under_the_declaration_it_is_started_with`
 `verified-by: bravebot_agent::mcp::two_spellings_of_one_name_do_not_each_have_a_trusted_state`
 `verified-by: bravebot_agent::mcp::a_result_of_a_tool_spelled_outside_the_table_is_not_released_as_trusted`
 `verified-by: bravebot_agent::mcp::a_run_holding_no_grant_for_a_trusted_server_cannot_call_it_and_gets_no_trusted_result`
@@ -3964,6 +3970,8 @@ the person wrote.
 `verified-by: bravebot_agent::mcp::a_result_that_fits_a_declared_shape_reaches_the_planner_in_the_drivers_template`
 `verified-by: bravebot_agent::mcp::a_result_that_does_not_fit_a_declared_shape_stays_held_back`
 `verified-by: bravebot_agent::mcp::a_tool_the_declaration_gives_no_shape_is_not_released`
+`verified-by: bravebot_agent::mcp::an_apply_steps_result_is_released_by_the_declaration_as_a_turns_is`
+`verified-by: bravebot_agent::mcp::a_resumed_conversation_releases_a_result_only_under_the_declaration_it_is_started_with`
 `verified-by: bravebot_tui::confirm::a_shaped_start_question_draws_every_listed_word_before_it_takes_a_yes`
 `verified-by: bravebot_tui::confirm::mcp::the_start_question_draws_a_shapes_words_behind_the_marker_and_none_in_its_own`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_reads_results_by_a_shape_keeps_it_and_approves_it`

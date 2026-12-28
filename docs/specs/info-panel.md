@@ -656,7 +656,14 @@ file. It reads three forms:
   `lock`, `unlock`, `pin`, `unpin`, `transfer`). That number is the first word after the subcommand,
   or the first one after only `-R {repo}`, `--repo {repo}`, `--repo={repo}` or `-R{repo}`, so the
   `30` in `gh pr checks --interval 30` is not an item, as no number is read once any other word
-  comes first.
+  comes first. A `pr-fix.py` step reads differently: its flags come before, between and after its
+  pull requests, so it skips the flags it takes (`--wait`, `--use-existing`, `--use-locked`, and
+  `--branch`, `--title`, `--body-file`, `--thread`, `--job`, `--target`, `--wait-seconds` with the
+  value each takes) and every number it meets is a pull request. The steps are `start`, `continue`,
+  `ci`, `comments`, `check`, `push`, `review`, `reply` and `rerun`. Pull requests may be separated
+  by commas, as the script reads them, and a pull request address among them is passed over, since
+  the address is listed on its own. A word that is neither a number, nor a pull request address, nor
+  one of those flags ends the list.
 - The word after `Closes`, `Fixes` or `Resolves` and their other forms, as `#n` or as a full address.
 
 The word `{owner}/{repo}#{n}` is not read, so `src/main.rs#12`, `o/r#5` and `vercel/next.js#5` name
@@ -685,8 +692,11 @@ There are two sources, and only these.
    declassifies nothing. The call is read before the
    credential, directory, rules and approval checks, so a command one of them then refuses still names
    what it was about. Only a turn whose front end keeps links (the terminal and the desktop, as
-   [SETLINK-2](tools/set-link.md#SETLINK-2) says) collects. A delegate, a one-shot run and a plain run
-   collect nothing.
+   [SETLINK-2](tools/set-link.md#SETLINK-2) says) collects. A one-shot run and a plain run collect
+   nothing. A delegate collects what its own `run` commands and addresses name, under the same gate
+   with its own context, and reports them as items for the lists only: they never set the
+   session's pull request or issue link, and they never start the creation wait of
+   [PANEL-18](#PANEL-18).
 
 No other text is read: not an assistant reply, any tool result, a file the planner read, a skill, an
 issue body or a language server's reply. A tool result that is trusted, such as a vouched file or a
@@ -717,6 +727,9 @@ reads cannot decide anything.
 `verified-by: bravebot_agent::links::what_a_sentence_puts_around_a_reference_is_taken_off`
 `verified-by: bravebot_agent::links::only_the_first_part_of_a_long_string_is_read_and_the_cut_falls_on_a_character`
 `verified-by: bravebot_agent::links::a_word_the_cut_falls_inside_is_dropped_and_not_shortened`
+`verified-by: bravebot_agent::links::a_pr_fix_step_names_each_pull_request_whatever_flags_surround_them`
+`verified-by: bravebot_agent::references::the_pull_requests_a_delegates_command_names_are_reported`
+`verified-by: bravebot_agent::references::the_pull_requests_a_started_delegates_commands_name_reach_the_session`
 `verified-by: bravebot_agent::links::one_string_adds_at_most_sixty_four_references_and_the_first_are_kept`
 `verified-by: bravebot_agent::links::a_list_holds_each_item_once_and_a_named_kind_settles_an_assumed_one_only`
 `verified-by: bravebot_agent::links::a_full_list_keeps_what_it_holds_and_drops_the_rest`
@@ -845,7 +858,12 @@ with status 0, makes the session wait for an item of that kind. The script is re
 so `pr-fix.py` named by a relative path or by an absolute one, which the scripts print, is the same
 step. The first later call whose arguments
 name an item of that kind by its words, with the kind stated and not assumed ([PANEL-16](#PANEL-16)),
-is the session's link of that kind, as the address of that item. A `--help` or `-h` in the same
+is the session's link of that kind, as the address of that item. The wait does not end with the
+turn: a turn that ends still waiting hands the kind back, the session record keeps it (as it keeps
+the tools loaded with `load_tool`), and the first call of any later turn, in this run or after a
+resume, that names an item of that kind sets the link. A turn that took the link ends waiting for
+nothing, and a record that already holds a link of the kind, a front end that keeps no links and an
+incognito session wait for nothing. A `--help` or `-h` in the same
 command segment is not a creation. A call is read against the creations before it and then, if it
 creates, noted, so the item a creating call names itself (a `Part of` line in its body) is not
 taken. The `pr-fix.py` steps `start`, `continue`, `ci`, `comments`, `check`, `push`, `review` and
@@ -880,6 +898,14 @@ link ([RUN-4](tools/run.md#RUN-4), [PANEL-11](#PANEL-11)).
 `verified-by: bravebot_agent::links::a_pr_fix_step_names_the_pull_request_it_works_on_and_open_names_none`
 `verified-by: bravebot_agent::links::the_first_item_of_the_created_kind_a_later_call_names_is_the_link_and_only_once`
 `verified-by: bravebot_agent::links::a_reference_named_before_any_creation_is_not_kept_for_later`
+`verified-by: bravebot_agent::links::a_wait_a_turn_ends_with_is_the_wait_the_next_turn_begins_with`
+`verified-by: bravebot_agent::links::the_first_item_of_the_kind_an_earlier_turn_created_is_the_link_and_only_once`
+`verified-by: bravebot_agent::references::a_pull_request_created_in_one_turn_is_linked_by_a_later_turns_command`
+`verified-by: bravebot_session::sessions::the_kind_a_session_awaits_survives_resume_and_is_cleared_by_a_turn_that_took_it`
+`verified-by: bravebot_session::sessions::an_old_record_and_an_unknown_word_read_as_awaiting_no_link`
+`verified-by: bravebot_ui_bridge::link_tests::the_kind_a_turn_ended_waiting_for_is_kept_on_the_record_and_cleared_when_taken`
+`verified-by: bravebot_tui::app::tests::instructions::a_turn_is_begun_with_the_wait_for_a_link_the_record_holds`
+`verified-by: bravebot_tui::app::tests::instructions::a_pull_request_a_turn_creates_is_awaited_by_the_record_afterwards`
 `verified-by: bravebot_agent::references::the_pull_request_a_clean_creation_is_followed_by_becomes_the_sessions_link`
 `verified-by: bravebot_agent::references::a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned`
 `verified-by: bravebot_agent::references::a_pull_request_opened_by_pr_fix_is_told_how_the_number_is_learned`

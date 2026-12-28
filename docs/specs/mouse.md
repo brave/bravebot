@@ -125,6 +125,8 @@ made ([MOUSE-2](#MOUSE-2) and [MOUSE-3](#MOUSE-3), [MOUSE-5](#MOUSE-5) to [MOUSE
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_click_hands_over_nothing_and_a_refused_copy_is_not_reported`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_drag_in_a_history_search_begins_no_selection_and_copies_nothing`
 `verified-by: bravebot_tui::app::tests::selection::every_loop_that_answers_the_mouse_carries_out_the_copy_a_release_asks_for`
+`verified-by: bravebot_tui::app::layout_tests::a_drag_in_one_pane_never_copies_the_other`
+`verified-by: bravebot_tui::app::layout_tests::a_drag_in_the_list_never_copies_the_prompt_box_and_the_reverse`
 
 <a id="MOUSE-2"></a>
 ### MOUSE-2: a press between panes starts nothing
@@ -154,6 +156,8 @@ dragging its border does, since the text then wraps into other rows ([MOUSE-34](
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_height_only_resize_in_the_scroller_drops_the_selection`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_resize_in_the_middle_of_a_drag_leaves_nothing_to_extend_or_copy`
 `verified-by: bravebot_tui::app::tests::mouse_selection::toggling_the_panel_drops_a_selection_of_the_transcript_it_would_leave_over_other_text`
+`verified-by: bravebot_tui::app::layout_tests::a_selection_in_the_pane_is_dropped_when_the_pane_stops_being_drawn`
+`verified-by: bravebot_tui::app::layout_tests::a_selection_in_the_list_is_dropped_when_a_resize_below_100_columns_stops_drawing_it`
 
 <a id="MOUSE-4"></a>
 ### MOUSE-4: mouse capture can be turned off
@@ -510,6 +514,7 @@ cursor ([MOUSE-46](#MOUSE-46)).
 `verified-by: bravebot_tui::app::tests::completions::a_row_of_a_list_that_has_gone_since_the_frame_is_no_target`
 `verified-by: bravebot_tui::app::tests::completions::a_click_on_a_row_of_the_list_offered_while_a_turn_runs_takes_it_the_same`
 `verified-by: bravebot_tui::app::tests::completions::a_click_on_a_file_moves_the_cursor_and_a_second_writes_it_after_the_at`
+`verified-by: bravebot_tui::app::layout_tests::a_double_click_on_a_visible_completion_takes_it_with_no_session`
 `verified-by: bravebot_tui::sessions_screen_tests::a_click_on_a_tab_chooses_it_and_a_click_on_a_row_puts_the_cursor_on_it`
 `verified-by: bravebot_tui::sessions_screen_tests::a_double_click_in_place_opens_the_session_pointed_at_on_every_row_of_a_list_scrolled_or_not`
 `verified-by: bravebot_tui::sessions_screen_tests::a_press_where_the_wheel_has_since_drawn_another_session_is_a_first_press_on_it`
@@ -551,6 +556,7 @@ move it without a mouse.
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_row_of_a_line_that_has_changed_since_it_was_drawn_lands_nowhere`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_at_the_largest_column_or_row_lands_outside_the_box`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_mouse_report_at_the_last_coordinate_overflows_nothing`
+`verified-by: bravebot_tui::app::layout_tests::a_click_on_the_prompt_places_the_caret_with_no_session`
 
 <a id="MOUSE-17"></a>
 ### MOUSE-17: a click on a row of the `/theme` picker previews it, and a second takes it

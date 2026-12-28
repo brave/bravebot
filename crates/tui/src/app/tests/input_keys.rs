@@ -1419,7 +1419,12 @@ fn a_stopped_summary_question_or_brief_says_so_and_is_not_reported_as_a_failure(
     assert_eq!(last_note(&session), t!(btw_failed, problem = "offline"));
 
     session.begin_aside();
-    handoff_answered(&mut session, "port the parser", Err(Unanswered::Stopped));
+    handoff_answered(
+        &mut session,
+        "port the parser",
+        None,
+        Err(Unanswered::Stopped),
+    );
     assert_eq!(last_note(&session), t!(handoff_stopped));
     assert_eq!(session.status, Status::Idle);
     assert!(!session.handoff_pending(), "a stopped brief was offered");

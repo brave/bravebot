@@ -36,6 +36,13 @@ pub enum Problem {
     NotSent { detail: Vec<Segment> },
     /// A cancel found the turn already ended, so nothing was stopped.
     NothingStopped,
+    /// The host stopped this phone for the session, which the person ends on the computer, naming
+    /// the session by its id.
+    Stopped { session: Vec<Segment> },
+    /// A grant for one turn, approved in the session, keeps this phone out of it until it closes.
+    KeptOut,
+    /// The host would not start a session whose scope goes past what was approved for this phone.
+    PastCeilingAtStart,
     /// Anything else went wrong.
     Failed,
 }
@@ -45,6 +52,13 @@ impl Problem {
     pub fn refused(code: &str) -> Self {
         Self::Refused {
             code: text::segments(code, Layout::OneLine),
+        }
+    }
+
+    /// The host stopped this phone for `session`.
+    pub fn stopped(session: &str) -> Self {
+        Self::Stopped {
+            session: text::segments(session, Layout::OneLine),
         }
     }
 
@@ -156,6 +170,8 @@ pub struct Local {
     /// The request whose answer's call the platform gave up, which the client may still hold
     /// until its reply or its deadline.
     given_up: Option<u64>,
+    /// Whether the host stopped this phone for the session, as the screen last said.
+    stopped: bool,
 }
 
 impl Default for Local {
@@ -178,6 +194,7 @@ impl Local {
             read: None,
             draft: None,
             given_up: None,
+            stopped: false,
         }
     }
 
@@ -342,6 +359,14 @@ impl Local {
     /// in the foreground.
     pub fn set_foreground(&mut self, foreground: bool) {
         self.foreground = foreground;
+    }
+
+    /// The screen says the phone is stopped, or no longer is. A line about an earlier action says
+    /// what the phone could do before the stop changed, so it goes when the stop begins or ends.
+    pub fn set_stopped(&mut self, stopped: bool) {
+        if std::mem::replace(&mut self.stopped, stopped) != stopped {
+            self.set_problem(None);
+        }
     }
 
     /// A failure that did not come from one of the person's own actions here, such as a session

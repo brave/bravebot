@@ -70,6 +70,15 @@ impl<'de> Deserialize<'de> for Members {
 /// tool's shape; `None` where it does not, where the shape cannot be read, or where anything about
 /// the text is out of bounds.
 pub fn read(shape_json: &str, text: &str, named: &str) -> Option<String> {
+    read_under(shape_json, text, &format!("{named} {HEADING}"))
+}
+
+/// `text` written under `heading`, a line of the caller's own, if it fits `shape_json`, the
+/// canonical text of one shape; `None` where it does not, where the shape cannot be read, or where
+/// anything about the text is out of bounds. [`read`] is this with the heading of a tool's result.
+/// A gate that spends a grant minted from another declaration of the person's own gives its own
+/// heading here, built from the names in that declaration.
+pub fn read_under(shape_json: &str, text: &str, heading: &str) -> Option<String> {
     if text.len() > MAX_RESULT_BYTES {
         return None;
     }
@@ -79,7 +88,8 @@ pub fn read(shape_json: &str, text: &str, named: &str) -> Option<String> {
         return None;
     }
     let mut out = String::new();
-    out.push_str(&format!("{named} {HEADING}\n"));
+    out.push_str(heading);
+    out.push('\n');
     for (field, spec) in shape.fields() {
         let value = members.get(field)?;
         let shown = render(spec, value)?;

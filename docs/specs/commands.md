@@ -57,7 +57,8 @@ and starts no turn, which is CMD-28. `/request` shows the request a turn built, 
 the keyboard's way to what a click on a link in a reply does, and what it lists is CMD-30. `/issues` and `/prs` list the issues and pull requests the session has met,
 which is CMD-31. `/sidebar` opens the checklist that turns the sections of the info panel on or off, and
 starts no turn, which is CMD-32. The desktop window's menu items that stand in for `/compact`,
-`/handoff`, `/bg`, `/rename`, `/clear`, `/branch` and `/resume` are CMD-34.
+`/handoff`, `/bg`, `/rename`, `/clear`, `/branch` and `/resume` are CMD-34. `/best-of` runs one
+task on several models, each in a checkout of its own, which is CMD-39.
 
 **Skills are offered here, and are never commands.** A slash word is offered the skills a turn
 starting now would advertise to the planner, beneath the commands at the start of a line and alone
@@ -420,8 +421,12 @@ A command typed while a turn is in flight is one of two kinds, and a column of t
 
 | Kind | Commands | Enter mid-turn |
 |---|---|---|
-| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/voice` in every form; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
-| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
+| touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/layout`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/voice` in every form; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
+| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, `/best-of <models...> -- <prompt>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
+
+`/layout` is carried out as it is typed so that it can refuse while a turn runs, which it does with a
+line saying why and nothing ended. It is never queued, because a layout opened after the turn ended would
+change the screen with nothing typed ([BOT-17](bots.md#BOT-17)).
 
 A command that reads or ends something, or that changes only how the screen is drawn, what the
 box edits in or what a later start reads (`/theme`, `/config`, `/language` and `/crash-reports`), goes ahead of every line already waiting, and a line behind
@@ -916,6 +921,7 @@ carried out or queued as above.
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/manifest-command.test.mjs asserts that only /manifest and /manifest <task> are the command, that submit, the queue key, the interject key and the queue start it as one manifest.run with the session, task and model and never a turn.send, that the task row is drawn before the call and no user row is added, that a turn_in_flight refusal takes the row off and queues the line, that any other refusal takes the row off and shows the bridge's words, that an empty task sends nothing and adds the note, and that files on the line put the draft back and send nothing; make check-ui runs it)`
 `verified-by: by-construction (the desktop menu is not a crate this workspace compiles, so ui/scripts/manifest-command.test.mjs asserts that Plan and Run… is a Chat item with no shortcut, enabled by canStart and grey with no session, a turn running or a trust question waiting, that planPrefill gives /manifest for an empty draft and /manifest <draft> for a typed one, and that its handler writes the draft and focuses the composer and calls nothing on the bridge; ui/scripts/drive-menu.mjs checks in the built app that it leaves /manifest in the composer with the caret there and sends nothing; make check-ui runs the first)`
 `verified-by: bravebot_tui::app::voice::voice_command_and_mute_run_mid_turn`
+`verified-by: bravebot_tui::app::layout_tests::typed_mid_turn_it_is_refused_at_once_and_never_waits`
 
 ## What a slash word is offered
 
@@ -2020,18 +2026,23 @@ model is needed to read it out.
 
 ## Known costs
 
-- **Voice audio uses the system default devices and the operating system's own format
-  conversion (CMD-38).** The voice session opens the default microphone and speaker at 24 kHz mono
-  PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. No
-  device can be chosen by name, and a change of the default device while voice runs is not followed:
-  a device that disappears ends the session on Linux, and on macOS and Windows the session
-  keeps running on a stream that no longer delivers audio.
-- **The Windows and macOS backends do not report a device lost after the open (CMD-38).** winmm
-  results of `waveInPrepareHeader`, `waveInAddBuffer`, `waveOutPrepareHeader` and `waveOutWrite` are
-  dropped, so a failed call sounds like silence. macOS does not ask for microphone permission or check
-  it, so with it denied the indicator reads "listening" and the microphone delivers silence.
-- **CoreAudio callbacks take a `Mutex` and can allocate on the audio thread (CMD-38).** A callback
-  that waits on the lock held by the session thread can drop audio.
+- **Voice audio uses the operating system's own format conversion, and a change of the default
+  device is not followed (CMD-38).** The voice session opens its microphone and speaker at 24 kHz mono
+  PCM16 and relies on AudioQueue, winmm's `WAVE_MAPPER` and ALSA's `soft_resample` to convert. A
+  device is chosen by name with `voice.inputDevice` and `voice.outputDevice`, and the system default
+  is used otherwise. No backend watches for a change of the default device or reopens a device: the
+  session ends as a lost device when the stream the operating system moves or removes stops
+  delivering, and the person restarts voice to use the new default. A person who wants another
+  device names it, and the named device is not replaced by the default.
+- **A winmm device is named by its first 31 characters (CMD-38).** The Windows backend lists devices
+  with `waveInGetDevCapsW` and `waveOutGetDevCapsW`, which keep that much of a name, so two devices
+  that differ only after it are refused as one name that fits several.
+- **The macOS device check is a stall watch and does not name the device (CMD-38).** The backend
+  reports a lost microphone or speaker when its queue has run no callback for three seconds, and a
+  microphone the system refuses when the status read once a second says so, so a device that
+  disappears is reported up to three seconds after it did. The microphone status is read through
+  the Objective-C runtime (`AVCaptureDevice authorizationStatusForMediaType:`) and not through a
+  crate.
 - **A reply longer than five minutes loses its end (CMD-38).** Audio past the playback queue's cap is
   not queued so memory stays bounded. The pre-roll is fixed at 100 ms and is not adapted to the
   jitter of a connection.
@@ -2533,7 +2544,8 @@ words were left out. The count reads no word. The tail is part of the same messa
 label and the record of the task and routes nothing.
 
 While a task runs, microphone audio still goes to the voice model unless the person muted it, so
-the person can speak to it. The voice model has a `cancel_task` tool. A call to it stops the turn
+the person can speak to it. With `vadMode` `manual` ([CMD-37](#CMD-37)) it goes only inside a talk
+turn, whether or not a task runs. The voice model has a `cancel_task` tool. A call to it stops the turn
 the task began, as the stop key does, and no other turn: the program decides from the call and from
 its own record of which turn that is, and the call is answered with a sentence the program wrote. A
 call made while no task runs is answered that nothing is running, and one made while a task waits to
@@ -2547,8 +2559,22 @@ asked. They are sent when no response is being generated and the person is not s
 least 2 seconds after the previous one. Sentences waiting together are sent as one. At most eight
 are held, and the oldest is dropped beyond that. A tool
 result is sent when no response is being generated, whether or not the person is speaking, so a
-speech-stopped event that never arrives cannot leave a call unanswered. The voice session's events
+speech-stopped event that never arrives cannot leave a call unanswered. Neither a sentence nor a
+result is sent while a push-to-talk turn is open, or before the reply that turn asked for has
+started. The voice session's events
 are drained on every frame of the turn and not only between turns.
+
+The voice model has a second tool, `remain_silent`, declared after `run_task` and `cancel_task`, for
+what it heard needing no spoken reply, such as its own voice from the speakers picked up by the
+microphone. A call to it is answered at once with one function call output holding no text and no
+request for a response, so the model says nothing until the person speaks or a later sentence asks
+for a reply. The call starts no task, is not held for a quiet moment, and the program reads nothing
+from it. Two settings of the `voice` block cut the echo itself ([CMD-37](#CMD-37)). The session
+update asks the service to reduce noise on the microphone audio, `near_field` unless the person
+chose another, and the loop sends no microphone audio while the assistant speaks when `halfDuplex`
+is on. That is off by default, because the service then cannot hear the person during a reply, so
+speaking over the assistant does not interrupt it. A person using speakers without headphones turns
+it on.
 
 The stopped turn of a voice task never puts the voice model's words in the box.
 
@@ -2616,17 +2642,53 @@ the reply exists bound what leaves without the program reading the reply.
 `verified-by: bravebot_tui::app::voice::a_message_that_asks_nothing_is_not_said_to_the_voice_model`
 `verified-by: bravebot_tui::app::voice::the_stopped_turn_of_a_voice_task_never_puts_the_voice_models_words_in_the_box`
 `verified-by: bravebot_voice::openai::cancel_task_is_declared_and_its_call_is_read`
+`verified-by: bravebot_voice::openai::remain_silent_is_declared_and_its_answer_asks_for_no_response`
+`verified-by: bravebot_voice::openai::the_session_update_carries_the_configured_noise_reduction`
+`verified-by: bravebot_voice::session::a_remain_silent_call_is_answered_without_a_spoken_reply`
+`verified-by: bravebot_voice::session::half_duplex_withholds_the_microphone_while_the_assistant_speaks`
 `verified-by: bravebot_voice::openai::encodes_an_announcement_as_a_system_message_and_a_response_request`
 
 <a id="CMD-37"></a>
 ### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
 
-The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds four keys,
-`provider`, `endpoint`, `model` and `voice`, each a non-blank string. Each key is settled on its own,
-strongest first: a choice made in this session with `/voice provider`, `/voice model` or `/voice
-voice`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds ten keys.
+`provider`, `endpoint`, `model` and `voice` are each a non-blank string. `noiseReduction` is a
+non-blank string, one of `near_field`, `far_field` and `off`, compared without regard to case, and a
+word that is none of them is refused with the list before any connection. It defaults to `near_field`.
+`halfDuplex` is a boolean, and a string or a number states nothing. It defaults to `false`. Both are
+the person's answer to the assistant's voice being heard by the microphone ([CMD-36](#CMD-36)).
+`vadMode` is a non-blank string, `server` or `manual`, compared without regard to case, and a word
+that is neither is refused with the list before any connection. It defaults to `server`, which keeps
+the service's own detection of speech (threshold 0.5, 300 ms of padding, 500 ms of silence). `manual`
+is push to talk: the session update sends `turn_detection: null`, the microphone is sent only between
+the start and the end of a turn, the start sends `input_audio_buffer.clear`, and the end sends the
+remaining audio, `input_audio_buffer.commit` and `response.create`, in that order. The terminal
+reports no key release, so `F9` or `/voice talk` starts a turn and the next press ends it; a session
+not started with `manual` answers with how to turn it on and sends nothing. Starting a turn
+interrupts the reply as speech does under `server`, and so does a reply that starts inside one. A
+turn that captured under 100 ms of audio sends neither the commit nor `response.create`, and the
+person is told nothing was sent. No turn starts while the microphone is muted or the session is
+connecting, and the person is told why. A lost connection closes an open turn. The start message of
+a `manual` session says to press `F9`.
+`inputDevice` and `outputDevice` are each a non-blank string naming the microphone and the speaker
+to open, and a blank string, a number or a boolean states none. Unstated, the side uses the system
+default device ([CMD-38](#CMD-38)).
+`outputModality` is a non-blank string, `audio` or `text`, compared without regard to case, and a
+word that is neither is refused with the list before any connection. It defaults to `audio`. With
+`text` the session update asks for text output only, the reply arrives as `response.output_text`
+events and is shown and recorded when it is complete, and no audio the provider sends is queued
+for playback. The audio devices are still opened, and the microphone is sent as the other settings
+decide. Nothing was played, so a reply is not cut to a share by what was heard. When the person
+speaks before a text reply is complete, the text received so far is recorded whole and the complete
+text that may arrive after the cancel is not recorded again. A response cancelled before any text
+arrived records nothing at the cancel, and its complete text is recorded if it arrives later.
+`/voice output [audio | text]` keeps a choice for the next start, and a bare `/voice output`
+lists the words.
+Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model`, `/voice
+voice` or `/voice output`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
 `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
-default. A project or local settings file naming the block is ignored and reported
+default. `noiseReduction`, `halfDuplex`, `vadMode`, `outputModality`, `inputDevice` and `outputDevice` have no variable, and `/voice output` is the only one with a `/voice` word. The others are read from
+the block only. A project or local settings file naming the block is ignored and reported
 ([BACKEND-24](backends.md#BACKEND-24)).
 
 The provider named is one of those the build can speak, which is `openai-realtime`, and a name that
@@ -2639,7 +2701,7 @@ send a key to a host it does not belong to. A voice session starts the provider 
 names, and the match that does so has no arm for a provider the build does not connect.
 
 The session update sent and the server events read are the GA shape of the Realtime API. An event the
-beta API named (`response.audio.delta`, `response.audio.done` and the beta transcript events) is not read.
+beta API named (`response.audio.delta`, `response.audio.done` and the beta transcript events) is not read. The text events `response.output_text.delta` and `.done` are read as the reply's text.
 
 **Why.** The endpoint is where the credential goes and the model hears the microphone, so a checkout
 that arrives with a clone cannot choose them. A choice that is checked when it is made, and again at
@@ -2653,6 +2715,21 @@ untested wire code. The transcription model stays the provider's default and has
 
 `verified-by: bravebot_voice::config::a_session_choice_beats_the_environment_which_beats_the_file_key_by_key`
 `verified-by: bravebot_voice::config::an_endpoint_from_the_settings_file_is_refused_for_another_host`
+`verified-by: bravebot_config::voice::vad_mode_is_read_as_a_non_blank_word`
+`verified-by: bravebot_voice::config::vad_mode_defaults_to_server_and_is_checked`
+`verified-by: bravebot_voice::openai::the_session_update_turns_server_detection_off_for_push_to_talk`
+`verified-by: bravebot_voice::openai::the_manual_turn_commands_are_encoded`
+`verified-by: bravebot_voice::session::push_to_talk_sends_audio_only_inside_a_turn_and_then_commits`
+`verified-by: bravebot_voice::session::the_last_captured_audio_is_sent_before_the_turn_is_committed`
+`verified-by: bravebot_voice::session::a_turn_with_too_little_audio_is_neither_committed_nor_answered`
+`verified-by: bravebot_voice::session::a_turn_interrupts_the_reply`
+`verified-by: bravebot_voice::session::nothing_else_is_asked_for_during_a_turn_or_before_its_reply_starts`
+`verified-by: bravebot_voice::session::a_reconnect_closes_the_open_turn`
+`verified-by: bravebot_voice::session::a_server_detection_session_ignores_talk`
+`verified-by: bravebot_voice::realtime_e2e::a_manual_configuration_starts_a_push_to_talk_session`
+`verified-by: bravebot_tui::app::voice::f9_on_a_server_detection_session_says_how_to_turn_push_to_talk_on`
+`verified-by: bravebot_tui::app::voice::f9_opens_and_sends_a_turn_only_while_connected_and_unmuted`
+`verified-by: bravebot_tui::app::voice::a_push_to_talk_start_says_to_press_f9`
 `verified-by: bravebot_voice::config::a_voice_the_provider_does_not_have_is_refused_with_the_list`
 `verified-by: bravebot_voice::config::an_unknown_provider_is_refused_and_a_known_one_is_chosen`
 `verified-by: bravebot_voice::openai::session_update_declares_run_task_tool`
@@ -2664,6 +2741,20 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_tui::app::voice::a_bare_provider_lists_the_providers_when_the_file_names_an_unknown_one`
 `verified-by: bravebot_tui::app::voice::a_start_uses_the_sessions_choice_over_the_file`
 `verified-by: bravebot_config::voice::only_a_non_blank_string_states_a_key`
+`verified-by: bravebot_config::voice::the_echo_keys_are_read_as_a_word_and_a_real_boolean`
+`verified-by: bravebot_config::voice::the_device_keys_are_read_as_non_blank_names`
+`verified-by: bravebot_config::voice::the_output_modality_key_is_read_as_a_word`
+`verified-by: bravebot_voice::config::output_modality_defaults_to_audio_and_a_choice_beats_the_file`
+`verified-by: bravebot_voice::openai::text_only_asks_for_text_and_reads_the_text_events`
+`verified-by: bravebot_voice::session::a_text_only_session_shows_text_and_plays_no_audio`
+`verified-by: bravebot_voice::session::a_text_only_reply_interrupted_before_it_is_complete_is_recorded_as_received`
+`verified-by: bravebot_voice::reply::a_text_reply_interrupted_before_it_is_complete_is_recorded_as_received`
+`verified-by: bravebot_voice::reply::a_complete_text_reply_is_not_recorded_again_by_a_barge_in`
+`verified-by: bravebot_voice::reply::a_text_reply_cancelled_before_any_text_is_recorded_when_its_text_arrives`
+`verified-by: bravebot_voice::realtime_e2e::a_live_session_plays_audio_only_when_the_configuration_asks_for_audio`
+`verified-by: bravebot_tui::app::voice::voice_output_keeps_a_modality_and_refuses_another_word`
+`verified-by: bravebot_voice::config::echo_settings_default_to_noise_reduction_on_and_half_duplex_off`
+`verified-by: bravebot_voice::config::device_names_reach_the_configuration_for_their_own_side`
 `verified-by: bravebot_config::settings::a_project_layer_cannot_write_the_voice_block`
 
 <a id="CMD-38"></a>
@@ -2682,6 +2773,40 @@ recovered with `snd_pcm_recover`, a full device buffer is retried, and a device 
 with no recovery, or ten recoveries in a row that fail end the stream and the session. A successful
 transfer resets the count.
 
+On macOS the microphone status is read before the device is opened, and a microphone that the person
+denied or a policy restricts ends the session as an audio failure that says microphone access is not
+allowed and where to change it, so the indicator never reads "listening". The status is read again
+once a second while voice runs, so an answer given at the system's prompt after the open is
+followed, and a microphone or speaker queue that has run no callback for three seconds ends the
+session as a lost device. The wait for the microphone starts again while the status is "not
+determined", since the system's prompt is on screen. The two callbacks take no lock and allocate
+nothing.
+
+The microphone and the speaker are the system default devices unless `voice.inputDevice` or
+`voice.outputDevice` ([CMD-37](#CMD-37)) names one. A name is compared with the names of the devices
+that have a stream in that direction, without regard to case and without the spaces at its ends. A
+name equal to one device's name chooses it. Otherwise a name that is part of exactly one device's
+name chooses that device. A name that fits no device, or fits several and equals none, ends the
+session as an audio failure that names the setting, says which of the two it was and lists the
+devices (or the several it fits), and the default device is not used in its place. On Linux the name
+is an ALSA PCM name as `aplay -L` lists it (`pulse`, `plughw:CARD=Device,DEV=0`), passed to
+`snd_pcm_open` as written, and one ALSA refuses ends the session the same way. On macOS the device's
+UID is set on the queue before it starts. On Windows the name is compared with the 31 characters
+winmm keeps of a device's name, and the device's number is opened.
+
+The session opens its devices once. It does not watch for a change of the system default device and
+does not reopen a device when one happens. Where the operating system moves a stream on the default
+device to the new default, voice continues on the new device, and where it does not, the stream ends
+and the session ends as a lost device ([Known costs](#known-costs)). A device the person named is
+never replaced by the default. The person restarts voice to use another device.
+
+On Windows the result of every `waveInPrepareHeader`, `waveInAddBuffer`, `waveInStart`,
+`waveOutPrepareHeader`, `waveOutWrite` and `waveOutReset` is checked. A result that is not
+`MMSYSERR_NOERROR` ends the loop and is reported through the same path as on Linux and macOS: a
+removed device, a driver that is gone or a handle that is no longer valid is a lost device, and
+any other result is a stream failure, and both name the call and the code. A failed call is
+never heard as silence.
+
 On every backend the speaker is fed from one queue. A stretch of reply audio is held back until 100 ms
 of it is queued, or until its first sample has waited 150 ms, and after the speaker has played
 everything queued or a barge-in cleared the queue the next audio is held the same way, so network
@@ -2695,6 +2820,16 @@ session that cannot use audio can still be used as text.
 `verified-by: bravebot_voice::audio_linux::a_failed_dlopen_reports_an_unavailable_library`
 `verified-by: bravebot_voice::audio::a_missing_audio_library_is_not_described_as_a_missing_microphone`
 `verified-by: bravebot_voice::audio::a_target_with_no_backend_refuses_the_open_as_unsupported`
+`verified-by: bravebot_voice::devices::a_whole_name_finds_its_device_in_any_case`
+`verified-by: bravebot_voice::devices::part_of_a_name_finds_the_one_device_that_has_it`
+`verified-by: bravebot_voice::devices::a_name_that_fits_several_devices_is_refused_with_the_ones_it_fits`
+`verified-by: bravebot_voice::devices::a_name_that_fits_no_device_is_refused_and_does_not_fall_back`
+`verified-by: bravebot_voice::devices::a_refused_name_is_not_described_as_a_missing_default_device`
+`verified-by: bravebot_voice::devices::an_alsa_name_is_the_default_unless_one_is_given`
+`verified-by: bravebot_voice::wave_buffer::a_winmm_result_is_ok_only_for_zero_and_a_failure_names_the_call`
+`verified-by: bravebot_voice::wave_buffer::a_removed_device_is_lost_and_other_failures_are_stream_failures`
+`verified-by: bravebot_voice::wave_buffer::a_failed_open_says_whether_the_default_or_a_named_device_was_asked_for`
+`verified-by: bravebot_voice::wave_buffer::a_name_is_cut_where_winmm_cuts_a_device_name`
 `verified-by: bravebot_voice::session::audio_that_cannot_be_opened_ends_the_session_as_unavailable_before_connecting`
 `verified-by: bravebot_voice::session::a_device_lost_mid_session_ends_the_session_and_closes_the_provider`
 `verified-by: bravebot_voice::audio_linux::a_device_that_is_gone_is_lost_at_once_without_asking_alsa_to_recover`
@@ -2706,4 +2841,136 @@ session that cannot use audio can still be used as text.
 `verified-by: bravebot_voice::playback::audio_after_the_queue_ran_dry_waits_for_its_pre_roll`
 `verified-by: bravebot_voice::playback::clearing_the_queue_makes_the_next_audio_wait_for_its_pre_roll`
 `verified-by: bravebot_voice::playback::a_reply_longer_than_the_queue_keeps_its_start`
+`verified-by: bravebot_voice::session::a_refused_microphone_ends_the_session_as_unavailable_without_listening`
+`verified-by: bravebot_voice::health::a_denied_or_restricted_microphone_is_refused_and_an_unasked_one_is_not`
+`verified-by: bravebot_voice::health::a_refusal_given_after_the_open_ends_the_session`
+`verified-by: bravebot_voice::health::a_stream_that_stopped_calling_back_is_lost_after_the_limit`
+`verified-by: bravebot_voice::health::an_unanswered_microphone_prompt_is_not_a_stalled_microphone`
+`verified-by: bravebot_voice::ring::a_writer_and_a_reader_on_two_threads_lose_and_repeat_nothing`
+`verified-by: bravebot_voice::playback::the_atomic_gate_holds_back_each_stretch_the_way_the_queue_does`
 `verified-by: bravebot_tui::app::voice::a_machine_with_no_usable_audio_continues_as_a_text_session_and_says_so`
+
+## Running one task on several models
+
+<a id="CMD-39"></a>
+### CMD-39: `/best-of` runs one task on one worker per named model, each in a checkout of its own
+
+`/best-of` takes `<models...> -- <prompt>`. The argument is the characters after the command word,
+trimmed as [CMD-5](#CMD-5) trims any argument, and it is split only at the first `--` that is a word
+of its own, with whitespace or the edge of the argument on each side. That `--` is the cut
+[SANDBOX-23](sandboxing.md#SANDBOX-23) gives `/reach`: a word of its own, and the characters after
+it left whole. The words before that `--` are the model names, split on whitespace. The characters after it, trimmed the same way, are the
+prompt. A name that holds a space is written in double quotes, and `\"` and `\\` inside those
+quotes stand for a quote and a backslash. A quote that does not close, a quoted name that is
+empty once trimmed, the bare word, a line with no `--`, a `--` with no name before it or no prompt
+after it, and a name given twice are each refused, and nothing starts. The refusal says what the
+line needs.
+
+| The argument | What is read |
+|---|---|
+| `opus sonnet -- fix the parser` | models `opus` and `sonnet`, prompt `fix the parser` |
+| `"my model" haiku -- fix the parser` | models `my model` and `haiku`, prompt `fix the parser` |
+| `opus sonnet -- fix the -- parser` | models `opus` and `sonnet`, prompt `fix the -- parser` |
+| `opus --sonnet -- fix the parser` | refused: `--sonnet` is a name, and it is in no spawn set |
+| `opus sonnet fix the parser` | refused: there is no separator, so nothing is a model and nothing is a prompt |
+| `opus sonnet --` | refused: there is no prompt |
+| `-- fix the parser` | refused: there is no model |
+
+The driver asks the planner nothing about the line. A word is a model because it stands before the
+separator, and the prompt is the characters after it because the person put them there
+([CMD-5](#CMD-5)).
+
+Each name is checked, before any delegate starts, against the set a `spawn_agent` call may select
+from ([AGENT-9](tools/spawn-agent.md#AGENT-9)): the tier words `opus`, `sonnet` and `haiku`, the
+keys of `modelNames` in the person's own settings, and each model a loaded definition names. A
+name in the set resolves as a call's model does, and the resolved model then passes the checks a
+definition's model passes under [DELEGATE-22](delegation.md#DELEGATE-22), the managed layer's
+refusal among them ([BACKEND-48](backends.md#BACKEND-48)). A name outside the set, or a resolved
+model those checks refuse, refuses the whole command before any delegate starts, and the refusal
+names the set or the file that refused. `models.allow` and `models.deny` are that managed-layer
+check, read after the name resolves, and they are not a second list the command compares the typed
+word with.
+
+When every name passes, the line begins a turn of its own, as a confirmed task does
+([CMD-36](commands.md#CMD-36)). That turn is the workers' parent. The driver starts one delegate
+per name from it, in the order the names were typed, and starts none of them through the planner.
+Each is a `worker` with no definition, so it holds a worker's capabilities under
+[DELEGATE-4](delegation.md#DELEGATE-4) and runs to a worker's round limit under
+[DELEGATE-6](delegation.md#DELEGATE-6). Its model is the name the line gave it, its `isolation` is
+`checkout` ([CHECKOUT-1](checkouts.md#CHECKOUT-1)), and its task is the prompt. With no definition
+to name an effort, it asks for the effort of the turn that started it
+([DELEGATE-27](delegation.md#DELEGATE-27)), which is the turn the line began. The command sets no
+other field. Each delegate is otherwise a delegate like any other, under the same gates. The line
+starts every one of them or none of them. The turn's ceiling on delegates
+([DELEGATE-7](delegation.md#DELEGATE-7)), the bound
+of eight on one call ([AGENT-5](tools/spawn-agent.md#AGENT-5)), a checkout that cannot be made
+([CHECKOUT-4](checkouts.md#CHECKOUT-4)), and the time a person's limit in seconds leaves
+([DELEGATE-29](delegation.md#DELEGATE-29)) each refuse the whole line before any delegate starts, and
+the refusal says why and how many the turn can still start. The time is read once, for the whole
+line. A fan-out a planner writes reads it again at each delegate, and may start the delegates that
+fit and say which did not ([AGENT-5](tools/spawn-agent.md#AGENT-5)). This line may not, because the
+person named the set to compare and a subset of it is a different comparison.
+
+The driver does not compare the delegates' reports, and it does not pick one. Each report stays a
+delegate's report ([DELEGATE-8](delegation.md#DELEGATE-8)). The turn waits until every worker it
+started has ended, and the driver shows each report to the person beside the line that names the
+model. Which candidate to keep is the person's. The turn then ends. It asks its planner nothing:
+no request is sent, the reports are not put in front of the planner, and the turn has no reply
+from one. That is the exception to [DELEGATE-17](delegation.md#DELEGATE-17), whose wake puts
+ended reports in front of the planner and has the planner answer again. This turn has no planner
+round to wake.
+
+The checkout beside a report is [CHECKOUT-18](checkouts.md#CHECKOUT-18), and a file comes back
+through `apply_checkout` or `/checkouts apply` ([CHECKOUT-14](checkouts.md#CHECKOUT-14)). The
+command adds no listing of checkouts or written paths. The line the driver writes beside each
+report names the model that worker ran, taken from the spec the driver holds, as well as the kind
+([DELEGATE-14](delegation.md#DELEGATE-14)).
+
+The word is a row of the command table ([CMD-6](#CMD-6)), with argument `<models...> -- <prompt>`.
+A `/best-of` typed while a turn runs waits for the turn to end ([CMD-8](#CMD-8)), and the turn it
+begins starts when that one has ended.
+
+**Why a separator.** A resolved model name may hold a space, and the prompt is whatever the person
+typed, so a scan that takes words off the front until one fails to resolve would be the driver
+deciding where the prompt begins. The person writes the cut, and a line that does not is refused
+rather than guessed. The cut is the one `/reach` already writes, because no command takes a list
+and then a prompt. `/loop` can take a token off the front only because an interval has a closed
+shape ([LOOP-3](loop.md#LOOP-3)), and a model name does not.
+
+**Why a worker with no definition.** The command compares models on one task. A definition would
+change the tools, the round limit or the prompt, and then the runs would differ by more than the
+model. A reader writes nothing, so a checkout of its own separates it from nobody
+([CHECKOUT-3](checkouts.md#CHECKOUT-3)). A checker holds no write, and the comparison is of work
+each candidate did.
+
+**Why the line names the model.** The line beside a number names the definition, because two of
+the same kind are otherwise the same line ([DELEGATE-14](delegation.md#DELEGATE-14)). These
+workers have no definition, so under that clause alone the line would name only the kind. The
+model is on the trail where the delegate starts ([DELEGATE-13](delegation.md#DELEGATE-13)), and
+that entry is not the line beside the report. A report is prose a model had a hand in, so the line is written from the spec the
+driver holds and never recovered by reading the report.
+
+**Why the spawn set.** The field a person could approve for where a delegate's requests go is
+already written down ([AGENT-9](tools/spawn-agent.md#AGENT-9)). The managed layer still refuses a
+resolved model, after the name is in that set, as it refuses every other route
+([BACKEND-48](backends.md#BACKEND-48)). Comparing the typed word with `models.allow` and
+`models.deny` directly would skip the resolution those lists are applied after, and would admit a
+name the spawn set does not hold.
+
+`verified-by: none`
+
+<a id="CMD-40"></a>
+### CMD-40: a line the person typed during a voice session is also given to the voice model, as their own words
+
+While a voice session is live, a line the person typed is sent to the voice model as a user message, once the voice model is not generating a response, and the planner turn for the line runs as it does without voice. A response is asked for only then, because the API refuses a request for one while another is active, so a line typed during a response waits for it to end. Lines held together go as one message, one line each, and at most eight wait. A reconnect replays the message with the rest of the conversation ([NET-15](network-egress.md#NET-15)), and a message that was waiting when the connection was lost is dropped, as a status sentence is.
+
+Only a line the person wrote goes. A line the driver wrote, a task a voice model handed over and a consolidation turn do not ([CMD-36](#CMD-36)). A slash command is not a prompt and does not go, and neither does the prompt the program writes for `/init`, `/review`, `/help` or a board release or retry. A line that waited in the queue goes when its turn begins, not when it was typed, and one a running turn takes goes when the turn takes it. The voice model's instructions tell it that bravebot is already handling a typed line. The condition is who wrote the line and whether a session is live. Nothing the provider sent decides it, and the transcript records the line as typed, not as heard. The trail records no text of it.
+
+`verified-by: bravebot_tui::app::voice::a_typed_line_reaches_the_voice_model_and_other_authors_do_not`
+`verified-by: bravebot_tui::app::voice::a_typed_line_a_running_turn_takes_reaches_the_voice_model`
+`verified-by: bravebot_tui::app::actions::a_submitted_line_reaches_the_voice_model_and_a_help_prompt_does_not`
+`verified-by: bravebot_voice::session::a_sent_typed_line_is_replayed_and_a_held_one_is_dropped_with_the_connection`
+`verified-by: bravebot_voice::session::typed_text_waits_for_the_active_response_and_is_sent_once`
+`verified-by: bravebot_voice::openai::encodes_typed_text_as_a_user_message_and_a_response_request`
+`verified-by: bravebot_voice::heard::typed_lines_wait_for_a_quiet_response_and_go_together`
+`verified-by: bravebot_voice::heard::the_typed_queue_is_bounded_and_drops_the_oldest_lines`

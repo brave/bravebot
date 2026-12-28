@@ -743,9 +743,13 @@ fn a_refusal_after_a_redirect_carries_no_body_and_names_the_url_that_was_asked_f
         redirect_to(&format!("{stalled}/SENTINEL-REDIRECT-BYTES")),
         refusal("404 Not Found", "", r#"{"error":{}}"#),
     ]);
+    // The stalled host sends part of a body and then nothing. A client that read it would wait the
+    // whole idle gap, so the gap is far longer than any delay a loaded machine adds to a fetch that
+    // does not read it, and the assertion below compares against half the gap and not a fixed time.
+    let idle = Duration::from_secs(30);
     let egress = Egress::with_timeouts(Timeouts {
-        idle: Duration::from_secs(5),
-        reply: Duration::from_secs(30),
+        idle,
+        reply: Duration::from_secs(120),
         ..Timeouts::default()
     });
     let asked = format!("{base}/start");
@@ -775,7 +779,7 @@ fn a_refusal_after_a_redirect_carries_no_body_and_names_the_url_that_was_asked_f
     });
 
     assert!(
-        started.elapsed() < Duration::from_secs(3),
+        started.elapsed() < idle / 2,
         "the body of the redirect's host was waited on for {:?}",
         started.elapsed()
     );

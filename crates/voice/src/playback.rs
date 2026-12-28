@@ -10,8 +10,13 @@
 //! The queue holds at most [`MAX_PLAYBACK_SAMPLES`]. Audio past that is not queued, so the start
 //! of a reply, which is what the person is hearing, is never the part that is lost.
 
-use crate::audio::{MAX_PLAYBACK_SAMPLES, SAMPLE_RATE};
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
+use crate::audio::MAX_PLAYBACK_SAMPLES;
+use crate::audio::SAMPLE_RATE;
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 use std::collections::VecDeque;
+#[cfg(any(test, target_os = "macos"))]
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Audio that must be queued before the speaker starts (100 ms at 24 kHz).
@@ -20,7 +25,69 @@ pub(crate) const PRE_ROLL_SAMPLES: usize = (SAMPLE_RATE as usize) / 10;
 /// How long the first queued sample waits for the pre-roll before the speaker starts without it.
 pub(crate) const PRE_ROLL_PATIENCE: Duration = Duration::from_millis(150);
 
+/// Whether a stretch of audio of `queued` samples whose first sample has waited `waited` may start.
+fn may_start(queued: usize, waited: Duration) -> bool {
+    queued >= PRE_ROLL_SAMPLES || waited >= PRE_ROLL_PATIENCE
+}
+
+/// The pre-roll of [`PlaybackQueue`] for a speaker callback that may take no lock: the same rule,
+/// held in atomics that only that callback writes (and [`AtomicPreRoll::reset`] after a clear).
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Debug)]
+pub(crate) struct AtomicPreRoll {
+    started: AtomicBool,
+    /// Nanoseconds after `epoch`, plus one, at which the first sample of the stretch being held
+    /// back was seen. Zero when nothing is being held back.
+    waiting_since: AtomicU64,
+    epoch: Instant,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl AtomicPreRoll {
+    pub(crate) fn new(epoch: Instant) -> Self {
+        Self {
+            started: AtomicBool::new(false),
+            waiting_since: AtomicU64::new(0),
+            epoch,
+        }
+    }
+
+    /// The next audio waits for its pre-roll.
+    pub(crate) fn reset(&self) {
+        self.started.store(false, Ordering::Release);
+        self.waiting_since.store(0, Ordering::Release);
+    }
+
+    /// How many of `queued` samples the speaker may take at `now`: all of them once the stretch
+    /// has started, none while the pre-roll is waited for.
+    pub(crate) fn ready(&self, queued: usize, now: Instant) -> usize {
+        if queued == 0 {
+            self.reset();
+            return 0;
+        }
+        if !self.started.load(Ordering::Acquire) {
+            let at = now.saturating_duration_since(self.epoch);
+            let at = u64::try_from(at.as_nanos()).unwrap_or(u64::MAX - 1);
+            let since = match self.waiting_since.load(Ordering::Acquire) {
+                0 => {
+                    self.waiting_since.store(at + 1, Ordering::Release);
+                    at
+                }
+                held => held - 1,
+            };
+            let waited = Duration::from_nanos(at.saturating_sub(since));
+            if !may_start(queued, waited) {
+                return 0;
+            }
+            self.started.store(true, Ordering::Release);
+            self.waiting_since.store(0, Ordering::Release);
+        }
+        queued
+    }
+}
+
 /// Assistant audio waiting for the speaker.
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 #[derive(Debug, Default)]
 pub(crate) struct PlaybackQueue {
     samples: VecDeque<i16>,
@@ -31,6 +98,7 @@ pub(crate) struct PlaybackQueue {
     waiting_since: Option<Instant>,
 }
 
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 impl PlaybackQueue {
     pub(crate) fn new() -> Self {
         Self {
@@ -69,8 +137,9 @@ impl PlaybackQueue {
 
     /// Move the queued samples the speaker may have at `now` to the front of `out` and fill the
     /// rest of `out` with silence. Returns how many samples of audio were moved. The Linux backend
-    /// writes only audio and uses [`PlaybackQueue::take_into`].
-    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    /// writes only audio and uses [`PlaybackQueue::take_into`], and the macOS callback reads a ring
+    /// through [`AtomicPreRoll`].
+    #[cfg(any(test, target_os = "windows"))]
     pub(crate) fn fill(&mut self, out: &mut [i16], now: Instant) -> usize {
         let ready = self.ready(now).min(out.len());
         for (slot, sample) in out.iter_mut().zip(self.samples.drain(..ready)) {
@@ -90,7 +159,7 @@ impl PlaybackQueue {
         if !self.started {
             let since = *self.waiting_since.get_or_insert(now);
             let waited = now.saturating_duration_since(since);
-            if self.samples.len() < PRE_ROLL_SAMPLES && waited < PRE_ROLL_PATIENCE {
+            if !may_start(self.samples.len(), waited) {
                 return 0;
             }
             self.started = true;
@@ -227,6 +296,41 @@ mod tests {
         assert_eq!(queue.fill(&mut out, start), MAX_PLAYBACK_SAMPLES);
         assert!(out[..MAX_PLAYBACK_SAMPLES - 50].iter().all(|s| *s == 1));
         assert!(out[MAX_PLAYBACK_SAMPLES - 50..].iter().all(|s| *s == 2));
+    }
+
+    /// The callback's gate holds a short stretch back until its first sample has waited the
+    /// patience, plays one that reaches the pre-roll at once, and holds the next stretch back again
+    /// after the queue ran dry or was reset, as the queue does.
+    ///
+    /// Rejects: a gate that plays at once (no jitter buffer), one that never lets a short reply
+    /// start, one that stays started after the queue ran dry, and a `reset` that leaves it started.
+    #[test]
+    fn the_atomic_gate_holds_back_each_stretch_the_way_the_queue_does() {
+        let start = Instant::now();
+        let gate = AtomicPreRoll::new(start);
+        assert_eq!(gate.ready(100, start), 0, "played with no pre-roll");
+        let almost = start + PRE_ROLL_PATIENCE - Duration::from_millis(1);
+        assert_eq!(gate.ready(100, almost), 0, "played before the patience");
+        assert_eq!(gate.ready(100, start + PRE_ROLL_PATIENCE), 100);
+        assert_eq!(gate.ready(7, start + PRE_ROLL_PATIENCE), 7, "still started");
+
+        assert_eq!(gate.ready(0, start + PRE_ROLL_PATIENCE), 0);
+        assert_eq!(
+            gate.ready(100, start + PRE_ROLL_PATIENCE),
+            0,
+            "held again after dry"
+        );
+
+        assert_eq!(
+            gate.ready(PRE_ROLL_SAMPLES, start + PRE_ROLL_PATIENCE),
+            PRE_ROLL_SAMPLES
+        );
+        gate.reset();
+        assert_eq!(
+            gate.ready(100, start + PRE_ROLL_PATIENCE),
+            0,
+            "held after reset"
+        );
     }
 
     /// A long spoken reply fits in the queue, so its end is not lost.

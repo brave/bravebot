@@ -154,6 +154,12 @@ export interface CommonOptions {
   effort?: string
   /** A path, given to `--output-schema`. */
   outputSchema?: string
+  /**
+   * Delegate definitions given an answer shape, by name, each mapped to the path of a file holding
+   * the shape. Each becomes `--answer-shape name=path` (SDK-11): that definition's delegate answers
+   * once, with no tools, and only what fits the shape reaches the planner.
+   */
+  answerShapes?: Record<string, string>
   maxRounds?: number
   maxTokens?: number
   /** Names given to `--tools`, which narrows the tools. */

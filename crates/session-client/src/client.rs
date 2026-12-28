@@ -340,6 +340,8 @@ struct SessionState {
     refused: Option<String>,
     /// Whether `session.attach` is unanswered, the only time a snapshot may start the view.
     attaching: bool,
+    /// What went past the ceiling, where the host stopped the connection before the view started.
+    stopped_early: Option<Vec<String>>,
     /// The ids whose latest lookup answered `not_received`, each of which may be resent once.
     resendable: HashSet<String>,
     names_targets: bool,
@@ -661,6 +663,7 @@ impl SessionState {
             resyncs: 0,
             refused: None,
             attaching: false,
+            stopped_early: None,
             resendable: HashSet::new(),
             names_targets,
             retained,
@@ -770,8 +773,22 @@ impl SessionState {
                 if self.current.is_some() {
                     return Err(protocol("a second initial view arrived"));
                 }
-                let started = view::start(wire::decode_update(&event.data)?)?;
+                let mut started = view::start(wire::decode_update(&event.data)?)?;
+                if let Some(widened) = self.stopped_early.take() {
+                    started = view::stop(&started, widened);
+                }
                 self.set(started, state, cell, effects);
+            }
+            "session.suspended" => {
+                let widened = wire::decode_widened(&event.data);
+                // The host refuses every request of a stopped connection, so a resync still out is
+                // not an answer that ends the view: the snapshot sent when the person approves
+                // replaces it.
+                self.resyncs += 1;
+                match self.current.clone() {
+                    Some(current) => self.set(view::stop(&current, widened), state, cell, effects),
+                    None => self.stopped_early = Some(widened),
+                }
             }
             "session.view.update" => {
                 let Some(current) = self.current.clone() else {
@@ -794,7 +811,13 @@ impl SessionState {
                 let snapshot = wire::decode_snapshot(&event.data)?;
                 let next = match self.current.clone() {
                     Some(current) => view::apply_snapshot(&current, snapshot)?,
-                    None if self.attaching => view::from_snapshot(snapshot)?,
+                    None if self.attaching => {
+                        let started = view::from_snapshot(snapshot)?;
+                        match self.stopped_early.take() {
+                            Some(widened) => view::stop(&started, widened),
+                            None => started,
+                        }
+                    }
                     None => {
                         return Err(protocol("a view snapshot arrived before the initial view"));
                     }

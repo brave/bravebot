@@ -101,6 +101,7 @@ mod rule_approval;
 pub mod rule_check;
 pub mod rules;
 pub mod sandbox_reason;
+pub mod saturation;
 pub mod scratch;
 mod server_calls;
 pub mod server_events;
@@ -121,6 +122,7 @@ pub mod stage_record;
 pub mod standing_definition;
 pub mod styles;
 pub mod subscription;
+pub mod swarm_record;
 #[cfg(test)]
 mod testutil;
 pub mod timing;

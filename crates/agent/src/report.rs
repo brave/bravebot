@@ -247,6 +247,18 @@ pub fn quarantine_off_notice() -> String {
     bravebot_i18n::t!(session_quarantine_off).to_string()
 }
 
+/// What a person is told once, at the top of the transcript or on stderr, when the model a turn
+/// is about to ask for has a row in the shipped retirement schedule
+/// ([BACKEND-80](../../../docs/specs/backends.md#BACKEND-80)): the model's own name and the date
+/// its provider's published schedule retires it.
+///
+/// Built from `row`, which is already in this process: a release's own table and the name a turn
+/// resolved the pick to. Nothing here is fetched, and nothing here changes which model the turn
+/// asks for or what a structured report's own model field says.
+pub fn scheduled_retirement_notice(row: &bravebot_config::retirement::Retirement) -> String {
+    bravebot_i18n::t!(model_retirement_notice, model = row.model, date = row.date).to_string()
+}
+
 use crate::diff::Change;
 use bravebot_core::todo::Row;
 use bravebot_core::vetting::Checking;
@@ -1350,7 +1362,8 @@ pub trait Reporter {
     ///
     /// Sent as they are found, so a front end lists them while the turn runs and a turn that then
     /// fails or is stopped has still handed back what it found. Each reference has had its parts
-    /// checked by [`crate::links::Reference::new`]. Not sent for a delegate.
+    /// checked by [`crate::links::Reference::new`]. A delegate's own commands are reported here
+    /// too, through the reporter the turn lent it, and name references only.
     fn references(&mut self, _found: &[crate::links::Reference]) {}
 
     /// The model has written more of its reply.

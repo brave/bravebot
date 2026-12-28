@@ -7,7 +7,7 @@
 //! Exposes a single `run_task` tool to the voice model so all actual workspace/tool execution
 //! remains in bravebot's existing planner and driver.
 
-use crate::config::{PLAIN_WS_PREFIX, VoiceConfig};
+use crate::config::{NoiseReduction, OutputModality, PLAIN_WS_PREFIX, VadMode, VoiceConfig};
 use crate::provider::{ClientCommand, ContextRole, ProviderEvent, VoiceError, VoiceProvider};
 use crate::queue::{Lane, PushError, Queue};
 use base64::Engine as _;
@@ -30,6 +30,10 @@ pub const RUN_TASK_TOOL_NAME: &str = "run_task";
 
 /// Name of the tool the voice model calls to stop the task that is running.
 pub const CANCEL_TASK_TOOL_NAME: &str = "cancel_task";
+
+/// Name of the tool the voice model calls when what it heard needs no spoken reply, such as its own
+/// voice picked up by the microphone. The call is answered and no response is requested.
+pub const REMAIN_SILENT_TOOL_NAME: &str = "remain_silent";
 
 /// Path, on the realtime endpoint's origin, that mints an ephemeral client secret.
 pub const CLIENT_SECRETS_PATH: &str = "/v1/realtime/client_secrets";
@@ -275,6 +279,12 @@ fn read_loop(mut reader: WsReader, incoming: &Queue<Incoming>, writer: &WsWriter
                 }
             },
             Err(_) if incoming.is_closed() => return,
+            // A frame RFC 6455 does not allow would be refused again by a new connection to the
+            // same server, so it ends the session and is not retried.
+            Err(WsError::Protocol(msg)) => {
+                fail(incoming, writer, VoiceError::Protocol(msg));
+                return;
+            }
             Err(err) => {
                 fail(incoming, writer, VoiceError::Network(err.to_string()));
                 return;
@@ -479,26 +489,40 @@ pub fn build_realtime_url(endpoint: &str, model: &str) -> String {
     }
 }
 
-/// Build the `session.update` payload configuring audio, VAD, transcription, and `run_task`.
+/// Build the `session.update` payload configuring audio, VAD, input noise reduction,
+/// transcription, and the `run_task`, `cancel_task` and `remain_silent` tools.
 pub fn build_session_update(config: &VoiceConfig) -> Value {
+    let noise_reduction = match config.noise_reduction {
+        NoiseReduction::Off => Value::Null,
+        setting => json!({ "type": setting.word() }),
+    };
+    let turn_detection = match config.vad_mode {
+        VadMode::Server => json!({
+            "type": "server_vad",
+            "threshold": 0.5,
+            "prefix_padding_ms": 300,
+            "silence_duration_ms": 500
+        }),
+        VadMode::Manual => Value::Null,
+    };
+    let modalities = match config.output_modality {
+        OutputModality::Audio => json!(["audio"]),
+        OutputModality::Text => json!(["text"]),
+    };
     json!({
         "type": "session.update",
         "session": {
             "type": "realtime",
-            "output_modalities": ["audio"],
+            "output_modalities": modalities,
             "instructions": config.instructions,
             "audio": {
                 "input": {
                     "format": { "type": "audio/pcm", "rate": 24000 },
+                    "noise_reduction": noise_reduction,
                     "transcription": {
                         "model": config.transcription_model
                     },
-                    "turn_detection": {
-                        "type": "server_vad",
-                        "threshold": 0.5,
-                        "prefix_padding_ms": 300,
-                        "silence_duration_ms": 500
-                    }
+                    "turn_detection": turn_detection
                 },
                 "output": {
                     "format": { "type": "audio/pcm", "rate": 24000 },
@@ -526,6 +550,12 @@ pub fn build_session_update(config: &VoiceConfig) -> Value {
                     "name": CANCEL_TASK_TOOL_NAME,
                     "description": "Stop the task bravebot is running now. Call it when the user asks to stop, cancel or change the running task; then call run_task with the new task if there is one.",
                     "parameters": { "type": "object", "properties": {} }
+                },
+                {
+                    "type": "function",
+                    "name": REMAIN_SILENT_TOOL_NAME,
+                    "description": "Say nothing. Call it when what you heard needs no spoken reply, such as your own voice from the speakers or speech not meant for you. The call is answered and you are not asked to reply.",
+                    "parameters": { "type": "object", "properties": {} }
                 }
             ],
             "tool_choice": "auto"
@@ -549,6 +579,7 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
         ClientCommand::CommitAudio => vec![json!({ "type": "input_audio_buffer.commit" })],
         ClientCommand::ClearAudio => vec![json!({ "type": "input_audio_buffer.clear" })],
         ClientCommand::CancelResponse => vec![json!({ "type": "response.cancel" })],
+        ClientCommand::RequestResponse => vec![json!({ "type": "response.create" })],
         ClientCommand::TruncateItem {
             item_id,
             audio_end_ms,
@@ -586,6 +617,17 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
             }),
             json!({ "type": "response.create" }),
         ],
+        ClientCommand::TypedText(text) => vec![
+            json!({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{ "type": "input_text", "text": text }]
+                }
+            }),
+            json!({ "type": "response.create" }),
+        ],
         ClientCommand::SendToolResult { call_id, output } => vec![
             json!({
                 "type": "conversation.item.create",
@@ -599,6 +641,14 @@ pub fn encode_client_command(cmd: ClientCommand) -> Vec<Value> {
                 "type": "response.create"
             }),
         ],
+        ClientCommand::AnswerSilently { call_id } => vec![json!({
+            "type": "conversation.item.create",
+            "item": {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": ""
+            }
+        })],
     }
 }
 
@@ -620,6 +670,9 @@ fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
     if field_str(value, "name") == CANCEL_TASK_TOOL_NAME {
         return (!call_id.is_empty()).then_some(ProviderEvent::CancelRequested { call_id });
     }
+    if field_str(value, "name") == REMAIN_SILENT_TOOL_NAME {
+        return (!call_id.is_empty()).then_some(ProviderEvent::SilenceRequested { call_id });
+    }
     if field_str(value, "name") != RUN_TASK_TOOL_NAME {
         return None;
     }
@@ -637,6 +690,24 @@ fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
 
 /// The `error.code` of the realtime event that says the session reached its maximum duration.
 const SESSION_EXPIRED_CODE: &str = "session_expired";
+
+/// An assistant text delta, or `None` when the delta is empty.
+fn assistant_text_delta(value: &Value) -> Option<ProviderEvent> {
+    let delta = field_str(value, "delta").to_string();
+    (!delta.is_empty()).then(|| ProviderEvent::AssistantTextDelta {
+        response_id: field_str(value, "response_id").to_string(),
+        delta,
+    })
+}
+
+/// The finished assistant text read from `text_field`, or `None` when it is blank.
+fn assistant_text_done(value: &Value, text_field: &str) -> Option<ProviderEvent> {
+    let text = field_str(value, text_field).trim().to_string();
+    (!text.is_empty()).then(|| ProviderEvent::AssistantTextDone {
+        response_id: field_str(value, "response_id").to_string(),
+        text,
+    })
+}
 
 /// Parse an OpenAI Realtime JSON server event into a [`ProviderEvent`].
 ///
@@ -670,28 +741,11 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
                 }))
             }
         }
-        "response.output_audio_transcript.delta" => {
-            let delta = field_str(&value, "delta").to_string();
-            if delta.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(ProviderEvent::AssistantTextDelta {
-                    response_id: field_str(&value, "response_id").to_string(),
-                    delta,
-                }))
-            }
+        "response.output_audio_transcript.delta" | "response.output_text.delta" => {
+            Ok(assistant_text_delta(&value))
         }
-        "response.output_audio_transcript.done" => {
-            let text = field_str(&value, "transcript").trim().to_string();
-            if text.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(ProviderEvent::AssistantTextDone {
-                    response_id: field_str(&value, "response_id").to_string(),
-                    text,
-                }))
-            }
-        }
+        "response.output_audio_transcript.done" => Ok(assistant_text_done(&value, "transcript")),
+        "response.output_text.done" => Ok(assistant_text_done(&value, "text")),
         "response.output_audio.delta" => {
             let Some(b64) = value.get("delta").and_then(Value::as_str) else {
                 return Ok(None);
@@ -819,6 +873,12 @@ mod tests {
             transcription_model: "gpt-4o-mini-transcribe".to_string(),
             api_key: Secret::new("sk-cleartext-key"),
             instructions: String::new(),
+            noise_reduction: crate::config::NoiseReduction::NearField,
+            half_duplex: false,
+            vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
+            input_device: None,
+            output_device: None,
         };
         let Err(err) = OpenAiRealtime::connect(
             &cfg,
@@ -896,6 +956,12 @@ mod tests {
             transcription_model: "gpt-4o-mini-transcribe".to_string(),
             api_key: Secret::new("sk-test"),
             instructions: "be concise".to_string(),
+            noise_reduction: crate::config::NoiseReduction::NearField,
+            half_duplex: false,
+            vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
+            input_device: None,
+            output_device: None,
         };
         let payload = build_session_update(&cfg);
         assert_eq!(payload["type"], "session.update");
@@ -1176,6 +1242,12 @@ mod tests {
             transcription_model: "gpt-4o-mini-transcribe".to_string(),
             api_key: Secret::new("sk-test"),
             instructions: String::new(),
+            noise_reduction: crate::config::NoiseReduction::NearField,
+            half_duplex: false,
+            vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
+            input_device: None,
+            output_device: None,
         };
         let tools = build_session_update(&cfg)["session"]["tools"].clone();
         assert_eq!(tools[1]["name"], CANCEL_TASK_TOOL_NAME);
@@ -1195,6 +1267,183 @@ mod tests {
             .unwrap(),
             None
         );
+    }
+
+    fn echo_config(noise_reduction: crate::config::NoiseReduction) -> VoiceConfig {
+        VoiceConfig {
+            provider: VoiceProviderKind::OpenAiRealtime,
+            endpoint: "wss://api.openai.com/v1/realtime".to_string(),
+            model: "gpt-realtime".to_string(),
+            voice: "alloy".to_string(),
+            transcription_model: "gpt-4o-mini-transcribe".to_string(),
+            api_key: Secret::new("sk-test"),
+            instructions: String::new(),
+            noise_reduction,
+            half_duplex: false,
+            vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
+            input_device: None,
+            output_device: None,
+        }
+    }
+
+    /// The session update asks the service to reduce noise on the microphone audio, with the type
+    /// the configuration names, and names none for `off`.
+    ///
+    /// Rejects a session update that leaves input noise reduction out, which lets the service hear
+    /// the assistant's own voice from the speakers as the person speaking, and one that ignores the
+    /// configured type.
+    #[test]
+    fn the_session_update_carries_the_configured_noise_reduction() {
+        use crate::config::NoiseReduction;
+        let input = |setting| {
+            build_session_update(&echo_config(setting))["session"]["audio"]["input"].clone()
+        };
+        assert_eq!(
+            input(NoiseReduction::NearField)["noise_reduction"],
+            json!({ "type": "near_field" })
+        );
+        assert_eq!(
+            input(NoiseReduction::FarField)["noise_reduction"],
+            json!({ "type": "far_field" })
+        );
+        assert_eq!(input(NoiseReduction::Off)["noise_reduction"], Value::Null);
+    }
+
+    /// Server detection is the default and keeps its thresholds; push to talk turns it off with a
+    /// null `turn_detection`, so the service answers only after a commit and a response request.
+    ///
+    /// Rejects a manual session that still sends `server_vad`, which makes the service cut in on a
+    /// person who holds the key, and a default session that loses its thresholds.
+    #[test]
+    fn the_session_update_turns_server_detection_off_for_push_to_talk() {
+        use crate::config::{NoiseReduction, VadMode};
+        let mut config = echo_config(NoiseReduction::NearField);
+        let server =
+            build_session_update(&config)["session"]["audio"]["input"]["turn_detection"].clone();
+        assert_eq!(
+            server,
+            json!({"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500})
+        );
+        config.vad_mode = VadMode::Manual;
+        let manual =
+            build_session_update(&config)["session"]["audio"]["input"]["turn_detection"].clone();
+        assert_eq!(manual, Value::Null);
+    }
+
+    /// The manual turn commands are encoded as the realtime API names them.
+    ///
+    /// Rejects a mapping that sends the wrong event for commit, clear or a response request.
+    #[test]
+    fn the_manual_turn_commands_are_encoded() {
+        assert_eq!(
+            encode_client_command(ClientCommand::CommitAudio),
+            [json!({"type": "input_audio_buffer.commit"})]
+        );
+        assert_eq!(
+            encode_client_command(ClientCommand::ClearAudio),
+            [json!({"type": "input_audio_buffer.clear"})]
+        );
+        assert_eq!(
+            encode_client_command(ClientCommand::RequestResponse),
+            [json!({"type": "response.create"})]
+        );
+    }
+
+    /// A text-only session update asks for text output alone, and the GA text events are read as
+    /// the reply's text.
+    ///
+    /// Rejects an update that still asks for audio in text-only mode and a parser that ignores
+    /// `response.output_text.*`, which leaves the reply unseen.
+    #[test]
+    fn text_only_asks_for_text_and_reads_the_text_events() {
+        let mut config = echo_config(crate::config::NoiseReduction::NearField);
+        config.output_modality = OutputModality::Text;
+        assert_eq!(
+            build_session_update(&config)["session"]["output_modalities"],
+            json!(["text"])
+        );
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.output_text.delta","response_id":"r","delta":"hi"}"#
+            )
+            .unwrap(),
+            Some(ProviderEvent::AssistantTextDelta {
+                response_id: "r".to_string(),
+                delta: "hi".to_string()
+            })
+        );
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.output_text.done","response_id":"r","text":" hi "}"#
+            )
+            .unwrap(),
+            Some(ProviderEvent::AssistantTextDone {
+                response_id: "r".to_string(),
+                text: "hi".to_string()
+            })
+        );
+    }
+
+    /// `remain_silent` is declared after `run_task` and `cancel_task`, its call is read as a request
+    /// to be silent, and its answer is a function call output with no request for a response.
+    ///
+    /// Rejects an answer that ends in `response.create`, which makes the model speak after a call
+    /// whose purpose is to say nothing, and a session that does not declare the tool.
+    #[test]
+    fn remain_silent_is_declared_and_its_answer_asks_for_no_response() {
+        let tools =
+            build_session_update(&echo_config(crate::config::NoiseReduction::NearField))["session"]
+                ["tools"]
+                .clone();
+        assert_eq!(tools[0]["name"], RUN_TASK_TOOL_NAME);
+        assert_eq!(tools[1]["name"], CANCEL_TASK_TOOL_NAME);
+        assert_eq!(tools[2]["name"], REMAIN_SILENT_TOOL_NAME);
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.function_call_arguments.done","name":"remain_silent","call_id":"c5","arguments":"{}"}"#
+            )
+            .unwrap(),
+            Some(ProviderEvent::SilenceRequested {
+                call_id: "c5".to_string()
+            })
+        );
+        assert_eq!(
+            parse_server_event(
+                r#"{"type":"response.function_call_arguments.done","name":"remain_silent","call_id":"","arguments":"{}"}"#
+            )
+            .unwrap(),
+            None
+        );
+
+        let payloads = encode_client_command(ClientCommand::AnswerSilently {
+            call_id: "c5".to_string(),
+        });
+        assert_eq!(payloads.len(), 1, "{payloads:?}");
+        assert_eq!(payloads[0]["type"], "conversation.item.create");
+        assert_eq!(payloads[0]["item"]["type"], "function_call_output");
+        assert_eq!(payloads[0]["item"]["call_id"], "c5");
+        assert!(
+            payloads
+                .iter()
+                .all(|payload| payload["type"] != "response.create"),
+            "{payloads:?}"
+        );
+    }
+
+    /// A line the person typed, sent as one user message.
+    ///
+    /// Rejects typed text sent as a system message, which the model treats as the program's words,
+    /// and one that does not ask for a response.
+    #[test]
+    fn encodes_typed_text_as_a_user_message_and_a_response_request() {
+        let payloads = encode_client_command(ClientCommand::TypedText("hello there".to_string()));
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0]["type"], "conversation.item.create");
+        assert_eq!(payloads[0]["item"]["role"], "user");
+        assert_eq!(payloads[0]["item"]["content"][0]["type"], "input_text");
+        assert_eq!(payloads[0]["item"]["content"][0]["text"], "hello there");
+        assert_eq!(payloads[1]["type"], "response.create");
     }
 
     /// A status sentence is a system message the model is asked to say, followed by a request for a

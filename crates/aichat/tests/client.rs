@@ -9488,6 +9488,41 @@ fn a_responses_refusal_part_is_a_refusal_and_its_words_reach_nothing() {
     }
 }
 
+/// SESSION-41: a completed Responses reply carries the instruction amount of the request it
+/// answers, from the length of the system prompt and the configured model name alone. A model that
+/// declares GPT 6.2 or later gets one, GPT-6.1 gets none, and a request with no system prompt gets
+/// none. The regression it rejects is an amount that reached only a failed call, so a successful
+/// request was classified from its own usage.
+#[test]
+fn a_completed_responses_reply_carries_the_instruction_amount_of_its_request() {
+    let long = "a".repeat(4_000);
+    for (model, system, expected) in [
+        ("gpt-6.2", Some(long.as_str()), 1_000),
+        ("gpt-6.1", Some(long.as_str()), 0),
+        ("gpt-6.2", None, 0),
+    ] {
+        let (endpoint, _) = serve_attempts(vec![Attempt::Frames(text_reply(&["ok"]))]);
+        let provider = responses_at(&endpoint);
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut messages = vec![Message::user("hi")];
+        if let Some(text) = system {
+            messages.insert(0, Message::system(text));
+        }
+
+        let uncacheable = responses_client(&egress, &provider, model)
+            .complete(
+                &mut policy,
+                &ChatRequest::new(format!("a-responses-gateway/{model}"), messages),
+            )
+            .map(|completion| completion.uncacheable)
+            .ok();
+
+        assert_eq!(uncacheable, Some(expected), "{model} {}", system.is_some());
+    }
+}
+
 /// A refusal beside a finished call is still a refusal and hands on no call, and the words of the
 /// refusal reach no progress callback. A stream that carried a refusal and stopped before any final
 /// event is a reply that did not finish, so it is asked for again and the refusal is not remembered.

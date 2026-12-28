@@ -2128,6 +2128,7 @@ mod delegates {
                         kept: true,
                     }],
                     started: None,
+                    voice: Vec::new(),
                 },
             );
 
@@ -3188,6 +3189,7 @@ fn a_new_goal_starts_a_new_record() {
         commands: 1,
         ran_after_last_write: true,
         last_command_failed: false,
+        last_command_not_ended: false,
     };
     let mut s = session();
     s.start_goal("cargo test exits 0".to_string());
@@ -8002,6 +8004,7 @@ fn a_resumed_sessions_own_prompts_are_in_its_session_scope() {
             todos: Default::default(),
             asides: Vec::new(),
             started: None,
+            voice: Vec::new(),
         },
     );
     s.recall_older();
@@ -8068,6 +8071,7 @@ fn a_cancelled_turn_of_a_resumed_record_is_given_no_entry() {
             todos: Default::default(),
             asides: Vec::new(),
             started: Some(900),
+            voice: Vec::new(),
         },
     );
 
@@ -8109,6 +8113,7 @@ fn a_restored_point_finds_its_place_in_the_transcript_it_comes_back_into() {
             todos: Default::default(),
             asides: Vec::new(),
             started: None,
+            voice: Vec::new(),
         },
     );
 
@@ -8166,6 +8171,7 @@ fn a_shell_command_in_the_conversation_does_not_move_a_restored_point() {
             todos: Default::default(),
             asides: Vec::new(),
             started: None,
+            voice: Vec::new(),
         },
     );
 
@@ -8625,6 +8631,7 @@ fn a_session_that_has_spent_nothing_says_so() {
 fn cost_adds_the_cache_miss_sentence_only_when_the_session_has_misses() {
     use bravebot_aichat::protocol::{Cached, Usage};
     let miss = |read| Usage {
+        usage_stated: true,
         cost: Default::default(),
         prompt_tokens: 1000,
         completion_tokens: 0,
@@ -11519,6 +11526,7 @@ mod replay {
                 todos: BTreeMap::new(),
                 asides: Vec::new(),
                 started: None,
+                voice: Vec::new(),
             },
         )
     }
@@ -11652,6 +11660,7 @@ mod replay {
                 todos: BTreeMap::new(),
                 asides: Vec::new(),
                 started: None,
+                voice: Vec::new(),
             },
         );
         assert_eq!(
@@ -11759,6 +11768,7 @@ mod replay {
             todos: BTreeMap::new(),
             asides: Vec::new(),
             started: None,
+            voice: Vec::new(),
         };
         let mut s = session();
         s.replay(&conversation, "a title", &recalled);
@@ -11800,6 +11810,7 @@ mod replay {
             todos: BTreeMap::new(),
             asides: Vec::new(),
             started: None,
+            voice: Vec::new(),
         };
         let mut s = session();
         s.replay(&conversation, "a title", &recalled);
@@ -11913,6 +11924,7 @@ mod replay {
                 todos: BTreeMap::from([(2, plan.clone())]),
                 asides: Vec::new(),
                 started: None,
+                voice: Vec::new(),
             },
         );
 
@@ -11966,6 +11978,7 @@ mod replay {
                 todos: written,
                 asides: Vec::new(),
                 started: None,
+                voice: Vec::new(),
             },
         );
         let second = transcript
@@ -12077,6 +12090,7 @@ mod replay {
                 todos: BTreeMap::new(),
                 asides: Vec::new(),
                 started: None,
+                voice: Vec::new(),
             },
         );
         let replayed = session
@@ -12303,6 +12317,7 @@ mod replay {
         s.end_aside_of(
             bravebot_agent::outcome::Purpose::Side,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 200,
                 completion_tokens: 50,
@@ -12382,6 +12397,7 @@ mod replay {
         s.charge_aside_beside_a_turn(
             bravebot_agent::outcome::Purpose::Side,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 200,
                 completion_tokens: 50,
@@ -12447,6 +12463,7 @@ mod replay {
         s.end_aside_of(
             bravebot_agent::outcome::Purpose::Side,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 200,
                 completion_tokens: 50,

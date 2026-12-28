@@ -114,6 +114,27 @@ impl Category {
     }
 }
 
+/// Which refusal a service reported in the body of a reply that was answered with a success status,
+/// as one of a closed set
+/// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+///
+/// Chosen by the client that read the reply, by comparing the code the service sent with the list it
+/// holds, so no text from a reply is in it and it may be said back in this program's own words. A
+/// refusal that arrived as a status is told by the status instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The service said the request was not valid.
+    InvalidRequest,
+    /// The service said the request was larger than it takes.
+    RequestTooLarge,
+    /// The service said what the request named was not found.
+    NotFound,
+    /// The service declined to write the reply.
+    Declined,
+    /// The conversation filled the model's window part way through the reply.
+    ContextFull,
+}
+
 /// What is known about a failure, and nothing that is merely available.
 ///
 /// Each field beyond the category is optional, and absent means unknown rather than zero. A
@@ -124,6 +145,12 @@ pub struct Diagnosis {
     pub category: Category,
     /// The status the service answered with, where one arrived.
     pub status: Option<u16>,
+    /// Which refusal the service reported in the body of a reply it had already answered with a
+    /// success status, where that is how the failure arrived ([`RefusalKind`]).
+    ///
+    /// Absent for a refusal that came as a status, which [`Diagnosis::status`] tells, and for every
+    /// failure that is not a refusal. Never from a reply's text.
+    pub in_reply: Option<RefusalKind>,
     /// Requests handed to egress for this call, including retries and capability probes.
     /// Zero means preparation failed first. A policy refusal counts as an attempt.
     pub attempts: Option<u32>,
@@ -287,6 +314,7 @@ impl Diagnosis {
         Self {
             category,
             status: None,
+            in_reply: None,
             attempts: None,
             ceiling: None,
             retry_after: None,
@@ -383,6 +411,12 @@ impl Diagnosis {
         self
     }
 
+    /// The same, with the refusal the service reported in the body of a reply.
+    pub fn with_refusal(mut self, refusal: RefusalKind) -> Self {
+        self.in_reply = Some(refusal);
+        self
+    }
+
     /// The same, with the output ceiling that stopped the reply.
     pub fn at_ceiling(mut self, ceiling: u64) -> Self {
         self.ceiling = Some(ceiling);
@@ -471,6 +505,12 @@ pub struct Work {
     /// Whether the last call that ran a program ended badly: a stage exited with a status other
     /// than 0, or the line was stopped (OPEN-1).
     pub last_command_failed: bool,
+    /// Whether the last call that ran a program left it running in the background, so the call
+    /// ended without an exit status for it. The driver may learn one later from `job_output` or
+    /// the look between rounds, but this mark does not take it. False where a program ran to its
+    /// end.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub last_command_not_ended: bool,
 }
 
 impl Work {
@@ -483,6 +523,7 @@ impl Work {
             commands: usize::from(ran_a_program),
             ran_after_last_write: ran_a_program && !changed_a_file,
             last_command_failed: ran_a_program && failed,
+            last_command_not_ended: false,
         });
     }
 
@@ -494,6 +535,7 @@ impl Work {
         self.commands += later.commands;
         if later.commands > 0 {
             self.last_command_failed = later.last_command_failed;
+            self.last_command_not_ended = later.last_command_not_ended;
         }
         if later.writes > 0 {
             self.ran_after_last_write = later.ran_after_last_write;
@@ -799,9 +841,15 @@ impl Spent {
     /// not from whether the usage was empty. It is also what records the request's cache figures,
     /// so a call that made no request records nothing.
     pub fn add_request(&mut self, purpose: Purpose, usage: Usage) {
+        self.add_request_excluding(purpose, usage, 0);
+    }
+
+    /// [`Spent::add_request`] for a request whose prompt held `uncacheable` tokens the service
+    /// never caches, which the client estimated from a length (SESSION-41).
+    pub fn add_request_excluding(&mut self, purpose: Purpose, usage: Usage, uncacheable: u64) {
         self.add_usage(purpose, usage);
         self.requests += 1;
-        self.cache_misses.record(&usage);
+        self.cache_misses.record_excluding(&usage, uncacheable);
     }
 
     /// Add a call's usage, counting a request where one completed for it.
@@ -846,6 +894,7 @@ mod tests {
 
     fn a_usage(prompt: u64, completion: u64, read: u64, written: u64) -> Usage {
         Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: prompt,
             completion_tokens: completion,
@@ -1250,8 +1299,40 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_request_takes_its_instruction_amount_off_its_prompt_and_a_plain_one_takes_none()
+    {
+        let stated = Usage {
+            usage_stated: true,
+            cost: Costs::default(),
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                written_1h_tokens: 0,
+                read_tokens: 900,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent::default();
+        spent.add_request_excluding(Purpose::Planner, stated, 100);
+        assert_eq!(
+            spent.cache_misses.misses(),
+            0,
+            "the amount was not taken off"
+        );
+        assert_eq!(spent.cache_misses.instruction_requests, 1);
+        assert_eq!(spent.requests, 1);
+
+        let mut plain = Spent::default();
+        plain.add_request(Purpose::Planner, stated);
+        assert_eq!(plain.cache_misses.cause_not_determined, 1);
+        assert_eq!(plain.cache_misses.instruction_requests, 0);
+    }
+
+    #[test]
     fn one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss() {
         let stated_zero = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1267,6 +1348,7 @@ mod tests {
         assert_eq!(spent.cache_misses.stated_zero, 1);
         assert_eq!(spent.cache_misses.misses(), 1);
         let full_hit = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1306,6 +1388,7 @@ mod tests {
     #[test]
     fn a_completed_check_records_its_request_and_a_sum_records_nothing() {
         let stated_zero = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1339,6 +1422,7 @@ mod tests {
         spent.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 0,
                 completion_tokens: 0,
@@ -1365,6 +1449,7 @@ mod tests {
         delegate.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 1000,
                 completion_tokens: 0,
@@ -1379,6 +1464,7 @@ mod tests {
         delegate.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 1000,
                 completion_tokens: 0,
@@ -1391,6 +1477,7 @@ mod tests {
             },
         );
         let summed = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 2000,
             completion_tokens: 0,
@@ -1656,12 +1743,14 @@ mod work_tests {
             commands: 0,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let ran = Work {
             writes: 0,
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let mut record = wrote;
         record.then(ran);
@@ -1675,6 +1764,7 @@ mod work_tests {
             commands: 3,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         });
         assert_eq!(
             record,
@@ -1683,7 +1773,38 @@ mod work_tests {
                 commands: 4,
                 ran_after_last_write: true,
                 last_command_failed: false,
+                last_command_not_ended: false,
             }
         );
+    }
+
+    /// LOOP-19. A later record that ran a program sets the mark to its own, so a program left
+    /// running after one that ended marks the record and a program that ended after one left
+    /// running clears it, and a later record that ran none leaves the mark as it was.
+    #[test]
+    fn the_last_program_left_running_is_the_mark_of_the_record_it_is_added_to() {
+        let left_running = Work {
+            writes: 0,
+            commands: 1,
+            ran_after_last_write: true,
+            last_command_failed: false,
+            last_command_not_ended: true,
+        };
+        let ended = Work {
+            last_command_not_ended: false,
+            ..left_running
+        };
+        let mut record = ended;
+        record.then(left_running);
+        assert!(record.last_command_not_ended);
+        record.then(Work::default());
+        assert!(record.last_command_not_ended);
+        record.then(Work {
+            writes: 1,
+            ..Work::default()
+        });
+        assert!(record.last_command_not_ended);
+        record.then(ended);
+        assert!(!record.last_command_not_ended);
     }
 }

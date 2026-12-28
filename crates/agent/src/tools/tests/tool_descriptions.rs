@@ -680,7 +680,10 @@ fn a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had() {
          read_output, spawn_processor or write_file. wait_seconds waits for new output, the \
          end or a typed line; until_exit waits for the end. A wait stays inside this turn; \
          the job's start says whether it outlives the turn. The same call without \
-         wait_seconds, or on an ended job, is held at the third in a row."
+         wait_seconds, or on an ended job, is held at the third in a row. Naming a delegate that \
+         is still working returns the driver's counts of how far it has got (minutes running, \
+         rounds, commands, writes and the tool it is in), and with kill stops that delegate, \
+         which then answers with what it has."
     );
     let run = description_of(&everything, "run");
     assert!(
@@ -834,6 +837,17 @@ fn the_job_output_description_names_only_the_tools_the_list_holds() {
     let sentence = "otherwise a reference to pass to read_output, spawn_processor or \
                     write_file.";
     assert!(full.contains(sentence), "{full}");
+
+    // A turn that cannot start a delegate is told nothing of asking about one (DELEGATE-67).
+    let delegates = " Naming a delegate that is still working returns the driver's counts of how \
+                     far it has got (minutes running, rounds, commands, writes and the tool it \
+                     is in), and with kill stops that delegate, which then answers with what \
+                     it has.";
+    assert_eq!(
+        description_of(&the_table_without(&["spawn_agent"]), "job_output"),
+        full.replace(delegates, ""),
+    );
+    assert!(full.contains(delegates), "{full}");
     for (gone, expected) in [
         (
             "read_output",
@@ -1167,7 +1181,7 @@ fn the_read_file_description_names_only_the_tools_the_list_holds() {
     let to_the_processor = "; give it to spawn_processor with a question";
     let to_edit = "; edit_file edits a cell by number";
     assert!(
-        full.contains(&format!("whoever vouched for it{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
+        full.contains(&format!("cannot take, comes back as a reference you cannot look at{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
         "a list holding both lost the words it had: {full}"
     );
     let output_of = |offered: &[bravebot_aichat::protocol::Tool]| {
@@ -1205,6 +1219,53 @@ fn the_read_file_description_names_only_the_tools_the_list_holds() {
         bare,
         full.replace(to_the_processor, "").replace(to_edit, "")
     );
+}
+
+/// TOOL-6, READ-5. The `read_file` description says a picture or PDF in a directory the user
+/// vouched for is attached for the model to look at, and that only another comes back as a
+/// reference it cannot look at, whichever tools the list holds. A description that calls every
+/// picture a reference nobody can look at tells the model to plan a processor step for a file it
+/// is shown directly.
+#[test]
+fn the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached() {
+    let attached = "in a directory the user vouched for is attached to the next message for you \
+                    to look at";
+    let reference = "comes back as a reference you cannot look at";
+    for gone in [
+        &[][..],
+        &["spawn_processor"][..],
+        &["edit_file"][..],
+        &["spawn_processor", "edit_file"][..],
+    ] {
+        let described = description_of(&the_table_without(gone), "read_file");
+        let pictures = described
+            .split("A picture or PDF")
+            .nth(1)
+            .and_then(|rest| rest.split("A .ipynb").next())
+            .unwrap_or_default();
+        assert!(
+            !pictures.is_empty(),
+            "without {gone:?}, no paragraph on pictures: {described}"
+        );
+        let at = pictures.find(attached);
+        let elsewhere = pictures.find(reference);
+        assert!(
+            at.is_some(),
+            "without {gone:?}, no attached case: {pictures}"
+        );
+        assert!(
+            elsewhere.is_some(),
+            "without {gone:?}, no reference case: {pictures}"
+        );
+        assert!(
+            at < elsewhere,
+            "without {gone:?}, the attached case comes after the reference: {pictures}"
+        );
+        assert!(
+            !pictures.contains("whoever vouched for it"),
+            "without {gone:?}, a vouch is still said to change nothing: {pictures}"
+        );
+    }
 }
 
 /// TOOL-6. The `contents_ref` argument of `write_file` says where a processor's answer may be

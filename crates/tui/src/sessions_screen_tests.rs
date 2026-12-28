@@ -422,6 +422,138 @@ fn a_task_of_another_directory_is_carried_on_by_a_process_started_there() {
     assert!(here.says().contains("no longer there"), "{:?}", here.says());
 }
 
+/// SESSION-44, SCREEN-8. A task of another directory is opened by a process started there, and this
+/// session ends with its call stopped and its lines written to this record. Rejects a Sessions
+/// screen exit that leaves a running call without a stop line.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn leaving_for_a_task_of_another_directory_writes_the_running_call_to_this_record() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = project("sessions-screen-call-there/here");
+    let there = project("sessions-screen-call-there/there");
+    std::fs::create_dir_all(&there).expect("create");
+    left_behind_in(&there, "a task there");
+    let mut here = Loop::in_a_directory(&root);
+    save(&mut here.stored, &root, "this one");
+    let task = here.open_and_find("a task there");
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut here.session);
+    here.session.set_voice_session_id("sess_s".to_string());
+    here.session
+        .queue_voice_user("said before leaving", "item_s");
+    let mut servers = Servers::default();
+    let mut switch = None;
+
+    let ended = here.held().open_task(&mut servers, &mut switch, &task);
+
+    assert!(matches!(ended, Some(Ended::Open(_))), "{ended:?}");
+    assert!(
+        here.session.voice_handle().is_none(),
+        "the call kept running"
+    );
+    let kept = sessions::load(&root, here.stored.id()).expect("this session's record");
+    let kinds: Vec<_> = kept.voice.iter().map(|line| line.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+    );
+}
+
+/// SESSION-44, SCREEN-8. A task whose directory is gone is refused while a call is running, and the
+/// call stays up with no stop line queued or written. Rejects a refused exit that ends the call
+/// before the directory is checked, for a resume, a fork and a new session elsewhere.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refused_exit_to_a_directory_that_is_gone_leaves_a_running_call_running() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = project("sessions-screen-call-gone/here");
+    let there = project("sessions-screen-call-gone/there");
+    std::fs::create_dir_all(&there).expect("create");
+    left_behind_in(&there, "a task there");
+    let mut here = Loop::in_a_directory(&root);
+    save(&mut here.stored, &root, "this one");
+    let task = here.open_and_find("a task there");
+    std::fs::remove_dir_all(&there).expect("remove");
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut here.session);
+    here.session.set_voice_session_id("sess_g".to_string());
+    here.session
+        .queue_voice_user("said before a refusal", "item_g");
+    let mut servers = Servers::default();
+    let mut switch = None;
+
+    let resumed = here.held().open_task(&mut servers, &mut switch, &task);
+    assert!(resumed.is_none(), "{resumed:?}");
+    let forked = here.held().fork_task(&mut servers, &mut switch, &task);
+    assert!(forked.is_none(), "{forked:?}");
+    let fresh = here
+        .held()
+        .fresh_elsewhere(Some(there.display().to_string()));
+    assert!(matches!(fresh, Some(None)), "{fresh:?}");
+
+    assert!(switch.is_none());
+    assert!(
+        here.session.voice_handle().is_some(),
+        "a refused exit ended the call"
+    );
+    let queued: Vec<_> = here
+        .session
+        .take_voice_lines()
+        .iter()
+        .map(|line| line.kind)
+        .collect();
+    assert!(
+        !queued.contains(&VoiceKind::Stop),
+        "a stop line was queued: {queued:?}"
+    );
+    let kept = sessions::load(&root, here.stored.id()).expect("this session's record");
+    assert!(
+        kept.voice.iter().all(|line| line.kind != VoiceKind::Stop),
+        "a stop line was written: {:?}",
+        kept.voice
+    );
+}
+
+/// SESSION-44, SCREEN-8. Forking the current session during a call ends the call first, so the
+/// copy is read from a record that holds the call's lines and its stop line. Rejects a fork that
+/// copies the record before the call is written to it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn forking_the_current_session_with_a_call_running_copies_the_whole_call() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = project("sessions-screen-fork-call");
+    let mut here = Loop::in_a_directory(&root);
+    save(&mut here.stored, &root, "this one");
+    let task = here.open_and_find("this one");
+    assert!(task.current);
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut here.session);
+    here.session.set_voice_session_id("sess_f".to_string());
+    here.session
+        .queue_voice_user("said before forking", "item_f");
+    let mut servers = Servers::default();
+    let mut switch = None;
+
+    let ended = here.held().fork_task(&mut servers, &mut switch, &task);
+
+    assert!(matches!(ended, Some(Ended::Left(_))), "{ended:?}");
+    let copy = switch.expect("a copy to carry on in").record;
+    let kinds: Vec<_> = copy.voice.iter().map(|line| line.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+    );
+}
+
 /// SCREEN-8. A task a background process runs is joined and not resumed, whatever directory it is
 /// in, since a second writer would fork the record.
 #[test]

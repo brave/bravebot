@@ -66,7 +66,7 @@ cli-usage-sessions-list = List the sessions recorded for this directory
 cli-usage-sessions-delete = Delete one recorded session, its trail and its search index
 cli-usage-sessions-purge = Delete every session recorded for this directory
 cli-usage-sessions-import = Copy sessions another agent kept for this directory
-cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]; or compare <file> --baseline <id> sets recorded swarm runs side by side
+cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]; or compare <file or records> --baseline <id> sets recorded swarm runs side by side; or confirm <record> records what a run reached
 cli-usage-schedule = Run a saved prompt from a cron expression; takes add, list, remove, pause, resume, pending, clear, run-now and history
 cli-usage-skill-eval = Run a skill's saved cases with and without it and report both scores; takes --model, --max-rounds <n>, --max-tokens <n> and --trust-workspace
 cli-usage-trigger-add = Store a prompt to run when a delivery signed for an event arrives at serve; --dangerously-skip-permissions lets its runs write
@@ -177,6 +177,7 @@ cli-option-log-level =
     How much of a failure's shape is written to the diagnostic log: error (the default), info or debug.
     Hosts, statuses and counts only, never content; an incognito session writes none
 cli-option-agent = Address every turn to this definition, as /agent does for one
+cli-option-layout = Open the interface in this layout, one of { $names }. The bots layout begins with no session
 cli-option-issue = Give the session it opens this issue link, as /issue does
 cli-option-pr = Give the session it opens this pull request link, as /pr does
 cli-option-system-prompt =
@@ -199,6 +200,8 @@ cli-option-input-format = Read turns from stdin as JSON lines when given lines (
 cli-option-trust-input-lines = Treat the lines on stdin as your own words and not a program's (needs --input-format lines)
 cli-option-approve-input-lines = Let the program sending the lines approve or decline each write, run or fetch after it is shown the call (needs --input-format lines)
 cli-option-output-schema = Require the reply to match the JSON Schema in this file; with --json the value is in "structured"
+# The usage line for --answer-shape. "name=path" is typed and stays as it is.
+cli-option-answer-shape = Give the delegate definition called name the answer shape in the file at path, so it answers once with no tools and only what fits the shape reaches the planner
 cli-option-goal = Work towards this condition: after each turn a judge says whether it holds, and the work goes back until it does; exits with status 7 if it never does
 cli-option-max-rounds = Stop the run when the agent asks for more than this many rounds of tool calls, ending on status 8
 cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8; a run projected to pass it answers on its last request without tools, also ending on status 8
@@ -377,6 +380,13 @@ cli-goal-stalled =
     the goal has sent the work back without a turn making a tool call, and has stopped sending it
 cli-goal-failed = the goal could not be checked: { $problem }
 cli-output-schema-needs-a-path = --output-schema requires the path of a JSON Schema file
+# --answer-shape takes a definition's name, then "=", then the path of a file holding the shape.
+# "--answer-shape" is typed and stays as it is.
+cli-answer-shape-needs-a-value = --answer-shape requires a definition's name and the path of a shape file, as name=path
+# The file --answer-shape named could not be read. The path is as typed; the problem is the system's.
+cli-answer-shape-unreadable = --answer-shape could not read { $path }: { $problem }
+# The file --answer-shape named does not hold a shape the result-shape grammar reads. The path is as typed.
+cli-answer-shape-not-a-shape = { $path } is not an answer shape: it must be a JSON object of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
 cli-input-format-unknown = --input-format takes lines
 cli-trust-input-lines-needs-lines = --trust-input-lines requires --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines requires --input-format lines
@@ -386,6 +396,7 @@ cli-input-lines-no-prompt = no prompt line arrived before the input ended
 cli-input-lines-session-lost = the session this run carries on from cannot be read back, so the turn was not run: { $problem }
 cli-input-lines-session-unsaved = the turn before this one wrote no session record, so there is nothing to carry on from and the turn was not run
 cli-output-schema-not-with-a-manifest = --output-schema cannot be used with --mode manifest, which has a reply for each step and none for the run
+cli-answer-shape-not-with-a-manifest = --answer-shape cannot be used with --mode manifest, which is not given a delegate definition to hold an answer to a shape
 cli-max-rounds-needs-a-count = --max-rounds requires a whole number from 1 to { $most }
 cli-max-tokens-needs-a-count = --max-tokens requires a whole number of tokens, 1 or more
 cli-max-seconds-needs-a-count = --max-seconds requires a whole number of seconds, 1 or more
@@ -2446,6 +2457,8 @@ delegate-model-refused =
 
 # Said among a delegate's own lines when a person stopped it from the delegate view: the turn goes on.
 delegate-stopped-narration = you stopped this delegate, so it has to finish with what it has
+# The same, where the planner that started the delegate stopped it and a person did not.
+delegate-stopped-by-planner-narration = the planner stopped this delegate, so it has to finish with what it has
 
 # Said among a delegate's own lines when it has spent the token budget its definition or the call
 # set: it loses its tools and answers with what it has. The figure is a count of tokens.
@@ -2471,6 +2484,9 @@ delegate-unfinished = the delegate could not finish
 delegate-unfinished-why = the delegate could not finish ({ $why })
 delegate-unfinished-why-cause = the delegate could not finish ({ $why }: { $cause })
 delegate-stopped = the delegate was stopped
+# A delegate whose answer did not fit the shape its definition declares. The same words for every
+# such answer: nothing it wrote is shown.
+delegate-answer-refused = the delegate's answer did not fit the shape its definition declares, so nothing of it is shown
 
 # Which part of a request ended, said after the failure's name in the note above.
 delegate-cause-connection = the connection failed
@@ -2490,6 +2506,10 @@ delegate-unfinished-at-limit = { $rounds ->
 delegate-answered-stopped = { $rounds ->
     [one] the person stopped a { $kind } delegate after { $rounds } round and it answered with what it had
    *[other] the person stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
+    }
+delegate-answered-stopped-by-planner = { $rounds ->
+    [one] the planner stopped a { $kind } delegate after { $rounds } round and it answered with what it had
+   *[other] the planner stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
     }
 delegate-answered-at-limit = { $rounds ->
     [one] a { $kind } delegate reached its limit of { $rounds } round and answered with what it had, so it may not be finished
@@ -4738,16 +4758,24 @@ command-caffeinate = Keep the computer awake while a turn or loop is pending
 command-voice = Toggle voice mode (on, off, mute, status) or set its provider, model or voice
 voice-already-active = Voice mode is already active (F8 to mute, F7 or /voice off to stop).
 voice-already-off = Voice mode is already off.
-voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | status | provider | model | voice | voices]
+voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | talk | status | provider | model | voice | voices | output]
 voice-choice-set = Voice { $setting } set to { $value } for the next voice start.
 voice-choice-needs-value = Name a value after /voice { $setting }.
 voice-choice-refused = Voice setting not changed: { $error }
 voice-providers-listed = Voice providers: { $providers }
 voice-voices-listed = Voices for { $provider }: { $voices }
+voice-outputs-listed = Voice output modalities: { $outputs }
 voice-off-hint = Voice mode is off. Run /voice or press F7 to start it.
 voice-muted = Voice microphone muted (F8 to unmute).
 voice-unmuted = Voice microphone unmuted.
+voice-talk-started = Push to talk: listening. Press F9 again to send what you said.
+voice-talk-sent = Push to talk: sent. Press F9 to speak again.
+voice-talk-nothing-sent = Push to talk: nothing was recorded, so nothing was sent.
+voice-talk-muted = Push to talk: the microphone is muted. Press F8 to unmute it, then F9 to speak.
+voice-talk-connecting = Push to talk: voice is still connecting. Press F9 again in a moment.
+voice-talk-not-manual = Push to talk is off. Set voice.vadMode to manual in your settings file and run /voice again.
 voice-started = Voice mode active ({ $model }, voice: { $voice }). Speak naturally; F8 mutes, F7 or /voice off stops.
+voice-started-push-to-talk = Voice mode active ({ $model }, voice: { $voice }). Press F9 to start speaking and again to send; F8 mutes, F7 or /voice off stops.
 voice-start-failed = Could not start voice mode: { $error }
 voice-stopped = Voice mode stopped.
 voice-status-active = Voice mode: { $state } (model: { $model }, voice: { $voice }, muted: { $muted })
@@ -4793,6 +4821,7 @@ command-undo = Rewind one turn and put back the files it wrote
 command-rewind = List the turns a rewind could go back to, or go back that many
 command-hunks = List the hunks the last turn wrote, or put one back as it stood before the turn
 command-exit = Leave
+command-layout = End this session and open another layout of the interface
 
 
 ## When Enter carries out a command listed while work runs
@@ -5006,6 +5035,10 @@ copied-from-offered = { $count ->
 copied-from-footer = { $count ->
     [one] { $count } char to clipboard, from the footer
    *[other] { $count } chars to clipboard, from the footer
+    }
+copied-from-bots = { $count ->
+    [one] { $count } char to clipboard, from the bots list
+   *[other] { $count } chars to clipboard, from the bots list
     }
 # A click on a web address in the transcript, when no browser could be started for it. The address is not repeated: it is text the assistant wrote.
 session-link-not-opened = no browser could be started for that address, which can be selected and copied instead
@@ -5264,6 +5297,12 @@ session-vetting-in-bypass =
 # opened with.
 session-quarantine-off =
     Quarantine is off in this session. Nothing is vetted and no trust boundary applies: files, web pages and command output reach the model as they are and can carry instructions it follows. This session was started with quarantine off by the quarantine setting (quarantine.enabled) in ~/.bravebot/settings.json or by --dangerously-disable-quarantine.
+# Said once at the top of a session, or once on stderr for a one-shot run or a run reading lines
+# (BACKEND-80), when the model the turn is about to ask for has a row in the schedule this release
+# ships. $model is the model's own name and $date is the day its provider's own published schedule
+# retires it. Nothing here changes which model the turn asks for.
+model-retirement-notice =
+    { $model } is scheduled to retire on { $date }, by its provider's own published schedule. The turn still asks for it; switch your saved pick before that date if you want to avoid a run that starts failing on it.
 # Drawn beside a read that was kept back under bypass with auto-vetting on, for the person only.
 # The planner is told that the reference was kept back and nothing about what decided it, so this
 # is the one place the transcript says that a check and the mode did, and how to change that.
@@ -5398,6 +5437,15 @@ failure-rate-limited-for =
     }
 failure-unavailable = the service could not answer
 failure-refused = the service rejected the request
+# A refusal the service reported in the body of a reply it had already answered with a success
+# status (BACKEND-37, TURN-19). Each says that no HTTP status came with it, and which refusal it was,
+# one of a closed set this program chose by comparing the service's code with a list. Every word is
+# this program's own.
+failure-refused-in-reply-invalid-request = the service said in its reply, with no HTTP status, that the request was not valid
+failure-refused-in-reply-too-large = the service said in its reply, with no HTTP status, that the request was too large
+failure-refused-in-reply-not-found = the service said in its reply, with no HTTP status, that what the request named was not found
+failure-refused-in-reply-declined = the service declined, in its reply and with no HTTP status, to write the reply
+failure-refused-in-reply-context-full = the conversation filled the model's window while the reply was being written, which the service said in its reply with no HTTP status
 # Said after a refused request, in this order: the status, the backend that sent it, the model the
 # turn ran on, the count of tries
 # and the request fields the retries left out (BACKEND-37). Every word is this program's own, chosen
@@ -6486,6 +6534,12 @@ processor-model-substituted = A processor asked for { $model } and was answered 
 # the person typed, so it is shown in full.
 set-link-recorded-issue = issue link recorded: { $url }
 set-link-recorded-pull-request = pull request link recorded: { $url }
+# The transcript line for a team message a delegate whose context met untrusted content sent to
+# several tasks at once, with references or typed fields: how many of the tasks it named accepted it.
+team-message-sent-to-many = { $total ->
+    [one] message sent to { $accepted } of { $total } task
+   *[other] message sent to { $accepted } of { $total } tasks
+    }
 
 # The row for a picture the driver holds in a slot, whether a file was read as one or a server's
 # tool result carried it, drawn inside the margin that marks content nobody vouched for. The media
@@ -6575,6 +6629,16 @@ delegate-rounds-not-a-count = { $definition } was skipped: its rounds must be a 
 # A definition's budget line is not a count of tokens above zero, so the file did not load. The
 # definition is its file's path. "budget" is the key and stays as it is.
 delegate-budget-not-a-count = { $definition } was skipped: its budget must be a count of tokens above zero, such as 500k or 2m
+# A definition's answer line is not a shape the result-shape grammar reads, so the definition loaded
+# with no answer shape. The definition is its file's path. "answer" is the key and stays as it is.
+delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its answer line is not a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
+# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) declared an
+# answer shape, so the file did not load. The definition is its file's path. "answer" and the path
+# are typed and stay as they are.
+delegate-answer-not-owned = { $definition } was skipped: an answer shape is read only from a definition in ~/.bravebot/agents
+# --answer-shape on the command line named a definition this run does not have, so the shape applies
+# to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
+delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it
 # A definition asked for more rounds than its kind may make. The kind is its key's value (reader,
 # checker or worker), left as written because it is typed.
 delegate-rounds-held = { $definition } asks for { $asked } rounds, more than the { $most } a { $kind } may make, so its delegate is given { $most }
@@ -6657,6 +6721,13 @@ skill-named-without-its-slash = { $skill } was not loaded: that skill loads only
 # gate cannot be. The turn stops rather than goes on without a skill the person asked for. The skill
 # is its file's name, from a vouched-for source.
 turn-named-skill-not-shown = { $skill } was named but could not be shown to the planner
+# A delegate of a swarm run started with BRAVEBOT_SWARM_REPLAY asked for an answer and the record it
+# replays holds none left for it, or none for it at all. The delegate ends with this and sends nothing
+# to a model, so a replay never quietly becomes a live run.
+swarm-replay-exhausted = The swarm record being replayed holds no further answer for this delegate, so it was stopped and nothing was sent to a model
+# BRAVEBOT_SWARM_REPLAY names a file that is not a regular file under the swarm-runs directory of the
+# state directory, or that cannot be read. Delegates end with this and nothing is sent to a model.
+swarm-replay-unusable = The record named by BRAVEBOT_SWARM_REPLAY could not be used, so this delegate was stopped and nothing was sent to a model. A record must be a regular file in the swarm-runs directory of the state directory
 # A skill was loaded and asks the rest of the turn of a model of its own, over whatever the session
 # was running. Said because a switch nobody is told about is the person's money spent on a choice
 # they did not make.
@@ -6954,14 +7025,29 @@ stats-unreadable = { $count ->
     [one] 1 entry in the sessions directory could not be read as a record and is not counted.
    *[other] { $count } entries in the sessions directory could not be read as records and are not counted.
     }
-# What `bravebot stats compare` says (CLI-44). The figures are numbers the person wrote in their own
-# file of runs, and a run's id is cleaned of anything a terminal would act on before it is said.
-compare-usage = stats compare takes the file of recorded runs and --baseline with the id of the run to compare the others with, each once
+# What `bravebot stats compare` and `bravebot stats confirm` say (CLI-44). The figures are numbers the
+# person wrote in their own file of runs, or the driver counted into the record of a swarm run, and
+# the words are the person's own. A run's id is cleaned of anything a terminal would act on before it
+# is said.
+compare-usage = stats compare takes either one file of recorded runs or the records of swarm runs, and --baseline with the id of the run to compare the others with, once
 compare-file-unreadable = stats compare could not read that file, which has to be a file of at most 8 MiB
 compare-file-malformed = that file is not a list of runs. Each run needs an id, task, model, revision, milestone, an outcome of finished, failed or stopped, and a number of workers
-compare-duplicate-id = two runs in the file are called { $id }, so a baseline could name either
+compare-not-a-record = one of the files is not the record of a swarm run, and records cannot be mixed with a file of runs
+compare-confirmation-malformed = the confirmation beside one of the records cannot be read. Write it again with stats confirm
+# $task, $milestone, $revision and $outcome are the words the person typed, $seconds the time they gave.
+confirm-usage = stats confirm takes the record of a swarm run or its id, which may be left out to name the latest record, --task, --milestone, --revision and --outcome with finished, failed or stopped, each once, and --at with the whole seconds from the start of the run to the moment the milestone was confirmed, which a finished run needs
+# $id is the name of the record that was confirmed, without its extension.
+confirm-latest = Confirming the latest record, { $id }.
+confirm-no-record = there is no record of a swarm run to confirm. Name one, or run a swarm first
+confirm-word-refused = a task, milestone or revision has to be one to 60 characters with no control characters, no marks that reorder text and no run of spaces
+confirm-record-unreadable = stats confirm could not read that record, which has to be a file of at most 8 MiB
+confirm-not-a-record = that file is not the record of a swarm run
+confirm-not-written = the confirmation could not be written beside the record
+confirm-done = Recorded the run as { $outcome } for { $task } at { $revision }, towards { $milestone }.
+confirm-done-at = Recorded the run as { $outcome } for { $task } at { $revision }, with { $milestone } confirmed at { $seconds } seconds.
+compare-duplicate-id = two runs are called { $id }, so a baseline could name either
 compare-no-workers = the run { $id } has no workers
-compare-no-baseline = no run in the file is called { $id }
+compare-no-baseline = no run is called { $id }
 # $baseline, $task, $model, $revision and $milestone are the baseline's own words. Every row under it
 # is a run of that task and model at that revision, working towards that milestone.
 compare-scope = Runs of { $task } on { $model } at { $revision } towards { $milestone }, compared with { $baseline }. Times are seconds from the start of setup to the moment the milestone was confirmed.
@@ -7751,6 +7837,36 @@ phone-problem-refused = The request was refused ({ $code }).
 phone-problem-not-sent = This could not be sent: { $detail }
 phone-problem-nothing-stopped = That turn had already ended, so nothing was stopped.
 phone-problem-failed = Something went wrong. Try again.
+phone-note-stopped = The computer stopped this phone in this session. Nothing can be sent until you approve the phone there.
+phone-problem-stopped = The computer stopped this phone in session { $session }. Type approve NAME { $session } on the computer, where NAME is this phone's name there, then try again.
+phone-problem-kept-out = A fetch or a command with no sandbox was approved for one turn in that session, so the computer keeps this phone out of it until the session closes. Approving this phone on the computer does not change that.
+phone-problem-past-ceiling-at-start = The computer did not start a session there, because it would go past what you approved for this phone.
+phone-stopped-title = Stopped by the computer
+phone-stopped-past = This session went past what you approved for this phone:
+phone-stopped-how = To let this phone go on, type approve NAME { $session } on the computer, where NAME is this phone's name there. This screen goes on by itself once you do.
+phone-session-stopped = Stopped
+phone-went-project-directory = A different project folder
+phone-went-open-directories = More folders open in the session
+phone-went-trusted-paths = More files and folders trusted
+phone-went-distrusted-paths = Fewer files and folders distrusted
+phone-went-undecided-paths = A change to the files and folders left undecided
+phone-went-programs = More programs vouched for
+phone-went-exposed-files = More files agreed to be shown
+phone-went-mcp-servers = More servers the agent may use
+phone-went-references = More references
+phone-went-skill-directories = More skill folders
+phone-went-checkouts = More checkouts kept
+phone-went-language-servers = More language servers started
+phone-went-standing-answers = More tools the agent no longer asks about
+phone-went-allow-rules = More allow rules
+phone-went-ask-rules = Fewer ask rules
+phone-went-deny-rules = Fewer deny rules
+phone-went-sandbox-mode = A less strict sandbox mode
+phone-went-permission-mode = A less strict permission mode
+phone-went-reads-outside = Reads beyond the workspace
+phone-went-automatic-vetting = A change to automatic vetting
+phone-went-confined-lines = Confined commands that start without asking
+phone-went-unknown = Something the computer did not approve for this phone
 phone-chat-new-session = New session
 phone-chat-working = Working…
 phone-chat-omitted = { $count ->
@@ -7945,3 +8061,62 @@ phone-trust-yes-explained = Trust it and files here are read normally, so ordina
 phone-trust-no-explained = Decline and nothing here is trusted. The agent still works on these files, but never reads them: they go to an isolated processor, and you see every change before it is applied.
 phone-trust-no = Don't trust
 phone-trust-yes = Trust this directory
+
+## The bots layout
+
+bots-heading = Bots
+bots-none = No bots yet. Press n to make one here.
+bots-keys-empty = n makes a bot
+bots-keys-in-use = n makes a bot  ·  e edits it  ·  a archives it
+bots-keys-archived = n makes a bot  ·  e edits it  ·  r restores it  ·  d deletes it
+bots-keys-form = Tab moves between fields  ·  Enter saves  ·  Esc cancels
+bots-form-make = New bot
+bots-form-edit = Edit bot
+bots-form-name = Name
+bots-form-purpose = Purpose
+bots-form-model = Model
+bots-delete-only-archived = Delete is only for an archived bot.
+bots-archive-question = Archive { $name }? y archives it, and any other key keeps it.
+bots-delete-question = Delete { $name }? y deletes it, and any other key keeps it.
+bots-file-unreadable = The bots file could not be read: { $path } ({ $reason })
+bots-old-rows-waiting = The bots saved by an earlier version are still in { $path } and could not be moved to the bots file, so they are not listed.
+bots-entries-left-out = Some entries in { $path } are not valid bots and are not listed.
+bots-incognito = A bot's session is not started with --incognito, because the conversation could not be recorded.
+bots-no-data-folder = This bot's home folder cannot be named on this machine, so the session was not started.
+bots-no-such-bot = There is no bot named { $slug }.
+bots-conversation-gone = That conversation is no longer in this bot's list, so the session was not started.
+bots-conversation-unreadable = That conversation could not be read, so the session was not started.
+bots-folder-unusable = The session was not started in { $directory }: { $problem }
+bots-definition-missing = { $definition } does not resolve, so this turn runs nothing.
+bots-home-held = { $definition } cannot be read from a folder that holds the home directory, so this turn runs nothing.
+bots-folder-not-text = This turn was not sent, because the folder's name is not text and the conversation could not be recorded.
+bots-folder-refused = This bot has not been given { $directory }.
+bots-working-in = Working in { $directory }
+bots-delete-while-running = Delete is refused while a turn of this bot is in progress.
+bots-bg-refused = /bg is not available in a bot's session. A background process takes its definition from the record, and this session records none.
+bots-conversations = Conversations
+bots-no-conversations = No conversations yet.
+bots-memory = Memory
+bots-memory-empty = No memory yet.
+bots-memory-while-running = A save is refused while a turn of this bot is in progress.
+bots-memory-refused = { $path } was not saved: { $reason }
+bots-asked-to-update = Asked to bring its memory up to date
+bots-need-width = The panes need a wider terminal: at least { $columns } columns.
+bots-choose-a-bot-first = Choose a bot first. This screen takes /layout, ? and leaving.
+bots-hint = ? for shortcuts  ·  Esc to the prompt  ·  { $chord } switches  ·  /layout default for a session
+bots-hint-without-panes = ? for shortcuts  ·  /layout default for a session
+bots-layout-refuses-branch-and-resume = The bots layout holds only bots. Use --fork to fork a session and --resume to resume one.
+bots-layout-refuses-manifest = /manifest is not available in the bots layout.
+layout-draws-no-info-panel = The bots layout draws no info panel.
+layout-needs-a-name = /layout takes the name of a layout: { $names }.
+layout-unknown = There is no layout named { $name }. The layouts are { $names }.
+layout-already-open = The { $name } layout is already open.
+layout-refused-running = /layout does not end a session while a turn is running. Stop the turn first.
+layout-refused-queued = /layout does not end a session while lines are waiting to be sent.
+layout-refused-pending = /layout does not end a session while a /loop, /goal or /after is pending.
+layout-refused-incognito = /layout does not end a session in an incognito run, because no record of it is kept to come back to.
+layout-refused-agent = /layout does not end a session that works under an agent definition, because the next session would not keep it.
+layout-refused-form = /layout does not end a session while a form or a confirmation is open. Save or cancel it first.
+cli-layout-needs-a-name = --layout needs the name of a layout: { $names }
+cli-layout-unknown = there is no layout named { $name }; the layouts are { $names }
+cli-layout-not-with = --layout opens the interface with no session begun, so it does not go with { $other }

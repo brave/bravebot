@@ -2575,6 +2575,18 @@ function Card({
     case 'error':
       return <ErrorCard category={entry.category} accountMessage={entry.accountMessage} accountCommand={entry.accountCommand} failureMessage={entry.failureMessage} failureCodes={entry.failureCodes} failureCause={entry.failureCause} attempts={entry.attempts} status={entry.status} cutOff={entry.cutOff} detail={entry.text} onRetry={onRecover} onModel={onChooseModel} onAgent={onChooseAgent} onSettings={onSettings} />
 
+    case 'voice-line':
+      // A line of a voice call the record kept, which is data the provider produced and never a
+      // prompt the person typed: drawn as plain text in a row of its own, so nothing a call said
+      // earns the look of the interface's own rows or of a typed turn.
+      return (
+        <div className={`voice-line ${entry.role}`} data-test="voice-line">
+          {entry.role === 'user' || entry.role === 'assistant'
+            ? <><strong>{entry.role === 'user' ? 'You (voice)' : 'Assistant (voice)'}</strong>: <span>{entry.text}</span></>
+            : <em>{entry.text}</em>}
+        </div>
+      )
+
     case 'replayed-tool':
       // No outcome, because the record does not keep one. Drawn quietly for the same
       // reason: a call the agent could not even name reads as "Tool", and giving that

@@ -427,7 +427,7 @@ fn write_name_not_text(f: &mut fmt::Formatter<'_>) -> fmt::Result {
 const COMMAND_SUBSTITUTION: &str = "a command whose text is computed is a destination nobody saw. Write the value out, or pass the text as one literal argument in single quotes, as when handing a script to `sh -c`";
 const PROCESS_SUBSTITUTION: &str =
     "process substitution names a file descriptor nobody named. Use a pipe, or a file";
-const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`";
+const VARIABLE: &str = "the value is not in the line, so the plan would not be in the line. Write the value out, or put a literal `$` in single quotes or write it as `\\$`.";
 const EXIT_STATUS: &str = "the exit status of an earlier step is not in the line, so the plan would not be in the line. The result of a run already says how each step ended. To pass the characters `$?` to a program, put them in single quotes";
 const SPECIAL_PARAMETER: &str = "no shell holds parameters between the steps of a line, so there is no value for this to stand for. To pass the text to a program, write it inside single quotes as one argument";
 const DOLLAR_QUOTE: &str = "a quote after a `$` asks a shell to read escapes in the text, and escapes are not read here. Write the text in plain quotes, and where it holds a newline, take the text from a file or from standard input";
@@ -918,12 +918,19 @@ impl<'a> Scan<'a> {
         let mut target = false;
         loop {
             // Every whitespace `ends_word` counts separates words here too, line breaks aside:
-            // those are refused just below, as more than one line.
-            while matches!(
-                self.peek(),
-                Some(c) if c.is_whitespace() && !matches!(c, '\n' | '\r')
-            ) {
-                self.bump();
+            // those are refused just below, as more than one line. A backslash before a line
+            // break is no break at all: a shell removes both and reads the lines as one.
+            loop {
+                match self.peek() {
+                    Some(c) if c.is_whitespace() && !matches!(c, '\n' | '\r') => {
+                        self.bump();
+                    }
+                    Some('\\') if self.ahead(1) == Some('\n') => {
+                        self.bump();
+                        self.bump();
+                    }
+                    _ => break,
+                }
             }
             let start = self.offset();
             let Some(c) = self.peek() else { break };
@@ -1058,27 +1065,57 @@ impl<'a> Scan<'a> {
         Ok(out)
     }
 
+    /// The offset ahead of the cursor, from `n`, past every backslash directly before a line break
+    /// and that line break. A shell removes the pair before reading anything, so a lookahead that
+    /// decides what a word is has to step over it too.
+    fn past_joins(&self, mut n: usize) -> usize {
+        while self.ahead(n) == Some('\\') && self.ahead(n + 1) == Some('\n') {
+            n += 2;
+        }
+        n
+    }
+
+    /// Consume every backslash directly before a line break, and that line break, at the cursor.
+    fn skip_joins(&mut self) {
+        while self.peek() == Some('\\') && self.ahead(1) == Some('\n') {
+            self.bump();
+            self.bump();
+        }
+    }
+
     /// Whether the word at the cursor begins `NAME=`, as written, with nothing quoted in the name.
+    /// A line continuation inside the name is not a character of it.
     fn starts_assignment(&self) -> bool {
-        let mut n = 0;
-        match self.ahead(0) {
+        let mut n = self.past_joins(0);
+        match self.ahead(n) {
             Some(c) if c.is_ascii_alphabetic() || c == '_' => n += 1,
             _ => return false,
         }
-        while self
-            .ahead(n)
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            n += 1;
+        loop {
+            n = self.past_joins(n);
+            if self
+                .ahead(n)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                n += 1;
+            } else {
+                break;
+            }
         }
         self.ahead(n) == Some('=')
     }
 
-    /// Whether the digits at the cursor are a redirection's descriptor.
+    /// Whether the digits at the cursor are a redirection's descriptor. A line continuation between
+    /// the digits, or between them and the operator, is not a character of the line.
     fn is_io_number(&self) -> bool {
         let mut ahead = 0;
-        while self.ahead(ahead).is_some_and(|c| c.is_ascii_digit()) {
-            ahead += 1;
+        loop {
+            ahead = self.past_joins(ahead);
+            if self.ahead(ahead).is_some_and(|c| c.is_ascii_digit()) {
+                ahead += 1;
+            } else {
+                break;
+            }
         }
         matches!(self.ahead(ahead), Some('<' | '>'))
     }
@@ -1086,7 +1123,11 @@ impl<'a> Scan<'a> {
     /// A redirection written with its descriptor, of which `2>`, `2>>` and `2>&1` are the whole set.
     fn io_redirect(&mut self, start: usize) -> Result<Tok, Refused> {
         let mut digits = String::new();
-        while let Some(c) = self.peek().filter(char::is_ascii_digit) {
+        loop {
+            self.skip_joins();
+            let Some(c) = self.peek().filter(char::is_ascii_digit) else {
+                break;
+            };
             digits.push(c);
             self.bump();
         }
@@ -1201,6 +1242,9 @@ impl<'a> Scan<'a> {
                             Some('\\') => {
                                 self.bump();
                                 match self.bump() {
+                                    // A backslash before a line break joins the lines, which is
+                                    // what a shell does inside double quotes.
+                                    Some('\n') => {}
                                     Some(c @ ('"' | '\\' | '$' | '`')) => text.push(c),
                                     // A backslash before anything else is a backslash, which is
                                     // what a shell does inside double quotes.
@@ -1232,6 +1276,9 @@ impl<'a> Scan<'a> {
                 '\\' => {
                     self.bump();
                     match self.bump() {
+                        // A backslash before a line break joins the lines and leaves nothing in
+                        // the word, as in a shell.
+                        Some('\n') => {}
                         Some(c) => text.push(c),
                         None => {
                             return Err(self.refuse(
@@ -1298,6 +1345,7 @@ impl<'a> Scan<'a> {
                 },
                 '~' if pieces.is_empty() && text.is_empty() => {
                     self.bump();
+                    self.skip_joins();
                     match self.peek() {
                         None | Some('/') => pieces.push(Piece::Home),
                         Some(c) if ends_word(c) => pieces.push(Piece::Home),
@@ -1333,8 +1381,10 @@ impl<'a> Scan<'a> {
         if !self.assign_word || self.expansions != Expansions::Assignments {
             return Ok(None);
         }
+        // A shell removes a line continuation before it reads the name, so `$HO\<newline>ME` is
+        // `$HOME`. The name is built without the pairs, and the offset returned is past them.
         let name_at = |scan: &Self, from: usize| {
-            let mut n = from;
+            let mut n = scan.past_joins(from);
             if !scan
                 .ahead(n)
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
@@ -1347,13 +1397,14 @@ impl<'a> Scan<'a> {
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
             {
                 name.push(c);
-                n += 1;
+                n = scan.past_joins(n + 1);
             }
             Some((name, n))
         };
-        match self.ahead(1) {
+        let first = self.past_joins(1);
+        match self.ahead(first) {
             Some('{') => {
-                let Some((name, n)) = name_at(self, 2) else {
+                let Some((name, n)) = name_at(self, first + 1) else {
                     return Ok(None);
                 };
                 if self.ahead(n) != Some('}') {
@@ -1362,9 +1413,9 @@ impl<'a> Scan<'a> {
                 self.at += n + 1;
                 Ok(Some(Piece::Variable(name)))
             }
-            Some('(') if self.ahead(2) != Some('(') => {
+            Some('(') if self.ahead(self.past_joins(first + 1)) != Some('(') => {
                 let start = self.offset();
-                self.at += 2;
+                self.at += first + 1;
                 let from = self.offset();
                 let mut depth = 1usize;
                 loop {
@@ -1409,7 +1460,7 @@ impl<'a> Scan<'a> {
                     }
                 }
             }
-            _ => match name_at(self, 1) {
+            _ => match name_at(self, first) {
                 Some((name, n)) => {
                     self.at += n;
                     Ok(Some(Piece::Variable(name)))
@@ -1426,7 +1477,9 @@ impl<'a> Scan<'a> {
     /// outside double quotes, so they stay refused there; inside double quotes the quote after a
     /// `$` is just text (or the end of the string).
     fn opens_expansion(&self, in_double_quotes: bool) -> bool {
-        match self.ahead(1) {
+        // A shell removes a line continuation before it reads the `$`, so `$\<newline>HOME` is
+        // `$HOME`.
+        match self.ahead(self.past_joins(1)) {
             Some(c)
                 if c.is_alphanumeric()
                     || matches!(c, '_' | '{' | '(' | '@' | '*' | '#' | '?' | '-' | '$' | '!') =>
@@ -1441,7 +1494,8 @@ impl<'a> Scan<'a> {
     /// A refusal for the `$` at the cursor, naming what it opened.
     fn dollar(&mut self) -> Refused {
         let start = self.offset();
-        let reason = match (self.ahead(1), self.ahead(2)) {
+        let first = self.past_joins(1);
+        let reason = match (self.ahead(first), self.ahead(self.past_joins(first + 1))) {
             (Some('('), Some('(')) => Reason::Arithmetic,
             (Some('('), _) => Reason::CommandSubstitution,
             (Some('?'), _) => Reason::ExitStatus,
@@ -1450,6 +1504,7 @@ impl<'a> Scan<'a> {
             _ => Reason::Variable,
         };
         self.bump();
+        self.skip_joins();
         // The span covers the whole construct where it can be found, so the message points at
         // `${HOME}` rather than at a dollar sign the reader has to go looking for.
         match self.peek() {
@@ -1523,6 +1578,9 @@ impl<'a> Scan<'a> {
                 Some('\\') => {
                     self.bump();
                     match self.bump() {
+                        // A backslash before a line break joins the lines and leaves nothing in
+                        // the class, as in a word.
+                        Some('\n') => {}
                         Some(c) => body.push(c),
                         None => break,
                     }
@@ -3311,6 +3369,118 @@ mod tests {
     #[test]
     fn a_backslash_makes_the_next_character_ordinary() {
         assert_eq!(argv(r"echo a\;b"), ["echo", "a;b"]);
+    }
+
+    /// A shell removes a backslash that comes right before a line break and joins the two lines, so
+    /// a command wrapped over several lines reaches the program as the words the planner wrote. An
+    /// implementation that reads the backslash as an ordinary escape gives the program an extra
+    /// argument holding a line break between every pair of words.
+    #[test]
+    fn a_backslash_before_a_line_break_joins_the_lines() {
+        assert_eq!(argv("printf '%s|' a \\\n b"), ["printf", "%s|", "a", "b"]);
+        assert_eq!(argv("echo a \\\n\\\n  b"), ["echo", "a", "b"]);
+        assert_eq!(argv("echo \\\nb"), ["echo", "b"]);
+        assert_eq!(argv("echo a\\\nb"), ["echo", "ab"]);
+        assert_eq!(argv("echo \"a\\\nb\""), ["echo", "ab"]);
+        // Joining happens at every position a word can start, so a continuation after an operator
+        // or in front of a redirection reads as the line a shell sees.
+        let joined = parsed("echo a && \\\n echo b");
+        assert!(
+            matches!(
+                &joined,
+                Node::Join { joiner: Joiner::And, right, .. }
+                    if matches!(&**right, Node::Command(command) if command.words.len() == 2)
+            ),
+            "not an and-join of two commands: {joined:?}"
+        );
+        assert_eq!(
+            command("echo a \\\n > out.txt").redirections.len(),
+            1,
+            "the redirection survives the continuation"
+        );
+        // After a leading `~` the pair is removed before the next character decides whether the
+        // tilde names the home directory or a user.
+        assert_eq!(
+            command("ls ~\\\n/x").words[1].pieces,
+            vec![Piece::Home, Piece::Text("/x".into())]
+        );
+    }
+
+    /// A shell removes the pair before it decides what a word is, so a continuation inside a
+    /// descriptor, between a descriptor and its operator, inside an assignment's name or inside a
+    /// glob class reads as the line without it. An implementation that decides on the raw
+    /// characters reads `2\\\n>` as the argument `2` plus a redirect of standard output, and
+    /// `[a\\\nb]` as a class holding a line break.
+    #[test]
+    fn a_line_break_join_does_not_change_what_a_descriptor_assignment_or_class_is() {
+        let wrapped = command("cmd 2\\\n> err");
+        assert_eq!(
+            wrapped.words.len(),
+            1,
+            "the `2` is a descriptor, not an argument: {wrapped:?}"
+        );
+        assert!(
+            matches!(
+                wrapped.redirections.as_slice(),
+                [Redirection::Stderr { append: false, .. }]
+            ),
+            "{wrapped:?}"
+        );
+        assert_eq!(
+            refused("cmd 1\\\n> err").reason,
+            Reason::IoNumber,
+            "a descriptor other than 2 stays refused when its line is wrapped"
+        );
+
+        let assigned = command("FOO\\\n=bar cmd");
+        assert_eq!(
+            assigned
+                .assignments
+                .iter()
+                .map(|a| (a.name.as_str(), a.value.as_str()))
+                .collect::<Vec<_>>(),
+            [("FOO", "bar")]
+        );
+        assert_eq!(assigned.words.len(), 1);
+
+        let joined = command("ls [a\\\nb]*");
+        assert_eq!(
+            joined.words[1].pieces,
+            [Piece::Class("ab".to_string()), Piece::Any]
+        );
+    }
+
+    /// A shell removes the pair before it reads a `$`, so `$\<newline>HOME` is `$HOME` and is
+    /// expanded. An implementation that decides on the raw character after the `$` treats it as
+    /// text, drops the pair afterwards and hands the program the literal argument `$HOME`.
+    #[test]
+    fn a_line_break_join_after_a_dollar_is_still_an_expansion() {
+        for (line, reason) in [
+            ("echo $\\\nHOME", Reason::Variable),
+            ("echo \"$\\\nHOME\"", Reason::Variable),
+            ("echo $\\\n{HOME}", Reason::Variable),
+            ("echo $\\\n(date)", Reason::CommandSubstitution),
+            ("echo \"$\\\n(date)\"", Reason::CommandSubstitution),
+            ("echo $\\\n?", Reason::ExitStatus),
+        ] {
+            assert_eq!(refused(line).reason, reason, "{line:?}");
+        }
+    }
+
+    /// Only a backslash directly before a line break joins lines. One before a space, and a line
+    /// break with no backslash, keep their meaning.
+    #[test]
+    fn only_a_backslash_directly_before_a_line_break_joins_lines() {
+        assert_eq!(argv("echo a\\ b"), ["echo", "a b"]);
+        assert_eq!(argv("echo 'a\\\nb'"), ["echo", "a\\\nb"]);
+        assert!(matches!(
+            refused("echo a\necho b").reason,
+            Reason::Syntax(_)
+        ));
+        assert!(matches!(
+            refused("echo a \\\n\necho b").reason,
+            Reason::Syntax(_)
+        ));
     }
 
     /// A command given an empty argument and a command given none are different commands, so an
@@ -5223,6 +5393,45 @@ mod tests {
         let step = two.steps.steps()[0];
         assert_eq!(step.expansions.len(), 2);
         assert_eq!(step.environment, [("LIT".to_string(), "plain".to_string())]);
+    }
+
+    /// A shell removes a backslash-newline before it reads a name, so `$HO\<newline>ME` is
+    /// `$HOME` and the plan holds the whole name, never a prefix with the rest as text.
+    #[test]
+    fn bypass_assignment_variable_names_join_across_a_line_continuation() {
+        let tree = Tree::new("bypass-join");
+        tree.executable("bin/cmd").executable("bin/inner");
+        for line in [
+            "FOO=$HO\\\nME ./bin/cmd",
+            "FOO=$\\\nHOME ./bin/cmd",
+            "FOO=${HO\\\nME} ./bin/cmd",
+            "FOO=${\\\nHOME\\\n} ./bin/cmd",
+            "FOO=\"$HO\\\nME\" ./bin/cmd",
+        ] {
+            let plan = bypass_compiled(line, &tree.root);
+            assert_eq!(
+                plan.steps.steps()[0].expansions[0].parts,
+                [ValuePart::Variable("HOME".to_string())],
+                "{line:?}"
+            );
+        }
+        let plan = bypass_compiled("FOO=a$HO\\\nME-b ./bin/cmd", &tree.root);
+        assert_eq!(
+            plan.steps.steps()[0].expansions[0].parts,
+            [
+                ValuePart::Text("a".to_string()),
+                ValuePart::Variable("HOME".to_string()),
+                ValuePart::Text("-b".to_string()),
+            ]
+        );
+        let plan = bypass_compiled("FOO=$\\\n(./bin/inner a) ./bin/cmd", &tree.root);
+        let programs: Vec<&str> = plan
+            .steps
+            .steps()
+            .iter()
+            .map(|step| step.program.as_str())
+            .collect();
+        assert_eq!(programs, ["./bin/inner", "./bin/cmd"]);
     }
 
     /// `NAME="$(cmd)"` and `NAME=$(cmd)` compile `cmd` as an earlier stage with the usual

@@ -10,7 +10,11 @@
 //! `snd_pcm_recover`, and a device that is gone, or that does not recover, ends the stream and is
 //! reported through [`AudioIO::failure`].
 
-use crate::audio::{AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE};
+use crate::audio::{
+    AudioDevices, AudioError, AudioIO, MAX_CAPTURE_SAMPLES, SAMPLE_RATE, is_function_pointer_sized,
+    record_failure,
+};
+use crate::devices::alsa_pcm_name;
 use crate::playback::PlaybackQueue;
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
@@ -56,8 +60,25 @@ struct AlsaFns {
     close: FnClose,
 }
 
+/// Look up the symbol `name` in the library `handle` and read its address as a `T`.
+///
+/// # Safety
+///
+/// `handle` must be a handle returned by `dlopen` that has not been passed to `dlclose`, and the
+/// result must not be used after it is. `T` must be an `unsafe extern "C" fn` pointer type with the
+/// signature the library gives `name`. Nothing here can check the signature, so a mismatch is a
+/// call through a pointer of the wrong type. A `T` that is not as wide as a function pointer is
+/// refused with [`AudioError::Config`] before the symbol is looked up.
 unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError> {
-    // SAFETY: `handle` is a valid `dlopen` handle and `name` is a NUL-terminated C string.
+    if !is_function_pointer_sized::<T>() {
+        return Err(AudioError::Config(format!(
+            "ALSA symbol {} is read as a {}-byte type, not a function pointer",
+            name.to_string_lossy(),
+            std::mem::size_of::<T>()
+        )));
+    }
+    // SAFETY: `handle` is a live `dlopen` handle by this function's contract and `name` is a
+    // NUL-terminated C string.
     let ptr = unsafe { libc::dlsym(handle, name.as_ptr()) };
     if ptr.is_null() {
         return Err(AudioError::Config(format!(
@@ -65,7 +86,10 @@ unsafe fn load_sym<T>(handle: *mut c_void, name: &CStr) -> Result<T, AudioError>
             name.to_string_lossy()
         )));
     }
-    // SAFETY: POSIX guarantees `dlsym` returns a function pointer convertible to `T` for matching C ABI symbols.
+    // SAFETY: `ptr` is the non-null address of the symbol, and `T` is a function pointer type that
+    // matches the symbol, by this function's contract. `transmute_copy` reads `size_of::<T>()`
+    // bytes from `&ptr`, and the check above made `T` as wide as a function pointer, which is as
+    // wide as `ptr`.
     Ok(unsafe { std::mem::transmute_copy(&ptr) })
 }
 
@@ -248,7 +272,9 @@ struct Shared {
 }
 
 impl LinuxAudio {
-    pub(crate) fn open() -> Result<Self, AudioError> {
+    pub(crate) fn open(devices: &AudioDevices) -> Result<Self, AudioError> {
+        let capture_pcm = alsa_pcm_name(devices.input.as_deref())?;
+        let playback_pcm = alsa_pcm_name(devices.output.as_deref())?;
         let capture = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize)));
         let playback = Arc::new(Mutex::new(PlaybackQueue::new()));
         let device_pending = Arc::new(AtomicUsize::new(0));
@@ -271,7 +297,7 @@ impl LinuxAudio {
         let worker = thread::Builder::new()
             .name("bravebot-audio-alsa".to_string())
             .spawn(move || {
-                run_alsa_loop(&shared, &ready_tx);
+                run_alsa_loop(&shared, &ready_tx, &capture_pcm, &playback_pcm);
             })
             .map_err(|err| AudioError::Stream(err.to_string()))?;
 
@@ -292,27 +318,36 @@ impl LinuxAudio {
     }
 }
 
-fn open_alsa_streams(alsa: &AlsaFns) -> Result<(*mut SndPcmT, *mut SndPcmT), AudioError> {
+fn open_alsa_streams(
+    alsa: &AlsaFns,
+    capture_pcm: &CStr,
+    playback_pcm: &CStr,
+) -> Result<(*mut SndPcmT, *mut SndPcmT), AudioError> {
     let mut cap_pcm: *mut SndPcmT = ptr::null_mut();
-    // SAFETY: `cap_pcm` is a valid out-pointer and `"default"` is a NUL-terminated C string.
+    // SAFETY: `cap_pcm` is a valid out-pointer and `capture_pcm` is a NUL-terminated C string.
     let cap_err = unsafe {
         (alsa.open)(
             &mut cap_pcm,
-            c"default".as_ptr(),
+            capture_pcm.as_ptr(),
             SND_PCM_STREAM_CAPTURE,
             SND_PCM_NONBLOCK,
         )
     };
     if cap_err < 0 || cap_pcm.is_null() {
-        return Err(AudioError::NoInputDevice);
+        return Err(refused_open(
+            AudioError::NoInputDevice,
+            capture_pcm,
+            "microphone",
+            cap_err,
+        ));
     }
 
     let mut play_pcm: *mut SndPcmT = ptr::null_mut();
-    // SAFETY: `play_pcm` is a valid out-pointer and `"default"` is a NUL-terminated C string.
+    // SAFETY: `play_pcm` is a valid out-pointer and `playback_pcm` is a NUL-terminated C string.
     let play_err = unsafe {
         (alsa.open)(
             &mut play_pcm,
-            c"default".as_ptr(),
+            playback_pcm.as_ptr(),
             SND_PCM_STREAM_PLAYBACK,
             SND_PCM_NONBLOCK,
         )
@@ -322,7 +357,12 @@ fn open_alsa_streams(alsa: &AlsaFns) -> Result<(*mut SndPcmT, *mut SndPcmT), Aud
         unsafe {
             (alsa.close)(cap_pcm);
         }
-        return Err(AudioError::NoOutputDevice);
+        return Err(refused_open(
+            AudioError::NoOutputDevice,
+            playback_pcm,
+            "speaker",
+            play_err,
+        ));
     }
 
     // SAFETY: `cap_pcm` is an open ALSA capture stream.
@@ -365,10 +405,16 @@ fn open_alsa_streams(alsa: &AlsaFns) -> Result<(*mut SndPcmT, *mut SndPcmT), Aud
     Ok((cap_pcm, play_pcm))
 }
 
-/// Keep the first failure for [`AudioIO::failure`].
-fn record_failure(slot: &Mutex<Option<AudioError>>, error: AudioError) {
-    if let Ok(mut held) = slot.lock() {
-        held.get_or_insert(error);
+/// The error for a PCM that `snd_pcm_open` refused. The default PCM that is missing is a missing
+/// device, and a PCM the person named is a refused name that says which and the ALSA code.
+fn refused_open(missing: AudioError, pcm: &CStr, what: &str, code: c_int) -> AudioError {
+    if pcm == c"default" {
+        missing
+    } else {
+        AudioError::ChosenDevice(format!(
+            "ALSA could not open the {what} `{}` (error {code}); `aplay -L` lists the names",
+            pcm.to_string_lossy()
+        ))
     }
 }
 
@@ -376,7 +422,12 @@ fn record_failure(slot: &Mutex<Option<AudioError>>, error: AudioError) {
     clippy::too_many_lines,
     reason = "one loop over one capture and playback pair"
 )]
-fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), AudioError>>) {
+fn run_alsa_loop(
+    shared: &Shared,
+    ready_tx: &std::sync::mpsc::Sender<Result<(), AudioError>>,
+    capture_pcm: &CStr,
+    playback_pcm: &CStr,
+) {
     let Shared {
         capture,
         playback,
@@ -393,7 +444,7 @@ fn run_alsa_loop(shared: &Shared, ready_tx: &std::sync::mpsc::Sender<Result<(), 
             return;
         }
     };
-    let (cap_pcm, play_pcm) = match open_alsa_streams(&alsa) {
+    let (cap_pcm, play_pcm) = match open_alsa_streams(&alsa, capture_pcm, playback_pcm) {
         Ok(streams) => streams,
         Err(err) => {
             drop(ready_tx.send(Err(err)));
@@ -593,6 +644,37 @@ mod tests {
         ));
     }
 
+    /// `getpid` is in the process's own symbol table, so no ALSA is needed to look it up.
+    fn process_handle() -> *mut c_void {
+        // SAFETY: a null name asks for the handle of the running program, which stays valid.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { libc::dlopen(ptr::null(), libc::RTLD_LAZY) }
+    }
+
+    /// A symbol read into a type of another width is refused with a configuration error that
+    /// names the symbol, and a function pointer type is read.
+    ///
+    /// Rejects: a `load_sym` with no size check, which copies the address into a `u8` and returns
+    /// `Ok`.
+    #[test]
+    fn a_symbol_is_not_read_into_a_type_that_is_not_a_function_pointer_wide() {
+        let handle = process_handle();
+        assert!(!handle.is_null());
+        // SAFETY: `handle` is the live handle of the running program and `u8` is refused before
+        // the symbol is read.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let refused = unsafe { load_sym::<u8>(handle, c"getpid") };
+        let Err(AudioError::Config(message)) = refused else {
+            unreachable!("a one-byte type was accepted: {refused:?}");
+        };
+        assert!(message.contains("getpid"), "{message}");
+        // SAFETY: `handle` is the live handle of the running program and `getpid` is
+        // `extern "C" fn() -> c_int`.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let read = unsafe { load_sym::<unsafe extern "C" fn() -> c_int>(handle, c"getpid") };
+        assert!(read.is_ok());
+    }
+
     fn errno(code: c_int) -> isize {
         -(code as isize)
     }
@@ -728,5 +810,33 @@ mod tests {
             slot.lock().unwrap().take(),
             Some(AudioError::DeviceLost("first".to_string()))
         );
+    }
+
+    /// An open of the default PCM that fails keeps the error of a missing device. An open of a PCM
+    /// the person named says which name failed, what it was for and the ALSA code.
+    ///
+    /// Rejects: an open that blames the default device for a named one, one that drops the name or
+    /// the code, and one that reports a missing default as a refused name.
+    #[test]
+    fn a_failed_open_says_whether_the_default_or_a_named_pcm_was_asked_for() {
+        assert_eq!(
+            refused_open(AudioError::NoInputDevice, c"default", "microphone", -2),
+            AudioError::NoInputDevice
+        );
+        assert_eq!(
+            refused_open(AudioError::NoOutputDevice, c"default", "speaker", -16),
+            AudioError::NoOutputDevice
+        );
+        let AudioError::ChosenDevice(said) = refused_open(
+            AudioError::NoInputDevice,
+            c"plughw:CARD=USB,DEV=0",
+            "microphone",
+            -16,
+        ) else {
+            unreachable!("a named PCM was reported as the default");
+        };
+        assert!(said.contains("plughw:CARD=USB,DEV=0"), "{said}");
+        assert!(said.contains("microphone"), "{said}");
+        assert!(said.contains("-16"), "{said}");
     }
 }

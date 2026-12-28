@@ -8,7 +8,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-pub const LIMIT: Duration = Duration::from_secs(10);
+/// How long the endpoint waits for a request before it gives up. It only stops a turn that never
+/// asks: the request after a confined run can be over ten seconds late on a busy machine.
+pub const LIMIT: Duration = Duration::from_secs(120);
 
 pub fn tool(name: &str, arguments: serde_json::Value) -> String {
     format!(

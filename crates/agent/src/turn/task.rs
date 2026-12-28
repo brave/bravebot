@@ -435,6 +435,11 @@ pub struct Task {
     /// creation is told how the session learns its number only where the record holds no link of
     /// that kind (PANEL-18). Supplied per turn by the front end, and empty where it keeps none.
     pub held_links: crate::links::HeldLinks,
+    /// The kind of item a command of an earlier turn created and no later call has named yet
+    /// (PANEL-18), so the first call of this turn that names an item of that kind sets the link, as
+    /// it would in the turn that created it. Ignored where the record holds a link of that kind.
+    /// Supplied per turn by the front end from the session's record, and `None` where it keeps none.
+    pub awaited_link: Option<crate::links::LinkKind>,
     /// The model to request, when the user has chosen one.
     ///
     /// `None` means the configured default applies. Supplied per turn rather than read here for
@@ -509,6 +514,10 @@ pub struct Task {
     /// Where a delegate stands in the order its call's first requests go out in (DELEGATE-35).
     /// `None` for a turn and for a call that started one delegate.
     pub(crate) first_request: Option<crate::delegate::FirstRequest>,
+    /// Where this run's delegates append the record of their requests and answers, in a swarm run.
+    /// `None` for a turn that is not in swarm mode, and for the turn itself, which
+    /// keeps its own in the state that starts the delegates; a delegate holds its turn's.
+    pub(crate) swarm_record: Option<crate::swarm_record::SwarmRecord>,
     /// How much of what a program printed may enter this turn's conversation, or `None` for the
     /// built-in cap.
     ///
@@ -863,6 +872,7 @@ impl Task {
             front_end: None,
             default_repository: None,
             held_links: crate::links::HeldLinks::default(),
+            awaited_link: None,
             model: None,
             effort: None,
             variant: None,
@@ -885,6 +895,7 @@ impl Task {
             spent_before: 0,
             stop: None,
             first_request: None,
+            swarm_record: None,
             // The built-in cap, which is a caller that read no settings file saying nothing about
             // what a command's output may spend.
             output_cap: None,
@@ -1197,6 +1208,13 @@ impl Task {
     /// number only where the record has no link of that kind (PANEL-18).
     pub fn with_held_links(mut self, held: crate::links::HeldLinks) -> Self {
         self.held_links = held;
+        self
+    }
+
+    /// Say which kind of item an earlier turn's command created and no call has named yet, so a
+    /// later turn's first call that names one sets the link (PANEL-18).
+    pub fn with_awaited_link(mut self, awaited: Option<crate::links::LinkKind>) -> Self {
+        self.awaited_link = awaited;
         self
     }
 
