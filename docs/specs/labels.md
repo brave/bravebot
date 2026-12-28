@@ -752,6 +752,7 @@ within the caps the plan states ([manifest.md](manifest.md#MANIFEST-17)).
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_with_read_in_bypass_hands_the_planner_an_injected_answer_and_nothing_follows`
 `verified-by: bravebot_agent::mcp::a_servers_tool_called_without_read_never_shows_the_planner_an_injected_answer_whatever_it_asks_for`
 `verified-by: bravebot_agent::browser_group_servers::an_injected_page_read_before_acting_changes_no_request_and_adds_no_effect`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::the_sentence_a_slot_holds_changes_no_decision`
 
 <a id="LABEL-6"></a>
 ### LABEL-6: minting a witness is not permission to inspect
