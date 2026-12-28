@@ -6256,9 +6256,7 @@ impl Staged {
                 file.flush()?;
                 // The bytes reach the disk before the name does, so a crash after the rename
                 // cannot leave the name on a file that holds part of them (WRITE-10).
-                #[cfg(test)]
-                self.reached("file-sync")?;
-                file.sync_all()?;
+                self.sync_at("file-sync", &file)?;
             }
             #[cfg(test)]
             self.reached("rename")?;
@@ -6266,21 +6264,16 @@ impl Staged {
             self.kept = true;
             // The rename is made durable by syncing the directory. The file is already whole
             // under its name, so a directory that cannot be synced does not fail the write.
-            #[cfg(test)]
-            if self.reached("directory-sync").is_err() {
-                return Ok(());
-            }
             if let Ok(held) = self.held.try_clone() {
-                std::fs::File::from(held).sync_all().ok();
+                self.sync_at("directory-sync", &std::fs::File::from(held))
+                    .ok();
             }
         }
         #[cfg(not(unix))]
         {
             if let Some(mut file) = self.file.take() {
                 file.flush()?;
-                #[cfg(test)]
-                self.reached("file-sync")?;
-                file.sync_all()?;
+                self.sync_at("file-sync", &file)?;
             }
             // Keeps the mode of a file being replaced, as a write in place would. A mode that
             // cannot be copied fails the write, so a replaced file does not silently lose it. A
@@ -6299,6 +6292,18 @@ impl Staged {
         }
         self.kept = true;
         Ok(())
+    }
+
+    /// Sync `file` to the disk. Every sync of a staged write goes through here, so a test that
+    /// sees the persistence point `point` recorded sees the sync made, and removing a call removes
+    /// the point. The `sync_all` call inside is covered by reasoning only: no test reads back what
+    /// a sync changes. In a test a stop armed at `point` fails before the sync, as a crash would.
+    fn sync_at(&mut self, point: &'static str, file: &std::fs::File) -> std::io::Result<()> {
+        #[cfg(test)]
+        self.reached(point)?;
+        #[cfg(not(test))]
+        let _ = point;
+        file.sync_all()
     }
 
     /// Where a test stops a write at a persistence point: records `point`, and fails there, or
@@ -6337,11 +6342,7 @@ impl Staged {
         written.flush()?;
         // Every name of the file holds the new bytes on the disk before the write succeeds. The
         // copy itself is not atomic, so a crash during it can still leave part of them.
-        #[cfg(test)]
-        if persistence_point("in-place-sync").is_some() {
-            return Err(std::io::Error::other("test failure at in-place-sync"));
-        }
-        written.sync_all()
+        self.sync_at("in-place-sync", &written)
     }
 }
 

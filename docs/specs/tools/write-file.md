@@ -474,7 +474,10 @@ These limits hold:
 
 The tests stop a staged write at each persistence point (the file sync, the rename, the directory
 sync, the copy in place and its sync) and make the write fail or stop as a crash does, which leaves
-the new file in place. They act on the order of the steps and never on a byte of a body.
+the new file in place. They act on the order of the steps and never on a byte of a body. Every sync
+of a staged write is made through one function that records the point and then syncs, so a
+sync that is removed also removes its point and the tests fail. That the `fsync` call inside the
+function reaches the disk is covered by reasoning only: no test reads back what a sync changes.
 
 **Known cost.** Each approved write waits for a sync of the new file and, on Unix, of its
 directory. A stopped write leaves its new file behind, as said above.
