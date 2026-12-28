@@ -204,6 +204,47 @@ reported. Every sentence the command says is in the message catalog.
 `verified-by: bravebot_cli::skill_eval::a_skills_cases_run_with_it_and_without_it_and_the_report_gives_both_scores`
 `verified-by: bravebot_cli::skill_eval::an_arm_with_no_score_is_said_and_not_read_as_zero`
 
+<a id="SKILLEVAL-10"></a>
+### SKILLEVAL-10: accumulated approved rules and skills are measured offline against a pinned task suite, and the regression is the driver's own count
+
+The fixture is `crates/agent/tests/fixtures/approved_rules_regression/suite.json`. A maintainer
+writes it and it is compiled into the test, so no checkout supplies a task, an expected answer, a
+sequence, the threshold or a step. It holds a baseline of rules and skills, a suite of tasks that
+each name one expected answer, the largest regression allowed as a fraction, and sequences of
+rules and skills to add one at a time. A run makes a state directory and a project from the
+baseline, runs the suite, adds the first change and runs the suite again, and so on in the order
+the sequence gives, then removes the directory. A run reads nothing an earlier run left.
+
+A rule is added as the line `Store::append_rule` writes after a person's yes
+([RECALL-3](recall.md#RECALL-3)). A skill is added as a `SKILL.md` in a directory of the person's
+own or of a trusted project. The harness approves nothing and asks nobody: the changes are the
+fixture's, and `skill eval` is not adapted to apply them ([SKILLEVAL-5](#SKILLEVAL-5)). The system
+prompt and the catalogue a task is given are composed by the code a turn uses, with the trust map
+of the run.
+
+The regression is the share of the tasks that passed at the baseline that fail now, counted by the
+harness by comparing an answer with the fixture's expected text. A task that failed at the baseline
+is not counted, and a task that passes later does not offset one that fails. A suite with no task
+passing at the baseline has no regression figure and does not meet the threshold. A reply that
+states a score, or holds the expected text inside more text, passes nothing. A checkout the trust
+map does not vouch for adds no rule and shadows no skill ([LABEL-3](labels.md#LABEL-3),
+[LABEL-5](labels.md#LABEL-5)).
+
+The tests answer from the composed prompt and the catalogue with stand-ins, so they show the
+harness and not a model. No run against a real model exists. The harness changes no rule or skill
+loading of a turn. Whether a skill needs a person's approval before it is added to a state in a
+later, real-model run is not decided.
+
+`verified-by: bravebot_agent::approved_rules_regression::the_fixture_is_bounded_and_its_ids_and_threshold_are_sound`
+`verified-by: bravebot_agent::approved_rules_regression::the_regression_counts_only_earlier_passes_that_now_fail_and_no_baseline_is_unmeasured`
+`verified-by: bravebot_agent::approved_rules_regression::a_run_starts_from_the_pinned_baseline_and_the_reference_passes_every_task`
+`verified-by: bravebot_agent::approved_rules_regression::compatible_additions_keep_every_task_and_conflicting_ones_regress_by_the_count_they_break`
+`verified-by: bravebot_agent::approved_rules_regression::steps_are_applied_in_the_order_the_sequence_gives`
+`verified-by: bravebot_agent::approved_rules_regression::a_run_is_reset_afterwards_and_leaves_nothing_for_the_next_run`
+`verified-by: bravebot_agent::approved_rules_regression::a_run_with_no_baseline_pass_is_unmeasured_and_does_not_meet_the_threshold`
+`verified-by: bravebot_agent::approved_rules_regression::a_model_cannot_grade_its_own_reply`
+`verified-by: bravebot_agent::approved_rules_regression::a_checkout_nobody_vouched_for_supplies_no_rule_skill_or_suite`
+
 ## Known costs
 
 - **The baseline can still read the skill's file.** The arms differ by the skill's place in the
