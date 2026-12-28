@@ -65,9 +65,38 @@ pub(crate) struct Replies {
     current: Option<Reply>,
     /// Transcripts ready to be recorded, in order.
     said: Vec<String>,
+    /// The session answers in text only, so no audio is queued and nothing is cut by what was
+    /// heard: a reply is recorded as it was received.
+    text_only: bool,
+    /// The text received so far for the response being generated, in a text-only session. It is
+    /// recorded when the person speaks over the response before its text is complete.
+    received: Option<(String, String)>,
+    /// Responses whose received text was recorded at a barge-in. Their complete text, if it still
+    /// arrives, is not recorded again.
+    recorded: VecDeque<String>,
 }
 
 impl Replies {
+    /// The replies of a session that answers in text only.
+    pub(crate) fn text_only() -> Self {
+        Self {
+            text_only: true,
+            ..Self::default()
+        }
+    }
+
+    /// A piece of the text of `response_id` arrived. Kept only in a text-only session, for a
+    /// barge-in before the text is complete.
+    pub(crate) fn text_delta(&mut self, response_id: &str, delta: &str) {
+        if !self.text_only {
+            return;
+        }
+        match &mut self.received {
+            Some((id, text)) if id == response_id => text.push_str(delta),
+            _ => self.received = Some((response_id.to_string(), delta.to_string())),
+        }
+    }
+
     /// Whether a response is being generated, from `response.created` until it is done or
     /// cancelled. A new response asked for now would be refused by the API.
     pub(crate) fn is_active(&self) -> bool {
@@ -116,6 +145,21 @@ impl Replies {
 
     /// The transcript of `response_id` is complete.
     pub(crate) fn text_done(&mut self, response_id: &str, text: String) {
+        if self
+            .received
+            .as_ref()
+            .is_some_and(|(id, _)| id == response_id)
+        {
+            self.received = None;
+        }
+        if let Some(at) = self
+            .recorded
+            .iter()
+            .position(|id| !response_id.is_empty() && id == response_id)
+        {
+            self.recorded.remove(at);
+            return;
+        }
         if let Some(at) = self
             .cut
             .iter()
@@ -148,6 +192,9 @@ impl Replies {
     /// not played. Records the heard part of the reply and says what to send the provider.
     pub(crate) fn barge_in(&mut self, pending: usize) -> BargeIn {
         let cancelled = self.active.take();
+        if self.text_only {
+            self.record_received(cancelled.as_deref());
+        }
         let mut truncate = None;
         let mut spoken_over = None;
         if let Some(reply) = self.current.take() {
@@ -172,7 +219,7 @@ impl Replies {
         }
         if let Some(response_id) = &cancelled {
             remember(&mut self.ended, response_id.clone());
-            if spoken_over.as_ref() != Some(response_id) {
+            if !self.text_only && spoken_over.as_ref() != Some(response_id) {
                 // Cancelled before any of its audio was queued: none of it was heard.
                 remember(
                     &mut self.cut,
@@ -207,6 +254,22 @@ impl Replies {
     /// The transcripts ready to be recorded.
     pub(crate) fn take_said(&mut self) -> Vec<String> {
         std::mem::take(&mut self.said)
+    }
+
+    /// Record the text received for the cancelled response, since the person spoke before its
+    /// text was complete and nothing was played to cut it by.
+    fn record_received(&mut self, cancelled: Option<&str>) {
+        let Some((id, text)) = self.received.take() else {
+            return;
+        };
+        if cancelled != Some(id.as_str()) {
+            self.received = Some((id, text));
+            return;
+        }
+        if !text.is_empty() {
+            self.said.push(text);
+            remember(&mut self.recorded, id);
+        }
     }
 
     fn finish_current(&mut self) {
@@ -308,6 +371,56 @@ mod tests {
         assert_eq!(replies.take_said(), ["hello there"]);
         replies.played_out(0);
         assert!(replies.take_said().is_empty(), "recorded twice");
+    }
+
+    /// A text-only reply interrupted before its text is complete is recorded as received, and
+    /// the complete text that may still arrive is not recorded again. Rejects a barge-in that
+    /// cuts a reply by audio heard when none was queued, which drops the whole reply.
+    #[test]
+    fn a_text_reply_interrupted_before_it_is_complete_is_recorded_as_received() {
+        let mut replies = Replies::text_only();
+        replies.created("r1".to_string());
+        replies.text_delta("r1", "hello ");
+        replies.text_delta("r1", "wor");
+
+        let barge = replies.barge_in(0);
+
+        assert_eq!(
+            barge,
+            BargeIn {
+                cancel: true,
+                truncate: None,
+            }
+        );
+        assert_eq!(replies.take_said(), ["hello wor"]);
+        replies.text_done("r1", "hello world".to_string());
+        assert!(replies.take_said().is_empty(), "recorded twice");
+    }
+
+    /// A text-only reply that is complete is recorded whole, and a barge-in afterwards records
+    /// nothing more. Rejects keeping the deltas of a finished reply and recording them again.
+    #[test]
+    fn a_complete_text_reply_is_not_recorded_again_by_a_barge_in() {
+        let mut replies = Replies::text_only();
+        replies.created("r1".to_string());
+        replies.text_delta("r1", "hello");
+        replies.text_done("r1", "hello".to_string());
+        assert_eq!(replies.take_said(), ["hello"]);
+        replies.barge_in(0);
+        assert!(replies.take_said().is_empty());
+    }
+
+    /// A text-only response cancelled before any text arrived records nothing at the cancel, and
+    /// its complete text is recorded when it arrives. Rejects treating it like a spoken reply
+    /// cancelled before any audio, which is marked unheard and drops the text from the transcript.
+    #[test]
+    fn a_text_reply_cancelled_before_any_text_is_recorded_when_its_text_arrives() {
+        let mut replies = Replies::text_only();
+        replies.created("r1".to_string());
+        replies.barge_in(0);
+        assert!(replies.take_said().is_empty());
+        replies.text_done("r1", "whole".to_string());
+        assert_eq!(replies.take_said(), ["whole"]);
     }
 
     /// A reply with no audio is recorded at once. Rejects holding a text-only reply forever.

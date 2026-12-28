@@ -280,6 +280,7 @@ pub(crate) const VOICE_PROVIDER: &str = "provider";
 pub(crate) const VOICE_MODEL: &str = "model";
 pub(crate) const VOICE_VOICE: &str = "voice";
 pub(crate) const VOICE_VOICES: &str = "voices";
+pub(crate) const VOICE_OUTPUT: &str = "output";
 
 /// The line that gives the terminal's modes back, asks for them again and draws the whole screen.
 ///

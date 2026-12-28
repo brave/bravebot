@@ -105,6 +105,38 @@ impl VadMode {
     }
 }
 
+/// What the model answers with. `Audio` is spoken and also transcribed; `Text` is text only and
+/// nothing is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputModality {
+    /// The model speaks. The default.
+    #[default]
+    Audio,
+    /// The model answers in text and no audio is queued for playback.
+    Text,
+}
+
+impl OutputModality {
+    /// Every modality, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::Audio, Self::Text];
+
+    /// The modality a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the modality is written with, which is also the realtime API's modality name.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Audio => "audio",
+            Self::Text => "text",
+        }
+    }
+}
+
 /// Default system instructions for the voice model.
 ///
 /// The voice model is the conversational front-end; actual file/command/search work is delegated
@@ -218,6 +250,8 @@ pub struct VoiceConfig {
     pub half_duplex: bool,
     /// How the end of a spoken turn is found.
     pub vad_mode: VadMode,
+    /// What the model answers with.
+    pub output_modality: OutputModality,
     /// The microphone to open, as the person named it, or `None` for the system default.
     pub input_device: Option<String>,
     /// The speaker to open, as the person named it, or `None` for the system default.
@@ -235,6 +269,7 @@ impl fmt::Debug for VoiceConfig {
             .field("noise_reduction", &self.noise_reduction)
             .field("half_duplex", &self.half_duplex)
             .field("vad_mode", &self.vad_mode)
+            .field("output_modality", &self.output_modality)
             .field("input_device", &self.input_device)
             .field("output_device", &self.output_device)
             .field("api_key", &"<redacted>")
@@ -261,6 +296,10 @@ pub enum VoiceConfigError {
     },
     /// The voice activity detection mode is not one a session can use.
     UnknownVadMode {
+        name: String,
+    },
+    /// The output modality is not `audio` or `text`.
+    UnknownOutputModality {
         name: String,
     },
     /// The endpoint is for a host the key may not be sent to. Names the host and why, never a key.
@@ -308,6 +347,14 @@ impl fmt::Display for VoiceConfigError {
                 write!(
                     f,
                     "unknown voice vad mode `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::UnknownOutputModality { name } => {
+                let available: Vec<&str> = OutputModality::ALL.iter().map(|m| m.word()).collect();
+                write!(
+                    f,
+                    "unknown voice output modality `{name}` (available: {})",
                     available.join(", ")
                 )
             }
@@ -411,6 +458,15 @@ pub fn resolve_voice_config_in(
         Some(name) => VadMode::parse(name)
             .ok_or_else(|| VoiceConfigError::UnknownVadMode { name: name.clone() })?,
     };
+    let output_modality = match chosen
+        .output_modality
+        .as_ref()
+        .or(settings.output_modality.as_ref())
+    {
+        None => OutputModality::Audio,
+        Some(name) => OutputModality::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownOutputModality { name: name.clone() })?,
+    };
     let input_device = chosen
         .input_device
         .clone()
@@ -433,6 +489,7 @@ pub fn resolve_voice_config_in(
         noise_reduction,
         half_duplex,
         vad_mode,
+        output_modality,
         input_device,
         output_device,
     })
@@ -987,6 +1044,44 @@ mod tests {
             }
         );
         assert!(err.to_string().contains("server, manual"), "{err}");
+    }
+
+    /// Output modality defaults to audio, a session choice beats the file, and a word that is not
+    /// a modality is refused by name with the ones there are.
+    ///
+    /// Rejects a default of text (a silent assistant nobody asked for) and a misspelling that falls
+    /// back to audio and so ignores what the person wrote.
+    #[test]
+    fn output_modality_defaults_to_audio_and_a_choice_beats_the_file() {
+        let none = VoiceSettings::default();
+        let modality = |word: &str| VoiceSettings {
+            output_modality: Some(word.to_string()),
+            ..VoiceSettings::default()
+        };
+        assert_eq!(
+            resolve_in(&none, &none, &[]).unwrap().output_modality,
+            OutputModality::Audio
+        );
+        assert_eq!(
+            resolve_in(&modality(" TEXT "), &none, &[])
+                .unwrap()
+                .output_modality,
+            OutputModality::Text
+        );
+        assert_eq!(
+            resolve_in(&modality("text"), &modality("audio"), &[])
+                .unwrap()
+                .output_modality,
+            OutputModality::Audio
+        );
+        let err = resolve_in(&modality("speech"), &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownOutputModality {
+                name: "speech".to_string()
+            }
+        );
+        assert!(err.to_string().contains("audio, text"), "{err}");
     }
 
     /// With no source stating them, noise reduction is `near_field` and half duplex is off. A

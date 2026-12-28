@@ -83,6 +83,8 @@ pub(crate) struct Talk {
     pub(crate) announcements: Announcements,
     /// Whether the provider's voice activity detection says the person is speaking now.
     pub(crate) person_speaking: bool,
+    /// Whether the session answers in text only, so no audio is queued for playback.
+    pub(crate) text_only: bool,
 }
 
 /// Something waiting for a moment when no response is being generated.

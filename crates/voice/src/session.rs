@@ -2,7 +2,7 @@
 //! events, and delegated task handoffs to bravebot's planner.
 
 use crate::audio::{AudioDevices, AudioError, AudioIO, CpalAudio, SAMPLE_RATE};
-use crate::config::{VadMode, VoiceConfig, VoiceProviderKind};
+use crate::config::{OutputModality, VadMode, VoiceConfig, VoiceProviderKind};
 use crate::heard::{Due, Said, Talk};
 use crate::openai::OpenAiRealtime;
 use crate::provider::{
@@ -376,6 +376,7 @@ impl VoiceHandle {
         let voice = config.voice.clone();
         let half_duplex = config.half_duplex;
         let manual = config.vad_mode == VadMode::Manual;
+        let text_only = config.output_modality == OutputModality::Text;
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
         let (cmd_rx, event_tx) = (Arc::clone(&commands), Arc::clone(&events));
@@ -419,6 +420,7 @@ impl VoiceHandle {
                     }),
                     half_duplex,
                     manual,
+                    text_only,
                 );
             })
             .ok();
@@ -461,6 +463,7 @@ impl VoiceHandle {
             None,
             false,
             true,
+            false,
         )
     }
 
@@ -483,6 +486,29 @@ impl VoiceHandle {
             None,
             half_duplex,
             false,
+            false,
+        )
+    }
+
+    /// [`VoiceHandle::start_with`] for a session that answers in text only, as
+    /// [`VoiceConfig::output_modality`] says: audio from the provider is not queued for playback.
+    pub fn start_with_text_only(
+        provider: Box<dyn VoiceProvider>,
+        audio: Box<dyn AudioIO>,
+        model: String,
+        voice: String,
+    ) -> Self {
+        Self::start_gated(
+            provider,
+            audio,
+            model,
+            voice,
+            task_result_plan(),
+            NullSink,
+            None,
+            false,
+            false,
+            true,
         )
     }
 
@@ -502,6 +528,7 @@ impl VoiceHandle {
             task_result_plan(),
             sink,
             None,
+            false,
             false,
             false,
         )
@@ -529,6 +556,7 @@ impl VoiceHandle {
             Some((reconnect, backoff)),
             false,
             false,
+            false,
         )
     }
 
@@ -546,6 +574,7 @@ impl VoiceHandle {
         reconnect: Option<(Reconnect, Backoff)>,
         half_duplex: bool,
         manual: bool,
+        text_only: bool,
     ) -> Self {
         let commands = Arc::new(Queue::new(COMMAND_BOUND));
         let events = Arc::new(Events::new());
@@ -569,6 +598,7 @@ impl VoiceHandle {
                     reconnecting,
                     half_duplex,
                     manual,
+                    text_only,
                 );
             })
             .ok();
@@ -733,7 +763,8 @@ fn handle_provider_event(
             talk.heard.push(true, &text);
             event_tx.send(VoiceEvent::UserSaid(text));
         }
-        ProviderEvent::AssistantTextDelta { delta, .. } => {
+        ProviderEvent::AssistantTextDelta { response_id, delta } => {
+            replies.text_delta(&response_id, &delta);
             event_tx.send(VoiceEvent::AssistantDelta(delta));
         }
         ProviderEvent::AssistantTextDone { response_id, text } => {
@@ -749,7 +780,7 @@ fn handle_provider_event(
         } => {
             // Audio of a response that was cancelled or has finished is not played and does not
             // change the state, so a reply the person spoke over does not start again.
-            if replies.audio(&response_id, &item_id, samples.len()) {
+            if !talk.text_only && replies.audio(&response_id, &item_id, samples.len()) {
                 audio.queue_playback(&samples);
                 if !*waiting_for_task {
                     emit_state(event_tx, state, VoiceState::Speaking);
@@ -949,6 +980,7 @@ fn run_voice_loop<S: Sink>(
     reconnecting: Option<Reconnecting<'_>>,
     half_duplex: bool,
     manual: bool,
+    text_only: bool,
 ) {
     // The policy lives as long as the session so the trail holds every release. Routing is
     // never read here: the voice session sends no effect that content could steer. Beginning
@@ -973,8 +1005,15 @@ fn run_voice_loop<S: Sink>(
     let mut turn_samples = 0_usize;
     let mut awaiting_reply = false;
     let mut waiting_for_task = false;
-    let mut replies = Replies::default();
-    let mut talk = Talk::default();
+    let mut replies = if text_only {
+        Replies::text_only()
+    } else {
+        Replies::default()
+    };
+    let mut talk = Talk {
+        text_only,
+        ..Talk::default()
+    };
     let mut mic_buf: Vec<i16> = Vec::with_capacity(MIC_CHUNK_SAMPLES * 2);
     let mut audio_lost: Option<VoiceEvent> = None;
     let mut history: Vec<ContextItem> = Vec::new();
@@ -1981,6 +2020,7 @@ mod tests {
             Some((reconnect, quick_backoff(1))),
             false,
             true,
+            false,
         );
         handle.set_talking(true);
         wait_until(&first_sent, |s| s.contains(&ClientCommand::ClearAudio));
@@ -2116,6 +2156,101 @@ mod tests {
             "the microphone was not sent after the queued playback was played",
         );
         handle.stop_and_join();
+    }
+
+    /// A text-only session shows the reply as it arrives and hands the speaker nothing, even when
+    /// the provider sends audio.
+    ///
+    /// Rejects a loop that queues playback regardless of the modality, which makes a text-only
+    /// session speak, and one that drops the text, which leaves the reply unseen.
+    #[test]
+    fn a_text_only_session_shows_text_and_plays_no_audio() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut handle = VoiceHandle::start_with_text_only(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([
+                    created("r1"),
+                    ProviderEvent::AssistantTextDelta {
+                        response_id: "r1".to_string(),
+                        delta: "hel".to_string(),
+                    },
+                    ProviderEvent::AssistantTextDone {
+                        response_id: "r1".to_string(),
+                        text: "hello".to_string(),
+                    },
+                    audio("r1", "item_1", 64),
+                    ProviderEvent::ResponseDone {
+                        response_id: "r1".to_string(),
+                    },
+                ]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(EchoAudio {
+                mic: Arc::default(),
+                queued: Arc::clone(&queued),
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let (mut said, mut rested) = (false, false);
+        let events = drain_until(&handle, |e| {
+            said |= matches!(e, VoiceEvent::AssistantSaid(_));
+            rested |= *e == VoiceEvent::StateChanged(VoiceState::Listening);
+            said && rested
+        });
+        handle.stop_and_join();
+        assert!(
+            events.contains(&VoiceEvent::AssistantSaid("hello".to_string())),
+            "the reply was not recorded: {events:?}"
+        );
+        assert!(
+            events.contains(&VoiceEvent::AssistantDelta("hel".to_string())),
+            "the text was not shown: {events:?}"
+        );
+        assert!(
+            !events.contains(&VoiceEvent::StateChanged(VoiceState::Speaking)),
+            "a text-only session spoke: {events:?}"
+        );
+        assert_eq!(queued.load(Ordering::SeqCst), 0, "audio was queued");
+    }
+
+    /// A text-only session shows a reply that the person interrupts before its text is complete,
+    /// and records what had arrived. Nothing was queued for the speaker, so nothing can be cut by
+    /// what was heard.
+    ///
+    /// Rejects a barge-in that records a text reply by the share of audio heard, which drops it.
+    #[test]
+    fn a_text_only_reply_interrupted_before_it_is_complete_is_recorded_as_received() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with_text_only(
+            Box::new(MockProvider {
+                incoming: VecDeque::from([
+                    created("r1"),
+                    ProviderEvent::AssistantTextDelta {
+                        response_id: "r1".to_string(),
+                        delta: "hel".to_string(),
+                    },
+                    ProviderEvent::UserSpeechStarted,
+                ]),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let events = drain_until(&handle, |e| matches!(e, VoiceEvent::AssistantSaid(_)));
+        handle.stop_and_join();
+        assert!(
+            events.contains(&VoiceEvent::AssistantSaid("hel".to_string())),
+            "the interrupted reply was not recorded: {events:?}"
+        );
+        assert!(
+            sent.lock()
+                .unwrap()
+                .contains(&ClientCommand::CancelResponse),
+            "the response was not cancelled"
+        );
     }
 
     /// A `remain_silent` call is answered with one function call output and nothing else: no
@@ -2489,6 +2624,7 @@ mod tests {
             None,
             false,
             false,
+            false,
         );
         drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
         handle.complete_task("call_9".to_string(), summary.to_string());
@@ -2618,6 +2754,7 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
         };
@@ -2664,6 +2801,7 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
         };
