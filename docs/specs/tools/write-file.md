@@ -442,11 +442,45 @@ is private while it holds bytes bound for a file that may be private. Keeping th
 or an access control list would need privileges this account does not have, and copying each
 attribute would make the write depend on what the file system supports.
 
-**Known cost.** The new file is flushed and renamed, and nothing is synced to disk, so a write is
-not promised to survive a crash of the system or a loss of power. After one, the destination can
-hold its old bytes, or a file without all of the new ones. A write stopped before its rename by a
-crash or by the process being killed leaves the new file in the directory under its own name.
-Syncing would make every approved write wait for the disk.
+**Crash durability.** Where a file at the destination is replaced by a new file, the new file's
+bytes are synced to disk (`fsync`) before the rename, so a name never points at a file whose bytes
+are still only in memory. Once the rename has happened, the directory holding the name is synced
+on Unix, so the rename itself survives. After a crash or a loss of power the destination is
+therefore the complete old file, or no file where there was none, or the complete new file, and
+never a file holding part of either. The directory sync is made after the write has landed: a
+directory that cannot be synced does not fail a write whose file is already whole under its name.
+A failure of the file sync or of the rename fails the write, removes the new file and leaves the
+destination as it was.
+
+These limits hold:
+
+- A crash, or a process killed, before the rename leaves the new file in the directory under its
+  own name, beside the destination. Nothing removes it afterwards. A failure that is reported
+  removes it.
+- A file written in place, as the paragraph above describes, is synced once its bytes are copied
+  in, and the write fails if that sync fails. The copy is not atomic. A crash or a failure part
+  way through it leaves the file, and so every name of it, holding part of the new bytes. For that
+  path complete-old-or-new is not promised, and the new file is not synced before the copy, since
+  it is only the source of the copy.
+- On a host that is not Unix, the new file is synced and renamed over a name that held no file,
+  and every file that is there is written in place, so the limit of the previous item applies to
+  every overwrite. The directory is not synced there, since the standard library gives no handle
+  on one, so a rename can be lost in a crash on such a host and the name then holds what it held
+  before.
+- Whether a sync reaches the medium is the file system's and the device's to keep. A device that
+  reports a sync done while its cache holds the bytes can still lose them.
+- A write that does not go through this clause (the trusted write of the person's own restores and
+  memory) is written in place and is not synced.
+
+The tests stop a staged write at each persistence point (the file sync, the rename, the directory
+sync, the copy in place and its sync) and make the write fail or stop as a crash does, which leaves
+the new file in place. They act on the order of the steps and never on a byte of a body. Every sync
+of a staged write is made through one function that records the point and then syncs, so a
+sync that is removed also removes its point and the tests fail. That the `fsync` call inside the
+function reaches the disk is covered by reasoning only: no test reads back what a sync changes.
+
+**Known cost.** Each approved write waits for a sync of the new file and, on Unix, of its
+directory. A stopped write leaves its new file behind, as said above.
 
 `verified-by: bravebot_agent::workspace::an_endorsed_replacement_lands_whole_and_leaves_no_stage`
 `verified-by: bravebot_agent::workspace::an_endorsed_write_that_fails_part_way_leaves_what_was_there`
@@ -470,3 +504,7 @@ Syncing would make every approved write wait for the disk.
 `verified-by: bravebot_agent::workspace::a_staged_replacement_is_a_new_file_at_the_path`
 `verified-by: bravebot_agent::workspace::a_staged_replacement_does_not_keep_extended_attributes`
 `verified-by: bravebot_agent::turn::an_approved_write_that_could_not_land_is_reported_as_failed_beside_one_that_did`
+`verified-by: bravebot_agent::workspace::durability_tests::a_replacement_syncs_the_file_before_the_rename_and_the_directory_after`
+`verified-by: bravebot_agent::workspace::durability_tests::a_crash_at_each_persistence_point_leaves_the_complete_old_file_or_the_complete_new_one`
+`verified-by: bravebot_agent::workspace::durability_tests::a_file_written_in_place_syncs_after_the_copy_and_a_partial_copy_is_seen_through_every_name`
+`verified-by: bravebot_agent::workspace::durability_tests::a_body_that_fails_before_it_is_whole_reaches_no_persistence_point`
