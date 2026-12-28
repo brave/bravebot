@@ -757,8 +757,8 @@ for a refused refresh, whether its error code is one of the six that end the sig
 request, whether its error code is one of a closed list or is the code of a model not offered. None holds
 text taken from a reply, a request, a
 callback or a settings file. A request to either host that did not succeed reports one
-of the backends spec's failure categories: refused, rate-limited, unavailable, incomplete or a transport
-failure. The rest are these, each saying which it is:
+of the backends spec's failure categories: refused, billing, rate-limited, unavailable, incomplete or a
+transport failure. The rest are these, each saying which it is:
 
 - **Signing in again is the remedy,** and the sentence names `bravebot auth login chatgpt`: not signed in,
   the sign-in has ended, the service refused the token. Not signed in is said where no sign-in is stored and
@@ -840,8 +840,9 @@ beside its category ([BACKEND-37](backends.md#BACKEND-37)), and the failure the 
 fixed name as `account`, which is `null` for a failure that did not come from the account. The value is a
 step of this clause or the refusal chosen above, and no string from a reply is in it. A refusal's status is
 in the diagnosis and in the desktop's `status`, and the wait it asked for is in the diagnosis. The planner
-is told the category and the request count, as for every failure that is neither a transport failure nor
-an incomplete reply that went quiet past the gap ([TURN-13](turns.md#TURN-13)), and not
+is told the category and the request count, as for every failure that is neither a transport failure, an
+incomplete reply that went quiet past the gap, nor a refusal reported in the body of a reply, which also
+gives its kind ([TURN-13](turns.md#TURN-13)), and not
 which failure of the account it was, nor a status or a wait.
 
 Each sentence is a message of the catalog, in English and in French, chosen from the value alone in

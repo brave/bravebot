@@ -7,8 +7,16 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- The app connects to one host the person paired it with, from one class in :session, and to
+         nothing a screen draws. ACCESS_LOCAL_NETWORK is the permission Android 17 and later ask the
+         person for before an app reaches a host on the local network; earlier releases ignore it. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
     <!-- Nothing of a session is kept off the device or backed up: the app holds a transcript in
-         memory only. It asks for no permission, since it makes no connection yet. A change of
+         memory only, and what it keeps is the pairing and the sends not yet answered, in a
+         directory backup and device transfer leave out. It registers no scheme for
+         links, so a link cannot start a pairing: the invitation is typed into the app. A change of
          what the screen is drawn on, such as a turn of the phone or a larger text size, does not
          end the activity, since that would end the session and drop what is being typed. A change
          of language does, since the words are said once and the activity says them again when it

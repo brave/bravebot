@@ -74,7 +74,7 @@ impl pairing::Storage for Bridged<dyn Storage> {
 
 impl link::Connector for Bridged<dyn Connector> {
     fn connect(&self, address: SocketAddr, attempt: link::Attempt) {
-        self.0.connect(address.to_string(), Attempt::wrap(attempt));
+        self.0.connect(address.into(), Attempt::wrap(attempt));
     }
 }
 

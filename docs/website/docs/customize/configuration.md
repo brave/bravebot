@@ -324,7 +324,7 @@ one thing leaves everything else in force:
 | `permissions.deny`, `permissions.ask`, `permissions.additionalDirectories`, `mcp.request` | every file's entries are kept |
 | `run.scrubEnv` | your own file and the file `--settings` names, whose entries are kept together; a project or local file's list is ignored and reported, and the rest of its `run` block is read as before |
 | `permissions.allow` | your own file's entries, the file `--settings` names, and a project's entries you granted |
-| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `attribution`, `webSearch.keyFile`, `webSearch.env` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
+| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `attribution`, `webSearch.keyFile`, `webSearch.env`, `voice` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
 | `references` | your own file and the file `--settings` names; a project or local file's block is ignored and reported, and a later file's block replaces an earlier one's |
 | `run.network` | your own file and the file `--settings` names may set either word; a project or local file may set `closed` and never `open`, and is reported when it tried |
 | `sandbox.network.deniedHosts`, `sandbox.network.onUnlisted: refuse` | every file's entries are kept |
@@ -333,7 +333,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
 | `quarantine.enabled` | your own file alone; every other file naming it is ignored and reported. A managed file's `enabled: true` is read and keeps it on, and its `false` is ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools`, `modelNames` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -394,6 +394,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `planModel` | the model a turn that begins in plan mode runs on ([below](#planmodel)) |
 | `processorModel` | the model an isolated processor runs on ([below](#processormodel)) |
 | `commitMessage.instructions` | the format `/commit-message` follows when none is typed ([below](#commitmessageinstructions)) |
+| `voice.provider`, `voice.endpoint`, `voice.model`, `voice.voice`, `voice.noiseReduction`, `voice.halfDuplex`, `voice.vadMode`, `voice.outputModality`, `voice.inputDevice`, `voice.outputDevice` | the realtime provider, its WebSocket address, its model, the voice, the microphone noise reduction, whether the microphone is withheld while the assistant speaks, whether it answers in audio or text only, and the microphone and speaker to use. Your own file and the file `--settings` names only ([below](#voice-keys)) |
 | `references` | directories outside the project that the planner may consult, each with a name and a description ([below](#references)) |
 | `agent` | the definition every turn of a session is addressed to when `--agent` names none ([below](#agent)) |
 | `effort` | how hard the model is asked to think when nobody has chosen ([below](#effort)) |
@@ -413,6 +414,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `swarmMessagesHeldUnread` | the most messages one task of a swarm may hold unread, 8 by default and at most 64 ([below](#swarmmessagesheldunread)) |
 | `swarmMessageCharacters` | the most characters in one message between a swarm's tasks, 4,000 by default and at most 16,000 ([below](#swarmmessagecharacters)) |
 | `resourcePools` | named pools of slots that tasks of every board share, such as `{"build": 2}` ([below](#resourcepools)) |
+| `modelNames` | names a `spawn_agent` call or a definition may give a model by, each mapped to a model, such as `{"astra": "astra-6.3"}` ([below](#modelnames)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
 | `provider` | an OpenAI-compatible gateway, with any extra request headers it carries ([below](#reaching-an-openai-compatible-gateway)), or an AWS account ([below](providers/bedrock.md#naming-more-than-three-models)). A gateway's token can be named in `env`, stored with `bravebot auth login gateway`, held in a file `options.keyFile` names, or written as `options.apiKey` ([the credential](providers/openai-compatible.md#the-credential)) |
@@ -697,6 +699,47 @@ there.
 no other.** A `.bravebot/settings.json` or `.bravebot/settings.local.json` that names one is ignored and
 reported by `bravebot doctor`, so a repository you cloned cannot choose which file on your machine is
 sent to a host. The value must be an absolute path.
+
+## Voice keys
+
+
+```json
+{ "voice": { "provider": "openai-realtime", "model": "gpt-realtime", "voice": "marin" } }
+```
+
+What `/voice on` and `F7` start. `provider`, `endpoint`, `model` and `voice` are strings, and a blank or non-string value states nothing.
+
+| Key | What it holds | Default |
+|---|---|---|
+| `provider` | the realtime protocol to speak. `openai-realtime` is the only one built; a name that is not a provider is refused when voice starts, and is never replaced by the default | `openai-realtime` |
+| `endpoint` | the WebSocket address of the service. An API key is sent only to the host it belongs to, whichever source named the address | `wss://api.openai.com/v1/realtime` |
+| `model` | the model the service runs | `gpt-realtime` |
+| `voice` | the voice the model speaks with. It must be one the provider has, checked when voice starts, in any case | `alloy` |
+| `noiseReduction` | the noise reduction the service applies to your microphone before it listens: `near_field` (a headset), `far_field` (a laptop microphone across the room) or `off`. It keeps the assistant's own voice from the speakers from being heard as you. Any case; another word is refused when voice starts | `near_field` |
+| `halfDuplex` | `true` stops sending your microphone while the assistant speaks. Use it with speakers and no headphones, when the assistant answers itself. The service then cannot hear you during a reply, so speaking over the assistant does not interrupt it. A string or number states nothing | `false` |
+| `vadMode` | how your turn ends: `server` (the service detects when you stop speaking) or `manual` (push to talk: press `F9` or run `/voice talk` to start speaking and again to send). Any case; another word is refused when voice starts | `server` |
+| `outputModality` | what the model answers with: `audio` (spoken, the default) or `text` (the reply is shown as text and nothing is played). Any case; another word is refused when voice starts. `/voice output text` chooses it for the next start of one session. The audio devices are still opened and your microphone is sent as the other keys decide | `audio` |
+| `inputDevice`, `outputDevice` | The microphone and the speaker to use, by name. A name is matched without regard to case, and part of a name is enough when only one device has it. A name that no device has, or that fits several, ends voice with a message that lists the devices, and the session continues as text. On Linux the value is an ALSA name from `aplay -L`, such as `pulse`. A name that is blank or not a string states nothing. The device is chosen when voice starts, so a change of the system default device is not followed while voice runs. Restart voice to use it | the system default |
+
+The voice model also has a `remain_silent` tool for what it heard needing no reply, such as its own voice. A call to it is answered without a spoken reply.
+
+Each key is settled on its own, strongest first: a choice made in the session with `/voice provider`,
+`/voice model` or `/voice voice`; then the variable `BRAVEBOT_VOICE_PROVIDER`, `BRAVEBOT_VOICE_ENDPOINT`,
+`BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; then this block; then the default. A session choice is
+kept for the rest of the session and written nowhere.
+
+`/voice voices` lists the voices the provider speaks with, `/voice provider` lists the providers, and
+`/voice voice <name>` and `/voice model <name>` choose for the next start. A voice the provider does not
+have is refused with the list. Voice mode that is already running keeps what it started with.
+
+The server events read are those of the GA Realtime API (`response.output_audio.delta` and the
+matching transcript and done events), the same shape the session update sends. The beta names are not read.
+
+**The block is read from `~/.bravebot/settings.json` and from the file `--settings` names, and from no
+other.** The endpoint decides where your API key is sent and the model hears your microphone, so a
+`.bravebot/settings.json` or `.bravebot/settings.local.json` that names the block is ignored and reported
+by `bravebot doctor`. Where the file `--settings` names states only some keys, the others keep your own
+file's values.
 
 ## Planning, reference and effort keys
 
@@ -1012,6 +1055,21 @@ waiting task holds back no task that names another pool or none. The slot goes b
 delegate ends for any reason. A task waiting when its turn is stopped never starts, and an unknown
 pool name refuses the whole board. A pool grants no permission and does not lift
 [`maxRunningDelegates`](#maxrunningdelegates) or a dependency.
+
+### `modelNames`
+
+```json
+{ "modelNames": { "astra": "astra-6.3", "cheap": "haiku" } }
+```
+
+Maps names to models. A [`spawn_agent`](../reference/tools.md#spawn_agent) call's `model` may give
+`opus`, `sonnet`, `haiku`, a key of this map, or a model a loaded definition names, and is refused
+any other name. A key also resolves to its model in a definition's `model:`, `--model`, `/advisor`
+and the `advisorModel`, `fallbackModel`, `summaryModel`, `processorModel` and `planModel` settings.
+The [`model`](#model) setting is not read through this map. Each name and model is a string that is
+not blank, and an entry that is not is dropped. Only your own file and the file `--settings` names
+are read for it, and a project or local file that names it is ignored and reported, since a
+checkout's file would otherwise choose where a delegate's requests go.
 
 ### `deferMcpToolsAbove`
 
@@ -1942,8 +2000,7 @@ only; a project or local file that sets it is ignored and reported by `bravebot 
 { "keybindings": { "stash": "alt-s", "scroller": "alt-o" } }
 ```
 
-Sixteen actions can be moved and nothing else can (fifteen on Windows, which has no `suspend`). A chord is spelled `ctrl-x`, `alt-o` or `ctrl+x`:
-
+Seventeen actions can be moved and nothing else can (sixteen on Windows, which has no `suspend`). A chord is spelled `ctrl-x`, `alt-o` or `ctrl+x`:
 | Action | Default | What it does |
 |---|---|---|
 | `background` | `ctrl-b` | move the command a turn is waiting on to the background |
@@ -1962,6 +2019,7 @@ Sixteen actions can be moved and nothing else can (fifteen on Windows, which has
 | `suspend` | `ctrl-z` | suspend the session to the shell ([Interactive mode](../using/interactive-mode.md#suspending-to-the-shell)) |
 | `undo` | `ctrl-_` | put back the last edit to the line ([Interactive mode](../using/interactive-mode.md#undoing-an-edit)) |
 | `enhance` | `ctrl-p` | rewrite the line to be more specific ([Interactive mode](../using/interactive-mode.md#enhancing-a-prompt)) |
+| `panes` | `alt-p` | move focus between the prompt and the panes of the bots layout |
 
 **A chord has to carry Ctrl or Alt.** Every unmodified key is already answered (a character is typed,
 Enter sends, Escape clears, Tab takes what is offered, the arrows move), so handing one to an action
@@ -1973,13 +2031,12 @@ are not rebindable.
 answers, leaves that action on its default. So does one two actions both asked for: both fall back
 rather than one winning, since which won would come down to the order the file was read in. Two
 actions *trading* chords is not a conflict and both get what they asked for. `scope`, `undo`,
-`suspend` and `enhance` are among the newest of the sixteen, so a file that already gave `ctrl-n`, `ctrl-_`, `ctrl-z` or `ctrl-p` to
+`suspend` and `enhance` are among the newest of the seventeen, so a file that already gave `ctrl-n`, `ctrl-_`, `ctrl-z` or `ctrl-p` to
 another action now asks for a chord the new action stands on, and that action is back on its default
 until the file moves `scope`, `undo`, `suspend` or `enhance` as well. `outputs` is newer still and
 stands on `alt-l`, so a file that gave `alt-l` to another action has that action back on its default
 until the file moves `outputs` too. `todos` is as new and stands on `alt-a`, so a file that gave `alt-a`
 to another action has that action back on its default until the file moves `todos` too. `peek` is as new and stands on `alt-v`, so a file that gave `alt-v` to another action has that action back on its default until the file moves `peek` too.
-
 The block layers per action the way `env` does, so a project file moving one action says nothing about
 the others. See [Interactive mode](../using/interactive-mode.md) for what the keys do.
 

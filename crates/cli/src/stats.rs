@@ -31,6 +31,9 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     if args.first().map(String::as_str) == Some("compare") {
         return crate::compare::command(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("confirm") {
+        return crate::confirm::command(&args[1..]);
+    }
     let Some(request) = read(args) else {
         return fail(Ending::Argument, t!(stats_usage));
     };

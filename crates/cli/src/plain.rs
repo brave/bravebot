@@ -222,6 +222,22 @@ fn server_prompts_said(session: Option<&bravebot_agent::mcp::Session>) -> Vec<St
     said
 }
 
+/// The line a one-shot run or a run reading lines says on stderr when the model it is about to ask
+/// for has a row in the shipped retirement schedule ([BACKEND-80](../../../docs/specs/backends.md#BACKEND-80)):
+/// `None` where `config` holds no row for `model`.
+///
+/// Said after the model in force is known, never before: the lookup is against the name the turn
+/// actually resolved to, not against a flag or a default that a later step could still change.
+pub(crate) fn scheduled_retirement_line(config: &Config, model: &str) -> Option<String> {
+    config.scheduled_retirement(model).map(|row| {
+        t!(
+            cli_notice,
+            notice = bravebot_agent::report::scheduled_retirement_notice(&row)
+        )
+        .to_string()
+    })
+}
+
 /// The prompt line, the answers, what is said beside the work, and where a background session's
 /// turns are kept.
 type Streams = (

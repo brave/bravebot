@@ -15,8 +15,9 @@ use gix_object::tree::EntryKind;
 use super::config::parse_config;
 use super::diff::family;
 use super::out::{Out, in_scope, join};
-use super::survey::{present, read_if_present};
+use super::survey::{present, read_beneath, read_if_present};
 use super::{Declined, Repository};
+use bravebot_sandbox::beneath::{Kind as Listing, Listed};
 
 const FLAG_ASSUME_VALID: u16 = 0x8000;
 pub(super) const FLAG_EXTENDED: u16 = 0x4000;
@@ -61,6 +62,24 @@ impl Stat {
             uid: meta.uid(),
             gid: meta.gid(),
             size: meta.len() as u32,
+        }
+    }
+
+    /// [`Stat::of`] for what `statat` answered, for an entry that cannot be opened, such as a link.
+    #[cfg(unix)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the index keeps the low 32 bits of each field, as `Stat::of` does"
+    )]
+    pub(super) fn of_stat(found: &rustix::fs::Stat) -> Stat {
+        Stat {
+            ctime: (found.st_ctime as u32, found.st_ctime_nsec as u32),
+            mtime: (found.st_mtime as u32, found.st_mtime_nsec as u32),
+            ino: found.st_ino as u32,
+            uid: found.st_uid,
+            gid: found.st_gid,
+            size: found.st_size as u32,
         }
     }
 
@@ -316,7 +335,7 @@ impl Settings {
             &["config", "config.worktree"]
         };
         for name in names {
-            let Some(bytes) = read_if_present(&git_dir.join(name))? else {
+            let Some(bytes) = read_if_present(git_dir, name)? else {
                 continue;
             };
             let entries = parse_config(&bytes).ok_or(Declined::Format)?;
@@ -492,7 +511,7 @@ impl Walk<'_> {
         let full = self.root.join(path);
         match std::fs::symlink_metadata(&full) {
             Ok(meta) if meta.file_type().is_file() => {
-                let mut file = open_as_seen(&full, &meta)?.ok_or(Declined::Unreadable)?;
+                let mut file = open_as_seen(self.root, path, &meta)?.ok_or(Declined::Unreadable)?;
                 let mut bytes = Vec::new();
                 std::io::Read::read_to_end(&mut file, &mut bytes)
                     .map_err(|_| Declined::Unreadable)?;
@@ -555,17 +574,24 @@ impl Walk<'_> {
         ignored_above: bool,
         probe: bool,
     ) -> Result<bool, Declined> {
-        let listing = match std::fs::read_dir(self.root.join(dir)) {
+        #[cfg(test)]
+        before_listing(dir);
+        // Listed beneath a descriptor held on the working tree, one name at a time with no link
+        // followed, so a directory replaced by a link after its parent listed it as a directory is
+        // declined as a link rather than listed wherever the link points (GIT-8).
+        let listing = match Listed::beneath(self.root, Path::new(dir)) {
             Ok(listing) => listing,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(_) => return Err(Declined::Unreadable),
+            // A refused open is told apart as a link by looking at the name without following it;
+            // nothing is opened through it.
+            Err(_) => {
+                return match std::fs::symlink_metadata(self.root.join(dir)) {
+                    Ok(meta) if meta.file_type().is_symlink() => Err(Declined::Linked),
+                    _ => Err(Declined::Unreadable),
+                };
+            }
         };
-        let mut children = Vec::new();
-        for entry in listing {
-            let entry = entry.map_err(|_| Declined::Unreadable)?;
-            let kind = entry.file_type().map_err(|_| Declined::Unreadable)?;
-            children.push((entry.file_name(), kind));
-        }
+        let mut children = listing.entries().map_err(|_| Declined::Unreadable)?;
         children.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, kind) in children {
             let Some(name) = name.to_str() else {
@@ -582,7 +608,7 @@ impl Walk<'_> {
             let withheld = (out.withheld)(&child);
             let key = self.key(child.as_bytes());
             if self.mode == Untracked::No {
-                if !withheld && kind.is_dir() && self.tracked_dirs.contains(&key) {
+                if !withheld && kind == Listing::Directory && self.tracked_dirs.contains(&key) {
                     let ignored = ignored_above || self.ignored(&child, true);
                     self.dir(out, &child, ignored, false)?;
                 }
@@ -592,7 +618,7 @@ impl Walk<'_> {
                 out.withheld_any = true;
                 continue;
             }
-            if kind.is_dir() {
+            if kind == Listing::Directory {
                 if !probe && self.tracked.contains(&key) {
                     continue;
                 }
@@ -623,7 +649,7 @@ impl Walk<'_> {
                 }
             } else {
                 // Git lists no fifo, socket or device.
-                if !kind.is_file() && !kind.is_symlink() {
+                if !matches!(kind, Listing::File | Listing::Link) {
                     continue;
                 }
                 if !probe && self.tracked.contains(&key) {
@@ -804,7 +830,7 @@ impl Compare<'_> {
         if self.settings.autocrlf || self.attributes.converts(path, self.case) {
             return Ok(Some(Worktree::NotCompared));
         }
-        let Some(mut file) = open_as_seen(&full, &meta)? else {
+        let Some(mut file) = open_as_seen(self.root, path, &meta)? else {
             return Ok(Some(Worktree::NotCompared));
         };
         Ok(hash_blob(&mut file, meta.len(), out)?.map(|id| {
@@ -940,21 +966,68 @@ fn is_repository(dir: &Path) -> bool {
     }
 }
 
-/// Open the file `seen` describes, or `None` if what stands there now is another file: one
-/// swapped for a link since it was looked at would otherwise be read wherever the link points, and
-/// one swapped for a fifo would hold the open until a writer came.
-fn open_as_seen(full: &Path, seen: &std::fs::Metadata) -> Result<Option<std::fs::File>, Declined> {
+/// The hook [`hold_listings`] sets, called with each directory a walk is about to list.
+#[cfg(test)]
+type ListingHook = Box<dyn Fn(&str)>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_LISTING: std::cell::RefCell<Option<ListingHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run the hook [`hold_listings`] set with the directory a walk of the working tree or of `.git`
+/// is about to list, after its parent listed it and before it is opened.
+#[cfg(test)]
+pub(super) fn before_listing(dir: &str) {
+    BEFORE_LISTING.with(|hook| {
+        if let Some(hook) = hook.borrow().as_ref() {
+            hook(dir);
+        }
+    });
+}
+
+/// Makes the status walk on this thread call `hook` with each directory before it lists it, until
+/// the returned value is dropped.
+///
+/// Only the Unix tests that swap a directory for a link use it, so it is not built elsewhere.
+#[cfg(all(test, unix))]
+pub(crate) fn hold_listings(hook: impl Fn(&str) + 'static) -> HeldListings {
+    BEFORE_LISTING.with(|held| *held.borrow_mut() = Some(Box::new(hook)));
+    HeldListings
+}
+
+/// What [`hold_listings`] returns.
+#[cfg(all(test, unix))]
+pub(crate) struct HeldListings;
+
+#[cfg(all(test, unix))]
+impl Drop for HeldListings {
+    fn drop(&mut self) {
+        BEFORE_LISTING.with(|held| *held.borrow_mut() = None);
+    }
+}
+
+/// Open the file `seen` describes at `path` beneath `root`, or `None` if what stands there now is
+/// another file: one swapped for a link since it was looked at, or reached through a directory on
+/// the way swapped for a link, would otherwise be read wherever the link points, and one swapped
+/// for a fifo would hold the open until a writer came. On Unix the open is made beneath a
+/// descriptor held on `root` and follows no link on the way or at the name; elsewhere it is made by
+/// path.
+fn open_as_seen(
+    root: &Path,
+    path: &str,
+    seen: &std::fs::Metadata,
+) -> Result<Option<std::fs::File>, Declined> {
     #[cfg(unix)]
     {
-        use rustix::fs::{Mode, OFlags};
+        use bravebot_sandbox::beneath::Refused;
         use std::os::unix::fs::MetadataExt;
-        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        let file = match rustix::fs::open(full, flags, Mode::empty()) {
-            Ok(fd) => std::fs::File::from(fd),
-            Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOENT) => return Ok(None),
-            Err(_) => return Err(Declined::Unreadable),
+        let (file, opened) = match bravebot_sandbox::beneath::open(root, Path::new(path)) {
+            Ok(found) => found,
+            Err(Refused::Linked | Refused::Missing | Refused::NotNormal) => return Ok(None),
+            Err(Refused::Unreadable(_)) => return Err(Declined::Unreadable),
         };
-        let opened = file.metadata().map_err(|_| Declined::Unreadable)?;
         if !opened.is_file() || (opened.dev(), opened.ino()) != (seen.dev(), seen.ino()) {
             return Ok(None);
         }
@@ -963,7 +1036,7 @@ fn open_as_seen(full: &Path, seen: &std::fs::Metadata) -> Result<Option<std::fs:
     #[cfg(not(unix))]
     {
         let _ = seen;
-        std::fs::File::open(full)
+        std::fs::File::open(root.join(path))
             .map(Some)
             .map_err(|_| Declined::Unreadable)
     }
@@ -978,15 +1051,11 @@ struct Tracked {
 /// The entries of the repository's index and when it was last written, or none where there is no
 /// index file.
 fn read_index(repo: &Repository) -> Result<(Vec<IndexEntry>, (u32, u32)), Declined> {
-    let index_file = repo.admin.join("index");
-    match std::fs::symlink_metadata(&index_file) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(Declined::Linked),
-        Ok(meta) => {
-            let bytes = std::fs::read(&index_file).map_err(|_| Declined::Unreadable)?;
-            Ok((parse_index(&bytes)?, modified(&meta)))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Vec::new(), (0, 0))),
-        Err(_) => Err(Declined::Unreadable),
+    // Read through a descriptor held on the directory, so an index replaced with a link after the
+    // survey checked it is declined rather than followed (GIT-8).
+    match read_beneath(&repo.admin, "index")? {
+        Some((bytes, meta)) => Ok((parse_index(&bytes)?, modified(&meta))),
+        None => Ok((Vec::new(), (0, 0))),
     }
 }
 
@@ -1149,7 +1218,7 @@ pub(super) fn answer(
             at += slash + 1;
         }
     }
-    if let Some(bytes) = read_if_present(&git_dir.join("info").join("exclude"))? {
+    if let Some(bytes) = read_if_present(git_dir, "info/exclude")? {
         walk.ignore.add_patterns_buffer(
             &bytes,
             git_dir.join("info").join("exclude"),
@@ -1157,7 +1226,7 @@ pub(super) fn answer(
             gix_ignore::search::Ignore::default(),
         );
     }
-    if let Some(bytes) = read_if_present(&git_dir.join("info").join("attributes"))? {
+    if let Some(bytes) = read_if_present(git_dir, "info/attributes")? {
         walk.attributes.add_patterns("", &bytes);
     }
     walk.dir(out, "", false, false)?;
@@ -1319,4 +1388,45 @@ pub(super) fn answer(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::open_as_seen;
+
+    /// Fails where the file is opened by its full path with `O_NOFOLLOW` alone, as `open_as_seen`
+    /// did: a directory on the way swapped for a link is followed by the `symlink_metadata` the
+    /// status takes and by the open alike, so the two agree on the outside file and its bytes are
+    /// read and hashed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_working_tree_file_behind_a_directory_swapped_for_a_link_is_not_read() {
+        let base = crate::testutil::scratch_dir("status-open-as-seen-swap");
+        std::fs::remove_dir_all(&base).ok();
+        let root = base.join("root");
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir_all(root.join("dir")).expect("root");
+        std::fs::create_dir_all(&elsewhere).expect("elsewhere");
+        std::fs::write(root.join("dir/file.txt"), "inside").expect("inside");
+        std::fs::write(elsewhere.join("file.txt"), "outside").expect("outside");
+
+        let seen = std::fs::symlink_metadata(root.join("dir/file.txt")).expect("seen");
+        let mut file = open_as_seen(&root, "dir/file.txt", &seen)
+            .expect("open")
+            .expect("the file the status looked at is opened");
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut file, &mut text).expect("read");
+        assert_eq!(text, "inside");
+
+        std::fs::rename(root.join("dir"), base.join("moved")).expect("move");
+        std::os::unix::fs::symlink(&elsewhere, root.join("dir")).expect("link");
+        let seen = std::fs::symlink_metadata(root.join("dir/file.txt")).expect("seen");
+        assert!(
+            open_as_seen(&root, "dir/file.txt", &seen)
+                .expect("open")
+                .is_none(),
+            "a file behind a directory swapped for a link was opened"
+        );
+        std::fs::remove_dir_all(&base).ok();
+    }
 }

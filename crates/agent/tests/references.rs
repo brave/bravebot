@@ -643,3 +643,138 @@ fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
         "a delegate was told how the session learns a link: {body}"
     );
 }
+
+/// PANEL-18. A pull request a command created in one turn is the session's link when the first call
+/// of a later turn names it, and the wait rides in the decisions of the turn that created it.
+///
+/// The regressions it rejects: a wait kept in per-turn state, which the second turn never sees (the
+/// link stays empty); a wait that a turn naming nothing drops, so a
+/// third turn links nothing; a wait that outlives a link the record already holds; a wait honoured
+/// by a front end that keeps no links; and a wait satisfied by an item of the other kind.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scripted session, with a turn for each way a wait for a link ends or is kept"
+)]
+#[test]
+fn a_pull_request_created_in_one_turn_is_linked_by_a_later_turns_command() {
+    use bravebot_agent::links::HeldLinks;
+    use bravebot_agent::turn::Decisions;
+
+    let scratch = Scratch::new("references-later-turn");
+    let stub = scratch.path.join("gh");
+    std::fs::write(&stub, "#!/bin/sh\nexit 0\n").expect("write the stub");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+            .expect("make the stub executable");
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    // One turn: the planner runs each of `commands` in order, then answers.
+    let turn = |task: Task, commands: &[&str]| -> Decisions {
+        let mut replies: Vec<String> = commands
+            .iter()
+            .map(|command| {
+                tool_request(
+                    "run",
+                    &json!({"command": command, "directory": "."}).to_string(),
+                )
+            })
+            .collect();
+        replies.push(reply_with("done"));
+        let (endpoint, _received) = serve_sequence(replies);
+        let completed = bravebot_agent::turn::resume(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut bravebot_agent::Conversation::new(),
+            &mut mock_model::answers::Answers::new(bravebot_agent::RunDecision::approve_always()),
+            &mut bravebot_agent::IgnoreReports,
+            &mut RecordingSink::new(),
+            mock_model::trust_of(&workspace, false),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        );
+        completed.outcome.expect("the turn runs");
+        completed.decisions
+    };
+    let task = || {
+        Task::new("look at the pull request")
+            .keeping_links(true)
+            .with_default_repository("brave", "bravebot")
+    };
+    let links = |decisions: &Decisions| {
+        decisions
+            .links
+            .iter()
+            .map(|set| (set.kind, set.url.clone(), set.inferred))
+            .collect::<Vec<_>>()
+    };
+
+    // Turn 1 creates the pull request and names no number.
+    let first = turn(task(), &["./gh pr create --title x"]);
+    assert!(links(&first).is_empty(), "{:?}", links(&first));
+    assert_eq!(first.awaited_link, Some(LinkKind::PullRequest));
+
+    // Turn 2 starts from what turn 1 ended with and names the number.
+    let second = turn(
+        task().with_awaited_link(first.awaited_link),
+        &["./gh pr view 4376"],
+    );
+    assert_eq!(
+        links(&second),
+        [(
+            LinkKind::PullRequest,
+            "https://github.com/brave/bravebot/pull/4376".to_string(),
+            true
+        )]
+    );
+    assert_eq!(second.awaited_link, None, "the wait outlived the link");
+
+    // A turn that names nothing keeps the wait, and a later one still links.
+    let quiet = turn(task().with_awaited_link(first.awaited_link), &[]);
+    assert!(links(&quiet).is_empty());
+    assert_eq!(quiet.awaited_link, Some(LinkKind::PullRequest));
+    let third = turn(
+        task().with_awaited_link(quiet.awaited_link),
+        &["./gh pr checks 4377"],
+    );
+    assert_eq!(links(&third).len(), 1, "{:?}", links(&third));
+
+    // An item of the other kind is not the one created.
+    let other = turn(
+        task().with_awaited_link(first.awaited_link),
+        &["./gh issue view 9"],
+    );
+    assert!(links(&other).is_empty(), "{:?}", links(&other));
+    assert_eq!(other.awaited_link, Some(LinkKind::PullRequest));
+
+    // A record that already holds a pull request link is not given a second one.
+    let held = turn(
+        task()
+            .with_held_links(HeldLinks {
+                issue: false,
+                pull_request: true,
+            })
+            .with_awaited_link(first.awaited_link),
+        &["./gh pr view 4376"],
+    );
+    assert!(links(&held).is_empty(), "{:?}", links(&held));
+
+    // A front end that keeps no links infers none.
+    let unkept = turn(
+        Task::new("look")
+            .with_default_repository("brave", "bravebot")
+            .with_awaited_link(first.awaited_link),
+        &["./gh pr view 4376"],
+    );
+    assert!(links(&unkept).is_empty(), "{:?}", links(&unkept));
+    assert_eq!(
+        unkept.awaited_link, None,
+        "a front end that keeps no links waits for nothing"
+    );
+}

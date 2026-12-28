@@ -288,6 +288,26 @@ class CardKindsTest {
         assertTrue(open.answers.yesEnabled)
     }
 
+    /**
+     * The trust card draws its two buttons only where it is answerable, and every state in which it is
+     * draws the directory and what each answer does, so the buttons never stand without them. Where
+     * the presenter offers no answer the directory and the words are drawn and the buttons are not,
+     * so there is no control that does anything before the directory is shown ([TRUST-23]).
+     */
+    @Test
+    fun theTrustCardsButtonsNeverStandWithoutTheDirectoryAndWhatEachAnswerDoes() {
+        val trust = TrustCard(outside("/work"), null, null)
+        val shown = listOf(c("/work"), "label:TRUST_YES_EXPLAINED", "label:TRUST_NO_EXPLAINED")
+        for (offered in listOf(true, false)) {
+            val state = cardOf(
+                ScreenCard(1uL, null, CardBody.Trust(trust), BoundAnswers(offered, offered, false, offered)),
+                said,
+            )
+            assertEquals("offered=$offered", offered, state.answerable)
+            assertTrue("offered=$offered", state.words().containsAll(shown))
+        }
+    }
+
     /** The startup question has no request, says what a yes keeps, and what each answer means. */
     @Test
     fun theTrustQuestionSaysWhichDirectoryWhatIsKeptAndWhatEachAnswerMeans() {

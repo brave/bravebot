@@ -812,7 +812,21 @@ impl Bridge {
             "bot.define" => crate::definitions::make(request),
             "bot.list" => crate::bots::list(request),
             "bot.replace" => crate::bots::replace(request),
-            "bot.migrate" => crate::definitions::migrate(request),
+            "bot.make" => crate::bots::make(request),
+            "bot.edit" => crate::bots::edit(request),
+            "bot.set_model" => crate::bots::set_model(request),
+            "bot.ensure_home" => crate::bots::ensure_home(request),
+            "bot.archive" => crate::bots::archive(request),
+            "bot.restore" => crate::bots::restore(request),
+            "bot.delete" => crate::bots::delete(request),
+            "bot.record_conversation" => crate::bots::record_conversation(request),
+            "bot.record_archived" => crate::bots::record_archived(request),
+            "bot.release_session" => crate::bots::release_session(request),
+            "bot.forget_conversation" => crate::bots::forget_conversation(request),
+            "bot.migrate" => crate::bots::migrate(request),
+            "bot.owes_carry_over" => crate::bots::owes_carry_over(request),
+            "bot.consolidation_turn" => crate::bots::consolidation_turn(request),
+            "bot.works_in" => crate::bots::works_in(request),
             "bot.redefine" => crate::definitions::remake(request),
             "bot.servers.read" => crate::definitions::servers_read(request),
             "bot.servers.write" => crate::definitions::servers_write(request),
@@ -3224,6 +3238,14 @@ impl Bridge {
         let open = ready_session(&self.open, &handle)?;
 
         let state = Arc::clone(&open.state);
+        // Owned copies of the goal's condition and latest reason, taken before the request so that
+        // what crosses is what the chat held when the person asked (SESSION-34, GOAL-7). The slot
+        // is only read.
+        let snapshot = open
+            .goal
+            .lock()
+            .ok()
+            .and_then(|slot| bravebot_agent::aside::GoalSnapshot::of(slot.running.as_ref()));
         // Taken here, on the thread that holds the state, because a conversation is not `Clone`
         // and what crosses to the worker is the request and not the exchange.
         let (asking, account, trust) = {
@@ -3261,7 +3283,8 @@ impl Bridge {
                 |_written| {},
                 &cancel,
             );
-            let (event, tokens) = crate::handoff::settle(done, &goal, cancel.is_cancelled());
+            let (event, tokens) =
+                crate::handoff::settle(done, &goal, snapshot.as_ref(), cancel.is_cancelled());
             // Charged as the terminal charges an aside: the request was made and spent what it
             // spent, whether or not the brief is offered.
             if tokens > 0
@@ -6737,6 +6760,7 @@ fn work(work: Work) {
     if let Some(stored) = state.handle.as_ref() {
         task = task.with_injected_facts(stored.injected_facts().clone());
         task = task.with_loaded_tools(stored.loaded_tools().to_vec());
+        task = task.with_awaited_link(stored.awaited_link());
     }
     for file in &files {
         task = task.with_file(file);
@@ -6848,6 +6872,7 @@ fn work(work: Work) {
         completed.decisions.loaded_tools.clone(),
     );
     keep_the_links_of(&mut state, &project, &mut completed);
+    keep_the_awaited_link_of(&mut state, &project, completed.decisions.awaited_link);
     state.answers.adopt(completed.decisions);
     let outcome = completed.outcome;
 
@@ -7498,8 +7523,9 @@ impl bravebot_agent::servers::Asker for FollowingTheMode<'_> {
 /// are `null` otherwise. `chosen` is the model that was asked for, which decides one category below.
 ///
 /// `failureMessage` is the agent's own failure line for a request that did not get through, for a
-/// reply that went quiet past the gap, for a reply that reached its output limit, and for a
-/// configured gateway's 404, from the one
+/// reply that went quiet past the gap, for a reply that reached its output limit, for a
+/// configured gateway's 404, for an account with no credit or at its spending limit and for a
+/// refusal reported in the body of a reply, from the one
 /// function the terminal's line is made by ([`bravebot_session::sessions::failure_words`]), so the
 /// window says the cause, the figure, the setting and the next step in the same words and keeps no
 /// table of them (BACKEND-37). It is joined into one sentence, as the card says a failure, and is
@@ -7553,7 +7579,7 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
         // one-shot run sets (TURN-14), which the bridge never sets, and a stop is what it would be:
         // the ending says `Stopped`.
         TurnError::Cancelled { .. } | TurnError::LimitReached(_) => "cancelled",
-        TurnError::Precommit(_) => "precommit",
+        TurnError::Precommit(_) | TurnError::AnswerRefused => "precommit",
         TurnError::Workspace(_) | TurnError::Named { .. } => "workspace",
         TurnError::Chat(_) => "chat",
         // Only a manifest run fails this way, and `crate::manifest` reports the cause inside
@@ -7593,14 +7619,18 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
 
 /// Whether the window is sent the agent's line for a failure, chosen by its closed category and
 /// cause: a request that did not get through, a reply that went quiet past the gap, a reply
-/// that reached its output limit, and a configured gateway's 404, which has no endpoint for the
-/// model and account.
+/// that reached its output limit, a configured gateway's 404, which has no endpoint for the
+/// model and account, an account with no credit or at its spending limit, and a refusal the service
+/// reported in the body of a reply, whose kind only that line says.
 fn says_the_agents_line(diagnosis: bravebot_agent::Diagnosis) -> bool {
     matches!(
         diagnosis.category,
-        bravebot_agent::Category::Transport | bravebot_agent::Category::TooLong
+        bravebot_agent::Category::Transport
+            | bravebot_agent::Category::TooLong
+            | bravebot_agent::Category::Billing
     ) || bravebot_session::sessions::went_quiet_past_the_gap(diagnosis)
         || bravebot_session::sessions::names_no_endpoint_at_the_gateway(diagnosis)
+        || diagnosis.in_reply.is_some()
 }
 
 /// The terminal's words as the window draws them, and the words they write between backticks. The
@@ -7636,6 +7666,21 @@ fn keep_the_links_of(
     let links = std::mem::take(&mut completed.decisions.links);
     if !links.is_empty() {
         state.handle_or_begin(project).apply_links(&links);
+    }
+}
+
+/// Keep the kind of item a command created that no call has named yet on the session's record, so
+/// the first call of any later turn that names one sets the link (PANEL-18). Whatever the turn's
+/// ending. A session that has no record and waits for nothing opens none.
+fn keep_the_awaited_link_of(
+    state: &mut State,
+    project: &Path,
+    awaited: Option<bravebot_agent::links::LinkKind>,
+) {
+    if let Some(stored) = state.handle.as_mut() {
+        stored.set_awaited_link(awaited);
+    } else if awaited.is_some() {
+        state.handle_or_begin(project).set_awaited_link(awaited);
     }
 }
 

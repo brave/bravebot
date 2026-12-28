@@ -3751,8 +3751,10 @@ def test_every_lane_prompt_composes():
                 return name, f"{left.group(0)} was never filled in"
             if "crates/" not in text and "docs/specs/" not in text:
                 return name, "it names no place to start from"
-            if "Untrusted content never enters" not in text:
+            if "In a session with quarantine on, untrusted content never enters" not in " ".join(text.split()):
                 return name, "the rule is not stated in it"
+            if "turned it off in their own home settings" not in " ".join(text.split()):
+                return name, "the person's own quarantine-off exception is not stated in it"
             if "Write JSON to" not in text:
                 return name, "it does not say what to return"
         return None, ""

@@ -187,8 +187,10 @@ pub(super) fn refuse_misleading_names(
 /// host of when the link is followed (TRUST-18). It is decided from the text of each target, read
 /// one link at a time before any call follows it.
 ///
-/// Says where an operation goes now, not where it goes when it happens; the window between the
-/// two is a known cost against the clause this serves.
+/// Says where an operation goes now, not where it goes when it happens. A caller that reads,
+/// writes or removes at the answer opens it with [`bravebot_sandbox::beneath`], so on Unix a directory on
+/// the way replaced by a link since the answer is refused rather than followed; elsewhere it is
+/// followed (TRUST-10, Known costs).
 pub(crate) fn destination(path: &Path) -> Option<PathBuf> {
     if leads_to_a_network_path(path) {
         return None;

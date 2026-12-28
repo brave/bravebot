@@ -317,6 +317,7 @@ impl<'a> OllamaChatClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 
@@ -460,6 +461,7 @@ impl<'a> OllamaChatClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 }

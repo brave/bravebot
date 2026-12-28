@@ -45,6 +45,9 @@ pub enum Action {
     /// Write the prompt somewhere with room to think. Needs the terminal, which the loop hands
     /// over to the editor and takes back afterwards.
     Edit,
+    /// Write the selected bot's memory. Needs the terminal, which the loop hands over to the
+    /// editor and takes back afterwards.
+    EditMemory(crate::memory_view::Shown),
     /// Stop the process and hand the terminal to the shell until it is continued (INPUT-47). Needs
     /// the terminal, which the loop gives back before the stop and takes again after it.
     #[cfg(unix)]
@@ -87,12 +90,15 @@ pub enum Action {
     /// Say whether crash reports are on and what holds them off, or save the person's own choice
     /// for the next start. Empty says.
     CrashReports(String),
-    /// Toggle or control live voice-to-voice mode (`/voice [on | off | mute | status]`).
+    /// Toggle or control live voice-to-voice mode
+    /// (`/voice [on | off | mute | status | provider | model | voice | voices]`).
     Voice(String),
     /// Toggle live voice-to-voice mode via hotkey (`Alt+R`).
     ToggleVoice,
     /// Toggle microphone mute while voice mode is active (`Alt+M`).
     ToggleVoiceMute,
+    /// Start or end a push-to-talk turn while voice mode is active (`F9`).
+    ToggleVoiceTalk,
     /// Ask how the box should edit. Needs the terminal, so the loop runs it.
     ChooseEditing,
     /// Open another directory. Needs the workspace and the trust map, which the loop owns.
@@ -233,6 +239,7 @@ pub enum Action {
     /// the audit, which the loop owns, and carries the argument unparsed for the same reason as
     /// `Rewind`.
     Hunks(String),
+    Layout(crate::layout::Layout),
     Quit,
 }
 
@@ -405,7 +412,10 @@ pub(super) fn stops_a_command(session: &Session, key: KeyEvent) -> bool {
         && !session.peeking()
         && session.picking().is_none()
         && !session.menu_open()
-        && (is_ctrl_c(key) || (is_escape(session, key) && !session.holds_a_selection()))
+        && (is_ctrl_c(key)
+            || (is_escape(session, key)
+                && !session.holds_a_selection()
+                && !session.panes_have_the_keys()))
 }
 
 /// Whether a press is Escape, in either spelling the box's style answers.
@@ -1134,8 +1144,21 @@ fn peek_key(session: &mut Session, key: KeyEvent) -> Action {
 ///
 /// A mode owns every key before anything edits the line: while a picker is open, a delegate is
 /// being watched, the scroller is open or a history search is, there is no line being edited, and a
-/// letter belongs to the mode rather than to a box nobody can see. Checked in that order.
+/// letter belongs to the mode rather than to a box nobody can see. Checked in that order, and then
+/// the open layout's claim.
 pub(super) fn claimed_by_a_mode(session: &mut Session, key: KeyEvent) -> Option<Action> {
+    claimed_with_the_sessions_map(session, key, None)
+}
+
+/// [`claimed_by_a_mode`] when the caller holds the map the open turn is using.
+///
+/// The memory pane asks that map. The event loop passes it on every key. A caller that has none
+/// leaves the copy already on the session.
+pub(super) fn claimed_with_the_sessions_map(
+    session: &mut Session,
+    key: KeyEvent,
+    sessions_map: Option<&bravebot_core::trust::TrustStore>,
+) -> Option<Action> {
     // The menu a right click opened is over everything else, the scroller included.
     if session.menu_open() {
         return Some(menu_key(session, key));
@@ -1166,10 +1189,18 @@ pub(super) fn claimed_by_a_mode(session: &mut Session, key: KeyEvent) -> Option<
     if session.scrolling() {
         return Some(scroller_key(session, key));
     }
+    // Before the pane reads it. The loop also copies the map between frames; a key is the
+    // moment the pane asks, so the copy has to be here as well.
+    if let Some(trust) = sessions_map {
+        session.note_the_sessions_map(trust.clone());
+    }
     if session.searching_history() {
         return Some(history_search_key(session, key));
     }
-    board_key(session, key)
+    if let Some(action) = board_key(session, key) {
+        return Some(action);
+    }
+    session.interface_layout().claims_key(session, key)
 }
 
 pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> {
@@ -1277,12 +1308,21 @@ pub(super) fn board_key(session: &mut Session, key: KeyEvent) -> Option<Action> 
 ///
 /// Separated from the loop so it can be tested without a terminal.
 pub fn handle_key(session: &mut Session, key: KeyEvent) -> Action {
+    handle_key_with_the_sessions_map(session, key, None)
+}
+
+/// [`handle_key`] when the caller holds the map the open turn is using.
+pub fn handle_key_with_the_sessions_map(
+    session: &mut Session,
+    key: KeyEvent,
+    sessions_map: Option<&bravebot_core::trust::TrustStore>,
+) -> Action {
     session.reread_offers();
     // Before the key edits anything: a brief whose box was emptied is no longer being edited.
     session.drop_a_wiped_handoff();
     session.drop_a_wiped_enhancement();
     // At rest, so the modes are the whole of what stands between the key and the box.
-    if let Some(action) = claimed_by_a_mode(session, key) {
+    if let Some(action) = claimed_with_the_sessions_map(session, key, sessions_map) {
         return action;
     }
 
@@ -1514,6 +1554,7 @@ pub fn handle_key(session: &mut Session, key: KeyEvent) -> Action {
             session.note(t!(return_not_pressed));
             Action::Redraw
         }
+        KeyCode::Enter if session.without_a_session() => answer_without_a_session(session),
         // The brief `/handoff` wrote, as the person left it. Before the command arm, since a brief
         // that happens to begin with a slash is still the brief, and after the arm that refuses a
         // return that arrived with other keys. Shell mode is off whenever the brief is in the box.
@@ -1627,6 +1668,20 @@ fn offering_a_model(session: &mut Session) -> Action {
     } else {
         Action::Redraw
     }
+}
+
+fn answer_without_a_session(session: &mut Session) -> Action {
+    if session.completion_would_change_the_line() {
+        session.accept_completion();
+        return Action::Redraw;
+    }
+    if !session.shell && command_typed(session.input()).is_some() {
+        let commanded = session.take_command();
+        return dispatch_command(session, commanded);
+    }
+    session.clear_input();
+    session.note(t!(bots_choose_a_bot_first));
+    Action::Redraw
 }
 
 /// The keys that mean the same thing whether or not a turn is running.
@@ -1752,6 +1807,7 @@ fn navigate(session: &mut Session, key: KeyEvent) -> Action {
         // Function keys avoid Alt/Option modifier issues across terminals.
         KeyCode::F(7) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoice,
         KeyCode::F(8) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoiceMute,
+        KeyCode::F(9) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoiceTalk,
         // Before the Tab arm below, since a terminal that has been asked to disambiguate reports
         // this as Tab with a modifier rather than as its own code, and it would otherwise be taken
         // for a completion. Both spellings, because which one arrives is the terminal's choice.
@@ -2296,6 +2352,6 @@ pub(super) fn is_ctrl_c(key: KeyEvent) -> bool {
 /// Ctrl-C and Ctrl-D are the chords that stop and leave (INPUT-4). Ctrl-Alt-C and Ctrl-Alt-D are
 /// different chords that a settings file may give to an action (INPUT-32), so the handlers for the
 /// first two must not answer the second two.
-fn holds_ctrl_without_alt(modifiers: KeyModifiers) -> bool {
+pub(crate) fn holds_ctrl_without_alt(modifiers: KeyModifiers) -> bool {
     modifiers.contains(KeyModifiers::CONTROL) && !modifiers.contains(KeyModifiers::ALT)
 }

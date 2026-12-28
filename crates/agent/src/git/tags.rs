@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 use std::time::Instant;
 
 use gix_hash::ObjectId;
@@ -89,7 +90,12 @@ impl Repository {
             .split('/')
             .fold(self.git_dir.clone(), |dir, part| dir.join(part));
         let mut files = Vec::new();
-        walk(&root, &mut files, deadline)?;
+        walk(
+            &self.git_dir,
+            Path::new(prefix.trim_end_matches('/')),
+            &mut files,
+            deadline,
+        )?;
         for file in files {
             let Ok(below) = file.strip_prefix(&root) else {
                 continue;

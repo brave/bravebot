@@ -3417,6 +3417,8 @@ fn typing_resume_with_an_id_leaves_the_loop_with_the_record_chosen() {
     let mut servers = crate::state::Servers::default();
     let mut moments = bravebot_agent::hooks::SessionMoments::read(None, &root);
     let mut switch = None;
+    let mut layout_change = None;
+    let mut departure = None;
     let line = format!("/resume {earlier_id}");
     let events = line
         .chars()
@@ -3433,15 +3435,19 @@ fn typing_resume_with_an_id_leaves_the_loop_with_the_record_chosen() {
             confinement: String::new(),
             sockets_with_a_path_reachable: false,
             sandbox: crate::sandbox_command::Sandboxed::at_start(),
+            layout: crate::layout::Layout::Default,
             start: Start::Fresh,
             named: None,
             links: Links::default(),
             skip_permissions: true,
             asked_for_auto: false,
             prompts: bravebot_agent::turn::SystemPrompts::default(),
+            confirmed_cd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
         },
         &mut moments,
         &mut switch,
+        &mut layout_change,
+        &mut departure,
     )
     .expect("the loop ended on the command and not on the script running out");
 
@@ -3858,7 +3864,9 @@ fn change_directory_by_command(
         settings,
         run_settings: &run_settings,
     }
-    .change_directory_command(&mut terminal, &mut config.clone(), directory);
+    .change_directory_command(&mut config.clone(), directory, |asking, carried| {
+        crate::trust_prompt::ask_granted(&mut terminal, asking, carried)
+    });
     assert!(ended.is_none(), "{ended:?}");
 }
 

@@ -1477,7 +1477,9 @@ that sent the requests, the model the turn ran on, the request fields the retrie
 next step [BACKEND-37](backends.md#BACKEND-37) names, for the same reason. A recorded rate-limited
 failure ends with the next step [BACKEND-37](backends.md#BACKEND-37) names, which is `maxRetries` and `fallbackModel` for a
 request to a `provider` entry and `fallbackModel` alone for any other backend and for a wait past
-the two minutes the client sits through. A recorded transport failure says which part of the
+the two minutes the client sits through. A recorded billing failure ends with the next step
+[BACKEND-37](backends.md#BACKEND-37) names, which is to add credit or raise the spending limit on
+the billing or credit page of the account at the provider and to run `bravebot auth status`. A recorded transport failure says which part of the
 request it ended, the gap in force where the reply went quiet past it, the settings that change it
 where the backend has a place for them, and that a new message continues from what was already
 done, as [BACKEND-37](backends.md#BACKEND-37) names them. The model is the name
@@ -1955,8 +1957,19 @@ edits it. Enter then starts a new session, as `/clear` does, whose first prompt 
 then; Escape, or emptying the box, drops it, and a prompt typed afterwards is an ordinary prompt.
 The prompt is sent as a line the person typed, because they read and approved it.
 
+Where the session has a goal ([GOAL-7](goal.md#GOAL-7)) that the judge has given a reason for, the
+driver adds a snapshot of it between that sentence and the goal: a sentence saying the goal was
+copied and is not set in the new session, the condition exactly as typed and the latest reason
+exactly as kept. Both are copied before the request is made, and the goal's state (paused, stalled,
+rounds, idle count) is not changed. The snapshot is added whenever a reason exists, including an
+empty one, and is omitted with no goal and before the judge's first reason. A paused or stalled
+goal keeps both values and is snapshotted. A goal that spent its rounds is no longer set, so there
+is nothing to snapshot. The snapshot is prompt text the person reads and edits. It arms no goal in
+the new session, and the driver does not read the brief or the reason to decide whether to add it.
+
 The new record holds the id of the session it came from, which the Sessions screen shows in the
-details; the source's record is not touched and is still resumable. Only the brief crosses. File
+details; the source's record is not touched and is still resumable. Only the brief, and the goal
+snapshot above where there is one, cross. File
 decisions, standing permissions, the trust map, the directories opened and the quarantine are not
 carried, so the new session asks again as after `/clear`. The command is refused, with a line
 saying why and nothing requested, with no goal, and before a turn has ended, because there is no
@@ -1981,6 +1994,12 @@ stay behind because they were given for work that the brief describes only in wo
 
 `verified-by: bravebot_agent::aside::a_handoff_asks_for_a_brief_for_the_goal_over_the_exchange`
 `verified-by: bravebot_agent::aside::the_handed_off_prompt_holds_the_brief_the_notice_and_the_goal_in_that_order`
+`verified-by: bravebot_agent::aside::the_condition_and_latest_reason_cross_exactly_and_before_the_next_goal`
+`verified-by: bravebot_agent::aside::no_snapshot_is_made_without_a_goal_or_without_a_reason_and_the_prompt_is_unchanged`
+`verified-by: bravebot_agent::aside::an_empty_reason_is_carried_as_the_reason`
+`verified-by: bravebot_agent::aside::a_paused_or_stalled_goal_is_snapshotted_and_left_as_it_was`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_brief_offered_with_a_goal_snapshot_carries_its_condition_and_reason`
+`verified-by: bravebot_ui_bridge::handoff::the_window_gets_the_snapshot_only_with_a_brief_that_is_offered`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::the_handoff_command_carries_its_goal_and_is_not_sent_as_a_prompt`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::enter_on_a_proposed_brief_starts_a_session_from_the_edited_text`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_prompt_typed_after_the_brief_was_wiped_out_is_sent_as_a_prompt`
@@ -2475,16 +2494,45 @@ still calls a missing figure silence, and this clause does not change that prese
 read of zero is a miss with a local cause. A stated read above zero that leaves uncached prompt
 tokens is a miss whose cause is not determined. A stated read that covers the prompt is not a miss.
 
+One amount besides the request's own `Usage` is taken off the prompt, for one kind of request. A
+Responses request to a model whose configured name declares GPT release 6.2 or later, and that
+carries top-level `instructions`, has instructions the service never caches. The client sets an
+estimate of them, one token for each four bytes of their length rounded up and never above 200,000,
+from the length alone, and `cache_miss_category_excluding` takes it, cut to the prompt, off the
+prompt before it compares the stated read above zero with what is left. A read that covers the rest
+is not a miss and a read short of it is a miss whose cause is not determined, with the remainder
+after the estimate as its uncached tokens. The estimate is kept apart from both uncached figures, as
+`instruction_requests` and `instruction_uncached` of the counts, and is set for a request that
+stated a read above zero only. A stated read of zero stays a miss with a local cause, an unstated
+figure stays unstated, and every request to another route, to GPT-6.1 or earlier, in the shape that
+sends the prompt as a developer message ([BACKEND-61](backends.md#BACKEND-61)), or with no
+instructions has no estimate and is classified from its own `Usage` as before. The release and the
+route come from the configuration and the client, never from a reply, and ordinary totals are not
+changed. The exception to [LABEL-5](labels.md#LABEL-5) is written there.
+
 The miss denominator is stated-zero misses plus cause-not-determined misses. The token denominator
-is the uncached prompt tokens of those misses, prompt minus cache read, saturating. The unexplained
-share is the cause-not-determined category over each denominator, truncated the way the hit rate is,
-to a tenth of a percent. A zero denominator is not divided. `bravebot stats` and `session.stats`
+is the uncached prompt tokens of those misses, prompt minus cache read, saturating. For a
+cause-not-determined miss with an instruction estimate it is prompt minus the estimate minus cache
+read, saturating. The unexplained share is the cause-not-determined category over each denominator,
+truncated the way the hit rate is, to a tenth of a percent. A zero denominator is not divided.
+`bravebot stats` and `session.stats`
 show the sentence when the miss count is above zero and omit it otherwise
 ([CLI-37](cli.md#CLI-37)). The status panel does not read these counts.
 
 A record written before the field was kept reads as zeros, and a record whose counts are all zero
-leaves the field out. The counts are undone, cleared, and carried by a resume with the split.
+leaves the field out. The two instruction fields read as zero in a record written before they were
+kept, and are left out while zero. The counts are undone, cleared, and carried by a resume with the
+split.
 
+`verified-by: bravebot_aichat::protocol::a_full_read_of_the_eligible_prefix_is_not_a_miss_but_a_partial_one_still_is`
+`verified-by: bravebot_aichat::protocol::the_instruction_amount_is_kept_only_where_a_read_was_stated_and_within_the_prompt`
+`verified-by: bravebot_aichat::protocol::the_instruction_estimate_is_derived_from_a_length_and_bounded`
+`verified-by: bravebot_aichat::protocol::only_a_declared_gpt_6_2_or_later_has_uncached_instructions`
+`verified-by: bravebot_aichat::responses::the_uncached_instruction_amount_follows_the_model_and_the_instructions_length`
+`verified-by: bravebot_aichat::call::an_attempts_instruction_amount_is_taken_off_its_own_prompt_and_no_other`
+`verified-by: bravebot_aichat::call::billing_earlier_attempts_onto_a_reply_clears_its_uncacheable_amount`
+`verified-by: bravebot_aichat::client::a_completed_responses_reply_carries_the_instruction_amount_of_its_request`
+`verified-by: bravebot_agent::outcome::a_completed_request_takes_its_instruction_amount_off_its_prompt_and_a_plain_one_takes_none`
 `verified-by: bravebot_aichat::protocol::an_unstated_usage_is_outside_both_denominators`
 `verified-by: bravebot_aichat::protocol::mixed_misses_exclude_unstated_requests_from_both_shares`
 `verified-by: bravebot_aichat::protocol::an_unexplained_share_truncates_toward_zero`
@@ -2502,6 +2550,7 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_agent::manifest_server_calls::the_checks_of_two_lists_before_a_plan_reach_its_outcome_as_one_request_each`
 `verified-by: bravebot_session::sessions::a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted`
 `verified-by: bravebot_session::sessions::an_old_split_without_cache_miss_counts_reads_as_zeros`
+`verified-by: bravebot_session::sessions::the_instruction_counts_read_as_zeros_in_an_old_record_and_round_trip_when_set`
 `verified-by: bravebot_session::sessions::of_usage_records_one_partial_miss_and_of_spent_copies_counts`
 `verified-by: bravebot_session::stats::merging_spent_rows_adds_cache_miss_counts`
 `verified-by: bravebot_session::stats::an_unexplained_note_is_absent_when_there_are_no_misses`

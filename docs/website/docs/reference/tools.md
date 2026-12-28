@@ -162,20 +162,22 @@ would replace it as UTF-8, and replaces a file nobody vouched for as it would an
 For a file nobody vouched for, a processor or a `vet_content` check is given the decoded text, and
 anything that would write that text to a file or hand it to a program as the file is refused.
 
-**A picture is quarantined whatever the trust map says, and leaves quarantine only through
-[`vet_content`](#vet_content).** A file whose extension names a picture or a PDF comes back as a
-reference saying what kind of thing it is, and vouching for the directory does not change that: what
-the trust map answers is whether a file's *text* may be read, and a picture has none. Handed to
-[`spawn_processor`](#spawn_processor) it arrives as a picture rather than as base64, so the model
-looks at it, and what the processor says back is quarantined like any other processor's answer.
-The planner sees the picture itself only if it asks for that one with `vet_content` and it is let
-through.
-You are shown a row saying what it is and how big, and a row saying how to look at it, and not the
-first lines of its base64. See [A picture that arrives](../security/vetting.md#a-picture-that-arrives).
+**A picture in a directory you vouched for is attached for the model to look at, and any other
+picture is quarantined and leaves quarantine only through [`vet_content`](#vet_content).** A file
+whose extension names a picture or a PDF in a directory you vouched for is attached to the next
+message, with nobody asked, and the result says so. Any other comes back as a reference saying what
+kind of thing it is. Handed to [`spawn_processor`](#spawn_processor) it arrives as a picture rather
+than as base64, so the model looks at it, and what the processor says back is quarantined like any
+other processor's answer. The planner sees such a picture itself only if it asks for that one with
+`vet_content` and it is let through. A model the gateway lists as not taking pictures or PDFs gets
+the reference in either case. You are shown a row saying what it is and how big, and a row saying
+how to look at it, and not the first lines of its base64. See
+[A picture that arrives](../security/vetting.md#a-picture-that-arrives).
 
 The reason is that a screenshot carries whatever words are in it, so a picture reaches the planner's
-context only if you put it there (a picture you dropped on the terminal) or a check looked at it and
-you let it through. A path in model output is neither. What kind of file it is comes from the extension and never from the
+context only if you put it there (a picture you dropped on the terminal, or one in a directory you
+vouched for) or a check looked at it and you let it through. A path in model output that names a
+file outside such a directory is none of those. What kind of file it is comes from the extension and never from the
 bytes, so a file cannot become a picture by holding something that looks like one, and a picture
 cannot become text by being called `.txt`. That is decided from a name the agent typed. A file
 named with `path_ref` is not sorted by the extension of its name, which the agent was not shown, so
@@ -645,6 +647,10 @@ messages are never shown.
 
 `old_text` must occur exactly once unless `replace_all` is set. An edit **refuses rather than
 guesses**.
+
+A passage that starts or ends inside an identifier is refused before anything changes, so an edit
+cannot change part of a name. Letters, digits and underscores are identifier characters. With
+`replace_all` every occurrence is checked. To change part of a word, give the whole word.
 
 In a file whose every line ends in `\r\n`, the agent's `\n` is read as `\r\n`, both in the passage it
 looks for and in what it puts there, so the file keeps one terminator throughout. The approval says
@@ -1275,6 +1281,26 @@ The confirmation for a write shows the path and the diff, as it always does, but
 a delegate rather than the turn is asking. With several running, reading only the prompt means
 approving a change whose reason is one of the tasks you did not read.
 :::
+
+## A delegate's model and effort
+
+A [`spawn_agent`](#spawn_agent) call's `model` names the model each delegate runs on, and `effort`
+the level it runs at, in place of its [definition's](../customize/agents.md). A delegate runs on
+what the call names, else its definition's, else the turn's, and nothing picks a model from the
+task. A string applies to every delegate of the call. A list must be as long as `each` and gives
+each delegate its own value, in the order of `each`. `inherit`, as the string or as an element, in
+any case, names no value for its delegate, so it keeps its definition's or the turn's: in
+`"effort": ["inherit", "high"]` the first delegate keeps its definition's level and the second runs
+at `high`.
+
+The names a call may give are `opus`, `sonnet`, `haiku`, the keys of
+[`modelNames`](../customize/configuration.md#modelnames) in your own settings, and each model a
+loaded definition names. Any other name is refused, the refusal lists the names, and nothing starts.
+The levels are `low`, `medium`, `high`, `xhigh` and `max`, and any other word is refused the same
+way. The values are read only while the run has met no untrusted content, and a value taken from
+private content is refused. The audit trail's record of a delegate's start names the model and
+effort the call or its definition chose, where either chose one. The record of its end names the
+model and effort it ran on.
 
 ## `load_skill`
 

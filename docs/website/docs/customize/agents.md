@@ -110,8 +110,8 @@ note counts the rest. A fork does not list the turns it copied.
 | `name` | yes | what the planner names to select it |
 | `description` | yes | what the planner decides from, so say *when* to use it rather than what it does |
 | `kind` | yes | `reader`, `checker` or `worker` |
-| `model` | no | the model this delegate runs on (`haiku`, `sonnet`, `opus`, or an explicit model identifier); absent or `inherit` means the spawning turn's |
-| `effort` | no | how hard that model is asked to think (`low`, `medium`, `high`, `xhigh` or `max`); absent, empty or `inherit` means the spawning turn's level |
+| `model` | no | the model this delegate runs on (`haiku`, `sonnet`, `opus`, a key of [`modelNames`](configuration.md#modelnames), or an explicit model identifier); absent or `inherit` means the spawning turn's. A `spawn_agent` call's `model` overrides it ([A delegate's model and effort](../reference/tools.md#a-delegates-model-and-effort)) |
+| `effort` | no | how hard that model is asked to think (`low`, `medium`, `high`, `xhigh` or `max`); absent, empty or `inherit` means the spawning turn's level. A `spawn_agent` call's `effort` overrides it ([A delegate's model and effort](../reference/tools.md#a-delegates-model-and-effort)) |
 | `tools` | no | fewer tools than the kind's; absent means the kind's own |
 | `writes` | no | the files a `worker` may write, as the patterns an `Edit(...)` rule takes (`docs/**, README.md`); anything else is refused, and a deny rule still applies inside them. Absent means any file, and an empty line none. It holds a redirection but not a program the delegate runs, so leave `run` out of `tools` to keep source out of reach, and a turn started with `/agent` is your own and is not held to it. Name `.bravebot/memory/**` if it keeps a memory |
 | `skills` | no | the [skills](skills.md) this delegate is offered, out of the ones the turn found; absent means all of them, and an empty line none |

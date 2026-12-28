@@ -56,8 +56,7 @@ impl Repository {
         out: &mut Out<'_>,
         request: &Request<'_>,
     ) -> Result<Option<usize>, Declined> {
-        let path = self.git_dir.join("logs").join("refs").join("stash");
-        let Some(bytes) = read_if_present(&path)? else {
+        let Some(bytes) = read_if_present(&self.git_dir, "logs/refs/stash")? else {
             out.text.line("(no stash)");
             return Ok(None);
         };

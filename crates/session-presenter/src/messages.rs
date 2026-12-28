@@ -25,8 +25,9 @@ use crate::questions::Intent;
 use crate::rows::Reach;
 use crate::screens::{
     ApprovalState, AskedKind, CallState, Control, EndReason, Link, ListStatus, NotHere, Note,
-    SessionState, WayOut,
+    PairingNote, SessionState, WayOut,
 };
+use crate::stopped::Went;
 use crate::text::Segment;
 
 /// What kind of value a hole of a message takes.
@@ -128,6 +129,7 @@ specs! {
     NOTE_ANSWER_TRUST = NoteAnswerTrust "phone-note-answer-trust" [];
     NOTE_TRUST_ON_COMPUTER = NoteTrustOnComputer "phone-note-trust-on-computer" [];
     NOTE_WATCH_ONLY = NoteWatchOnly "phone-note-watch-only" [];
+    NOTE_STOPPED = NoteStopped "phone-note-stopped" [];
 
     // Why the last action did not do what was asked.
     PROBLEM_NOT_WAITING = ProblemNotWaiting "phone-problem-not-waiting" [];
@@ -135,7 +137,38 @@ specs! {
     PROBLEM_REFUSED = ProblemRefused "phone-problem-refused" ["code": Runs];
     PROBLEM_NOT_SENT = ProblemNotSent "phone-problem-not-sent" ["detail": Runs];
     PROBLEM_NOTHING_STOPPED = ProblemNothingStopped "phone-problem-nothing-stopped" [];
+    PROBLEM_STOPPED = ProblemStopped "phone-problem-stopped" ["session": Runs];
+    PROBLEM_KEPT_OUT = ProblemKeptOut "phone-problem-kept-out" [];
+    PROBLEM_PAST_CEILING_AT_START = ProblemPastCeilingAtStart "phone-problem-past-ceiling-at-start" [];
     PROBLEM_FAILED = ProblemFailed "phone-problem-failed" [];
+
+    // A session the host stopped this phone for.
+    STOPPED_TITLE = StoppedTitle "phone-stopped-title" [];
+    STOPPED_PAST = StoppedPast "phone-stopped-past" [];
+    STOPPED_HOW = StoppedHow "phone-stopped-how" ["session": Runs];
+    SESSION_STOPPED = SessionStopped "phone-session-stopped" [];
+    WENT_PROJECT_DIRECTORY = WentProjectDirectory "phone-went-project-directory" [];
+    WENT_OPEN_DIRECTORIES = WentOpenDirectories "phone-went-open-directories" [];
+    WENT_TRUSTED_PATHS = WentTrustedPaths "phone-went-trusted-paths" [];
+    WENT_DISTRUSTED_PATHS = WentDistrustedPaths "phone-went-distrusted-paths" [];
+    WENT_UNDECIDED_PATHS = WentUndecidedPaths "phone-went-undecided-paths" [];
+    WENT_PROGRAMS = WentPrograms "phone-went-programs" [];
+    WENT_EXPOSED_FILES = WentExposedFiles "phone-went-exposed-files" [];
+    WENT_MCP_SERVERS = WentMcpServers "phone-went-mcp-servers" [];
+    WENT_REFERENCES = WentReferences "phone-went-references" [];
+    WENT_SKILL_DIRECTORIES = WentSkillDirectories "phone-went-skill-directories" [];
+    WENT_CHECKOUTS = WentCheckouts "phone-went-checkouts" [];
+    WENT_LANGUAGE_SERVERS = WentLanguageServers "phone-went-language-servers" [];
+    WENT_STANDING_ANSWERS = WentStandingAnswers "phone-went-standing-answers" [];
+    WENT_ALLOW_RULES = WentAllowRules "phone-went-allow-rules" [];
+    WENT_ASK_RULES = WentAskRules "phone-went-ask-rules" [];
+    WENT_DENY_RULES = WentDenyRules "phone-went-deny-rules" [];
+    WENT_SANDBOX_MODE = WentSandboxMode "phone-went-sandbox-mode" [];
+    WENT_PERMISSION_MODE = WentPermissionMode "phone-went-permission-mode" [];
+    WENT_READS_OUTSIDE = WentReadsOutside "phone-went-reads-outside" [];
+    WENT_AUTOMATIC_VETTING = WentAutomaticVetting "phone-went-automatic-vetting" [];
+    WENT_CONFINED_LINES = WentConfinedLines "phone-went-confined-lines" [];
+    WENT_UNKNOWN = WentUnknown "phone-went-unknown" [];
 
     // The chat screen.
     CHAT_NEW_SESSION = ChatNewSession "phone-chat-new-session" [];
@@ -147,6 +180,15 @@ specs! {
     CHAT_SUGGEST_SUMMARISE = ChatSuggestSummarise "phone-chat-suggest-summarise" [];
     CHAT_SUGGEST_FIND_A_BUG = ChatSuggestFindABug "phone-chat-suggest-find-a-bug" [];
     CHAT_CLOSE = ChatClose "phone-chat-close" [];
+    CHAT_CLOSE_RUNNING = ChatCloseRunning "phone-chat-close-running" [];
+    CHAT_CLOSE_KEEP = ChatCloseKeep "phone-chat-close-keep" [];
+    CHAT_SESSIONS = ChatSessions "phone-chat-sessions" [];
+    CHAT_CALLS_MADE = ChatCallsMade "phone-chat-calls-made" [];
+    CHAT_NO_CALLS = ChatNoCalls "phone-chat-no-calls" [];
+    CHAT_ACTED_LAST = ChatActedLast "phone-chat-acted-last" ["name": Runs];
+    LINK_TRY_AGAIN = LinkTryAgain "phone-link-try-again" [];
+    LINK_DISCARD = LinkDiscard "phone-link-discard" [];
+    LINK_OPEN_SETTINGS = LinkOpenSettings "phone-link-open-settings" [];
     ANNOUNCE_WRITE = AnnounceWrite "phone-announce-write" [];
     ANNOUNCE_RUN = AnnounceRun "phone-announce-run" [];
     ANNOUNCE_FETCH = AnnounceFetch "phone-announce-fetch" [];
@@ -219,6 +261,31 @@ specs! {
     LINK_WAITING_LONG = LinkWaitingLong "phone-link-waiting-long" [];
     LINK_NOT_THE_PAIRED_HOST = LinkNotThePairedHost "phone-link-not-the-paired-host" [];
     LINK_NO_LONGER_ACCEPTED = LinkNoLongerAccepted "phone-link-no-longer-accepted" [];
+
+    // The pairing screen.
+    PAIRING_INVITATION_LABEL = PairingInvitationLabel "phone-pairing-invitation-label" [];
+    PAIRING_INVITATION_HINT = PairingInvitationHint "phone-pairing-invitation-hint" [];
+    PAIRING_INVITATION_UNREADABLE = PairingInvitationUnreadable "phone-pairing-invitation-unreadable" [];
+    PAIRING_HOST_ADDRESS = PairingHostAddress "phone-pairing-host-address" [];
+    PAIRING_HOST_KEY = PairingHostKey "phone-pairing-host-key" [];
+    PAIRING_PAIR = PairingPair "phone-pairing-pair" [];
+    PAIRING_CODE_INSTRUCTION = PairingCodeInstruction "phone-pairing-code-instruction" [];
+    PAIRING_WAITING = PairingWaiting "phone-pairing-waiting" [];
+    PAIRING_PAIRED = PairingPaired "phone-pairing-paired" [];
+    PAIRING_REFUSED = PairingRefused "phone-pairing-refused" [];
+    PAIRING_KEY_DIFFERS = PairingKeyDiffers "phone-pairing-key-differs" [];
+    PAIRING_NO_SECURE_LOCK = PairingNoSecureLock "phone-pairing-no-secure-lock" [];
+    PAIRING_NO_ROUTE = PairingNoRoute "phone-pairing-no-route" [];
+    PAIRING_NOT_ACCEPTED = PairingNotAccepted "phone-pairing-not-accepted" [];
+    PAIRING_CLOSED_BEFORE_HANDSHAKE = PairingClosedBeforeHandshake "phone-pairing-closed-before-handshake" [];
+    PAIRING_WORKSPACE_LABEL = PairingWorkspaceLabel "phone-pairing-workspace-label" [];
+    PAIRING_WORKSPACE_HINT = PairingWorkspaceHint "phone-pairing-workspace-hint" [];
+    PAIRING_LOCAL_NETWORK_DENIED = PairingLocalNetworkDenied "phone-pairing-local-network-denied" [];
+    PAIRING_KEY_UNAVAILABLE = PairingKeyUnavailable "phone-pairing-key-unavailable" [];
+    PAIRING_FAILED = PairingFailed "phone-pairing-failed" [];
+    PAIRING_REPLACE_QUESTION = PairingReplaceQuestion "phone-pairing-replace-question" [];
+    PAIRING_REPLACE_CONFIRM = PairingReplaceConfirm "phone-pairing-replace-confirm" [];
+    PAIRING_REPLACE_CANCEL = PairingReplaceCancel "phone-pairing-replace-cancel" [];
 
     // A card that offers no answer.
     NOT_HERE_TITLE = NotHereTitle "phone-not-here-title" [];
@@ -327,6 +394,7 @@ impl Note {
             Self::AnswerTrust => NOTE_ANSWER_TRUST.plain(),
             Self::TrustOnTheComputer => NOTE_TRUST_ON_COMPUTER.plain(),
             Self::WatchOnly => NOTE_WATCH_ONLY.plain(),
+            Self::Stopped => NOTE_STOPPED.plain(),
             Self::Problem(problem) => problem.message(),
         }
     }
@@ -341,6 +409,9 @@ impl Problem {
             Self::Refused { code } => PROBLEM_REFUSED.say(vec![Fill::Runs(code.clone())]),
             Self::NotSent { detail } => PROBLEM_NOT_SENT.say(vec![Fill::Runs(detail.clone())]),
             Self::NothingStopped => PROBLEM_NOTHING_STOPPED.plain(),
+            Self::Stopped { session } => PROBLEM_STOPPED.say(vec![Fill::Runs(session.clone())]),
+            Self::KeptOut => PROBLEM_KEPT_OUT.plain(),
+            Self::PastCeilingAtStart => PROBLEM_PAST_CEILING_AT_START.plain(),
             Self::Failed => PROBLEM_FAILED.plain(),
         }
     }
@@ -448,6 +519,7 @@ impl SessionState {
             Self::Failed => SESSION_FAILED.plain(),
             Self::Cancelled => SESSION_CANCELLED.plain(),
             Self::Closed => SESSION_CLOSED.plain(),
+            Self::Stopped => SESSION_STOPPED.plain(),
         }
     }
 }
@@ -478,6 +550,37 @@ impl Link {
             Self::Waiting { past_bound: true } => LINK_WAITING_LONG.plain(),
             Self::NotThePairedHost => LINK_NOT_THE_PAIRED_HOST.plain(),
             Self::NoLongerAccepted => LINK_NO_LONGER_ACCEPTED.plain(),
+        }
+    }
+}
+
+impl PairingNote {
+    /// What the pairing screen says.
+    pub fn message(self) -> Message {
+        match self {
+            Self::InvitationLabel => PAIRING_INVITATION_LABEL.plain(),
+            Self::InvitationHint => PAIRING_INVITATION_HINT.plain(),
+            Self::InvitationUnreadable => PAIRING_INVITATION_UNREADABLE.plain(),
+            Self::HostAddress => PAIRING_HOST_ADDRESS.plain(),
+            Self::HostKey => PAIRING_HOST_KEY.plain(),
+            Self::Pair => PAIRING_PAIR.plain(),
+            Self::CodeInstruction => PAIRING_CODE_INSTRUCTION.plain(),
+            Self::Waiting => PAIRING_WAITING.plain(),
+            Self::Paired => PAIRING_PAIRED.plain(),
+            Self::Refused => PAIRING_REFUSED.plain(),
+            Self::KeyDiffers => PAIRING_KEY_DIFFERS.plain(),
+            Self::NoSecureLock => PAIRING_NO_SECURE_LOCK.plain(),
+            Self::NoRoute => PAIRING_NO_ROUTE.plain(),
+            Self::NotAccepted => PAIRING_NOT_ACCEPTED.plain(),
+            Self::ClosedBeforeHandshake => PAIRING_CLOSED_BEFORE_HANDSHAKE.plain(),
+            Self::WorkspaceLabel => PAIRING_WORKSPACE_LABEL.plain(),
+            Self::WorkspaceHint => PAIRING_WORKSPACE_HINT.plain(),
+            Self::LocalNetworkDenied => PAIRING_LOCAL_NETWORK_DENIED.plain(),
+            Self::KeyUnavailable => PAIRING_KEY_UNAVAILABLE.plain(),
+            Self::Failed => PAIRING_FAILED.plain(),
+            Self::ReplaceQuestion => PAIRING_REPLACE_QUESTION.plain(),
+            Self::ReplaceConfirm => PAIRING_REPLACE_CONFIRM.plain(),
+            Self::ReplaceCancel => PAIRING_REPLACE_CANCEL.plain(),
         }
     }
 }
@@ -529,6 +632,14 @@ pub enum Label {
     SuggestSummarise,
     SuggestFindABug,
     Close,
+    CloseRunning,
+    CloseKeep,
+    Sessions,
+    CallsMade,
+    NoCalls,
+    TryAgain,
+    Discard,
+    OpenSettings,
     AnnounceTrust,
     SessionAnswer,
     NotHereTitle,
@@ -587,6 +698,8 @@ pub enum Label {
     TrustNoExplained,
     TrustNo,
     TrustYes,
+    StoppedTitle,
+    StoppedPast,
 }
 
 impl Label {
@@ -602,6 +715,14 @@ impl Label {
             Self::SuggestSummarise => CHAT_SUGGEST_SUMMARISE.plain(),
             Self::SuggestFindABug => CHAT_SUGGEST_FIND_A_BUG.plain(),
             Self::Close => CHAT_CLOSE.plain(),
+            Self::CloseRunning => CHAT_CLOSE_RUNNING.plain(),
+            Self::CloseKeep => CHAT_CLOSE_KEEP.plain(),
+            Self::Sessions => CHAT_SESSIONS.plain(),
+            Self::CallsMade => CHAT_CALLS_MADE.plain(),
+            Self::NoCalls => CHAT_NO_CALLS.plain(),
+            Self::TryAgain => LINK_TRY_AGAIN.plain(),
+            Self::Discard => LINK_DISCARD.plain(),
+            Self::OpenSettings => LINK_OPEN_SETTINGS.plain(),
             Self::AnnounceTrust => ANNOUNCE_TRUST.plain(),
             Self::SessionAnswer => SESSION_ANSWER.plain(),
             Self::NotHereTitle => NOT_HERE_TITLE.plain(),
@@ -660,6 +781,8 @@ impl Label {
             Self::TrustNoExplained => TRUST_NO_EXPLAINED.plain(),
             Self::TrustNo => TRUST_NO.plain(),
             Self::TrustYes => TRUST_YES.plain(),
+            Self::StoppedTitle => STOPPED_TITLE.plain(),
+            Self::StoppedPast => STOPPED_PAST.plain(),
         }
     }
 }
@@ -672,6 +795,46 @@ pub fn suggested_prompts() -> Vec<Message> {
         Label::SuggestSummarise.message(),
         Label::SuggestFindABug.message(),
     ]
+}
+
+/// What the person types on the computer to let the phone go on in `session`.
+pub fn stopped_how(session: Vec<Segment>) -> Message {
+    STOPPED_HOW.say(vec![Fill::Runs(session)])
+}
+
+impl Went {
+    /// What went past, in the phone's words.
+    pub fn message(self) -> Message {
+        match self {
+            Self::ProjectDirectory => WENT_PROJECT_DIRECTORY.plain(),
+            Self::OpenDirectories => WENT_OPEN_DIRECTORIES.plain(),
+            Self::TrustedPaths => WENT_TRUSTED_PATHS.plain(),
+            Self::DistrustedPaths => WENT_DISTRUSTED_PATHS.plain(),
+            Self::UndecidedPaths => WENT_UNDECIDED_PATHS.plain(),
+            Self::Programs => WENT_PROGRAMS.plain(),
+            Self::ExposedFiles => WENT_EXPOSED_FILES.plain(),
+            Self::McpServers => WENT_MCP_SERVERS.plain(),
+            Self::References => WENT_REFERENCES.plain(),
+            Self::SkillDirectories => WENT_SKILL_DIRECTORIES.plain(),
+            Self::Checkouts => WENT_CHECKOUTS.plain(),
+            Self::LanguageServers => WENT_LANGUAGE_SERVERS.plain(),
+            Self::StandingAnswers => WENT_STANDING_ANSWERS.plain(),
+            Self::AllowRules => WENT_ALLOW_RULES.plain(),
+            Self::AskRules => WENT_ASK_RULES.plain(),
+            Self::DenyRules => WENT_DENY_RULES.plain(),
+            Self::SandboxMode => WENT_SANDBOX_MODE.plain(),
+            Self::PermissionMode => WENT_PERMISSION_MODE.plain(),
+            Self::ReadsOutsideTheWorkspace => WENT_READS_OUTSIDE.plain(),
+            Self::AutomaticVetting => WENT_AUTOMATIC_VETTING.plain(),
+            Self::ConfinedLines => WENT_CONFINED_LINES.plain(),
+            Self::Unknown => WENT_UNKNOWN.plain(),
+        }
+    }
+}
+
+/// The client that acted last, named by the person who named it.
+pub fn acted_last(name: Vec<Segment>) -> Message {
+    CHAT_ACTED_LAST.say(vec![Fill::Runs(name)])
 }
 
 /// How many earlier rows the view no longer keeps, said above the first row kept.
@@ -803,6 +966,7 @@ mod tests {
             Problem::Failed.message(),
             omitted(2),
             ready_in(runs()),
+            acted_last(runs()),
             project(runs()),
             preview(1, 2),
             watch(1, runs()),
@@ -879,7 +1043,25 @@ mod tests {
         ] {
             given.push(unreadable(kind));
         }
+        given.extend(given_stopped());
         given.extend(given_lists());
+        given
+    }
+
+    /// The messages of a session the host stopped this phone for.
+    fn given_stopped() -> Vec<Message> {
+        let session = vec![Segment {
+            text: "s1".into(),
+            escaped: false,
+        }];
+        let mut given = vec![
+            Note::Stopped.message(),
+            Problem::stopped("s1").message(),
+            Problem::KeptOut.message(),
+            Problem::PastCeilingAtStart.message(),
+            stopped_how(session),
+        ];
+        given.extend(Went::EVERY.map(Went::message));
         given
     }
 
@@ -895,6 +1077,7 @@ mod tests {
             SessionState::Failed,
             SessionState::Cancelled,
             SessionState::Closed,
+            SessionState::Stopped,
         ] {
             given.push(state.message());
         }
@@ -934,6 +1117,33 @@ mod tests {
             WayOut::AnotherDevice,
         ] {
             given.push(way.message());
+        }
+        for note in [
+            PairingNote::InvitationLabel,
+            PairingNote::InvitationHint,
+            PairingNote::InvitationUnreadable,
+            PairingNote::HostAddress,
+            PairingNote::HostKey,
+            PairingNote::Pair,
+            PairingNote::CodeInstruction,
+            PairingNote::Waiting,
+            PairingNote::Paired,
+            PairingNote::Refused,
+            PairingNote::KeyDiffers,
+            PairingNote::NoSecureLock,
+            PairingNote::NoRoute,
+            PairingNote::NotAccepted,
+            PairingNote::ClosedBeforeHandshake,
+            PairingNote::WorkspaceLabel,
+            PairingNote::WorkspaceHint,
+            PairingNote::LocalNetworkDenied,
+            PairingNote::KeyUnavailable,
+            PairingNote::Failed,
+            PairingNote::ReplaceQuestion,
+            PairingNote::ReplaceConfirm,
+            PairingNote::ReplaceCancel,
+        ] {
+            given.push(note.message());
         }
         for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
             given.push(intent.message());
@@ -1087,6 +1297,10 @@ mod tests {
 
     /// A card that offers no answer, and the kind of question a card or a row is about. A
     /// question of a kind with no card of its own is called a question, like the agent's.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of each state and the id of its message, which reads as a table"
+    )]
     #[test]
     fn each_reason_a_card_offers_no_answer_and_each_kind_is_said_by_its_own_message() {
         let whys = [
@@ -1115,6 +1329,59 @@ mod tests {
                 "phone-way-cancel",
                 "phone-way-new-session",
                 "phone-way-another-device",
+            ]
+        );
+        let notes = [
+            PairingNote::InvitationLabel,
+            PairingNote::InvitationHint,
+            PairingNote::InvitationUnreadable,
+            PairingNote::HostAddress,
+            PairingNote::HostKey,
+            PairingNote::Pair,
+            PairingNote::CodeInstruction,
+            PairingNote::Waiting,
+            PairingNote::Paired,
+            PairingNote::Refused,
+            PairingNote::KeyDiffers,
+            PairingNote::NoSecureLock,
+            PairingNote::NoRoute,
+            PairingNote::NotAccepted,
+            PairingNote::ClosedBeforeHandshake,
+            PairingNote::WorkspaceLabel,
+            PairingNote::WorkspaceHint,
+            PairingNote::LocalNetworkDenied,
+            PairingNote::KeyUnavailable,
+            PairingNote::Failed,
+            PairingNote::ReplaceQuestion,
+            PairingNote::ReplaceConfirm,
+            PairingNote::ReplaceCancel,
+        ];
+        assert_eq!(
+            ids(notes.map(PairingNote::message)),
+            [
+                "phone-pairing-invitation-label",
+                "phone-pairing-invitation-hint",
+                "phone-pairing-invitation-unreadable",
+                "phone-pairing-host-address",
+                "phone-pairing-host-key",
+                "phone-pairing-pair",
+                "phone-pairing-code-instruction",
+                "phone-pairing-waiting",
+                "phone-pairing-paired",
+                "phone-pairing-refused",
+                "phone-pairing-key-differs",
+                "phone-pairing-no-secure-lock",
+                "phone-pairing-no-route",
+                "phone-pairing-not-accepted",
+                "phone-pairing-closed-before-handshake",
+                "phone-pairing-workspace-label",
+                "phone-pairing-workspace-hint",
+                "phone-pairing-local-network-denied",
+                "phone-pairing-key-unavailable",
+                "phone-pairing-failed",
+                "phone-pairing-replace-question",
+                "phone-pairing-replace-confirm",
+                "phone-pairing-replace-cancel",
             ]
         );
         let asked = [
@@ -1210,6 +1477,7 @@ mod tests {
             SessionState::Failed,
             SessionState::Cancelled,
             SessionState::Closed,
+            SessionState::Stopped,
         ];
         assert_eq!(
             ids(sessions.map(SessionState::message)),
@@ -1222,6 +1490,7 @@ mod tests {
                 "phone-session-failed",
                 "phone-session-cancelled",
                 "phone-session-closed",
+                "phone-session-stopped",
             ]
         );
         let statuses = [
@@ -1298,6 +1567,62 @@ mod tests {
         }
     }
 
+    /// What a stopped session says is said by messages of their own, one for each thing that can
+    /// have gone past, and the how takes the session the person names on the computer.
+    #[test]
+    fn each_thing_a_stopped_session_says_has_its_own_message() {
+        let ids: Vec<&str> = Went::EVERY
+            .iter()
+            .map(|went| went.message().spec.id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "phone-went-project-directory",
+                "phone-went-open-directories",
+                "phone-went-trusted-paths",
+                "phone-went-distrusted-paths",
+                "phone-went-undecided-paths",
+                "phone-went-programs",
+                "phone-went-exposed-files",
+                "phone-went-mcp-servers",
+                "phone-went-references",
+                "phone-went-skill-directories",
+                "phone-went-checkouts",
+                "phone-went-language-servers",
+                "phone-went-standing-answers",
+                "phone-went-allow-rules",
+                "phone-went-ask-rules",
+                "phone-went-deny-rules",
+                "phone-went-sandbox-mode",
+                "phone-went-permission-mode",
+                "phone-went-reads-outside",
+                "phone-went-automatic-vetting",
+                "phone-went-confined-lines",
+                "phone-went-unknown",
+            ]
+        );
+        let session = vec![Segment {
+            text: "s1".into(),
+            escaped: false,
+        }];
+        let how = stopped_how(session.clone());
+        assert_eq!(
+            (how.spec.id, how.fills),
+            ("phone-stopped-how", vec![Fill::Runs(session.clone())])
+        );
+        assert_eq!(Note::Stopped.message().spec.id, "phone-note-stopped");
+        assert_eq!(
+            Problem::stopped("s1").message().spec.id,
+            "phone-problem-stopped"
+        );
+        assert_eq!(Problem::KeptOut.message().spec.id, "phone-problem-kept-out");
+        assert_eq!(
+            Problem::PastCeilingAtStart.message().spec.id,
+            "phone-problem-past-ceiling-at-start"
+        );
+    }
+
     /// A message with holes is filled in the order the message reads them, so "added" and "removed"
     /// are not swapped, and each function gives the message of its own name.
     #[test]
@@ -1342,6 +1667,7 @@ mod tests {
         );
         for (message, id) in [
             (ready_in(runs("w")), "phone-chat-ready-in"),
+            (acted_last(runs("w")), "phone-chat-acted-last"),
             (project(runs("w")), "phone-composer-project"),
             (attached(runs("w")), "phone-prompt-attached"),
             (vetted(runs("w")), "phone-prompt-vetted"),
@@ -1392,6 +1718,14 @@ mod tests {
         (Label::SuggestSummarise, "phone-chat-suggest-summarise"),
         (Label::SuggestFindABug, "phone-chat-suggest-find-a-bug"),
         (Label::Close, "phone-chat-close"),
+        (Label::CloseRunning, "phone-chat-close-running"),
+        (Label::CloseKeep, "phone-chat-close-keep"),
+        (Label::Sessions, "phone-chat-sessions"),
+        (Label::CallsMade, "phone-chat-calls-made"),
+        (Label::NoCalls, "phone-chat-no-calls"),
+        (Label::TryAgain, "phone-link-try-again"),
+        (Label::Discard, "phone-link-discard"),
+        (Label::OpenSettings, "phone-link-open-settings"),
         (Label::AnnounceTrust, "phone-announce-trust"),
         (Label::SessionAnswer, "phone-session-answer"),
         (Label::NotHereTitle, "phone-not-here-title"),
@@ -1450,5 +1784,7 @@ mod tests {
         (Label::TrustNoExplained, "phone-trust-no-explained"),
         (Label::TrustNo, "phone-trust-no"),
         (Label::TrustYes, "phone-trust-yes"),
+        (Label::StoppedTitle, "phone-stopped-title"),
+        (Label::StoppedPast, "phone-stopped-past"),
     ];
 }

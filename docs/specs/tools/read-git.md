@@ -345,6 +345,21 @@ Declined, with a sentence pointing at `run` where the turn is offered one:
 Configuration git reads without changing what history means is read, whatever its comments,
 quoting, line endings and continued lines.
 
+On Unix a file under `.git` is read beneath a descriptor held on the git directory, and no link is
+followed on the way to it or at its name. A directory or a file there replaced by a symbolic link
+after the check of what the directory holds is declined as a link is, and nothing beneath the link
+is read. A file in the working tree that a status reads or hashes is opened beneath a descriptor
+held on the working tree in the same way. The directories a status walks in the working tree, and
+the directories under `refs` and `objects` that the survey and a list of tags walk, are each listed
+from a descriptor held on the root, so one replaced by a link before it is listed is declined as a
+link is. On Windows a file under `.git` has each name on the way checked by path without
+following it and is then opened by path, so a link put in place after the check is followed. A file
+in the working tree that a status reads or hashes is opened by its path, with no name on the way
+checked and no comparison with the file the walk saw, so a link anywhere on its path is followed.
+Each directory a status or the survey walks is checked by path not to be a link and is then listed
+by path, so a link put in place after the check is followed. The object store is the exception
+(Known costs).
+
 [CHECKOUT-12](../checkouts.md#CHECKOUT-12) opens one kind of linked worktree: a delegate's
 checkout, found from the driver's own record of it and never from its `.git` file.
 
@@ -359,6 +374,10 @@ from the one git would, and the rules were held against files it did not read.
 
 `verified-by: bravebot_agent::git::a_repository_whose_files_send_a_read_elsewhere_is_declined`
 `verified-by: bravebot_agent::git::a_symbolic_link_where_a_read_goes_is_declined_rather_than_followed`
+`verified-by: bravebot_agent::git::a_directory_under_git_swapped_for_a_link_after_the_survey_is_declined`
+`verified-by: bravebot_agent::git::status::a_working_tree_file_behind_a_directory_swapped_for_a_link_is_not_read`
+`verified-by: bravebot_agent::git::a_directory_swapped_for_a_link_before_the_status_lists_it_is_declined`
+`verified-by: bravebot_agent::git::a_directory_under_refs_swapped_for_a_link_before_the_walk_lists_it_is_declined`
 `verified-by: bravebot_agent::git::configuration_that_changes_what_a_read_means_is_declined`
 `verified-by: bravebot_agent::git::configuration_git_reads_to_the_same_meaning_is_accepted`
 `verified-by: bravebot_agent::git::the_per_worktree_configuration_is_held_to_the_same_rules`
@@ -709,3 +728,14 @@ git keeps the stash, and a reader that did not open it would have no way to answ
 `verified-by: bravebot_agent::git::a_stash_line_of_another_shape_is_counted_and_not_listed`
 `verified-by: bravebot_agent::git::survey_lists_the_stash_reflog_for_stashes_and_for_no_other_query`
 `verified-by: bravebot_agent::turn::a_withheld_stash_reflog_keeps_the_repository_closed_for_stashes`
+
+## Known costs
+
+- **The object store is opened by path.** The pack, pack index and loose-object files under
+  `.git/objects` are opened by path through gix (`crates/agent/src/git/objects.rs`, and
+  `pack_indexes` in `survey.rs`), so a link swapped in under `.git/objects` after the survey is
+  followed ([GIT-8](#GIT-8)). This is tracked in #5532.
+- **The ref store is opened by path.** Loose refs and `packed-refs` are read by path through
+  gix_ref's file store (`crates/agent/src/git.rs`, and `resolve.rs`, `branches.rs` and `tags.rs` in
+  `crates/agent/src/git/`), so a link swapped in under `.git/refs` or for `packed-refs` after the
+  survey is followed ([GIT-8](#GIT-8)). This is tracked in #5533.

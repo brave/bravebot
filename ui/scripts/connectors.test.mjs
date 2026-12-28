@@ -172,3 +172,36 @@ test('a connector that lists event senders names each in a row of its own with i
   assert.match(rule[1], /background:\s*var\(--surface-sunken\)/)
   for (const connector of [base, { ...base, event_senders: [] }]) assert.ok(!draw(connector).includes('leave events'), JSON.stringify(connector))
 })
+
+test('a connector in an OpenShell sandbox shows its image, and one with apply arguments shows what rows fill and what runs on the plan', () => {
+  const React = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const source = buildSync({ entryPoints: ['src/renderer/components/Connectors.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react', 'react-dom', 'react/jsx-runtime'] }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  const draw = (connector) => renderToStaticMarkup(React.createElement(module.exports.Declared, { connector }))
+  const base = { alias: 'notes', transport: 'stdio', command: ['notes-server'], requested: true, connected: true, problem: null }
+  const image = 'ghcr.io/x/y@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  const boxed = draw({ ...base, openshell_image: image })
+  // Three lines: what it runs in, the image alone with no full stop, and to whom its tools go.
+  assert.ok(boxed.includes(`<dt>Runs in</dt><dd class="connector-sandbox"><span>An OpenShell sandbox made from this image:</span><code>${image}</code><span class="connector-sandbox-note">Its tools are offered to plan runs only.</span></dd>`), boxed)
+  const applying = draw({ ...base, apply_arguments: { write: { path: 'entry', body: 'new,row' } }, covered_tools: ['write'] })
+  assert.match(applying, /<dt>A plan’s rows may fill<\/dt><dd><div><code>write<\/code>: <span><code>path<\/code> \(entry\)<\/span><span>, <code>body<\/code> \(new,row\)<\/span><\/div><\/dd>/)
+  assert.match(applying, /<dt>Runs on the plan’s approval<\/dt><dd><div><code>write<\/code><\/div><\/dd>/)
+  const empty = { ...base, openshell_image: null, apply_arguments: {}, covered_tools: [] }
+  for (const connector of [base, empty]) {
+    const drawn = draw(connector)
+    for (const row of ['Runs in<', 'OpenShell', 'rows may fill', 'approval']) assert.ok(!drawn.includes(row), `${row}: ${drawn}`)
+  }
+})
+
+test('the declaration rows are spaced apart, a long label wraps in its own column, and the review note lines up with the labels', () => {
+  const css = readFileSync('src/renderer/styles/settings.css', 'utf8')
+  const declaration = css.match(/^\.connector-declaration \{([^}]*)\}/m)
+  assert.ok(declaration, 'a .connector-declaration rule')
+  assert.match(declaration[1], /grid-template-columns:\s*fit-content\(150px\) minmax\(0, 1fr\)/)
+  assert.match(declaration[1], /gap:\s*var\(--leo-spacing-m\) var\(--leo-spacing-xl\)/)
+  assert.match(css, /^\.connector-page \.connectors-foot \{ padding: 0; \}/m)
+  // The list page's note keeps its padding.
+  assert.match(css, /^\.connectors-foot \{ padding: var\(--leo-spacing-xl\) var\(--leo-spacing-2xl\) 0; \}/m)
+})

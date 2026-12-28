@@ -374,6 +374,14 @@ pub struct Definition {
     /// than taken over, since a figure only restricts and a later definition may lower it and
     /// may not take it away.
     budget: Option<u64>,
+    /// The shape its delegate's answer is read by, as the canonical text of one shape in the
+    /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-65).
+    ///
+    /// `None` is no shape, and no answer of its delegate is released by one. Read only from a
+    /// definition in the person's own directory, which is decided where the file is read. Kept by
+    /// a later definition of the same name that declares none, so a later source cannot take away
+    /// the shape the person wrote.
+    answer: Option<String>,
     /// Whether a run under it keeps a memory, a file in the working directory named after it.
     ///
     /// Set only for a name a path segment can be made of, which is decided where the file is read.
@@ -426,6 +434,7 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            answer: None,
             memory: false,
             checkout: false,
             writes: Vec::new(),
@@ -456,6 +465,7 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            answer: None,
             memory: false,
             checkout: false,
             writes: Vec::new(),
@@ -584,6 +594,19 @@ impl Definition {
     /// Hold its delegate to this many tokens, beyond which it loses its tools and answers.
     pub fn with_budget(mut self, tokens: u64) -> Self {
         self.budget = Some(tokens);
+        self
+    }
+
+    /// The canonical text of the shape its delegate's answer is read by, where the person's own
+    /// definition declared one (DELEGATE-65).
+    pub fn answer(&self) -> Option<&str> {
+        self.answer.as_deref()
+    }
+
+    /// Read its delegate's answer by this shape, the canonical text of one shape in the SERVERS-33
+    /// grammar. The caller has read the shape and held it to a definition of the person's own.
+    pub fn with_answer(mut self, shape: impl Into<String>) -> Self {
+        self.answer = Some(shape.into());
         self
     }
 
@@ -962,6 +985,9 @@ impl Definitions {
             (Some(asked), Some(held)) => Some(asked.min(held)),
             (asked, held) => asked.or(held),
         };
+        if definition.answer.is_none() {
+            definition.answer = existing.answer.take();
+        }
         definition.kind = loaded;
         definition.writes = writes;
         definition.tools = tools;
@@ -1053,6 +1079,21 @@ impl Definitions {
     /// a path or a table key, so a name naming a traversal or a capability matches nothing.
     pub fn get(&self, name: &str) -> Option<&Definition> {
         self.entries.iter().find(|entry| entry.name == name)
+    }
+
+    /// Give the definition `name` selects the answer shape the person declared for it on the
+    /// command line (DELEGATE-65, CLI-45), replacing any its file declared. Returns whether a
+    /// definition of that name is in the set. The shape is the canonical text of one the SERVERS-33
+    /// grammar read; the name and the shape come from the person's own command line, never from a
+    /// call's arguments.
+    pub fn declare_answer(&mut self, name: &str, shape: &str) -> bool {
+        match self.entries.iter_mut().find(|entry| entry.name == name) {
+            Some(entry) => {
+                entry.answer = Some(shape.to_string());
+                true
+            }
+            None => false,
+        }
     }
 
     /// Every name, in the order the planner is told about them.
@@ -1504,9 +1545,11 @@ pub struct DelegateSpec {
     /// The kind's own name where nothing was defined, so a session with no definition files
     /// describes its delegates exactly as it did before there were any.
     definition: String,
-    /// The model this delegate was requested to run on, where its definition named one.
+    /// The model this delegate was requested to run on, where the call or its definition named
+    /// one. The call's wins.
     model: Option<String>,
-    /// The effort level this delegate was requested to run at, where its definition named one.
+    /// The effort level this delegate was requested to run at, where the call or its definition
+    /// named one. The call's wins.
     effort: Option<String>,
     /// The tools its definition named, where it named any, already without the ones its kind
     /// does not reach.
@@ -1522,6 +1565,9 @@ pub struct DelegateSpec {
     /// Whether the definition that selected it gives it a checkout of its own, whatever the call
     /// asked.
     checkout: bool,
+    /// The shape its definition gives its answer, as canonical text, where it gives one. Such a
+    /// delegate is one request with no tools and no servers (DELEGATE-66).
+    answer: Option<String>,
     /// The limits on the files it may write, read by the run that started it: those of every
     /// delegate above it and those of its own definition (DELEGATE-28).
     writes: Vec<Permissions>,
@@ -1577,6 +1623,7 @@ impl DelegateSpec {
             prompt: definition.prompt().to_string(),
             memory: definition.keeps_memory(),
             checkout: definition.asks_for_checkout(),
+            answer: definition.answer().map(str::to_string),
             writes: Vec::new(),
             task: task.into(),
             capabilities,
@@ -1631,6 +1678,21 @@ impl DelegateSpec {
         self
     }
 
+    /// Run on the model and at the level the `spawn_agent` call named, in place of its
+    /// definition's, where the call named one (AGENT-9). `None` leaves the definition's.
+    ///
+    /// Set by the kernel from the call's own fields once the integrity gate has passed, never from
+    /// a word a delegate or a processor wrote.
+    pub(crate) fn chosen_by_call(mut self, model: Option<String>, effort: Option<String>) -> Self {
+        if model.is_some() {
+            self.model = model;
+        }
+        if effort.is_some() {
+            self.effort = effort;
+        }
+        self
+    }
+
     /// Meet the names its definition allowed it to start with those the run that started it may,
     /// so a list further down can shorten what is above it and never lengthen it (DELEGATE-30).
     pub(crate) fn spawning_within(mut self, above: Option<&[String]>) -> Self {
@@ -1682,12 +1744,14 @@ impl DelegateSpec {
         &self.definition
     }
 
-    /// The model this delegate was requested to run on, where its definition named one.
+    /// The model this delegate was requested to run on, where the call or its definition named
+    /// one.
     pub fn model(&self) -> Option<&str> {
         self.model.as_deref()
     }
 
-    /// The effort level this delegate was requested to run at, where its definition named one.
+    /// The effort level this delegate was requested to run at, where the call or its definition
+    /// named one.
     ///
     /// `None` is the level the spawning turn runs at.
     pub fn effort(&self) -> Option<&str> {
@@ -1732,6 +1796,13 @@ impl DelegateSpec {
     /// without one.
     pub fn asks_for_checkout(&self) -> bool {
         self.checkout
+    }
+
+    /// The shape its definition gives its answer, where it gives one: the canonical text the
+    /// shape gate reads the answer against (DELEGATE-65). A delegate with one is a single request
+    /// that holds no tools and no servers (DELEGATE-66).
+    pub fn answer(&self) -> Option<&str> {
+        self.answer.as_deref()
     }
 
     /// The delegate's name in the audit trail. Driver-minted, never derived from content.
@@ -1791,11 +1862,34 @@ impl DelegateSpec {
             Some(tokens) => format!(" and {tokens} tokens"),
             None => String::new(),
         };
+        // What the call or the definition chose, where either did (DELEGATE-13, AGENT-9). A
+        // delegate that names neither runs on the turn's model and level, which the end record
+        // names (TRACE-8).
+        let chosen: Vec<String> = [("model", &self.model), ("effort", &self.effort)]
+            .into_iter()
+            .filter_map(|(field, value)| value.as_ref().map(|value| format!("{field} {value}")))
+            .collect();
+        let chosen = match chosen.is_empty() {
+            true => String::new(),
+            false => format!(", on {}", chosen.join(" at ")),
+        };
         format!(
-            "{} is {what} holding {held} for at most {} rounds{budget}",
+            "{} is {what} holding {held} for at most {} rounds{budget}{chosen}",
             self.id, self.rounds
         )
     }
+}
+
+/// The model and effort level the driver asked a delegate's requests to be answered on, as it
+/// resolved them when the delegate started (TRACE-8).
+///
+/// `model` is `None` where the delegate ran on the configured model, and `effort` where no level
+/// was asked for. The model that answered can differ, which the driver says elsewhere
+/// (DELEGATE-22).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RanOn {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// How a delegate's run ended, as the run that collected it knows it.
@@ -3220,6 +3314,51 @@ mod tests {
         assert!(!described.contains("check the diff"));
     }
 
+    /// DELEGATE-13. The start record names the model and effort the delegate's spec holds,
+    /// the call's where it chose them and the definition's otherwise, and says nothing of either
+    /// where neither chose one. Rejects: a description that leaves them out, and one that names
+    /// the definition's after a call replaced it.
+    #[test]
+    fn a_description_names_the_model_and_effort_the_spec_holds() {
+        let spec = |call: (Option<&str>, Option<&str>)| {
+            DelegateSpec::new(
+                DelegateId::nth(1),
+                &Definition::of_kind(Kind::Reader)
+                    .with_model("haiku")
+                    .with_effort("low"),
+                "check the diff",
+                Kind::Reader.capabilities(),
+                60,
+                a_place(),
+            )
+            .chosen_by_call(call.0.map(str::to_string), call.1.map(str::to_string))
+            .describe()
+        };
+        let defined = spec((None, None));
+        assert!(
+            defined.ends_with(", on model haiku at effort low"),
+            "the definition's model and effort are not named: {defined}"
+        );
+        let called = spec((Some("opus"), Some("xhigh")));
+        assert!(
+            called.ends_with(", on model opus at effort xhigh") && !called.contains("haiku"),
+            "the call's model and effort are not the ones named: {called}"
+        );
+        let plain = DelegateSpec::new(
+            DelegateId::nth(1),
+            &Definition::of_kind(Kind::Reader),
+            "check the diff",
+            Kind::Reader.capabilities(),
+            60,
+            a_place(),
+        )
+        .describe();
+        assert!(
+            !plain.contains("model") && !plain.contains("effort"),
+            "{plain}"
+        );
+    }
+
     /// The spec carries the tools its definition named, already without the ones its kind cannot
     /// reach, so nothing downstream has to know what a kind reaches to keep the narrowing.
     #[test]
@@ -3506,6 +3645,49 @@ mod tests {
                 .len(),
             2,
             "a repeated limit was kept twice"
+        );
+    }
+
+    /// DELEGATE-65: a later definition of the same name that declares no answer shape keeps the
+    /// one the person wrote, so a project or plugin file of that name cannot take the shape away
+    /// and leave a delegate whose answer is released whole.
+    ///
+    /// Rejects: a merge that takes the later definition's absent shape in place of the earlier one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_take_an_answer_shape_away() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("grader", "home", Kind::Reader, None, "", "~/a.md")
+                .with_answer("{\"verdict\":[\"pass\",\"fail\"]}"),
+        );
+
+        definitions.insert(Definition::from_file(
+            "grader",
+            "project",
+            Kind::Reader,
+            None,
+            "",
+            ".b.md",
+        ));
+        assert_eq!(
+            definitions.get("grader").expect("selectable").answer(),
+            Some("{\"verdict\":[\"pass\",\"fail\"]}"),
+            "a later definition declaring no answer shape lifted the earlier one"
+        );
+
+        definitions.insert(Definition::from_file(
+            "grader",
+            "again",
+            Kind::Reader,
+            None,
+            "",
+            ".c.md",
+        ));
+        assert_eq!(
+            definitions.get("grader").expect("selectable").answer(),
+            Some("{\"verdict\":[\"pass\",\"fail\"]}"),
+            "a third definition declaring no answer shape lifted the one the first two kept"
         );
     }
 

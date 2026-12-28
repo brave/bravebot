@@ -40,6 +40,7 @@ governs:
   - crates/config/src/env_var.rs
   - crates/config/src/lib.rs
   - crates/config/src/managed.rs
+  - crates/config/src/retirement.rs
   - crates/bedrock/src/lib.rs
   - crates/agent/src/bedrock_refusals.rs
   - crates/agent/src/model_windows.rs
@@ -665,7 +666,8 @@ a window the roster reports. A value that is not a whole number above zero state
 A configured model may carry a block of options that reaches the request body as written. Nothing
 here parses or validates the pass-through fields, and they cannot replace what the turn itself put
 in the request. The program reads only the key names this clause lists, the `id` of each `plugins`
-entry, and the local `requestsPerMinute` setting ([BACKEND-55](#BACKEND-55)).
+entry, the local `requestsPerMinute` setting ([BACKEND-55](#BACKEND-55)) and the local
+`developerInstructions` setting ([BACKEND-61](#BACKEND-61)).
 
 It also cannot supply the fields that say which tools a request offers, whether or not the turn set
 them. A request built with no tools (a processor, a check, a classifier, a compaction summary, an
@@ -675,7 +677,7 @@ and skips those keys in `options` and in a chosen variant ([BACKEND-66](#BACKEND
 
 | Protocol | Keys no option supplies |
 |---|---|
-| All gateway protocols | `requestsPerMinute` (a local setting, not a tool key) |
+| All gateway protocols | `requestsPerMinute` and `developerInstructions` (local settings, not tool keys) |
 | Chat-completions | `tools`, `tool_choice`, `functions`, `function_call`, `parallel_tool_calls`, `web_search_options`, and the entries of `plugins` that name the web plugin |
 | Anthropic Messages | `tools`, `tool_choice`, `mcp_servers` |
 | Google generateContent | `tools`, `toolConfig`, `tool_config` |
@@ -698,8 +700,9 @@ client still holds back `tools` and `tool_choice` as fields of the request's own
 reaches the body.
 
 A key outside the list reaches the body as written, and a key in it is dropped without a note.
-`Model::request_options` in the config crate removes `requestsPerMinute` from both model options and
-the chosen variant. A model's own option can set a cap; a variant cannot set or change it.
+`Model::request_options` in the config crate removes `requestsPerMinute` and `developerInstructions` from
+both model options and
+the chosen variant. A model's own option can set a cap or the developer shape; a variant cannot set or change either.
 The config crate reserves no other key, since only a client knows the names its wire uses.
 The Anthropic, Google and Ollama clients hold
 back the tool keys in the table. The Responses client holds back the fields
@@ -1861,8 +1864,9 @@ read as the table says.
 | every list under `permissions`, `mcp.request` | every layer's entries are kept |
 | `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories` | home layer, and the file `--settings` names; a project or local layer naming any of them is ignored, and the file is reported as one whose naming was dropped |
 | `language`, `retentionDays`, `tipOfTheDay`, `quarantine.enabled` | home layer alone; any other layer naming one is ignored and reported the same way. The managed file reads `quarantine.enabled` only to keep it on ([QUARANTINE-1](quarantine-off.md#QUARANTINE-1)) |
-| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `privateValues`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)), for `autoMode.environment` ([AUTO-5](auto-mode.md#AUTO-5)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them. `swarm` ([DELEGATE-36](delegation.md#DELEGATE-36)) and `swarmMessageAllowance` ([DELEGATE-54](delegation.md#DELEGATE-54)) are read from the home layer and the `--settings` file only, and the managed file's is not read. So are `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread` and `swarmMessageCharacters` ([DELEGATE-58](delegation.md#DELEGATE-58) to [DELEGATE-62](delegation.md#DELEGATE-62)), and so is `resourcePools` ([DELEGATE-63](delegation.md#DELEGATE-63)) |
+| `references`, `attribution`, `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `privateValues`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools`, `modelNames` | home layer, and the file `--settings` names; a project or local layer naming one is ignored and reported the same way. The managed file is not read for `permissions.startInAuto` ([AUTO-1](auto-mode.md#AUTO-1)), for `acp.slashCommands` ([ACP-13](acp.md#ACP-13)), for `autoMode.environment` ([AUTO-5](auto-mode.md#AUTO-5)) or for `privateValues` ([CRED-27](credential-protection.md#CRED-27)), and `doctor` says so where it names any of them. `swarm` ([DELEGATE-36](delegation.md#DELEGATE-36)) and `swarmMessageAllowance` ([DELEGATE-54](delegation.md#DELEGATE-54)) are read from the home layer and the `--settings` file only, and the managed file's is not read. So are `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread` and `swarmMessageCharacters` ([DELEGATE-58](delegation.md#DELEGATE-58) to [DELEGATE-62](delegation.md#DELEGATE-62)), and so is `resourcePools` ([DELEGATE-63](delegation.md#DELEGATE-63)), and `modelNames` ([AGENT-9](tools/spawn-agent.md#AGENT-9)) |
 | `webSearch.keyFile`, `webSearch.env` | home layer, and the file `--settings` names; a project or local layer naming either is ignored and reported, and the rest of that layer's `webSearch` block is read as before ([WEBSEARCH-6](tools/web-search.md#WEBSEARCH-6)) |
+| `voice` | home layer, and the file `--settings` names, the later one's value for each of `provider`, `endpoint`, `model`, `voice`, `noiseReduction`, `halfDuplex`, `vadMode`, `outputModality`, `inputDevice` and `outputDevice` replacing the earlier one's; a project or local layer naming the block is ignored and reported ([CMD-37](commands.md#CMD-37)) |
 | `limit` | home layer, and the file `--settings` names, decide it as they would any key; a project or local layer may only narrow what they settled on (below) |
 | `updateCheck` | the same as `limit`: a project or local layer may turn it off and may not turn it on over the person's `false` |
 | `deepLinks` | the same as `updateCheck`: a project or local layer may turn links off and may not turn them on over the person's `false` |
@@ -2196,7 +2200,10 @@ front of the last one are identical to a round ago.
 **Rolling rather than fixed.** Each request writes the round before it into the cache and reads
 back everything older, which is what makes the second breakpoint worth a cache write. A conversation
 ending in an image or a tool call is left with the breakpoints on the schemas and the system prompt,
-and costs a cache write and nothing else. A request whose conversation no later request sends is
+and costs a cache write and nothing else. The message that attaches a picture `vet_content` let
+through puts the picture first and the driver's words after it ([VET-4](tools/vet-content.md#VET-4)),
+so the conversation after a picture ends in text and the breakpoint lands there. A request whose
+conversation no later request sends is
 left the same way: the write on the end of that exchange is charged above the tokens it covers and
 buys a cache nothing reads back, while the prompt in front of it is the same bytes every time such a
 request is made. Which requests those are is the caller's to say, and
@@ -3313,7 +3320,14 @@ not told to split the task, since smaller replies do not help a connection that 
 incomplete ending whose reply began and then went quiet past the gap says so. The sentence is
 chosen from the closed category name the trail records and the closed name of the cause, which the
 trail does not record ([TRACE-8](trace.md#TRACE-8)), so no word of the service's answer is carried,
-and every other category is still not named to the planner. A delegate ends transport when a request did not
+and every other category is still not named to the planner. A delegate whose answer did not fit its
+declared shape ends under the cause `answer-refused`, which is not a backend category, and is told
+the one fixed sentence of [DELEGATE-65](delegation.md#DELEGATE-65). A delegate that was stopped, or whose
+thread the driver lost, did not fail in this sense, and
+[DELEGATE-26](delegation.md#DELEGATE-26) says which fixed sentence the planner is told for it. A
+delegate the person stopped whose last request then failed is told that the person stopped it
+([DELEGATE-25](delegation.md#DELEGATE-25)), before the failure's own sentence where its category
+has one. A delegate ends transport when a request did not
 reach the service, when the connection was dropped or went silent before any of the reply's body
 arrived (including the Bedrock case below), when the time to begin a reply that was streamed ran
 out, and when a redirect chain did not end or named no location. It ends incomplete when any of the
@@ -3480,6 +3494,18 @@ names is set by the arm of the stream decoder that routes the event, one arm for
 one for `error`, and travels with the decoded failure. It is not read from the event's `type` again
 afterwards, so it never depends on the type the service wrote.
 
+A refusal the service reports in the body of a reply it had already answered with a success status
+(an invalid request, one too large, one naming something not found, the service declining to write
+the reply, or the conversation filling the model's window) has no status to tell it by, so the
+diagnosis keeps which of the five it was (`Diagnosis::in_reply`), chosen by the client comparing the
+service's code with its closed list and never from a reply's text. The line says that kind in the
+program's own sentence and says that no HTTP status came with it, so the missing status is
+explained, and ends with the next step of a refused request. The desktop window is sent the same
+line, joined into one sentence, and draws it in place of its own words for a refusal. The note to the
+planner after a failed turn gives the same kind in a fixed sentence
+([TURN-13](turns.md#TURN-13)). A refusal of any of these kinds except the window filling is sent
+again once, as [TURN-19](turns.md#TURN-19) says.
+
 A reply stopped at its output ceiling reports that ceiling alongside the category. It is this
 program's own configured figure rather than anything a service said, so it is not a detail taken
 from a reply, and without it the report names a limit and no way to change it. The line names
@@ -3502,20 +3528,47 @@ of the model is read apart from the closed list and is not a refusal of the sign
 other kind reports none. A refusal that names the account also reports the status of the reply that
 refused and, at a 429, the wait its `Retry-After` asked for, as any other refusal does, and one reported
 in an event of a stream reports neither. A refusal of the model reports neither. The planner is told the
-category and the request count and no more, as for every failure that is neither a transport failure
-nor an incomplete reply that went quiet past the gap ([TURN-13](turns.md#TURN-13)).
+category and the request count and no more, as for every failure that is neither a transport failure,
+an incomplete reply that went quiet past the gap, nor a refusal reported in the body of a reply, which
+also gives its kind ([TURN-13](turns.md#TURN-13)).
 
 A failure of the category unauthorized is said with the commands to run after its status and its count
 of tries: `bravebot auth status` shows the sign-in or key in use and `bravebot doctor` shows the
-endpoint. Every source of that category says it the same way: a status of 401 or 403, a token the
-Google Cloud CLI would not give, a sign-in AWS would not resolve, and a refusal the service reported
-as one of authentication, permission or billing. A failure of a request that carried the stored
-premium key reports that as a closed flag beside its category, set by the step that made the
-request and never read from a reply, and its line names the commands of
-[PREM-10](premium-credentials.md#PREM-10) in place of the pair. The words are the
-driver's own, so no text from a reply, header, URL or credential is in them, and a failure of the
-account of a ChatGPT or an xAI sign-in keeps its own sentence. The flag and the commands are for the
-person only: the planner is told the category and the request count and no more.
+endpoint. A status of 401 or 403, a token the Google Cloud CLI would not give, and a refusal the
+service reported as one of authentication or permission are said that way. A failure of a request
+that carried the stored premium key reports that as a closed flag beside its category, set by the
+step that made the request and never read from a reply, and its line names the commands of
+[PREM-10](premium-credentials.md#PREM-10) in place of the pair. A failure that signing in to the AWS
+account again mends reports that as a second closed flag, `Diagnosis::aws_sign_in`, set from the
+variant of the Bedrock error and the status the network layer parsed: `CredentialError::Refused`,
+where the AWS CLI would not resolve the sign-in, and a status of 401 or 403 on a request signed with
+the AWS credentials. It is never set for `KeyRefused`, a refused Bedrock API key, whose holder has no session
+to sign in to ([BACKEND-77](#BACKEND-77)), nor for an AWS CLI that is missing, a profile that does
+not exist or an answer that was not credentials, which no sign-in mends. Its line names
+`bravebot auth login bedrock`, which signs in to the AWS account again, and `bravebot auth status`
+in place of the pair, and leaves out `bravebot doctor`, since the endpoint is not at fault. The
+premium key keeps priority: a failure that carries both flags names the commands that replace or
+forget the premium key. The words are the driver's own, so no text from a reply, header, URL,
+credential or the AWS CLI is in them, and a failure of the account of a ChatGPT or an xAI sign-in
+keeps its own sentence. The terminal and the one-shot run say the same words. The desktop window's
+live card is titled and worded from the category for every unauthorized failure, since the window
+has no place to run a terminal command, and the reason the desktop stores for the turn is the
+terminal's line, so it names the AWS sign-in where the flag is set. The flags and the commands are
+for the person only: the planner is told the category and the request count and no more.
+
+A failure of the category billing is a status of 402 from any backend, chosen by the status alone,
+and a refusal the service reported as one of billing. It is said as the account behind the key having
+no credit or having reached a spending limit, with the status and the count of tries, and ends with
+the next step: add credit or raise the spending limit on the billing or credit page of the account at
+the provider, and run `bravebot auth status` to see the key in use. The line names no provider, model
+or backend, and does not name `/model`, `bravebot doctor` or the diagnostic log, since another model
+on the same account meets the same limit and the log does not hold the service's text
+([DIAG-1](diagnostic-log.md#DIAG-1)). The category is chosen from the status the network layer parsed
+and from the closed failure the client reported, never from a body, a header, a URL or a credential,
+so none of them is in the words. The terminal, the one-shot run and the window say the same words:
+the window is sent the line, in its one-sentence form, as it is for a transport failure. A billing
+failure is not sent to the fallback model ([BACKEND-53](#BACKEND-53)). The planner is told the
+category and the request count and no more ([TURN-13](turns.md#TURN-13)).
 
 A failure of the category refused whose status is 404 and whose request was sent to a gateway the
 settings configure is said as the gateway having no endpoint available for the model and account,
@@ -3527,11 +3580,12 @@ not choose. The choice is made from the closed category, the status the network 
 variant of the backend that sent the request, which the driver set, and never from a header, a
 body or an address, so none of them is in the words and [NET-12](network-egress.md#NET-12) is
 unchanged. No other status is chosen: a 400 or a 422 from the same gateway, and a 404 from the Brave
-endpoint, AWS Bedrock or an account, keep the refused request's sentence, and a 401 or a 403, a 429
-and a 5xx keep their own. The terminal, the one-shot run and the window build the choice with
+endpoint, AWS Bedrock or an account, keep the refused request's sentence, and a 401 or a 403, a 402,
+a 429 and a 5xx keep their own. The terminal, the one-shot run and the window build the choice with
 `names_no_endpoint_at_the_gateway`, so each says the same words. The window is sent the line, in
-its one-sentence form, as it is for a transport failure. Only a 404 is chosen. A 402 and the other
-4xx statuses a gateway gives are not, because they do not say that no endpoint exists. The words
+its one-sentence form, as it is for a transport failure. Only a 404 is chosen. The other 4xx statuses a
+gateway gives are not, because they do not say that no endpoint exists, and a 402 is the billing
+category above. The words
 are for the person only: the planner is told the category and the request count and no more.
 
 A failure of the category rate-limited ends with its next step after the status and the count. The
@@ -3561,15 +3615,24 @@ planner.
 `verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_gateways_404`
 `verified-by: bravebot_cli::main::a_gateways_404_is_worded_as_no_endpoint_and_another_backends_is_not`
 `verified-by: bravebot_cli::running::a_gateways_404_is_reported_by_the_one_shot_run_as_no_endpoint_for_the_model_and_account`
+`verified-by: bravebot_agent::backend::a_402_and_a_reported_billing_failure_are_the_billing_category`
+`verified-by: bravebot_session::sessions::an_account_with_no_credit_is_told_where_to_add_it`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_an_account_with_no_credit`
+`verified-by: bravebot_cli::main::a_402_is_worded_as_an_account_with_no_credit`
 `verified-by: bravebot_agent::backend::each_source_of_a_refused_credential_is_diagnosed_as_unauthorized`
 `verified-by: bravebot_agent::backend::a_refusal_of_the_premium_key_is_marked_through_the_count_of_attempts`
 `verified-by: bravebot_agent::backend::a_401_from_the_premium_host_is_marked_as_the_premium_keys_through_the_backend`
 `verified-by: bravebot_aichat::client::a_client_reports_the_premium_key_only_when_a_request_carried_it`
 `verified-by: bravebot_session::sessions::an_unauthorized_failure_names_the_commands_that_show_the_credential_and_the_endpoint`
 `verified-by: bravebot_session::sessions::a_refused_premium_key_names_the_commands_that_replace_or_forget_it`
+`verified-by: bravebot_agent::backend::a_refused_aws_sign_in_is_marked_as_mended_by_signing_in_and_a_refused_key_is_not`
+`verified-by: bravebot_session::sessions::a_refused_aws_sign_in_names_the_command_that_signs_in_again`
+`verified-by: bravebot_cli::main::a_refused_aws_sign_in_is_worded_with_the_command_that_signs_in_again`
 `verified-by: bravebot_session::sessions::a_failure_with_no_account_in_it_keeps_its_category_line_its_status_and_its_count`
 `verified-by: bravebot_session::sessions::a_refused_request_names_its_backend_and_the_fields_the_retries_left_out`
 `verified-by: bravebot_session::sessions::a_refused_request_names_the_model_the_turn_ran_on`
+`verified-by: bravebot_session::sessions::a_refusal_reported_in_the_reply_says_which_one_and_that_no_status_came`
+`verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_refusal_reported_in_the_reply`
 `verified-by: bravebot_session::sessions::an_unrecognised_failure_is_said_in_its_own_sentence_with_the_refused_next_step`
 `verified-by: bravebot_aichat::client::an_unlisted_failure_in_a_responses_stream_is_written_once_and_not_asked_for_again`
 `verified-by: bravebot_tui::sessions::a_rejected_turn_names_the_configured_model_and_none_of_the_services_words`
@@ -4655,6 +4718,8 @@ models, and the goal judge.
 `verified-by: bravebot_ui_bridge::models::the_window_neither_offers_nor_requests_a_model_this_machine_refuses`
 `verified-by: bravebot_ui_bridge::models::the_window_refuses_a_model_that_searches_the_web_without_naming_a_file`
 `verified-by: bravebot_agent::turn::a_delegate_whose_model_the_managed_layer_denies_sends_nothing_and_names_the_file`
+`verified-by: bravebot_agent::turn::a_definitions_model_names_key_mapping_to_a_denied_model_sends_nothing`
+`verified-by: bravebot_agent::turn::a_definitions_denied_model_names_key_mapping_to_an_allowed_model_runs_on_it`
 `verified-by: bravebot_agent::turn::an_addressed_definition_whose_model_the_managed_layer_denies_sends_nothing_and_names_the_file`
 `verified-by: bravebot_agent::turn::a_skill_whose_model_the_managed_layer_denies_keeps_the_sessions_model_and_names_the_file`
 `verified-by: bravebot_agent::turn::a_delegate_whose_model_searches_the_web_sends_nothing_and_says_why`
@@ -4913,6 +4978,7 @@ as the `model` key is, and the switch is decided by a category the driver derive
 `verified-by: bravebot_config::lib::a_fallback_the_managed_layer_refuses_is_not_used`
 `verified-by: bravebot_agent::backend::two_models_share_a_service_only_where_one_account_answers_for_both`
 `verified-by: bravebot_agent::backend::a_refusal_that_names_the_account_never_falls_back_to_another_model_of_it`
+`verified-by: bravebot_agent::backend::a_402_and_a_reported_billing_failure_are_the_billing_category`
 `verified-by: bravebot_cli::running::doctor_says_a_checkouts_fallback_model_is_not_obeyed`
 
 <a id="BACKEND-54"></a>
@@ -5469,8 +5535,9 @@ finish reason: one that stops before is a reply that did not finish, which is se
 arrives whole and is never assembled from fragments. The text on either side of a call or of a
 reasoning part is on separate paragraphs as [BACKEND-57](#BACKEND-57) says, within one response and
 across the responses of a stream, and parts of text with none between them stay joined. A prompt
-the service blocked, and a reply it stopped for what it would have said, are refusals and are not
-asked for again. A call it wrote badly, a rate limit, an unavailable service, a fault of its own and
+the service blocked, and a reply it stopped for what it would have said, are refusals and the client does not
+ask for them again. The turn sends the request once more, as [TURN-19](turns.md#TURN-19) says of any refusal the
+service reported in a reply. A call it wrote badly, a rate limit, an unavailable service, a fault of its own and
 a timeout are asked for again, a failure written into a stream being named from the closed set
 [BACKEND-57](#BACKEND-57) uses and never by what the service wrote. The retries an entry states and
 the wait a service asks for apply as [BACKEND-54](#BACKEND-54) and [BACKEND-55](#BACKEND-55) say. A
@@ -5689,8 +5756,18 @@ for as [BACKEND-19](#BACKEND-19) says, at the route that service lists on.
 
 The body is built from the conversation as these fields:
 
-- `instructions` is the system prompt, and is absent where there is none.
-- `input` is the turns in order. A turn's words are a `message` item with its role and `input_text` parts,
+- `instructions` is the system prompt, and is absent where there is none. Where the configuration states
+  `options.developerInstructions: true` for the model, on its entry or on the model, the model's own
+  statement outranking its entry's, `instructions` is absent whatever the conversation holds, and the system
+  prompt is instead the first `input` item, a `message` with the role `developer` and one `input_text` part,
+  before the turns. A GPT-6.2 or later model does not cache what `instructions` holds and does cache a
+  leading developer message, so the prompt is read from the cache on the next request in place of being billed
+  as uncached input each time. The capability is read from the person's own configuration before the body is
+  built, and no byte of a reply, a file or a message reaches the choice ([LABEL-3](labels.md#LABEL-3),
+  [LABEL-5](labels.md#LABEL-5)). Where it is not stated the body is the one without it, so a service that does
+  not take the shape is never sent it. `developerInstructions` is a local setting and does not reach the body
+  ([BACKEND-15](#BACKEND-15)). A request with no system prompt is the same in both shapes.
+- `input` is the turns in order, after the developer item where there is one. A turn's words are a `message` item with its role and `input_text` parts,
   or `output_text` parts for the model's own, and a picture is an `input_image` part holding a data URI. A
   document whose media type is one this API takes, `application/pdf`, is an `input_file` part holding the
   same data URI as `file_data`, under a `filename` made up from the attachment's place in the turn since a
@@ -5715,7 +5792,9 @@ The body is built from the conversation as these fields:
 - No `temperature`, `top_p` or other sampling field is added by this program. On an entry, a model's own
   `options` reach the body as [BACKEND-15](#BACKEND-15) says and carry the fields a person chose to send,
   and none of them supplies or replaces a field the request owns, whether or not the turn set it: the model,
-  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`. Nor do
+  `instructions`, `input`, `tools`, `tool_choice`, `stream`, `store` and `previous_response_id`. In the
+  developer shape `instructions` and the first item of `input` are still the request's: no option supplies
+  or replaces either. Nor do
   they supply the service's own web retrieval: `web_search_options` and the entries of `plugins` that name
   the web plugin are not merged, as [BACKEND-15](#BACKEND-15) says.
   The ChatGPT account carries no `options` ([CHATGPT-10](chatgpt-sign-in.md#CHATGPT-10)).
@@ -5837,6 +5916,11 @@ clause was written for.
 `verified-by: bravebot_agent::backend::a_request_reaches_the_route_its_models_own_protocol_states`
 `verified-by: bravebot_config::provider::an_openai_entry_is_reached_in_the_responses_protocol_at_openais_own_api_only`
 `verified-by: bravebot_aichat::responses::protocol::a_request_is_the_body_this_api_states`
+`verified-by: bravebot_aichat::responses::protocol::a_leading_developer_message_replaces_instructions_and_nothing_else`
+`verified-by: bravebot_aichat::responses::an_entry_that_states_developer_instructions_sends_the_prompt_as_input`
+`verified-by: bravebot_aichat::responses::a_models_own_developer_instructions_outranks_its_entrys`
+`verified-by: bravebot_aichat::responses::conversation_text_cannot_select_the_developer_shape`
+`verified-by: bravebot_config::provider::developer_instructions_is_read_from_the_config_and_never_sent_on`
 `verified-by: bravebot_aichat::responses::protocol::a_listed_code_reported_on_the_stream_is_a_refusal_and_no_other_failure`
 `verified-by: bravebot_aichat::responses::protocol::a_call_and_its_result_are_items_beside_the_messages`
 `verified-by: bravebot_aichat::responses::protocol::a_request_offering_no_tools_sends_no_tool_fields_and_its_calls_as_text`
@@ -7514,3 +7598,85 @@ guessed project does.
 `verified-by: bravebot_config::provider::a_cloudflare_id_that_would_move_the_request_configures_nothing`
 `verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_cloudflare_host_and_a_named_credential_beats_the_default`
 `verified-by: bravebot_config::provider::a_cloudflare_entry_naming_a_key_file_does_not_read_its_default_variable`
+
+<a id="BACKEND-80"></a>
+### BACKEND-80: a shipped retirement schedule is compared once at startup, and decides nothing
+
+A release carries a reviewed table, [`bravebot_config::retirement::SCHEDULE`], of what a provider's
+own published schedule says about one of its models: the provider's id, the model id as that
+provider spells it, and the day it retires the model. At the point a turn's model is known, that
+name is resolved to a provider id and a model id the way [`Config::serves`] routes a request
+([BACKEND-3](#BACKEND-3)): a Bedrock account through [`Config::bedrock_for`] before a gateway
+([BACKEND-19](#BACKEND-19)), and the model id is the one the request would name on the wire
+([BACKEND-76](#BACKEND-76)), not the key a gateway's block lists the entry under. That pair is then
+looked up in the table. Where the pair is in the table, a sentence naming the model and the date
+is said once: in the terminal's transcript, before the first slot can reach the planner, and on
+stderr beside the other notices a one-shot run or a run reading lines says there. A model served
+by the ChatGPT account, by the xAI account, or by the aichat endpoint Brave runs, naming no
+configured gateway or Bedrock account, is not looked up: the table holds no row for any of the
+three, which are rosters kept current by the account or by Brave rather than by a release's own
+table.
+
+Nothing about the table is fetched. A developer reads a provider's own published deprecation page
+and writes the row into the source before a release, the way the Responses-only list and the
+`shutdown_date` filter already in this file are read ([BACKEND-19](#BACKEND-19)). A date in the
+table is never compared with the clock: the sentence is said whatever the date is, because a date
+still ahead is the one a person has time to act on, and a release that no longer needs a row removes
+it rather than leaving it to be weighed against today. A row is kept by both the provider id and the
+model id, never by the model id alone, because a partner-operated platform such as Amazon Bedrock
+sets its own retirement schedule for what looks like the same model, which can hold a different
+date than the model's first-party API states.
+
+The lookup changes nothing about the turn. The model a turn asks for is the one a definition, the
+command line, a record or the settings picked, exactly as without this clause, and a structured
+report's own `model` field names it unchanged ([`bravebot_cli::json::Report::model`]). The sentence
+is built from the table and the resolved name alone, is given to the terminal's transcript or to
+stderr, and is never added to a system prompt, a user turn, a tool result or anything else a
+request to a model carries: nothing the schedule says is content a turn's own request could ever
+hold, so there is nothing for the planner to read.
+
+**Why.** A saved pick can serve a turn today and stop being served on a day its own provider already
+published, and the first anyone notices is otherwise an unattended run failing on that day. Fetching
+the schedule at startup would make a live service the thing deciding what a person is shown before a
+turn begins, which is the branch this repository's driver and planner may never take on untrusted
+content; a table shipped with the release and compared against the person's own configuration takes
+no network round trip and reads nothing a request could have shaped. Keying by provider as well as
+model keeps a Bedrock account's own schedule from being read off Anthropic's API, or the reverse.
+
+`verified-by: bravebot_config::retirement::two_providers_naming_the_same_model_id_keep_their_own_date`
+`verified-by: bravebot_config::retirement::a_provider_in_the_table_with_a_model_not_in_it_has_no_entry`
+`verified-by: bravebot_config::retirement::a_date_already_past_still_answers`
+`verified-by: bravebot_config::retirement::a_configured_gateway_resolves_to_its_own_id_and_sent_id`
+`verified-by: bravebot_config::retirement::a_configured_entry_resolves_to_its_sent_id_not_its_key`
+`verified-by: bravebot_config::retirement::a_bare_gateway_model_resolves_the_same_as_its_qualified_spelling`
+`verified-by: bravebot_config::retirement::a_bedrock_model_resolves_under_the_bedrock_id`
+`verified-by: bravebot_config::retirement::a_model_offered_by_both_bedrock_and_a_gateway_resolves_under_bedrock`
+`verified-by: bravebot_config::retirement::a_model_no_gateway_or_bedrock_account_names_resolves_to_nothing`
+`verified-by: bravebot_config::retirement::a_configured_model_the_table_says_nothing_about_has_no_scheduled_retirement`
+`verified-by: bravebot_config::retirement::a_configured_model_the_table_reviewed_answers_with_its_row`
+`verified-by: bravebot_cli::running::a_scheduled_retirement_is_said_on_stderr_and_changes_nothing_the_run_sends_or_reports`
+`verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_in_the_schedule_says_so_once_at_the_top_of_the_transcript`
+`verified-by: bravebot_tui::app::tests::scheduled_retirement::a_definitions_own_model_is_what_the_notice_is_read_for_not_the_saved_pick_it_replaces`
+`verified-by: bravebot_tui::app::tests::scheduled_retirement::a_session_whose_model_is_not_in_the_schedule_says_nothing_about_one`
+
+<a id="BACKEND-81"></a>
+### BACKEND-81: a streamed chat-completions tool call keeps the id it first carried when a later fragment sends an empty one
+
+A streamed reply from Brave's endpoint or from a gateway speaking the OpenAI-compatible protocol
+splits one tool call across fragments that name the call's index. Fragments with the same index are
+one call, in the order the indexes give, and their argument pieces are joined in the order they
+arrive. The call's id is the last non-empty `id` any of its fragments carried: a later fragment
+with a non-empty `id` replaces the one collected, and a later fragment with an empty `id` leaves it
+as it was. A call whose fragments carried no non-empty `id` has none.
+
+**Why.** Some compatible gateways repeat the call's `id` on later fragments as an empty string. Taken
+as sent, that blanks the id the first fragment carried, and the finished call can no longer be
+paired with its result. The only property of the id read here is whether it is empty, which decides
+whether the stored id is replaced and nothing else: no route, label, effect or tool is chosen from
+it, and the id's characters are never compared or searched. The rule of [LABEL-5](labels.md#LABEL-5)
+refuses a decision taken from untrusted content, and this is a bounded fact about the field (empty or
+not) that only keeps a stored value from being blanked.
+
+`verified-by: bravebot_aichat::protocol::an_empty_id_on_a_later_fragment_keeps_the_collected_id`
+`verified-by: bravebot_aichat::protocol::tool_call_fragments_are_reassembled`
+`verified-by: bravebot_aichat::protocol::concurrent_tool_calls_are_kept_separate_and_ordered`

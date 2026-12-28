@@ -36,7 +36,7 @@ fn a_failure_anthropic_reports_keeps_its_actionable_category() {
         (Failure::ContextFull, Category::Refused),
         (Failure::Authentication, Category::Unauthorized),
         (Failure::Permission, Category::Unauthorized),
-        (Failure::Billing, Category::Unauthorized),
+        (Failure::Billing, Category::Billing),
         (Failure::RateLimit, Category::RateLimited),
         (Failure::Overloaded, Category::Unavailable),
         (Failure::Api, Category::Unavailable),

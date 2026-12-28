@@ -2716,7 +2716,8 @@ fn a_prompt_stopped_before_any_reply_is_sent_once_when_it_is_sent_again() {
             0,
         );
         conversation = carried;
-        assert_eq!(held, 1, "the stopped turn did not hold its prompt");
+        // The statement of the model is said in front of the prompt, and leaves with it (INSTR-9).
+        assert_eq!(held, 2, "the stopped turn did not hold its prompt");
         assert_eq!(
             session.input(),
             "summarise the readme",
@@ -2802,9 +2803,10 @@ fn a_stopped_prompt_that_stays_sent_stays_in_the_conversation() {
                 && entry.text == "summarise the readme"),
         "the prompt left the transcript"
     );
+    // The statement of the model, then the prompt (INSTR-9).
     assert_eq!(
         conversation.len(),
-        1,
+        2,
         "the prompt stayed in the transcript and left the conversation"
     );
     std::fs::remove_dir_all(root).unwrap();
@@ -2839,8 +2841,9 @@ fn a_prompt_stopped_after_a_round_of_tool_calls_keeps_the_round_in_the_conversat
         1,
     );
 
+    // The statement of the model (INSTR-9), the prompt, the call and its result.
     assert_eq!(
-        held, 3,
+        held, 4,
         "the turn did not get as far as a round of tool calls"
     );
     assert_eq!(
@@ -2849,8 +2852,8 @@ fn a_prompt_stopped_after_a_round_of_tool_calls_keeps_the_round_in_the_conversat
         "the round the planner did was taken out of the conversation"
     );
     assert_eq!(
-        conversation.messages()[0].message.role,
-        bravebot_aichat::protocol::Role::User,
+        conversation.messages()[1].message.content.text(),
+        "summarise the readme",
         "the round no longer follows the prompt that asked for it"
     );
     std::fs::remove_dir_all(root).unwrap();

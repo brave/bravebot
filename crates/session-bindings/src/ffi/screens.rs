@@ -13,7 +13,7 @@
 )]
 
 use bravebot_session_client as core;
-use bravebot_session_presenter::{cards, local, questions, rows, screens, text};
+use bravebot_session_presenter::{cards, local, questions, rows, screens, stopped, text};
 use local::PromptAnswer as Drafted;
 
 use super::{EndReason, LinkState, RowKind, Status};
@@ -602,6 +602,34 @@ pub enum WayOut {
     AnotherDevice,
 }
 
+/// What the pairing screen says, other than the values it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PairingNote {
+    InvitationLabel,
+    InvitationHint,
+    InvitationUnreadable,
+    HostAddress,
+    HostKey,
+    Pair,
+    CodeInstruction,
+    Waiting,
+    Paired,
+    Refused,
+    KeyDiffers,
+    NoSecureLock,
+    NoRoute,
+    NotAccepted,
+    ClosedBeforeHandshake,
+    WorkspaceLabel,
+    WorkspaceHint,
+    LocalNetworkDenied,
+    KeyUnavailable,
+    Failed,
+    ReplaceQuestion,
+    ReplaceConfirm,
+    ReplaceCancel,
+}
+
 /// What a card shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum CardBody {
@@ -751,6 +779,15 @@ pub enum Problem {
         detail: Vec<Segment>,
     },
     NothingStopped,
+    /// The host stopped this phone for a session, which the person ends on the computer by
+    /// naming it.
+    Stopped {
+        session: Vec<Segment>,
+    },
+    /// A grant for one turn keeps this phone out of the session until it closes.
+    KeptOut,
+    /// The host would not start a session that reaches past what was approved for this phone.
+    PastCeilingAtStart,
     Failed,
 }
 
@@ -764,6 +801,11 @@ impl From<local::Problem> for Problem {
                 detail: runs(detail),
             },
             local::Problem::NothingStopped => Self::NothingStopped,
+            local::Problem::Stopped { session } => Self::Stopped {
+                session: runs(session),
+            },
+            local::Problem::KeptOut => Self::KeptOut,
+            local::Problem::PastCeilingAtStart => Self::PastCeilingAtStart,
             local::Problem::Failed => Self::Failed,
         }
     }
@@ -784,6 +826,7 @@ pub enum ComposerNote {
     AnswerTrust,
     TrustOnTheComputer,
     WatchOnly,
+    Stopped,
     Problem { problem: Problem },
 }
 
@@ -824,6 +867,7 @@ impl From<screens::Composer> for ComposerScreen {
                 screens::Note::AnswerTrust => ComposerNote::AnswerTrust,
                 screens::Note::TrustOnTheComputer => ComposerNote::TrustOnTheComputer,
                 screens::Note::WatchOnly => ComposerNote::WatchOnly,
+                screens::Note::Stopped => ComposerNote::Stopped,
                 screens::Note::Problem(problem) => ComposerNote::Problem {
                     problem: problem.into(),
                 },
@@ -851,6 +895,82 @@ pub struct ChatScreen {
     pub actor: Option<Vec<Segment>>,
     pub calls: Vec<ScreenCall>,
     pub fresh: bool,
+    /// The host stopped this phone for the session.
+    pub stopped: Option<StoppedScreen>,
+}
+
+/// What went past what the person approved for this phone, as the stop says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Went {
+    ProjectDirectory,
+    OpenDirectories,
+    TrustedPaths,
+    DistrustedPaths,
+    UndecidedPaths,
+    Programs,
+    ExposedFiles,
+    McpServers,
+    References,
+    SkillDirectories,
+    Checkouts,
+    LanguageServers,
+    StandingAnswers,
+    AllowRules,
+    AskRules,
+    DenyRules,
+    SandboxMode,
+    PermissionMode,
+    ReadsOutsideTheWorkspace,
+    AutomaticVetting,
+    ConfinedLines,
+    Unknown,
+}
+
+impl From<stopped::Went> for Went {
+    fn from(went: stopped::Went) -> Self {
+        match went {
+            stopped::Went::ProjectDirectory => Self::ProjectDirectory,
+            stopped::Went::OpenDirectories => Self::OpenDirectories,
+            stopped::Went::TrustedPaths => Self::TrustedPaths,
+            stopped::Went::DistrustedPaths => Self::DistrustedPaths,
+            stopped::Went::UndecidedPaths => Self::UndecidedPaths,
+            stopped::Went::Programs => Self::Programs,
+            stopped::Went::ExposedFiles => Self::ExposedFiles,
+            stopped::Went::McpServers => Self::McpServers,
+            stopped::Went::References => Self::References,
+            stopped::Went::SkillDirectories => Self::SkillDirectories,
+            stopped::Went::Checkouts => Self::Checkouts,
+            stopped::Went::LanguageServers => Self::LanguageServers,
+            stopped::Went::StandingAnswers => Self::StandingAnswers,
+            stopped::Went::AllowRules => Self::AllowRules,
+            stopped::Went::AskRules => Self::AskRules,
+            stopped::Went::DenyRules => Self::DenyRules,
+            stopped::Went::SandboxMode => Self::SandboxMode,
+            stopped::Went::PermissionMode => Self::PermissionMode,
+            stopped::Went::ReadsOutsideTheWorkspace => Self::ReadsOutsideTheWorkspace,
+            stopped::Went::AutomaticVetting => Self::AutomaticVetting,
+            stopped::Went::ConfinedLines => Self::ConfinedLines,
+            stopped::Went::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// A session the host stopped this phone for.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StoppedScreen {
+    /// What went past, each once, never empty.
+    pub went: Vec<Went>,
+    /// The session's id, as the person types it on the computer.
+    pub session: Option<Vec<Segment>>,
+}
+
+impl From<stopped::Stopped> for StoppedScreen {
+    fn from(stopped: stopped::Stopped) -> Self {
+        Self {
+            went: stopped.went.into_iter().map(Went::from).collect(),
+            session: stopped.session.map(runs),
+        }
+    }
 }
 
 /// `chat` as the platform sees it, and its rows.
@@ -869,6 +989,7 @@ pub(crate) fn chat_screen(chat: screens::Chat) -> (ChatScreen, Vec<screens::RowM
             actor: maybe(chat.actor),
             calls: chat.calls.into_iter().map(ScreenCall::from).collect(),
             fresh: chat.fresh,
+            stopped: chat.stopped.map(StoppedScreen::from),
         },
         chat.rows,
     )
@@ -883,6 +1004,7 @@ pub struct SessionSummary {
     pub status: Status,
     pub waiting: bool,
     pub ended: bool,
+    pub stopped: bool,
 }
 
 fn view_status(status: Status) -> core::Status {
@@ -907,6 +1029,7 @@ fn summaries(list: Vec<SessionSummary>) -> Vec<screens::Summary> {
             status: view_status(summary.status),
             waiting: summary.waiting,
             ended: summary.ended,
+            stopped: summary.stopped,
         })
         .collect()
 }
@@ -942,6 +1065,8 @@ pub enum SessionState {
     Failed,
     Cancelled,
     Closed,
+    /// The host stopped this phone for the session.
+    Stopped,
 }
 
 /// One session in the list.
@@ -1018,6 +1143,7 @@ pub(crate) fn sessions_of(screen: screens::Sessions) -> SessionsScreen {
                     screens::SessionState::Failed => SessionState::Failed,
                     screens::SessionState::Cancelled => SessionState::Cancelled,
                     screens::SessionState::Closed => SessionState::Closed,
+                    screens::SessionState::Stopped => SessionState::Stopped,
                 },
                 answer: row.answer,
                 selected: row.selected,
@@ -1038,11 +1164,20 @@ pub struct ConnectionScreen {
     pub discard: bool,
 }
 
-/// The connection screen for `link`, with `kept` the sends kept with no answer.
+/// The connection screen for `link`, with `kept` the sends kept with no answer and
+/// `ended_before_handshake` whether the host ended the last attempt before the handshake.
 #[uniffi::export]
-pub fn connection_screen(link: LinkState, kept: u64) -> ConnectionScreen {
+pub fn connection_screen(
+    link: LinkState,
+    kept: u64,
+    ended_before_handshake: bool,
+) -> ConnectionScreen {
     let read = super::messages::link_of(link);
-    let screen = screens::connection(read, usize::try_from(kept).unwrap_or(usize::MAX));
+    let screen = screens::connection(
+        read,
+        usize::try_from(kept).unwrap_or(usize::MAX),
+        ended_before_handshake,
+    );
     ConnectionScreen {
         link,
         retry: screen.retry,

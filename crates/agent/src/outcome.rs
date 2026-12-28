@@ -60,6 +60,10 @@ impl BackendKind {
 pub enum Category {
     /// The service would not accept the credentials the request was signed with.
     Unauthorized,
+    /// The account behind the credential has no credit or has reached a spending limit: a status
+    /// 402, or the billing failure a service reports by its code. Chosen from the status the
+    /// network layer parsed or from a closed list of codes, so nothing the service wrote is in it.
+    Billing,
     /// The service asked for fewer requests.
     RateLimited,
     /// The service was reached and could not answer.
@@ -93,6 +97,7 @@ impl Category {
     pub fn name(self) -> &'static str {
         match self {
             Self::Unauthorized => "unauthorized",
+            Self::Billing => "billing",
             Self::RateLimited => "rate-limited",
             Self::Unavailable => "unavailable",
             Self::Refused => "refused",
@@ -109,6 +114,27 @@ impl Category {
     }
 }
 
+/// Which refusal a service reported in the body of a reply that was answered with a success status,
+/// as one of a closed set
+/// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+///
+/// Chosen by the client that read the reply, by comparing the code the service sent with the list it
+/// holds, so no text from a reply is in it and it may be said back in this program's own words. A
+/// refusal that arrived as a status is told by the status instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The service said the request was not valid.
+    InvalidRequest,
+    /// The service said the request was larger than it takes.
+    RequestTooLarge,
+    /// The service said what the request named was not found.
+    NotFound,
+    /// The service declined to write the reply.
+    Declined,
+    /// The conversation filled the model's window part way through the reply.
+    ContextFull,
+}
+
 /// What is known about a failure, and nothing that is merely available.
 ///
 /// Each field beyond the category is optional, and absent means unknown rather than zero. A
@@ -119,6 +145,12 @@ pub struct Diagnosis {
     pub category: Category,
     /// The status the service answered with, where one arrived.
     pub status: Option<u16>,
+    /// Which refusal the service reported in the body of a reply it had already answered with a
+    /// success status, where that is how the failure arrived ([`RefusalKind`]).
+    ///
+    /// Absent for a refusal that came as a status, which [`Diagnosis::status`] tells, and for every
+    /// failure that is not a refusal. Never from a reply's text.
+    pub in_reply: Option<RefusalKind>,
     /// Requests handed to egress for this call, including retries and capability probes.
     /// Zero means preparation failed first. A policy refusal counts as an attempt.
     pub attempts: Option<u32>,
@@ -152,6 +184,15 @@ pub struct Diagnosis {
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). False for every failure of a
     /// request that carried no premium key, and never given to the planner.
     pub premium_key: bool,
+    /// Whether signing in to the AWS account again is what mends this failure: AWS would not
+    /// resolve the sign-in, or answered a request signed with its credentials with a 401 or 403.
+    ///
+    /// Set from the error variant and the status the network layer parsed, and never from the
+    /// text of the AWS CLI, a reply, a header or an address. False for a refused Bedrock API key,
+    /// which has no session to sign in to ([BACKEND-77](../../../docs/specs/backends.md#BACKEND-77)).
+    /// A front end uses it to name the AWS sign-in in the failure line
+    /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Never given to the planner.
+    pub aws_sign_in: bool,
     /// The request fields the call left out of its later requests after the service refused them,
     /// in the order it gave them up
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -273,11 +314,13 @@ impl Diagnosis {
         Self {
             category,
             status: None,
+            in_reply: None,
             attempts: None,
             ceiling: None,
             retry_after: None,
             account: None,
             premium_key: false,
+            aws_sign_in: false,
             conceded: Conceded::default(),
             backend: None,
             retry_setting: RetrySetting::None,
@@ -368,6 +411,12 @@ impl Diagnosis {
         self
     }
 
+    /// The same, with the refusal the service reported in the body of a reply.
+    pub fn with_refusal(mut self, refusal: RefusalKind) -> Self {
+        self.in_reply = Some(refusal);
+        self
+    }
+
     /// The same, with the output ceiling that stopped the reply.
     pub fn at_ceiling(mut self, ceiling: u64) -> Self {
         self.ceiling = Some(ceiling);
@@ -389,6 +438,12 @@ impl Diagnosis {
     /// The same, marked as a failure of a request that carried the premium key.
     pub fn with_premium_key(mut self) -> Self {
         self.premium_key = true;
+        self
+    }
+
+    /// The same, marked as a failure that signing in to the AWS account again mends.
+    pub fn with_aws_sign_in(mut self) -> Self {
+        self.aws_sign_in = true;
         self
     }
 
@@ -778,9 +833,15 @@ impl Spent {
     /// not from whether the usage was empty. It is also what records the request's cache figures,
     /// so a call that made no request records nothing.
     pub fn add_request(&mut self, purpose: Purpose, usage: Usage) {
+        self.add_request_excluding(purpose, usage, 0);
+    }
+
+    /// [`Spent::add_request`] for a request whose prompt held `uncacheable` tokens the service
+    /// never caches, which the client estimated from a length (SESSION-41).
+    pub fn add_request_excluding(&mut self, purpose: Purpose, usage: Usage, uncacheable: u64) {
         self.add_usage(purpose, usage);
         self.requests += 1;
-        self.cache_misses.record(&usage);
+        self.cache_misses.record_excluding(&usage, uncacheable);
     }
 
     /// Add a call's usage, counting a request where one completed for it.
@@ -825,6 +886,7 @@ mod tests {
 
     fn a_usage(prompt: u64, completion: u64, read: u64, written: u64) -> Usage {
         Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: prompt,
             completion_tokens: completion,
@@ -1189,6 +1251,7 @@ mod tests {
     fn every_category_is_written_down_distinctly() {
         let all = [
             Category::Unauthorized,
+            Category::Billing,
             Category::RateLimited,
             Category::Unavailable,
             Category::Refused,
@@ -1228,8 +1291,40 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_request_takes_its_instruction_amount_off_its_prompt_and_a_plain_one_takes_none()
+    {
+        let stated = Usage {
+            usage_stated: true,
+            cost: Costs::default(),
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: Cached {
+                written_1h_tokens: 0,
+                read_tokens: 900,
+                written_tokens: 0,
+                stated: true,
+            },
+        };
+        let mut spent = Spent::default();
+        spent.add_request_excluding(Purpose::Planner, stated, 100);
+        assert_eq!(
+            spent.cache_misses.misses(),
+            0,
+            "the amount was not taken off"
+        );
+        assert_eq!(spent.cache_misses.instruction_requests, 1);
+        assert_eq!(spent.requests, 1);
+
+        let mut plain = Spent::default();
+        plain.add_request(Purpose::Planner, stated);
+        assert_eq!(plain.cache_misses.cause_not_determined, 1);
+        assert_eq!(plain.cache_misses.instruction_requests, 0);
+    }
+
+    #[test]
     fn one_stated_zero_request_is_counted_once_and_a_full_hit_is_not_a_miss() {
         let stated_zero = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1245,6 +1340,7 @@ mod tests {
         assert_eq!(spent.cache_misses.stated_zero, 1);
         assert_eq!(spent.cache_misses.misses(), 1);
         let full_hit = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1284,6 +1380,7 @@ mod tests {
     #[test]
     fn a_completed_check_records_its_request_and_a_sum_records_nothing() {
         let stated_zero = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -1317,6 +1414,7 @@ mod tests {
         spent.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 0,
                 completion_tokens: 0,
@@ -1343,6 +1441,7 @@ mod tests {
         delegate.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 1000,
                 completion_tokens: 0,
@@ -1357,6 +1456,7 @@ mod tests {
         delegate.add_request(
             Purpose::Planner,
             Usage {
+                usage_stated: true,
                 cost: Costs::default(),
                 prompt_tokens: 1000,
                 completion_tokens: 0,
@@ -1369,6 +1469,7 @@ mod tests {
             },
         );
         let summed = Usage {
+            usage_stated: true,
             cost: Costs::default(),
             prompt_tokens: 2000,
             completion_tokens: 0,

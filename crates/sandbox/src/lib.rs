@@ -34,6 +34,7 @@ pub mod agent;
 #[cfg(all(test, unix))]
 mod alloc_probe;
 pub mod base;
+pub mod beneath;
 mod canonical;
 pub mod crash;
 pub mod hosts;

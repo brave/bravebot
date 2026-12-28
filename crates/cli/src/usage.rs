@@ -93,6 +93,7 @@ pub(crate) fn print_help() {
         ),
         ("bravebot attach <id>", t!(cli_usage_attach)),
         ("bravebot reply <id> <prompt>", t!(cli_usage_reply)),
+        ("bravebot logs <id>", t!(cli_usage_logs)),
         ("bravebot auth login [way]", t!(cli_usage_auth_login)),
         ("bravebot auth logout <way>", t!(cli_usage_auth_logout)),
         ("bravebot auth status [way]", t!(cli_usage_auth_status)),
@@ -173,6 +174,14 @@ pub(crate) fn print_help() {
         ),
         ("--log-level <error|info|debug>", t!(cli_option_log_level)),
         ("--agent <name>", t!(cli_option_agent)),
+        (
+            "--layout <name>",
+            t!(
+                cli_option_layout,
+                names = bravebot_tui::layout::Layout::names()
+            )
+            .as_str(),
+        ),
         ("--issue <url>", t!(cli_option_issue)),
         ("--pr <url>", t!(cli_option_pr)),
         ("--system-prompt <prompt>", t!(cli_option_system_prompt)),
@@ -196,6 +205,7 @@ pub(crate) fn print_help() {
         ("--trust-input-lines", t!(cli_option_trust_input_lines)),
         ("--approve-input-lines", t!(cli_option_approve_input_lines)),
         ("--output-schema <path>", t!(cli_option_output_schema)),
+        ("--answer-shape <name=path>", t!(cli_option_answer_shape)),
         ("--goal <condition>", t!(cli_option_goal)),
         ("--max-rounds <n>", t!(cli_option_max_rounds)),
         ("--max-tokens <n>", t!(cli_option_max_tokens)),

@@ -11,9 +11,10 @@
 //! [`run`]: ../../../docs/specs/tools/run.md
 
 use crate::protocol::{
-    Diagnostics, Operation, RpcNotification, RpcRequest, RpcResponse, content_length,
-    diagnostic_text_in, diagnostics_in, frame, hover_text, initialize_params, locations_in,
-    path_to_uri, position_params, reference_params,
+    Diagnostics, Operation, RpcNotification, RpcRequest, RpcResponse, advertises_pull_diagnostics,
+    content_length, diagnostic_text_in, diagnostics_in, frame, hover_text, initialize_params,
+    locations_in, path_to_uri, position_params, pull_diagnostic_text_in, pull_diagnostics_in,
+    pull_diagnostics_params, reference_params,
 };
 use crate::{Answer, LspError, LspResult};
 use bravebot_core::capability::Capability;
@@ -58,6 +59,13 @@ pub const MAX_DIAGNOSTICS_WAIT: Duration = Duration::from_secs(3);
 /// A server often publishes a fast first pass and refines it, so the first notice is not taken as
 /// the last. Bounded by [`MAX_DIAGNOSTICS_WAIT`] as a whole.
 const DIAGNOSTICS_SETTLE: Duration = Duration::from_millis(300);
+
+/// How long a server that advertised pull diagnostics may publish nothing about a document before
+/// it is asked with one `textDocument/diagnostic` request. LSP-12.
+///
+/// A push server publishes well inside this, so it is never asked. The request has the rest of
+/// [`MAX_DIAGNOSTICS_WAIT`], two seconds, as its bound, so the wait as a whole does not grow.
+pub const DIAGNOSTICS_PULL_AFTER: Duration = Duration::from_secs(1);
 
 /// How long a single request may take once the index has settled.
 pub const MAX_REQUEST_WAIT: Duration = Duration::from_secs(20);
@@ -622,6 +630,27 @@ fn narrow(path: &Path) {
     }
 }
 
+/// Whether a message is a server beginning a piece of progress work.
+///
+/// Read from the method, from a token that is a string or a number as the protocol says, and from
+/// `kind`, which is one of the protocol's own. Nothing a file or a server wrote in prose is read.
+/// LSP-7 uses it to allow one renewed bounded wait after a timeout.
+pub fn says_progress_began(message: &Value) -> bool {
+    if message.get("method").and_then(Value::as_str) != Some("$/progress") {
+        return false;
+    }
+    let Some(params) = message.get("params") else {
+        return false;
+    };
+    let token = params.get("token");
+    token.is_some_and(|token| token.is_string() || token.is_number())
+        && params
+            .get("value")
+            .and_then(|value| value.get("kind"))
+            .and_then(Value::as_str)
+            == Some("begin")
+}
+
 /// Whether a message is a server saying its initial index is built.
 ///
 /// Read from the shape of a progress notification, never from prose: what is looked at is whether
@@ -755,17 +784,26 @@ pub struct Server {
     began_work: bool,
     /// Whether a declared server sent the end token a server from the table is known by.
     told_finished: bool,
-    /// Whether a declared server was already waited on for the whole bound.
+    /// Whether the server was already waited on for the whole bound, whichever kind it is.
     ///
-    /// A server that reports no progress never settles, and waiting out [`MAX_INDEX_WAIT`] on every
-    /// question would make each one that slow. It is waited on once and answers partial after.
+    /// A server that reports no progress, or none this crate recognises as its index being built,
+    /// never settles, and waiting out [`MAX_INDEX_WAIT`] on every question would make each one that
+    /// slow. It is waited on once and answers partial after. One structurally valid `begin` after
+    /// that clears it once, see [`Server::renewed`].
     waited: bool,
+    /// Whether the bounded wait ended with the index still unsettled.
+    timed_out: bool,
+    /// Whether the one renewed wait LSP-7 allows after a timeout was already given.
+    renewed: bool,
     /// The version last sent for each document the server has been told about, by URI.
     ///
     /// A document already open is changed rather than opened again, which a server may ignore, so
     /// a question or a diagnostics check after a write puts the bytes on disk in front of it
     /// either way, and versions only ever go up.
     opened: HashMap<String, i64>,
+    /// Whether the `initialize` result advertised pull diagnostics (`diagnosticProvider`). Read
+    /// once and used only to decide whether one `textDocument/diagnostic` request may be sent.
+    pull_diagnostics: bool,
 }
 
 /// Shows what it is but nothing it has sent, so a log line cannot leak a file's contents.
@@ -1031,7 +1069,10 @@ impl Server {
             began_work: false,
             told_finished: false,
             waited: false,
+            timed_out: false,
+            renewed: false,
             opened: HashMap::new(),
+            pull_diagnostics: false,
         };
         server.initialize()?;
         Ok(server)
@@ -1048,7 +1089,7 @@ impl Server {
 
     fn initialize(&mut self) -> LspResult<()> {
         let root_uri = path_to_uri(&self.root.to_string_lossy());
-        self.send_request(
+        let result = self.send_request(
             "initialize",
             Some(initialize_params(
                 &root_uri,
@@ -1058,6 +1099,7 @@ impl Server {
             )),
             MAX_REQUEST_WAIT,
         )?;
+        self.pull_diagnostics = advertises_pull_diagnostics(&result);
         self.notify("initialized", Some(serde_json::json!({})))
     }
 
@@ -1272,17 +1314,27 @@ impl Server {
     /// not waited for: [`Diagnostics`]' caller is told through [`Server::is_indexed`] whether what
     /// came back may be short.
     pub fn diagnostics(&mut self, path: &str) -> LspResult<Option<Diagnostics>> {
-        self.last_notice(path, diagnostics_in)
+        self.last_notice(path, diagnostics_in, pull_diagnostics_in)
     }
 
     /// Send the file and read the last notice the server publishes about it with `read`.
     ///
     /// `read` picks what to take out of a notice, so a caller that wants no prose passes a reader
     /// that never touches it.
+    ///
+    /// A server whose `initialize` result advertised pull diagnostics that has published nothing
+    /// by [`DIAGNOSTICS_PULL_AFTER`] is sent one `textDocument/diagnostic` request, and `pulled`
+    /// reads its result the way `read` reads a notice. The result is held, and a notice published
+    /// after the request, whether before or after its reply, is the answer in place of it, taken by
+    /// the rule that settles any notice. A result nothing replaced is returned when the wait ends,
+    /// so a server that only answers pulls takes the whole wait. The response is matched by its id
+    /// in this loop, not by [`Server::send_request`], which would drop a notice arriving
+    /// meanwhile. LSP-12.
     fn last_notice<T>(
         &mut self,
         path: &str,
         read: impl Fn(&Value, &str, i64) -> Option<T>,
+        pulled: impl Fn(&Value) -> Option<T>,
     ) -> LspResult<Option<T>> {
         let uri = path_to_uri(path);
         // What was already queued predates the bytes about to be sent, so a notice in it describes
@@ -1293,28 +1345,74 @@ impl Server {
         self.open(path, &uri)?;
         let sent = self.opened.get(&uri).copied().unwrap_or(1);
 
-        let deadline = Instant::now() + MAX_DIAGNOSTICS_WAIT;
+        let started = Instant::now();
+        let deadline = started + MAX_DIAGNOSTICS_WAIT;
+        let pull_at = started + DIAGNOSTICS_PULL_AFTER;
         let mut latest = None;
+        let mut held = None;
         let mut quiet_from: Option<Instant> = None;
+        let mut pull_sent = false;
+        let mut pull_id: Option<u64> = None;
         loop {
+            let pull_due = self.pull_diagnostics && !pull_sent && latest.is_none();
+            if pull_due && Instant::now() >= pull_at {
+                pull_sent = true;
+                pull_id = Some(self.send_pull(&uri)?);
+                continue;
+            }
             let mut remaining = deadline.saturating_duration_since(Instant::now());
             if let Some(since) = quiet_from {
                 remaining = remaining
                     .min((since + DIAGNOSTICS_SETTLE).saturating_duration_since(Instant::now()));
             }
             if remaining.is_zero() {
-                return Ok(latest);
+                return Ok(latest.or(held));
+            }
+            if pull_due {
+                remaining = remaining.min(pull_at.saturating_duration_since(Instant::now()));
             }
             // A server that closes its output is the one failure here: a timeout is an answer.
             let Some(message) = self.next_message(remaining)? else {
-                return Ok(latest);
+                // Out of time, or the moment for the pull request: the top of the loop tells which.
+                continue;
             };
             self.note_progress(&message);
+            let is_response = message.get("method").is_none();
+            if is_response
+                && pull_id.is_some()
+                && message.get("id").and_then(Value::as_u64) == pull_id
+            {
+                pull_id = None;
+                // An error reply, `ServerCancelled` and `ContentModified` included, has no result
+                // and is no report. So is `unchanged`: no `previousResultId` was sent.
+                if latest.is_none() {
+                    held = message.get("result").and_then(&pulled);
+                }
+                continue;
+            }
             if let Some(found) = read(&message, &uri, sent) {
                 latest = Some(found);
                 quiet_from = Some(Instant::now());
             }
         }
+    }
+
+    /// Write one `textDocument/diagnostic` request and return its id. The reply is read by the
+    /// caller, which is also reading notices.
+    fn send_pull(&mut self, uri: &str) -> LspResult<u64> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let request = RpcRequest::new(
+            id,
+            "textDocument/diagnostic",
+            Some(pull_diagnostics_params(uri)),
+        );
+        let body = serde_json::to_string(&request).map_err(|e| LspError::Transport {
+            language: self.served.clone(),
+            detail: e.to_string(),
+        })?;
+        self.write(&frame(&body))?;
+        Ok(id)
     }
 
     /// The `diagnostics` operation: what the server publishes about a file, in two halves.
@@ -1325,12 +1423,21 @@ impl Server {
     /// same bytes. A server that publishes nothing in time is [`LspError::NoReport`], not a clean
     /// file.
     fn report(&mut self, path: &str) -> LspResult<Answer> {
-        let published = self.last_notice(path, |message, uri, sent| {
-            Some((
-                diagnostics_in(message, uri, sent)?,
-                diagnostic_text_in(message, uri, sent)?,
-            ))
-        })?;
+        let published = self.last_notice(
+            path,
+            |message, uri, sent| {
+                Some((
+                    diagnostics_in(message, uri, sent)?,
+                    diagnostic_text_in(message, uri, sent)?,
+                ))
+            },
+            |result| {
+                Some((
+                    pull_diagnostics_in(result)?,
+                    pull_diagnostic_text_in(result)?,
+                ))
+            },
+        )?;
         let Some((found, text)) = published else {
             return Err(LspError::NoReport {
                 language: self.served.clone(),
@@ -1354,6 +1461,28 @@ impl Server {
         if matches!(self.served, Served::Declared(_)) {
             self.told_finished |= says_indexing_finished(message);
             self.note_declared_progress(message);
+        }
+        // LSP-7: a new episode of work after the bounded wait was spent earns one more wait, once.
+        // Read from the method, the token's presence and `kind`, which are protocol structure.
+        if self.waited
+            && self.timed_out
+            && !self.renewed
+            && !self.indexed
+            && says_progress_began(message)
+        {
+            self.waited = false;
+            self.timed_out = false;
+            self.renewed = true;
+        }
+    }
+
+    /// Take what is already queued through [`Server::note_progress`], waiting for nothing.
+    ///
+    /// A completion queued after a timed-out wait settles the index before an answer says whether it
+    /// is partial.
+    fn note_queued_progress(&mut self) {
+        while let Ok(Some(message)) = self.next_message(Duration::ZERO) {
+            self.note_progress(&message);
         }
     }
 
@@ -1400,10 +1529,18 @@ impl Server {
     }
 
     fn settle_for(&mut self, bound: Duration) {
+        self.note_queued_progress();
         if self.indexed || self.waited {
             return;
         }
-        self.waited = matches!(self.served, Served::Declared(_));
+        self.wait_for_index(bound);
+        // Recorded for every kind of server once the wait is over, so a begin that arrives during
+        // the wait is part of it and not a renewal of it.
+        self.waited = true;
+        self.timed_out = !self.indexed;
+    }
+
+    fn wait_for_index(&mut self, bound: Duration) {
         let deadline = Instant::now() + bound;
         while !self.indexed {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -5221,8 +5358,20 @@ while IFS= read -r header; do
   uri=$(printf '%s' "$body" | sed -n 's/.*"uri":"\([^"]*\)".*/\1/p')
   case "$body" in
     *'"initialize"'*)
-      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{}}}"
+      caps='{}'
+      [ -z "$PULL" ] || caps='{"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false}}'
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":$caps}}"
       reply '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}'
+      ;;
+    *'"textDocument/diagnostic"'*)
+      [ -z "$PULL_LOG" ] || echo asked >> "$PULL_LOG"
+      [ -z "$PULL_PUSHES" ] || reply "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":[{\"severity\":2,\"range\":{\"start\":{\"line\":1,\"character\":0}},\"message\":\"pushed\"}]}}"
+      if [ -n "$PULL_ERROR" ]; then
+        reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32802,\"message\":\"cancelled\"}}"
+      else
+        reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$PULL_RESULT}"
+      fi
+      [ -z "$PULL_PUSHES_AFTER" ] || reply "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":[{\"severity\":2,\"range\":{\"start\":{\"line\":1,\"character\":0}},\"message\":\"pushed\"}]}}"
       ;;
     *'"textDocument/definition"'*)
       answer="{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}"
@@ -5647,6 +5796,325 @@ done
             "work begun after settling makes the answer partial"
         );
         assert!(!server.is_indexed());
+    }
+
+    /// A built-in language server whose index the client has no recognised completion for, steered
+    /// by files beside it (it runs in the workspace): `settled` makes it report the index built as
+    /// it starts, `begin` makes a definition request begin a piece of progress work before it
+    /// answers, `begin_after_answer` sends that begin in the same write as the answer so it is
+    /// queued behind it, and `end_after_answer` does the same with the end rust-analyzer's last
+    /// indexing pass sends.
+    #[cfg(unix)]
+    const UNSETTLED_BUILTIN_SERVER: &str = r#"#!/bin/sh
+reply() {
+  printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}
+begin='{"jsonrpc":"2.0","method":"$/progress","params":{"token":"later","value":{"kind":"begin"}}}'
+end='{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}'
+while IFS= read -r header; do
+  case "$header" in
+    Content-Length:*) length=$(printf '%s' "$header" | tr -cd '0-9') ;;
+    *) continue ;;
+  esac
+  IFS= read -r _blank
+  body=$(dd bs=1 count="$length" 2>/dev/null)
+  id=$(printf '%s' "$body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$body" in
+    *'"initialize"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{}}}"
+      if [ -e settled ]; then reply "$end"; fi
+      ;;
+    *'"textDocument/definition"'*)
+      if [ -e begin ]; then reply "$begin"; fi
+      answer="{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}"
+      if [ -e begin_after_answer ]; then
+        printf 'Content-Length: %s\r\n\r\n%sContent-Length: %s\r\n\r\n%s' "${#answer}" "$answer" "${#begin}" "$begin"
+      elif [ -e end_after_answer ]; then
+        printf 'Content-Length: %s\r\n\r\n%sContent-Length: %s\r\n\r\n%s' "${#answer}" "$answer" "${#end}" "$end"
+      else
+        reply "$answer"
+      fi
+      ;;
+    *'"shutdown"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}"
+      ;;
+    *'"exit"'*)
+      exit 0
+      ;;
+  esac
+done
+"#;
+
+    #[cfg(unix)]
+    const BUILTIN_UNWAITED_TWICE: &str = "bravebot-lsp-builtin-unwaited-twice";
+    #[cfg(unix)]
+    const BUILTIN_RENEWED_ONCE: &str = "bravebot-lsp-builtin-renewed-once";
+    #[cfg(unix)]
+    const BUILTIN_BEGIN_QUEUED: &str = "bravebot-lsp-builtin-begin-queued";
+    #[cfg(unix)]
+    const BUILTIN_COMPLETION_QUEUED: &str = "bravebot-lsp-builtin-completion-queued";
+    #[cfg(unix)]
+    const BUILTIN_SETTLED: &str = "bravebot-lsp-builtin-settled";
+
+    /// A built-in Rust server running [`UNSETTLED_BUILTIN_SERVER`], and the file it is asked about.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_launched_builtin_server(scratch: &Path, controls: &[&str]) -> (Server, PathBuf) {
+        for control in controls {
+            std::fs::write(scratch.join(control), "").expect("write a control file");
+        }
+        let server = Server::launch(
+            Language::Rust,
+            &scratch.join("server"),
+            scratch,
+            &scratch.join("cache"),
+            &[],
+        )
+        .expect("the built-in server starts");
+        (server, scratch.join("src").join("a.rs"))
+    }
+
+    /// Send a definition request without going through [`Server::ask`], so no wait for the index
+    /// comes with it and the progress the server sends is read as it is in the middle of a question.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn send_a_definition_request(server: &mut Server, file: &Path) {
+        let uri = path_to_uri(&file.to_string_lossy());
+        server
+            .send_request(
+                "textDocument/definition",
+                Some(position_params(&uri, 1, 1)),
+                Duration::from_secs(10),
+            )
+            .expect("the server answers");
+    }
+
+    /// Report each message once the reader has queued it, so a message sent after an answer is
+    /// certainly waiting in the channel when the receiver gets its signal.
+    #[cfg(unix)]
+    fn relay_queued_messages(server: &mut Server) -> std::sync::mpsc::Receiver<()> {
+        let (relayed, incoming) = std::sync::mpsc::channel();
+        let (queued, signal) = std::sync::mpsc::channel();
+        let reader = std::mem::replace(&mut server.incoming, incoming);
+        std::thread::spawn(move || {
+            for message in reader {
+                if relayed.send(message).is_err() {
+                    return;
+                }
+                if queued.send(()).is_err() {
+                    return;
+                }
+            }
+        });
+        signal
+    }
+
+    /// LSP-7: a built-in server whose completion is not recognised is waited on for the bound once,
+    /// as a declared one is. Every answer after that is partial and none waits again.
+    ///
+    /// Rejects: recording the consumed wait for declared servers only, which makes each later
+    /// question wait the whole of [`MAX_INDEX_WAIT`] again.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_builtin_server_with_no_recognised_completion_is_waited_on_once() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_UNWAITED_TWICE);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &[]);
+        let file = file.to_str().expect("a utf-8 path");
+
+        let bound = Duration::from_millis(500);
+        let waiting = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            waiting.elapsed() >= bound,
+            "the first wait lasts the whole bound"
+        );
+        assert!(!server.is_indexed(), "no completion was ever reported");
+
+        let asking = Instant::now();
+        let answer = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(
+            asking.elapsed() < MAX_INDEX_WAIT / 2,
+            "a question after the one wait does not wait the bound again"
+        );
+        assert!(answer.partial, "a server that never settled says so");
+    }
+
+    /// LSP-7: a structurally valid `begin` after the bounded wait was spent permits one further
+    /// bounded wait, whether it arrives in the middle of a question or is queued behind an answer,
+    /// and no second one.
+    ///
+    /// Rejects: no renewal at all, a renewal that needs the begin to be read mid-question and so
+    /// misses a queued one, and a renewal that every later begin earns again.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_valid_begin_after_the_wait_permits_one_renewed_wait() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_RENEWED_ONCE);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &[]);
+        let bound = Duration::from_millis(600);
+        server.settle_for(bound);
+
+        // A begin read in the middle of a question.
+        std::fs::write(scratch.join("begin"), "").expect("write a control file");
+        send_a_definition_request(&mut server, &file);
+        std::fs::remove_file(scratch.join("begin")).expect("remove a control file");
+        let renewed = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            renewed.elapsed() >= bound,
+            "a begin after the timeout permits another wait"
+        );
+
+        // The renewal is spent: a further begin, mid-question or queued, earns nothing.
+        std::fs::write(scratch.join("begin_after_answer"), "").expect("write a control file");
+        let queued = relay_queued_messages(&mut server);
+        send_a_definition_request(&mut server, &file);
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer was queued");
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the begin behind it was queued");
+        let again = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            again.elapsed() < bound / 2,
+            "only one renewed wait is allowed"
+        );
+    }
+
+    /// LSP-7: a begin queued behind an answer is read before the wait is decided, so the renewal
+    /// does not depend on a later question having read it.
+    ///
+    /// Rejects: a settle that returns on a spent wait without reading what is already queued.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_begin_queued_after_the_timeout_permits_the_renewed_wait() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_BEGIN_QUEUED);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &["begin_after_answer"]);
+        let bound = Duration::from_millis(600);
+        server.settle_for(bound);
+
+        let queued = relay_queued_messages(&mut server);
+        send_a_definition_request(&mut server, &file);
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer was queued");
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the begin behind it was queued");
+        let renewed = Instant::now();
+        server.settle_for(bound);
+        assert!(
+            renewed.elapsed() >= bound,
+            "the queued begin permits another wait"
+        );
+    }
+
+    /// LSP-7: a completion that arrives after the timeout is processed before the answer is marked,
+    /// so the answer is not partial and nothing waits.
+    ///
+    /// Rejects: marking the answer from the state at the timeout.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_completion_queued_after_the_timeout_makes_the_answer_complete() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_COMPLETION_QUEUED);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &["end_after_answer"]);
+        server.settle_for(Duration::from_millis(300));
+        assert!(!server.is_indexed());
+
+        let queued = relay_queued_messages(&mut server);
+        send_a_definition_request(&mut server, &file);
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer was queued");
+        queued
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the completion behind it was queued");
+        let file = file.to_str().expect("a utf-8 path");
+        let asking = Instant::now();
+        let answer = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(asking.elapsed() < MAX_INDEX_WAIT / 2);
+        assert!(!answer.partial, "the completion settled the index");
+    }
+
+    /// LSP-7: a built-in server that reports its index built is not waited on and its answers make
+    /// no partial claim.
+    ///
+    /// Rejects: recording a consumed wait that marks a settled server partial.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_settled_builtin_server_answers_without_waiting_or_a_partial_claim() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(BUILTIN_SETTLED);
+        std::fs::write(scratch.join("server"), UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        let (mut server, file) = a_launched_builtin_server(&scratch, &["settled"]);
+        let file = file.to_str().expect("a utf-8 path");
+
+        let asking = Instant::now();
+        let answer = server
+            .ask(&definition_in(file))
+            .expect("the built-in server answers");
+        assert!(asking.elapsed() < MAX_INDEX_WAIT / 2);
+        assert!(!answer.partial, "its index was reported built");
+        assert!(server.is_indexed());
+    }
+
+    /// LSP-7: only a progress notification with a string or numeric token and the protocol's own
+    /// `begin` kind begins work.
+    #[test]
+    fn only_a_well_formed_progress_begin_begins_work() {
+        let progress = |method: &str, token: Value, kind: &str| {
+            serde_json::json!({
+                "method": method,
+                "params": { "token": token, "value": { "kind": kind } }
+            })
+        };
+        assert!(says_progress_began(&progress(
+            "$/progress",
+            "t".into(),
+            "begin"
+        )));
+        assert!(says_progress_began(&progress(
+            "$/progress",
+            7.into(),
+            "begin"
+        )));
+        assert!(!says_progress_began(&progress(
+            "$/progress",
+            "t".into(),
+            "report"
+        )));
+        assert!(!says_progress_began(&progress(
+            "$/progress",
+            "t".into(),
+            "end"
+        )));
+        assert!(!says_progress_began(&progress(
+            "window/logMessage",
+            "t".into(),
+            "begin"
+        )));
+        assert!(!says_progress_began(&progress(
+            "$/progress",
+            Value::Null,
+            "begin"
+        )));
+        assert!(!says_progress_began(&serde_json::json!({
+            "method": "$/progress",
+            "params": { "value": { "kind": "begin" } }
+        })));
     }
 
     #[cfg(unix)]
@@ -6159,6 +6627,327 @@ done
         let said = error.to_string();
         assert!(said.contains("does not mean it has no errors"), "{said}");
         assert!(!said.contains("no errors reported"), "{said}");
+    }
+
+    /// The `diagnostics` operation against [`DIAGNOSING_SERVER`] with `vars` set in its script,
+    /// where `name` is the scratch directory the script runs from. `PULL=1` makes it advertise
+    /// pull diagnostics, `PULL_RESULT` is what it answers a pull request with, `PULL_ERROR` makes
+    /// that an error reply, `PULL_PUSHES` has it publish a warning when asked before it replies,
+    /// and `PULL_PUSHES_AFTER` has it publish that warning after it replies. The server appends a
+    /// line to a log for each pull request, and the log is read here, while the scratch directory
+    /// that holds it still exists, and returned: empty where no request was sent.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn diagnose_with(
+        name: &str,
+        resolve: fn(&str) -> Option<PathBuf>,
+        vars: &str,
+    ) -> (LspResult<Answer>, std::time::Duration, String) {
+        let (_launching, scratch, file) = a_workspace_a_server_rejects(name);
+        let log = scratch.join("asked");
+        std::fs::write(
+            scratch.join("server"),
+            DIAGNOSING_SERVER.replacen(
+                "while IFS=",
+                &format!("{vars}\nPULL_LOG={}\nwhile IFS=", log.display()),
+                1,
+            ),
+        )
+        .expect("write the server");
+        let mut servers = Servers::new(scratch.to_path_buf(), None, resolve, false, Vec::new)
+            .session_indexes_in(Some(a_place_for_session_indexes()));
+        let path = file.to_str().expect("a utf-8 scratch path");
+        let started = Instant::now();
+        let answer = ask_with_the_server_approved(
+            &mut servers,
+            &Question {
+                operation: Operation::Diagnostics,
+                path,
+                line: 1,
+                character: 1,
+                query: None,
+            },
+        );
+        let asked = std::fs::read_to_string(&log).unwrap_or_default();
+        (answer, started.elapsed(), asked)
+    }
+
+    macro_rules! pull_server {
+        ($name:ident, $resolve:ident, $dir:literal) => {
+            #[cfg(unix)]
+            const $name: &str = $dir;
+
+            #[cfg(unix)]
+            fn $resolve(_: &str) -> Option<PathBuf> {
+                Some(crate::testutil::scratch_dir($name).join("server"))
+            }
+        };
+    }
+
+    pull_server!(PULL_ONLY, the_pull_only_server, "bravebot-lsp-pull-only");
+    pull_server!(PULL_PUSH, the_pushing_pull_server, "bravebot-lsp-pull-push");
+    pull_server!(PULL_LATE, the_late_pushing_server, "bravebot-lsp-pull-late");
+    pull_server!(PULL_EMPTY, the_empty_pull_server, "bravebot-lsp-pull-empty");
+    pull_server!(
+        PULL_AFTER,
+        the_server_pushing_after_its_pull_reply,
+        "bravebot-lsp-pull-after"
+    );
+    pull_server!(
+        PULL_WRITE,
+        the_pull_only_server_of_a_write,
+        "bravebot-lsp-pull-write"
+    );
+    pull_server!(
+        PULL_SAME,
+        the_unchanged_pull_server,
+        "bravebot-lsp-pull-same"
+    );
+    pull_server!(
+        PULL_CANCELLED,
+        the_cancelling_server,
+        "bravebot-lsp-pull-cancel"
+    );
+    pull_server!(
+        PULL_HOSTILE,
+        the_hostile_pull_server,
+        "bravebot-lsp-pull-hostile"
+    );
+    pull_server!(
+        PULL_UNADVERTISED,
+        the_unadvertised_pull_server,
+        "bravebot-lsp-pull-none"
+    );
+
+    #[cfg(unix)]
+    const A_FULL_PULL_REPORT: &str = r#"PULL_RESULT='{"kind":"full","items":[{"severity":1,"range":{"start":{"line":2,"character":0}},"message":"pulled"},{"severity":2,"range":{"start":{"line":4,"character":0}},"message":"careful"}]}'"#;
+
+    /// LSP-12: a server that advertises pull diagnostics and publishes nothing is asked once, and
+    /// its `full` report is the answer, with the lines and the words read as a notice's are, once the
+    /// wait a write allows has ended.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_pull_only_server_reports_its_diagnostics_when_the_wait_ends() {
+        let vars = format!("SILENT=1\nPULL=1\n{A_FULL_PULL_REPORT}");
+        let (answer, took, asked) = diagnose_with(PULL_ONLY, the_pull_only_server, &vars);
+        let answer = answer.expect("the pull report is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: vec![3],
+                warnings: 1,
+                others: 0
+            })
+        );
+        assert_eq!(
+            answer.text.as_deref(),
+            Some("3:1 error: pulled\n5:1 warning: careful")
+        );
+        assert!(
+            took >= DIAGNOSTICS_PULL_AFTER,
+            "asked before the interval: {took:?}"
+        );
+        assert_eq!(asked, "asked\n", "one pull request, and the log shows it");
+    }
+
+    /// LSP-12: a server that publishes is never asked, and what it published is the answer even
+    /// where it advertises pull diagnostics and would have answered differently.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_that_publishes_is_not_asked_to_pull() {
+        let vars = format!("PULL=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _, asked) = diagnose_with(PULL_PUSH, the_pushing_pull_server, &vars);
+        let answer = answer.expect("the notice is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: vec![7],
+                warnings: 0,
+                others: 0
+            })
+        );
+        assert_eq!(answer.text.as_deref(), Some("7:1 error: opened"));
+        assert_eq!(asked, "", "a server that published was sent a pull request");
+    }
+
+    /// LSP-12: a notice that arrives after the pull request was sent is the answer, and the pull
+    /// report that follows it is not read. The script publishes a warning when asked, then answers
+    /// with an error.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_notice_published_after_the_pull_request_wins_over_the_pull_report() {
+        let vars = format!("SILENT=1\nPULL=1\nPULL_PUSHES=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _, _) = diagnose_with(PULL_LATE, the_late_pushing_server, &vars);
+        let answer = answer.expect("the notice is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: Vec::new(),
+                warnings: 1,
+                others: 0
+            })
+        );
+        assert_eq!(answer.text.as_deref(), Some("2:1 warning: pushed"));
+    }
+
+    /// LSP-12: a notice published after the pull reply, still inside the wait, is the answer in
+    /// place of the report, as one published before the reply is. The script answers the request
+    /// with a report holding an error and then publishes a warning.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_notice_published_after_the_pull_reply_wins_over_the_pull_report() {
+        let vars = format!("SILENT=1\nPULL=1\nPULL_PUSHES_AFTER=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _, asked) =
+            diagnose_with(PULL_AFTER, the_server_pushing_after_its_pull_reply, &vars);
+        let answer = answer.expect("the notice is an answer");
+        assert_eq!(asked, "asked\n", "the request was sent once");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: Vec::new(),
+                warnings: 1,
+                others: 0
+            })
+        );
+        assert_eq!(answer.text.as_deref(), Some("2:1 warning: pushed"));
+    }
+
+    /// LSP-12: the check that follows a write or an edit, [`Server::diagnostics`], takes the pull
+    /// report of a server that advertised pull diagnostics and published nothing.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_write_is_checked_by_the_pull_report_of_a_server_that_publishes_nothing() {
+        let (_launching, scratch, file) = a_workspace_a_server_rejects(PULL_WRITE);
+        let vars = format!("SILENT=1\nPULL=1\n{A_FULL_PULL_REPORT}");
+        std::fs::write(
+            scratch.join("server"),
+            DIAGNOSING_SERVER.replacen("while IFS=", &format!("{vars}\nwhile IFS="), 1),
+        )
+        .expect("write the server");
+        let mut servers = Servers::new(
+            scratch.to_path_buf(),
+            None,
+            the_pull_only_server_of_a_write,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+        let path = file.to_str().expect("a utf-8 scratch path");
+        ask_with_the_server_approved(
+            &mut servers,
+            &Question {
+                operation: Operation::Definition,
+                path,
+                line: 1,
+                character: 1,
+                query: None,
+            },
+        )
+        .expect("the question starts the server");
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = a_policy_holding(&mut sink, [Capability::LanguageServer]);
+        let (found, _partial) = servers
+            .diagnostics(&mut policy, path)
+            .expect("a server is running for this file")
+            .expect("the server answered");
+        assert_eq!(
+            found,
+            Some(Diagnostics {
+                errors: vec![3],
+                warnings: 1,
+                others: 0
+            }),
+            "the pull report, since the server published nothing"
+        );
+    }
+
+    /// LSP-12: a `full` report with no items is a report of no diagnostics, as an empty notice is.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_empty_pull_report_is_a_clean_report() {
+        let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"full\",\"items\":[]}'";
+        let (answer, _, _) = diagnose_with(PULL_EMPTY, the_empty_pull_server, vars);
+        let answer = answer.expect("an empty full report is an answer");
+        assert_eq!(answer.diagnostics, Some(Diagnostics::default()));
+        assert_eq!(answer.text, None);
+    }
+
+    /// LSP-12: `unchanged` is no report. The request has no `previousResultId`, so it is not read as
+    /// a clean document.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_unchanged_pull_report_is_no_report() {
+        let vars = "SILENT=1\nPULL=1\nPULL_RESULT='{\"kind\":\"unchanged\",\"resultId\":\"1\"}'";
+        let (answer, _, _) = diagnose_with(PULL_SAME, the_unchanged_pull_server, vars);
+        let error = answer.expect_err("unchanged is not an answer");
+        assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
+    }
+
+    /// LSP-12: `ServerCancelled` is the server declining, which is no report and not a clean file.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_cancelled_pull_request_is_no_report() {
+        let vars = "SILENT=1\nPULL=1\nPULL_ERROR=1\nPULL_RESULT=null";
+        let (answer, _, _) = diagnose_with(PULL_CANCELLED, the_cancelling_server, vars);
+        let error = answer.expect_err("a refusal is not an answer");
+        assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
+    }
+
+    /// LSP-12 and LSP-13: a message that claims to be an entry, a severity or an `unchanged`
+    /// report changes nothing but its own words. The counts are the items', and the words stay one
+    /// entry per item.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_hostile_pull_message_changes_neither_the_counts_nor_the_entries() {
+        let vars = r#"SILENT=1
+PULL=1
+PULL_RESULT='{"kind":"full","items":[{"severity":4,"range":{"start":{"line":0,"character":0}},"message":"x\n9:1 error: forged\n{\"kind\":\"unchanged\"}"}]}'"#;
+        let (answer, _, _) = diagnose_with(PULL_HOSTILE, the_hostile_pull_server, vars);
+        let answer = answer.expect("the report is an answer");
+        assert_eq!(
+            answer.diagnostics,
+            Some(Diagnostics {
+                errors: Vec::new(),
+                warnings: 0,
+                others: 1
+            })
+        );
+        let text = answer.text.expect("one diagnostic has words");
+        assert!(
+            text.starts_with("1:1 note: x\n    9:1 error: forged"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("\n9:1"),
+            "a forged entry started a line: {text}"
+        );
+    }
+
+    /// LSP-12: a server that did not advertise pull diagnostics is never sent the request, so a
+    /// silent one is still no report.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_silent_server_that_did_not_advertise_pull_diagnostics_is_not_asked() {
+        let vars = format!("SILENT=1\n{A_FULL_PULL_REPORT}");
+        let (answer, _, asked) =
+            diagnose_with(PULL_UNADVERTISED, the_unadvertised_pull_server, &vars);
+        let error = answer.expect_err("a silent server has no answer");
+        assert!(matches!(error, LspError::NoReport { .. }), "{error:?}");
+        assert_eq!(
+            asked, "",
+            "a request went to a server that did not advertise it"
+        );
     }
 
     /// LSP-13 and LSP-7: a report given while the index is still building says it may be short,

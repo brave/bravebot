@@ -670,6 +670,13 @@ pub struct Record {
     /// Empty for a record written before the loads were kept.
     #[serde(default)]
     pub loaded_tools: Vec<String>,
+    /// The kind of item a command of the session created that no later call has named yet
+    /// (`issue` or `pull_request`), so the first call of any later turn that names one sets the
+    /// session's link ([PANEL-18](info-panel.md#PANEL-18)).
+    ///
+    /// Absent for a record written before it was kept, and for a word this build does not know.
+    #[serde(default)]
+    pub awaited_link: Option<String>,
     /// What every turn of the session did, added in order, from which a resume works out what was
     /// left open ([OPEN-6](open-loops.md#OPEN-6)). Nothing done in a record that does not say.
     #[serde(default)]
@@ -792,6 +799,25 @@ fn read_stored_references<'de, D: serde::Deserializer<'de>>(
             .collect(),
         _ => Vec::new(),
     })
+}
+
+/// The word a record keeps for the kind of item a session is waiting to learn the number of
+/// (PANEL-18), the same word [`StoredReference`] writes for a kind.
+fn awaited_word(kind: LinkKind) -> String {
+    match kind {
+        LinkKind::Issue => "issue",
+        LinkKind::PullRequest => "pull_request",
+    }
+    .to_string()
+}
+
+/// The kind a record's word names, or `None` for a word this build does not know.
+fn awaited_kind(word: &str) -> Option<LinkKind> {
+    match word {
+        "issue" => Some(LinkKind::Issue),
+        "pull_request" => Some(LinkKind::PullRequest),
+        _ => None,
+    }
 }
 
 /// An issue or pull request the session met, as it is written down.
@@ -1090,6 +1116,10 @@ impl Joined {
 /// desktop bridge sends them to the window as one sentence
 /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)), so both say one failure in the same
 /// words.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sentence for each category, then the remedy each category ends with"
+)]
 pub fn failure_words(
     diagnosis: bravebot_agent::Diagnosis,
     cut_off: Option<&bravebot_aichat::CutOff>,
@@ -1107,6 +1137,7 @@ pub fn failure_words(
     let no_endpoint = names_no_endpoint_at_the_gateway(diagnosis);
     let what: std::borrow::Cow<'_, str> = match diagnosis.category {
         Category::Unauthorized => t!(failure_unauthorized).into(),
+        Category::Billing => t!(failure_billing).into(),
         // The wait is a bounded number the network layer parsed, said in minutes rounded up so a
         // limit that lifts in seconds is not read as one that has already lifted.
         Category::RateLimited => match diagnosis.retry_after {
@@ -1123,7 +1154,10 @@ pub fn failure_words(
         // sentence says both, chosen from the status the network layer parsed and the backend
         // variant that sent the request (BACKEND-37).
         Category::Refused if no_endpoint => t!(failure_gateway_no_endpoint).into(),
-        Category::Refused => t!(failure_refused).into(),
+        Category::Refused => match diagnosis.in_reply {
+            Some(kind) => refusal_in_the_reply_words(kind).into(),
+            None => t!(failure_refused).into(),
+        },
         Category::Transport => transport_words(diagnosis),
         // A reply that began and then went quiet past the gap says the gap, as a transport
         // failure does, since the gap and its setting are what a person can change (BACKEND-37).
@@ -1228,18 +1262,46 @@ pub fn failure_words(
         said = joined.next(said, t!(failure_too_long_next));
     }
     // After the status and the count, so a refused credential says what was refused first and
-    // what to do about it last. The commands are this program's own words, chosen by the category
-    // and by whether the request carried the premium key, and nothing the service wrote is in them
-    // (BACKEND-37).
+    // what to do about it last. The commands are this program's own words, chosen by the category,
+    // by whether the request carried the premium key and by whether AWS refused the sign-in the
+    // request was signed with, and nothing the service wrote is in them (BACKEND-37). The premium
+    // key comes first, since its remedy is the key's whatever the backend.
     if diagnosis.category == Category::Unauthorized {
         let next: std::borrow::Cow<'_, str> = if diagnosis.premium_key {
             t!(failure_premium_key_next).into()
+        } else if diagnosis.aws_sign_in {
+            t!(
+                failure_aws_sign_in_next,
+                command = bravebot_agent::SignInWay::Bedrock.login_command()
+            )
+            .into()
         } else {
             t!(failure_unauthorized_next).into()
         };
         said = joined.next(said, &next);
     }
+    // An account with no credit or at its spending limit ends with where that is changed, in
+    // general words, and the command that shows the key in use. Chosen by the category alone, and
+    // nothing the service wrote is in it (BACKEND-37).
+    if diagnosis.category == Category::Billing {
+        said = joined.next(said, t!(failure_billing_next));
+    }
     said
+}
+
+/// The sentence for a refusal the service reported in the body of a reply it had already answered
+/// with a success status. Each says that no HTTP status came with it, since the line would otherwise
+/// leave the missing status unexplained, and which refusal it was, one of a closed set the client
+/// chose by comparing the service's code with a list ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+fn refusal_in_the_reply_words(kind: bravebot_agent::outcome::RefusalKind) -> &'static str {
+    use bravebot_agent::outcome::RefusalKind;
+    match kind {
+        RefusalKind::InvalidRequest => t!(failure_refused_in_reply_invalid_request),
+        RefusalKind::RequestTooLarge => t!(failure_refused_in_reply_too_large),
+        RefusalKind::NotFound => t!(failure_refused_in_reply_not_found),
+        RefusalKind::Declined => t!(failure_refused_in_reply_declined),
+        RefusalKind::ContextFull => t!(failure_refused_in_reply_context_full),
+    }
 }
 
 /// The request fields the call left out after the service refused the request, in the order it
@@ -1895,13 +1957,22 @@ fn restored_rules_with(root: &Path, rules: &[StoredRule], backslash_separates: b
     for rule in rules.iter().filter(|rule| rule.integrity == TRUSTED) {
         trust.trust(&replayed(&rule.path, backslash_separates));
     }
+    // A trust a completed write left stays one the scope leaves out once the record is read back
+    // (HOST-15).
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.integrity == TRUSTED_BY_A_WRITE)
+    {
+        trust.trust_written(&replayed(&rule.path, backslash_separates));
+    }
     for rule in rules.iter().filter(|rule| rule.integrity == "undecided") {
         trust.undecide(&replayed(&rule.path, backslash_separates));
     }
-    for rule in rules
-        .iter()
-        .filter(|rule| rule.integrity != TRUSTED && rule.integrity != "undecided")
-    {
+    for rule in rules.iter().filter(|rule| {
+        rule.integrity != TRUSTED
+            && rule.integrity != TRUSTED_BY_A_WRITE
+            && rule.integrity != "undecided"
+    }) {
         trust.distrust(&replayed(&rule.path, backslash_separates));
     }
     trust
@@ -1910,10 +1981,11 @@ fn restored_rules_with(root: &Path, rules: &[StoredRule], backslash_separates: b
 /// A trust map as it is written down.
 fn stored_rules(trust: &TrustStore) -> Vec<StoredRule> {
     trust
-        .rules()
-        .map(|(path, integrity)| StoredRule {
+        .rules_with_origin()
+        .map(|(path, integrity, written)| StoredRule {
             path: path.to_string(),
             integrity: match integrity {
+                Some(Integrity::Trusted) if written => TRUSTED_BY_A_WRITE,
                 Some(Integrity::Trusted) => TRUSTED,
                 Some(Integrity::Untrusted) => UNTRUSTED,
                 None => "undecided",
@@ -2193,8 +2265,12 @@ fn replayed(path: &str, backslash_separates: bool) -> String {
     bravebot_core::spelling::to_key(path, backslash_separates).into_owned()
 }
 
-/// The word for a trusted rule. Anything else reads as untrusted.
+/// The word for a trusted rule. `restored_rules_with` reads `trusted-by-a-write` as trusted too
+/// and `undecided` as undecided; any other word reads as untrusted.
 const TRUSTED: &str = "trusted";
+/// The word for a trust a completed write left. A reader that does not know it reads it as
+/// untrusted, which is the safe direction.
+const TRUSTED_BY_A_WRITE: &str = "trusted-by-a-write";
 const UNTRUSTED: &str = "untrusted";
 
 /// One vouched-for command as it is written down.
@@ -2771,6 +2847,8 @@ pub struct Handle {
     injected_facts: std::collections::BTreeSet<String>,
     /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
     loaded_tools: Vec<String>,
+    /// The kind of item a command created that no later call has named yet (PANEL-18).
+    awaited_link: Option<LinkKind>,
     /// What every turn of the session did (OPEN-6).
     work: bravebot_agent::Work,
     /// The files the session wrote (OPEN-6).
@@ -2988,6 +3066,7 @@ impl Handle {
             notes: Vec::new(),
             injected_facts: std::collections::BTreeSet::new(),
             loaded_tools: Vec::new(),
+            awaited_link: None,
             work: bravebot_agent::Work::default(),
             written: Vec::new(),
             agent: None,
@@ -3069,6 +3148,7 @@ impl Handle {
             notes: record.notes.clone(),
             injected_facts: record.injected_facts.clone(),
             loaded_tools: record.loaded_tools.clone(),
+            awaited_link: record.awaited_link.as_deref().and_then(awaited_kind),
             work: record.work,
             written: record.written.clone(),
             agent: record.agent.clone(),
@@ -3362,6 +3442,18 @@ impl Handle {
         self.loaded_tools = loaded;
     }
 
+    /// The kind of item a command created that no later call has named yet, which the next turn
+    /// begins by waiting for (PANEL-18).
+    pub fn awaited_link(&self) -> Option<LinkKind> {
+        self.awaited_link
+    }
+
+    /// Take the kind a turn ended still waiting for, or `None` where it ended waiting for none.
+    /// Written with the record at the turn's save.
+    pub fn set_awaited_link(&mut self, awaited: Option<LinkKind>) {
+        self.awaited_link = awaited;
+    }
+
     /// What every turn of the session did (OPEN-6).
     pub fn work(&self) -> bravebot_agent::Work {
         self.work
@@ -3511,6 +3603,7 @@ impl Handle {
             notes: self.notes.clone(),
             injected_facts: self.injected_facts.clone(),
             loaded_tools: self.loaded_tools.clone(),
+            awaited_link: self.awaited_link.map(awaited_word),
             work: self.work,
             written: self.written.clone(),
             references: self.references.iter().map(StoredReference::of).collect(),
@@ -3722,6 +3815,7 @@ impl Handle {
         record.notes = self.notes.clone();
         record.injected_facts = self.injected_facts.clone();
         record.loaded_tools = self.loaded_tools.clone();
+        record.awaited_link = self.awaited_link.map(awaited_word);
         record.work = self.work;
         record.written = self.written.clone();
         record.references = self.references.iter().map(StoredReference::of).collect();
@@ -4983,6 +5077,7 @@ mod tests {
         spent.add_request(
             bravebot_agent::outcome::Purpose::Planner,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 0,
                 completion_tokens: 0,
@@ -5601,6 +5696,7 @@ mod tests {
         }
         for category in [
             Category::Unauthorized,
+            Category::Billing,
             Category::RateLimited,
             Category::Unavailable,
             Category::Refused,
@@ -5959,6 +6055,84 @@ mod tests {
         );
     }
 
+    /// BACKEND-37, TURN-19: a refusal the service reported in the body of a reply says which of the
+    /// five it was and that no HTTP status came with it, so the missing status is explained, and still
+    /// ends with the next step of a refused request. One that came as a status says the status and
+    /// not the kind, and a failure that is not a refusal says neither.
+    ///
+    /// Rejects the one sentence for every refusal (the person cannot tell an invalid request from the
+    /// window filling), a line that drops the next step, a kind said for a refusal that has a status,
+    /// and a kind said for another category.
+    #[test]
+    fn a_refusal_reported_in_the_reply_says_which_one_and_that_no_status_came() {
+        use bravebot_agent::outcome::RefusalKind;
+        use bravebot_agent::{Category, Diagnosis};
+
+        let next = "Choose another model with `/model`, or run `bravebot doctor` to see the endpoint \
+                    and where the diagnostic log is kept";
+        let mut lines = Vec::new();
+        for (kind, said) in [
+            (
+                RefusalKind::InvalidRequest,
+                "the service said in its reply, with no HTTP status, that the request was not valid",
+            ),
+            (
+                RefusalKind::RequestTooLarge,
+                "the service said in its reply, with no HTTP status, that the request was too large",
+            ),
+            (
+                RefusalKind::NotFound,
+                "the service said in its reply, with no HTTP status, that what the request named was \
+                 not found",
+            ),
+            (
+                RefusalKind::Declined,
+                "the service declined, in its reply and with no HTTP status, to write the reply",
+            ),
+            (
+                RefusalKind::ContextFull,
+                "the conversation filled the model's window while the reply was being written, which \
+                 the service said in its reply with no HTTP status",
+            ),
+        ] {
+            let line = failure_reason(Diagnosis::of(Category::Refused).with_refusal(kind), None);
+            assert_eq!(line, format!("error: {said}. {next}"), "{kind:?}");
+            lines.push(line);
+        }
+        // Five kinds, five lines.
+        lines.sort();
+        lines.dedup();
+        assert_eq!(lines.len(), 5);
+
+        // The model and the count still follow, as for any refused request.
+        let long = failure_reason_with_model(
+            Diagnosis::of(Category::Refused)
+                .with_refusal(RefusalKind::Declined)
+                .after(2),
+            None,
+            Some("m"),
+        );
+        assert!(
+            long.contains(
+                "with no HTTP status, to write the reply, using the model m, after 2 attempts."
+            ),
+            "{long}"
+        );
+
+        // A refusal with a status says the status and none of the kinds.
+        let status = failure_reason(Diagnosis::of(Category::Refused).with_status(400), None);
+        assert!(
+            status.contains("(HTTP 400)") && !status.contains("in its reply"),
+            "{status}"
+        );
+        // Another category says no kind.
+        let other = failure_reason(
+            Diagnosis::of(Category::Unavailable).with_refusal(RefusalKind::NotFound),
+            None,
+        );
+        assert!(!other.contains("in its reply"), "{other}");
+    }
+
     /// BACKEND-37: a refused request says which backend it went to and which request fields the
     /// retries left out, in the order they were given up, after the status and before the count, and ends
     /// with the next step. The words are the driver's own.
@@ -6025,7 +6199,9 @@ mod tests {
 
     /// BACKEND-37: an unauthorized failure names the commands that show the credential and the
     /// endpoint, in the driver's own words, after the status and the count of tries. A failure of
-    /// any of the other eleven categories names neither command.
+    /// any of the categories the test lists below names neither command. A billing failure names
+    /// `bravebot auth status` with its own next step, and a refused or unrecognised failure names
+    /// `bravebot doctor` with its own, so neither is in that list.
     ///
     /// The regressions it rejects are a remedy added to every category, one dropped when the
     /// status or the count is present, and one placed before the status.
@@ -6076,6 +6252,74 @@ mod tests {
             );
             assert!(!line.contains("bravebot doctor"), "{category:?}: {line}");
         }
+    }
+
+    /// BACKEND-37: where AWS refused the sign-in a request was signed with, the unauthorized line
+    /// ends with the command that signs in to the AWS account again and the command that shows the
+    /// sign-in, and not with `bravebot doctor`, which shows an endpoint that is not at fault. A
+    /// refused request on Bedrock without the mark, which a refused API key is, keeps the generic
+    /// pair, and a premium key keeps its own sentence over the mark.
+    ///
+    /// The regressions it rejects are the sentence chosen from the backend alone (so a refused API
+    /// key is told to sign in), the doctor step kept beside the sign-in, the mark taking priority
+    /// over the premium key, and the mark adding the sentence to a failure of another category.
+    #[test]
+    fn a_refused_aws_sign_in_names_the_command_that_signs_in_again() {
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+
+        let line = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .after(0)
+                .on_backend(BackendKind::Bedrock)
+                .with_aws_sign_in(),
+            None,
+        );
+        assert_eq!(
+            line,
+            "error: the service would not accept the credentials. Run `bravebot auth login \
+             bedrock` to sign in to the AWS account again, and `bravebot auth status` to see the \
+             sign-in in use"
+        );
+        let signed = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .with_status(403)
+                .after(2)
+                .on_backend(BackendKind::Bedrock)
+                .with_aws_sign_in(),
+            None,
+        );
+        assert_eq!(
+            signed,
+            "error: the service would not accept the credentials (HTTP 403), after 2 attempts. \
+             Run `bravebot auth login bedrock` to sign in to the AWS account again, and \
+             `bravebot auth status` to see the sign-in in use"
+        );
+        let key = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .with_status(403)
+                .on_backend(BackendKind::Bedrock),
+            None,
+        );
+        assert!(!key.contains("auth login"), "{key}");
+        assert!(
+            key.ends_with("`bravebot doctor` to see the endpoint"),
+            "{key}"
+        );
+        let premium = failure_reason(
+            Diagnosis::of(Category::Unauthorized)
+                .with_premium_key()
+                .with_aws_sign_in(),
+            None,
+        );
+        assert!(premium.contains("bravebot auth login brave`"), "{premium}");
+        assert!(!premium.contains("AWS"), "{premium}");
+        let other = failure_reason(
+            Diagnosis::of(Category::RateLimited)
+                .on_backend(BackendKind::Bedrock)
+                .with_aws_sign_in(),
+            None,
+        );
+        assert!(!other.contains("auth login"), "{other}");
     }
 
     /// BACKEND-37, PREM-10: a refused request that carried the premium key names the commands that
@@ -6212,6 +6456,73 @@ mod tests {
         let cut_off = failure_reason(Diagnosis::of(Category::Incomplete), None);
         assert!(!said.contains("stopped before"), "{said}");
         assert!(!cut_off.contains("recognise"), "{cut_off}");
+    }
+
+    /// BACKEND-37: an account with no credit or at its spending limit is said in its own sentence,
+    /// with the status where it is known, then the billing page in general words and
+    /// `bravebot auth status`, in the terminal's sentences and in the desktop's one sentence. It
+    /// names no model and no backend, and keeps neither the refused request's step nor the
+    /// unauthorized one.
+    ///
+    /// The regressions it rejects are the sentence of a refused request or of a refused credential
+    /// kept for it, a billing failure the service reported by its code still told as a refused
+    /// credential, the status left out, the `/model` or `bravebot doctor` step or the diagnostic
+    /// log named after it, the model or the backend named in it, and the next step left out.
+    #[test]
+    fn an_account_with_no_credit_is_told_where_to_add_it() {
+        use bravebot_agent::backend::BackendError;
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+        use bravebot_aichat::ChatError;
+        use bravebot_aichat::anthropic::protocol::Failure;
+
+        let next = "Add credit or raise the spending limit on the billing or credit page of the \
+                    account at the provider, and run `bravebot auth status` to see the key in use";
+        let billing = Diagnosis::of(Category::Billing)
+            .with_status(402)
+            .on_backend(BackendKind::Gateway);
+        assert_eq!(
+            failure_reason_with_model(billing, None, Some("claude-sonnet-x")),
+            format!(
+                "error: the account behind the key has no credit or has reached a spending limit \
+                 (HTTP 402). {next}"
+            )
+        );
+        let no_status = format!(
+            "error: the account behind the key has no credit or has reached a spending limit. \
+             {next}"
+        );
+        assert_eq!(
+            failure_reason(Diagnosis::of(Category::Billing), None),
+            no_status
+        );
+        // A billing failure the service reported by its code has no status, and is said in the
+        // same sentence.
+        let reported = BackendError::from(ChatError::Reported {
+            failure: Failure::Billing,
+        })
+        .diagnosis();
+        assert_eq!(failure_reason(reported, None), no_status);
+        let one_sentence = failure_words(billing, None, Some("m"), Joined::OneSentence);
+        assert_eq!(
+            one_sentence,
+            "the account behind the key has no credit or has reached a spending limit \
+             (HTTP 402); add credit or raise the spending limit on the billing or credit page of \
+             the account at the provider, and run `bravebot auth status` to see the key in use"
+        );
+        for kind in BackendKind::ALL {
+            let said = failure_reason_with_model(billing.on_backend(kind), None, Some("m"));
+            for wrong in [
+                "/model",
+                "bravebot doctor",
+                "diagnostic log",
+                "rejected the request",
+                "would not accept",
+                "using the model",
+                "sent to",
+            ] {
+                assert!(!said.contains(wrong), "{kind:?} said {wrong}: {said}");
+            }
+        }
     }
 
     /// BACKEND-37: a refused request names the model the turn ran on, the name the person
@@ -7611,6 +7922,31 @@ mod tests {
             None,
             "a rule about a file name was read as one about a directory on a drive"
         );
+    }
+
+    /// A trust a completed write left keeps its origin through the record, so a resumed session's
+    /// scope still leaves it out (HOST-15), while a trust a person gave reads back as a decision.
+    /// Rejects a record that saves only path and integrity.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_trust_a_write_left_is_still_the_writes_once_the_record_is_read_back() {
+        let root = tempfile::tempdir().expect("a directory to stand for the project");
+        let mut trust = bravebot_agent::workspace::trust_store(root.path());
+        trust.trust("decided.md");
+        trust.trust_written("written.md");
+        let stored = stored_rules(&trust);
+        let read_back = restored_rules_with(root.path(), &stored, true);
+        let origin = |name: &str| {
+            read_back
+                .rules_with_origin()
+                .find(|(path, _, _)| *path == name)
+                .map(|(_, integrity, written)| (integrity, written))
+        };
+        assert_eq!(
+            origin("decided.md"),
+            Some((Some(Integrity::Trusted), false))
+        );
+        assert_eq!(origin("written.md"), Some((Some(Integrity::Trusted), true)));
     }
 
     /// A legacy rule for a relative name that was recorded with the host's backslashes replays as
@@ -9770,6 +10106,7 @@ mod tests {
             notes: Vec::new(),
             injected_facts: Default::default(),
             loaded_tools: Vec::new(),
+            awaited_link: None,
             served: Vec::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -12766,6 +13103,59 @@ mod tests {
         assert_eq!(resumed.loaded_tools(), ["repo_map", "lsp"]);
     }
 
+    /// PANEL-18: the kind of item a command created and no call has named yet is kept in the record,
+    /// so a resumed session still waits for it, and a turn that ends waiting for nothing clears it.
+    ///
+    /// The faults it rejects: a record that does not keep it (a resumed session never links the
+    /// item), one that keeps the wrong kind, and one that keeps it after a turn took the link.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_kind_a_session_awaits_survives_resume_and_is_cleared_by_a_turn_that_took_it() {
+        use bravebot_agent::links::LinkKind;
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-awaited-resume");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_awaited_link(Some(LinkKind::PullRequest));
+        save_a_turn_session(&mut handle);
+
+        let record = load(&root, handle.id()).expect("the record");
+        assert_eq!(record.awaited_link.as_deref(), Some("pull_request"));
+        drop(handle);
+        let mut resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert_eq!(resumed.awaited_link(), Some(LinkKind::PullRequest));
+
+        resumed.set_awaited_link(None);
+        save_a_turn_session(&mut resumed);
+        let cleared = load(&root, resumed.id()).expect("the record");
+        assert_eq!(cleared.awaited_link, None);
+    }
+
+    /// PANEL-18: a record written before the wait was kept, or one that holds a word this build does
+    /// not know, reads as waiting for nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_old_record_and_an_unknown_word_read_as_awaiting_no_link() {
+        let mut written = serde_json::to_value(a_record()).expect("serialises");
+        let object = written.as_object_mut().expect("an object");
+        object.remove("awaited_link").expect("the field is written");
+        let record: Record =
+            serde_json::from_value(written.clone()).expect("an older record reads");
+        assert_eq!(record.awaited_link, None);
+
+        written["awaited_link"] = serde_json::json!("discussion");
+        let strange: Record = serde_json::from_value(written).expect("the record reads");
+        assert_eq!(
+            strange
+                .awaited_link
+                .as_deref()
+                .and_then(super::awaited_kind),
+            None
+        );
+    }
+
     /// TOOL-8: a record written before the loads were kept reads as having loaded none.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -12853,6 +13243,29 @@ mod tests {
         assert!(record.injected_facts.is_empty());
     }
 
+    /// SESSION-41: a record written before the instruction counts existed still loads its split
+    /// with the counts at zero, and counts that are set survive a save and a read. A split that
+    /// failed to parse would be replaced by a default and an older session would lose its figures.
+    #[test]
+    fn the_instruction_counts_read_as_zeros_in_an_old_record_and_round_trip_when_set() {
+        let old = serde_json::from_str::<Split>(
+            r#"{"read":10,"written":2,"cache_misses":{"stated_zero":1,"stated_zero_uncached":40}}"#,
+        )
+        .unwrap_or_default();
+        assert_eq!(old.cache_misses.stated_zero, 1, "the split was defaulted");
+        assert_eq!(old.cache_misses.instruction_requests, 0);
+        assert_eq!(old.cache_misses.instruction_uncached, 0);
+        let written = serde_json::to_string(&old.cache_misses).unwrap_or_default();
+        assert!(!written.contains("instruction"), "{written}");
+
+        let mut split = Split::default();
+        split.cache_misses.instruction_requests = 2;
+        split.cache_misses.instruction_uncached = 700;
+        let text = serde_json::to_string(&split).unwrap_or_default();
+        let back = serde_json::from_str::<Split>(&text).unwrap_or_default();
+        assert_eq!(back.cache_misses, split.cache_misses);
+    }
+
     #[test]
     fn an_old_split_without_cache_miss_counts_reads_as_zeros() {
         let split = serde_json::from_str::<Split>(
@@ -12868,6 +13281,7 @@ mod tests {
     #[test]
     fn of_usage_records_one_partial_miss_and_of_spent_copies_counts() {
         let partial = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,

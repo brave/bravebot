@@ -27,9 +27,10 @@ A session that keeps running after the terminal that started it closes: how a pe
 what owns its process, what is recorded about it, how it is listed, how a terminal reattaches, how
 a person sends it its next prompt, and what it does when it needs an answer.
 
-The roster, `bravebot sessions`, `bravebot sessions stop`, `bravebot --bg`, `bravebot attach` and
-`bravebot reply` are built, and the session a background process runs is the session in lines. A
-clause that is built whole names its tests. A clause with a part still to build reads
+The roster, `bravebot sessions`, `bravebot sessions stop`, `bravebot sessions rm`, `bravebot --bg`,
+`bravebot attach`, `bravebot reply` and `bravebot logs` are built, and the session a background
+process runs is the session in lines. A clause that is built whole names its tests. A clause with a
+part still to build reads
 `verified-by: none` until all of it lands, and the part not built is the checkout ([BG-14](#BG-14)).
 The supervisor and the restart of a process that ends between turns ([BG-11](#BG-11),
 [BG-12](#BG-12)) are built. `/bg` is built. The idle stop ([BG-13](#BG-13)) is built, and the session in lines has
@@ -886,6 +887,79 @@ session is named and placed the same way in both front ends.
 `verified-by: bravebot_ui_bridge::background::an_empty_or_absent_background_roster_lists_no_sessions`
 `verified-by: bravebot_session::listing::a_control_character_in_a_roster_row_is_pictured`
 `verified-by: by-construction (the bridge sends the groups with their headings, order, counts and state words, which the tests above hold, and the desktop renderer is not a crate this workspace compiles, so ui/scripts/background-list.test.mjs holds that it reads the sessions in the order sent and the copied line; ui/scripts/drive-background-sessions.mjs drives the section in a real window against a mocked background.list: the headings and counts, a row's id, name, time and state, the 28-column cut, the selected row's directory and prompt, the selected row moving under its new heading, the copy button as its only action writing bravebot attach and the short id, every row and the copy button sending the bridge nothing but background.list so no row control starts, replies to or stops a session, no reads while the list is hidden, and no section while the roster is empty)`
+
+<a id="BG-18"></a>
+### BG-18: `sessions rm` drops a stopped or interrupted session's roster entry, and refuses a running one
+
+`bravebot sessions rm <id>` removes the entry `<id>` names from the roster: the whole of its
+directory under `~/.bravebot/jobs/` (BG-4), nothing else. It is refused, naming the session and the
+command to use instead, while a process holds the entry's lock, which is the session reading
+`working`, `needs input` or `idle` (BG-6), and nothing is removed. A `stopped` or `interrupted`
+entry, where nothing holds the lock, is removed either way: what decides is whether a process is
+running and not which of the two dead words the state happens to read as. An id that names no
+entry, and one `rm` just removed, are both told there is no such session.
+
+The record a session resumes from is kept apart from the roster (BG-4, [sessions.md](sessions.md)),
+so removal never reaches it: `--resume` and `bravebot sessions import` go on finding and reading
+what they did before `rm`, from a process this id no longer starts in the background. A checkout a
+session made for itself ([BG-14](#BG-14), not built) is not removed by this either, since nothing
+here is a file tool and nothing reads what a checkout holds.
+
+**Why.** A roster with no way to remove an entry only grows. Refusing a running session keeps that
+decision with `stop`, which already asks it of the process, and limits `rm` to telling the roster
+to forget a directory nothing is using, so it cannot be made to kill running work to make room in
+a list.
+
+`verified-by: bravebot_session::jobs::a_live_entry_refuses_removal_and_a_dead_one_is_removed_whole`
+`verified-by: bravebot_session::jobs::an_interrupted_entry_is_removed_the_same_as_a_stopped_one`
+`verified-by: bravebot_cli::running::sessions_rm_refuses_a_running_session_and_removes_a_stopped_one`
+
+<a id="BG-19"></a>
+### BG-19: `logs` prints what is kept, without attaching, and starts nothing
+
+`bravebot logs <id>` connects to the socket of a running session with its secret ([BG-15](#BG-15))
+and asks for what is kept for a late terminal to replay ([Known costs](#known-costs)), then prints
+it and exits. It never takes the terminal, never sends a line to the session and reads nothing
+from standard input, so it is a read of what the process already holds and neither a second way to
+reply ([BG-10](#BG-10)) nor a way to answer a held prompt ([BG-7](#BG-7)), both of which stay
+`attach`'s alone. Standard output is the kept bytes and nothing else: pictured, with the line
+breaks kept, where standard output is a terminal, so a control character among them cannot move
+the cursor or recolour the screen it is read on, the way a line of [BG-16](#BG-16) is drawn; written
+to a pipe or a file, the exact bytes, so a script capturing `logs` gets back what the session wrote
+and not a copy of it ([CLI-5](cli.md#CLI-5)).
+
+A session that is `stopped` or `interrupted` ([BG-6](#BG-6)) is told so in a sentence and nothing
+of it is printed: `logs` never starts it, unlike `attach` and `reply` ([BG-9](#BG-9),
+[BG-10](#BG-10)), because what such a session kept ended with its process and there is nothing
+left to connect to and ask. Both the sentence and the choice to print it come from `live`, a fact
+the roster reports about the process, and from the id the person typed; neither ever comes from a
+byte the session wrote.
+
+`logs` waits under one deadline for the whole exchange, the same ten seconds `attach` allows for
+its first answer ([BG-9](#BG-9)), counted from just before the secret is sent and covering the
+acknowledgement and every byte of the backlog that follows it, up to the connection closing. Each
+byte received leaves the deadline where it was, so a session that trickles the backlog without ever
+closing the connection is cut off at the same point as one that sends nothing. When the deadline
+passes before the exchange is whole, `logs` says the session did not answer, starts nothing and
+changes no record. A session that closes the connection before the acknowledgement is reported as
+not running, whatever it sent before closing.
+
+**Why.** Checking on a session, or capturing what it wrote in a script, needs a way to read it that
+does not take over the terminal and does not start a session the person meant to leave stopped.
+Printing the kept tail is already what a late terminal is given on `attach` ([Known
+costs](#known-costs)); `logs` is that same read, asked for on its own and answered by this process
+rather than by starting another.
+
+`verified-by: bravebot_cli::background::a_session_that_never_answers_the_logs_request_fails_at_the_deadline_and_says_so`
+`verified-by: bravebot_cli::background::a_session_that_closes_without_acknowledging_is_not_running`
+`verified-by: bravebot_cli::background::a_session_that_acknowledges_and_kept_nothing_answers_with_nothing`
+`verified-by: bravebot_cli::background::a_session_that_kept_something_gives_the_whole_of_it`
+`verified-by: bravebot_cli::background::a_session_that_trickles_the_backlog_without_closing_fails_at_the_deadline`
+`verified-by: bravebot_cli::background::control_characters_are_pictured_on_a_terminal`
+`verified-by: bravebot_cli::background::a_pipe_or_a_file_gets_the_exact_bytes`
+`verified-by: bravebot_cli::background::logs_is_refused_without_exactly_one_id`
+`verified-by: bravebot_cli::running::logs_on_a_stopped_session_starts_nothing_and_says_so`
+`verified-by: bravebot_cli::running::bravebot_logs_prints_what_a_running_session_kept_without_attaching`
 
 ## What this changes in other specs
 

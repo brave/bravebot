@@ -85,6 +85,17 @@ pub enum Composed {
         /// Its media type.
         media: String,
     },
+    /// The result of a `vet_content` call that put text in front of the planner, in the API's own
+    /// shape or as prose where the round carried no call ids.
+    ///
+    /// Carries nothing: the call above it is already drawn as a row, and the tag is set by the driver
+    /// from the tool that produced the result and never from a word of it. Masking old tool results
+    /// leaves it whole (COMPACT-18), since the release it holds was a decision somebody made for
+    /// that reference, and sending a stub in its place sends the planner back to ask for the same
+    /// release again.
+    ///
+    /// House-keeping for the planner, drawn and cut around as [`Composed::ToolResult`] is.
+    VettedText,
     /// A tool result sent as prose rather than in the API's own shape, which is the fallback for
     /// a round whose calls carried no ids or whose own account of itself was quarantined.
     ///
@@ -151,6 +162,13 @@ pub enum Composed {
     /// for the failure note, so a transcript draws no row for it, no fork is cut in front of it and
     /// no cut between exchanges falls in front of it.
     Notice,
+    /// The driver's message naming the model the planner runs on, or saying that it changed
+    /// (INSTR-9).
+    ///
+    /// Drawn as [`Composed::Notice`] is. Unlike one, it is no part of a round or an exchange:
+    /// compaction and the retrieval cut neither cut in front of it nor count its bytes, so saying
+    /// it changes nothing about whether or where they cut, and the record does not number it.
+    ServingModel,
     /// The notice that tells the planner plan mode is on, or that it ended (MODE-8).
     ///
     /// `plan` is whether the notice says plan mode is on. It is set by the driver from the mode it
@@ -237,12 +255,14 @@ impl Composed {
         matches!(
             self,
             Self::ToolResult
+                | Self::VettedText
                 | Self::Resumed
                 | Self::Summary
                 | Self::Skill { .. }
                 | Self::SkillNamed { .. }
                 | Self::SkillKept { .. }
                 | Self::Notice
+                | Self::ServingModel
                 | Self::ModeNotice { .. }
                 | Self::MessageSent { .. }
                 | Self::Retrieved { .. }
@@ -355,9 +375,15 @@ impl Stored {
             (Some(Composed::Attached { path }), _) => Provenance::TrustedFile(path.clone()),
             (Some(Composed::Summary), _) => Provenance::Summary,
             (Some(Composed::Vetted { reference, .. }), _) => Provenance::Vetted(reference.clone()),
-            (Some(Composed::Watch { .. } | Composed::Resumed | Composed::Consolidation), _) => {
-                Provenance::Driver
-            }
+            (
+                Some(
+                    Composed::Watch { .. }
+                    | Composed::Resumed
+                    | Composed::Consolidation
+                    | Composed::ServingModel,
+                ),
+                _,
+            ) => Provenance::Driver,
             (Some(Composed::Retrieved { .. }), _) => Provenance::Trusted(RETRIEVED_PROVENANCE),
             (_, Role::Assistant) => Provenance::Planner,
             _ => Provenance::Unrecorded,
@@ -368,11 +394,17 @@ impl Stored {
     /// it name messages by.
     ///
     /// A summary, a skill sent again after one and a resume's note stand for or about other
-    /// messages, and a resume's note is never written down, so none of them is numbered.
+    /// messages, and a resume's note is never written down, so none of them is numbered. Nor is
+    /// the statement of the model, which is nothing anyone said.
     pub fn holds_an_ordinal(&self) -> bool {
         !matches!(
             self.composed,
-            Some(Composed::Summary | Composed::SkillKept { .. } | Composed::Resumed)
+            Some(
+                Composed::Summary
+                    | Composed::SkillKept { .. }
+                    | Composed::Resumed
+                    | Composed::ServingModel
+            )
         )
     }
 }
@@ -559,6 +591,15 @@ pub struct Conversation {
     /// one: the directory is made again for every process, so a resumed session has a new path
     /// and must say it again after the old one in its record.
     scratch_said: bool,
+    /// The model the planner was last told it runs on, as the request name and the name the
+    /// person's configuration gives it, so a later request to another model is announced (INSTR-9).
+    ///
+    /// Not part of a [`Snapshot`]: a resumed session states its model again before its first
+    /// request, and what it cannot say is a change made while no process held the session.
+    model_told: Option<(String, String)>,
+    /// What `model_told` held before the newest statement, for a prompt taken back along with that
+    /// statement ([`Conversation::forget_since`]).
+    model_told_before: Option<(String, String)>,
     /// Where the message naming the session's directory sits in `messages`, until a compaction
     /// takes it out of the request.
     ///
@@ -703,6 +744,8 @@ impl Conversation {
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
+            model_told: None,
+            model_told_before: None,
             scratch_at: None,
             carried_scratch: None,
             retrieval_cut: 0,
@@ -751,6 +794,7 @@ impl Conversation {
                     members: members.clone(),
                 })
                 .collect();
+            first.fields = self.board.message_fields().map(str::to_string);
         }
         rows
     }
@@ -796,6 +840,7 @@ impl Conversation {
             mail.open_work(bravebot_core::work::WorkList::default());
         }
         mail.declare_groups(board.groups().to_vec());
+        mail.declare_fields(board.message_fields());
         mail.declare_shared_goal(board.shared_goal());
         let (per_target, held_unread) = self.mail.bounds();
         mail.bound(per_target, held_unread);
@@ -1026,6 +1071,12 @@ impl Conversation {
         self.push_composed_from(message, sent, source);
     }
 
+    /// Add the result of a `vet_content` call that put text in front of the planner, tagged so that
+    /// masking old tool results leaves it whole (COMPACT-18).
+    pub fn push_vetted_text_result(&mut self, message: Message, source: Provenance) {
+        self.push_composed_from(message, Composed::VettedText, source);
+    }
+
     /// The same as [`Conversation::push`], for a message whose composer knows whose words it holds.
     ///
     /// Written where the prose is written, by the one caller that knows, for the reason the tag of
@@ -1232,6 +1283,14 @@ impl Conversation {
             .media_dropped
             .saturating_sub(before_the_mark)
             .min(removed);
+        // A statement of the model that goes with the opening was never read, so what the planner
+        // was last told is what it was told before. One made after the opening stays, and what it
+        // said stands.
+        let states = |stored: &Stored| stored.composed == Some(Composed::ServingModel);
+        if self.messages[mark.0..end].iter().any(states) && !self.messages[end..].iter().any(states)
+        {
+            self.model_told = self.model_told_before.clone();
+        }
         self.messages.drain(mark.0..end);
         // The note is said after the opening, so what the drain removed was in front of it.
         if let Some(at) = &mut self.scratch_at
@@ -1296,6 +1355,36 @@ impl Conversation {
         self.scratch_said = true;
         self.scratch_at = self.messages.len().checked_sub(1);
         self.carried_scratch = None;
+    }
+
+    /// The request name and the display name of the model the planner was last told it runs on,
+    /// where it has been told one in this process.
+    pub fn model_told(&self) -> Option<(&str, &str)> {
+        self.model_told
+            .as_ref()
+            .map(|(request, shown)| (request.as_str(), shown.as_str()))
+    }
+
+    /// Put the driver's statement of the model in the conversation and record the model it names,
+    /// so a later request to another model is announced and a repeat of this one is not.
+    pub fn tell_model(&mut self, said: String, request: &str, shown: &str) {
+        self.push_composed_from(
+            Message::user(said),
+            Composed::ServingModel,
+            Provenance::Driver,
+        );
+        self.model_told_before = self
+            .model_told
+            .replace((request.to_string(), shown.to_string()));
+    }
+
+    /// Whether a statement of the model is among the messages a request still sends. False once a
+    /// compaction, a retrieval cut or a prompt taken back has removed every one.
+    pub fn states_the_model(&self) -> bool {
+        self.messages
+            .iter()
+            .skip(self.retrieval_cut)
+            .any(|stored| stored.composed == Some(Composed::ServingModel))
     }
 
     /// See `long_descriptions_said`.
@@ -1598,6 +1687,10 @@ impl Conversation {
 
     /// What the request holds for the message at `index`, in bytes.
     fn sent_bytes(&self, index: usize) -> usize {
+        // Counted as nothing, so stating the model changes no decision about where to cut.
+        if self.messages[index].composed == Some(Composed::ServingModel) {
+            return 0;
+        }
         if self.excerpts_stubbed(index) {
             return RETRIEVED_STUB.len();
         }
@@ -1641,8 +1734,8 @@ impl Conversation {
     /// Found from the role, the tag, the position and the length, never from what the result says.
     /// Small results stay: a reference to quarantined content is one, and a stub would lose the
     /// name. The planner's latest task list stays, since it is sent again only after a compaction.
-    /// A skill, a message sent to another session and anything that is not text are not plain
-    /// results and carry other tags.
+    /// A skill, a message sent to another session, a vetted answer and anything that is not text
+    /// are not plain results and carry other tags.
     ///
     /// The stub is a fixed sentence, the name of the tool and a count. The name is the planner's
     /// own call or the driver's own prefix, and is used only if it is made of the characters a
@@ -1916,13 +2009,17 @@ impl Conversation {
         let mut calls: Vec<&str> = Vec::new();
         let mut walked = Vec::new();
         for stored in self.archive.iter().chain(self.messages.iter()) {
-            let composed = stored
-                .composed
-                .as_ref()
-                .filter(|why| **why != Composed::Imported);
             let message = &stored.message;
+            // A vetted answer sent by id is placed by its call id through the `(None, Role::Tool)`
+            // arm, like any result answered by id, so its place does not depend on the tag.
+            let composed = stored.composed.as_ref().filter(|why| {
+                **why != Composed::Imported
+                    && !(**why == Composed::VettedText && message.role == Role::Tool)
+            });
             let said = match (composed, message.role) {
-                (Some(Composed::ToolResult), _) => Spoken::Tool { nth: None },
+                (Some(Composed::ToolResult | Composed::VettedText), _) => {
+                    Spoken::Tool { nth: None }
+                }
                 (Some(_), _) | (None, Role::System) => Spoken::Other,
                 (None, Role::User) => {
                     prompt = Some(prompts);
@@ -2443,6 +2540,11 @@ pub struct StoredTask {
     /// checked against the tasks as a written call is, and one that fails restores no group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<StoredGroup>,
+    /// The canonical text of the typed fields the board declared (TEAMBOARD-12), on the first row
+    /// with `board_target`. Left out where it declared none, which is where a record written
+    /// without it reads. A text the shape grammar cannot read restores no field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<String>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2526,6 +2628,7 @@ impl StoredTask {
             open_work: None,
             shared_goal: false,
             groups: Vec::new(),
+            fields: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2666,6 +2769,11 @@ fn restored_board(
     let stored_work = rows.first_mut().and_then(|row| row.open_work.take());
     let stored_shared_goal = rows.first().is_some_and(|row| row.shared_goal);
     let stored_groups = take_stored_groups(&mut rows);
+    // The record can be edited, so a text the shape grammar cannot read restores no field.
+    let stored_fields = rows
+        .first_mut()
+        .and_then(|row| row.fields.take())
+        .filter(|text| bravebot_config::shape::Shape::parse_text(text).is_ok());
     // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
     let revision = rows
         .first()
@@ -2677,7 +2785,8 @@ fn restored_board(
     )
     .at_revision(revision)
     .with_open_work(stored_work.is_some())
-    .with_shared_goal(stored_shared_goal);
+    .with_shared_goal(stored_shared_goal)
+    .with_message_fields(stored_fields);
     // The record can be edited, so the groups are checked against the tasks as a written call is,
     // and a record whose groups fail restores none: a board with fewer groups sends nothing a group
     // would have allowed.
@@ -2700,6 +2809,7 @@ fn restored_board(
         mail.open_work(restored_work_list(&board, stored_work));
     }
     mail.declare_groups(board.groups().to_vec());
+    mail.declare_fields(board.message_fields());
     mail.declare_shared_goal(board.shared_goal());
     (board, std::sync::Arc::new(mail))
 }
@@ -2886,6 +2996,8 @@ impl Conversation {
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
+            model_told: None,
+            model_told_before: None,
             scratch_at: None,
             carried_scratch: None,
             retrieval_cut,
@@ -3217,9 +3329,11 @@ fn opens_a_round(stored: &Stored) -> bool {
             stored.composed,
             Some(
                 Composed::ToolResult
+                    | Composed::VettedText
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
                     | Composed::Retrieved { .. }
+                    | Composed::ServingModel
             )
         )
 }
@@ -3235,10 +3349,12 @@ fn opens_an_exchange(stored: &Stored) -> bool {
             stored.composed,
             Some(
                 Composed::ToolResult
+                    | Composed::VettedText
                     | Composed::Resumed
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
                     | Composed::Notice
+                    | Composed::ServingModel
                     | Composed::ModeNotice { .. }
                     | Composed::Retrieved { .. }
             )
@@ -3297,6 +3413,12 @@ fn failed_turn(diagnosis: Diagnosis) -> String {
         "{FAILED_TURN} Failure category: {}.",
         diagnosis.category.name()
     );
+    // Which refusal the service reported in the body of a reply, in the driver's words for one of a
+    // closed set the client chose, so the planner can tell a request it must change from a refusal
+    // that came from nowhere it can act on (TURN-13).
+    if let Some(kind) = diagnosis.in_reply {
+        note.push_str(&format!(" Refusal: {}.", refusal_in_the_reply(kind)));
+    }
     if caused && let Some(cause) = transport_cause(diagnosis) {
         note.push_str(&format!(" Cause: {cause}."));
     }
@@ -3312,6 +3434,21 @@ fn failed_turn(diagnosis: Diagnosis) -> String {
         note.push_str(" A new message from the person continues from what was already done.");
     }
     note
+}
+
+/// A refusal the service reported in the body of a reply, in the driver's words. One of a closed set
+/// the client chose by comparing the service's code with a list, so nothing the service wrote is in it.
+fn refusal_in_the_reply(kind: crate::outcome::RefusalKind) -> &'static str {
+    use crate::outcome::RefusalKind;
+    match kind {
+        RefusalKind::InvalidRequest => "the service said the request was not valid",
+        RefusalKind::RequestTooLarge => "the service said the request was too large",
+        RefusalKind::NotFound => "the service said what the request named was not found",
+        RefusalKind::Declined => "the service declined to write the reply",
+        RefusalKind::ContextFull => {
+            "the conversation filled the model's window while the reply was being written"
+        }
+    }
 }
 
 /// Which part of the request a transport failure ended, in the driver's words, with the gap in
@@ -4198,6 +4335,78 @@ mod tests {
         assert_eq!(edited.board().tasks().len(), 3);
     }
 
+    /// TEAMBOARD-12. The typed fields a board declared are part of the record: they come back on
+    /// the restored board and in the mailbox, which is where a send's fields are read against them,
+    /// and a record written before fields existed reads as a board that declares none.
+    ///
+    /// Rejects: fields dropped by a save, a restored board whose mailbox declares no fields (so
+    /// every typed send after a resume is refused), and an older record that fails to read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_typed_fields_survive_a_save_and_an_older_record_has_none() {
+        let declared = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+            pool: None,
+        };
+        let shape: serde_json::Value =
+            serde_json::from_str(r#"{"status":{"type":"enum","values":["found","missing"]}}"#)
+                .expect("json");
+        let canonical = bravebot_config::shape::Shape::parse(&shape)
+            .expect("a shape")
+            .to_value()
+            .to_string();
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![declared("peer-1"), declared("peer-2")])
+                .expect("a board")
+                .with_message_fields(Some(canonical.clone())),
+        );
+        let written = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+        let restored = Conversation::restored(serde_json::from_str(&written).expect("reads"));
+        assert_eq!(restored.board().message_fields(), Some(canonical.as_str()));
+        assert_eq!(
+            restored.mail().fields().map(|(text, _)| text),
+            Some(canonical.clone())
+        );
+        assert_eq!(
+            restored.mail().fields().map(|(_, outcomes)| outcomes),
+            Some(2)
+        );
+        assert_eq!(
+            restored.stored_board()[0].fields.as_deref(),
+            Some(canonical.as_str())
+        );
+
+        let mut older = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        older["board"][0]
+            .as_object_mut()
+            .expect("a row")
+            .remove("fields")
+            .expect("the fields are written on the first row");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        let resumed = Conversation::restored(older);
+        assert!(resumed.board().message_fields().is_none());
+        assert!(resumed.mail().fields().is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
+
+        // The record can be edited: a text the shape grammar cannot read restores no field on the
+        // board or in the mailbox, and a record saved again does not carry it.
+        let mut unreadable = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        unreadable["board"][0]["fields"] = serde_json::json!("not a shape {");
+        let unreadable: Snapshot =
+            serde_json::from_value(unreadable).expect("an edited record reads");
+        let resumed = Conversation::restored(unreadable);
+        assert!(resumed.mail().fields().is_none());
+        assert!(resumed.board().message_fields().is_none());
+        assert!(resumed.stored_board()[0].fields.is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
+    }
+
     /// DELEGATE-63. A task's pool is part of the record: it comes back on the restored board and on
     /// the rows that board saves again, and a record written before pools existed reads as a task
     /// with none.
@@ -4711,6 +4920,20 @@ mod tests {
             "{before_egress}"
         );
 
+        // A billing failure is told by its category and count. Its status, and the billing page and
+        // command the person's line names, are for the person's screen.
+        let billing = failed_turn(Diagnosis::of(Category::Billing).with_status(402).after(2));
+        assert!(
+            billing.ends_with("Failure category: billing. Requests sent for the failed call: 2."),
+            "{billing}"
+        );
+        for left_out in ["402", "credit", "auth status"] {
+            assert!(
+                !billing.contains(left_out),
+                "{left_out} is in the note: {billing}"
+            );
+        }
+
         // Which failure of the account it was, and the status and wait it came with, are for the
         // person's screen. The planner is told the category, as it is for every other failure.
         let wait = std::time::Duration::from_secs(600);
@@ -4748,6 +4971,74 @@ mod tests {
             !note.contains("Bedrock") && !note.contains("effort"),
             "{note}"
         );
+
+        // Whether signing in to the AWS account again mends the failure, and the command that does
+        // it, are for the person's screen as well.
+        let signed_out = Diagnosis::of(Category::Unauthorized)
+            .after(0)
+            .on_backend(crate::BackendKind::Bedrock)
+            .with_aws_sign_in();
+        assert_eq!(
+            failed_turn(signed_out),
+            failed_turn(Diagnosis::of(Category::Unauthorized).after(0)),
+            "the AWS sign-in mark reached the planner"
+        );
+    }
+
+    /// TURN-13, BACKEND-37: a refusal the service reported in the body of a reply is told to the
+    /// planner as the kind it was, in the driver's fixed words, so a planner can tell a request it must
+    /// change from a refusal it cannot act on. A refusal with a status, and every other failure, keep
+    /// the category and the count alone, and the status is still not said.
+    ///
+    /// Rejects a note that says the category alone for a reported refusal (the planner cannot tell
+    /// which it was), one sentence for all five kinds, and a kind said for a failure that has none.
+    #[test]
+    fn the_note_about_a_failed_turn_names_a_refusal_reported_in_the_reply() {
+        use crate::outcome::{Category, RefusalKind};
+        let mut notes = Vec::new();
+        for (kind, said) in [
+            (
+                RefusalKind::InvalidRequest,
+                "the service said the request was not valid",
+            ),
+            (
+                RefusalKind::RequestTooLarge,
+                "the service said the request was too large",
+            ),
+            (
+                RefusalKind::NotFound,
+                "the service said what the request named was not found",
+            ),
+            (
+                RefusalKind::Declined,
+                "the service declined to write the reply",
+            ),
+            (
+                RefusalKind::ContextFull,
+                "the conversation filled the model's window while the reply was being written",
+            ),
+        ] {
+            let note = failed_turn(Diagnosis::of(Category::Refused).with_refusal(kind).after(1));
+            assert!(
+                note.ends_with(&format!(
+                    "Failure category: refused. Refusal: {said}. Requests sent for the failed call: 1."
+                )),
+                "{note}"
+            );
+            notes.push(note);
+        }
+        notes.sort();
+        notes.dedup();
+        assert_eq!(notes.len(), 5);
+
+        let with_a_status = failed_turn(Diagnosis::of(Category::Refused).with_status(400).after(1));
+        assert!(
+            with_a_status
+                .ends_with("Failure category: refused. Requests sent for the failed call: 1."),
+            "{with_a_status}"
+        );
+        let other = failed_turn(Diagnosis::of(Category::Unavailable).after(1));
+        assert!(!other.contains("Refusal:"), "{other}");
     }
 
     /// TURN-13, BACKEND-37: the note about a transport failure says which part of the request it
@@ -6112,6 +6403,78 @@ mod tests {
             conversation.next_reference(),
             handed_out,
             "a name already handed out was handed out again"
+        );
+    }
+
+    /// INSTR-9. A statement of the model made in the opening goes with the prompt, and what the
+    /// planner was last told goes back with it, so the resend states the model or announces the
+    /// change again. A statement left behind, or remembered after it was removed, would have the
+    /// resend say nothing.
+    #[test]
+    fn a_turn_taken_back_takes_the_statement_of_the_model_with_it() {
+        for earlier in [None, Some(("a", "Alpha"))] {
+            let mut conversation = four_exchanges();
+            if let Some((request, shown)) = earlier {
+                conversation.tell_model("on Alpha".to_string(), request, shown);
+            }
+            let held = texts(&conversation);
+            let began = conversation.mark();
+            conversation.tell_model("on Beta".to_string(), "b", "Beta");
+            conversation.push(Message::user("summarise the notes"));
+            conversation.opening_done();
+
+            assert!(conversation.forget_since(began));
+
+            assert_eq!(texts(&conversation), held);
+            assert_eq!(conversation.model_told(), earlier);
+            assert_eq!(conversation.states_the_model(), earlier.is_some());
+        }
+    }
+
+    /// INSTR-9, COMPACT-18. The statement of the model is the driver's, so saying it moves no cut:
+    /// the cut falls in front of the same message, or nowhere, as it does without it. Rejects a
+    /// statement counted as a round or an exchange of its own, or by its size.
+    #[test]
+    fn a_statement_of_the_model_changes_neither_whether_nor_where_a_cut_falls() {
+        let after = |conversation: &Conversation, cut: Option<usize>| {
+            cut.map(|cut| {
+                texts(conversation)[cut..]
+                    .iter()
+                    .filter(|text| !text.starts_with("the model is"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        };
+        let kept =
+            |conversation: &Conversation| after(conversation, conversation.compaction_boundary());
+        let mut retrieval_cuts = 0;
+        for exchanges in 1..=5 {
+            let mut plain = Conversation::new();
+            let mut stated = Conversation::new();
+            for n in 0..exchanges {
+                stated.tell_model(format!("the model is {}", "x".repeat(500)), "a", "Alpha");
+                for conversation in [&mut plain, &mut stated] {
+                    conversation.push(Message::user(format!("question {n}")));
+                    conversation.push(Message::assistant(format!("answer {n}")));
+                }
+            }
+            assert_eq!(kept(&stated), kept(&plain), "{exchanges} exchanges");
+            // The retrieval cut moves by size, so it is asked at every step a budget can name.
+            // Under 4 tokens the step is zero, and a cut that passes nothing counts as a move.
+            for budget in 4..200 {
+                let cut = plain.retrieval_boundary(budget);
+                retrieval_cuts += usize::from(cut.is_some());
+                assert_eq!(
+                    after(&stated, stated.retrieval_boundary(budget)),
+                    after(&plain, cut),
+                    "{exchanges} exchanges, budget {budget}"
+                );
+            }
+        }
+        assert!(retrieval_cuts > 0, "no retrieval cut was compared");
+        assert!(
+            kept(&four_exchanges()).is_some(),
+            "no cut was made, so nothing was compared"
         );
     }
 
@@ -7967,6 +8330,78 @@ mod tests {
         }
     }
 
+    /// COMPACT-18: a text answer `vet_content` released is not a plain result. Dropping it sends the
+    /// planner back to `vet_content` for the same reference, which is a repeat of a release and, in
+    /// ask mode, another prompt. A plain result of the same size and age beside it is dropped, so
+    /// the test rejects an implementation that skips every old result, and one that skips none.
+    #[test]
+    fn a_vetted_text_answer_is_not_dropped_from_the_request() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("read the task"));
+        let mut call = a_call("vet_content", r#"{"ref":"ref:1","expects":"the task"}"#);
+        call.id = "vet-1".into();
+        conversation.push(Message::assistant_calling("vetting", vec![call]));
+        conversation.push_vetted_text_result(
+            Message::tool_result("vet-1", "VETTED-TASK ".repeat(8_000)),
+            Provenance::Released("ref:1".into()),
+        );
+        conversation.push(Message::assistant("read it"));
+        a_round_that_read(
+            &mut conversation,
+            "call-2",
+            "read_file",
+            "PLAIN-BULK ".repeat(8_000),
+        );
+        for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+            conversation.push(Message::user(prompt));
+            conversation.push(Message::assistant(answer));
+        }
+
+        assert!(conversation.mask_old_results().is_some());
+        let text = sent_text(&conversation);
+        assert!(!text.contains("PLAIN-BULK"), "a plain result was kept");
+        assert!(
+            text.contains("VETTED-TASK"),
+            "the vetted answer was dropped"
+        );
+        assert!(
+            !text.contains("vet_content: "),
+            "a stub was written for the vetted answer: {text}"
+        );
+    }
+
+    /// The same, for a result sent as prose, which is the shape a round with no call ids takes.
+    #[test]
+    fn a_vetted_text_answer_sent_as_prose_is_not_dropped_from_the_request() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("read the task"));
+        conversation.push_composed(
+            Message::user(format!(
+                "{TOOL_RESULT_PREFIX}vet_content:\n\n{}",
+                "VETTED-TASK ".repeat(8_000)
+            )),
+            Composed::VettedText,
+        );
+        a_round_that_read(
+            &mut conversation,
+            "call-2",
+            "read_file",
+            "PLAIN-BULK ".repeat(8_000),
+        );
+        for (prompt, answer) in [("second", "b"), ("third", "c"), ("fourth", "d")] {
+            conversation.push(Message::user(prompt));
+            conversation.push(Message::assistant(answer));
+        }
+
+        assert!(conversation.mask_old_results().is_some());
+        let text = sent_text(&conversation);
+        assert!(!text.contains("PLAIN-BULK"), "a plain result was kept");
+        assert!(
+            text.contains("VETTED-TASK"),
+            "the vetted answer was dropped"
+        );
+    }
+
     /// A result sent as prose is a result too, and is found by its tag.
     #[test]
     fn a_prose_shaped_result_is_dropped_the_same_way() {
@@ -8134,7 +8569,12 @@ mod tests {
             "reading two",
             vec![calling("call-a"), calling("call-b")],
         ));
-        conversation.push(Message::tool_result("call-a", "one"));
+        // A text answer from `vet_content` is tagged, and is placed by its call id like the plain
+        // result beside it.
+        conversation.push_vetted_text_result(
+            Message::tool_result("call-a", "one"),
+            Provenance::Released("ref:1".into()),
+        );
         conversation.push(Message::tool_result("call-b", "two"));
         conversation.push(Message::assistant("read them"));
 
@@ -8144,10 +8584,11 @@ mod tests {
             said,
         };
         assert_eq!(
-            conversation.places(&[6, 5, 0, 3, 5, 40]),
+            conversation.places(&[6, 5, 4, 0, 3, 5, 40]),
             vec![
                 place(0, 0, Spoken::Prompt),
                 place(3, 1, Spoken::Reply { nth: 0 }),
+                place(4, 1, Spoken::Tool { nth: Some(0) }),
                 place(5, 1, Spoken::Tool { nth: Some(1) }),
                 place(6, 1, Spoken::Reply { nth: 1 }),
             ],

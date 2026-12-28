@@ -18,14 +18,14 @@
 //! Block structure lives elsewhere. A table is a layout decision, so it is made in
 //! [`crate::table`], which calls back here for the contents of each cell and never the other way
 //! round. A fenced block is found here ([`fences`]) and drawn where the reply is laid out, since
-//! what is inside one is not read as markdown at all. Still deliberately absent: lists and links,
-//! each of which needs a layout decision nobody has made yet.
+//! what is inside one is not read as markdown at all. Inline links always show their destination,
+//! since a click and `/open` both read it back from the screen.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
 use crate::issue_link;
-use crate::text_links::{self, ADDRESS_MARK, Marks, PATH_MARK};
+use crate::text_links::{self, ADDRESS_MARK, LINK_MARK, Marks, PATH_MARK};
 use crate::theme;
 
 /// Inline code, coloured rather than emboldened so it reads as a quotation of the workspace.
@@ -177,12 +177,30 @@ pub fn spans(text: &str, base: Style, references: bool) -> Vec<Span<'static>> {
 /// A mark is for a caller that scans the cells it ends up in. One that does not asks for no more
 /// than it takes off.
 pub fn spans_with(text: &str, base: Style, marks: Marks) -> Vec<Span<'static>> {
-    let mut out = Vec::new();
+    let mut out = InlineOutput::default();
     match heading(text) {
         Some(rest) => inline(rest, base.add_modifier(Modifier::BOLD), 0, marks, &mut out),
         None => inline(text, base, 0, marks, &mut out),
     }
-    out
+    out.spans
+}
+
+/// Emphasis can put two link destinations next to each other even when their
+/// source brackets are far apart. Track the last visible output across recursive
+/// calls, including when rendering plain text without click marks.
+#[derive(Default)]
+struct InlineOutput {
+    spans: Vec<Span<'static>>,
+    after_link: bool,
+}
+
+impl InlineOutput {
+    fn push(&mut self, span: Span<'static>) {
+        if self.after_link && span.width() > 0 {
+            self.after_link = false;
+        }
+        self.spans.push(span);
+    }
 }
 
 /// The text of an ATX heading, if the line is one.
@@ -203,7 +221,77 @@ fn between(text: &str, from: usize, to: usize) -> &str {
     text.get(from..to).unwrap_or_default()
 }
 
-fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut Vec<Span<'static>>) {
+/// A simple inline link. Stop at the next opening bracket even on a failed match, so a
+/// line of unclosed links is scanned in linear time. Allow balanced parentheses in URLs.
+fn inline_link(rest: &str) -> Option<(&str, &str, usize)> {
+    let label = rest.strip_prefix('[')?;
+    let close = label.find(['[', ']'])?;
+    let target = label.get(close..)?.strip_prefix("](")?;
+    let mut depth = 0;
+    for (at, c) in target.char_indices() {
+        match c {
+            '[' => break,
+            '(' => depth += 1,
+            ')' if depth == 0 => {
+                let end = rest.len() - target.len() + at + 1;
+                return Some((label.get(..close)?, target.get(..at)?, end));
+            }
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Draw the destination itself so the label cannot supply a separate click target.
+/// Return the first byte after the link, leaving images and escaped brackets alone.
+fn draw_inline_link(
+    text: &str,
+    at: usize,
+    base: Style,
+    marks: Marks,
+    plain: &mut String,
+    out: &mut InlineOutput,
+) -> Option<usize> {
+    if text.get(..at)?.ends_with(['!', '\\']) {
+        return None;
+    }
+    let (label, target, length) = inline_link(text.get(at..)?)?;
+    let path = is_one_path(target);
+    let address = !path && is_one_address(target);
+    if !path && !address {
+        // An unsupported destination must not turn a plausible label into a link.
+        plain.push_str(between(text, at, at + length));
+        return Some(at + length);
+    }
+    flush(plain, base, out);
+    if out.after_link {
+        out.push(Span::styled(" ", base));
+    }
+    let quoted = label.strip_prefix('`').and_then(|s| s.strip_suffix('`'));
+    let label = quoted.unwrap_or(label);
+    let distinct = !label.is_empty() && label != target;
+    if distinct {
+        out.push(Span::styled(format!("{label} ("), base));
+    }
+    let mut style = if path || quoted.is_some() {
+        base.fg(code())
+    } else {
+        base
+    };
+    if (path && marks.paths) || (address && marks.addresses) {
+        style = style.add_modifier(LINK_MARK);
+    }
+    out.push(Span::styled(target.to_string(), style));
+    if distinct {
+        out.push(Span::styled(")", base));
+    } else {
+        out.after_link = true;
+    }
+    Some(at + length)
+}
+
+fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut InlineOutput) {
     if depth == MAX_DEPTH {
         out.push(Span::styled(text.to_string(), base));
         return;
@@ -239,20 +327,18 @@ fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut Vec<Spa
                 Err(run_end) => no_address_before = run_end,
             }
         }
+        if bytes[at] == b'['
+            && let Some(end) = draw_inline_link(text, at, base, marks, &mut plain, out)
+        {
+            at = end;
+            continue;
+        }
         match bytes[at] {
             b'`' => {
                 if let Some(end) = closing(text, at + 1, "`") {
                     flush(&mut plain, base, out);
-                    // Code is verbatim: markers inside it are the text, not formatting. A span
-                    // that is nothing but an address is one a click opens.
                     let quoted = between(text, at + 1, end);
-                    let mut style = base.fg(code());
-                    if marks.addresses && is_one_address(quoted) {
-                        style = style.add_modifier(ADDRESS_MARK);
-                    } else if marks.paths && is_one_path(quoted) {
-                        style = style.add_modifier(PATH_MARK);
-                    }
-                    out.push(Span::styled(quoted.to_string(), style));
+                    out.push(code_span(quoted, base, marks));
                     at = end + 1;
                     continue;
                 }
@@ -317,6 +403,17 @@ fn inline(text: &str, base: Style, depth: usize, marks: Marks, out: &mut Vec<Spa
     flush(&mut plain, base, out);
 }
 
+/// Code is verbatim. Only a span consisting entirely of an address or path is clickable.
+fn code_span(quoted: &str, base: Style, marks: Marks) -> Span<'static> {
+    let mut style = base.fg(code());
+    if marks.addresses && is_one_address(quoted) {
+        style = style.add_modifier(ADDRESS_MARK);
+    } else if marks.paths && is_one_path(quoted) {
+        style = style.add_modifier(PATH_MARK);
+    }
+    Span::styled(quoted.to_string(), style)
+}
+
 /// Whether `code` is a file path and nothing else.
 fn is_one_path(code: &str) -> bool {
     text_links::starts_a_path(code, 0) && text_links::path_end(code, 0) == Ok(code.len())
@@ -353,7 +450,7 @@ fn reference(text: &str, at: usize) -> Option<usize> {
     Some(at + 1 + digits)
 }
 
-fn flush(plain: &mut String, style: Style, out: &mut Vec<Span<'static>>) {
+fn flush(plain: &mut String, style: Style, out: &mut InlineOutput) {
     if !plain.is_empty() {
         out.push(Span::styled(std::mem::take(plain), style));
     }
@@ -788,10 +885,10 @@ mod tests {
                 "https://example.test/a_b_c",
                 vec!["https://example.test/a_b_c"],
             ),
-            // The text of a markdown link ends where its target begins.
+            // The destination appears once even when the label repeats it.
             (
                 "[https://example.test/a](https://example.test/a)",
-                vec!["https://example.test/a", "https://example.test/a"],
+                vec!["https://example.test/a"],
             ),
             (
                 "[docs](https://example.test/docs)",
@@ -897,6 +994,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn inline_links_keep_the_destination_visible_in_plain_text_too() {
+        for (text, expected) in [
+            ("[README.md](README.md)", "README.md"),
+            ("[`README.md`](README.md)", "README.md"),
+            ("[guide](docs/guide.md)", "guide (docs/guide.md)"),
+            ("**[a.md](a.md)**", "a.md"),
+            ("[a.md](a.md)**[b.md](b.md)**.", "a.md b.md."),
+            ("**[a.md](a.md)**[b.md](b.md)", "a.md b.md"),
+            ("[a.md](a.md)*[b.md](b.md)*", "a.md b.md"),
+            ("[a.md](a.md)\u{200b}[b.md](b.md)", "a.md\u{200b} b.md"),
+            ("[a.md](a.md), [b.md](b.md).", "a.md, b.md."),
+            ("[a.md](a.md)[b.md](b.md)", "a.md b.md"),
+            ("[lib](src/文.rs:5:2)", "lib (src/文.rs:5:2)"),
+            (
+                "[docs](https://example.test/a_(b)).",
+                "docs (https://example.test/a_(b)).",
+            ),
+            ("`[a.md](a.md)`", "[a.md](a.md)"),
+            ("[x](a.md", "[x](a.md"),
+            ("![x](a.png)", "![x](a.png)"),
+        ] {
+            assert_eq!(shown(text), expected, "{text}");
+        }
+        let unclosed = "[x](".repeat(20_000);
+        assert_eq!(shown(&unclosed), unclosed);
+    }
+
     /// The text of each span that carries the mark a path is given, with paths on.
     fn paths(text: &str) -> Vec<String> {
         let marks = Marks {
@@ -930,19 +1055,10 @@ mod tests {
             ("snake_case/foo_bar.rs", vec!["snake_case/foo_bar.rs"]),
             ("_config.yml", vec!["_config.yml"]),
             ("README.md", vec!["README.md"]),
-            // The text of a markdown link ends where its target begins.
-            (
-                "[src/main.rs](src/main.rs)",
-                vec!["src/main.rs", "src/main.rs"],
-            ),
-            (
-                "[main.rs](src/main.rs:12)",
-                vec!["main.rs", "src/main.rs:12"],
-            ),
-            (
-                "[`src/main.rs`](src/main.rs)",
-                vec!["src/main.rs", "src/main.rs"],
-            ),
+            // The destination appears once even when the label repeats it.
+            ("[src/main.rs](src/main.rs)", vec!["src/main.rs"]),
+            ("[main.rs](src/main.rs:12)", vec!["src/main.rs:12"]),
+            ("[`src/main.rs`](src/main.rs)", vec!["src/main.rs"]),
         ] {
             assert_eq!(paths(text), wanted, "{text:?}");
             assert_eq!(

@@ -2626,6 +2626,9 @@ struct RecordsEveryQuestion {
     /// Every command and fetch put to it, which it refuses, so a test can say none was put.
     runs: Vec<bravebot_agent::confirm::RunRequest>,
     fetches: Vec<bravebot_agent::confirm::FetchRequest>,
+    /// Cancels this token as it answers a write, the way a person stopping the run while the
+    /// question is on screen does. The answer it gives is still the approval.
+    cancels_while_asked_about_a_write: Option<bravebot_core::cancel::Cancel>,
 }
 
 impl bravebot_agent::confirm::Confirmer for RecordsEveryQuestion {
@@ -2645,6 +2648,9 @@ impl bravebot_agent::confirm::Confirmer for RecordsEveryQuestion {
         request: &bravebot_agent::confirm::WriteRequest,
     ) -> bravebot_agent::WriteDecision {
         self.writes.push(request.clone());
+        if let Some(cancel) = &self.cancels_while_asked_about_a_write {
+            cancel.cancel();
+        }
         let answer = if self.always && request.may_always {
             bravebot_agent::WriteDecision::approve_always()
         } else {
@@ -4096,6 +4102,84 @@ fn a_cancelled_run_is_not_reported_as_a_failed_attempt() {
         failure,
         bravebot_agent::TurnError::Cancelled { .. }
     ));
+}
+
+/// A run stopped after its plan was approved keeps what the steps before the stop did and runs
+/// none after it. The stop arrives while the person is answering the first step's write, so that
+/// write was approved and lands, and the second step must not start: a loop that checked the
+/// token only before planning would write both files, and one that dropped the finished step's
+/// report would leave a file on disk that the run's own record does not mention.
+///
+/// A stop is reported as a cancellation, which carries no attempt (`stopped` leaves it alone), so
+/// the retained work is read from the workspace and from what the driver announced.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_stopped_after_its_plan_was_approved_keeps_finished_steps_and_starts_no_more() {
+    let scratch = Scratch::new("cancelled-mid-run");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve(vec![
+        any_shape(),
+        plan(json!([
+            {"capability": "FILE_WRITE", "args": {"path": "first.md", "contents": "one\n"}},
+            {"capability": "FILE_WRITE", "args": {"path": "second.md", "contents": "two\n"}},
+        ])),
+    ]);
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut person = RecordsEveryQuestion {
+        cancels_while_asked_about_a_write: Some(cancel.clone()),
+        ..RecordsEveryQuestion::default()
+    };
+
+    let failure = manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("write two files"),
+        &mut person,
+        &mut reporter,
+        &mut sink,
+        TrustStore::new("/work"),
+        &cancel,
+    )
+    .expect_err("a stopped run does not finish");
+
+    assert!(
+        matches!(failure, bravebot_agent::TurnError::Cancelled { .. }),
+        "a stop was reported as {failure}"
+    );
+    assert_eq!(
+        person.plans.len(),
+        1,
+        "the plan was put to the person once, before the stop"
+    );
+    assert_eq!(
+        person.writes.len(),
+        1,
+        "the second step was put to the person after the stop"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("first.md")).unwrap(),
+        "one\n",
+        "the approved step before the stop did not land"
+    );
+    assert!(
+        !scratch.path.join("second.md").exists(),
+        "a step started after the stop"
+    );
+    assert_eq!(
+        reporter.started.len(),
+        1,
+        "a step was announced after the stop: {:?}",
+        reporter.started
+    );
+    assert_eq!(reporter.finished.len(), 1, "{:?}", reporter.finished);
+    assert!(
+        !reporter.finished[0].failed,
+        "the step that finished before the stop was reported as failed"
+    );
 }
 
 /// The first planning call must know that something downstream will read the workspace, or it

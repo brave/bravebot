@@ -183,6 +183,20 @@ test('memory edits use compare-and-replace and preserve recoverable history', as
     assert.equal(existsSync(join(directory, '.bravebot-ui')), false)
     await memory.editMemory('test', project, '', 'Second memory')
     assert.equal(readFileSync(join(project, '.bravebot-ui', 'bots', 'test.md'), 'utf8'), '')
+
+    // BOT-13. The size, the null and a file that moved are the helper's refusals. This editor
+    // checks none of the three before it asks, so a text the helper accepts is written and one
+    // it refuses leaves the file as it was.
+    const defined = join(directory, 'defined')
+    mkdirSync(defined)
+    await bots.saveBot(botRow({ slug: 'keeper', name: 'Keeper', purpose: 'Keeps notes', home: join(profile, 'bot-homes', 'keeper'), avatar: 'keeper', definition: 'keeper',
+      conversations: [{ id: '22222222-2222-4222-8222-222222222222', directory: defined }] }))
+    const definedFile = join(defined, '.bravebot', 'memory', 'keeper.md')
+    assert.equal(await memory.editMemory('keeper', defined, 'x'.repeat(65536), null), 'x'.repeat(65536))
+    await assert.rejects(memory.editMemory('keeper', defined, 'x'.repeat(65537), 'x'.repeat(65536)), /64 KB/)
+    await assert.rejects(memory.editMemory('keeper', defined, 'has\0null', 'x'.repeat(65536)), /64 KB/)
+    await assert.rejects(memory.editMemory('keeper', defined, 'later', 'earlier'), /changed/)
+    assert.equal(readFileSync(definedFile, 'utf8'), 'x'.repeat(65536))
     assert.equal((await memory.memoryHistory('test', project)).at(-2).text, 'Second memory')
     writeFileSync(join(profile, 'bots', 'test', 'ground.md'), 'private briefing')
     await memory.removeMemoryHistory('test')
@@ -1016,4 +1030,12 @@ test('a transport card is titled from the cause the bridge sent beside the line'
   const { failureSummary } = load('src/renderer/failure.ts')
   assert.equal(failureSummary('incomplete', null, null, 'The reply went quiet.', 'idle-gap').title, 'The model reply went quiet', 'a plan card and an incomplete reply are titled the same way')
   assert.equal(failureSummary('transport', null, null, null, 'idle-gap').title, 'The model service could not be reached', 'without a line the card is the category row')
+})
+
+test('a model the agent refuses for a bot is put on the banner and the list is read again', () => {
+  const source = readFileSync('src/renderer/App.tsx', 'utf8')
+  const start = source.indexOf('const chooseModel = useCallback')
+  assert.ok(start > 0, 'the handler is not where this test looks for it')
+  const handler = source.slice(start, source.indexOf('const chooseMode = useCallback', start))
+  assert.match(handler, /settleBotModelWrite\(window\.bravebot\.writeBotModel\(current\.bot\.slug, model\), setProblem, readBots\)/)
 })

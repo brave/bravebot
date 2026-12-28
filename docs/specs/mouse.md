@@ -125,6 +125,8 @@ made ([MOUSE-2](#MOUSE-2) and [MOUSE-3](#MOUSE-3), [MOUSE-5](#MOUSE-5) to [MOUSE
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_click_hands_over_nothing_and_a_refused_copy_is_not_reported`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_drag_in_a_history_search_begins_no_selection_and_copies_nothing`
 `verified-by: bravebot_tui::app::tests::selection::every_loop_that_answers_the_mouse_carries_out_the_copy_a_release_asks_for`
+`verified-by: bravebot_tui::app::layout_tests::a_drag_in_one_pane_never_copies_the_other`
+`verified-by: bravebot_tui::app::layout_tests::a_drag_in_the_list_never_copies_the_prompt_box_and_the_reverse`
 
 <a id="MOUSE-2"></a>
 ### MOUSE-2: a press between panes starts nothing
@@ -154,6 +156,8 @@ dragging its border does, since the text then wraps into other rows ([MOUSE-34](
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_height_only_resize_in_the_scroller_drops_the_selection`
 `verified-by: bravebot_tui::app::tests::mouse_selection::a_resize_in_the_middle_of_a_drag_leaves_nothing_to_extend_or_copy`
 `verified-by: bravebot_tui::app::tests::mouse_selection::toggling_the_panel_drops_a_selection_of_the_transcript_it_would_leave_over_other_text`
+`verified-by: bravebot_tui::app::layout_tests::a_selection_in_the_pane_is_dropped_when_the_pane_stops_being_drawn`
+`verified-by: bravebot_tui::app::layout_tests::a_selection_in_the_list_is_dropped_when_a_resize_below_100_columns_stops_drawing_it`
 
 <a id="MOUSE-4"></a>
 ### MOUSE-4: mouse capture can be turned off
@@ -510,6 +514,7 @@ cursor ([MOUSE-46](#MOUSE-46)).
 `verified-by: bravebot_tui::app::tests::completions::a_row_of_a_list_that_has_gone_since_the_frame_is_no_target`
 `verified-by: bravebot_tui::app::tests::completions::a_click_on_a_row_of_the_list_offered_while_a_turn_runs_takes_it_the_same`
 `verified-by: bravebot_tui::app::tests::completions::a_click_on_a_file_moves_the_cursor_and_a_second_writes_it_after_the_at`
+`verified-by: bravebot_tui::app::layout_tests::a_double_click_on_a_visible_completion_takes_it_with_no_session`
 `verified-by: bravebot_tui::sessions_screen_tests::a_click_on_a_tab_chooses_it_and_a_click_on_a_row_puts_the_cursor_on_it`
 `verified-by: bravebot_tui::sessions_screen_tests::a_double_click_in_place_opens_the_session_pointed_at_on_every_row_of_a_list_scrolled_or_not`
 `verified-by: bravebot_tui::sessions_screen_tests::a_press_where_the_wheel_has_since_drawn_another_session_is_a_first_press_on_it`
@@ -551,6 +556,7 @@ move it without a mouse.
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_on_a_row_of_a_line_that_has_changed_since_it_was_drawn_lands_nowhere`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_click_at_the_largest_column_or_row_lands_outside_the_box`
 `verified-by: bravebot_tui::app::tests::mouse_controls::a_mouse_report_at_the_last_coordinate_overflows_nothing`
+`verified-by: bravebot_tui::app::layout_tests::a_click_on_the_prompt_places_the_caret_with_no_session`
 
 <a id="MOUSE-17"></a>
 ### MOUSE-17: a click on a row of the `/theme` picker previews it, and a second takes it
@@ -1289,16 +1295,23 @@ or at the start of the line, or after `*`, `_`, `~`, `(`, `[`, `<`, `"` or `'`. 
 blank, `<`, `>`, `"` or backtick, or to the `](` that ends the text of a markdown link and opens its
 target, less the punctuation a sentence puts after it (`.`, `,`, `:`, `;`, `!`, `?`, `'`, `*`, `_`, `~`)
 and a closing bracket with no opening one before it. So `(https://example.test/a)` is the address
-inside the brackets, `https://example.test/a_(b)` is the whole, and
-`[https://example.test/a](https://example.test/a)` holds two addresses, the text and the target. It has
-a host, which starts with a letter or a digit, and is printable ASCII throughout, with no
-backslash: a run with any other character in it, such as a letter with an accent or a direction
+inside the brackets and `https://example.test/a_(b)` is the whole. An address has a host that starts
+with a letter or a digit. It uses printable ASCII throughout and excludes backslashes. A run
+with any other character in it, such as a letter with an accent or a direction
 override, is not an address at all, since what follows could be a lookalike of the host or hide it. A
 browser reads a backslash as a slash, so the host of `https://evil.test\.github.com/` is `evil.test`
 and not what it reads like. An address naming a user,
 as in `https://github.com@example.test/`, is not one, because the part a person reads first is not the
 host. A span of inline code is an address when it holds nothing else. What is inside an address is not
 markdown.
+
+A simple inline Markdown link shows its destination once. A different label precedes the
+destination, as in `guide (https://example.test/guide)`. Only the destination is a target.
+Two destinations that would touch after formatting are separated by a space so each stays
+a separate click target and a separate entry in `/open`.
+A label that looks like a path or address adds no target of its own, even when the destination
+is refused. A complete, accepted web destination of at most 1024 bytes also gets an OSC 8 link
+to the visible URL. The limit bounds the cost of repeating the URL in each terminal cell.
 
 What opens is what the cells show. The matcher marks the characters of an address as it styles a
 line, the frame is drawn, and the marks are read off the cells the widget put them in. The address is
@@ -1350,6 +1363,9 @@ they read or the exact address, and nothing in the address.
 `verified-by: bravebot_tui::link_clicks::an_address_outside_the_assistants_words_is_not_a_link`
 `verified-by: bravebot_tui::link_clicks::an_address_in_a_table_cell_is_not_a_link`
 `verified-by: bravebot_tui::link_clicks::an_address_the_opener_would_refuse_is_not_a_link`
+`verified-by: bravebot_tui::link_clicks::a_long_markdown_address_loses_only_the_terminal_link_above_1024_bytes`
+`verified-by: bravebot_tui::link_clicks::a_markdown_label_cannot_redirect_a_click_or_add_a_second_target`
+`verified-by: bravebot_tui::link_clicks::unsupported_markdown_targets_do_not_link_the_label_or_emit_terminal_links`
 `verified-by: bravebot_tui::link_clicks::an_address_is_underlined_and_no_mark_reaches_the_terminal`
 `verified-by: bravebot_tui::link_clicks::what_a_click_opens_is_what_the_screen_shows_underlined_everywhere`
 `verified-by: bravebot_tui::link_clicks::a_link_that_is_covered_or_whose_screen_is_something_else_opens_nothing`
@@ -1447,8 +1463,11 @@ lines are shown at the end of the transcript and a running turn is drawing there
 
 A path is text on the screen, found as an address is ([MOUSE-40](#MOUSE-40)): the matcher marks it,
 the scan reads the marks off the cells, and what a click acts on is the characters those cells show,
-joined across the rows of one wrapped line, and none of it underlined, since whether a name is a file
-is not known until it is opened. A row the wrap left one cell short because the next character is wide
+joined across the rows of one wrapped line. An explicit Markdown file link is underlined.
+`[README.md](README.md)` draws one `README.md` and gives `/open` one entry. A different label stays
+visible as for a web link. File clicks go through the session's path checks, with no terminal
+`file:` URI. A path inferred from prose stays unadorned, since whether it names a file is only
+known when it is opened. A row the wrap left one cell short because the next character is wide
 goes on into the next row as a row that ends in the last column does. A span of inline code is one when it holds nothing else. A path is
 made of letters and digits, `_`, `-`, `.`, `/`, `+` and `@`, in at most 1024 bytes, with a character
 that is not printable ASCII allowed where it is a letter or a digit. It has no `..` anywhere in it
@@ -1514,6 +1533,8 @@ click reads the place after it and otherwise whole, so one a click could not rea
 with a blank in it, can be shown too. `@src/main.rs` in a prompt sends the file to the planner
 ([NAME-1](naming-files.md#NAME-1)), which is a different act.
 
+`verified-by: bravebot_tui::link_clicks::a_markdown_filename_is_one_visible_link_for_preview_edit_and_open`
+`verified-by: bravebot_tui::markdown::inline_links_keep_the_destination_visible_in_plain_text_too`
 `verified-by: bravebot_tui::link_clicks::a_click_on_a_path_waits_for_a_second_press_and_then_asks_for_the_file`
 `verified-by: bravebot_tui::link_clicks::a_double_click_on_a_path_selects_a_word_and_shows_nothing`
 `verified-by: bravebot_tui::link_clicks::a_click_that_waited_far_too_long_is_not_carried_out`

@@ -27,6 +27,10 @@ pub struct Spent {
     /// The cache-miss counts of the attempts set aside in `retried`, one request each. Kept apart
     /// from `retried` because that is a sum, and a sum is not one request (SESSION-41).
     pub retried_misses: CacheMissCounts,
+    /// The tokens of the attempt in progress that the service never caches, which only the client
+    /// that built the request sets, from the request's own length and the configured model
+    /// (SESSION-41). Zero for every other request.
+    pub uncacheable: u64,
     /// The fields the call left out of its later requests because the service refused the
     /// request, in the order they were given up
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -40,17 +44,25 @@ impl Spent {
         self.completed = None;
         self.retried = None;
         self.retried_misses = CacheMissCounts::default();
+        self.uncacheable = 0;
         self.conceded = Conceded::default();
+    }
+
+    /// State the tokens of the attempt about to be sent that the service never caches.
+    pub fn set_uncacheable(&mut self, tokens: u64) {
+        self.uncacheable = tokens;
     }
 
     /// Set aside what the call has been billed so far, so that what the next attempt reports
     /// replaces nothing.
     pub fn begin_attempt(&mut self) {
         if let Some(finished) = self.completed {
-            self.retried_misses.record(&finished);
+            self.retried_misses
+                .record_excluding(&finished, self.uncacheable);
         }
         self.retried = self.total();
         self.completed = None;
+        self.uncacheable = 0;
     }
 
     /// Count a request handed to egress.
@@ -69,7 +81,7 @@ impl Spent {
     pub fn total(&self) -> Option<Usage> {
         match (self.retried, self.completed) {
             (Some(mut earlier), Some(current)) => {
-                earlier.add(current);
+                earlier.add_request(current);
                 Some(earlier)
             }
             (earlier, current) => earlier.or(current),
@@ -82,7 +94,7 @@ impl Spent {
     pub fn cache_misses(&self) -> CacheMissCounts {
         let mut counts = self.retried_misses;
         if let Some(finished) = self.completed {
-            counts.record(&finished);
+            counts.record_excluding(&finished, self.uncacheable);
         }
         counts
     }
@@ -92,10 +104,12 @@ impl Spent {
         self.completed.map(|usage| usage.prompt_tokens)
     }
 
-    /// Add the usage of earlier attempts to the reply the last one produced.
+    /// Add the usage of earlier attempts to the reply the last one produced. The reply's
+    /// uncacheable amount described the last attempt's prompt alone, so a sum of attempts keeps none.
     pub fn bill(&self, completion: &mut Completion) {
         if let Some(usage) = self.retried {
-            completion.usage.add(usage);
+            completion.usage.add_request(usage);
+            completion.uncacheable = 0;
         }
     }
 }
@@ -777,6 +791,7 @@ mod tests {
             context_tokens: 0,
             usage,
             cut_off: None,
+            uncacheable: 0,
         }
     }
 
@@ -791,6 +806,82 @@ mod tests {
         assert_eq!(spent.total(), Some(usage(30, 3)));
         // The prompt size is the last attempt's alone.
         assert_eq!(spent.last_prompt_tokens(), Some(20));
+    }
+
+    /// SESSION-41: the amount a reply carries describes the last attempt's prompt alone, so a reply
+    /// that has earlier attempts billed onto it carries none, and one with no earlier attempt keeps
+    /// it. Taking the last attempt's amount off the sum of every attempt would hide uncached tokens
+    /// of the earlier ones from the miss counts.
+    ///
+    /// Rejects: an amount kept on a summed usage, and one cleared where nothing was summed.
+    #[test]
+    fn billing_earlier_attempts_onto_a_reply_clears_its_uncacheable_amount() {
+        let retried = Spent {
+            attempts: 2,
+            retried: Some(usage(10, 1)),
+            completed: Some(usage(20, 2)),
+            ..Spent::default()
+        };
+        let mut summed = completion_with(usage(20, 2));
+        summed.uncacheable = 5;
+        retried.bill(&mut summed);
+        assert_eq!(summed.usage, usage(30, 3));
+        assert_eq!(summed.uncacheable, 0);
+
+        let single = Spent {
+            attempts: 1,
+            completed: Some(usage(20, 2)),
+            ..Spent::default()
+        };
+        let mut alone = completion_with(usage(20, 2));
+        alone.uncacheable = 5;
+        single.bill(&mut alone);
+        assert_eq!(alone.usage, usage(20, 2));
+        assert_eq!(alone.uncacheable, 5);
+    }
+
+    /// A retried attempt that stated its usage followed by a final reply that stated none is a
+    /// sum that is not stated, in the total and in the reply the retry is billed onto. Attempts
+    /// that all stated usage give a stated sum.
+    ///
+    /// Rejects: a sum that is stated where either attempt was.
+    #[test]
+    fn a_bill_is_stated_only_where_the_retried_and_the_final_attempts_both_were() {
+        let stated = |prompt, completion| Usage {
+            usage_stated: true,
+            ..usage(prompt, completion)
+        };
+        let spent = |retried, completed| Spent {
+            attempts: 2,
+            retried: Some(retried),
+            completed: Some(completed),
+            ..Spent::default()
+        };
+
+        let mixed = spent(stated(10, 1), Usage::default());
+        let mut completion = completion_with(Usage::default());
+        mixed.bill(&mut completion);
+        assert_eq!(completion.usage.prompt_tokens, 10);
+        assert!(!completion.usage.usage_stated);
+        assert!(!mixed.total().unwrap().usage_stated);
+
+        let measured = spent(stated(10, 1), usage(20, 2));
+        let mut completion = completion_with(usage(20, 2));
+        measured.bill(&mut completion);
+        assert_eq!(completion.usage.prompt_tokens, 30);
+        assert!(!completion.usage.usage_stated);
+        assert!(!measured.total().unwrap().usage_stated);
+
+        let both = spent(stated(10, 1), stated(20, 2));
+        let mut completion = completion_with(stated(20, 2));
+        both.bill(&mut completion);
+        assert!(completion.usage.usage_stated);
+        assert!(both.total().unwrap().usage_stated);
+
+        let unstated_retry = spent(usage(10, 1), stated(20, 2));
+        let mut completion = completion_with(stated(20, 2));
+        unstated_retry.bill(&mut completion);
+        assert!(!completion.usage.usage_stated);
     }
 
     #[test]
@@ -911,6 +1002,7 @@ mod tests {
                 stated: true,
             },
             cost: crate::protocol::Costs::default(),
+            usage_stated: true,
         };
         let mut spent = Spent::default();
         spent.begin_call();
@@ -933,6 +1025,49 @@ mod tests {
         );
 
         spent.begin_call();
+        assert_eq!(spent.cache_misses(), CacheMissCounts::default());
+    }
+
+    /// SESSION-41: the amount the service never caches belongs to the attempt it was set for. A
+    /// full read of the rest is no miss, the next attempt starts with none, and a new call forgets it.
+    #[test]
+    fn an_attempts_instruction_amount_is_taken_off_its_own_prompt_and_no_other() {
+        let stated = |read| Usage {
+            prompt_tokens: 1000,
+            completion_tokens: 0,
+            cached: crate::protocol::Cached {
+                written_1h_tokens: 0,
+                read_tokens: read,
+                written_tokens: 0,
+                stated: true,
+            },
+            cost: crate::protocol::Costs::default(),
+            usage_stated: true,
+        };
+        let mut spent = Spent::default();
+        spent.begin_call();
+        spent.set_uncacheable(100);
+        spent.record(Some(stated(900)));
+        let counts = spent.cache_misses();
+        assert_eq!(
+            counts.cause_not_determined, 0,
+            "the amount was not taken off"
+        );
+        assert_eq!(counts.instruction_requests, 1);
+        assert_eq!(counts.instruction_uncached, 100);
+
+        spent.begin_attempt();
+        assert_eq!(
+            spent.uncacheable, 0,
+            "the next attempt inherited the amount"
+        );
+        spent.record(Some(stated(900)));
+        let counts = spent.cache_misses();
+        assert_eq!(counts.cause_not_determined, 1);
+        assert_eq!(counts.instruction_requests, 1);
+
+        spent.begin_call();
+        assert_eq!(spent.uncacheable, 0);
         assert_eq!(spent.cache_misses(), CacheMissCounts::default());
     }
 

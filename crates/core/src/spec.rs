@@ -19,6 +19,7 @@ use crate::remembered::{
     OptionValue, Remembered, RememberedArg, RememberedLine, RememberedOption, RememberedStep, Shape,
 };
 use crate::scope::{Approvals, Confinement, Field, Reads, Scope, Writes};
+use crate::value::{Labelled, spec_label_of};
 use std::path::PathBuf;
 use vstd::prelude::*;
 
@@ -1471,6 +1472,60 @@ pub proof fn a_stage_more_is_one_more_stage(each: Seq<Decision>, at: int)
 /// nothing untrusted, so the words are the planner's own (LABEL-5).
 pub open spec fn the_planner_may_decide(label: Label, context: Integrity) -> bool {
     label.confidentiality == Confidentiality::Public && context == Integrity::Trusted
+}
+
+/// Whether a value a `spawn_agent` call chose is private. A field the call left out chose
+/// nothing, so it is not (AGENT-9).
+pub open spec fn chosen_in_private(label: Option<Label>) -> bool {
+    match label {
+        Some(label) => label.confidentiality != Confidentiality::Public,
+        None => false,
+    }
+}
+
+/// The label of a value a call chose, or `None` where it chose none.
+pub open spec fn chosen_label(chosen: Option<&Labelled<String>>) -> Option<Label> {
+    match chosen {
+        Some(value) => Some(spec_label_of(value)),
+        None => None,
+    }
+}
+
+/// The label of one entry of the models a call names for its delegates, or `None` where the entry
+/// names none.
+pub open spec fn listed_label(listed: Option<Labelled<String>>) -> Option<Label> {
+    match listed {
+        Some(value) => Some(spec_label_of(&value)),
+        None => None,
+    }
+}
+
+/// Whether any model or effort a `spawn_agent` call chose, for this delegate or for any of the
+/// call's delegates, is private, so the delegate gate refuses the call (AGENT-9).
+pub open spec fn a_delegate_choice_is_private(
+    model: Option<&Labelled<String>>,
+    effort: Option<&Labelled<String>>,
+    listed: Seq<Option<Labelled<String>>>,
+    listed_efforts: Seq<Option<Labelled<String>>>,
+) -> bool {
+    chosen_in_private(chosen_label(model)) || chosen_in_private(chosen_label(effort)) || (exists|
+        i: int,
+    | 0 <= i < listed.len() && chosen_in_private(listed_label(#[trigger] listed[i]))) || exists|
+        i: int,
+    | 0 <= i < listed_efforts.len() && chosen_in_private(
+        listed_label(#[trigger] listed_efforts[i]),
+    )
+}
+
+/// Whether `label` is the label of the value a call chose for this delegate or of one entry of
+/// what it names for all of its delegates, so a refusal names a label the call gave (AGENT-9).
+pub open spec fn chosen_or_listed(
+    label: Label,
+    chosen: Option<&Labelled<String>>,
+    listed: Seq<Option<Labelled<String>>>,
+) -> bool {
+    chosen_label(chosen) == Some(label) || exists|i: int|
+        0 <= i < listed.len() && listed_label(#[trigger] listed[i]) == Some(label)
 }
 
 /// What a release into a place a person approved does to a label: confidentiality goes to public,

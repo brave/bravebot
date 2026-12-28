@@ -1388,6 +1388,126 @@ fn a_tool_the_planner_loads_in_a_turn_is_held_by_the_record_afterwards() {
     );
 }
 
+/// PANEL-18: the terminal builds a turn's task from the kind of item the session record says an
+/// earlier turn's command created, so the first call of the next turn that names one sets the link.
+///
+/// Rejects: a task builder that does not pass the record's wait on, which leaves the later turn's
+/// link empty.
+#[test]
+fn a_turn_is_begun_with_the_wait_for_a_link_the_record_holds() {
+    use bravebot_agent::links::LinkKind;
+
+    let root = a_workspace_with_a_readme();
+    let mut session = Session::new("none").in_workspace(root.path());
+    let mut stored = bravebot_session::sessions::Handle::begin(
+        root.path(),
+        bravebot_session::sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    stored.set_awaited_link(Some(LinkKind::PullRequest));
+    let authority = bravebot_core::file_authority::FileAuthority::new(
+        bravebot_agent::workspace::trust_store(root.path()),
+    );
+
+    let task =
+        a_task_built_from_the_record(&mut session, root.path(), "look at it", &authority, &stored);
+
+    assert_eq!(task.awaited_link, Some(LinkKind::PullRequest));
+}
+
+/// PANEL-18: a pull request a command creates in a terminal turn leaves the session record waiting
+/// for a link when the turn ends, so a later turn that names the number sets it. The turn runs
+/// through `run_turn_animated` against a scripted planner that runs `gh pr create` and then
+/// answers, and the record starts waiting for nothing, so what it holds afterwards is what the
+/// turn's decisions handed back.
+///
+/// Rejects: a turn that does not write its wait to the record, which would pass every test that
+/// sets the record by hand.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_pull_request_a_turn_creates_is_awaited_by_the_record_afterwards() {
+    use bravebot_agent::links::LinkKind;
+    use std::os::unix::fs::PermissionsExt;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    the_profiles_state_directory();
+    let root = crate::test_profile::project("bravebot-app-turn-creates-a-pull-request");
+    std::fs::create_dir_all(&root).expect("create");
+    let stub = root.join("gh");
+    std::fs::write(&stub, "#!/bin/sh\nexit 0\n").expect("write the stub");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+        .expect("make the stub executable");
+    let workspace = Workspace::new(&root).expect("a workspace");
+    let mut stored = bravebot_session::sessions::Handle::begin(
+        &root,
+        bravebot_session::sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    let (mut config, requests, server) = undo_tests::endpoint::endpoint(
+        vec![
+            undo_tests::endpoint::tool(
+                "run",
+                serde_json::json!({"command": "./gh pr create --title x", "directory": "."}),
+            ),
+            undo_tests::endpoint::answer(),
+        ],
+        None,
+    );
+    let mut session = Session::new("none");
+    bypassing(&mut session);
+    // The test is about what the turn records after a command ran, so the stub runs unconfined and
+    // the result does not depend on how quickly the machine starts a confined program.
+    session.set_sandbox_mode(bravebot_sandbox::SandboxMode::Off);
+    let prompt = "open a pull request";
+    type_line(&mut session, prompt);
+    session.submit().expect("the prompt is sent");
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    let settings = bravebot_config::Settings::default();
+    let run = RunSettings::from_settings(&settings);
+    let mut terminal = a_fixed_viewport_terminal();
+    // A terminal nobody types at, so the loop that waits for the turn reads no key.
+    let _idle = crate::input::script::hold_idle();
+    assert_eq!(
+        stored.awaited_link(),
+        None,
+        "the control: the record was waiting for a link before the turn"
+    );
+
+    run_turn_animated(
+        &mut terminal,
+        &mut session,
+        &mut config,
+        &workspace,
+        None,
+        prompt,
+        Wrote::ThePerson,
+        Conversation::new(),
+        trust,
+        TrustedPrograms::new(),
+        None,
+        AskedAbout::default(),
+        bravebot_core::credentials::Exposed::default(),
+        &Permissions::new(),
+        &run,
+        &settings,
+        &mut stored,
+    )
+    .expect("the turn ran");
+    server.join().expect("the model finished");
+
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 2, "the creation and then the answer: {sent:?}");
+    assert_eq!(
+        stored.awaited_link(),
+        Some(LinkKind::PullRequest),
+        "the turn's wait for a link did not reach the record; the requests sent: {sent:?}"
+    );
+}
+
 /// INSTR-12: a resumed session starts in the style the settings name, or in none, and a pick
 /// made with `/style` in the session before is not stored, so it does not come back.
 ///

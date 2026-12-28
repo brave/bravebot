@@ -859,8 +859,8 @@ mod tests {
     /// nothing asked of the authorization server. A 403 is among the three: the host refused an access
     /// token it could not validate with one, so a first 403 asks for a new token. The regression it
     /// rejects is a first 403 that renews nothing, which ends a turn for a token a renewal would mend.
-    /// A 402 is among the failures that renew nothing and come back as they were, which is how it is
-    /// told as the status it is.
+    /// A 402 is among the failures that renew nothing and come back as they were, so it is told as
+    /// the billing category.
     #[test]
     fn only_a_400_a_401_or_a_403_asks_for_a_replacement_token() {
         type Make = fn() -> BackendError;

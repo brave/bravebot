@@ -456,7 +456,7 @@ pub fn refused(config: &Config, model: Option<&str>) -> Option<String> {
 /// `None` for the model means the configured one, as for [`refused`]. The sentence is the catalog
 /// message the terminal gives for the same name, and the name is the person's own configuration.
 pub fn unconfigured(config: &Config, model: Option<&str>) -> Option<String> {
-    let asked = config.model_named(model.unwrap_or(&config.default_model));
+    let asked = config.model_unmapped(model.unwrap_or(&config.default_model));
     let id = config.unconfigured_service(&asked)?;
     Some(bravebot_i18n::t!(
         model_service_unconfigured,
@@ -1614,6 +1614,35 @@ mod tests {
         assert_eq!(
             bravebot_session::store::load_model().as_deref(),
             Some("global-pick")
+        );
+    }
+
+    /// BACKEND-48, BACKEND-3, AGENT-9 in the window: the configured default is judged as it is
+    /// sent, since the `model` setting is not read through `modelNames`. A denied default that is a
+    /// key of the map is refused, and a default the map sends to a service with no block is not
+    /// reported as that service's, nor is one written for that service reported clear. Rejects:
+    /// `refused` or `unconfigured` mapping the default, which judges a model the turn never asks for.
+    #[test]
+    fn the_window_judges_the_configured_model_as_written_and_not_through_model_names() {
+        let mut denied = configured("x", Some(r#"{"models": {"deny": ["x"]}}"#));
+        denied.model_names.insert("x".into(), "y".into());
+        assert!(
+            refused(&denied, None).is_some(),
+            "a denied default was checked as the model modelNames maps it to"
+        );
+        assert!(refused(&denied, Some("y")).is_none());
+
+        let mut bare = configured("plain", None);
+        bare.model_names.insert("plain".into(), "ollama/x".into());
+        assert_eq!(unconfigured(&bare, None), None);
+
+        let mut qualified = configured("ollama/x", None);
+        qualified
+            .model_names
+            .insert("ollama/x".into(), "plain".into());
+        assert!(
+            unconfigured(&qualified, None).is_some_and(|said| said.contains("ollama/x")),
+            "a default written for a service with no block was judged as the model modelNames maps it to"
         );
     }
 

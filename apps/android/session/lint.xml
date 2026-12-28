@@ -8,4 +8,10 @@
 <lint>
     <!-- Moving a library version is a change that is tested on a device, not one lint asks for. -->
     <issue id="GradleDependency" severity="ignore" />
+    <!-- The phone pins the host's key and trusts no certificate authority, so its trust manager is its
+         own: it asks the core whether the host's certificate holds the pinned key and refuses when
+         it does not. It lives in one file, and a test refuses a host with another key. -->
+    <issue id="CustomX509TrustManager">
+        <ignore path="**/session/TlsParts.kt" />
+    </issue>
 </lint>

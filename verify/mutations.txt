@@ -551,11 +551,23 @@ replace: let shaped_result = Label::new(Integrity::Trusted, Confidentiality::Pub
 
 mutation: read_a_shaped_result releases a result without a grant for its tool
 file: crates/core/src/policy.rs
-replace: self.consume_grant("mcp_result", spent_on, named)?; => let _ = spent_on;
+replace: self.consume_grant(grant, spent_on, named)?; => let _ = spent_on;
 
 mutation: read_a_shaped_result gives a text where the reader returned none
 file: crates/core/src/policy.rs
 replace: let Some(read) = read else { => let Some(read) = Some(String::new()) else {
+
+mutation: read_a_delegate_answer releases an answer at a confidentiality other than the one it was written at
+file: crates/core/src/policy.rs
+replace: let answer_label = Label::new(Integrity::Trusted, was.confidentiality); => let answer_label = Label::new(Integrity::Trusted, Confidentiality::Public);
+
+mutation: read_a_delegate_answer releases an answer the reader returned nothing for
+file: crates/core/src/policy.rs
+replace: let Some(fitted) = read else { => let Some(fitted) = Some(String::new()) else {
+
+mutation: read_a_delegate_answer releases an answer at untrusted integrity
+file: crates/core/src/policy.rs
+replace: let answer_label = Label::new(Integrity::Trusted, was.confidentiality); => let answer_label = Label::new(Integrity::Untrusted, was.confidentiality);
 
 mutation: adopt_edited_body adopts a body that was not trusted
 file: crates/core/src/policy.rs
@@ -1042,6 +1054,34 @@ mutation: Stamp::vouch_still_holds ignores a changed preview token, so a person 
 file: crates/core/src/file_authority.rs
 replace: self.still_holds(now, person_asked) && (!person_asked || preview_matches) => self.still_holds(now, person_asked)
 
+mutation: completed_integrity gives a kept name at the first position the trust of the name written, so a hard link of the replaced file is trusted past its directory's rule
+file: crates/core/src/file_authority.rs
+replace: if position == 0 && !is_kept { => if position == 0 {
+
+mutation: completed_integrity judges a kept name by the integrity of the bytes written, so untrusted bytes it still holds are trusted
+file: crates/core/src/file_authority.rs
+replace: let held = if is_kept { kept_integrity } else { integrity }; => let held = integrity;
+
+mutation: completed_integrity trusts a name that is not the one written wherever its bytes were trusted, past its directory's rule
+file: crates/core/src/file_authority.rs
+replace: parent => Some(Integrity::Trusted)
+
+mutation: completed_integrity ignores a change made to a name after the effect entered
+file: crates/core/src/file_authority.rs
+replace: if revision_moved { => if false {
+
+mutation: completed_integrity ignores that the map distrusted a name before the effect entered
+file: crates/core/src/file_authority.rs
+replace: if let Some(Integrity::Untrusted) = before { => if false {
+
+mutation: trusted_by_the_write marks a trust a person's decision already gave as made by the write, so a paired device's ceiling never sees it
+file: crates/core/src/file_authority.rs
+replace: return !decided; => return true;
+
+mutation: trusted_by_the_write marks a name that is not trusted as made by the write
+file: crates/core/src/file_authority.rs
+replace: if let Some(Integrity::Trusted) = decision { => if true {
+
 mutation: paging::within adds the counts without asking whether they fit, so a sum past usize wraps to a small number that reads as fitting
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if false {
@@ -1414,6 +1454,94 @@ mutation: a_team_may_act lets a team act from a context that has met something u
 file: crates/core/src/policy.rs
 replace: swarm && integrity == Integrity::Trusted => swarm
 
+mutation: a_team_send_is_allowed lets a context that has met something untrusted send text
+file: crates/core/src/policy.rs
+replace: swarm && fields_fit && (integrity == Integrity::Trusted || !worded) => swarm && fields_fit
+
+mutation: a_team_send_is_allowed sends typed fields that did not fit the board's shape
+file: crates/core/src/policy.rs
+replace: swarm && fields_fit && (integrity == Integrity::Trusted || !worded) => swarm && (integrity == Integrity::Trusted || !worded)
+
+mutation: a_team_message_fits leaves the typed fields out of a message's characters
+file: crates/core/src/policy.rs
+replace: fields <= most && text <= most - fields => text <= most
+
+mutation: a_team_message_fits lets a message one character over the bound through
+file: crates/core/src/policy.rs
+replace: fields <= most && text <= most - fields => fields <= most && text <= most - fields + 1
+
+mutation: label_typed_fields releases typed fields public whatever the sender held
+file: crates/core/src/policy.rs
+replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Trusted, Confidentiality::Public);
+
+mutation: label_typed_fields releases typed fields at untrusted integrity
+file: crates/core/src/policy.rs
+replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Untrusted, was.confidentiality);
+
+mutation: label_typed_fields releases typed fields the reader returned nothing for
+file: crates/core/src/policy.rs
+replace: let Some(typed) = read else { => let Some(typed) = Some(String::new()) else {
+
+mutation: a_reference_may_be_carried carries an id the sender's own store holds nothing under
+file: crates/core/src/policy.rs
+replace: held && name.confidentiality == Confidentiality::Public => name.confidentiality == Confidentiality::Public
+
+mutation: a_reference_may_be_carried carries an id whose name is private
+file: crates/core/src/policy.rs
+replace: held && name.confidentiality == Confidentiality::Public => held
+
+mutation: a_reference_list_fits lets a list one reference over the cap through
+file: crates/core/src/policy.rs
+replace: count <= most => count <= most + 1
+
+mutation: a_reference_list_fits refuses a list of exactly the cap
+file: crates/core/src/policy.rs
+replace: count <= most => count < most
+
+mutation: a_reference_is_new accepts an id that repeats an earlier one
+file: crates/core/src/policy.rs
+replace: !repeated => true
+
+mutation: a_reference_is_new refuses an id that is new
+file: crates/core/src/policy.rs
+replace: !repeated => repeated
+
+mutation: a_slot_may_be_carried carries a slot that holds no text
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => !picture && !unread && !decoded && anywhere
+
+mutation: a_slot_may_be_carried carries a slot that holds a picture
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !unread && !decoded && anywhere
+
+mutation: a_slot_may_be_carried carries a slot still waiting on its file
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !picture && !decoded && anywhere
+
+mutation: a_slot_may_be_carried carries a slot that holds a decoding
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !picture && !unread && anywhere
+
+mutation: a_slot_may_be_carried carries a slot bound to one file, to the scratch directory or to no file
+file: crates/core/src/policy.rs
+replace: text && !picture && !unread && !decoded && anywhere => text && !picture && !unread && !decoded
+
+mutation: a_declared_name_is_accepted accepts a name the board did not declare
+file: crates/core/src/policy.rs
+replace: listed && !sender => !sender
+
+mutation: a_declared_name_is_accepted accepts the sender as its own recipient
+file: crates/core/src/policy.rs
+replace: listed && !sender => listed
+
+mutation: a_carried_reference_keeps raises the integrity of a carried reference above its slot's
+file: crates/core/src/policy.rs
+replace: integrity: slot.integrity, => integrity: Integrity::Trusted,
+
+mutation: a_carried_reference_keeps makes a private slot's carried reference public
+file: crates/core/src/policy.rs
+replace: confidentiality: slot.confidentiality, => confidentiality: Confidentiality::Public,
+
 mutation: is_network_path reads only a backslash as a separator, so //host/share is a name on this machine
 file: crates/sandbox-rules/src/network_text.rs
 replace: backslash || byte == b'/' => backslash
@@ -1425,3 +1553,47 @@ replace: && names_a_drive_from(bytes, 4); => && false;
 mutation: is_network_path lets the native form of a share through, as a name on this machine
 file: crates/sandbox-rules/src/network_text.rs
 replace: && !names_a_drive_from(bytes, 4) => && false
+
+mutation: private_delegate_choice lets a call's private model through
+file: crates/core/src/policy.rs
+replace: let model_is_private = !label.is_public(); => let model_is_private = label.is_public();
+
+mutation: private_delegate_choice lets a call's private effort through
+file: crates/core/src/policy.rs
+replace: let effort_is_private = !label.is_public(); => let effort_is_private = false;
+
+mutation: private_delegate_choice lets a private model named for another delegate of the call through
+file: crates/core/src/policy.rs
+replace: let listed_is_private = !label.is_public(); => let listed_is_private = false;
+
+mutation: private_delegate_choice lets a private effort named for another delegate of the call through
+file: crates/core/src/policy.rs
+replace: let listed_effort_is_private = !label.is_public(); => let listed_effort_is_private = false;
+
+mutation: private_delegate_choice names a private label the call did not give
+file: crates/core/src/policy.rs
+replace: return Some(PrivateChoice::Model(label)); => return Some(PrivateChoice::Model(crate::label::Label { integrity: crate::label::Integrity::Untrusted, confidentiality: crate::label::Confidentiality::Private }));
+
+mutation: kept_of keeps the words of an answer whose label is untrusted
+file: crates/core/src/swarm_record.rs
+replace: (trusted, !trusted, trusted) => (true, !trusted, trusted)
+
+mutation: kept_of keeps the tool calls of an answer whose label is untrusted
+file: crates/core/src/swarm_record.rs
+replace: (trusted, !trusted, trusted) => (trusted, !trusted, true)
+
+mutation: kept_of keeps the reference of an answer whose label is trusted
+file: crates/core/src/swarm_record.rs
+replace: (trusted, !trusted, trusted) => (trusted, true, trusted)
+
+mutation: a_slot_may_be_an_effects_input hands a decoding to an effect
+file: crates/core/src/slot.rs
+replace: !decoded && !carried => !carried
+
+mutation: a_slot_may_be_an_effects_input hands a copy another delegate carried to an effect
+file: crates/core/src/slot.rs
+replace: !decoded && !carried => !decoded
+
+mutation: a_slot_may_be_an_effects_input refuses a slot that is neither a decoding nor a carried copy
+file: crates/core/src/slot.rs
+replace: !decoded && !carried => false

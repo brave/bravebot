@@ -13,13 +13,19 @@ import uniffi.bravebot_session_bindings.ComposerControl
 import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Intent
 import uniffi.bravebot_session_bindings.Label
+import uniffi.bravebot_session_bindings.ListStatus
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.NotHereReason
+import uniffi.bravebot_session_bindings.PairingNote
+import uniffi.bravebot_session_bindings.Problem
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
+import uniffi.bravebot_session_bindings.SessionState
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
 import uniffi.bravebot_session_bindings.WayOut
+import uniffi.bravebot_session_bindings.Went
+import uniffi.bravebot_session_bindings.actedLastMessage
 import uniffi.bravebot_session_bindings.addedLineMessage
 import uniffi.bravebot_session_bindings.ambientEntryMessage
 import uniffi.bravebot_session_bindings.approvalStateMessage
@@ -35,11 +41,15 @@ import uniffi.bravebot_session_bindings.failureMessage
 import uniffi.bravebot_session_bindings.hiddenMessage
 import uniffi.bravebot_session_bindings.intentMessage
 import uniffi.bravebot_session_bindings.keptLineMessage
+import uniffi.bravebot_session_bindings.listStatusMessage
 import uniffi.bravebot_session_bindings.labelMessage
 import uniffi.bravebot_session_bindings.linkMessage
 import uniffi.bravebot_session_bindings.notHereMessage
 import uniffi.bravebot_session_bindings.omittedMessage
+import uniffi.bravebot_session_bindings.pairingMessage
 import uniffi.bravebot_session_bindings.ownAnswerMessage
+import uniffi.bravebot_session_bindings.problemMessage
+import uniffi.bravebot_session_bindings.projectMessage
 import uniffi.bravebot_session_bindings.previewMessage
 import uniffi.bravebot_session_bindings.programsMessage
 import uniffi.bravebot_session_bindings.questionsMessage
@@ -47,11 +57,14 @@ import uniffi.bravebot_session_bindings.reachMessage
 import uniffi.bravebot_session_bindings.readyInMessage
 import uniffi.bravebot_session_bindings.remarkMessage
 import uniffi.bravebot_session_bindings.removedLineMessage
+import uniffi.bravebot_session_bindings.sessionStateMessage
+import uniffi.bravebot_session_bindings.stoppedHowMessage
 import uniffi.bravebot_session_bindings.suggestedPromptMessages
 import uniffi.bravebot_session_bindings.unreadableMessage
 import uniffi.bravebot_session_bindings.vettedMessage
 import uniffi.bravebot_session_bindings.watchMessage
 import uniffi.bravebot_session_bindings.wayOutMessage
+import uniffi.bravebot_session_bindings.wentMessage
 
 /**
  * The words of each state the chat screen draws, said by the bindings in the person's language. The
@@ -69,6 +82,17 @@ interface Said {
 
     fun link(state: LinkState): Text
 
+    fun sessionState(state: SessionState): Text
+
+    /** The line that says why the list is not shown as sessions, or none where it is. */
+    fun listStatus(status: ListStatus): Text?
+
+    fun problem(problem: Problem): Text
+
+    fun project(workspace: List<Segment>): Text
+
+    fun actedLast(name: List<Segment>): Text
+
     fun composerControl(control: ComposerControl): Text?
 
     fun composerNote(note: ComposerNote): Text
@@ -78,6 +102,8 @@ interface Said {
     fun notHere(reason: NotHereReason): Text
 
     fun wayOut(way: WayOut): Text
+
+    fun pairing(note: PairingNote): Text
 
     fun approvalState(state: ApprovalState): Text
 
@@ -122,6 +148,12 @@ interface Said {
     fun ownAnswer(header: List<Segment>): Text
 
     fun ambientEntry(authority: List<Segment>, named: List<Segment>): Text
+
+    /** One thing that went past what the person approved for this phone, where the host stopped it. */
+    fun went(went: Went): Text
+
+    /** What the person types on the computer to let this phone go on in [session]. */
+    fun stoppedHow(session: List<Segment>): Text
 }
 
 /** [Said] from the bindings, in the language [language] names each time it is asked. */
@@ -138,6 +170,16 @@ class BindingsSaid(private val language: Language) : Said {
 
     override fun link(state: LinkState) = linkMessage(tag, state)
 
+    override fun sessionState(state: SessionState) = sessionStateMessage(tag, state)
+
+    override fun listStatus(status: ListStatus) = listStatusMessage(tag, status)
+
+    override fun problem(problem: Problem) = problemMessage(tag, problem)
+
+    override fun project(workspace: List<Segment>) = projectMessage(tag, workspace)
+
+    override fun actedLast(name: List<Segment>) = actedLastMessage(tag, name)
+
     override fun composerControl(control: ComposerControl) = composerControlMessage(tag, control)
 
     override fun composerNote(note: ComposerNote) = composerNoteMessage(tag, note)
@@ -147,6 +189,8 @@ class BindingsSaid(private val language: Language) : Said {
     override fun notHere(reason: NotHereReason) = notHereMessage(tag, reason)
 
     override fun wayOut(way: WayOut) = wayOutMessage(tag, way)
+
+    override fun pairing(note: PairingNote) = pairingMessage(tag, note)
 
     override fun approvalState(state: ApprovalState) = approvalStateMessage(tag, state)
 
@@ -191,4 +235,8 @@ class BindingsSaid(private val language: Language) : Said {
     override fun ownAnswer(header: List<Segment>) = ownAnswerMessage(tag, header)
 
     override fun ambientEntry(authority: List<Segment>, named: List<Segment>) = ambientEntryMessage(tag, authority, named)
+
+    override fun went(went: Went) = wentMessage(tag, went)
+
+    override fun stoppedHow(session: List<Segment>) = stoppedHowMessage(tag, session)
 }

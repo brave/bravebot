@@ -108,6 +108,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation(libs.jna) { artifact { type = "aar" } }
     implementation(libs.coroutines)
     testImplementation(libs.junit)

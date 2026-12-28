@@ -764,6 +764,46 @@ fn a_listing_that_cannot_open_a_directory_does_not_name_it() {
     );
 }
 
+/// LIST-6: a subdirectory a walk listed as a directory and that is replaced by a link to a
+/// directory outside before the walk opens it is not entered, and nothing outside is named. The
+/// regression it rejects: a walk that opens each subdirectory by path, which follows the link.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_directory_swapped_for_a_link_while_a_listing_walks_is_not_entered() {
+    let scratch = Scratch::new("list-swapped");
+    let outside = Scratch::new("list-swapped-target");
+    std::fs::write(outside.path.join("outside-secret.txt"), "x").unwrap();
+    std::fs::create_dir(outside.path.join("deeper")).unwrap();
+    std::fs::write(outside.path.join("deeper").join("outside-deep.txt"), "x").unwrap();
+    std::fs::create_dir(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub").join("inside.txt"), "x").unwrap();
+    std::fs::write(scratch.path.join("kept.txt"), "x").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (sub, target) = (scratch.path.join("sub"), outside.path.clone());
+    workspace.hold_descents(move |directory| {
+        if directory == "sub" && !sub.is_symlink() {
+            std::fs::remove_dir_all(&sub).unwrap();
+            std::os::unix::fs::symlink(&target, &sub).unwrap();
+        }
+    });
+
+    for asked in [
+        json!({"directory": "."}),
+        json!({"directory": ".", "pattern": "**/*.txt"}),
+    ] {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy_vouching(&mut sink);
+        let produced = list_files(&mut policy, &workspace, &asked);
+        let told = super::arguments::told(&mut policy, &produced.text);
+        assert!(told.contains("kept.txt"), "{told}");
+        assert!(
+            !told.contains("outside-secret") && !told.contains("outside-deep"),
+            "the listing named a file outside through a directory swapped for a link: {told}"
+        );
+    }
+}
+
 /// LIST-6: a walk does not enter a symbolic link and says how many it passed, as a number
 /// and never a name. The regression it rejects: links dropped without a word, so a listing
 /// of a directory made of links reads as an empty one; and the count being replaced by the

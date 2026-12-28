@@ -50,6 +50,7 @@ what catches it.
 `verified-by: bravebot_core::policy::a_summary_of_an_untrusted_conversation_is_refused_rather_than_adopted`
 `verified-by: bravebot_agent::turn::a_summary_of_an_untrusted_conversation_leaves_the_conversation_whole`
 `verified-by: bravebot_agent::turn::compacting_on_request_an_untrusted_conversation_is_refused_and_leaves_no_line`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_stays_out_of_every_request_across_a_compaction_and_its_reference_survives`
 
 **Not a retention guarantee.** This clause decides whether a summary is adopted. It does not say a
 summary keeps what the conversation held, and a summary may contradict a trusted `AGENTS.md` rule.
@@ -68,6 +69,7 @@ It is asked for text and given nothing to act with.
 `verified-by: bravebot_agent::turn::the_summariser_is_offered_no_tools`
 `verified-by: bravebot_agent::turn::the_summarisers_request_through_a_gateway_carries_no_tool_list_its_models_options_state`
 `verified-by: bravebot_agent::turn::compacting_on_request_grants_itself_nothing_but_reaching_the_model`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_stays_out_of_every_request_across_a_compaction_and_its_reference_survives`
 
 <a id="COMPACT-3"></a>
 ### COMPACT-3: three things compaction never touches
@@ -81,6 +83,7 @@ None of these may be relaxed to save room.
 `verified-by: bravebot_agent::conversation::a_reference_minted_before_compaction_still_names_its_content_after_it`
 `verified-by: bravebot_agent::conversation::compaction_does_not_rewind_the_reference_counter`
 `verified-by: bravebot_agent::conversation::compaction_does_not_restore_integrity_the_conversation_had_lost`
+`verified-by: bravebot_agent::turn::an_injected_fetched_page_stays_out_of_every_request_across_a_compaction_and_its_reference_survives`
 
 <a id="COMPACT-4"></a>
 ### COMPACT-4: the cut never lands inside a round
@@ -536,7 +539,9 @@ driver's own prefix, and is repeated only if it is made of the characters a tool
 result shorter than about 500 tokens stays, which keeps every reference to quarantined content
 ([COMPACT-3](#COMPACT-3)), and so does the planner's latest task list ([COMPACT-16](#COMPACT-16)).
 A skill, a message to another session and a vetted answer are not plain results and are not
-touched.
+touched. A vetted answer is the text `vet_content` released, in the API's own shape or as prose;
+the driver tags it from the tool that produced it, so a plain result is never taken for one by what
+it says. A picture or a PDF it let through is its own message and was never a result.
 
 The message stays, with the stub as its body, so a call is never separated from its result
 ([COMPACT-4](#COMPACT-4)). The request is shortened and the record is not ([COMPACT-6](#COMPACT-6)):
@@ -567,6 +572,10 @@ stubs.
 `verified-by: bravebot_agent::conversation::a_compaction_moves_the_line_with_the_messages`
 `verified-by: bravebot_agent::conversation::a_cut_is_judged_on_what_the_request_holds`
 `verified-by: bravebot_agent::turn::old_tool_results_are_dropped_before_a_summary_is_asked_for`
+
+`verified-by: bravebot_agent::conversation::a_vetted_text_answer_is_not_dropped_from_the_request`
+`verified-by: bravebot_agent::conversation::a_vetted_text_answer_sent_as_prose_is_not_dropped_from_the_request`
+`verified-by: bravebot_agent::turn::a_text_answer_from_vet_content_is_kept_when_old_results_are_dropped`
 
 <a id="COMPACT-19"></a>
 ### COMPACT-19: a delegate's task is sent again after the summary
@@ -719,3 +728,10 @@ asking about. A wrong guess costs one request, bounded by the turn's flag.
 
 - **No byte budget.** The step counts parts and does not sum their lengths, so a request with one
   very large file is not reduced by it, and a 413 over a single file is the turn's error.
+
+- **A vetted answer in a record an earlier build wrote is dropped like a plain result.** The tag
+  that exempts it ([COMPACT-18](#COMPACT-18)) is written when the answer enters the conversation, so
+  a session resumed from a record that predates it has the answer untagged, and masking can still
+  replace it with a stub. A vetted answer released after the resume is tagged. A build that has not
+  heard of the tag refuses a record that holds one, as it refuses any record with a tag it does not
+  know.

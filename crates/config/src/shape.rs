@@ -255,6 +255,62 @@ impl Shape {
         &self.0
     }
 
+    /// How many different texts the reader can write for a result of this shape: the product of
+    /// what each field allows, since every field is required. It counts the shape only, so it is
+    /// the same whatever any result held, and it saturates at `u128::MAX`.
+    pub fn outcomes(&self) -> u128 {
+        self.0.values().fold(1u128, |product, spec| {
+            product.saturating_mul(Self::field_outcomes(spec))
+        })
+    }
+
+    /// How many different values a field of `spec` can be written as.
+    pub fn field_outcomes(spec: &Spec) -> u128 {
+        match spec {
+            Spec::Integer { min, max } => u128::from(max.abs_diff(*min)).saturating_add(1),
+            // Each value is shown as `format!("{:.*}", places, n)` is (the mcp reader's `render`), so
+            // the shown values are the steps of 10^-places from the bound `min` is shown as to the
+            // one `max` is shown as. Read from the bounds as shown and not from their difference,
+            // which a float product can put a step short (0.29 * 100 is 28.999999999999996) and
+            // which counts one step for a range that is shown as two (0.004 to 0.006).
+            Spec::Number { min, max, places } => {
+                let low = Self::steps_shown(min.get(), *places);
+                let high = Self::steps_shown(max.get(), *places);
+                // A value below zero that is shown as zero is written `-0.00`, another text than
+                // `0.00`, so a range that holds both is counted one more.
+                let signed_zero = u128::from(min.get() < 0.0 && max.get() >= 0.0);
+                // The bounds and places are capped by the grammar, so this fits well inside a u128.
+                u128::try_from(high.saturating_sub(low))
+                    .unwrap_or(0)
+                    .saturating_add(1)
+                    .saturating_add(signed_zero)
+            }
+            Spec::Boolean => 2,
+            Spec::Enum(values) => values.len() as u128,
+            Spec::Id { max_len } => {
+                let letters = ID_ALPHABET.len() as u128;
+                (1..=u32::from(*max_len)).fold(0u128, |sum, len| {
+                    sum.saturating_add(letters.saturating_pow(len))
+                })
+            }
+            Spec::List { of, max_items } => {
+                let each = Self::field_outcomes(of);
+                (0..=u32::from(*max_items)).fold(0u128, |sum, len| {
+                    sum.saturating_add(each.saturating_pow(len))
+                })
+            }
+        }
+    }
+
+    /// A number as the reader writes it with `places` decimal places, as a count of steps of
+    /// 10^-places. Taken from the written text, so it rounds as the writer does.
+    fn steps_shown(number: f64, places: u8) -> i128 {
+        format!("{:.*}", usize::from(places), number)
+            .replace('.', "")
+            .parse::<i128>()
+            .unwrap_or(0)
+    }
+
     /// The shape as the file writes it.
     pub fn to_value(&self) -> Value {
         Value::Object(
@@ -395,6 +451,52 @@ mod tests {
 
     fn json(text: &str) -> Value {
         serde_json::from_str(text).expect("json")
+    }
+
+    /// DELEGATE-65. The outcome count of a shape is the product of what each field allows, read
+    /// from the shape alone. Rejects a sum in place of the product and an enum counted by bytes.
+    #[test]
+    fn the_outcomes_of_a_shape_are_the_product_of_its_fields() {
+        let count = |text: &str| Shape::parse(&json(text)).expect("shape").outcomes();
+        assert_eq!(
+            count(r#"{"verdict":{"type":"enum","values":["pass","fail"]}}"#),
+            2
+        );
+        assert_eq!(
+            count(
+                r#"{"verdict":{"type":"enum","values":["pass","fail","skip"]},"ok":{"type":"boolean"}}"#
+            ),
+            6
+        );
+        assert_eq!(
+            count(r#"{"n":{"type":"integer","min":-2,"max":2},"ok":{"type":"boolean"}}"#),
+            10
+        );
+        // A number is counted from its bounds as written with `places` places: 0.29 * 100 is
+        // 28.999999999999996 and still shows 30 values, and a range inside one step can show two.
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":0,"max":0.29,"places":2}}"#),
+            30
+        );
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":0.004,"max":0.006,"places":2}}"#),
+            2
+        );
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":0,"max":1,"places":0}}"#),
+            2
+        );
+        // A value below zero that is shown as zero is `-0`, another text than `0`.
+        assert_eq!(
+            count(r#"{"n":{"type":"number","min":-1,"max":1,"places":0}}"#),
+            4
+        );
+        assert_eq!(
+            count(
+                r#"{"n":{"type":"number","min":-0.5,"max":0.5,"places":1},"ok":{"type":"boolean"}}"#
+            ),
+            24
+        );
     }
 
     fn read(text: &str) -> Result<ResultShapes, Unreadable> {

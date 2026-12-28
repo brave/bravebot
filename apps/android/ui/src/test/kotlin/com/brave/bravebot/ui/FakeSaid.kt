@@ -11,14 +11,19 @@ import uniffi.bravebot_session_bindings.CallState
 import uniffi.bravebot_session_bindings.ComposerControl
 import uniffi.bravebot_session_bindings.ComposerNote
 import uniffi.bravebot_session_bindings.Label
+import uniffi.bravebot_session_bindings.ListStatus
 import uniffi.bravebot_session_bindings.LinkState
 import uniffi.bravebot_session_bindings.NotHereReason
+import uniffi.bravebot_session_bindings.PairingNote
 import uniffi.bravebot_session_bindings.Piece
+import uniffi.bravebot_session_bindings.Problem
 import uniffi.bravebot_session_bindings.Reach
 import uniffi.bravebot_session_bindings.RowKind
+import uniffi.bravebot_session_bindings.SessionState
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
 import uniffi.bravebot_session_bindings.WayOut
+import uniffi.bravebot_session_bindings.Went
 
 /** Words for tests: each state says the name of the function that said it and the state's own name. */
 class FakeSaid : Said {
@@ -35,6 +40,16 @@ class FakeSaid : Said {
 
     override fun link(state: LinkState) = said("link:${state::class.simpleName}")
 
+    override fun sessionState(state: SessionState) = said("session:$state")
+
+    override fun listStatus(status: ListStatus) = if (status == ListStatus.LISTED) null else said("list:$status")
+
+    override fun problem(problem: Problem) = said("problem:${problem::class.simpleName}")
+
+    override fun project(workspace: List<Segment>) = said("project:", workspace)
+
+    override fun actedLast(name: List<Segment>) = said("actedLast:", name)
+
     override fun composerControl(control: ComposerControl) =
         if (control == ComposerControl.NOT_OFFERED) null else said("control:$control")
 
@@ -45,6 +60,8 @@ class FakeSaid : Said {
     override fun notHere(reason: NotHereReason) = said("nothere:$reason")
 
     override fun wayOut(way: WayOut) = said("wayout:$way")
+
+    override fun pairing(note: PairingNote) = said("pairing:$note")
 
     override fun approvalState(state: ApprovalState) = said("approval:$state")
 
@@ -89,6 +106,10 @@ class FakeSaid : Said {
     override fun ownAnswer(header: List<Segment>) = said("own:", header)
 
     override fun ambientEntry(authority: List<Segment>, named: List<Segment>) = said("ambient:", authority, named)
+
+    override fun went(went: Went) = said("went:$went")
+
+    override fun stoppedHow(session: List<Segment>) = said("stoppedHow:", session)
 }
 
 /** Content that came from outside, unmarked. */

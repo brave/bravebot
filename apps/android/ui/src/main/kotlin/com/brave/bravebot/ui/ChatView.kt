@@ -33,10 +33,11 @@ import com.brave.bravebot.core.ChatActions
 
 /**
  * The chat screen: the conversation as a card on the window, and the composer under it. It draws
- * `state` and calls `actions`, and holds only what the person is typing.
+ * `state` and calls `actions`, and holds only what the person is typing. [insets] says whether it
+ * keeps clear of the system bars and the keyboard itself, or sits in a screen that does.
  */
 @Composable
-fun ChatView(state: ChatState, actions: ChatActions, modifier: Modifier = Modifier) {
+fun ChatView(state: ChatState, actions: ChatActions, modifier: Modifier = Modifier, insets: Boolean = true) {
     val roles = LocalRoles.current
     // Held in memory only: it is not part of the saved state, which would write a draft out.
     val draft = remember { TextFieldState() }
@@ -44,8 +45,7 @@ fun ChatView(state: ChatState, actions: ChatActions, modifier: Modifier = Modifi
         modifier
             .fillMaxSize()
             .background(roles.surfaceApp)
-            .safeDrawingPadding()
-            .imePadding(),
+            .then(if (insets) Modifier.safeDrawingPadding().imePadding() else Modifier),
     ) {
         Surface(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(Space.m),

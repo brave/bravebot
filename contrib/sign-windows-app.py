@@ -66,7 +66,7 @@ LAUNCHER = 'bravebot-desktop-launcher.exe'
 # A bundle has to hold these. The setup program copies the icon to the install root, where the Start
 # menu entry finds it.
 IN_BUNDLE = ('Brave Bot.exe', 'resources/bravebot-rpc.exe', 'resources/bravebot-ui-files.exe',
-             'resources/icon.ico')
+             'resources/bravebot-acp.exe', 'resources/icon.ico')
 
 # Every executable in a bundle has the COFF machine this gives for Electron's name of its
 # architecture.

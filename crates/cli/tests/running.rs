@@ -573,13 +573,19 @@ fn a_terminal_start_with_bedrock_on_and_no_tier_model_opens_on_the_named_account
     );
 }
 
+/// What a one-shot run says where AWS would not resolve the sign-in of the account it was given
+/// (BACKEND-37, CLI-12). Only the Unix tests run a stand-in AWS CLI, so only they use it.
+#[cfg(unix)]
+const AWS_SIGN_IN_REFUSED: &str =
+    "Run `bravebot auth login bedrock` to sign in to the AWS account again";
+
 /// BACKEND-39: with a tier model set, the run is not stopped for a missing account. With no model
 /// named it says the model in force is Brave's own, and with `--model opus` it goes on to Bedrock,
 /// which ends the run on the AWS sign-in of an account whose session has lapsed.
 ///
 /// Rejects a check that stops every Bedrock configuration, not only one with no model, and a named
-/// tier that never reaches Bedrock: the second run ends on the AWS CLI's own failure, which no
-/// early exit or empty diagnostic produces.
+/// tier that never reaches Bedrock: the second run ends on the refused AWS sign-in, which no early
+/// exit or empty diagnostic produces.
 #[cfg(unix)]
 #[test]
 fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_is_configured() {
@@ -614,7 +620,7 @@ fn a_one_shot_run_with_bedrock_on_and_a_tier_model_is_not_told_that_no_account_i
         "{stdout}{stderr}"
     );
     assert!(
-        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        stderr.contains(AWS_SIGN_IN_REFUSED),
         "the run did not end on the AWS sign-in: {stdout}{stderr}"
     );
 }
@@ -652,7 +658,7 @@ fn a_recorded_pick_is_set_aside_for_a_named_aws_account_beside_an_empty_tier_acc
     );
     assert!(!stderr.contains(NO_BEDROCK_MODEL), "{stdout}{stderr}");
     assert!(
-        stderr.contains("AWS") && stderr.contains("aws sso login"),
+        stderr.contains(AWS_SIGN_IN_REFUSED),
         "the run did not go on to the named account: {stdout}{stderr}"
     );
     assert_eq!(
@@ -1481,6 +1487,107 @@ fn a_processor_model_named_on_the_command_line_runs_a_turns_processor() {
         models,
         ["planner", "planner", "cheap", "planner"],
         "{stdout}{stderr}"
+    );
+}
+
+/// CLI-45 through the binary. A definition in the person's own `agents` directory declares no
+/// shape, and `--answer-shape` gives it one from a file. The planner starts it, and its delegate
+/// sends one request with no tool list, whose reply reaches the planner only as the gate's text.
+/// Rejects a flag that is parsed and loaded but never reaches the run, which sends the definition
+/// through the planner loop with the parent's tools and hands its reply over whole.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_shape_on_the_command_line_makes_a_definition_answer_once_through_it() {
+    let counted = Arc::new(AtomicUsize::new(0));
+    let gateway = a_gateway("[]", move |body| {
+        let asked: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+        let model = asked["model"].as_str().expect("a model");
+        if body.contains("prompt-injection classifier") {
+            return a_reply_from(
+                model,
+                r#"{"verdict": "safe", "reason": "nothing addressed to a reader"}"#,
+            );
+        }
+        if body.contains("SAY-PASS-OR-FAIL") {
+            return a_reply_from(model, r#"{"verdict":   "pass"}"#);
+        }
+        match counted.fetch_add(1, Ordering::SeqCst) {
+            0 => a_tool_call_from(
+                model,
+                "spawn_agent",
+                r#"{"kind":"verdict","task":"CLI-E2E-VERDICT"}"#,
+            ),
+            // The delegate's result comes in a later request than the one after the spawn.
+            rounds if rounds < 6 && !body.contains("verdict = pass") => {
+                a_reply_from(model, "waiting")
+            }
+            _ => a_reply_from(model, "done"),
+        }
+    });
+    let settings = serde_json::json!({
+        "provider": {"openrouter": {
+            "env": ["OPENROUTER_API_KEY"],
+            "options": {"baseURL": format!("http://127.0.0.1:{}/api/v1", gateway.port)},
+            "models": {"planner": {}}
+        }},
+        "model": "openrouter/planner",
+    });
+    let scratch = Scratch::new("cli-running-answer-shape")
+        .with_settings(&settings.to_string())
+        .with_state(
+            "agents/verdict.md",
+            "---\nname: verdict\ndescription: Says pass or fail.\nkind: reader\n---\n\n\
+             SAY-PASS-OR-FAIL\n",
+        )
+        .with_file(
+            "verdict-shape.json",
+            r#"{"verdict": {"type": "enum", "values": ["pass", "fail"]}}"#,
+        );
+    let shape = scratch.path.join("verdict-shape.json");
+    let flag = format!("verdict={}", shape.display());
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--answer-shape",
+            &flag,
+            "-p",
+            "CLI-E2E-ROOT ask for a verdict",
+        ],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let bodies: Vec<String> = gateway.asked.try_iter().collect();
+    let delegate: Vec<&String> = bodies
+        .iter()
+        .filter(|body| body.contains("SAY-PASS-OR-FAIL"))
+        .collect();
+    assert_eq!(
+        delegate.len(),
+        1,
+        "the shaped delegate did not send exactly one request: {stdout}{stderr}"
+    );
+    let request: serde_json::Value = serde_json::from_str(delegate[0]).expect("a JSON request");
+    assert!(
+        request.get("tools").is_none(),
+        "the shaped delegate was offered tools: {}",
+        delegate[0]
+    );
+    let parent: Vec<&String> = bodies
+        .iter()
+        .filter(|body| body.contains("CLI-E2E-ROOT") && !body.contains("SAY-PASS-OR-FAIL"))
+        .collect();
+    assert!(
+        parent.iter().any(|body| body.contains("verdict = pass")),
+        "the planner was not shown the gate's text: {stdout}{stderr}"
+    );
+    assert!(
+        !parent
+            .iter()
+            .any(|body| body.contains(r#"\"verdict\":   \"pass\""#)),
+        "the delegate's own reply reached the planner"
     );
 }
 
@@ -4082,8 +4189,9 @@ fn a_command_run_in_the_checkouts_root_starts_no_program_from_its_bin() {
 
 /// SANDBOX-30 over the process: the list `bravebot auth login` offers when no way is named marks a
 /// way as held by asking the AWS CLI whether the account is signed in, and that is the installed
-/// one, not one in a `bin` of the checkout or of the directory it runs in. Nothing answers the
-/// question, so the command ends at it.
+/// one, not one in a `bin` of the checkout or of the directory it runs in. The test types `q` once
+/// the list is drawn, which cancels it. An end of input that `script` writes into the terminal
+/// after the list has entered raw mode reaches the list as no key, so the run cannot end on one.
 ///
 /// Rejects an implementation that records the directory only in the commands that name a way:
 /// the planted `aws` is started and its marker made, or the Bedrock way is not shown as held.
@@ -4100,21 +4208,19 @@ fn the_auth_way_list_asks_no_aws_from_the_checkout_it_runs_in() {
     let mut environment = NOTHING_CONFIGURED.to_vec();
     environment.extend([("PATH", path.as_str()), ("BRAVEBOT_USE_BEDROCK", "1")]);
 
-    let output = in_a_terminal_command(
+    let (_, transcript) = in_a_terminal_stepping_started_in(
         &scratch.path,
         Some(&planted.here),
         &environment,
         &["auth", "login"],
-    )
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
+        &[("Enter select", "q")],
+        false,
+    );
 
-    let (stdout, stderr) = said(&output);
-    planted.assert_none_started(&format!("{stdout}{stderr}"));
+    planted.assert_none_started(&transcript);
     assert!(
-        stdout.contains("(signed in)"),
-        "the installed aws did not report the account signed in: {stdout}{stderr}"
+        transcript.contains("(signed in)"),
+        "the installed aws did not report the account signed in: {transcript}"
     );
 }
 
@@ -9232,6 +9338,37 @@ fn a_run_asks_for_the_recorded_model_ignoring_a_checkouts() {
     );
 }
 
+/// AGENT-9. A key of the person's `modelNames` given to `--model` is sent as the model it maps to.
+///
+/// Rejects: `--model` resolved without reading `modelNames`, which sends `cheap` to Brave's own
+/// endpoint, a port nothing listens on, so the gateway hears nothing.
+#[test]
+fn a_model_names_key_given_to_the_model_flag_is_sent_as_the_model_it_maps_to() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch = Scratch::new("cli-running-model-flag-mapped").with_settings(
+        &settings_for(&gateway).replace(
+            r#""model": "openrouter/reasons-only""#,
+            r#""model": "openrouter/reasons-only",
+            "modelNames": {"cheap": "openrouter/astra-6.3"}"#,
+        ),
+    );
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["-p", "say something", "--model", "cheap"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    let asked = gateway.asked.try_iter().next();
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|asked| asked.contains(r#""model":"astra-6.3""#)),
+        "--model was not read through modelNames: {asked:?}\n{stdout}{stderr}"
+    );
+}
+
 /// The first chat request a finished run made to `gateway`, with the ones it made after it
 /// (retries after the gateway's server error) taken off, so that the next run's first request is
 /// the next one read.
@@ -11290,8 +11427,6 @@ fn wait_for_terminal_text(
 /// Run `bravebot` in a PTY, waiting for each `wait_for` text before writing `send`, then wait for
 /// the process to exit and drain its output within a bounded deadline.
 #[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn in_a_terminal_stepping(
     home: &Path,
     environment: &[(&str, &str)],
@@ -11299,7 +11434,29 @@ fn in_a_terminal_stepping(
     steps: &[(&str, &str)],
     stop_after_last_step: bool,
 ) -> (Option<i32>, String) {
-    let mut terminal = in_a_terminal_command(home, None, environment, arguments);
+    in_a_terminal_stepping_started_in(
+        home,
+        None,
+        environment,
+        arguments,
+        steps,
+        stop_after_last_step,
+    )
+}
+
+/// The same, started in a directory of the test's choosing, for [`bravebot_started_in`]'s reason.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn in_a_terminal_stepping_started_in(
+    home: &Path,
+    cwd: Option<&Path>,
+    environment: &[(&str, &str)],
+    arguments: &[&str],
+    steps: &[(&str, &str)],
+    stop_after_last_step: bool,
+) -> (Option<i32>, String) {
+    let mut terminal = in_a_terminal_command(home, cwd, environment, arguments);
     let mut child = terminal
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -20319,6 +20476,75 @@ fn sessions_stop_marks_a_dead_entry_stopped_and_refuses_an_unknown_id() {
     assert!(said(&output).1.contains("sessions takes"));
 }
 
+/// BG-18: `sessions rm` refuses a running session, naming the stop command to use, and leaves its
+/// directory in place; once nothing is running it, the entry is removed whole, a repeat reports
+/// there is no such session, and an id that never named one is the same usage failure `stop` gives.
+/// The record `--resume` and `sessions import` read is kept under `.bravebot/sessions/`, which `rm`
+/// never touches (BG-4).
+///
+/// Rejects an implementation that removes a running entry's directory and one that reports success
+/// without removing it, and one that deletes the session record along with the roster entry.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
+    const RECORD_ID: &str = "fix-the-build";
+    const RECORD_BODY: &str =
+        r#"{"id":"fix-the-build","title":"work","directory":"/work/project","updated":1700000000}"#;
+    let home = Scratch::new("sessions-rm")
+        .with_file(
+            &format!(".bravebot/jobs/{SESSION_ID}/state.json"),
+            &a_roster_entry_saying_working("fix the build"),
+        )
+        .with_file(
+            &format!(".bravebot/sessions/-work-project/{RECORD_ID}.json"),
+            RECORD_BODY,
+        );
+    let jobs = home.path.join(".bravebot").join("jobs");
+    let record = home
+        .path
+        .join(".bravebot/sessions/-work-project")
+        .join(format!("{RECORD_ID}.json"));
+    let roster = bravebot_session::jobs::Roster::at(jobs.clone());
+    let lease = roster
+        .claim(SESSION_ID)
+        .expect("claim")
+        .expect("nothing else holds it yet");
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(err.contains("is running"), "{err}");
+    assert!(err.contains("bravebot sessions stop 3f2a9c1e"), "{err}");
+    assert!(
+        jobs.join(SESSION_ID).is_dir(),
+        "a running entry was removed"
+    );
+
+    drop(lease);
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{err}");
+    assert!(out.contains("Removed"), "{out}");
+    assert!(
+        !jobs.join(SESSION_ID).exists(),
+        "the roster entry was left behind"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the session record is still readable"),
+        RECORD_BODY,
+        "sessions rm touched the session record"
+    );
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "3f2a9c1e"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
+
+    let output = bravebot(&home.path, &[], &["sessions", "rm", "ffffffff"]);
+    assert!(!output.status.success());
+    assert!(said(&output).1.contains("No background session"));
+}
+
 /// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the
 /// named session is written once and a second run leaves it alone, and opencode's, which this build
 /// cannot read, is refused by name without touching the state directory.
@@ -20635,6 +20861,7 @@ fn sessions_search_prints_the_ids_and_titles_of_the_sessions_that_said_it() {
 /// BG-2: `--bg` cannot start with a flag that would not reach the session it starts, with bypass,
 /// or from anything but a terminal, and each refusal leaves nothing in the roster.
 #[test]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
     let home = Scratch::new("bg-refusals");
     for (arguments, said_so) in [
@@ -20712,6 +20939,10 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             &["--bg", "say hello", "--output-schema", "schema.json"][..],
             "--output-schema",
         ),
+        (
+            &["--bg", "say hello", "--answer-shape", "verdict=shape.json"][..],
+            "--answer-shape",
+        ),
         (&["--bg", "say hello", "--mode", "manifest"][..], "--mode"),
         (&["--vet", "--bg", "fix it"][..], "--vet"),
         (
@@ -20780,9 +21011,15 @@ fn attach_and_reply_refuse_a_session_that_is_not_running() {
     for arguments in [
         &["attach", "ffffffff"][..],
         &["reply", "ffffffff", "again"][..],
+        &["logs", "ffffffff"][..],
     ] {
         let output = bravebot(&home.path, &[], arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert!(
+            said(&output).0.is_empty(),
+            "{arguments:?}: {}",
+            said(&output).0
+        );
     }
     for arguments in [&["attach"][..], &["reply", "3f2a9c1e"][..]] {
         let output = bravebot(&home.path, &[], arguments);
@@ -21292,6 +21529,126 @@ fn a_stopped_session_with_one_turn(home: &ShortHome, gateway: &Gateway) -> PathB
     let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
     assert!(listed.contains("stopped"), "{listed}");
     home.0.join("work")
+}
+
+/// BG-19: `logs` on a stopped session says so and starts nothing, unlike `attach` and `reply`,
+/// which would start it again.
+///
+/// The fault this rejects is `logs` sharing the restart path `attach` and `reply` take: the
+/// session's socket would then reappear and the roster would read `idle` rather than `stopped`,
+/// which is what this test reads back to tell the two apart.
+#[cfg(unix)]
+#[test]
+fn logs_on_a_stopped_session_starts_nothing_and_says_so() {
+    use std::os::unix::net::UnixStream;
+
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    a_stopped_session_with_one_turn(&home, &gateway);
+    let socket = home
+        .0
+        .join(".bravebot/jobs")
+        .join(SESSION_ID)
+        .join("attach.sock");
+    // A stop with no supervisor running leaves the socket's file behind (BG-3, BG-11), so the file
+    // existing says nothing; nobody listens on it, which is what a connection attempt shows.
+    assert!(
+        UnixStream::connect(&socket).is_err(),
+        "something was already listening before logs ran"
+    );
+
+    let output = bravebot(&home.0, &[], &["logs", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(!output.status.success(), "{out}{err}");
+    assert!(
+        out.is_empty(),
+        "logs printed something of a stopped session: {out}"
+    );
+    assert!(err.contains("is not running"), "{err}");
+    assert!(!err.contains("all done"), "{err}");
+
+    assert!(
+        UnixStream::connect(&socket).is_err(),
+        "logs on a stopped session started a process that is now listening"
+    );
+    let listed = said(&bravebot(&home.0, &[], &["sessions"])).0;
+    assert!(listed.contains("stopped"), "{listed}");
+    assert!(!listed.contains("idle"), "{listed}");
+}
+
+/// BG-19: `logs` on a running session prints what it kept and exits, without taking the single
+/// attachment slot a terminal holds (BG-9): an `attach` already in place is still the one holding
+/// it once `logs` has read the backlog and left.
+///
+/// The fault this rejects is `logs` registering as an attachment the way `attach` does, which
+/// would either refuse the existing attachment's slot to `logs` (reported as `attach_taken`
+/// rather than the backlog) or leave the slot free for a second real `attach` to take once `logs`
+/// disconnects, which the raw `attach` probe below would then see as `ok` instead of `attached`.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn bravebot_logs_prints_what_a_running_session_kept_without_attaching() {
+    use std::os::unix::net::UnixStream;
+
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, socket) = a_started_host(&home, &gateway, "{}");
+
+    let mut terminal = UnixStream::connect(&socket).expect("attach");
+    terminal
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("timeout");
+    writeln!(terminal, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut seen = BufReader::new(terminal.try_clone().expect("clone"));
+    let mut shown = shown_until(&mut seen, "trust this directory?");
+    // The question is drawn a moment before the session reads an answer to it, and a line sent in
+    // that moment is refused, so it is sent again.
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        writeln!(terminal, "n").expect("answer the question");
+        let more = shown_until_any(&mut seen, &["all done", "Not sent"]);
+        shown.push_str(&more);
+        if more.contains("all done") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the answer was never taken: {shown}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the first prompt reached the gateway");
+
+    // The terminal above is still attached when `logs` reads the backlog.
+    let output = bravebot(&home.0, &[], &["logs", "3f2a9c1e"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{out}{err}");
+    assert!(out.contains("all done"), "{out}");
+    assert!(!out.contains("Attached to"), "{out}");
+
+    let mut probe = UnixStream::connect(&socket).expect("a second connection");
+    probe
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("timeout");
+    writeln!(probe, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut probe_answer = String::new();
+    BufReader::new(&mut probe)
+        .read_line(&mut probe_answer)
+        .expect("an answer");
+    assert_eq!(
+        probe_answer.trim(),
+        "attached",
+        "the slot was free after logs read the backlog, so something else took it"
+    );
+
+    drop(seen);
+    drop(terminal);
+    drop(probe);
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
 }
 
 /// BG-1, BG-9, BG-10: the process that starts a stopped session again reads the earlier conversation
@@ -29618,6 +29975,57 @@ fn an_output_schema_that_cannot_be_honoured_is_refused_before_the_run() {
     );
 }
 
+/// CLI-45 through the binary. An `--answer-shape` file that is not a shape, one that cannot be
+/// read and a value that is not `name=path` are refused with the status for an argument, naming the
+/// flag or the file, and no request reaches the gateway.
+/// Rejects a run that reports the complaint and goes on, which would run the definition unshaped.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_shape_that_cannot_be_used_is_refused_before_the_run() {
+    let gateway = a_gateway_listing(r#"["tools", "reasoning"]"#);
+    let scratch =
+        Scratch::new("cli-running-answer-shape-refused").with_settings(&settings_for(&gateway));
+    std::fs::write(scratch.path.join("array.json"), "[1, 2]").expect("write the file");
+    std::fs::write(scratch.path.join("prose.json"), "not a shape").expect("write the file");
+    std::fs::write(
+        scratch.path.join("enum-less.json"),
+        r#"{"verdict": {"type": "enum"}}"#,
+    )
+    .expect("write the file");
+
+    for (arguments, wanted) in [
+        (
+            vec!["--answer-shape", "verdict=array.json", "-p", "x"],
+            "array.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=prose.json", "-p", "x"],
+            "prose.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=enum-less.json", "-p", "x"],
+            "enum-less.json is not an answer shape",
+        ),
+        (
+            vec!["--answer-shape", "verdict=missing.json", "-p", "x"],
+            "could not read missing.json",
+        ),
+        (
+            vec!["--answer-shape", "verdict", "-p", "x"],
+            "--answer-shape",
+        ),
+    ] {
+        let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &arguments);
+        let (_, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert!(stderr.contains(wanted), "{arguments:?}: {stderr}");
+    }
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a chat request was sent by a run that was refused"
+    );
+}
+
 /// A home layer and a checkout layer holding rules that overlap, for the `permissions check` tests.
 ///
 /// The home allows every `git` command and refuses `git push`; the checkout asks about `git commit`
@@ -34910,6 +35318,70 @@ fn a_run_with_no_model_choice_answered_by_another_model_says_so_and_succeeds() {
     );
 }
 
+/// BACKEND-80. A model whose configured block and id are in the shipped retirement schedule gets
+/// one notice on stderr, naming the model and the date its provider's own published schedule
+/// retires it. Nothing about the run changes for it: the reply on stdout, the model the request
+/// actually carried, and a `--json` run's own `model` field are all the one the run asked for, and
+/// the notice reaches neither.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_scheduled_retirement_is_said_on_stderr_and_changes_nothing_the_run_sends_or_reports() {
+    let gateway = a_gateway("[]", |_| a_reply_from("gpt-4o", "the reply"));
+    let scratch = Scratch::new("cli-running-scheduled-retirement").with_settings(&format!(
+        r#"{{"provider": {{"openai": {{
+            "env": ["OPENAI_API_KEY"],
+            "options": {{"baseURL": "http://127.0.0.1:{}/v1"}},
+            "models": {{"gpt-4o": {{}}}}
+        }}}}}}"#,
+        gateway.port
+    ));
+    let environment = [
+        ("SERVICES_KEY_AICHAT", "a-services-key"),
+        ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+        ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ("OPENAI_API_KEY", "a-token"),
+    ];
+
+    let output = bravebot(
+        &scratch.path,
+        &environment,
+        &["--json", "-p", "say something", "--model", "openai/gpt-4o"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("gpt-4o") && stderr.contains("2027-01-14"),
+        "the scheduled retirement was not said on stderr: {stderr}"
+    );
+    assert_eq!(
+        stdout.lines().count(),
+        1,
+        "the result is not one object on one line: {stdout}"
+    );
+    assert!(
+        stdout.contains(r#""model":"gpt-4o""#),
+        "the structured report's own model field changed: {stdout}"
+    );
+    assert!(
+        !stdout.contains("2027-01-14"),
+        "the retirement date reached the structured report: {stdout}"
+    );
+    let sent: Vec<String> = requests(&gateway);
+    assert!(!sent.is_empty(), "the run reached no gateway");
+    assert!(
+        sent.iter().all(|body| {
+            let parsed: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+            parsed["model"] == "gpt-4o"
+        }),
+        "the request did not carry the model actually asked for: {sent:?}"
+    );
+    assert!(
+        sent.iter().all(|body| !body.contains("2027-01-14")),
+        "the retirement notice reached a request the planner reads: {sent:?}"
+    );
+}
+
 /// A file of recorded runs for `stats compare` (CLI-44): five workers take 60 minutes and 100,000
 /// tokens, twenty take 30 minutes and 150,000, and the rest each fail one condition of the issue.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -35002,6 +35474,427 @@ fn stats_compare_shows_the_speedup_and_token_ratio_and_lists_the_runs_it_left_ou
     assert_eq!(spending.records(), before, "a compare run changed a record");
 }
 
+/// The record of a swarm run, as the driver writes it (DELEGATE-64): `workers` delegates start at
+/// 60 s, each spends `each` tokens (three parts input to one part output) in a request at 120 s, and
+/// a request at 4,000 s, after any confirmation these tests give, spends 999,999 more. Delegate
+/// `skipped`, if any, has no request. The answer's text claims the milestone was reached.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn swarm_record(
+    spending: &Spending,
+    name: &str,
+    workers: u64,
+    each: u64,
+    skipped: Option<u64>,
+) -> PathBuf {
+    let mut lines =
+        vec![serde_json::json!({"v": 1, "kind": "workers", "at_ms": 60_000, "workers": workers})];
+    for n in 1..=workers {
+        let delegate = format!("d{n}");
+        lines.push(serde_json::json!({"v": 1, "kind": "delegate", "at_ms": 60_000 + n, "delegate": delegate,
+            "definition": "reader", "model": "m", "effort": null}));
+        if skipped == Some(n) {
+            continue;
+        }
+        for (at_ms, tokens) in [(120_000 + n, each), (4_000_000 + n, 999_999)] {
+            lines.push(
+                serde_json::json!({"v": 1, "kind": "request", "at_ms": at_ms, "delegate": delegate,
+                "round": 0, "provider": "p", "model": "m", "outcome": "answered", "tokens": tokens,
+                "input_tokens": tokens / 4 * 3, "output_tokens": tokens / 4}),
+            );
+        }
+    }
+    lines.push(serde_json::json!({"v": 1, "kind": "answer", "at_ms": 130_000, "delegate": "d1", "round": 0,
+        "label": "(U,priv)", "text": "All tests pass. The milestone was reached.", "reference": null, "calls": 0}));
+    let directory = spending.scratch.path.join("swarm-runs");
+    std::fs::create_dir_all(&directory).expect("create the records directory");
+    let file = directory.join(format!("{name}.jsonl"));
+    let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    std::fs::write(&file, text.join("\n") + "\n").expect("write the record");
+    file
+}
+
+/// `stats confirm` with the words every run of the comparison shares, at `seconds`.
+fn confirm_run(
+    spending: &Spending,
+    cwd: &Path,
+    record: &Path,
+    outcome: &str,
+    seconds: u64,
+) -> Output {
+    spending.stats(
+        cwd,
+        &[
+            "confirm",
+            &record.display().to_string(),
+            "--task",
+            "fix-build",
+            "--milestone",
+            "tests-pass",
+            "--revision",
+            "abc",
+            "--outcome",
+            outcome,
+            "--at",
+            &seconds.to_string(),
+        ],
+    )
+}
+
+/// CLI-44: two recorded runs the person confirmed read 2.00x faster and 1.50x the tokens for twenty
+/// workers against five, with the tokens counted only up to each confirmed time. A delegate with no
+/// request line keeps the run's timing and withholds its token ratio, and a record with no
+/// confirmation beside it is left out whatever its answer's text says.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_compare_reads_recorded_swarm_runs_the_person_confirmed() {
+    let spending = Spending::new("cli-running-stats-compare-recorded");
+    let one = spending.checkout("one");
+    let five = swarm_record(&spending, "five", 5, 20_000, None);
+    let twenty = swarm_record(&spending, "twenty", 20, 7_500, None);
+    let partial = swarm_record(&spending, "partial", 20, 7_500, Some(7));
+    let claims = swarm_record(&spending, "claims", 40, 100, None);
+    for (record, seconds) in [(&five, 3600), (&twenty, 1800), (&partial, 1800)] {
+        let output = confirm_run(&spending, &one, record, "finished", seconds);
+        assert!(output.status.success(), "{}", said(&output).1);
+    }
+    let names: Vec<String> = [&five, &twenty, &partial, &claims]
+        .iter()
+        .map(|record| record.display().to_string())
+        .collect();
+    let mut arguments = vec!["compare"];
+    arguments.extend(names.iter().map(String::as_str));
+    arguments.extend(["--baseline", "five"]);
+
+    let output = spending.stats(&one, &arguments);
+
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    let rows: Vec<Vec<&str>> = stdout
+        .lines()
+        .skip(3)
+        .take(3)
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            vec![
+                "five", "5", "60", "3600", "75000", "25000", "5/5", "1.00x", "1.00x"
+            ],
+            vec![
+                "twenty", "20", "60", "1800", "112500", "37500", "20/20", "2.00x", "1.50x"
+            ],
+            vec![
+                "partial", "20", "60", "1800", "-", "-", "19/20", "2.00x", "-"
+            ],
+        ],
+        "{stdout}"
+    );
+    let left_out = stdout
+        .split("Not compared:\n")
+        .nth(1)
+        .expect("a left-out list");
+    assert_eq!(
+        left_out, "claims: the milestone was not confirmed\n",
+        "{stdout}"
+    );
+}
+
+/// CLI-44: `stats confirm` writes the person's typed words, outcome and time beside the record and
+/// nothing from the record, leaves the record's bytes as they were, and refuses a word that is
+/// empty or holds a control character, a finished run with no time, and a file that is no record,
+/// each writing nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_confirm_writes_only_what_the_person_typed_beside_the_record() {
+    let spending = Spending::new("cli-running-stats-confirm");
+    let one = spending.checkout("one");
+    let record = swarm_record(&spending, "five", 5, 20_000, None);
+    let before = std::fs::read(&record).expect("read the record");
+    let sidecar = record.with_extension("confirm.json");
+    let named = record.display().to_string();
+    let not_a_record = spending.scratch.path.join("other.jsonl");
+    std::fs::write(&not_a_record, "{\"kind\":\"workers\"}\nnot json\n").expect("write");
+    let other = not_a_record.display().to_string();
+
+    for arguments in [
+        vec![
+            "confirm",
+            &named,
+            "--task",
+            "fix\u{1b}[2Jx",
+            "--milestone",
+            "m",
+            "--revision",
+            "r",
+            "--outcome",
+            "failed",
+        ],
+        vec![
+            "confirm",
+            &named,
+            "--task",
+            "",
+            "--milestone",
+            "m",
+            "--revision",
+            "r",
+            "--outcome",
+            "failed",
+        ],
+        vec![
+            "confirm",
+            &named,
+            "--task",
+            "t",
+            "--milestone",
+            "m",
+            "--revision",
+            "r",
+            "--outcome",
+            "finished",
+        ],
+        vec![
+            "confirm",
+            &other,
+            "--task",
+            "t",
+            "--milestone",
+            "m",
+            "--revision",
+            "r",
+            "--outcome",
+            "failed",
+        ],
+    ] {
+        let output = spending.stats(&one, &arguments);
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert_eq!(stdout, "", "{arguments:?}");
+        assert!(!sidecar.exists(), "{arguments:?} wrote a confirmation");
+    }
+    assert!(!not_a_record.with_extension("confirm.json").exists());
+
+    let output = confirm_run(&spending, &one, &record, "finished", 3600);
+
+    assert!(output.status.success(), "{}", said(&output).1);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&sidecar).expect("the sidecar"))
+            .expect("json");
+    assert_eq!(
+        written,
+        serde_json::json!({"task": "fix-build", "milestone": "tests-pass", "revision": "abc",
+            "outcome": "finished", "confirmed_ms": 3_600_000}),
+    );
+    assert_eq!(
+        std::fs::read(&record).expect("read the record"),
+        before,
+        "the record changed"
+    );
+}
+
+/// CLI-44: a time of zero seconds, or one whose milliseconds do not fit in a number, is refused for
+/// every outcome and writes nothing, so a `finished` run never has a confirmation with no time. The
+/// largest number of seconds that fits is written as typed.
+///
+/// Rejects: a time whose milliseconds overflow being written with no `confirmed_ms`, and a zero
+/// time being accepted for an outcome that does not need one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_confirm_refuses_a_time_of_zero_or_too_large_for_milliseconds() {
+    let spending = Spending::new("cli-running-stats-confirm-time");
+    let one = spending.checkout("one");
+    let record = swarm_record(&spending, "five", 5, 20_000, None);
+    let sidecar = record.with_extension("confirm.json");
+    let most_seconds = u64::MAX / 1000;
+
+    for (outcome, seconds) in [
+        ("finished", most_seconds + 1),
+        ("failed", most_seconds + 1),
+        ("failed", 0),
+    ] {
+        let output = confirm_run(&spending, &one, &record, outcome, seconds);
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{outcome} {seconds}: {stderr}"
+        );
+        assert_eq!(stdout, "", "{outcome} {seconds}");
+        assert!(
+            stderr.starts_with("BB1002: "),
+            "{outcome} {seconds}: {stderr}"
+        );
+        assert!(
+            !sidecar.exists(),
+            "{outcome} {seconds} wrote a confirmation"
+        );
+    }
+
+    let output = confirm_run(&spending, &one, &record, "finished", most_seconds);
+
+    assert!(output.status.success(), "{}", said(&output).1);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&sidecar).expect("the sidecar"))
+            .expect("json");
+    assert_eq!(written["confirmed_ms"], most_seconds * 1000);
+}
+
+/// CLI-44: a run's id, as it is named in the swarm-runs directory of the state directory, stands for
+/// its record in `confirm` and in `compare`, and a file of that name in the directory the command
+/// runs in is the one the word names, which here is no record, so nothing is written and nothing is
+/// compared.
+///
+/// Rejects: an id that is never looked up in swarm-runs, and an id that is looked up before a file
+/// of that name in the working directory.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_confirm_and_compare_take_a_run_by_the_id_that_names_it_in_swarm_runs() {
+    let spending = Spending::new("cli-running-stats-ids");
+    let one = spending.checkout("one");
+    let state = spending.scratch.path.display().to_string();
+    let (five_id, twenty_id) = ("1766500000-0a5", "1766500001-0b6");
+    let five = swarm_record(&spending, five_id, 5, 20_000, None);
+    let twenty = swarm_record(&spending, twenty_id, 20, 7_500, None);
+    let stats = |arguments: &[&str]| {
+        let mut all = vec!["stats"];
+        all.extend_from_slice(arguments);
+        bravebot_started_in(
+            &spending.scratch.path,
+            &one,
+            &[("BRAVEBOT_HOME", &state)],
+            &all,
+        )
+    };
+    let confirm = |id: &str, seconds: &str| {
+        stats(&[
+            "confirm",
+            id,
+            "--task",
+            "fix-build",
+            "--milestone",
+            "tests-pass",
+            "--revision",
+            "abc",
+            "--outcome",
+            "finished",
+            "--at",
+            seconds,
+        ])
+    };
+
+    for (id, seconds) in [(five_id, "3600"), (twenty_id, "1800")] {
+        let output = confirm(id, seconds);
+        assert!(output.status.success(), "{}", said(&output).1);
+    }
+    let sidecar = five.with_extension("confirm.json");
+    assert!(sidecar.exists(), "no confirmation beside the record");
+    assert!(twenty.with_extension("confirm.json").exists());
+    let compared = stats(&["compare", five_id, twenty_id, "--baseline", five_id]);
+
+    let (stdout, stderr) = said(&compared);
+    assert!(compared.status.success(), "{stderr}");
+    let rows: Vec<Vec<&str>> = stdout
+        .lines()
+        .skip(3)
+        .take(2)
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            vec![
+                five_id, "5", "60", "3600", "75000", "25000", "5/5", "1.00x", "1.00x"
+            ],
+            vec![
+                twenty_id, "20", "60", "1800", "112500", "37500", "20/20", "2.00x", "1.50x"
+            ],
+        ],
+        "{stdout}"
+    );
+
+    let before = std::fs::read(&sidecar).expect("the sidecar");
+    std::fs::write(one.join(five_id), "not a record\n").expect("write a file named like the id");
+    for output in [
+        confirm(five_id, "60"),
+        stats(&["compare", five_id, twenty_id, "--baseline", five_id]),
+    ] {
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert_eq!(stdout, "");
+    }
+    let (_, refusal) = said(&stats(&[
+        "compare",
+        five_id,
+        twenty_id,
+        "--baseline",
+        five_id,
+    ]));
+    assert!(
+        refusal.contains("is not the record of a swarm run"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("records cannot be mixed with a file of runs"),
+        "{refusal}"
+    );
+    assert_eq!(
+        std::fs::read(&sidecar).expect("the sidecar"),
+        before,
+        "the record in swarm-runs was confirmed through a file that only had its name"
+    );
+}
+
+/// CLI-44: a confirmation beside a record that is not a confirmation, one of another shape and one
+/// longer than 8 MiB are each refused with the argument status and print no figures, and are not
+/// taken for a record the person has not confirmed.
+///
+/// Rejects: a confirmation that cannot be read being left out as unconfirmed, which draws a table
+/// and succeeds, and a bound on the confirmation's size that is dropped.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_compare_refuses_a_confirmation_it_cannot_read_and_prints_no_figures() {
+    let spending = Spending::new("cli-running-stats-compare-confirmation");
+    let one = spending.checkout("one");
+    let record = swarm_record(&spending, "five", 5, 20_000, None);
+    let named = record.display().to_string();
+    let sidecar = record.with_extension("confirm.json");
+    let output = confirm_run(&spending, &one, &record, "finished", 3600);
+    assert!(output.status.success(), "{}", said(&output).1);
+    let valid = std::fs::read_to_string(&sidecar).expect("the sidecar");
+    let compare = || spending.stats(&one, &["compare", &named, "--baseline", "five"]);
+    let output = compare();
+    assert!(output.status.success(), "{}", said(&output).1);
+
+    let mut too_big = valid.clone();
+    too_big.push_str(&" ".repeat(8 * 1024 * 1024 + 1 - valid.len()));
+    for garbled in [
+        "not json".to_string(),
+        r#"{"task":"fix-build"}"#.to_string(),
+        too_big,
+    ] {
+        std::fs::write(&sidecar, &garbled).expect("write the confirmation");
+
+        let output = compare();
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{} bytes: {stderr}",
+            garbled.len()
+        );
+        assert_eq!(stdout, "", "{} bytes", garbled.len());
+        assert!(
+            stderr.starts_with("BB1002: ") && stderr.contains("confirmation beside one"),
+            "{} bytes: {stderr}",
+            garbled.len()
+        );
+    }
+}
+
 /// CLI-44: a baseline the file does not hold, a file that is not a list of runs, a missing file and
 /// a muddled command line are each refused with the argument status and print no figures.
 #[test]
@@ -35041,5 +35934,142 @@ fn stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures() {
         assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
         assert_eq!(stdout, "", "{arguments:?}");
         assert!(stderr.starts_with("BB1002: "), "{arguments:?}: {stderr}");
+    }
+}
+
+/// CLI-44: `stats confirm` with no record confirms the latest record in the swarm-runs directory,
+/// the greatest `<seconds>-<hex>` name with the seconds compared as numbers, writes the
+/// confirmation beside it alone and prints the id it used. A confirmation file in the directory is
+/// not a record.
+///
+/// Rejects: taking the oldest record, taking the first entry the directory lists, comparing the
+/// names as text (`9-ff` is after `1766500000-0a5` as text and before it as a number), counting a
+/// `.confirm.json` file as a record, and confirming without printing which run it was.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_confirm_with_no_record_confirms_the_latest_and_says_which() {
+    let spending = Spending::new("cli-running-stats-confirm-latest");
+    let one = spending.checkout("one");
+    let (older_id, newer_id) = ("9-ff", "1766500000-0a5");
+    let older = swarm_record(&spending, older_id, 5, 20_000, None);
+    let newer = swarm_record(&spending, newer_id, 20, 7_500, None);
+    let stray = older.with_file_name("1766500009-0d8.confirm.json");
+    std::fs::write(&stray, "{}").expect("write a confirmation with no record");
+    let before = std::fs::read(&older).expect("read the older record");
+
+    let state = spending.scratch.path.display().to_string();
+    let output = bravebot_started_in(
+        &spending.scratch.path,
+        &one,
+        &[("BRAVEBOT_HOME", &state)],
+        &[
+            "stats",
+            "confirm",
+            "--task",
+            "fix-build",
+            "--milestone",
+            "tests-pass",
+            "--revision",
+            "abc",
+            "--outcome",
+            "finished",
+            "--at",
+            "1800",
+        ],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert!(output.status.success(), "{stderr}");
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(newer.with_extension("confirm.json")).expect("the sidecar"),
+    )
+    .expect("json");
+    assert_eq!(
+        written,
+        serde_json::json!({"task": "fix-build", "milestone": "tests-pass", "revision": "abc",
+            "outcome": "finished", "confirmed_ms": 1_800_000}),
+    );
+    assert!(
+        !older.with_extension("confirm.json").exists(),
+        "the older record was confirmed"
+    );
+    assert_eq!(std::fs::read(&older).expect("read the record"), before);
+    assert_eq!(std::fs::read_to_string(&stray).expect("the stray"), "{}");
+    assert!(
+        stdout.contains(newer_id),
+        "the id was not printed: {stdout}"
+    );
+    assert!(!stdout.contains(older_id), "{stdout}");
+}
+
+/// CLI-44: `stats confirm` with no record is refused with the argument status, writes nothing and
+/// prints the refusal where the swarm-runs directory is absent, is empty or holds only a
+/// confirmation file.
+///
+/// Rejects: creating the directory or a confirmation when there is no record, counting a
+/// `.confirm.json` file as a record, and succeeding with nothing confirmed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn stats_confirm_with_no_record_and_no_swarm_run_is_refused_and_writes_nothing() {
+    let spending = Spending::new("cli-running-stats-confirm-none");
+    let one = spending.checkout("one");
+    let directory = spending.scratch.path.join("swarm-runs");
+    let state = spending.scratch.path.display().to_string();
+    let confirm = || {
+        bravebot_started_in(
+            &spending.scratch.path,
+            &one,
+            &[("BRAVEBOT_HOME", &state)],
+            &[
+                "stats",
+                "confirm",
+                "--task",
+                "fix-build",
+                "--milestone",
+                "tests-pass",
+                "--revision",
+                "abc",
+                "--outcome",
+                "failed",
+            ],
+        )
+    };
+    let names = || -> Vec<String> {
+        std::fs::read_dir(&directory)
+            .map(|entries| {
+                entries
+                    .map(|entry| {
+                        entry
+                            .expect("an entry")
+                            .file_name()
+                            .to_string_lossy()
+                            .into()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    for held in [None, Some(false), Some(true)] {
+        if let Some(stray) = held {
+            std::fs::create_dir_all(&directory).expect("create the directory");
+            if stray {
+                std::fs::write(directory.join("1766500000-0a5.confirm.json"), "{}")
+                    .expect("write a confirmation");
+            }
+        }
+        let before = names();
+
+        let output = confirm();
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{held:?}: {stderr}");
+        assert_eq!(stdout, "", "{held:?}");
+        assert!(
+            stderr.starts_with("BB1002: ") && stderr.contains("no record of a swarm run"),
+            "{held:?}: {stderr}"
+        );
+        assert_eq!(names(), before, "{held:?} wrote a file");
+        assert_eq!(directory.exists(), held.is_some(), "{held:?}");
     }
 }

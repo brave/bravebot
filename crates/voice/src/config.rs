@@ -1,6 +1,7 @@
 //! Voice-to-voice configuration and credential resolution.
 
 use bravebot_config::provider::Credential;
+use bravebot_config::voice::VoiceSettings;
 use bravebot_config::{Config, Secret};
 use bravebot_core::url::{host_of, socket_of};
 use std::fmt;
@@ -29,6 +30,113 @@ pub const DEFAULT_OPENAI_VOICE: &str = "alloy";
 /// Default OpenAI input audio transcription model.
 pub const DEFAULT_TRANSCRIPTION_MODEL: &str = "gpt-4o-mini-transcribe";
 
+/// The noise reduction the service applies to the microphone audio before it detects speech and
+/// transcribes it, which keeps the assistant's own voice, played by the speakers and picked up by
+/// the microphone, from being heard as the person speaking.
+///
+/// Self-interruption is handled by two settings. `noiseReduction` is on by default, `near_field`,
+/// and `halfDuplex` is off by default. Half duplex stops sending the microphone while the assistant
+/// speaks, which ends the echo for speakers without headphones and also ends interrupting the
+/// assistant by voice, so a person turns it on in the `voice` block of their settings file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoiseReduction {
+    /// Filtering for a microphone close to the mouth, such as a headset. The default.
+    NearField,
+    /// Filtering for a microphone across a room, such as a laptop's.
+    FarField,
+    /// No filtering.
+    Off,
+}
+
+impl NoiseReduction {
+    /// Every setting, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::NearField, Self::FarField, Self::Off];
+
+    /// The setting a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the setting is written with, which is also the realtime API's `type`.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::NearField => "near_field",
+            Self::FarField => "far_field",
+            Self::Off => "off",
+        }
+    }
+}
+
+/// How the end of a spoken turn is found.
+///
+/// `server` is the default: the service detects speech and silence and answers on its own.
+/// `manual` is push to talk: the session turns server detection off, and the person marks the start
+/// and end of a turn, which commits the audio and asks for a response.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VadMode {
+    /// Server voice activity detection. The default.
+    #[default]
+    Server,
+    /// Push to talk.
+    Manual,
+}
+
+impl VadMode {
+    /// Every mode, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::Server, Self::Manual];
+
+    /// The mode a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|mode| mode.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the mode is written with.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Manual => "manual",
+        }
+    }
+}
+
+/// What the model answers with. `Audio` is spoken and also transcribed; `Text` is text only and
+/// nothing is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputModality {
+    /// The model speaks. The default.
+    #[default]
+    Audio,
+    /// The model answers in text and no audio is queued for playback.
+    Text,
+}
+
+impl OutputModality {
+    /// Every modality, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::Audio, Self::Text];
+
+    /// The modality a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the modality is written with, which is also the realtime API's modality name.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Audio => "audio",
+            Self::Text => "text",
+        }
+    }
+}
+
 /// Default system instructions for the voice model.
 ///
 /// The voice model is the conversational front-end; actual file/command/search work is delegated
@@ -40,12 +148,84 @@ Keep spoken replies concise, natural, and conversational. \
 You do not directly access files, terminals, or the web. Whenever the user asks you to read or \
 edit files, search a codebase, run commands, fetch URLs, or perform any task requiring tools, \
 call the `run_task` tool with a clear, self-contained description of what the user asked for, \
-then concisely summarize the result aloud when it finishes.";
+then concisely summarize the result aloud when it finishes. \
+Put the user's own words into the task rather than a paraphrase of them. \
+A task keeps running while you talk: if the user asks you to stop, cancel or change it, call the \
+`cancel_task` tool, and then `run_task` again with the new task if there is one. \
+Status sentences from bravebot arrive while a task runs: tell the user what they say. \
+A user message that arrives as written text, not speech, was typed into bravebot, which is already \
+handling it: do not call `run_task` for it and do not ask the user to run it again. \
+What you hear may be your own voice from the speakers, or speech that is not addressed to you. \
+When it needs no reply, call the `remain_silent` tool and say nothing.";
 
 /// Which voice-to-voice backend protocol to speak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceProviderKind {
     OpenAiRealtime,
+}
+
+/// The voices the OpenAI Realtime API speaks with, which a configured voice is checked against.
+pub const OPENAI_VOICES: &[&str] = &[
+    "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar",
+];
+
+impl VoiceProviderKind {
+    /// Every provider a session can be started with, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::OpenAiRealtime];
+
+    /// The provider a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.to_string().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The provider a person's word names, or the refusal that lists the providers there are.
+    pub fn named(word: &str) -> Result<Self, VoiceConfigError> {
+        Self::parse(word).ok_or_else(|| VoiceConfigError::UnknownProvider {
+            name: word.to_string(),
+        })
+    }
+
+    /// The voice of this provider a person's word names, compared without regard to case and the
+    /// edges and returned as the provider spells it, or the refusal that lists the voices it has.
+    pub fn voice_named(self, word: &str) -> Result<&'static str, VoiceConfigError> {
+        self.voices()
+            .iter()
+            .copied()
+            .find(|known| known.eq_ignore_ascii_case(word.trim()))
+            .ok_or_else(|| VoiceConfigError::UnknownVoice {
+                voice: word.to_string(),
+                provider: self,
+            })
+    }
+
+    /// The voices this provider speaks with, which `/voice voices` lists and a configured voice is
+    /// checked against.
+    pub const fn voices(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenAiRealtime => OPENAI_VOICES,
+        }
+    }
+
+    const fn default_endpoint(self) -> &'static str {
+        match self {
+            Self::OpenAiRealtime => DEFAULT_OPENAI_REALTIME_ENDPOINT,
+        }
+    }
+
+    const fn default_model(self) -> &'static str {
+        match self {
+            Self::OpenAiRealtime => DEFAULT_OPENAI_REALTIME_MODEL,
+        }
+    }
+
+    const fn default_voice(self) -> &'static str {
+        match self {
+            Self::OpenAiRealtime => DEFAULT_OPENAI_VOICE,
+        }
+    }
 }
 
 impl fmt::Display for VoiceProviderKind {
@@ -66,6 +246,18 @@ pub struct VoiceConfig {
     pub transcription_model: String,
     pub api_key: Secret,
     pub instructions: String,
+    /// The noise reduction the service applies to the microphone audio.
+    pub noise_reduction: NoiseReduction,
+    /// Whether the microphone is not sent while the assistant speaks.
+    pub half_duplex: bool,
+    /// How the end of a spoken turn is found.
+    pub vad_mode: VadMode,
+    /// What the model answers with.
+    pub output_modality: OutputModality,
+    /// The microphone to open, as the person named it, or `None` for the system default.
+    pub input_device: Option<String>,
+    /// The speaker to open, as the person named it, or `None` for the system default.
+    pub output_device: Option<String>,
 }
 
 impl fmt::Debug for VoiceConfig {
@@ -76,6 +268,12 @@ impl fmt::Debug for VoiceConfig {
             .field("model", &self.model)
             .field("voice", &self.voice)
             .field("transcription_model", &self.transcription_model)
+            .field("noise_reduction", &self.noise_reduction)
+            .field("half_duplex", &self.half_duplex)
+            .field("vad_mode", &self.vad_mode)
+            .field("output_modality", &self.output_modality)
+            .field("input_device", &self.input_device)
+            .field("output_device", &self.output_device)
             .field("api_key", &"<redacted>")
             .finish()
     }
@@ -85,6 +283,27 @@ impl fmt::Debug for VoiceConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceConfigError {
     MissingApiKey,
+    /// The provider a setting, variable or choice named is not one a session can be started with.
+    UnknownProvider {
+        name: String,
+    },
+    /// The voice is not one the provider speaks with.
+    UnknownVoice {
+        voice: String,
+        provider: VoiceProviderKind,
+    },
+    /// The noise reduction is not one the realtime API takes.
+    UnknownNoiseReduction {
+        name: String,
+    },
+    /// The voice activity detection mode is not one a session can use.
+    UnknownVadMode {
+        name: String,
+    },
+    /// The output modality is not `audio` or `text`.
+    UnknownOutputModality {
+        name: String,
+    },
     /// The endpoint is for a host the key may not be sent to. Names the host and why, never a key.
     KeyHostRefused {
         host: String,
@@ -98,6 +317,49 @@ impl fmt::Display for VoiceConfigError {
             Self::MissingApiKey => f.write_str(
                 "no OpenAI API key found for voice mode (set OPENAI_API_KEY or configure the openai provider)",
             ),
+            Self::UnknownProvider { name } => {
+                let available: Vec<String> = VoiceProviderKind::ALL
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect();
+                write!(
+                    f,
+                    "unknown voice provider `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::UnknownVoice { voice, provider } => write!(
+                f,
+                "unknown voice `{voice}` for {provider} (available: {})",
+                provider.voices().join(", ")
+            ),
+            Self::UnknownNoiseReduction { name } => {
+                let available: Vec<&str> = NoiseReduction::ALL
+                    .iter()
+                    .map(|setting| setting.word())
+                    .collect();
+                write!(
+                    f,
+                    "unknown voice noise reduction `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::UnknownVadMode { name } => {
+                let available: Vec<&str> = VadMode::ALL.iter().map(|mode| mode.word()).collect();
+                write!(
+                    f,
+                    "unknown voice vad mode `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::UnknownOutputModality { name } => {
+                let available: Vec<&str> = OutputModality::ALL.iter().map(|m| m.word()).collect();
+                write!(
+                    f,
+                    "unknown voice output modality `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
             Self::KeyHostRefused { host, reason } => {
                 write!(f, "refusing to send an API key to {host}: {reason}")
             }
@@ -109,7 +371,8 @@ impl std::error::Error for VoiceConfigError {}
 
 /// Resolve voice configuration from `Config` and environment variables.
 ///
-/// Checks `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL`, and `BRAVEBOT_VOICE_NAME` overrides,
+/// Checks `BRAVEBOT_VOICE_PROVIDER`, `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL`, and
+/// `BRAVEBOT_VOICE_NAME` overrides,
 /// and resolves the API key from the configured `openai` provider block (env, stored gateway key,
 /// key file, or inline apiKey) before falling back to `OPENAI_API_KEY`. A key is only returned for
 /// an endpoint on the host it belongs to, so `BRAVEBOT_VOICE_ENDPOINT` cannot send either key to
@@ -118,31 +381,119 @@ pub fn resolve_voice_config(config: &Config) -> Result<VoiceConfig, VoiceConfigE
     resolve_voice_config_with(config, |name| std::env::var(name).ok())
 }
 
-/// Testable version of [`resolve_voice_config`] taking an explicit environment lookup.
+/// Testable version of [`resolve_voice_config`] taking an explicit environment lookup, with no
+/// `voice` settings and no choice made during the session.
 pub fn resolve_voice_config_with(
     config: &Config,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<VoiceConfig, VoiceConfigError> {
-    let endpoint = lookup("BRAVEBOT_VOICE_ENDPOINT")
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_OPENAI_REALTIME_ENDPOINT.to_string());
-    let model = lookup("BRAVEBOT_VOICE_MODEL")
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_OPENAI_REALTIME_MODEL.to_string());
-    let voice = lookup("BRAVEBOT_VOICE_NAME")
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_OPENAI_VOICE.to_string());
+    resolve_voice_config_in(
+        config,
+        &VoiceSettings::default(),
+        &VoiceSettings::default(),
+        lookup,
+    )
+}
+
+/// The provider the three sources name, strongest first as for [`resolve_voice_config_in`], or the
+/// default where none names one. A name that is not a provider is refused and never replaced by the
+/// default, since the default would send the key to a service the person did not choose.
+pub fn provider_in(
+    settings: &VoiceSettings,
+    chosen: &VoiceSettings,
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<VoiceProviderKind, VoiceConfigError> {
+    let named = chosen
+        .provider
+        .clone()
+        .or_else(|| lookup("BRAVEBOT_VOICE_PROVIDER").filter(|v| !v.trim().is_empty()))
+        .or_else(|| settings.provider.clone());
+    match named {
+        None => Ok(VoiceProviderKind::OpenAiRealtime),
+        Some(name) => VoiceProviderKind::named(&name),
+    }
+}
+
+/// Resolve voice configuration from three sources, strongest first: `chosen`, what the person set
+/// during this session; the environment, which wins over a file as it does for every other setting
+/// that has a variable; and `settings`, the `voice` block of the person's own settings files. A key
+/// none of them states takes the provider's default.
+///
+/// The provider decides the defaults and the voices a voice is checked against. The endpoint's
+/// host is checked for the key afterwards, whichever source named it.
+pub fn resolve_voice_config_in(
+    config: &Config,
+    settings: &VoiceSettings,
+    chosen: &VoiceSettings,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<VoiceConfig, VoiceConfigError> {
+    let provider = provider_in(settings, chosen, &lookup)?;
+    let pick = |chosen: &Option<String>, variable: &str, file: &Option<String>| {
+        chosen
+            .clone()
+            .or_else(|| lookup(variable).filter(|v| !v.trim().is_empty()))
+            .or_else(|| file.clone())
+    };
+    let endpoint = pick(
+        &chosen.endpoint,
+        "BRAVEBOT_VOICE_ENDPOINT",
+        &settings.endpoint,
+    )
+    .unwrap_or_else(|| provider.default_endpoint().to_string());
+    let model = pick(&chosen.model, "BRAVEBOT_VOICE_MODEL", &settings.model)
+        .unwrap_or_else(|| provider.default_model().to_string());
+    let voice = pick(&chosen.voice, "BRAVEBOT_VOICE_NAME", &settings.voice)
+        .unwrap_or_else(|| provider.default_voice().to_string());
+    let voice = provider.voice_named(&voice)?.to_string();
+    let noise_reduction = match chosen
+        .noise_reduction
+        .as_ref()
+        .or(settings.noise_reduction.as_ref())
+    {
+        None => NoiseReduction::NearField,
+        Some(name) => NoiseReduction::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownNoiseReduction { name: name.clone() })?,
+    };
+    let half_duplex = chosen.half_duplex.or(settings.half_duplex).unwrap_or(false);
+    let vad_mode = match chosen.vad_mode.as_ref().or(settings.vad_mode.as_ref()) {
+        None => VadMode::Server,
+        Some(name) => VadMode::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownVadMode { name: name.clone() })?,
+    };
+    let output_modality = match chosen
+        .output_modality
+        .as_ref()
+        .or(settings.output_modality.as_ref())
+    {
+        None => OutputModality::Audio,
+        Some(name) => OutputModality::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownOutputModality { name: name.clone() })?,
+    };
+    let input_device = chosen
+        .input_device
+        .clone()
+        .or_else(|| settings.input_device.clone());
+    let output_device = chosen
+        .output_device
+        .clone()
+        .or_else(|| settings.output_device.clone());
 
     let api_key = resolve_openai_key(config, &lookup, &endpoint)?;
 
     Ok(VoiceConfig {
-        provider: VoiceProviderKind::OpenAiRealtime,
+        provider,
         endpoint,
         model,
         voice,
         transcription_model: DEFAULT_TRANSCRIPTION_MODEL.to_string(),
         api_key,
         instructions: DEFAULT_VOICE_INSTRUCTIONS.to_string(),
+        noise_reduction,
+        half_duplex,
+        vad_mode,
+        output_modality,
+        input_device,
+        output_device,
     })
 }
 
@@ -518,6 +869,288 @@ mod tests {
         assert_eq!(accepted.expose(), "sk-local");
         key_for_endpoint(loopback(), None, "ws://127.0.0.1:9001/v1/realtime").unwrap_err();
         key_for_endpoint(loopback(), None, "wss://127.0.0.1:9000/v1/realtime").unwrap_err();
+    }
+
+    fn settings(model: Option<&str>, voice: Option<&str>) -> VoiceSettings {
+        VoiceSettings {
+            model: model.map(str::to_string),
+            voice: voice.map(str::to_string),
+            ..VoiceSettings::default()
+        }
+    }
+
+    fn resolve_in(
+        file: &VoiceSettings,
+        chosen: &VoiceSettings,
+        environment: &[(&str, &str)],
+    ) -> Result<VoiceConfig, VoiceConfigError> {
+        let environment: Vec<(String, String)> = environment
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect();
+        resolve_voice_config_in(&empty_config(), file, chosen, |name| {
+            if name == "OPENAI_API_KEY" {
+                return Some("sk-test-123".to_string());
+            }
+            environment
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        })
+    }
+
+    /// A setting in the person's file is used where nothing stronger states the key, the
+    /// environment beats the file, and a choice made in the session beats both. Each key is ranked on
+    /// its own, so a choice for the voice leaves the file's model in force. The regression it
+    /// rejects is a resolver that reads one source for every key, or ranks the file above the
+    /// environment.
+    #[test]
+    fn a_session_choice_beats_the_environment_which_beats_the_file_key_by_key() {
+        let file = settings(Some("file-model"), Some("coral"));
+        let none = VoiceSettings::default();
+
+        let from_file = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(from_file.model, "file-model");
+        assert_eq!(from_file.voice, "coral");
+
+        let from_env = resolve_in(
+            &file,
+            &none,
+            &[
+                ("BRAVEBOT_VOICE_MODEL", "env-model"),
+                ("BRAVEBOT_VOICE_NAME", "ash"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(from_env.model, "env-model");
+        assert_eq!(from_env.voice, "ash");
+
+        let chosen = settings(None, Some("verse"));
+        let from_choice = resolve_in(
+            &file,
+            &chosen,
+            &[
+                ("BRAVEBOT_VOICE_MODEL", "env-model"),
+                ("BRAVEBOT_VOICE_NAME", "ash"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(from_choice.voice, "verse");
+        assert_eq!(from_choice.model, "env-model", "the choice named no model");
+
+        let defaults = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(defaults.model, DEFAULT_OPENAI_REALTIME_MODEL);
+        assert_eq!(defaults.voice, DEFAULT_OPENAI_VOICE);
+        assert_eq!(defaults.endpoint, DEFAULT_OPENAI_REALTIME_ENDPOINT);
+    }
+
+    /// The endpoint a file names is held to the same host check as one the environment names, so a
+    /// settings file cannot send the key to a host it does not belong to.
+    #[test]
+    fn an_endpoint_from_the_settings_file_is_refused_for_another_host() {
+        let file = VoiceSettings {
+            endpoint: Some("wss://evil.example/v1/realtime".to_string()),
+            ..VoiceSettings::default()
+        };
+        let host = refused_host(resolve_in(&file, &VoiceSettings::default(), &[]));
+        assert_eq!(host, "evil.example");
+    }
+
+    /// A voice the provider does not speak with is refused before a connection, naming the voice
+    /// and what is available, whichever source stated it, and a known voice is accepted in any case
+    /// and spelled as the provider spells it.
+    #[test]
+    fn a_voice_the_provider_does_not_have_is_refused_with_the_list() {
+        let none = VoiceSettings::default();
+        for (file, chosen, env) in [
+            (settings(None, Some("nobody")), none.clone(), vec![]),
+            (none.clone(), settings(None, Some("nobody")), vec![]),
+            (
+                none.clone(),
+                none.clone(),
+                vec![("BRAVEBOT_VOICE_NAME", "nobody")],
+            ),
+        ] {
+            let err = resolve_in(&file, &chosen, &env).unwrap_err();
+            assert!(
+                matches!(&err, VoiceConfigError::UnknownVoice { voice, .. } if voice == "nobody"),
+                "{err}"
+            );
+            let shown = err.to_string();
+            assert!(
+                shown.contains("nobody") && shown.contains("marin"),
+                "{shown}"
+            );
+        }
+        let known = resolve_in(&settings(None, Some(" MARIN ")), &none, &[]).unwrap();
+        assert_eq!(known.voice, "marin");
+    }
+
+    /// A provider the build cannot speak is refused by name with the ones it can, from each source,
+    /// and the one it can is accepted in any case. The regression it rejects is an unknown word
+    /// that falls back to OpenAI, which sends the key to a service the person did not choose.
+    #[test]
+    fn an_unknown_provider_is_refused_and_a_known_one_is_chosen() {
+        let none = VoiceSettings::default();
+        let named = |name: &str| VoiceSettings {
+            provider: Some(name.to_string()),
+            ..VoiceSettings::default()
+        };
+        for (file, chosen, env) in [
+            (named("gemini-live"), none.clone(), vec![]),
+            (none.clone(), named("gemini-live"), vec![]),
+            (
+                none.clone(),
+                none.clone(),
+                vec![("BRAVEBOT_VOICE_PROVIDER", "gemini-live")],
+            ),
+        ] {
+            let err = resolve_in(&file, &chosen, &env).unwrap_err();
+            assert_eq!(
+                err,
+                VoiceConfigError::UnknownProvider {
+                    name: "gemini-live".to_string()
+                }
+            );
+            assert!(err.to_string().contains("openai-realtime"), "{err}");
+        }
+        let chosen = resolve_in(&named("OpenAI-Realtime"), &none, &[]).unwrap();
+        assert_eq!(chosen.provider, VoiceProviderKind::OpenAiRealtime);
+    }
+
+    /// With no source stating it, the turn mode is server detection. A file or session choice of
+    /// `manual` selects push to talk, a session choice beats the file, and any other word is refused
+    /// by name with the ones there are.
+    ///
+    /// Rejects a default of push to talk, and a misspelling that falls back to server detection.
+    #[test]
+    fn vad_mode_defaults_to_server_and_is_checked() {
+        let none = VoiceSettings::default();
+        assert_eq!(
+            resolve_in(&none, &none, &[]).unwrap().vad_mode,
+            VadMode::Server
+        );
+        let with = |word: &str| VoiceSettings {
+            vad_mode: Some(word.to_string()),
+            ..VoiceSettings::default()
+        };
+        let file = resolve_in(&with(" Manual "), &none, &[]).unwrap();
+        assert_eq!(file.vad_mode, VadMode::Manual);
+        let chosen = resolve_in(&with("manual"), &with("server"), &[]).unwrap();
+        assert_eq!(chosen.vad_mode, VadMode::Server);
+        let err = resolve_in(&with("push"), &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownVadMode {
+                name: "push".to_string()
+            }
+        );
+        assert!(err.to_string().contains("server, manual"), "{err}");
+    }
+
+    /// Output modality defaults to audio, a session choice beats the file, and a word that is not
+    /// a modality is refused by name with the ones there are.
+    ///
+    /// Rejects a default of text (a silent assistant nobody asked for) and a misspelling that falls
+    /// back to audio and so ignores what the person wrote.
+    #[test]
+    fn output_modality_defaults_to_audio_and_a_choice_beats_the_file() {
+        let none = VoiceSettings::default();
+        let modality = |word: &str| VoiceSettings {
+            output_modality: Some(word.to_string()),
+            ..VoiceSettings::default()
+        };
+        assert_eq!(
+            resolve_in(&none, &none, &[]).unwrap().output_modality,
+            OutputModality::Audio
+        );
+        assert_eq!(
+            resolve_in(&modality(" TEXT "), &none, &[])
+                .unwrap()
+                .output_modality,
+            OutputModality::Text
+        );
+        assert_eq!(
+            resolve_in(&modality("text"), &modality("audio"), &[])
+                .unwrap()
+                .output_modality,
+            OutputModality::Audio
+        );
+        let err = resolve_in(&modality("speech"), &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownOutputModality {
+                name: "speech".to_string()
+            }
+        );
+        assert!(err.to_string().contains("audio, text"), "{err}");
+    }
+
+    /// With no source stating them, noise reduction is `near_field` and half duplex is off. A
+    /// session choice beats the environment-free file, and a word that is not a noise reduction is
+    /// refused by name with the ones there are.
+    ///
+    /// Rejects a default that gates the microphone (which ends interrupting by voice without the
+    /// person asking), one that sends no noise reduction, and a misspelling that falls back to a
+    /// default and so ignores what the person wrote.
+    #[test]
+    fn echo_settings_default_to_noise_reduction_on_and_half_duplex_off() {
+        let none = VoiceSettings::default();
+        let defaults = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(defaults.noise_reduction, NoiseReduction::NearField);
+        assert!(!defaults.half_duplex);
+
+        let file = VoiceSettings {
+            noise_reduction: Some("far_field".to_string()),
+            half_duplex: Some(true),
+            ..VoiceSettings::default()
+        };
+        let from_file = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(from_file.noise_reduction, NoiseReduction::FarField);
+        assert!(from_file.half_duplex);
+
+        let chosen = VoiceSettings {
+            noise_reduction: Some(" OFF ".to_string()),
+            half_duplex: Some(false),
+            ..VoiceSettings::default()
+        };
+        let from_choice = resolve_in(&file, &chosen, &[]).unwrap();
+        assert_eq!(from_choice.noise_reduction, NoiseReduction::Off);
+        assert!(!from_choice.half_duplex);
+
+        let typo = VoiceSettings {
+            noise_reduction: Some("near-field".to_string()),
+            ..VoiceSettings::default()
+        };
+        let err = resolve_in(&typo, &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownNoiseReduction {
+                name: "near-field".to_string()
+            }
+        );
+        assert!(err.to_string().contains("near_field"), "{err}");
+    }
+
+    /// With no source stating them, no device is chosen, so each side uses the system default. A
+    /// name in the file reaches the resolved configuration for its own side.
+    ///
+    /// Rejects a default that names a device, and one that swaps the two sides or drops a name.
+    #[test]
+    fn device_names_reach_the_configuration_for_their_own_side() {
+        let none = VoiceSettings::default();
+        let defaults = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(defaults.input_device, None);
+        assert_eq!(defaults.output_device, None);
+
+        let file = VoiceSettings {
+            input_device: Some("USB Mic".to_string()),
+            output_device: Some("Desk Speakers".to_string()),
+            ..VoiceSettings::default()
+        };
+        let named = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(named.input_device.as_deref(), Some("USB Mic"));
+        assert_eq!(named.output_device.as_deref(), Some("Desk Speakers"));
     }
 
     #[test]

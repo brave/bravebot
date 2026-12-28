@@ -2201,6 +2201,79 @@ mod tests {
         assert_eq!(entries, vec!["out.png"]);
     }
 
+    /// IMAGEGEN-7 on the path that writes in place: out.png has a hard link the lookup of its names
+    /// does not find, so the write goes in place (WRITE-10). A cancellation after the whole picture
+    /// is out leaves both names holding the old bytes, still one file, with no stage beside them. A
+    /// write that opens the file in place before the picture is complete leaves the whole new
+    /// picture there while the call reports that it was cancelled.
+    #[cfg(unix)]
+    #[test]
+    fn image_generate_cancelled_after_the_write_leaves_a_file_written_in_place_untouched() {
+        use std::os::unix::fs::MetadataExt;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nNEW_IMG");
+        let server = StubServer::start(vec![StubResponse::new(
+            200,
+            serde_json::json!({ "data": [{ "b64_json": b64 }] }).to_string(),
+        )]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("out.png");
+        std::fs::write(&dest, b"original-bytes").expect("seed");
+        std::fs::hard_link(&dest, dir.path().join("linked.png")).expect("hard link");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        workspace.stop_link_walks_after(0);
+        let config = config_with_openai_stub(&server.base_url, Some("k"));
+        let egress = bravebot_net::Egress::new();
+        let cancel = Cancel::new();
+        let cancel_after_write = cancel.clone();
+        AFTER_WRITE_HOOK.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || {
+                cancel_after_write.cancel();
+            }));
+        });
+        let harness = Harness {
+            workspace: &workspace,
+            config: &config,
+            egress: &egress,
+            cancel: &cancel,
+        };
+        let call = call_json(
+            "image_generate",
+            &serde_json::json!({ "path": "out.png", "prompt": "a cat", "why": "test" }),
+        );
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut confirmer = RecordingConfirmer::approving();
+
+        let out = harness.call(
+            &mut policy,
+            &mut confirmer,
+            Some("openai/gpt-image-1"),
+            &call,
+        );
+
+        let text = text_of(&mut policy, &out);
+        assert!(text.contains("cancelled"), "{text}");
+        for name in ["out.png", "linked.png"] {
+            assert_eq!(
+                std::fs::read(dir.path().join(name)).unwrap(),
+                b"original-bytes",
+                "{name} was changed by a call that was cancelled"
+            );
+        }
+        assert_eq!(
+            std::fs::metadata(&dest).unwrap().ino(),
+            std::fs::metadata(dir.path().join("linked.png"))
+                .unwrap()
+                .ino()
+        );
+        let mut entries: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read_dir")
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        entries.sort();
+        assert_eq!(entries, vec!["linked.png", "out.png"]);
+    }
+
     /// The credential (401, 403) and rate-limit (429) refusals have wording of their own, hide the
     /// upstream prose and leave the destination as it was. Rejects: handling either through the
     /// generic status arm, which says only "returned HTTP <status>".

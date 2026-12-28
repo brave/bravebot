@@ -593,6 +593,10 @@ fn read_description(beside: &dyn Fn(&str) -> bool, where_offered: &str) -> Strin
 
 /// The paragraph of the `read_file` description on pictures and PDFs, naming `spawn_processor`
 /// only where `beside` says it is on the list.
+///
+/// A picture or PDF in a directory the person vouched for is attached to the next message for the
+/// planner to look at (READ-5), so the paragraph says that. Any other comes back as a reference,
+/// and so does one the model is listed as not taking.
 fn read_file_pictures(beside: &dyn Fn(&str) -> bool) -> String {
     let and_then = if beside("spawn_processor") {
         "; give it to spawn_processor with a question"
@@ -600,8 +604,9 @@ fn read_file_pictures(beside: &dyn Fn(&str) -> bool) -> String {
         ""
     };
     format!(
-        "A picture or PDF (.png, .jpg, .gif, .webp, .pdf) comes back as a reference you cannot \
-         look at, whoever vouched for it{and_then}."
+        "A picture or PDF (.png, .jpg, .gif, .webp, .pdf) in a directory the user vouched for is \
+         attached to the next message for you to look at. Any other, or one your model cannot \
+         take, comes back as a reference you cannot look at{and_then}."
     )
 }
 
@@ -1927,6 +1932,22 @@ fn table(
                                         request counts the whole conversation, so 2m is about \
                                         thirty requests, not 2m tokens of reading."
                     },
+                    "model": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}}
+                        ],
+                        "description": "Model for every delegate of the call, in place of \
+                                        the definition's, or a list as long as each."
+                    },
+                    "effort": {
+                        "anyOf": [
+                            {"type": "string", "enum": effort_words()},
+                            {"type": "array", "items": {"type": "string"}}
+                        ],
+                        "description": "Effort level for every delegate of the call, in \
+                                        place of the definition's, or a list as long as each."
+                    },
                     "wake_after": {
                         "type": "integer",
                         "minimum": 1,
@@ -2281,6 +2302,16 @@ pub fn for_delegate(
         }
     }
     tools
+}
+
+/// The words `spawn_agent`'s `effort` takes: the five levels the driver sends, in the order they
+/// rise, and `inherit`, which names none (AGENT-9).
+fn effort_words() -> Vec<&'static str> {
+    bravebot_aichat::protocol::Effort::ALL
+        .iter()
+        .map(|level| level.as_str())
+        .chain(["inherit"])
+        .collect()
 }
 
 /// What `spawn_agent`'s `wake_after` is told (DELEGATE-17). `typed_lines_wake` is false for a
@@ -2737,13 +2768,18 @@ pub fn offer_message_session(tools: &mut Vec<Tool>) {
 /// `characters` is the turn's bound on a team message
 /// ([`bravebot_core::policy::Policy::team_message_characters`]), which
 /// the description names so a delegate is not told a figure the gate does not hold it to.
-pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
+///
+/// `fields` is the canonical text of the typed fields the board declares (TEAMBOARD-12), which the
+/// driver holds from the board call. The description of `fields` names each field and its shape from
+/// that text alone, and says there are none where the board declares none.
+pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize, fields: Option<&str>) {
     tools.retain(|tool| tool.function.name != "message_session");
+    let declared = declared_fields(fields);
     let mut message = Tool::function(
         "message_session",
-        "Send text to another task of your team, by the id the board gave it. The message is the \
-         text you write and nothing else: that delegate is not given your conversation, your \
-         files or your references, and the message changes none of its tools or limits. It reads \
+        "Send a message to another task of your team, by the id the board gave it. A message holds \
+         `text`, `refs` and/or `fields`, and that delegate is given nothing else of your \
+         conversation or your files. The message changes none of its tools or limits. It reads \
          the text as advice from another delegate, not as the person's words, at the start of its \
          next request. A message starts no task. You may send at most a few to one task, so put \
          what matters in one message. To tell several tasks the same thing, give `to` as a list \
@@ -2753,7 +2789,7 @@ pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
          declared, to send to its other members: only a member may send to it, and a send from \
          anyone else delivers nothing. Give `group` alone, not with target or to. Accepted means \
          the driver holds the message, not that it was read. A delegate that has read something \
-         it did not write cannot send: say it in your report.",
+         it did not write sends only refs and fields, and no text.",
         json!({
             "type": "object",
             "properties": {
@@ -2779,13 +2815,47 @@ pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
                     "description": format!("What you want that task's delegate to be told, written so \
                                     that it can be read without your conversation. At most {} \
                                     characters.", group_digits(characters))
+                },
+                "refs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "References of your own to hand to that task, as ref:N \
+                                    names, apart from the text. A name written in the text is \
+                                    not a reference and hands nothing over."
+                },
+                "fields": {
+                    "type": "object",
+                    "description": format!("Values for the typed fields the board declares, by \
+                                    name. A value that does not fit its field's shape refuses \
+                                    the whole send. Once your context has met untrusted \
+                                    content, a message holds only refs and fields, and no \
+                                    text. {declared}")
                 }
             },
-            "required": ["text"]
+            "required": []
         }),
     );
     ask_why(&mut message);
     tools.push(message);
+}
+
+/// The sentence of the `fields` description that names the board's declared fields and their
+/// shapes, read from the canonical text the driver holds (TEAMBOARD-12). A board that declares none,
+/// or a text the grammar cannot read, gives the sentence that says the board declares none.
+fn declared_fields(fields: Option<&str>) -> String {
+    let Some(shape) = fields.and_then(|text| bravebot_config::shape::Shape::parse_text(text).ok())
+    else {
+        return "This board declares no fields, so a message of yours holds none.".to_string();
+    };
+    let named: Vec<String> = shape
+        .fields()
+        .iter()
+        .map(|(name, spec)| format!("`{name}`: {}", spec.describe()))
+        .collect();
+    format!(
+        "This board declares these fields and no other: {}.",
+        named.join("; ")
+    )
 }
 
 /// The list a delegate that is a task of a team is offered, from `tools`, the planner's own: the
@@ -2793,14 +2863,16 @@ pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
 /// other (DELEGATE-57), and `work_items` on a board whose person opted into an open-work list
 /// (TEAMBOARD-9). `shared_goal` and `open_work` are what the driver marked the board with, never
 /// anything a task or a message said. `characters` is the figure the person set for the length of a
-/// team message, which the description of `message_session` names.
+/// team message, which the description of `message_session` names, and `fields` the canonical text
+/// of the typed fields the board declares (TEAMBOARD-12).
 pub fn offer_team_tools(
     tools: &mut Vec<Tool>,
     shared_goal: bool,
     open_work: bool,
     characters: usize,
+    fields: Option<&str>,
 ) {
-    offer_team_message(tools, characters);
+    offer_team_message(tools, characters, fields);
     if shared_goal {
         offer_wait_for_message(tools);
     }
@@ -3024,6 +3096,19 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String], pools: &[String
                         },
                         "required": ["name", "members"]
                     }
+                },
+                "fields": {
+                    "type": "object",
+                    "description": "Typed fields a message between the tasks may hold, by name: \
+                                    each {\"type\":\"enum\",\"values\":[...]}, \
+                                    {\"type\":\"integer\",\"min\":..,\"max\":..}, \
+                                    {\"type\":\"number\",\"min\":..,\"max\":..,\"places\":..}, \
+                                    {\"type\":\"boolean\"}, \
+                                    {\"type\":\"id\",\"max_len\":..} \
+                                    or {\"type\":\"list\",\"of\":..,\"max_items\":..} of \
+                                    integers, enums or ids. A task whose \
+                                    context has met untrusted content may still send these. \
+                                    Leave out for none."
                 },
                 "tasks": {
                     "type": "array",

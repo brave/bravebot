@@ -562,7 +562,8 @@ class Pipeline(unittest.TestCase):
             (lane,) = manifest["lanes"]
             self.assertEqual([len(p["candidates"]) for p in lane["reviewer_prompts"]], [15, 2])
             prompt = Path(lane["reviewer_prompts"][1]["prompt_file"]).read_text()
-        self.assertIn("never have untrusted content in their context", prompt)
+        self.assertIn("In a session with quarantine on, neither the driver nor the planner has untrusted content", " ".join(prompt.split()))
+        self.assertIn("unless the person turned it off before the session started", " ".join(prompt.split()))
         self.assertIn("**U16**", prompt)
         self.assertNotIn("**U15**", prompt)
         self.assertIn(lane["reviewer_prompts"][1]["results_file"], prompt)
@@ -1187,7 +1188,9 @@ class Prompts(unittest.TestCase):
         self.assertEqual(set(prompts), set(m.LANES))
         for lane, text in prompts.items():
             with self.subTest(lane=lane):
-                self.assertIn("never have untrusted content in their context", text)
+                flat = " ".join(text.split())
+                self.assertIn("In a session with quarantine on, neither the driver nor the planner has untrusted content", flat)
+                self.assertIn("unless the person turned it off before the session started", flat)
                 self.assertIn(m.QUESTION[lane], text)
                 self.assertIn(m.LANE_NOTES[lane], text)
                 self.assertIn(f"**{m.PREFIX[lane]}1**", text)
@@ -1660,7 +1663,8 @@ class ClaimCheck(unittest.TestCase):
         self.assertEqual(index["commit"], expected)
         self.assertTrue(moved)
         self.assertIn(f"commit `{expected}`", prompt)
-        self.assertIn("never have untrusted content", prompt)
+        self.assertIn("has untrusted content", " ".join(prompt.split()))
+        self.assertIn("In a session with quarantine on", " ".join(prompt.split()))
         self.assertIn("Do not edit any file", prompt)
         self.assertIn("written without a path", prompt)
         self.assertIn(f"`{slugs[0]}`", prompt)

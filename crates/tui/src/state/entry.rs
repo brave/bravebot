@@ -293,6 +293,10 @@ impl Delegate {
 }
 
 /// One entry in the transcript.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about how the entry was made, each read on its own"
+)]
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub speaker: Speaker,
@@ -364,6 +368,13 @@ pub struct Entry {
     /// words. An export says an answer or output was shown and how long it was, and not what it
     /// said (SESSION-17).
     pub displayed_only: bool,
+    /// Whether the voice session recorded this entry from audio: what the person said, or what the
+    /// voice model said aloud.
+    ///
+    /// Set by the code that records it from a voice event and never from the words. The summary of
+    /// a delegated task skips these entries, so a line spoken while the task ran is never handed
+    /// back as the planner's reply.
+    pub by_voice: bool,
     /// Why the planner made the call, for a [`Speaker::Tool`] entry read back off disk.
     ///
     /// A live call carries its reason on its [`Activity`]; a recalled one has no activity, and
@@ -392,6 +403,7 @@ impl Entry {
             delegate: None,
             answered_as: None,
             displayed_only: false,
+            by_voice: false,
             why: String::new(),
         }
     }
@@ -544,6 +556,12 @@ impl Entry {
     /// Say which definition answered, where a person addressed one.
     pub fn answered_as(mut self, name: Option<String>) -> Self {
         self.answered_as = name;
+        self
+    }
+
+    /// Mark the entry as recorded from the voice session's audio.
+    pub fn from_voice(mut self) -> Self {
+        self.by_voice = true;
         self
     }
 }

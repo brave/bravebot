@@ -6,6 +6,21 @@
 //! - macOS: CoreAudio `AudioToolbox` (`AudioQueueNewInput` / `AudioQueueNewOutput`)
 //! - Windows: Win32 `winmm` (`waveInOpen` / `waveOutOpen`)
 //! - Linux: runtime `dlopen("libasound.so.2")` ALSA PCM (no build-time `libasound2-dev`)
+//!
+//! The operating system converts between the device's own format and 24 kHz mono PCM16: AudioQueue
+//! converts for the format it is opened with, winmm's `WAVE_MAPPER` routes through the audio
+//! compression manager, and ALSA's `default` PCM is opened with `soft_resample` set. Those
+//! converters filter, which a linear interpolation written here would not, so this crate holds no
+//! conversion code. A device that cannot be opened at that format fails the open with an
+//! [`AudioError`], and the session ends through [`crate::VoiceEvent::AudioUnavailable`] instead of
+//! pretending to listen. A device that stops working after the open is reported through
+//! [`AudioIO::failure`]. The system default microphone and speaker are used unless the person
+//! names others with `voice.inputDevice` and `voice.outputDevice` ([`AudioDevices`], matched by
+//! [`crate::devices`]).
+//!
+//! Assistant audio goes through a [`crate::playback::PlaybackQueue`] that holds back the start of
+//! each stretch of audio until 100 ms of it is queued, so network jitter does not reach the
+//! speaker as gaps.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -16,16 +31,29 @@ pub const SAMPLE_RATE: u32 = 24_000;
 /// Cap on buffered captured audio (4 seconds at 24 kHz) to bound memory if the network stalls.
 pub(crate) const MAX_CAPTURE_SAMPLES: usize = (SAMPLE_RATE as usize) * 4;
 
-/// Cap on buffered playback audio (30 seconds at 24 kHz) to bound memory.
-pub(crate) const MAX_PLAYBACK_SAMPLES: usize = (SAMPLE_RATE as usize) * 30;
+/// Cap on buffered playback audio (5 minutes at 24 kHz) to bound memory. A reply that reaches it
+/// keeps its start and loses its end ([`crate::playback::PlaybackQueue`]).
+pub(crate) const MAX_PLAYBACK_SAMPLES: usize = (SAMPLE_RATE as usize) * 300;
 
 /// Errors initializing native audio devices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioError {
     NoInputDevice,
     NoOutputDevice,
+    /// The system audio library could not be loaded, so no device was looked for. Holds the
+    /// library's name and the loader's reason.
+    LibraryUnavailable(String),
+    /// A device that was open was removed, or kept failing.
+    DeviceLost(String),
+    /// The system does not allow this program to use the microphone. Holds what the person can do.
+    PermissionDenied(String),
+    /// Native audio is not implemented for this operating system.
+    Unsupported,
     Config(String),
     Stream(String),
+    /// The microphone or speaker the person named in the voice settings cannot be used: no device
+    /// has that name, or several do. Holds what to change.
+    ChosenDevice(String),
 }
 
 impl fmt::Display for AudioError {
@@ -33,13 +61,55 @@ impl fmt::Display for AudioError {
         match self {
             Self::NoInputDevice => f.write_str("no default microphone device found"),
             Self::NoOutputDevice => f.write_str("no default speaker device found"),
+            Self::LibraryUnavailable(msg) => {
+                write!(f, "the system audio library could not be loaded: {msg}")
+            }
+            Self::DeviceLost(msg) => write!(f, "the audio device stopped working: {msg}"),
+            Self::PermissionDenied(msg) => {
+                write!(f, "microphone access is not allowed: {msg}")
+            }
+            Self::Unsupported => f.write_str("native audio is not available on this platform"),
             Self::Config(msg) => write!(f, "audio device configuration failed: {msg}"),
             Self::Stream(msg) => write!(f, "audio stream failed: {msg}"),
+            Self::ChosenDevice(msg) => {
+                write!(
+                    f,
+                    "the device named in the voice settings cannot be used: {msg}"
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for AudioError {}
+
+/// Whether `T` is as wide as the `*mut c_void` that `dlsym` returns, which is what the ALSA loader
+/// copies into it. A type of another width is refused before the address is copied.
+///
+/// The Linux loader calls this. It is here, and not in `audio_linux`, so that a test on any host
+/// runs it.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) const fn is_function_pointer_sized<T>() -> bool {
+    std::mem::size_of::<T>() == std::mem::size_of::<*mut std::ffi::c_void>()
+}
+
+/// Keep the first failure for [`AudioIO::failure`].
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) fn record_failure(slot: &std::sync::Mutex<Option<AudioError>>, error: AudioError) {
+    if let Ok(mut held) = slot.lock() {
+        held.get_or_insert(error);
+    }
+}
+
+/// The devices a person asked for in the voice settings. A side left `None` uses the system
+/// default device, which is also what a name that is blank is read as.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AudioDevices {
+    /// `voice.inputDevice`: the microphone.
+    pub input: Option<String>,
+    /// `voice.outputDevice`: the speaker.
+    pub output: Option<String>,
+}
 
 /// Narrow interface for microphone input and speaker output at 24 kHz mono PCM16.
 pub trait AudioIO: Send {
@@ -50,136 +120,85 @@ pub trait AudioIO: Send {
     fn queue_playback(&mut self, samples: &[i16]);
 
     /// Immediately discard queued playback audio (used on barge-in when the user interrupts).
+    ///
+    /// Discards what the device holds as well as the software queue, so nothing already handed to
+    /// the device keeps playing.
     fn clear_playback(&mut self);
+
+    /// How many samples handed to [`AudioIO::queue_playback`] the speaker has not played yet: the
+    /// software queue and what the device still holds. A barge-in reads it before clearing to
+    /// learn how much of the reply the person heard.
+    fn pending_playback(&self) -> usize;
 
     /// Mute or unmute microphone capture.
     fn set_muted(&mut self, muted: bool);
-}
 
-/// Convert `f32` samples in `[-1.0, 1.0]` to `i16` PCM.
-pub fn f32_to_pcm16(sample: f32) -> i16 {
-    let clamped = sample.clamp(-1.0, 1.0);
-    if clamped >= 1.0 {
-        i16::MAX
-    } else if clamped <= -1.0 {
-        i16::MIN
-    } else {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "clamped is strictly in (-1.0, 1.0), so clamped * 32767.0 fits in i16"
-        )]
-        {
-            (clamped * 32767.0).round() as i16
-        }
+    /// The failure that stopped the device, if one did.
+    ///
+    /// A device that is gone, or keeps failing, captures nothing and plays nothing, which a caller
+    /// polling [`AudioIO::drain_mic`] cannot tell from silence. The session asks on every pass and
+    /// ends when this answers.
+    fn failure(&mut self) -> Option<AudioError> {
+        None
     }
-}
-
-/// Convert an `i16` PCM sample to `f32` in `[-1.0, 1.0]`.
-pub fn pcm16_to_f32(sample: i16) -> f32 {
-    f32::from(sample) / 32768.0
-}
-
-/// Downmix interleaved multi-channel `f32` frames to mono and linearly resample from `from_rate` to
-/// `to_rate`, returning `i16` PCM samples.
-pub fn downmix_and_resample_to_pcm16(
-    interleaved: &[f32],
-    channels: usize,
-    from_rate: u32,
-    to_rate: u32,
-) -> Vec<i16> {
-    if interleaved.is_empty() || channels == 0 || from_rate == 0 || to_rate == 0 {
-        return Vec::new();
-    }
-    let frame_count = interleaved.len() / channels;
-    if frame_count == 0 {
-        return Vec::new();
-    }
-
-    let mut mono = Vec::with_capacity(frame_count);
-    let inv_ch = 1.0 / (channels as f32);
-    for frame in interleaved.chunks_exact(channels) {
-        let sum: f32 = frame.iter().copied().sum();
-        mono.push(sum * inv_ch);
-    }
-
-    if from_rate == to_rate {
-        return mono.into_iter().map(f32_to_pcm16).collect();
-    }
-
-    let ratio = f64::from(from_rate) / f64::from(to_rate);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "frame_count and ratio are positive, and resampled index bounds are clamped to frame_count - 1"
-    )]
-    let out_len = (((frame_count as f64) / ratio).round() as usize).max(1);
-    let mut out = Vec::with_capacity(out_len);
-    for idx in 0..out_len {
-        let src_pos = (idx as f64) * ratio;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "src_pos is non-negative and i0 is clamped to frame_count - 1"
-        )]
-        let i0 = (src_pos.floor() as usize).min(frame_count - 1);
-        let i1 = (i0 + 1).min(frame_count - 1);
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "interpolation fraction is in [0.0, 1.0)"
-        )]
-        let frac = (src_pos - (i0 as f64)) as f32;
-        let sample = mono[i0] * (1.0 - frac) + mono[i1] * frac;
-        out.push(f32_to_pcm16(sample));
-    }
-    out
-}
-
-/// Linearly resample mono `i16` samples from `from_rate` to `to_rate`, returning `f32` mono.
-pub fn resample_pcm16_to_f32(samples: &[i16], from_rate: u32, to_rate: u32) -> Vec<f32> {
-    if samples.is_empty() || from_rate == 0 || to_rate == 0 {
-        return Vec::new();
-    }
-    if from_rate == to_rate {
-        return samples.iter().copied().map(pcm16_to_f32).collect();
-    }
-
-    let ratio = f64::from(from_rate) / f64::from(to_rate);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "samples.len() and ratio are positive, and resampled index bounds are clamped to samples.len() - 1"
-    )]
-    let out_len = (((samples.len() as f64) / ratio).round() as usize).max(1);
-    let mut out = Vec::with_capacity(out_len);
-    for idx in 0..out_len {
-        let src_pos = (idx as f64) * ratio;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "src_pos is non-negative and i0 is clamped to samples.len() - 1"
-        )]
-        let i0 = (src_pos.floor() as usize).min(samples.len() - 1);
-        let i1 = (i0 + 1).min(samples.len() - 1);
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "interpolation fraction is in [0.0, 1.0)"
-        )]
-        let frac = (src_pos - (i0 as f64)) as f32;
-        let s0 = pcm16_to_f32(samples[i0]);
-        let s1 = pcm16_to_f32(samples[i1]);
-        out.push(s0 * (1.0 - frac) + s1 * frac);
-    }
-    out
 }
 
 /// Native OS audio backend (CoreAudio on macOS, winmm on Windows, ALSA via dlopen on Linux).
 pub struct NativeAudio {
-    #[cfg(target_os = "macos")]
-    inner: crate::audio_macos::MacOsAudio,
-    #[cfg(target_os = "windows")]
-    inner: crate::audio_windows::WindowsAudio,
-    #[cfg(target_os = "linux")]
-    inner: crate::audio_linux::LinuxAudio,
+    inner: Backend,
+}
+
+#[cfg(target_os = "macos")]
+type Backend = crate::audio_macos::MacOsAudio;
+#[cfg(target_os = "windows")]
+type Backend = crate::audio_windows::WindowsAudio;
+#[cfg(target_os = "linux")]
+type Backend = crate::audio_linux::LinuxAudio;
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+type Backend = Unsupported;
+
+/// The backend of an operating system with none, so the crate builds there and every open fails
+/// with [`AudioError::Unsupported`]. It cannot be constructed.
+#[cfg(any(
+    test,
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux"))
+))]
+struct Unsupported(std::convert::Infallible);
+
+#[cfg(any(
+    test,
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux"))
+))]
+impl Unsupported {
+    fn open(_devices: &AudioDevices) -> Result<Self, AudioError> {
+        Err(AudioError::Unsupported)
+    }
+}
+
+#[cfg(any(
+    test,
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux"))
+))]
+impl AudioIO for Unsupported {
+    fn drain_mic(&mut self, _out: &mut Vec<i16>) {
+        match self.0 {}
+    }
+
+    fn queue_playback(&mut self, _samples: &[i16]) {
+        match self.0 {}
+    }
+
+    fn clear_playback(&mut self) {
+        match self.0 {}
+    }
+
+    fn pending_playback(&self) -> usize {
+        match self.0 {}
+    }
+
+    fn set_muted(&mut self, _muted: bool) {
+        match self.0 {}
+    }
 }
 
 /// Alias preserved for callers naming the native audio backend.
@@ -188,24 +207,16 @@ pub type CpalAudio = NativeAudio;
 impl NativeAudio {
     /// Open the system default microphone and speaker streams at 24 kHz mono PCM16.
     pub fn open() -> Result<Self, AudioError> {
-        #[cfg(target_os = "macos")]
-        {
-            Ok(Self {
-                inner: crate::audio_macos::MacOsAudio::open()?,
-            })
-        }
-        #[cfg(target_os = "windows")]
-        {
-            Ok(Self {
-                inner: crate::audio_windows::WindowsAudio::open()?,
-            })
-        }
-        #[cfg(target_os = "linux")]
-        {
-            Ok(Self {
-                inner: crate::audio_linux::LinuxAudio::open()?,
-            })
-        }
+        Self::open_with(&AudioDevices::default())
+    }
+
+    /// Open the microphone and speaker `devices` names, or the system default for a side it does
+    /// not name, at 24 kHz mono PCM16. A name no device has, or several have, is refused with
+    /// [`AudioError::ChosenDevice`] and the default device is not used in its place.
+    pub fn open_with(devices: &AudioDevices) -> Result<Self, AudioError> {
+        Ok(Self {
+            inner: Backend::open(devices)?,
+        })
     }
 }
 
@@ -222,18 +233,28 @@ impl AudioIO for NativeAudio {
         self.inner.clear_playback();
     }
 
+    fn pending_playback(&self) -> usize {
+        self.inner.pending_playback()
+    }
+
     fn set_muted(&mut self, muted: bool) {
         self.inner.set_muted(muted);
     }
+
+    fn failure(&mut self) -> Option<AudioError> {
+        self.inner.failure()
+    }
 }
 
-/// Headless in-memory [`AudioIO`] implementation for unit and integration tests.
+/// Headless in-memory [`AudioIO`] implementation for unit and integration tests. Its speaker
+/// plays nothing, so every sample queued since the last clear is still pending.
 #[derive(Debug, Default)]
 pub struct NullAudio {
     pub mic_queue: VecDeque<i16>,
     pub played: Vec<i16>,
     pub clear_count: usize,
     pub muted: bool,
+    pub pending: usize,
 }
 
 impl AudioIO for NullAudio {
@@ -247,10 +268,16 @@ impl AudioIO for NullAudio {
 
     fn queue_playback(&mut self, samples: &[i16]) {
         self.played.extend_from_slice(samples);
+        self.pending += samples.len();
     }
 
     fn clear_playback(&mut self) {
         self.clear_count += 1;
+        self.pending = 0;
+    }
+
+    fn pending_playback(&self) -> usize {
+        self.pending
     }
 
     fn set_muted(&mut self, muted: bool) {
@@ -265,21 +292,56 @@ impl AudioIO for NullAudio {
 mod tests {
     use super::*;
 
+    /// A missing library is not reported as missing hardware: the message names the library and
+    /// does not send the person to look for a microphone.
+    ///
+    /// Rejects: a message that hides the loader's reason or blames the microphone.
     #[test]
-    fn downmix_and_resample_48k_stereo_to_24k_mono() {
-        // 4 stereo frames at 48 kHz -> 2 mono frames at 24 kHz.
-        let stereo = [0.5_f32, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5, -0.5];
-        let pcm = downmix_and_resample_to_pcm16(&stereo, 2, 48_000, 24_000);
-        assert_eq!(pcm.len(), 2);
-        assert!(pcm[0] > 10_000);
-        assert!(pcm[1] < -10_000);
+    fn a_missing_audio_library_is_not_described_as_a_missing_microphone() {
+        let missing = AudioError::LibraryUnavailable("libasound.so.2: not found".to_string());
+        let message = missing.to_string();
+        assert!(message.contains("libasound.so.2: not found"), "{message}");
+        assert!(!message.contains("microphone"), "{message}");
+        assert_ne!(message, AudioError::NoInputDevice.to_string());
     }
 
+    /// A target with no backend answers an open with `Unsupported`, not with a device error.
+    ///
+    /// Rejects: an unsupported target that reports a missing device.
     #[test]
-    fn resample_24k_to_48k_doubles_length() {
-        let pcm = [0_i16, 16384, 32767, 0];
-        let resampled = resample_pcm16_to_f32(&pcm, 24_000, 48_000);
-        assert_eq!(resampled.len(), 8);
+    fn a_target_with_no_backend_refuses_the_open_as_unsupported() {
+        assert!(matches!(
+            Unsupported::open(&AudioDevices::default()),
+            Err(AudioError::Unsupported)
+        ));
+        assert!(
+            AudioError::Unsupported
+                .to_string()
+                .contains("not available on this platform")
+        );
+    }
+
+    /// The loader copies a symbol's address into `T` only where `T` is as wide as a function
+    /// pointer, so a narrower or a wider type is refused instead of read past its end or half
+    /// filled.
+    ///
+    /// Rejects: a check that is always true, one that accepts any `T` no wider than a pointer
+    /// (`u8`), and one that accepts any `T` no narrower than a pointer (two words).
+    #[test]
+    fn only_a_type_as_wide_as_a_function_pointer_may_hold_a_symbol_address() {
+        assert!(is_function_pointer_sized::<unsafe extern "C" fn()>());
+        assert!(is_function_pointer_sized::<
+            unsafe extern "C" fn(*mut u8, i32) -> i32,
+        >());
+        assert!(is_function_pointer_sized::<*mut std::ffi::c_void>());
+        assert!(!is_function_pointer_sized::<u8>());
+        assert!(!is_function_pointer_sized::<[usize; 2]>());
+    }
+
+    /// A device that does not override the hook never reports a failure.
+    #[test]
+    fn a_device_reports_no_failure_unless_it_overrides_the_hook() {
+        assert_eq!(NullAudio::default().failure(), None);
     }
 
     #[test]
@@ -293,7 +355,9 @@ mod tests {
 
         audio.queue_playback(&[1, 2, 3]);
         assert_eq!(audio.played, vec![1, 2, 3]);
+        assert_eq!(audio.pending_playback(), 3);
         audio.clear_playback();
         assert_eq!(audio.clear_count, 1);
+        assert_eq!(audio.pending_playback(), 0);
     }
 }

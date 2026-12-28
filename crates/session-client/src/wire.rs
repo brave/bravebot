@@ -343,6 +343,21 @@ pub fn decode_devices(value: &Value, place: &str) -> Result<Vec<String>, ClientE
         .collect()
 }
 
+/// What went past the ceiling, from a `session.suspended` event: the host's words for each, with
+/// anything that is not a name left out. Where the field cannot be read the list is empty, and the
+/// connection is stopped all the same.
+pub fn decode_widened(data: &Value) -> Vec<String> {
+    data.get("widened")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

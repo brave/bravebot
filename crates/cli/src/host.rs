@@ -1,5 +1,5 @@
 //! The process behind a background session, and the socket a terminal reaches it by (BG-1, BG-7,
-//! BG-9, BG-10).
+//! BG-9, BG-10, BG-19).
 //!
 //! The session in it is the session in lines ([`crate::plain`]) with its streams swapped: its
 //! prompts and its answers are read from a queue, and what it would write to a terminal is kept
@@ -307,6 +307,15 @@ impl Shared {
         if inner.attached.as_ref().is_some_and(|(held, _)| *held == id) {
             self.terminal_left(&mut inner);
         }
+    }
+
+    /// What is kept for a late terminal, for `logs` to print (BG-19).
+    ///
+    /// Reads the backlog and nothing else of `inner`: no attachment slot is taken, nobody is told
+    /// a terminal left, and the idle clock is not touched, so a reader like this starts nothing,
+    /// answers no held prompt and sends nothing to the session.
+    pub(crate) fn logs(&self) -> Vec<u8> {
+        self.locked().backlog.clone()
     }
 
     /// Say something to the attached terminal alone, and keep none of it.
@@ -742,6 +751,62 @@ pub(crate) fn last_line_before<S: Read + Waits>(
     line_before_without_restoring(from, deadline, &Instant::now, &std::thread::sleep)
 }
 
+/// Every byte a stream sends before it closes, which has to happen by `deadline`, however the
+/// bytes arrive (BG-19). Built the way [`line_before`] is, but for an answer with no line to look
+/// for: the close, not a newline, is what ends it, so `None` is the one outcome a caller reads as
+/// a failure and `Some` carries whatever had arrived, closed or not, when that happened.
+///
+/// The stream is read without waiting, pausing for at most what is left of the deadline, at most
+/// [`READ_PAUSE`], between reads, as [`line_before`] does, so a peer that sends a byte at a time
+/// gets no more time than one that sends nothing. A stream that cannot be made to return at once
+/// is an error and nothing is read. The caller is done with the stream once this returns, closed
+/// or not, so it is not put back to waiting, as [`last_line_before`] leaves it.
+#[cfg(unix)]
+pub(crate) fn bytes_before<S: Read + Waits>(
+    from: &mut std::io::BufReader<S>,
+    deadline: Instant,
+) -> std::io::Result<Option<Vec<u8>>> {
+    bytes_before_by(from, deadline, &Instant::now, &std::thread::sleep)
+}
+
+/// [`bytes_before`] with the clock it looks at given as `now` and the pause it takes as `pause`,
+/// so a test can move time by what a read or a pause takes and not by sleeping.
+#[cfg(unix)]
+fn bytes_before_by<S: Read + Waits>(
+    from: &mut std::io::BufReader<S>,
+    deadline: Instant,
+    now: &impl Fn() -> Instant,
+    pause: &impl Fn(Duration),
+) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::ErrorKind;
+    from.get_ref().set_polling(true)?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let left = deadline.saturating_duration_since(now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        match from.read(&mut chunk) {
+            Ok(0) => return Ok(Some(bytes)),
+            Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                // The read took time, so the budget is taken again and not from before it.
+                let left = deadline.saturating_duration_since(now());
+                if left.is_zero() {
+                    return Ok(None);
+                }
+                pause(left.min(READ_PAUSE));
+            }
+            Err(err) if err.kind() == ErrorKind::TimedOut => return Ok(None),
+            // The stream ended in a way that is not a clean close: what arrived already is all
+            // there is going to be.
+            Err(_) => return Ok(Some(bytes)),
+        }
+    }
+}
+
 /// The part of [`line_before_by`] before the stream is put back to waiting.
 #[cfg(unix)]
 fn line_before_without_restoring<S: Read + Waits>(
@@ -1024,7 +1089,9 @@ mod socket {
 
     /// One client: it sends the secret of the session, and then says `reply` and sends a line, says
     /// `message` and sends three (the sender's id, the word its label was sent as and the text on
-    /// one line), or says `attach` and talks until it goes.
+    /// one line), says `attach` and talks until it goes, or says `logs` and is given `ok` followed
+    /// by what is kept, with the connection closed after (BG-19). A `logs` client is never read
+    /// again: no line of its own, however it sends it, is taken as a reply, a message or an attach.
     ///
     /// A client whose first line is not the secret is closed without an answer, before anything it
     /// sends is read as a request or an attach is registered for it (BG-15). The mode of the
@@ -1113,6 +1180,17 @@ mod socket {
                     }
                 }
                 shared.detach(connection);
+            }
+            Some("logs") => {
+                // Only the backlog is read, and the connection ends right after: nothing further
+                // this client sends is read as a line, a reply or an attach (BG-19).
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the connection ends right after, win or lose, and there is nothing left to report a write failing to"
+                )]
+                let _ = to
+                    .write_all(b"ok\n")
+                    .and_then(|()| to.write_all(&shared.logs()));
             }
             _ => {}
         }

@@ -80,6 +80,10 @@ fun startSession(listener: ChatListener): Running? {
             presenter.get()?.readToEnd(request)
         }
 
+        override fun edited() {
+            presenter.get()?.edited()
+        }
+
         override suspend fun decide(request: ULong, approve: Boolean) {
             presenter.get()?.decide(request, approve)
             // The recording has one answer, so it plays the same lines whichever the person gives:

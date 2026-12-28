@@ -472,7 +472,18 @@ failure (`unavailable`, `refused`, `transport` and the rest); or it ended withou
 back, so its time and rounds are not known.
 
 ```
-ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds: it did not finish (unavailable)
+ok      delegate: d2: ended after 1559.0s and 37 of 120 rounds on claude-sonnet-4-5 at effort medium: it did not finish (unavailable)
+```
+
+A delegate that sent a request has its entry name, after its rounds, the model and effort level the
+driver resolved for its requests: `on claude-opus-4-1 at effort high`, with `the configured model`
+where it ran on the model the backend is configured with and `no effort level` where none was
+asked for. The driver writes these from the spec and the spawning turn's values, not from what the
+service answered. A delegate refused before its first request has neither named, and neither has
+one that ended without handing anything back.
+
+```
+ok      delegate: d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effort xhigh: it answered
 ```
 
 The cause comes from which way the result came back, the run's round count and the failure's
@@ -489,13 +500,16 @@ minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of its rounds. It is 
 that the delegate did not finish, except for a rate-limited, unavailable, transport or incomplete
 ending, which it is told by name and with the sentence that starting the same delegate again meets
 the same limit, silence or stop
-([BACKEND-37](backends.md#BACKEND-37), [DELEGATE-26](delegation.md#DELEGATE-26)).
+([BACKEND-37](backends.md#BACKEND-37), [DELEGATE-26](delegation.md#DELEGATE-26)), or for a refused
+answer (cause `answer-refused`), which it is told by the one fixed sentence of
+[DELEGATE-65](delegation.md#DELEGATE-65) with no byte of the answer.
 
 **Why.** Without it, a delegate that ran for 26 minutes and then did not finish leaves the reader of
 the trail unable to tell whether it ran out of rounds, lost its backend or was stopped. Each calls
 for a different response: raise the bound, retry, or nothing.
 
 `verified-by: bravebot_core::policy::a_delegates_end_is_recorded_with_its_time_its_rounds_and_why`
+`verified-by: bravebot_core::policy::a_delegates_end_names_the_model_and_effort_it_ran_on`
 `verified-by: bravebot_agent::turn::a_delegate_that_failed_leaves_its_fixed_cause_in_the_trail_and_none_of_the_reply`
 `verified-by: bravebot_agent::turn::a_delegate_that_reached_its_round_limit_says_so_in_the_trail_and_the_note`
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
@@ -798,7 +812,9 @@ and each character that draws as nothing spelled out as an escape, so a name wit
 stays on the entry's one line. The figures are the counts the request's own
 usage stated. A request that moved to the fallback model has its entry under the fallback's names,
 and the `model-fallback` entry of [BACKEND-53](backends.md#BACKEND-53) is written as before.
-A processor's call, a summary, a check and a delegate's requests write no such entry.
+A processor's call, a summary, a check and a delegate's requests write no such entry. A swarm run
+records each delegate's requests, with their usage, in its own file instead
+([DELEGATE-64](delegation.md#DELEGATE-64)).
 
 **Why.** The trail says where a turn moved and which model a processor asked for, and nothing in
 it says which service and model the tokens of the planner's rounds were charged to. Both names are
@@ -818,6 +834,8 @@ chosen by configuration and the figures are numbers, so the entry holds no conte
 - **A prompt sent with dropped pictures or PDFs is one `typed, with dropped files` span.** The
   line and the files go in one message, so the label says the bytes in it are not all typed.
 - **The view is of the planner's request, not of a delegate's, a summariser's or an advisor's.**
+  The trail has no entry for a delegate's request. A swarm run writes them to its own record
+  ([DELEGATE-64](delegation.md#DELEGATE-64)).
 - **A processor call refused for its model is not in the trail.** The refusal comes before the call
   becomes a request ([PROC-13](processors.md#PROC-13)) and reaches the person as a refusal of the
   call, not as a gate decision, so an account of where a file's contents were sent has to read the

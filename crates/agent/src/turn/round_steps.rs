@@ -37,6 +37,35 @@ use crate::tools;
 use crate::workspace::Workspace;
 use bravebot_aichat::{Completion, Subscription};
 
+/// What a round sends in place of a request where the run is a replay: the next answer recorded for
+/// this delegate, or the refusal where the record holds none, and `None` where the run is no replay
+/// and the request goes to its model as always (BRAVEBOT_SWARM_REPLAY).
+///
+/// The recorded answer is handed back as a completion carrying the transport's label, so the round
+/// adopts it through `adopt_model_output` as it does a real one and the kernel computes its label.
+/// The label the record stored first bounds the context that computation reads, so the answer is
+/// never labelled better than the recorded one was (LABEL-7).
+///
+/// Decided from the delegate's id and whether an answer is left, never from what an answer says.
+pub(crate) fn replayed_reply<S: Sink>(
+    record: Option<&crate::swarm_record::SwarmRecord>,
+    sent_to: &mut Option<(String, String)>,
+    policy: &mut Policy<'_, S>,
+    model: &str,
+) -> Result<Option<Completion>, TurnError> {
+    use crate::swarm_record::Replayed;
+    match crate::swarm_record::next_replayed(record, policy) {
+        Replayed::Off => Ok(None),
+        Replayed::Exhausted => Err(TurnError::Precommit(t!(swarm_replay_exhausted).to_string())),
+        Replayed::Unusable => Err(TurnError::Precommit(t!(swarm_replay_unusable).to_string())),
+        Replayed::Answer(recorded) => {
+            *sent_to = Some((recorded.provider.clone(), recorded.model.clone()));
+            policy.bound_replayed_answer_by(recorded.label);
+            Ok(Some(recorded.as_completion(model)))
+        }
+    }
+}
+
 /// What the person is told when a reply reached the output ceiling and the planner is asked again
 /// (TURN-7). A turn with no tools left is asked for a shorter answer rather than for the work, and
 /// a request sent at a lower effort level after a thinking stop names both levels.
@@ -494,6 +523,14 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
                 released.usage,
                 released.completed,
             );
+            crate::swarm_record::note_spend(
+                state.swarm_record.as_ref(),
+                policy,
+                state.steps,
+                crate::outcome::Purpose::Check,
+                released.usage,
+                released.completed,
+            );
             if released.stopped.is_some() {
                 stopped = released.stopped;
             }
@@ -610,6 +647,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
             }),
             Some(_) => None,
         },
+        state.swarm_record.as_ref(),
     )?;
     // The size the last reply reported is of the conversation before it was shortened. Kept, the
     // projection below would count a request that is no longer the one that will be sent. The
@@ -630,11 +668,45 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // the compaction, which spends tokens of its own (TURN-14).
     wrap_up_before_token_limit(task, state, policy, reporter, conversation);
 
+    // Again after the one the opening made: a compaction may have removed it, and a skill may have
+    // moved the turn to another model since.
+    state_the_model(config, task, state.turn_model.as_deref(), conversation);
+
     // Last, after every step above that can end the turn: a line taken here is in the request that
     // follows, and one taken before a stop or a failed summary would be recorded as delivered and
     // be in no request, and not returned to the person either (DELEGATE-52).
     super::take_guidance(task, conversation, policy.sink());
     Ok(())
+}
+
+/// Say which model the next request goes to, where the planner has not been told, or no longer
+/// holds the message that told it, or was last told of another (INSTR-9).
+///
+/// A change made with `/model` between turns, or by a skill's file in this one, leaves the earlier
+/// model's messages in the conversation, and the planner has no other way to learn that the ones
+/// above were not its own. Names come from the person's configuration, never a reply. Not for a
+/// delegate, whose conversation is its own and whose model its definition set.
+pub(super) fn state_the_model(
+    config: &Config,
+    task: &Task,
+    turn_model: Option<&str>,
+    conversation: &mut Conversation,
+) {
+    if task.delegate.is_some() {
+        return;
+    }
+    let request_name = turn_model.unwrap_or(&config.default_model);
+    let shown = config.model_display_name(request_name);
+    let said = match conversation.model_told() {
+        Some((told_request, told_shown)) if told_request != request_name => {
+            Some(crate::preamble::model_change_notice(told_shown, &shown))
+        }
+        Some(_) if conversation.states_the_model() => None,
+        _ => Some(crate::preamble::serving_model_note(&shown)),
+    };
+    if let Some(said) = said {
+        conversation.tell_model(said, request_name, &shown);
+    }
 }
 
 /// What `run_rounds` does next once a round's reply has been received and recovered.
@@ -678,19 +750,30 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
 ) -> Result<AfterReply, TurnError> {
     let Inputs { task, cancel, .. } = inputs;
     state.retries.asked_after_an_empty_reply = false;
+    state.retries.asked_after_a_reply_refused_it = false;
     // The backend carries no call out of a reply the ceiling stopped (BACKEND-42),
     // and one that did would be a call nobody finished writing.
     if completion.cut_off.is_some() {
         completion.calls.clear();
     }
-    state
-        .account
-        .add_request(crate::outcome::Purpose::Planner, completion.usage);
+    state.account.add_request_excluding(
+        crate::outcome::Purpose::Planner,
+        completion.usage,
+        completion.uncacheable,
+    );
     state.last_request_tokens = completion.usage.total();
     // Attributed to what the request was sent to, which the round set from the configuration
     // before sending and no reply can change (SESSION-42).
     if let Some((provider, model)) = &state.sent_to {
         let served = crate::outcome::Served::of(provider, model, completion.usage);
+        crate::swarm_record::note_request(
+            state.swarm_record.as_ref(),
+            policy,
+            state.steps,
+            &served,
+            completion.usage.usage_stated,
+            false,
+        );
         policy.record_request_served(
             state.steps,
             &served.provider,
@@ -730,7 +813,12 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
         // with none, so this ask lowers nothing.
         let lowered = None;
         record_ceiling_stop(policy, state.steps, cut_off, asked_again(lowered));
-        record_answer(policy, conversation, &completion.content)?;
+        record_answer(
+            policy,
+            conversation,
+            &completion.content,
+            state.answering(&completion.calls),
+        )?;
         narrate_between_calls(policy, reporter, &completion.content);
         ask_after_a_ceiling_stop(
             conversation,
@@ -794,7 +882,12 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             // turn's last, and left as the reply in progress it would be cleared
             // when the next round starts and never reach the transcript.
             narrate_between_calls(policy, reporter, &completion.content);
-            record_answer(policy, conversation, &completion.content)?;
+            record_answer(
+                policy,
+                conversation,
+                &completion.content,
+                state.answering(&completion.calls),
+            )?;
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
@@ -852,7 +945,12 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             && conversation.board().next_ready().is_some()
         {
             narrate_between_calls(policy, reporter, &completion.content);
-            record_answer(policy, conversation, &completion.content)?;
+            record_answer(
+                policy,
+                conversation,
+                &completion.content,
+                state.answering(&completion.calls),
+            )?;
             return Ok(AfterReply::Reschedule);
         }
         // The planner has answered with tasks still open in the list the panel keeps. The
@@ -866,9 +964,23 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             && let Some((open, waiting)) =
                 open_tasks_to_ask_about(policy, conversation, state, task)
         {
-            narrate_between_calls(policy, reporter, &completion.content);
-            record_answer(policy, conversation, &completion.content)?;
-            ask_about_open_tasks(conversation, &mut state.reminded, open, waiting);
+            // The answer is shown ahead of the reply the planner gives after the list, so it is
+            // held and not drawn between the calls, where the person would see it twice. A run
+            // whose reply is held to a schema or to the quiet marker is shown that reply alone,
+            // so the planner writes it whole and the answer is drawn between the calls.
+            let holds = task.output_schema.is_none() && !task.check_quiet_marker;
+            if holds {
+                state.held_answer = Some(completion.content.clone());
+            } else {
+                narrate_between_calls(policy, reporter, &completion.content);
+            }
+            record_answer(
+                policy,
+                conversation,
+                &completion.content,
+                state.answering(&completion.calls),
+            )?;
+            ask_about_open_tasks(conversation, &mut state.reminded, open, waiting, holds);
             // The line a person typed as the answer arrived is meant for the turn they are
             // watching, and the request this goes on to make is its next round.
             take_interjections(task, confirmer, policy, conversation, reporter);
@@ -1196,19 +1308,27 @@ pub(super) fn ask_about_open_tasks(
     reminded: &mut Reminded,
     open: usize,
     waiting: usize,
+    answer_is_held: bool,
 ) {
     reminded.open_tasks = true;
     conversation.open_tasks_were_asked_about();
     let tasks = if open == 1 { "task" } else { "tasks" };
+    let closing = if answer_is_held {
+        "Your answer is kept and shown to the person as the start of your reply, so do not \
+         write it again. After the list, write only one short closing line, such as what is \
+         left."
+    } else {
+        "If work remains, leave those tasks open and say in your answer what is left. Then \
+         give your answer again in full, since the person is shown the last one as your \
+         reply."
+    };
     conversation.push_composed_from(
         Message::user(format!(
             "{TOOL_BUDGET_SPENT} Your task list still has {open} {tasks} not marked completed \
              or cancelled ({waiting} of them marked waiting). Send the whole list again with \
              todo_write, marking a task completed where it is done and cancelled where it was \
              dropped. A task that is open because it waits on a person or an outside event is \
-             marked waiting. If work remains, leave those tasks open and say in your answer what \
-             is left. Then give your answer again in full, since the person is shown the last \
-             one as your reply."
+             marked waiting. If work remains, leave those tasks open. {closing}"
         )),
         Composed::Notice,
         Provenance::Driver,
@@ -1479,6 +1599,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     turn_model: &Option<String>,
     effort: Option<Effort>,
     inherited: &super::Inherited,
+    swarm_record: Option<&crate::swarm_record::SwarmRecord>,
 ) where
     S: Sink + ?Sized + Send,
     C: Confirmer + ?Sized + Send,
@@ -1513,6 +1634,8 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         // The turn's own switch, which only its caller sets, so a delegate holds back what the
         // turn that started it holds back (TOOL-8).
         seeded.every_tool_in_full = task.every_tool_in_full;
+        // The one file every delegate of this run writes its lines to.
+        seeded.swarm_record = swarm_record.cloned();
         // The tool list and system prompt the turn's own next request sends, so this delegate's
         // request begins with the same bytes (DELEGATE-35). Copied from the turn's lists.
         seeded.inherited = Some(inherited.clone());
@@ -1530,7 +1653,14 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let budget = seeded.spec.budget();
         let stop = seeded.stop.clone();
         let stopped_by = stop.clone();
+        // Counted as running from here, where the driver starts the thread, until the thread ends
+        // by any route (the guard drops on a return and on an unwind).
+        let running = seeded
+            .swarm_record
+            .as_ref()
+            .map(crate::swarm_record::SwarmRecord::delegate_running);
         let handle = scope.spawn(move || {
+            let _running = running;
             // Made as the delegate starts and removed as this thread ends, whichever way it ends
             // (the guard drops on a return and on an unwind). Named from the delegate's number,
             // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
@@ -1640,6 +1770,10 @@ pub(super) struct Retries {
     pub(super) refused: Option<BackendError>,
     /// Whether the last request went out because the one before it came back empty (TURN-6).
     pub(super) asked_after_an_empty_reply: bool,
+    /// Whether the last request went out because the one before it was refused in the body of a
+    /// reply the service had already answered (TURN-19). Cleared by an answered request, so a long
+    /// turn can come back from more than one, and a second refusal in a row is the turn's failure.
+    pub(super) asked_after_a_reply_refused_it: bool,
     /// Which kinds of ceiling stop the run of stops this request belongs to has asked about
     /// (TURN-7). Each kind is asked about once, so a run of stops costs at most two more requests.
     pub(super) asked_after_a_ceiling_stop: AskedAfterCeilingStops,
@@ -1743,6 +1877,19 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
         {
             retries.compacted_after_a_refusal = true;
             retries.refused = Some(error);
+            return Ok(Recovery::Retry);
+        }
+        // A refusal the service reported in the body of a reply it had begun, which no status told
+        // and which a transient failure's retry does not cover. Asked again once, as a request that
+        // failed in transit is, and not again until a request has been answered: a turn that has
+        // done hours of work should not end on the first one, and one the service keeps refusing
+        // costs one more request (TURN-19). Decided from the closed failure the client compared the
+        // code with, so nothing the reply wrote reaches it. The level the refused request went
+        // out at goes again, so a request lowered after a thinking stop (TURN-7) is not sent at
+        // the turn's own level by the next pass, which has already taken the lowered one.
+        Err(error) if error.refused_in_the_reply() && !retries.asked_after_a_reply_refused_it => {
+            retries.asked_after_a_reply_refused_it = true;
+            retries.effort_for_the_next_request = request.effort;
             return Ok(Recovery::Retry);
         }
         Err(error) if error.is_empty_reply() && !retries.asked_after_an_empty_reply => {
@@ -2190,6 +2337,10 @@ fn fire_compacted<R: Reporter>(
     clippy::too_many_arguments,
     reason = "the arguments are the turn's collaborators, its spend and step counters, the compaction flag and the hooks"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the steps of one compaction share the turn's counters and are read in order"
+)]
 pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     config: &Config,
     egress: &Egress,
@@ -2207,6 +2358,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     retries: &mut Retries,
     retrieving: Option<Retrieving<'_>>,
     afterwards: Option<AfterCompacting<'_>>,
+    record: Option<&crate::swarm_record::SwarmRecord>,
 ) -> Result<bool, TurnError> {
     // Before the request rather than after the reply that overflowed. The figure being
     // compared is the last round's, so this is one round late by construction, which is why
@@ -2268,6 +2420,14 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             && let Some(usage) = error.completed_usage()
         {
             account.add_request(crate::outcome::Purpose::Compaction, usage);
+            crate::swarm_record::note_spend(
+                record,
+                policy,
+                steps,
+                crate::outcome::Purpose::Compaction,
+                usage,
+                false,
+            );
             reporter.spent(crate::outcome::Spent {
                 timing: spent.finish(&*account),
                 ..*account
@@ -2277,6 +2437,14 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
             Ok(Some(done)) => {
                 shortened = true;
                 account.add_request(crate::outcome::Purpose::Compaction, done.usage);
+                crate::swarm_record::note_spend(
+                    record,
+                    policy,
+                    steps,
+                    crate::outcome::Purpose::Compaction,
+                    done.usage,
+                    true,
+                );
                 spent.compactions += 1;
                 // The figure measured the conversation the summary replaced.
                 reporter.spent(crate::outcome::Spent {
@@ -2760,6 +2928,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         conversation.board().shared_goal(),
         conversation.board().open_work(),
         policy.team_message_characters(),
+        conversation.board().message_fields(),
     );
     let inherited = super::Inherited {
         tools: team_tools,
@@ -2836,6 +3005,17 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 *id,
             ));
         }
+        let record = crate::swarm_record::for_run(
+            &mut state.swarm_record,
+            &mut state.swarm_record_tried,
+            &mut state.swarm_record_unopened,
+            config.swarm,
+            task.delegate.is_some(),
+            workspace.state_directory(),
+            state.swarm_began,
+        )
+        .cloned();
+        crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
         start_delegates(
             scope,
             seeded,
@@ -2854,6 +3034,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             &state.turn_model,
             state.effort,
             &inherited,
+            record.as_ref(),
         );
     }
     reporter.board_changed(conversation.board().snapshot());
@@ -3156,6 +3337,21 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         tools: state.offered.clone(),
         system: next_system.without_trusted("kept facts"),
     };
+    // The record is made the first time the turn starts a delegate, so a call that starts none
+    // leaves no file behind.
+    let record = match output.delegate.is_empty() {
+        true => None,
+        false => crate::swarm_record::for_run(
+            &mut state.swarm_record,
+            &mut state.swarm_record_tried,
+            &mut state.swarm_record_unopened,
+            config.swarm,
+            task.delegate.is_some(),
+            workspace.state_directory(),
+            state.swarm_began,
+        )
+        .cloned(),
+    };
     start_delegates(
         scope,
         std::mem::take(&mut output.delegate),
@@ -3174,6 +3370,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         &state.turn_model,
         state.effort,
         &inherited,
+        record.as_ref(),
     );
     state.spent.stalled += stalled;
     // Blocked at the file-authority boundary, which is neither the call's work nor a person's
@@ -3295,6 +3492,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
 mod tests {
     use super::*;
     use crate::report::{RecordingReporter, Why};
+    use bravebot_aichat::anthropic::protocol::Failure;
     use bravebot_aichat::responses::protocol::Refusal;
     use bravebot_aichat::{AccountFailure, ChatError, RenewalFailure};
     use bravebot_core::capability::{Capability, CapabilitySet};
@@ -3426,6 +3624,94 @@ mod tests {
         let mut window = Moves::default();
         after_a_failure(refusal(), &mut window);
         assert!(window.why.is_empty());
+    }
+
+    /// TURN-19: a refusal the service reported in the body of a reply is sent again once, and not
+    /// again until a request has been answered. The window filling is not sent again, and neither is a
+    /// failure that is not a refusal.
+    ///
+    /// Rejects no retry (a long turn ends on its first refusal), a retry every time (a service that
+    /// keeps refusing costs a request a round without end), a count that an answered request does not
+    /// clear (a long turn comes back from one refusal only), and a retry of a window that filled.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_refusal_reported_in_the_reply_is_asked_again_once_until_a_request_is_answered() {
+        let refused = || {
+            BackendError::from(ChatError::Reported {
+                failure: Failure::NotFound,
+            })
+        };
+        let mut retries = Retries::default();
+        let again = |error: BackendError, retries: &mut Retries| {
+            let mut config = Config::from_lookup(|key| match key {
+                "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+                "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+                "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
+                _ => None,
+            })
+            .expect("config");
+            config.fallback_model = None;
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "ask a model");
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::WebFetch]),
+                &mut sink,
+            )
+            .expect("a policy");
+            let recovered = recover_from_failed_request(
+                Err(error),
+                &ChatRequest::new("m", vec![Message::user("hello")]).with_effort(Some(Effort::Low)),
+                &config,
+                &mut policy,
+                &mut Conversation::new(),
+                &mut RecordingReporter::default(),
+                0,
+                &mut None,
+                retries,
+                false,
+                false,
+                true,
+            );
+            matches!(recovered, Ok(Recovery::Retry))
+        };
+        assert!(
+            again(refused(), &mut retries),
+            "the first refusal ended the turn"
+        );
+        // The request that was refused went out at the lowered level a thinking stop chose, so the
+        // resend goes out at it too and a second thinking stop is still answered, not fatal.
+        assert_eq!(retries.effort_for_the_next_request, Some(Effort::Low));
+        assert!(
+            !again(refused(), &mut retries),
+            "a second refusal in a row was sent again"
+        );
+        // A request that was answered clears it, as after_a_reply does.
+        retries.asked_after_a_reply_refused_it = false;
+        assert!(
+            again(refused(), &mut retries),
+            "a later refusal ended the turn"
+        );
+        let filled = || {
+            BackendError::from(ChatError::Reported {
+                failure: Failure::ContextFull,
+            })
+        };
+        assert!(
+            !again(filled(), &mut Retries::default()),
+            "a full window was sent again unchanged"
+        );
+        let unlisted = || {
+            BackendError::from(ChatError::Reported {
+                failure: Failure::Unknown,
+            })
+        };
+        assert!(
+            !again(unlisted(), &mut Retries::default()),
+            "an unlisted failure was sent again"
+        );
     }
 
     /// RETRIEVE-19. A large window gets no more excerpts than the ceiling; a small one gets a

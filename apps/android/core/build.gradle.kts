@@ -24,5 +24,7 @@ java {
 }
 
 dependencies {
+    // The pairing waits for the host's answer without holding a thread.
+    implementation(libs.coroutines)
     testImplementation(libs.junit)
 }

@@ -12,8 +12,8 @@ fn kind(name: &str) -> Kind {
 
 /// Refuses every question and counts them, so a test can assert that nobody was asked.
 #[derive(Default)]
-struct CountsQuestions {
-    asked: usize,
+pub(super) struct CountsQuestions {
+    pub(super) asked: usize,
 }
 
 impl crate::confirm::Confirmer for CountsQuestions {

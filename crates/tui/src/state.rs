@@ -8,13 +8,18 @@ use bravebot_agent::report::{Activity, Landing, Phase, Printed, Reported, Return
 use bravebot_agent::standing_definition::Addressed;
 use bravebot_agent::watch;
 use bravebot_aichat::protocol::Effort;
+use bravebot_core::trust::TrustStore;
 use bravebot_i18n::t;
 use bravebot_session::audit::TrailLine;
 use bravebot_session::sessions::{Aside, RewindPoint};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod accounts;
 mod attachments;
+mod bots;
+pub use bots::{ConversationAt, spelling_a_bot_records};
 mod completion;
 mod editing;
 mod entry;
@@ -36,7 +41,7 @@ mod vi;
 mod voice;
 mod watching;
 
-use attachments::{previews_restaged, put_back_to_names, put_back_to_words};
+use attachments::{put_back_to_names, put_back_to_words};
 use editing::Kill;
 use entry::JOB_ROW_LINES;
 pub use names::NamesFrom;
@@ -67,6 +72,7 @@ pub use targets::{Discard, Hit, Scrolled, Space, Target};
 pub use vi::Spelled;
 pub(crate) use voice::VoiceTrail;
 pub use voice::VoiceUi;
+pub(crate) use voice::voice_task_prompt;
 pub(crate) use watching::GuidanceDraft;
 pub use watching::{AsideDone, AsideFlight, WatchScope, Watching};
 
@@ -711,6 +717,36 @@ pub struct Session {
     /// runs applies to what it starts after that (SANDBOX-22). Moved only with `sandbox`, by
     /// [`Session::set_sandbox_mode`] and [`Session::with_sandbox`].
     live_sandbox: bravebot_agent::LiveSandbox,
+    interface_layout: crate::layout::Layout,
+    bots: crate::bots_pane::State,
+    without_a_session: bool,
+    /// The bot this session was started as, when it was. Absent for every other session, including
+    /// a fork of a bot's conversation.
+    bot: Option<String>,
+    /// A consolidation the last compaction owes, sent before a queued line (BOT-16).
+    consolidation_owed: bool,
+    /// A carry-over the migration owes, sent after the next turn that ends without a compaction.
+    carry_over_owed: bool,
+    /// Set when a consolidation ends, and taken by the next choice of what to send, so that
+    /// choice leaves an owed carry-over where it is. The consolidating flag is already clear
+    /// by then: recording the finished turn clears it before the choice is made.
+    carry_over_skipped: bool,
+    /// The turn in flight is the consolidation, so its end sends nothing further.
+    consolidating: bool,
+    /// The map the open session holds, so the memory view can ask the standing the run asks.
+    /// Absent when no session is open.
+    memory_map: Option<TrustStore>,
+    /// A bot the panes asked to open, taken by the loop that owns the phase.
+    bot_open: Option<crate::state::bots::BotOpen>,
+    /// Archiving the bot this session is ends it and returns to the list.
+    return_to_the_list: bool,
+    /// Folders a typed `/cd` confirmed in this run. Shared across the sessions of the run.
+    confirmed_cd: Rc<RefCell<Vec<std::path::PathBuf>>>,
+    /// The workspace from before this session moved into a bot's folder. A later `/cd` is not this.
+    before_the_bot: Option<bravebot_agent::Workspace>,
+    /// The model the bot's definition last put in force. Cleared when that model leaves, so a later
+    /// pick is left alone.
+    model_from_the_definition: Option<String>,
     /// The MCP servers this session started, which is what makes the confinement above one it is
     /// using rather than one it has on offer.
     pub servers: Servers,
@@ -992,6 +1028,13 @@ pub struct Session {
     /// Running voice-to-voice worker handle, owned by the session so both the idle loop and the
     /// mid-turn handler can mute or stop it.
     voice_handle: Option<bravebot_voice::VoiceHandle>,
+    /// Whether the turn in flight, or the last one, was begun for a task a voice model handed over.
+    /// Set by [`Session::start_voice_task`] and cleared by every other beginning of a turn, so
+    /// `cancel_task` stops that turn and no other, and a stopped one does not put the voice model's
+    /// words back in the box.
+    voice_turn: bool,
+    /// `cancel_task` calls the voice model made that nothing has answered yet.
+    voice_cancels: Vec<String>,
     /// The rules the voice connection is made under. Set from the session's own rules before a
     /// voice session starts, so a `deny` rule that covers the endpoint refuses it (NET-14).
     voice_permissions: bravebot_core::permissions::Permissions,
@@ -999,6 +1042,10 @@ pub struct Session {
     voice_trail: std::sync::Arc<std::sync::Mutex<bravebot_session::audit::Trail>>,
     /// How many of the trail's events the transcript has been shown.
     voice_trail_shown: usize,
+    /// What the person chose with `/voice model`, `/voice voice` and `/voice provider` in this
+    /// session. It ranks above the environment and the settings files for the next voice start and
+    /// is kept nowhere.
+    voice_chosen: bravebot_config::voice::VoiceSettings,
     /// What starts the browser for an address a click or `/open` named, which says whether it was
     /// started. A test names one that starts nothing.
     pub(crate) opens_an_address: fn(&str) -> bool,
@@ -1575,6 +1622,20 @@ impl Session {
             laid: Laid::default(),
             confinement: confinement.into(),
             sockets_with_a_path_reachable: false,
+            interface_layout: crate::layout::Layout::default(),
+            bots: crate::bots_pane::State::default(),
+            without_a_session: false,
+            bot: None,
+            consolidation_owed: false,
+            carry_over_owed: false,
+            carry_over_skipped: false,
+            consolidating: false,
+            memory_map: None,
+            bot_open: None,
+            return_to_the_list: false,
+            confirmed_cd: Rc::new(RefCell::new(Vec::new())),
+            before_the_bot: None,
+            model_from_the_definition: None,
             servers: Servers::default(),
             language_servers: bravebot_agent::lsp::Roster::default(),
             kept_jobs: None,
@@ -1672,9 +1733,12 @@ impl Session {
             references: Vec::new(),
             voice: VoiceUi::default(),
             voice_handle: None,
+            voice_turn: false,
+            voice_cancels: Vec::new(),
             voice_permissions: bravebot_core::permissions::Permissions::default(),
             voice_trail: std::sync::Arc::default(),
             voice_trail_shown: 0,
+            voice_chosen: bravebot_config::voice::VoiceSettings::default(),
             // A unit test that clicks a link must not start the tester's browser; it names an
             // opener of its own to see the address.
             #[cfg(test)]
@@ -3115,7 +3179,7 @@ impl Session {
             self.transcript.len() != self.turn_start.transcript_len + 1 + said_by_commands;
         let waiting = !self.queued.is_empty();
         let the_box_is_taken = !self.input.trim().is_empty();
-        if something_was_recorded || waiting || the_box_is_taken {
+        if something_was_recorded || waiting || the_box_is_taken || self.voice_turn {
             // The turn visibly did things, some of which touched the workspace. Putting the
             // prompt back would offer to redo work that is on the screen, and removing what
             // happened would hide it, so both stay and the stop is recorded.
@@ -3144,18 +3208,7 @@ impl Session {
             .shown_exactly(&prompt)
             .unwrap_or_else(|| self.folded(&prompt));
         self.set_input(returning);
-        // The pictures come back with the words. A line that returned without them would return
-        // carrying markers that name nothing, and the user has no way to tell.
-        // The thumbnails were cleared when the line was sent, so they are made again from the
-        // staged pictures, or the line would name pictures it draws nothing for.
-        let restaged = previews_restaged(&self.sent_pasted, &self.sent);
-        self.previews.extend(restaged);
-        // A stashed draft can still name attachments staged while this turn ran.
-        self.attached.append(&mut self.sent);
-        self.pasted.append(&mut self.sent_pasted);
-        // Discarded rather than kept: the prompt is going back into the box as though it had never
-        // been sent, so a plan for a turn that is being un-sent has nothing to describe.
-        self.forget_todos();
+        self.return_what_the_turn_took();
         true
     }
 
@@ -3439,12 +3492,20 @@ impl Session {
         self.history.ticket()
     }
 
+    /// The workspace root the session is in, as a path. Empty for a session built without one.
+    pub(crate) fn workspace_root(&self) -> Option<std::path::PathBuf> {
+        match self.workspace.as_os_str().is_empty() {
+            true => None,
+            false => Some(self.workspace.clone()),
+        }
+    }
+
     /// The workspace a prompt is recorded as having been sent from.
     ///
     /// `None` for a session built without one, which is every session in a test: a prompt recorded
     /// against the process's working directory would file the suite's prompts under whatever
     /// directory cargo happened to run in.
-    fn project(&self) -> Option<String> {
+    pub(crate) fn project(&self) -> Option<String> {
         match self.workspace.as_os_str().is_empty() {
             true => None,
             false => Some(self.workspace.display().to_string()),
@@ -3654,6 +3715,14 @@ impl Session {
         self.status == Status::Working && self.turn_in_flight
     }
 
+    /// Marks a turn in flight so a test can open the form while one runs.
+    ///
+    /// The form tests are a separate binary, which links this library built without `cfg(test)`.
+    pub fn pretend_a_turn_is_running(&mut self) {
+        self.status = Status::Working;
+        self.turn_in_flight = true;
+    }
+
     /// The oldest loop repeating a prompt, where one is running: the only one in a session that
     /// holds one, and some loop at all exactly when any is live.
     pub fn looping(&self) -> Option<&crate::loops::Running> {
@@ -3798,6 +3867,21 @@ impl Session {
             Vec::new(),
             NamesFrom::nothing(),
         ))
+    }
+
+    /// Begin a consolidation or a carry-over. The prompt is this program's, so it names nothing.
+    ///
+    /// The turn is begun when the prompt is chosen, so a memory edit sees it running before the
+    /// gate. A refusal then calls [`Session::drop_a_drivers_turn`], which takes the entry back
+    /// without putting the prompt in the box.
+    pub(crate) fn begin_a_drivers_turn(&mut self, prompt: String) -> String {
+        self.driver_prompt_pending = true;
+        self.begin_turn(
+            prompt,
+            (Vec::new(), Vec::new()),
+            Vec::new(),
+            NamesFrom::nothing(),
+        )
     }
 
     /// Begin a turn whose prompt the driver wrote around words the person typed after a command.
@@ -4008,7 +4092,8 @@ impl Session {
 
     /// Work every turn of this session under `definition`, from the first one on.
     ///
-    /// Only for the caller that read it off the command line, before the first turn (ADDRESS-3).
+    /// For the caller that read the name off the command line, and for `address_the_row`, which the
+    /// bots layout calls with the row's definition (ADDRESS-3). Neither is a turn.
     /// Nothing clears it. A session started under a definition keeps it until the session ends, and
     /// a person who wants the planner back starts a new session.
     ///
@@ -4498,6 +4583,7 @@ impl Session {
         // typed, so the mark left by the last turn must not describe them.
         self.leave_word_sent = false;
         self.command_sent_as_prompt = false;
+        self.voice_turn = false;
         self.recall = recall;
         (self.sent, self.sent_pasted) = taken;
         self.turn_names = names;
@@ -4536,6 +4622,37 @@ impl Session {
             None => self.outputs.len(),
         };
         prompt
+    }
+
+    /// Take back a consolidation or carry-over the gate refused.
+    ///
+    /// [`Session::begin_turn`] pushed the prompt as a user entry and counted the turn. The prompt
+    /// is this program's, so it does not return to the box, and a queued line or a draft stays.
+    /// The system note the choice already wrote stays above the refusal.
+    ///
+    /// [`Session::begin_a_drivers_turn`] marked the next prompt as the driver's before the gate.
+    /// The turn task is the only reader of that mark, and a refused turn never reaches it, so the
+    /// mark is cleared here. Left set, the next line the person types would vouch for no file.
+    pub(crate) fn drop_a_drivers_turn(&mut self) {
+        self.driver_prompt_pending = false;
+        self.status = Status::Idle;
+        self.started = None;
+        self.clear_in_progress();
+        self.streaming.clear();
+        self.thinking.clear();
+        self.composing = None;
+        self.turn_in_flight = false;
+        self.finished = None;
+        let at = self.turn_start.transcript_len;
+        if self
+            .transcript
+            .get(at)
+            .is_some_and(|entry| entry.speaker == Speaker::User)
+        {
+            self.transcript.remove(at);
+        }
+        self.turn_places.remove(&(self.turn_start.turns + 1));
+        self.turns = self.turn_start.turns;
     }
 
     /// Where the turn in flight began, for the snapshot `/undo` rewinds to.
@@ -4783,6 +4900,10 @@ impl Session {
     }
 
     pub fn note(&mut self, message: impl Into<String>) {
+        if self.without_a_session {
+            self.bots.say(message.into());
+            return;
+        }
         self.transcript.push(Entry::system(message));
     }
 

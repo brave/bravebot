@@ -74,11 +74,14 @@ nobody has checked, and filing it is the user's decision. Hand each chosen draft
 [issue-poster](../../agents/issue-poster.md) definition, with the brief in step 7 of the maintenance
 skill, and the label `enhancement` where that skill says `refactor`.
 
-**No optimization is worth breaking the rule.** The driver and the planner never have untrusted
-content in their context. A cache keyed on content, a skipped read, an early return or a check done
-once and trusted afterwards can move a decision about labelled content to a place nothing reviews.
-Every reviewer prompt and every claim reader's prompt says so, and a reviewer calls such code `keep`
-whatever it would save ([AGENTS.md](../../AGENTS.md)).
+**No optimization is worth breaking the rule.** In a session with quarantine on, neither the
+driver nor the planner has untrusted content in their context, and quarantine is on unless the
+person turned it off in their own home settings before the session started
+([QUARANTINE-1](../../../docs/specs/quarantine-off.md#QUARANTINE-1)). A cache keyed on content, a
+skipped read, an early return or a check done once and trusted afterwards can move a decision about
+labelled content to a place nothing reviews. Every reviewer prompt and every claim reader's prompt
+says so, and a reviewer calls such code `keep` whatever it would save
+([AGENTS.md](../../AGENTS.md)).
 
 **It samples only what the first lanes found.** The `functions` lane runs `perf` on the tests and
 starts the other lanes ranked as candidates, and on nothing else. It does not sample the whole test

@@ -14,12 +14,14 @@ use bravebot_agent::report::{Activity, Landing, Reported, Returned, Shown};
 use bravebot_i18n::t;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::colour_codes;
+use crate::editor;
 use crate::state::{Delegate, Laid, Session};
+use crate::syntax;
 use crate::theme;
 use crate::wrap;
 
@@ -39,7 +41,7 @@ mod transcript;
 mod watching;
 
 pub use self::export::{as_drawn_at, as_last_drawn, as_markdown, as_text};
-pub(crate) use self::hint::{cache_hit_rate, context_reading};
+pub(crate) use self::hint::{cache_hit_rate, context_reading, noted_at_the_right};
 pub(crate) use self::transcript::{
     EntryLines, ReplyLines, Rows, links_of_the_latest_reply, opening_screen, place_top_of_view,
     plan_item_row, reply_as_text, rows_of, top_of_view,
@@ -48,7 +50,7 @@ pub(crate) use self::transcript::{
 use self::beneath::{
     first_waiting_row, fit_to_room, lines_beneath_the_box, offered_picks, queue_shown, queue_words,
 };
-use self::hint::draw_hint;
+use self::hint::{draw_hint, draw_line_beside_the_note};
 use self::prompt::{draw_input, draw_status, input_height, status_height};
 use self::scroller::draw_scroller;
 use self::transcript::draw_transcript;
@@ -70,8 +72,6 @@ use self::watching::padded;
 use crate::keybindings::Keybindings;
 #[cfg(test)]
 use crate::state::Status;
-#[cfg(test)]
-use ratatui::style::Color;
 #[cfg(test)]
 use ratatui::widgets::Wrap;
 
@@ -317,7 +317,7 @@ const MAX_DIFF_LINES: usize = 12;
 ///
 /// One glyph, on every line of the block, so the mark cannot be ended by anything written inside
 /// it. A caption could be imitated; a margin cannot.
-pub(crate) const QUARANTINE_BAR: &str = "\u{2503}";
+pub const QUARANTINE_BAR: &str = "\u{2503}";
 
 /// What the box says when there is nothing in it.
 ///
@@ -700,11 +700,18 @@ fn activity_lines(
         )));
     }
 
+    // The write's own argument for where it landed, read for the extension that chooses a
+    // tokenizer and never for anything that decides an effect: the same string is already drawn
+    // to the person as the call's target.
+    let extension = activity
+        .names_a_file
+        .then(|| editor::scratch_extension(&activity.target));
     lines.extend(diff_lines(
         &activity.changes,
         activity.untrusted,
         expanded,
         width,
+        extension.as_deref(),
     ));
     lines
 }
@@ -853,11 +860,21 @@ fn returned_lines(returned: &Returned, expanded: bool, width: usize) -> Vec<Line
 }
 
 /// The hunks of a write, trimmed to what fits without burying the rest of the transcript.
+///
+/// An added or a removed line is tokenized by `extension`, VIEW-47: the sign that opens it keeps
+/// the same ink the whole line used to draw in, so that ink carries the add-or-remove meaning on
+/// its own, and the body beside it is coloured within that same ink the way a fenced block is.
+/// Kept and elided lines are never tokenized: they are already the quiet half of a hunk, there to
+/// be skimmed past rather than read, and colouring their tokens would work against that. A write
+/// nobody vouched for is not tokenized either, matching the plain hunks the desktop window already
+/// draws for one: the margin bar is what marks it, and nothing here gives a colour a chance to be
+/// read as standing for that bar.
 fn diff_lines(
     changes: &[Change],
     untrusted: bool,
     expanded: bool,
     width: usize,
+    extension: Option<&str>,
 ) -> Vec<Line<'static>> {
     let cap = if expanded { usize::MAX } else { MAX_DIFF_LINES };
     // The same margin the transcript draws down everything the model was not allowed to read. A
@@ -878,19 +895,34 @@ fn diff_lines(
             // Neutralised and broken to the width by [`marked_rows`]: a hunk of a file an attacker
             // wrote is the same bytes as a quarantine preview, and here they sit beside a margin
             // that means something.
-            let body = match change {
+            let body: Vec<Span<'static>> = match change {
+                Change::Added(text) if !untrusted => {
+                    sign_and_body("+ ", text, theme::ok(), extension)
+                }
                 Change::Added(text) => {
-                    Span::styled(format!("+ {text}"), Style::default().fg(theme::ok()))
+                    vec![Span::styled(
+                        format!("+ {text}"),
+                        Style::default().fg(theme::ok()),
+                    )]
+                }
+                Change::Removed(text) if !untrusted => {
+                    sign_and_body("- ", text, theme::fail(), extension)
                 }
                 Change::Removed(text) => {
-                    Span::styled(format!("- {text}"), Style::default().fg(theme::fail()))
+                    vec![Span::styled(
+                        format!("- {text}"),
+                        Style::default().fg(theme::fail()),
+                    )]
                 }
-                Change::Kept(text) => Span::styled(format!("  {text}"), dim()),
+                Change::Kept(text) => vec![Span::styled(format!("  {text}"), dim())],
                 Change::Elided(count) => {
-                    Span::styled(t!(transcript_unchanged, count = *count), dim())
+                    vec![Span::styled(
+                        t!(transcript_unchanged, count = *count),
+                        dim(),
+                    )]
                 }
             };
-            marked_rows(&margin, &[body], width)
+            marked_rows(&margin, &body, width)
         })
         .collect();
 
@@ -909,6 +941,21 @@ fn diff_lines(
     }
 
     lines
+}
+
+/// The sign of a changed line, in `colour`, and its text tokenized by `extension` in that same
+/// colour: an unrecognised extension, or none, leaves the whole line in `colour` exactly as it
+/// drew before tokenizing existed.
+fn sign_and_body(
+    sign: &str,
+    text: &str,
+    colour: Color,
+    extension: Option<&str>,
+) -> Vec<Span<'static>> {
+    let ink = Style::default().fg(colour);
+    let mut spans = vec![Span::styled(sign.to_string(), ink)];
+    spans.extend(syntax::by_extension(extension.unwrap_or(""), text, ink));
+    spans
 }
 
 /// Draw the whole interface, and say what the transcript came to.
@@ -962,6 +1009,9 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     if let (Some(top), Some((snapshot, sampled))) = (session.board_top, &session.board) {
         return board::draw(frame, snapshot, sampled.elapsed(), top, session);
     }
+    if session.without_a_session() {
+        return draw_without_a_session(frame, session);
+    }
 
     // A different screen rather than the same one with a different footer: nothing below the
     // transcript is reachable while the scroller is open, so nothing below it is drawn.
@@ -994,17 +1044,29 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(1), Constraint::Length(1)])
         .areas(frame.area());
-    let (left, panel) = if crate::panel::drawn(session, frame.area().width) {
-        let [left, panel] = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Min(1),
-                Constraint::Length(session.panel_columns(frame.area().width)),
-            ])
-            .areas(body);
-        (left, Some(panel))
-    } else {
-        (body, None)
+    let (left, panel, panes) = match session
+        .interface_layout()
+        .right_column(session, frame.area().width)
+    {
+        Some(crate::layout::RightColumn::InfoPanel { columns }) => {
+            let [left, panel] = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Min(1), Constraint::Length(columns)])
+                .areas(body);
+            (left, Some(panel), None)
+        }
+        Some(crate::layout::RightColumn::Panes { columns }) => {
+            let [left, border, panes] = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Min(1),
+                    Constraint::Length(1),
+                    Constraint::Length(columns.saturating_sub(1)),
+                ])
+                .areas(body);
+            (left, None, Some((border, panes)))
+        }
+        None => (body, None, None),
     };
     let width = left.width;
 
@@ -1032,9 +1094,21 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
         .saturating_sub(status_height)
         .saturating_sub(input_height + 1)
         .saturating_sub(1);
-    let beneath = lines_beneath_the_box(session, width, usize::from(room), &offered);
-    let (beneath, offered_first) =
-        fit_to_room(session, width, &offered, beneath, usize::from(room));
+    let beneath = lines_beneath_the_box(
+        session,
+        width,
+        usize::from(room),
+        &offered,
+        frame.area().width,
+    );
+    let (beneath, offered_first) = fit_to_room(
+        session,
+        width,
+        frame.area().width,
+        &offered,
+        beneath,
+        usize::from(room),
+    );
     let offered_height = (beneath.len() as u16).min(room);
 
     // Thumbnails of the pictures the line carries, between the box and the rows that describe
@@ -1074,6 +1148,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     ]
     .into_iter()
     .chain(panel.map(|rect| (crate::select::Pane::Panel, rect)))
+    .chain(panes.map(|(_, rect)| (crate::select::Pane::Bots, rect)))
     .filter(|(_, rect)| !rect.is_empty())
     .collect();
     laid.targets.extend(draw_status(frame, areas[1], session));
@@ -1083,6 +1158,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     laid.targets.extend(queued_prompts(
         session,
         width,
+        frame.area().width,
         usize::from(room),
         offered_height,
         areas[4],
@@ -1103,6 +1179,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     laid.targets.extend(offered_picks(
         session,
         width,
+        frame.area().width,
         usize::from(room),
         &offered,
         offered_first,
@@ -1111,6 +1188,20 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     if let Some(panel) = panel {
         laid.targets
             .extend(crate::panel::draw(frame.buffer_mut(), panel, session));
+    }
+    if let Some((border, panes)) = panes {
+        frame.render_widget(
+            Block::default()
+                .borders(ratatui::widgets::Borders::LEFT)
+                .border_style(Style::default().fg(theme::muted())),
+            border,
+        );
+        crate::bots_pane::draw(
+            frame.buffer_mut(),
+            panes,
+            session.bots(),
+            session.panes_have_the_keys(),
+        );
     }
 
     // Last, over everything: the selection is of the screen rather than of any one widget, and
@@ -1126,15 +1217,16 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
 fn queued_prompts(
     session: &Session,
     width: u16,
+    columns: u16,
     room: usize,
     offered_height: u16,
     area: Rect,
 ) -> Vec<crate::state::Target> {
-    let Some(first) = first_waiting_row(session, width) else {
+    let Some(first) = first_waiting_row(session, width, columns) else {
         return Vec::new();
     };
     let mut recorded = Vec::new();
-    for place in 0..queue_shown(session, width, room).drawn {
+    for place in 0..queue_shown(session, width, columns, room).drawn {
         let top = first + 2 * place;
         let Some(rows) = usize::from(offered_height)
             .checked_sub(top)
@@ -1168,6 +1260,88 @@ fn queued_prompts(
         }
     }
     recorded
+}
+
+fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
+    let columns = frame.area().width;
+    let [body, hint_row] = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .areas(frame.area());
+    let input_height = input_height(session, body.width, body.height);
+    let offered = session.offered();
+    let room = body.height.saturating_sub(input_height + 1);
+    let beneath = lines_beneath_the_box(session, body.width, usize::from(room), &offered, columns);
+    let (beneath, offered_first) = fit_to_room(
+        session,
+        body.width,
+        columns,
+        &offered,
+        beneath,
+        usize::from(room),
+    );
+    let offered_height = u16::try_from(beneath.len()).unwrap_or(room).min(room);
+    let [list, input, offered_area] = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(1),
+            Constraint::Length(input_height),
+            Constraint::Length(offered_height),
+        ])
+        .areas(body);
+
+    let list_pane = crate::bots_pane::drawn(columns).then_some(list);
+    match list_pane {
+        Some(area) => crate::bots_pane::draw(
+            frame.buffer_mut(),
+            area,
+            session.bots(),
+            session.panes_have_the_keys(),
+        ),
+        None => frame.render_widget(
+            Paragraph::new(crate::bots_pane::lines_without_the_list(
+                session.bots(),
+                usize::from(list.width),
+            )),
+            list,
+        ),
+    }
+    let input_targets = draw_input(frame, input, session);
+    frame.render_widget(Paragraph::new(beneath), offered_area);
+    let hint = if list_pane.is_some() {
+        t!(bots_hint, chord = session.bindings().panes_name())
+    } else {
+        t!(bots_hint_without_panes).to_string()
+    };
+    let hint_targets = draw_line_beside_the_note(frame, hint_row, session, &hint);
+
+    let mut laid = Laid {
+        columns,
+        panes: [
+            (crate::select::Pane::Bots, list_pane.unwrap_or_default()),
+            (crate::select::Pane::Input, input),
+            (crate::select::Pane::Offered, offered_area),
+            (crate::select::Pane::Hint, hint_row),
+        ]
+        .into_iter()
+        .filter(|(_, rect)| !rect.is_empty())
+        .collect(),
+        ..Laid::default()
+    };
+    laid.offered_first = offered_first;
+    laid.targets.extend(input_targets);
+    laid.targets.extend(hint_targets);
+    laid.targets.extend(offered_picks(
+        session,
+        body.width,
+        columns,
+        usize::from(room),
+        &offered,
+        offered_first,
+        offered_area,
+    ));
+    highlight_selection(frame, session, &laid);
+    laid
 }
 
 /// Paint the selection, where there is one, over what the frame already holds, passing over the

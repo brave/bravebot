@@ -46,6 +46,12 @@ export interface Connector {
   result_shapes?: string[]
   /** The senders whose events the declaration lets the server leave waiting for a session. */
   event_senders?: string[]
+  /** The image of the OpenShell sandbox the server runs in, where it runs in one. Its tools are offered to plan runs only. */
+  openshell_image?: string | null
+  /** The arguments a plan's row may fill, by tool, each with the kinds of value it takes, joined by commas. */
+  apply_arguments?: Record<string, Record<string, string>>
+  /** The tools whose calls run on the person's approval of the plan, with no list put. */
+  covered_tools?: string[]
   digest?: string
   approved?: boolean
   requested: boolean

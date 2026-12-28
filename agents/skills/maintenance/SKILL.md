@@ -54,10 +54,13 @@ also decide the change, with nobody reading either. The one file it writes is
 that nobody has checked, and filing it is the user's decision. Drafting is free and reversible;
 an issue is neither.
 
-**No cleanup is worth breaking the rule.** The driver and the planner never have untrusted
-content in their context. Merging two functions, moving one into a shared crate, or hoisting a
-check into a helper can move a decision about labelled content somewhere nothing reviews it.
-Every reviewer prompt says so, and a reviewer calls such code `keep`.
+**No cleanup is worth breaking the rule.** In a session with quarantine on, neither the driver
+nor the planner has untrusted content in their context, and quarantine is on unless the person
+turned it off in their own home settings before the session started
+([QUARANTINE-1](../../../docs/specs/quarantine-off.md#QUARANTINE-1)). Merging two functions,
+moving one into a shared crate, or hoisting a check into a helper can move a decision about
+labelled content somewhere nothing reviews it. Every reviewer prompt says so, and a reviewer calls
+such code `keep`.
 
 ---
 

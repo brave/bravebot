@@ -34,6 +34,10 @@ pub const ADDRESS_MARK: Modifier = Modifier::SLOW_BLINK;
 /// an underline under a name that opens nothing would read as a link that is broken.
 pub const PATH_MARK: Modifier = Modifier::RAPID_BLINK;
 
+/// Both bits together distinguish explicit Markdown destinations from names inferred
+/// from prose. Only the former get link styling for files.
+pub const LINK_MARK: Modifier = ADDRESS_MARK.union(PATH_MARK);
+
 /// What the matcher is asked to mark in the words it styles.
 ///
 /// A flag for each thing a click may open, so a place that draws assistant words with nothing to
@@ -320,6 +324,7 @@ fn trimmed_len(run: &str) -> usize {
 /// What a mark on a cell says the run it is in is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
+    Markdown,
     Address,
     Path,
 }
@@ -346,8 +351,8 @@ struct Chain {
 /// screen shows them as.
 ///
 /// Every cell carrying [`ADDRESS_MARK`] or [`PATH_MARK`] is a cell of a link the matcher found. Its
-/// mark is taken off, so it never reaches the terminal, and the cells of an address that is kept are
-/// underlined.
+/// mark is taken off, so it never reaches the terminal, and the cells of each retained address and explicit
+/// Markdown file link are underlined.
 ///
 /// A run reaching the last column of a row continues on the next when that row is one the wrap made
 /// inside a word, which `continued` says (the rows of the transcript that continue the line above,
@@ -438,31 +443,52 @@ pub fn scan(buffer: &mut Buffer, area: Rect, continued: &[(u16, bool)]) -> Vec<F
             continue;
         }
         let target = match chain.kind {
-            Kind::Address => opener::is_openable(&chain.text).then(|| {
-                for &(row, from, to) in &chain.cells {
-                    for column in from..to {
-                        buffer[(column, row)]
-                            .set_style(Style::default().add_modifier(Modifier::UNDERLINED));
-                    }
-                }
+            Kind::Address | Kind::Markdown if opener::is_openable(&chain.text) => {
                 Target::Address(chain.text.clone())
-            }),
-            Kind::Path => path_of(&chain.text).map(Target::Path),
+            }
+            Kind::Address => continue,
+            Kind::Path | Kind::Markdown => {
+                let Some(path) = path_of(&chain.text) else {
+                    continue;
+                };
+                Target::Path(path)
+            }
         };
-        if let Some(target) = target {
-            found.push(Found {
-                target,
-                drawn: chain.text,
-                cells: chain.cells,
-            });
-        }
+        style_link(buffer, &chain, &target);
+        found.push(Found {
+            target,
+            drawn: chain.text,
+            cells: chain.cells,
+        });
     }
     found
 }
 
+/// Style only a link whose entire destination survived wrapping and validation.
+fn style_link(buffer: &mut Buffer, chain: &Chain, target: &Target) {
+    if chain.kind == Kind::Path {
+        return;
+    }
+    for &(row, from, to) in &chain.cells {
+        for column in from..to {
+            buffer[(column, row)].set_style(Style::default().add_modifier(Modifier::UNDERLINED));
+        }
+        // OSC 8 repeats the URL in every cell. Bound that cost, and only send
+        // validated web URLs. File clicks must go through the workspace checks.
+        if chain.kind == Kind::Markdown
+            && matches!(target, Target::Address(_))
+            && chain.text.len() <= 1024
+        {
+            crate::hyperlink::link(buffer, from, row, to - from, &chain.text);
+        }
+    }
+}
+
 /// What the mark on a cell says, if it carries one.
 fn kind_of(cell: &Cell) -> Option<Kind> {
-    if cell.modifier.contains(ADDRESS_MARK) {
+    if cell.modifier.contains(LINK_MARK) {
+        Some(Kind::Markdown)
+    } else if cell.modifier.contains(ADDRESS_MARK) {
         Some(Kind::Address)
     } else if cell.modifier.contains(PATH_MARK) {
         Some(Kind::Path)

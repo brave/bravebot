@@ -233,10 +233,16 @@ code.connector-summary { font: var(--type-code); overflow: hidden; text-overflow
 .connector-page h4 { margin: var(--leo-spacing-s) 0 0; }
 .connector-page p { margin: 0; }
 .connector-page-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--leo-spacing-m); }
-.connector-declaration { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--leo-spacing-s) var(--leo-spacing-xl); margin: 0; font: var(--type-meta); }
+/* On a connector's page and its review, the note lines up with the labels and the card's own gap
+   spaces it, so it takes none of the list page's padding. */
+.connector-page .connectors-foot { padding: 0; }
+/* A long label wraps inside its column and leaves the value column its width. */
+.connector-declaration { display: grid; grid-template-columns: fit-content(150px) minmax(0, 1fr); gap: var(--leo-spacing-m) var(--leo-spacing-xl); margin: 0; font: var(--type-meta); }
 .connector-declaration dt { color: var(--ink-secondary); }
 .connector-declaration dd { margin: 0; min-width: 0; }
 .connector-declaration code { font: var(--type-code); overflow-wrap: anywhere; }
+.connector-declaration .connector-sandbox { display: flex; flex-direction: column; gap: var(--leo-spacing-xs); }
+.connector-declaration .connector-sandbox-note { color: var(--ink-secondary); }
 /* A sender is matched byte for byte, so each is one row with its spaces kept and a sunken box that
    shows where the name starts and ends, or two names that differ in a space would read the same. */
 .connector-declaration .connector-sender { display: inline-block; padding-inline: var(--leo-spacing-s); border-radius: var(--radius-chip); background: var(--surface-sunken); white-space: pre-wrap; }

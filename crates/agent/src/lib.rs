@@ -121,6 +121,7 @@ pub mod stage_record;
 pub mod standing_definition;
 pub mod styles;
 pub mod subscription;
+pub mod swarm_record;
 #[cfg(test)]
 mod testutil;
 pub mod timing;

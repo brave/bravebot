@@ -247,6 +247,18 @@ pub fn quarantine_off_notice() -> String {
     bravebot_i18n::t!(session_quarantine_off).to_string()
 }
 
+/// What a person is told once, at the top of the transcript or on stderr, when the model a turn
+/// is about to ask for has a row in the shipped retirement schedule
+/// ([BACKEND-80](../../../docs/specs/backends.md#BACKEND-80)): the model's own name and the date
+/// its provider's published schedule retires it.
+///
+/// Built from `row`, which is already in this process: a release's own table and the name a turn
+/// resolved the pick to. Nothing here is fetched, and nothing here changes which model the turn
+/// asks for or what a structured report's own model field says.
+pub fn scheduled_retirement_notice(row: &bravebot_config::retirement::Retirement) -> String {
+    bravebot_i18n::t!(model_retirement_notice, model = row.model, date = row.date).to_string()
+}
+
 use crate::diff::Change;
 use bravebot_core::todo::Row;
 use bravebot_core::vetting::Checking;

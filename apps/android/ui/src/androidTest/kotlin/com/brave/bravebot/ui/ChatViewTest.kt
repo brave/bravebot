@@ -56,6 +56,8 @@ internal class Recorder : ChatActions {
         read += request
     }
 
+    override fun edited() = Unit
+
     override suspend fun decide(request: ULong, approve: Boolean) {
         decided += request to approve
     }

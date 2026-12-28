@@ -186,48 +186,37 @@ enum Found {
     Unreadable,
 }
 
-/// What stands at a path, not following a link.
-enum Stands {
-    Directory,
-    Absent,
-    Other,
-}
-
-fn stands(path: &Path) -> Stands {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => Stands::Directory,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stands::Absent,
-        _ => Stands::Other,
-    }
-}
-
-/// The file `parts` name beneath `repository`, each part but the last a directory and not a link.
+/// The plain file no longer than `longest` that `parts` name beneath `repository`.
+///
+/// On Unix it is opened beneath a descriptor held on `repository`, with no link followed on the
+/// way or at the end and without waiting for a writer where it is a pipe, and its kind comes from
+/// that descriptor, so a directory on the way replaced by a link at any moment is refused.
+/// Elsewhere each part is checked and the file is then opened by path
+/// ([`bravebot_sandbox::beneath::open`]).
 fn read_under(repository: &Path, parts: &[&str], longest: u64) -> Found {
-    let mut path = repository.to_path_buf();
-    for (at, part) in parts.iter().enumerate() {
-        if at > 0 {
-            match stands(&path) {
-                Stands::Directory => {}
-                Stands::Absent => return Found::Absent,
-                Stands::Other => return Found::Unreadable,
-            }
-        }
-        path.push(part);
-    }
-    read_plain(&path, longest)
+    read_under_with(repository, parts, longest, &mut || {})
 }
 
-/// The bytes of a plain file no longer than `longest`.
-fn read_plain(path: &Path, longest: u64) -> Found {
-    let file = match open_plain(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Found::Absent,
-        Err(_) => return Found::Unreadable,
+/// [`read_under`], calling `before_open` just before the file is opened. Production passes a
+/// function that does nothing; a test passes one that swaps a directory on the way for a link, as
+/// a program writing in the repository could.
+fn read_under_with(
+    repository: &Path,
+    parts: &[&str],
+    longest: u64,
+    before_open: &mut dyn FnMut(),
+) -> Found {
+    use bravebot_sandbox::beneath::{self, Refused};
+    let relative: PathBuf = parts.iter().collect();
+    before_open();
+    let file = match beneath::open(repository, &relative) {
+        Ok((file, found)) if found.is_file() => file,
+        Ok(_) => return Found::Unreadable,
+        Err(Refused::Missing) => return Found::Absent,
+        Err(Refused::NotNormal | Refused::Linked | Refused::Unreadable(_)) => {
+            return Found::Unreadable;
+        }
     };
-    // What was opened, not what the path named a moment before.
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return Found::Unreadable;
-    }
     let mut bytes = Vec::new();
     match file.take(longest + 1).read_to_end(&mut bytes) {
         Ok(read) if read as u64 <= longest => Found::Bytes(bytes),
@@ -235,58 +224,66 @@ fn read_plain(path: &Path, longest: u64) -> Found {
     }
 }
 
-/// Open `path` without following a link, and without waiting for a writer where it is a pipe.
-#[cfg(unix)]
-fn open_plain(path: &Path) -> std::io::Result<std::fs::File> {
-    use rustix::fs::{Mode, OFlags};
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    Ok(std::fs::File::from(rustix::fs::open(
-        path,
-        flags,
-        Mode::empty(),
-    )?))
-}
-
-#[cfg(not(unix))]
-fn open_plain(path: &Path) -> std::io::Result<std::fs::File> {
-    if !std::fs::symlink_metadata(path)?.is_file() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
-    std::fs::File::open(path)
-}
-
 /// Each remote branch, as `origin/fix`, and the commit it is at, or `None` where `refs/remotes`
 /// could not be read in full. A loose ref takes the place of a packed one of the same name, as git
 /// reads them, and a symbolic one such as `origin/HEAD` is left out.
+///
+/// On Unix `refs/remotes` is listed from descriptors held on each directory, opened with no link
+/// followed, and each ref is opened with [`read_under`].
 fn remote_tips(
     repository: &Path,
     packed: &BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, String>> {
+    remote_tips_with(repository, packed, MOST_REMOTE_ENTRIES, &mut || {})
+}
+
+/// [`remote_tips`] with the most entries it looks at given as `most`, calling `before_open` just
+/// before each ref is opened, as [`read_under_with`] does.
+fn remote_tips_with(
+    repository: &Path,
+    packed: &BTreeMap<String, String>,
+    most: usize,
+    before_open: &mut dyn FnMut(),
+) -> Option<BTreeMap<String, String>> {
+    use bravebot_sandbox::beneath::{Kind, Listed};
+    use std::ffi::OsStr;
     let mut tips: BTreeMap<String, String> = packed
         .iter()
         .filter(|(name, _)| bravebot_agent::git::plausible_ref(name))
         .filter_map(|(name, id)| Some((name.strip_prefix("refs/remotes/")?.to_owned(), id.clone())))
         .collect();
-    let refs = repository.join("refs");
-    let remotes = refs.join("remotes");
-    match (stands(&refs), stands(&remotes)) {
-        (Stands::Absent, _) | (Stands::Directory, Stands::Absent) => return Some(tips),
-        (Stands::Directory, Stands::Directory) => {}
-        _ => return None,
-    }
+    // A directory that is not there holds no remote branch. One that cannot be opened as a
+    // directory, such as a link, leaves the remote branches unread.
+    let opened = |found: std::io::Result<Listed>| match found {
+        Ok(listed) => Some(Some(listed)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    };
+    let root = Listed::root(&std::fs::canonicalize(repository).ok()?).ok()?;
+    let Some(refs) = opened(root.child(OsStr::new("refs")))? else {
+        return Some(tips);
+    };
+    let Some(remotes) = opened(refs.child(OsStr::new("remotes")))? else {
+        return Some(tips);
+    };
     let mut looked_at = 0;
     let mut pending = vec![(remotes, String::new())];
     while let Some((directory, prefix)) = pending.pop() {
-        for entry in std::fs::read_dir(&directory).ok()? {
+        // At most what is left of the cap is read from this directory, so a directory a program
+        // filled is not listed whole before the cap is looked at.
+        let left = most.saturating_sub(looked_at);
+        for (entry, kind) in directory.entries_up_to(left).ok()?? {
             looked_at += 1;
-            if looked_at > MOST_REMOTE_ENTRIES {
+            if looked_at > most {
                 return None;
             }
-            let entry = entry.ok()?;
-            let kind = entry.file_type().ok()?;
-            let name = format!("{prefix}{}", entry.file_name().into_string().ok()?);
-            if kind.is_dir() {
-                pending.push((entry.path(), format!("{name}/")));
+            let entry = entry.into_string().ok()?;
+            let name = format!("{prefix}{entry}");
+            if kind == Kind::Directory {
+                pending.push((
+                    directory.child(OsStr::new(&entry)).ok()?,
+                    format!("{name}/"),
+                ));
                 continue;
             }
             // Such as the `.lock` file git writes beside a ref it is changing.
@@ -294,7 +291,11 @@ fn remote_tips(
                 continue;
             }
             tips.remove(&name);
-            match read_plain(&entry.path(), LONGEST_REF) {
+            let parts: Vec<&str> = ["refs", "remotes"]
+                .into_iter()
+                .chain(name.split('/'))
+                .collect();
+            match read_under_with(repository, &parts, LONGEST_REF, before_open) {
                 Found::Bytes(bytes) => {
                     if let Some(id) = commit_in(&bytes) {
                         tips.insert(name, id);
@@ -613,6 +614,82 @@ mod tests {
         std::os::unix::fs::symlink(git.join("elsewhere/worktrees"), git.join("worktrees"))
             .expect("linked");
         assert_eq!(pushed(&git, "c1"), Pushed::Unread);
+    }
+
+    /// CHECKOUT-15. A directory on the way to a ref, or a directory of remote branches, swapped
+    /// for a link to a directory outside the repository after it was looked at and before the ref
+    /// is opened, is not followed, so nothing from outside is listed.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_swapped_for_a_link_before_a_ref_is_opened_is_not_followed() {
+        let git = repository("swapped");
+        let outside = git.parent().expect("a parent").join("outside");
+        put(&outside, "heads/fix", &format!("{AT}\n"));
+        put(&outside, "origin/fix", &format!("{AT}\n"));
+        put(&git, "refs/heads/fix", &format!("{ELSEWHERE}\n"));
+        put(&git, "refs/remotes/origin/fix", &format!("{ELSEWHERE}\n"));
+        let swap = |inside: &str, to: &str| {
+            let inside = git.join(inside);
+            let mut moved = inside.clone().into_os_string();
+            moved.push(".moved");
+            std::fs::rename(&inside, &moved).expect("moved away");
+            std::os::unix::fs::symlink(outside.join(to), &inside).expect("linked");
+        };
+
+        let mut swapped = false;
+        let found = read_under_with(&git, &["refs", "heads", "fix"], LONGEST_REF, &mut || {
+            if !swapped {
+                swapped = true;
+                swap("refs/heads", "heads");
+            }
+        });
+        assert!(swapped);
+        assert!(
+            matches!(found, Found::Unreadable),
+            "read through the link: {}",
+            match found {
+                Found::Bytes(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Found::Absent => "absent".into(),
+                Found::Unreadable => "unreadable".into(),
+            }
+        );
+
+        let mut swapped = false;
+        let tips = remote_tips_with(&git, &BTreeMap::new(), MOST_REMOTE_ENTRIES, &mut || {
+            if !swapped {
+                swapped = true;
+                swap("refs/remotes/origin", "origin");
+            }
+        });
+        assert!(swapped);
+        assert_eq!(tips, None);
+    }
+
+    /// CHECKOUT-15. The walk of `refs/remotes` looks at no more than its cap of entries across
+    /// every directory it lists, and a repository over the cap reads as unread. Here `remotes`
+    /// holds two directories, `origin` two refs and `upstream` one, five entries in all: five is
+    /// within the cap and four is over it. Rejects a cap applied to each directory alone, which
+    /// lists `origin` whole under a cap of four, and one that takes a directory over what is left
+    /// as within it.
+    #[test]
+    fn remote_branches_over_the_cap_read_as_unread() {
+        let git = repository("cap");
+        for name in ["origin/a", "origin/b", "upstream/c"] {
+            put(&git, &format!("refs/remotes/{name}"), &format!("{AT}\n"));
+        }
+        let tips = |most| remote_tips_with(&git, &BTreeMap::new(), most, &mut || {});
+        assert_eq!(
+            tips(5).map(|within| within.into_keys().collect::<Vec<_>>()),
+            Some(vec![
+                "origin/a".to_owned(),
+                "origin/b".to_owned(),
+                "upstream/c".to_owned()
+            ]),
+            "within the cap"
+        );
+        assert_eq!(tips(4), None, "over the cap by one entry");
+        assert_eq!(tips(1), None, "over the cap in the first directory");
     }
 
     /// CHECKOUT-15. A ref, or a directory of remote branches, that is there but cannot be read

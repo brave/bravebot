@@ -11,8 +11,9 @@ use super::{CHECKOUT_FILE_CEILING, Workspace, locked};
 use crate::git::checkout::{Carry, carry, uncarry};
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
+use bravebot_sandbox::beneath::Refused;
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 /// How much of the working directory's changes one checkout is given.
@@ -144,6 +145,7 @@ impl Workspace {
     /// The status is answered on the terms of `read_git`'s (GIT-11): the map has to trust the whole
     /// working tree and `.git`, and no deny rule may cover a file it reads.
     pub fn plan_carry<S: Sink>(&self, policy: &mut Policy<'_, S>) -> CarryPlan {
+        let mut open = opener(&self.root);
         let mut recorded: BTreeSet<String> = locked(&self.kept.working_writes)
             .last
             .keys()
@@ -159,17 +161,16 @@ impl Workspace {
                 // directory still holds, which `git rm --cached` leaves, is listed as changed as
                 // well and is carried, not taken out.
                 for path in listing.removed {
-                    // Not there, or a directory where the file was, or behind a link or a file where
-                    // a directory was. One that cannot be looked at is left alone.
-                    let gone = match walk_plain(&self.root, &path) {
-                        Ok((_, found)) => found.file_type().is_dir(),
-                        Err(Walked::Unreadable) => false,
-                        Err(_) => true,
-                    };
-                    if gone {
-                        recorded.remove(&path);
-                        listed.remove(&path);
-                        remove.insert(path);
+                    match deleted(&open(Path::new(&path))) {
+                        Deleted::Gone => {
+                            recorded.remove(&path);
+                            listed.remove(&path);
+                            remove.insert(path);
+                        }
+                        Deleted::There => {
+                            listed.insert(path);
+                        }
+                        Deleted::Unseen => {}
                     }
                 }
                 match listing.complete {
@@ -220,6 +221,7 @@ impl Workspace {
         let carried = policy.capture_files_shared(|policy| {
             policy.file_authority().copy_beneath("", info.key());
             let mut carried = Carried::new(plan.status);
+            let mut open = opener(&self.root);
             let mut files = 0usize;
             let mut bytes = 0u64;
             for path in &plan.remove {
@@ -241,7 +243,7 @@ impl Workspace {
                     carried.past_the_bound += 1;
                     continue;
                 }
-                match self.carry_one(policy, info.path(), path, bound.bytes - bytes) {
+                match self.carry_one(policy, &mut open, info.path(), path, bound.bytes - bytes) {
                     Ok(size) => {
                         files += 1;
                         bytes += size;
@@ -259,21 +261,25 @@ impl Workspace {
         carried
     }
 
-    /// Copy the working directory's file at `relative` to the same place in the checkout at
-    /// `target`, and answer how many bytes that was. `room` is how many more the checkout may be
-    /// given.
+    /// Copy the working directory's file at `relative`, opened with `open`, to the same place in
+    /// the checkout at `target`, and answer how many bytes that was. `room` is how many more the
+    /// checkout may be given.
+    ///
+    /// The kind, size and mode are the `fstat` of the descriptor the open answers, so the file
+    /// judged is the file copied.
     fn carry_one<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
+        open: &mut dyn FnMut(&Path) -> Opened,
         target: &Path,
         relative: &str,
         room: u64,
     ) -> Result<u64, NotCarried> {
-        let (from, seen) = walk_plain(&self.root, relative).map_err(|walked| match walked {
-            Walked::NotNormal => NotCarried::Refused,
-            Walked::Missing => NotCarried::NotAFile,
-            Walked::Unreadable => NotCarried::Unreadable,
-            Walked::Linked => NotCarried::Linked,
+        let (mut file, seen) = open(Path::new(relative)).map_err(|refused| match refused {
+            Refused::NotNormal => NotCarried::Refused,
+            Refused::Missing => NotCarried::NotAFile,
+            Refused::Unreadable(_) => NotCarried::Unreadable,
+            Refused::Linked => NotCarried::Linked,
         })?;
         if !seen.is_file() {
             return Err(NotCarried::NotAFile);
@@ -287,7 +293,6 @@ impl Workspace {
         if seen.len() > room {
             return Err(NotCarried::OverTheBound);
         }
-        let mut file = open_seen(&from, &seen)?;
         // Held to what was checked, in case the file has grown since it was looked at.
         let limit = room.min(CHECKOUT_FILE_CEILING);
         carry(target, relative, &mut file, runnable(&seen), limit).map_err(
@@ -341,86 +346,51 @@ impl Workspace {
     }
 }
 
-/// Why a path could not be walked to a file.
+/// A file opened beneath the working directory and its `fstat`, or why it was not opened.
+type Opened = Result<(std::fs::File, std::fs::Metadata), Refused>;
+
+/// What stands at a path the status listed as deleted, as one open beneath the working directory
+/// found it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Walked {
-    /// It holds a component that is not a plain name: `..`, a root or a prefix.
-    NotNormal,
-    /// Something on the way, or the path itself, is not there.
-    Missing,
-    /// Something on the way could not be looked at.
-    Unreadable,
-    /// A link stands on the way or at the end.
-    Linked,
+enum Deleted {
+    /// Nothing is there, or a directory stands where the file was: it is taken out of the checkout.
+    Gone,
+    /// A link stands in its place or on the way to it, or something that is there and is not a
+    /// directory: it is carried, which names why it was not and leaves what HEAD has there.
+    There,
+    /// It could not be looked at, and is left alone.
+    Unseen,
 }
 
-/// Walk `relative` down from `root` one name at a time, following no link, and answer the path and
-/// what the last name is, as a `symlink_metadata` of it says.
-///
-/// What a program in the tree may have left in a file's place or on the way to it is not read
-/// through: a link that reaches a file outside `root` is refused wherever it stands.
-pub(super) fn walk_plain(
-    root: &Path,
-    relative: &str,
-) -> Result<(PathBuf, std::fs::Metadata), Walked> {
-    let mut at = root.to_path_buf();
-    let mut last = None;
-    for component in Path::new(relative).components() {
-        let Component::Normal(part) = component else {
-            return Err(Walked::NotNormal);
-        };
-        at.push(part);
-        let found = std::fs::symlink_metadata(&at).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Walked::Missing,
-            _ => Walked::Unreadable,
-        })?;
-        if found.file_type().is_symlink() {
-            return Err(Walked::Linked);
-        }
-        last = Some(found);
+/// [`Deleted`] for what the open of a deleted path answered. The answer about whether it is gone is
+/// the same walk's that would have read it, so a link swapped in on the way is not taken for an
+/// absent file.
+fn deleted(found: &Opened) -> Deleted {
+    match found {
+        Ok((_, found)) if found.is_dir() => Deleted::Gone,
+        Err(Refused::Missing | Refused::NotNormal) => Deleted::Gone,
+        Err(Refused::Unreadable(_)) => Deleted::Unseen,
+        Ok(_) | Err(Refused::Linked) => Deleted::There,
     }
-    last.map(|found| (at, found)).ok_or(Walked::NotNormal)
 }
 
-/// Open the file at `from`, which a walk found to be a plain file described by `seen`, and refuse
-/// it unless the file opened is that one.
-///
-/// A program that swaps a link or a pipe into the place after the walk is not followed and is not
-/// waited on: the open takes neither, and a file that is not the one seen is refused.
-fn open_seen(from: &Path, seen: &std::fs::Metadata) -> Result<std::fs::File, NotCarried> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use rustix::fs::OFlags;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+/// How a carry opens each path beneath `root`: beneath a descriptor held on `root` once, following
+/// no link on the way or at the name. Where `root` cannot be held, no path is readable.
+#[cfg(unix)]
+fn opener(root: &Path) -> impl FnMut(&Path) -> Opened {
+    let held = bravebot_sandbox::beneath::hold(root).map_err(|error| error.kind());
+    move |relative| match &held {
+        Ok(held) => bravebot_sandbox::beneath::open_in(held, relative),
+        Err(kind) => Err(Refused::Unreadable(*kind)),
     }
-    let file = options.open(from).map_err(|error| {
-        // Opening a link in the last place without following it is refused as a loop.
-        #[cfg(unix)]
-        if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
-            return NotCarried::Linked;
-        }
-        match error.kind() {
-            std::io::ErrorKind::NotFound => NotCarried::NotAFile,
-            _ => NotCarried::Unreadable,
-        }
-    })?;
-    let found = file.metadata().map_err(|_| NotCarried::Unreadable)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        if (found.dev(), found.ino()) != (seen.dev(), seen.ino()) {
-            return Err(NotCarried::Replaced);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = seen;
-    match found.is_file() {
-        true => Ok(file),
-        false => Err(NotCarried::NotAFile),
-    }
+}
+
+/// On a platform other than Unix each name is checked by path and the file is opened by path, so a
+/// link swapped in after the check is followed (CHECKOUT-23, Known costs "The open race is closed on
+/// Unix alone").
+#[cfg(not(unix))]
+fn opener(root: &Path) -> impl FnMut(&Path) -> Opened + '_ {
+    move |relative| bravebot_sandbox::beneath::open(root, relative)
 }
 
 fn why_not(refused: Carry) -> NotCarried {
@@ -446,81 +416,230 @@ fn runnable(_found: &std::fs::Metadata) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #![expect(clippy::expect_used, reason = "a test fails by panicking")]
     use super::*;
+    use std::path::PathBuf;
 
-    /// CHECKOUT-23. A file is opened only if it is the one the walk examined: a link, a different
-    /// file or something that is not a file put in the place since is refused.
-    #[test]
-    fn a_file_put_in_the_place_since_the_walk_is_not_read() {
-        use std::os::unix::fs::symlink;
-        let root = crate::testutil::scratch_dir("carry-open-seen");
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("scratch");
-        std::fs::write(root.join("seen.txt"), "seen").expect("seen");
-        std::fs::write(root.join("other.txt"), "other").expect("other");
-        let (path, seen) = walk_plain(&root, "seen.txt").expect("walked");
-        assert!(open_seen(&path, &seen).is_ok(), "the file seen was refused");
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::event::RecordingSink;
+    use bravebot_core::policy::{ReleasePlan, Routing};
 
-        // A different file in the place.
-        let (other, _) = walk_plain(&root, "other.txt").expect("walked");
-        assert_eq!(open_seen(&other, &seen).unwrap_err(), NotCarried::Replaced);
-
-        // A link in the place, to a file that is not the one seen.
-        std::fs::remove_file(root.join("seen.txt")).expect("removed");
-        symlink(root.join("other.txt"), root.join("seen.txt")).expect("link");
-        assert_eq!(
-            open_seen(&path, &seen).unwrap_err(),
-            NotCarried::Linked,
-            "a link put in the place was followed or called something else"
-        );
-
-        // Something that is not a file in the place.
-        std::fs::remove_file(root.join("seen.txt")).expect("removed");
-        let _socket = crate::testutil::socket_standing_at(&root.join("seen.txt"));
-        assert_eq!(
-            open_seen(&path, &seen).unwrap_err(),
-            NotCarried::Unreadable,
-            "something that is not a file was taken for the file seen"
-        );
-
-        // Nothing in the place.
-        std::fs::remove_file(root.join("seen.txt")).expect("removed");
-        assert_eq!(open_seen(&path, &seen).unwrap_err(), NotCarried::NotAFile);
-        let _ = std::fs::remove_dir_all(root);
+    /// A working directory holding `race/pivot/secret.txt` ("inside"), a directory beside it
+    /// holding `secret.txt` ("outside"), which no carry may read, and an empty checkout.
+    struct Trees {
+        root: PathBuf,
+        outside: PathBuf,
+        checkout: PathBuf,
     }
 
-    /// CHECKOUT-23. A walk follows no link, on the way or at the end, and takes only plain names.
-    #[test]
-    fn a_walk_refuses_a_link_wherever_it_stands() {
-        use std::os::unix::fs::symlink;
-        let root = crate::testutil::scratch_dir("carry-walk");
-        let elsewhere = crate::testutil::scratch_dir("carry-walk-elsewhere");
-        for directory in [&root, &elsewhere] {
-            let _ = std::fs::remove_dir_all(directory);
-            std::fs::create_dir_all(directory).expect("scratch");
+    impl Trees {
+        fn new(name: &str) -> Self {
+            let made = Trees {
+                root: crate::testutil::scratch_dir(&format!("carry-{name}")),
+                outside: crate::testutil::scratch_dir(&format!("carry-{name}-outside")),
+                checkout: crate::testutil::scratch_dir(&format!("carry-{name}-checkout")),
+            };
+            for directory in [&made.root, &made.outside, &made.checkout] {
+                std::fs::remove_dir_all(directory).ok();
+                std::fs::create_dir_all(directory).expect("scratch");
+            }
+            std::fs::create_dir_all(made.root.join("race/pivot")).expect("pivot");
+            std::fs::write(made.root.join("race/pivot/secret.txt"), "inside").expect("inside");
+            std::fs::write(made.outside.join("secret.txt"), "outside").expect("outside");
+            made
         }
-        std::fs::write(elsewhere.join("secret.txt"), "secret").expect("secret");
-        std::fs::create_dir(root.join("real")).expect("real");
-        std::fs::write(root.join("real/file.txt"), "file").expect("file");
-        symlink(&elsewhere, root.join("via")).expect("link to a directory");
-        symlink(elsewhere.join("secret.txt"), root.join("end.txt")).expect("link to a file");
 
-        assert!(walk_plain(&root, "real/file.txt").is_ok());
+        /// Every file in the checkout, by its path there, with its text.
+        fn checkout_files(&self) -> Vec<(PathBuf, String)> {
+            fn walk(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
+                for entry in std::fs::read_dir(directory).expect("list") {
+                    let path = entry.expect("entry").path();
+                    let kind = std::fs::symlink_metadata(&path).expect("kind").file_type();
+                    if kind.is_dir() {
+                        walk(&path, found);
+                    } else {
+                        let text = std::fs::read_to_string(&path).unwrap_or_default();
+                        found.push((path, text));
+                    }
+                }
+            }
+            let mut found = Vec::new();
+            walk(&self.checkout, &mut found);
+            found
+        }
+    }
+
+    impl Drop for Trees {
+        fn drop(&mut self) {
+            for directory in [&self.root, &self.outside, &self.checkout] {
+                std::fs::remove_dir_all(directory).ok();
+            }
+        }
+    }
+
+    /// Put a link to `target` where `place` is, moving what was there aside, as a program writing
+    /// in the working directory could while a carry walks it.
+    fn swap_for_link(place: &Path, target: &Path) {
+        let mut aside = place.as_os_str().to_os_string();
+        aside.push(".moved");
+        std::fs::rename(place, &aside).expect("moved aside");
+        std::os::unix::fs::symlink(target, place).expect("link");
+    }
+
+    /// A policy under which no deny rule covers anything, so the deny check is never what refuses.
+    fn policy(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "carry changes into a checkout");
+        Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+            sink,
+        )
+        .expect("policy")
+    }
+
+    /// `carry_one` of `relative` from `trees.root` into `trees.checkout`, opening through beneath's
+    /// walk with `swap` called before each name is opened, as the carry's own open does it.
+    fn carry_swapping(
+        trees: &Trees,
+        relative: &str,
+        swap: &mut dyn FnMut(&Path),
+    ) -> Result<u64, NotCarried> {
+        // A test helper: a working directory that cannot be opened is a broken fixture.
+        // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
+        let workspace = Workspace::new(&trees.root).expect("workspace");
+        // nosemgrep: trailofbits.rs.panic-in-function-returning-result.panic-in-function-returning-result
+        let held = bravebot_sandbox::beneath::hold(&trees.root).expect("held");
+        let mut open =
+            |relative: &Path| bravebot_sandbox::beneath::walk_with(&held, relative, &mut *swap);
+        let mut sink = RecordingSink::new();
+        let policy = policy(&mut sink);
+        workspace.carry_one(
+            &policy,
+            &mut open,
+            &trees.checkout,
+            relative,
+            CHECKOUT_FILE_CEILING,
+        )
+    }
+
+    /// CHECKOUT-23. The file a carry opens is the one its walk examined: a link put at the last name
+    /// after the directory holding it was opened is refused as a link, and nothing reaches the
+    /// checkout. A socket in the place is not taken for a file, and nothing there is not a file.
+    ///
+    /// Fails where the last name is opened without `O_NOFOLLOW`: the link is followed and "outside"
+    /// is carried.
+    #[test]
+    fn a_file_put_in_the_place_since_the_walk_is_not_read() {
+        let trees = Trees::new("last-swap");
+        let file = trees.root.join("race/pivot/secret.txt");
+        let answer = carry_swapping(&trees, "race/pivot/secret.txt", &mut |next| {
+            if next == Path::new("race/pivot/secret.txt") {
+                swap_for_link(&file, &trees.outside.join("secret.txt"));
+            }
+        });
+        assert_eq!(answer, Err(NotCarried::Linked));
         assert_eq!(
-            walk_plain(&root, "via/secret.txt").unwrap_err(),
-            Walked::Linked
+            trees.checkout_files(),
+            Vec::new(),
+            "a file reached the checkout"
         );
-        assert_eq!(walk_plain(&root, "end.txt").unwrap_err(), Walked::Linked);
+
+        std::fs::remove_file(&file).expect("removed");
+        let _socket = crate::testutil::socket_standing_at(&file);
         assert_eq!(
-            walk_plain(&root, "real/none.txt").unwrap_err(),
-            Walked::Missing
+            carry_swapping(&trees, "race/pivot/secret.txt", &mut |_| {}),
+            Err(NotCarried::Unreadable),
+            "something that is not a file was taken for one"
+        );
+        std::fs::remove_file(&file).expect("removed");
+        assert_eq!(
+            carry_swapping(&trees, "race/pivot/secret.txt", &mut |_| {}),
+            Err(NotCarried::NotAFile)
+        );
+        assert_eq!(trees.checkout_files(), Vec::new());
+
+        // Untouched, the file is carried with the bytes the open answered.
+        std::fs::write(&file, "inside").expect("again");
+        assert_eq!(
+            carry_swapping(&trees, "race/pivot/secret.txt", &mut |_| {}),
+            Ok(6)
         );
         assert_eq!(
-            walk_plain(&root, "real/../real/file.txt").unwrap_err(),
-            Walked::NotNormal
+            trees.checkout_files(),
+            vec![(
+                trees.checkout.join("race/pivot/secret.txt"),
+                "inside".into()
+            )]
         );
-        assert_eq!(walk_plain(&root, "").unwrap_err(), Walked::NotNormal);
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(elsewhere);
+    }
+
+    /// CHECKOUT-23. A directory on the way that a program swaps for a link to a directory outside
+    /// the working directory, after the walk opened the one above it and before it opens this one,
+    /// is not followed: the path is not carried, it is named as reached through a link, and no byte
+    /// from outside reaches the checkout, under any name.
+    ///
+    /// Fails where a directory on the way is opened without `O_NOFOLLOW`, as `walk_plain` and
+    /// `open_seen` did by checking each name by path and then opening the whole path: the link is
+    /// followed and "outside" is carried as `race/pivot/secret.txt`.
+    #[test]
+    fn a_directory_swapped_for_a_link_during_the_walk_carries_nothing_from_outside() {
+        for (place, nested) in [("race", true), ("race/pivot", false)] {
+            let trees = Trees::new("ancestor-swap");
+            if nested {
+                // `race` is swapped for a link to a directory that holds `pivot/secret.txt`.
+                std::fs::create_dir(trees.outside.join("pivot")).expect("pivot");
+                std::fs::write(trees.outside.join("pivot/secret.txt"), "outside").expect("file");
+            }
+            let answer = carry_swapping(&trees, "race/pivot/secret.txt", &mut |next| {
+                if next == Path::new(place) {
+                    swap_for_link(&trees.root.join(place), &trees.outside);
+                }
+            });
+            assert_eq!(answer, Err(NotCarried::Linked), "{place}");
+            let carried = trees.checkout_files();
+            assert!(
+                carried.iter().all(|(_, text)| !text.contains("outside")),
+                "{place}: bytes from outside reached the checkout: {carried:?}"
+            );
+            assert_eq!(carried, Vec::new(), "{place}");
+        }
+    }
+
+    /// CHECKOUT-23. A path the status lists as deleted is taken out of the checkout only where the
+    /// walk that would have read it finds nothing there or a directory. Where the directory above it
+    /// is swapped for a link to a directory without the file, during that walk, the path is not taken
+    /// for gone: it is carried, which names it as reached through a link, and what HEAD has there is
+    /// left in the checkout.
+    ///
+    /// Fails where a directory on the way is opened without `O_NOFOLLOW`, as `walk_plain` did by
+    /// checking each name by path: the walk follows the link, finds no file, and answers gone.
+    #[test]
+    fn a_present_path_whose_directory_is_swapped_for_a_link_is_not_taken_for_gone() {
+        let trees = Trees::new("plan-swap");
+        let held = bravebot_sandbox::beneath::hold(&trees.root).expect("held");
+        let relative = Path::new("race/pivot/gone.txt");
+        std::fs::write(trees.root.join(relative), "there").expect("there");
+        let found = bravebot_sandbox::beneath::walk_with(&held, relative, &mut |next| {
+            if next == Path::new("race/pivot") {
+                swap_for_link(&trees.root.join("race/pivot"), &trees.outside);
+            }
+        });
+        assert_eq!(deleted(&found), Deleted::There);
+
+        // Without a swap, the same walk tells a removed file from a present one.
+        let trees = Trees::new("plan-plain");
+        let held = bravebot_sandbox::beneath::hold(&trees.root).expect("held");
+        let open = |relative: &str| {
+            bravebot_sandbox::beneath::walk_with(&held, Path::new(relative), &mut |_| {})
+        };
+        assert_eq!(deleted(&open("race/pivot/gone.txt")), Deleted::Gone);
+        assert_eq!(deleted(&open("race/pivot")), Deleted::Gone);
+        assert_eq!(deleted(&open("race/pivot/secret.txt/under")), Deleted::Gone);
+        assert_eq!(deleted(&open("race/pivot/secret.txt")), Deleted::There);
+        std::os::unix::fs::symlink(&trees.outside, trees.root.join("race/link")).expect("link");
+        assert_eq!(deleted(&open("race/link/missing.txt")), Deleted::There);
+        assert_eq!(deleted(&open("race/link")), Deleted::There);
     }
 }

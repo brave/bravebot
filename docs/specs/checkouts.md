@@ -241,9 +241,16 @@ is carried as itself.
 
 No path is chosen by comparing bytes, and no file is read for what it holds: each goes from the
 working directory's file to the checkout's as bytes the driver does not hold. A file is opened
-without following a link in its last place and without waiting for a writer on a pipe, and is
-refused unless it is the file the walk down to it examined, so a link or a pipe put in its place
-meanwhile is not read.
+beneath the working directory one name at a time, each name in the directory opened before it,
+following no link on the way to it or in its last place and without waiting for a writer on a pipe,
+and its kind, size and mode are those of the file opened, so the file judged is the file copied. A
+link a program puts in place of the file, or of a directory on the way, before the walk opens that
+name is refused as a link, and nothing beneath it is read. One put there after the walk opened the
+name changes nothing that is read, since the walk goes on beneath the directory it opened and the
+bytes are copied from the file it opened. A pipe put in the file's place is not read. A path the
+status lists as deleted is taken out of the checkout only where the same walk finds nothing there
+or a directory; where it finds a link on the way, or something there, the path is carried, which
+names why it was not.
 
 A file is carried with the label its path has in the map when its bytes are copied. The rules under
 the working directory are copied to the checkout again in the capture that copies the bytes, so a
@@ -312,7 +319,15 @@ each checkout, and the carry holds one capture across copying the rules and the 
 `verified-by: bravebot_agent::workspace::a_carried_script_is_runnable_by_its_owner_alone_and_nothing_else_is`
 `verified-by: bravebot_agent::workspace::moving_the_working_directory_forgets_the_writes_recorded_under_the_old_one`
 `verified-by: bravebot_agent::workspace::carry::a_file_put_in_the_place_since_the_walk_is_not_read`
-`verified-by: bravebot_agent::workspace::carry::a_walk_refuses_a_link_wherever_it_stands`
+`verified-by: bravebot_agent::workspace::carry::a_directory_swapped_for_a_link_during_the_walk_carries_nothing_from_outside`
+`verified-by: bravebot_agent::workspace::carry::a_present_path_whose_directory_is_swapped_for_a_link_is_not_taken_for_gone`
+`verified-by: bravebot_sandbox::beneath::a_directory_swapped_for_a_link_after_its_parent_was_opened_is_not_followed`
+`verified-by: bravebot_sandbox::beneath::a_last_name_swapped_for_a_link_after_its_directory_was_opened_is_refused`
+`verified-by: bravebot_sandbox::beneath::a_link_in_place_before_the_open_is_refused_wherever_it_stands`
+`verified-by: bravebot_sandbox::beneath::a_name_that_is_not_there_or_a_file_on_the_way_is_missing`
+`verified-by: bravebot_sandbox::beneath::a_pipe_at_the_last_name_is_opened_without_waiting_for_a_writer`
+`verified-by: bravebot_sandbox::beneath::a_socket_at_the_last_name_is_unreadable`
+`verified-by: bravebot_sandbox::beneath::a_name_with_a_parent_or_a_root_component_is_refused_before_anything_is_opened`
 `verified-by: bravebot_agent::turn::a_program_a_delegate_ran_in_a_checkout_holding_the_changes_counts_as_the_turns_own`
 `verified-by: bravebot_agent::turn::a_program_a_delegate_ran_in_a_checkout_given_none_of_the_changes_leaves_the_change_reported_as_never_built`
 `verified-by: bravebot_agent::workspace::a_directory_replaced_by_a_file_is_carried_and_a_file_replaced_by_a_directory_is_taken_out`
@@ -320,6 +335,7 @@ each checkout, and the carry holds one capture across copying the rules and the 
 `verified-by: bravebot_agent::git::a_carried_file_is_refused_where_something_else_stands_in_its_way`
 `verified-by: bravebot_agent::git::a_carried_file_that_fails_part_way_leaves_what_the_checkout_had`
 `verified-by: bravebot_agent::git::an_uncarried_file_goes_with_the_directories_only_it_held`
+`verified-by: bravebot_agent::git::a_directory_swapped_for_a_link_during_a_carry_is_not_written_or_removed_through`
 `verified-by: bravebot_agent::delegate::a_carried_summary_names_plain_paths_and_counts_the_rest`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_isolation_field_offers_a_checkout_with_the_working_directorys_changes`
 
@@ -912,7 +928,13 @@ Half built. `apply_checkout` takes `checkout`, the number the report gave a kept
 `paths`, which are checked against the candidates the driver recorded by name before anything is
 written. A path that is not one, or a number the session keeps nothing for, refuses the whole call.
 Without `paths` it takes every named candidate. Each is read from the checkout only as a plain file
-with no link followed anywhere between the checkout's root and the file, labelled as the map labels
+with no link followed anywhere between the checkout's root and the file. The file is opened beneath
+the checkout's root one name at a time, each name in the directory opened before it, as
+[CHECKOUT-23](#CHECKOUT-23) opens a carried file, and its kind and size are those of the file
+opened. The text is read from that file and no more than 16 MiB of it, so a link a program in the
+checkout puts in place of the file or of a directory on the way during the read is refused as a
+link, and a file that grows past 16 MiB after its size was taken is refused as too large. The file is
+labelled as the map labels
 the checkout's path ([CHECKOUT-8](#CHECKOUT-8)), which is the working directory's rule unless a
 write in the checkout has distrusted it since, and written to the same path in the working
 directory through the gate a `write_file` takes: the credential scan, the permission rules and the
@@ -949,6 +971,9 @@ not text, is named and left.
 `verified-by: bravebot_agent::turn::declining_the_question_brings_nothing_back`
 `verified-by: bravebot_agent::turn::only_a_recorded_path_of_a_kept_checkout_is_brought_back`
 `verified-by: bravebot_agent::workspace::a_checkouts_candidate_is_read_with_its_paths_label_and_nothing_else_is_read`
+`verified-by: bravebot_agent::workspace::a_checkout_file_swapped_for_a_link_during_its_read_offers_nothing_from_outside`
+`verified-by: bravebot_agent::workspace::a_checkout_file_is_read_from_the_file_it_opened`
+`verified-by: bravebot_agent::workspace::a_checkout_file_that_grows_past_the_ceiling_after_its_size_was_taken_is_too_large`
 `verified-by: bravebot_agent::turn::a_typed_checkouts_apply_asks_about_each_recorded_file`
 `verified-by: bravebot_tui::app::tests::remainder::the_checkouts_command_lists_and_removes_by_number`
 `verified-by: bravebot_tui::checkouts_command::apply_a_number_and_paths_brings_back_only_those_paths`
@@ -997,19 +1022,26 @@ writes made through a reference ([CHECKOUT-13](#CHECKOUT-13)), and says its stat
 It compares nothing with the working directory.
 
 It gives each one's size, measured once as its delegate ends: the blocks the file system gives
-everything beneath it and beneath its `worktrees/<id>/` entry, with no link followed and, on Unix,
-a file with several names counted once. On Windows each name counts at the file's length. A link
-in place of either directory is not measured. Measuring stops after two seconds, and the parent
-waits for it; a size it did not finish is given as at least what it counted. A checkout whose
-delegate is still running is said to be measured when it ends. The size is spelled in the units
-of the person's line ([CHECKOUT-18](#CHECKOUT-18)).
+everything beneath it and beneath its `worktrees/<id>/` entry, with, on Unix, a file with several
+names counted once. On Windows each name counts at the file's length. Each of the two directories
+is first looked at without following a link, and one that is a link then is not measured. It is
+then opened again by its path, so a link put in its place between that look and the open is
+followed. On Unix the directories below it are listed with no link followed, so one replaced by a
+link is not measured; on Windows they are listed by path, and such a link is followed. Measuring
+stops after two seconds, and the parent waits for it; a size it did not finish is given as at
+least what it counted. A checkout whose delegate is still running is said to be measured when it
+ends. The size is spelled in the units of the person's line ([CHECKOUT-18](#CHECKOUT-18)).
 
 It reads the HEAD in the checkout's `worktrees/<id>/` entry, never `<checkout>/.git`
 ([CHECKOUT-12](#CHECKOUT-12)), and the repository's loose and packed refs, once for each
-repository listed. A file is opened without following a link in its place, each directory on the
-way to it is checked not to be a link first, and only a plain file is read, opened so that a pipe
-does not hold the listing. A name git would not take as a ref is not read, so one cannot add a
-line to the listing. It names the branch HEAD
+repository listed. On Unix each file is opened beneath a descriptor held on the `.git`
+directory, and the directories of remote branches are listed from descriptors held on each, so no
+link is followed in the file's place or at any directory on the way to it, including one put there
+after the directory was looked at. Elsewhere each directory on the way is checked not to be a link
+and the file is then opened by path, so a link put there between the check and the open is
+followed. Only a plain file is read, opened so that a pipe does not hold the listing. A name git
+would not take as a ref is not read, so one cannot add a line to the listing. It names the branch
+HEAD
 is on, or that it is on none, and a remote branch at the same commit, preferring the one of the
 same name. A remote branch at a later commit is not looked for, so a checkout whose commit was
 pushed and then built on elsewhere reads as at a commit no remote branch is at. A HEAD it cannot
@@ -1036,6 +1068,7 @@ stays until a person deletes it and runs `git worktree prune`.
 `verified-by: bravebot_tui::state::tests::the_checkouts_report_names_what_was_done_in_each`
 `verified-by: bravebot_tui::state::tests::the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed`
 `verified-by: bravebot_agent::git::a_checkout_is_measured_with_each_file_once_and_no_link_followed`
+`verified-by: bravebot_agent::git::a_directory_in_a_checkout_swapped_for_a_link_before_it_is_measured_is_not_counted`
 `verified-by: bravebot_agent::git::a_size_measuring_did_not_finish_is_a_lower_bound`
 `verified-by: bravebot_agent::git::two_sizes_together_are_whole_only_where_both_are`
 `verified-by: bravebot_agent::workspace::the_session_lists_each_checkout_it_has_until_one_is_removed`
@@ -1043,6 +1076,7 @@ stays until a person deletes it and runs `git worktree prune`.
 `verified-by: bravebot_tui::checkouts_command::the_remote_branch_named_is_the_one_of_the_same_name`
 `verified-by: bravebot_tui::checkouts_command::a_head_that_cannot_be_followed_reads_as_unread`
 `verified-by: bravebot_tui::checkouts_command::a_link_is_not_followed`
+`verified-by: bravebot_tui::checkouts_command::a_directory_swapped_for_a_link_before_a_ref_is_opened_is_not_followed`
 `verified-by: bravebot_tui::checkouts_command::a_name_git_would_not_take_is_not_read`
 `verified-by: bravebot_tui::checkouts_command::a_packed_ref_that_is_not_utf8_leaves_the_others_read`
 `verified-by: bravebot_tui::checkouts_command::a_ref_that_cannot_be_read_reads_as_unread`
@@ -1153,11 +1187,13 @@ over.
 Built for the rewind. A delegate's checkout has backups of its own, which a rewind never reads, so it
 puts back nothing there. A write in a checkout, and a program run in one, mark the session's
 coverage with a `checkout` gap, which `/undo` names as delegate checkouts beside the other causes.
-A file brought back from a checkout is a write in the working directory
-([CHECKOUT-14](#CHECKOUT-14)), which is not built yet.
+A file brought back from a checkout is written through the gate a `write_file` takes
+([CHECKOUT-14](#CHECKOUT-14)), which keeps what the file held before, so a rewind puts it back as it
+does any write.
 
 `verified-by: bravebot_agent::workspace::a_write_in_a_checkout_is_a_gap_in_the_sessions_rewind_coverage`
 `verified-by: bravebot_agent::workspace::a_command_gap_in_a_checkout_is_also_a_checkout_gap_in_the_sessions_coverage`
+`verified-by: bravebot_agent::turn::a_file_brought_back_from_a_checkout_is_put_back_by_a_rewind`
 
 ## What else changes
 
@@ -1419,15 +1455,29 @@ Built.
 - **A file's size and kind are told to the planner.** Whether a path is carried depends on its size
   and on whether it is a plain file, never on its bytes, and the reason is in the answer to the spawn
   even for a path the map distrusts ([CHECKOUT-23](#CHECKOUT-23)).
-- **The open race is closed on Unix alone.** On Windows the file a carry opens is not compared with
-  the one the walk examined, so a link a program puts in its place during the copy is followed
-  ([CHECKOUT-23](#CHECKOUT-23)).
+- **The open race is closed on Unix alone.** On Unix each of these is opened beneath a descriptor
+  held on its root, one name at a time with no link followed, so a file or a directory on the way
+  that a program replaces by a link after it was checked is refused: a file carried from the working
+  directory and the walk that decides a deleted path is gone ([CHECKOUT-23](#CHECKOUT-23)), a
+  checkout's file read to be brought back ([CHECKOUT-14](#CHECKOUT-14)), the carry's writes and
+  removals in the checkout and the checkout's first write of the tree, which
+  matter where the checkouts are under the system temporary directory, which a stage may write
+  ([CHECKOUT-6](#CHECKOUT-6)), the ref reads of `/checkouts` and the measuring of a kept checkout
+  ([CHECKOUT-15](#CHECKOUT-15)), the
+  `list_files` walk ([LIST-6](tools/list-files.md#LIST-6)), the files read under `.git` and the
+  working-tree files a status reads ([GIT-8](tools/read-git.md#GIT-8)), a plugin's manifest and parts
+  ([PLUGIN-2](plugins.md#PLUGIN-2)), and a rewind's or a `/hunks` put back's write and read back
+  ([TRUST-10](trust-map.md#TRUST-10)). On Windows each of them checks the names by path and then
+  opens the path, so a link put in place of the file or of a directory on the way between the check
+  and the open is followed. On Windows the measuring of a kept checkout also walks its
+  directories by path, so it follows a directory swapped for a link and counts what lies beyond it.
 - **A carried file is labelled under the name it is carried by, and its other names are not looked
   up.** The carry copies the rules held under the working directory to the checkout and does not ask
   [TRUST-4](trust-map.md#TRUST-4)'s lookup for the other names of a file. A file reached through a
-  link in the working directory is not carried at all, since `walk_plain` refuses a link in its place
-  or on the way to it ([CHECKOUT-23](#CHECKOUT-23)), so the lookup would only matter for a hard link,
-  which is carried as a plain file under its own name. A hard link whose other name alone the map
+  link in the working directory is not carried at all, since the carry opens each name in the
+  directory opened before it and refuses a link in its place or on the way to it
+  ([CHECKOUT-23](#CHECKOUT-23)), so the lookup would only matter for a hard link, which is carried
+  as a plain file under its own name. A hard link whose other name alone the map
   distrusts is carried under the rules the map holds for its own name, and in the checkout it reads as
   those rules say. The other names are not looked up there, as a rewind and a `/hunks` put back look
   them up for the file they write ([TRUST-4](trust-map.md#TRUST-4)).

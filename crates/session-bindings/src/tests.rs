@@ -24,21 +24,23 @@ use serde_json::{Value, json};
 
 use crate::bridge::QueueTimer;
 use crate::ffi::given::{
-    added_line_message, ambient_entry_message, approval_state_message, asked_kind_announcement,
-    asked_kind_message, attached_message, call_state_message, composer_control_message,
-    composer_note_message, counts_message, effect_message, elided_message, end_reason_message,
-    failure_message, hidden_message, intent_message, kept_line_message, label_message,
-    link_message, list_status_message, not_here_message, omitted_message, own_answer_message,
-    preview_message, problem_message, programs_message, project_message, questions_message,
-    reach_message, ready_in_message, remark_message, removed_line_message, session_state_message,
+    acted_last_message, added_line_message, ambient_entry_message, approval_state_message,
+    asked_kind_announcement, asked_kind_message, attached_message, call_state_message,
+    composer_control_message, composer_note_message, counts_message, effect_message,
+    elided_message, end_reason_message, failure_message, hidden_message, intent_message,
+    kept_line_message, label_message, link_message, list_status_message, not_here_message,
+    omitted_message, own_answer_message, pairing_message, preview_message, problem_message,
+    programs_message, project_message, questions_message, reach_message, ready_in_message,
+    remark_message, removed_line_message, session_state_message, stopped_how_message,
     suggested_prompt_messages, unreadable_message, vetted_message, watch_message, way_out_message,
+    went_message,
 };
 use crate::ffi::{
     ApprovalState, AskedKind, Backoff, BindingError, CallState, CardBody, ChatScreen,
-    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, Intent, KeptSend, Label,
-    LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
-    PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange, RowKind,
-    Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, chat_fixtures,
+    ClientSettings, ComposerControl, ComposerNote, EndReason, Fill, HostAddress, Intent, KeptSend,
+    Label, LinkState, ListStatus, Message, NotAccepted, NotHereReason, Outcome, PairingDetails,
+    PairingNote, PairingRecord, PinCheck, PlatformError, Problem, PromptAnswer, Reach, RowChange,
+    RowKind, Segment, SessionState, SessionsScreen, Status, ViewState, WayOut, Went, chat_fixtures,
 };
 use crate::objects::{
     Attempt, ChatListener, ChatPresenter, Connection, Connector, Link, LinkEvent, LinkListener,
@@ -63,6 +65,14 @@ fn host_key() -> &'static Identity {
 }
 
 const ADDRESS: &str = "192.0.2.7:4711";
+
+/// [`ADDRESS`] as the platform is given it.
+fn host_address() -> HostAddress {
+    HostAddress {
+        ip: vec![192, 0, 2, 7],
+        port: 4711,
+    }
+}
 
 /// The platform's read queue: the tasks posted, which the test runs. It can be told to throw on
 /// the next post, which UniFFI makes a panic.
@@ -148,6 +158,9 @@ struct Wire {
     refusing: Mutex<Option<String>>,
     /// While set, the host answers requests of this method with nothing and the rest as usual.
     holding: Mutex<Option<String>>,
+    /// Requests of a method the host refuses as `not_allowed` with a reason, by the method and the
+    /// reason.
+    refusing_with_reason: Mutex<Option<(String, String)>>,
 }
 
 impl Wire {
@@ -164,6 +177,7 @@ impl Wire {
             names_targets: AtomicBool::new(false),
             refusing: Mutex::new(None),
             holding: Mutex::new(None),
+            refusing_with_reason: Mutex::new(None),
         })
     }
 
@@ -189,6 +203,17 @@ impl Wire {
         let id = request["id"].clone();
         let ok = |value: Value| json!({"id": id, "ok": value});
         let method = request["method"].as_str().unwrap_or("");
+        if let Some((refused, reason)) = self
+            .refusing_with_reason
+            .lock()
+            .expect("the refusal")
+            .clone()
+            && refused == method
+        {
+            return vec![
+                json!({"id": id, "error": {"code": "not_allowed", "message": "for a person", "reason": reason}}),
+            ];
+        }
         if matches!(method, "turn.send" | "ask.reply" | "confirm.reply")
             && let Some(code) = self.refusing.lock().expect("the refusal").clone()
         {
@@ -269,10 +294,10 @@ impl Transport for Wire {
 
 /// The platform's connector: each attempt is kept for the test to finish.
 #[derive(Default)]
-struct Platform(Mutex<Vec<(String, Arc<Attempt>)>>);
+struct Platform(Mutex<Vec<(HostAddress, Arc<Attempt>)>>);
 
 impl Connector for Platform {
-    fn connect(&self, address: String, attempt: Arc<Attempt>) {
+    fn connect(&self, address: HostAddress, attempt: Arc<Attempt>) {
         self.0
             .lock()
             .expect("the attempts")
@@ -281,7 +306,7 @@ impl Connector for Platform {
 }
 
 impl Platform {
-    fn attempt(&self) -> (String, Arc<Attempt>) {
+    fn attempt(&self) -> (HostAddress, Arc<Attempt>) {
         self.0
             .lock()
             .expect("the attempts")
@@ -378,7 +403,7 @@ fn phone_with(backoff: Backoff) -> Phone {
 fn served(phone: &Phone) -> (Arc<Wire>, Arc<Connection>) {
     phone.link.foreground();
     let (address, attempt) = phone.platform.attempt();
-    assert_eq!(address, ADDRESS);
+    assert_eq!(address, host_address());
     assert!(attempt.check_host(host_key().certificate().to_vec()));
     let wire = Wire::new(phone.storage.clone());
     let connection = attempt.connected(wire.clone()).expect("a connection");
@@ -562,14 +587,23 @@ fn a_pairing_keeps_its_record_through_the_platforms_storage() {
     let link = invitation::link(&host_key().key_hash(), &[address], &[9u8; 32]);
     let invitation = read_invitation(link).expect("an invitation");
     assert_eq!(invitation.host(), host_key().key_hash().to_vec());
-    assert_eq!(invitation.addresses(), [ADDRESS]);
+    assert_eq!(invitation.addresses(), [host_address()]);
+    assert_eq!(invitation.address_texts(), [ADDRESS]);
+    assert_eq!(
+        invitation.key_start(),
+        invitation::spoken(&host_key().key_hash())
+            .split(' ')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     let phone = Identity::generate("a-phone").expect("a key");
     let storage = Arc::new(Memory::default());
     let wire = Wire::new(storage.clone());
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -716,7 +750,7 @@ fn a_pairing_wait_given_up_leaves_the_answer_to_the_next() {
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -815,7 +849,7 @@ fn a_second_wait_for_a_pairing_while_one_is_under_way_is_refused() {
     let flow = PairingFlow::begin(
         invitation,
         PairingDetails {
-            address: ADDRESS.into(),
+            address: host_address(),
             exporter: vec![1; 32],
             phone_certificate: phone.certificate().to_vec(),
             host_certificate: host_key().certificate().to_vec(),
@@ -1810,6 +1844,37 @@ fn a_send_or_reply_the_host_refuses_says_why_and_its_control_works_again() {
     assert!(now(presenter.send("again".into())).expect("answered"));
 }
 
+/// The refusal of a send says why until the person changes the text it left in the field, and a
+/// problem of an answer is left where it is, since the text is not what it is about.
+#[test]
+fn the_line_of_a_refused_send_goes_when_the_text_is_edited() {
+    let writing = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented_with(&writing, &["confirm"], |wire| {
+        *wire.waiting.lock().expect("the question") = ("confirm".into(), waiting_write());
+    });
+    let note = || screens.last().and_then(|screen| screen.composer.note);
+    *wire.refusing.lock().expect("the refusal") = Some("turn_in_flight".into());
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    assert!(matches!(note(), Some(ComposerNote::Problem { .. })));
+    presenter.edited();
+    assert!(
+        note().is_none(),
+        "the refusal stayed after the text changed"
+    );
+    // An answer refused says so, and the text changing leaves that.
+    presenter.read_to_end(7);
+    *wire.refusing.lock().expect("the refusal") = Some("forbidden".into());
+    now(presenter.decide(7, true)).expect("answered");
+    assert!(matches!(note(), Some(ComposerNote::Problem { .. })));
+    presenter.edited();
+    assert!(matches!(note(), Some(ComposerNote::Problem { .. })));
+}
+
 /// The answers to the agent's questions are worked out as the reply starts, under the hold that
 /// starts it: where none of the questions has an answer then, nothing starts, and where one has,
 /// what starts carries the draft as it is at that point.
@@ -2723,6 +2788,18 @@ fn every_state_given() -> Vec<(String, Message)> {
         ComposerNote::AnswerTrust,
         ComposerNote::TrustOnTheComputer,
         ComposerNote::WatchOnly,
+        ComposerNote::Stopped,
+        ComposerNote::Problem {
+            problem: Problem::Stopped {
+                session: words("s1"),
+            },
+        },
+        ComposerNote::Problem {
+            problem: Problem::KeptOut,
+        },
+        ComposerNote::Problem {
+            problem: Problem::PastCeilingAtStart,
+        },
         ComposerNote::Problem {
             problem: Problem::NotWaiting,
         },
@@ -2818,6 +2895,7 @@ fn every_row_and_session_state_given() -> Vec<(String, Message)> {
         SessionState::Failed,
         SessionState::Cancelled,
         SessionState::Closed,
+        SessionState::Stopped,
     ] {
         add(format!("{state:?}"), session_state_message(state));
     }
@@ -2877,6 +2955,33 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     ] {
         add(format!("{way:?}"), way_out_message(way));
     }
+    for note in [
+        PairingNote::InvitationLabel,
+        PairingNote::InvitationHint,
+        PairingNote::InvitationUnreadable,
+        PairingNote::HostAddress,
+        PairingNote::HostKey,
+        PairingNote::Pair,
+        PairingNote::CodeInstruction,
+        PairingNote::Waiting,
+        PairingNote::Paired,
+        PairingNote::Refused,
+        PairingNote::KeyDiffers,
+        PairingNote::NoSecureLock,
+        PairingNote::NoRoute,
+        PairingNote::NotAccepted,
+        PairingNote::ClosedBeforeHandshake,
+        PairingNote::WorkspaceLabel,
+        PairingNote::WorkspaceHint,
+        PairingNote::LocalNetworkDenied,
+        PairingNote::KeyUnavailable,
+        PairingNote::Failed,
+        PairingNote::ReplaceQuestion,
+        PairingNote::ReplaceConfirm,
+        PairingNote::ReplaceCancel,
+    ] {
+        add(format!("{note:?}"), pairing_message(note));
+    }
     for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
         add(format!("{intent:?}"), intent_message(intent));
     }
@@ -2886,6 +2991,7 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     add("omitted".into(), omitted_message(3));
     add("ready in".into(), ready_in_message(words("shop")));
     add("project".into(), project_message(words("shop")));
+    add("acted last".into(), acted_last_message(words("desk")));
     add("preview".into(), preview_message(2, 9));
     add("watch".into(), watch_message(4, words("a.txt")));
     add("attached".into(), attached_message(words("a.txt")));
@@ -2912,11 +3018,46 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     all
 }
 
+/// The messages of a session the host stopped this phone for.
+fn every_stopped_message_given() -> Vec<(String, Message)> {
+    let mut all: Vec<(String, Message)> = Vec::new();
+    let mut add = |what: String, message: Message| all.push((what, message));
+    add("stopped how".into(), stopped_how_message(words("s1")));
+    for went in [
+        Went::ProjectDirectory,
+        Went::OpenDirectories,
+        Went::TrustedPaths,
+        Went::DistrustedPaths,
+        Went::UndecidedPaths,
+        Went::Programs,
+        Went::ExposedFiles,
+        Went::McpServers,
+        Went::References,
+        Went::SkillDirectories,
+        Went::Checkouts,
+        Went::LanguageServers,
+        Went::StandingAnswers,
+        Went::AllowRules,
+        Went::AskRules,
+        Went::DenyRules,
+        Went::SandboxMode,
+        Went::PermissionMode,
+        Went::ReadsOutsideTheWorkspace,
+        Went::AutomaticVetting,
+        Went::ConfinedLines,
+        Went::Unknown,
+    ] {
+        add(format!("{went:?}"), went_message(went));
+    }
+    all
+}
+
 /// Every message the exported functions give, with the function and the state that gave it.
 fn every_message_given() -> Vec<(String, Message)> {
     let mut all = every_state_given();
     all.extend(every_row_and_session_state_given());
     all.extend(every_other_message_given());
+    all.extend(every_stopped_message_given());
     all
 }
 
@@ -2958,6 +3099,7 @@ fn each_exported_function_says_the_message_of_its_own_state() {
         link_message(LinkState::Connecting),
         not_here_message(NotHereReason::OnTheComputer),
         way_out_message(WayOut::NewSession),
+        pairing_message(PairingNote::Paired),
         intent_message(Intent::Edit),
         label_message(Label::Close),
         omitted_message(3),
@@ -2979,6 +3121,8 @@ fn each_exported_function_says_the_message_of_its_own_state() {
         programs_message(9),
         questions_message(10),
         own_answer_message(words("k")),
+        went_message(Went::TrustedPaths),
+        stopped_how_message(words("l")),
     );
     says_if_any!(
         composer_control_message(ComposerControl::Send),
@@ -3214,4 +3358,370 @@ fn every_message_given_is_said_in_every_catalog() {
             );
         }
     }
+}
+
+/// The platform asks its TLS stack for the exporter value with the label and the context the host
+/// checks the pairing proof against, which it takes from here rather than writing them again.
+#[test]
+fn the_exporter_label_and_context_are_the_hosts() {
+    assert_eq!(
+        crate::objects::exporter_label().as_bytes(),
+        bravebot_listener::pairing::EXPORTER_LABEL
+    );
+    assert_eq!(
+        crate::objects::exporter_context(),
+        bravebot_listener::pairing::EXPORTER_CONTEXT
+    );
+}
+
+/// An address crosses to the platform as its bytes and its port, for an IPv4 and an IPv6 address,
+/// and comes back the same; bytes that are not 4 or 16 are refused, so a name cannot reach it.
+#[test]
+fn an_address_crosses_as_bytes_and_a_port() {
+    for text in ["192.0.2.7:4711", "[2001:db8::1]:80"] {
+        let socket: std::net::SocketAddr = text.parse().expect("an address");
+        let crossed = HostAddress::from(socket);
+        assert_eq!(crossed.ip.len(), if socket.is_ipv4() { 4 } else { 16 });
+        assert_eq!(crossed.port, socket.port());
+        assert_eq!(std::net::SocketAddr::try_from(crossed), Ok(socket));
+    }
+    for ip in [
+        vec![],
+        vec![1, 2, 3],
+        vec![0; 5],
+        b"cafe.be".to_vec(),
+        vec![0; 17],
+    ] {
+        let bad = HostAddress { ip, port: 1 };
+        assert!(matches!(
+            std::net::SocketAddr::try_from(bad),
+            Err(BindingError::Unsupported { .. })
+        ));
+    }
+}
+
+/// The connection screen crosses as the presenter works it out, with the fact the platform knows
+/// about how the last attempt ended: a link that waits on a host that ended the connection before
+/// the handshake offers to pair and, where sends are kept, to discard them.
+#[test]
+fn the_connection_screen_crosses_with_what_a_host_that_ended_the_connection_early_is_offered() {
+    use crate::ffi::connection_screen;
+    let waiting = LinkState::Waiting {
+        after_ms: 1000,
+        past_bound: false,
+    };
+    let plain = connection_screen(waiting, 2, false);
+    assert!(plain.retry && !plain.pair && !plain.discard);
+    let early = connection_screen(waiting, 2, true);
+    assert!(early.retry && early.pair && early.discard);
+    let connected = connection_screen(LinkState::Connected, 2, true);
+    assert!(!connected.retry && !connected.pair && !connected.discard);
+}
+
+/// The pairing screen crosses as the presenter works it out: what to draw, and what a tap and a yes
+/// do, are the presenter's own answers for the same facts, converted and nothing more.
+#[test]
+fn the_pairing_screen_crosses_as_the_presenter_gives_it() {
+    use crate::ffi::{
+        PairingEnding, PairingInput, PairingProgress, PairingStep, PairingTone, pairing_confirm,
+        pairing_screen, pairing_tap,
+    };
+    let held = |progress| PairingInput {
+        typed: true,
+        readable: true,
+        progress,
+        secure_lock: true,
+        paired: true,
+    };
+    // A pairing the phone holds is asked about before it is replaced.
+    assert_eq!(pairing_tap(held(PairingProgress::Idle)), PairingStep::Ask);
+    let asking = pairing_screen(held(PairingProgress::Confirming));
+    let question = asking.question.expect("a question");
+    assert_eq!(question.ask, PairingNote::ReplaceQuestion);
+    assert!(!asking.can_pair && asking.connected);
+    assert_eq!(
+        pairing_confirm(held(PairingProgress::Confirming)),
+        PairingStep::Start
+    );
+    assert_eq!(
+        pairing_tap(PairingInput {
+            paired: false,
+            ..held(PairingProgress::Idle)
+        }),
+        PairingStep::Start
+    );
+    // An ending is a line in its tone, with the code and the waiting left to the progress.
+    let ended = pairing_screen(held(PairingProgress::Ended {
+        ending: PairingEnding::KeyDiffers,
+    }));
+    let line = ended.line.expect("a line");
+    assert_eq!(
+        (line.note, line.tone),
+        (PairingNote::KeyDiffers, PairingTone::Bad)
+    );
+    let closed = pairing_screen(held(PairingProgress::Ended {
+        ending: PairingEnding::ClosedBeforeHandshake,
+    }));
+    let line = closed.line.expect("a line");
+    assert_eq!(
+        (line.note, line.tone),
+        (PairingNote::ClosedBeforeHandshake, PairingTone::Bad)
+    );
+    assert!(!closed.settings);
+    let waiting = pairing_screen(held(PairingProgress::Pairing {
+        code: Some("123456".into()),
+    }));
+    assert!(waiting.waiting && waiting.code.as_deref() == Some("123456"));
+    assert_eq!(
+        pairing_tap(PairingInput {
+            secure_lock: false,
+            ..held(PairingProgress::Idle)
+        }),
+        PairingStep::End {
+            ending: PairingEnding::NoSecureLock
+        }
+    );
+}
+
+// ---------------------------------------------------------------- a session the host stopped
+
+/// The host's event that stops this connection for `session`.
+fn stop_for(session: &str, widened: &[&str]) -> Value {
+    json!({"event": "session.suspended", "session": session, "data": {"widened": widened}})
+}
+
+/// The view the host sends again when the person approves the phone.
+fn the_view_again(wire: &Wire, session: &str) {
+    let snapshot = json!({"sequence": 3, "turn": 1, "target": 1, "status": "idle", "rows": [], "omitted": 0, "pending": null});
+    wire.deliver(&[
+        json!({"event": "session.view.snapshot", "session": session, "data": snapshot}),
+    ]);
+}
+
+/// The chat screen of a session the host stopped says so at once, with what went past in the
+/// presenter's own kinds and the session to name on the computer, and offers no card, Close or Send.
+/// The host's view sent again ends it by itself, and the words say what to type in each language.
+#[test]
+fn a_stopped_phone_is_told_so_and_is_freed_by_the_view_sent_again() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection,
+    } = presented(&phone, &["confirm", "run", "fetch", "ask"]);
+    let before = screens.last().expect("a screen");
+    assert!(before.stopped.is_none() && before.card.is_some() && before.close);
+    wire.deliver(&[stop_for("s1", &["the trusted paths", "something new"])]);
+    let stopped = screens.last().expect("a screen");
+    let told = stopped.stopped.clone().expect("the stop was not told");
+    assert_eq!(told.went, [Went::TrustedPaths, Went::Unknown]);
+    assert_eq!(told.session, Some(plain("s1")));
+    assert!(stopped.card.is_none() && !stopped.close && !stopped.working);
+    assert!(!stopped.composer.editable && !stopped.composer.can_send);
+    assert_eq!(stopped.composer.control, ComposerControl::Send);
+    assert_eq!(stopped.composer.note, Some(ComposerNote::Stopped));
+    let how = |locale: &str| {
+        crate::ffi::stopped_how_message(locale, told.session.clone().expect("a session"))
+    };
+    let said = |text: crate::ffi::Text| {
+        text.pieces
+            .iter()
+            .map(|piece| match piece {
+                crate::ffi::Piece::Words { text } => text.clone(),
+                crate::ffi::Piece::Content { segments } => segments
+                    .iter()
+                    .map(|segment| segment.text.clone())
+                    .collect(),
+            })
+            .collect::<String>()
+    };
+    assert!(
+        said(how("en")).contains("approve NAME s1"),
+        "{}",
+        said(how("en"))
+    );
+    assert!(
+        said(how("fr")).contains("approve NOM s1"),
+        "{}",
+        said(how("fr"))
+    );
+    let handle = connection
+        .sessions()
+        .into_iter()
+        .next()
+        .expect("the session");
+    assert_eq!(
+        handle.view().and_then(|view| view.stopped),
+        Some(vec![
+            "the trusted paths".to_owned(),
+            "something new".to_owned()
+        ])
+    );
+    the_view_again(&wire, "s1");
+    let freed = screens.last().expect("a screen");
+    assert!(freed.stopped.is_none() && freed.composer.editable);
+    // A refusal said while the phone was stopped does not come back once it is approved.
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("turn.send".into(), "past_ceiling".into()));
+    wire.deliver(&[stop_for("s1", &["the sandbox mode"])]);
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    *wire.refusing_with_reason.lock().expect("the refusal") = None;
+    the_view_again(&wire, "s1");
+    let after = screens.last().expect("a screen");
+    assert!(after.stopped.is_none() && after.composer.note.is_none());
+}
+
+/// A send the host refuses for a stop the phone has not yet been told of says it was stopped in
+/// that session, in words of its own and not by the host's code.
+#[test]
+fn a_send_refused_as_past_the_ceiling_says_the_phone_is_stopped() {
+    let phone = phone();
+    let Presented {
+        wire,
+        presenter,
+        screens,
+        connection: _connection,
+    } = presented(&phone, &["confirm"]);
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("turn.send".into(), "past_ceiling".into()));
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    assert_eq!(
+        screens.last().and_then(|screen| screen.composer.note),
+        Some(ComposerNote::Problem {
+            problem: Problem::Stopped {
+                session: plain("s1")
+            }
+        })
+    );
+    // A reason this phone does not read leaves the host's own code, as before.
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("turn.send".into(), "something_new".into()));
+    assert!(!now(presenter.send("hello".into())).expect("answered"));
+    assert_eq!(
+        screens.last().and_then(|screen| screen.composer.note),
+        Some(ComposerNote::Problem {
+            problem: Problem::Refused {
+                code: plain("not_allowed")
+            }
+        })
+    );
+}
+
+/// The sessions list marks the session the phone is stopped in from its live view, and a join the
+/// host refuses as stopped marks its row too and says so in its own words. A join refused for a
+/// grant for one turn says that, and a session the host will not start past the ceiling says that,
+/// and neither marks a row as stopped.
+#[test]
+fn the_list_and_a_refused_join_say_the_phone_is_stopped() {
+    let phone = phone();
+    let (wire, connection) = served(&phone);
+    let drawers = Arc::new(Drawers::default());
+    let drawer = SessionsPresenter::new(
+        connection,
+        vec!["storefront".into()],
+        vec!["confirm".into(), "ask".into()],
+        None,
+        drawers.clone(),
+    );
+    now(drawer.refresh()).expect("answered");
+    let row = |drawers: &Drawers| drawers.last().map(|screen| screen.rows[0].clone());
+    assert_eq!(
+        row(&drawers).map(|row| row.state == SessionState::Stopped),
+        Some(false)
+    );
+
+    // A refused join, for a stop first and for a grant after it.
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("session.attach".into(), "one_turn_grant".into()));
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    let screen = drawers.last().expect("a drawer");
+    assert_eq!(screen.problem, Some(Problem::KeptOut));
+    assert_ne!(screen.rows[0].state, SessionState::Stopped);
+    *wire.refusing_with_reason.lock().expect("the refusal") =
+        Some(("session.attach".into(), "past_ceiling".into()));
+    assert!(
+        now(drawer.clone().pick("s1".into()))
+            .expect("answered")
+            .is_none()
+    );
+    let screen = drawers.last().expect("a drawer");
+    assert_eq!(
+        screen.problem,
+        Some(Problem::Stopped {
+            session: plain("s1")
+        })
+    );
+    assert_eq!(screen.rows[0].state, SessionState::Stopped);
+
+    // Joined once the person approved it, the row is not marked, and follows the live view.
+    *wire.refusing_with_reason.lock().expect("the refusal") = None;
+    let opened = now(drawer.clone().pick("s1".into())).expect("answered");
+    assert!(opened.is_some());
+    assert_ne!(
+        drawers.last().expect("a drawer").rows[0].state,
+        SessionState::Stopped
+    );
+    wire.deliver(&[stop_for("s1", &["the sandbox mode"])]);
+    assert_eq!(
+        drawers.last().expect("a drawer").rows[0].state,
+        SessionState::Stopped
+    );
+    the_view_again(&wire, "s1");
+    assert_ne!(
+        drawers.last().expect("a drawer").rows[0].state,
+        SessionState::Stopped
+    );
+}
+
+/// A refusal for going past the ceiling is told in words of its own by what the request was about:
+/// a stop in a session, or a session the host will not start. A reason the phone does not read, and
+/// a refusal with none, stay the host's code.
+#[test]
+fn a_refusal_past_the_ceiling_reads_by_what_it_was_about() {
+    use crate::objects::{About, ended};
+    use bravebot_session_presenter::local::{Ended, Problem as Said};
+    let refused = |code: &str, reason: Option<&str>| {
+        Err::<(), _>(core::ClientError::Rpc {
+            code: code.to_owned(),
+            message: "for a person".to_owned(),
+            outcome: core::Outcome::Rejected,
+            reason: reason.map(str::to_owned),
+        })
+    };
+    let problem =
+        |code: &str, reason: Option<&str>, about| match ended(&refused(code, reason), about) {
+            Ended::Refused(problem) => problem,
+            other => unreachable!("{other:?}"),
+        };
+    assert_eq!(
+        problem("not_allowed", Some("past_ceiling"), About::Session("s1")),
+        Said::stopped("s1")
+    );
+    assert_eq!(
+        problem("not_allowed", Some("past_ceiling"), About::NewSession),
+        Said::PastCeilingAtStart
+    );
+    assert_eq!(
+        problem("not_allowed", Some("one_turn_grant"), About::Session("s1")),
+        Said::KeptOut
+    );
+    assert_eq!(
+        problem("not_allowed", Some("new"), About::Session("s1")),
+        Said::refused("not_allowed")
+    );
+    assert_eq!(
+        problem("not_allowed", None, About::NewSession),
+        Said::refused("not_allowed")
+    );
+    // The host gives a grant's reason only for a join, so a new session refused with it is not
+    // told as one kept out by a grant.
+    assert_eq!(
+        problem("not_allowed", Some("one_turn_grant"), About::NewSession),
+        Said::refused("not_allowed")
+    );
 }

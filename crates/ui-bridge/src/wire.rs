@@ -584,6 +584,7 @@ fn said(said: &Said) -> Value {
         Said::Composed {
             why:
                 Composed::ToolResult
+                | Composed::VettedText
                 | Composed::Resumed
                 | Composed::Summary
                 | Composed::Imported
@@ -591,6 +592,7 @@ fn said(said: &Said) -> Value {
                 | Composed::SkillNamed { .. }
                 | Composed::SkillKept { .. }
                 | Composed::Notice
+                | Composed::ServingModel
                 | Composed::ModeNotice { .. }
                 | Composed::MessageSent { .. }
                 | Composed::Retrieved { .. }

@@ -207,19 +207,20 @@ The client answers the host's `heartbeat` with a blank line, which reaches no se
 `verified-by: bravebot_ui_bridge::session_client::the_keepalive_keeps_a_phone_the_host_sends_no_heartbeat`
 
 <a id="CLIENT-15"></a>
-### CLIENT-15: a join the host refuses says which of its two reasons holds, and is not tried again
+### CLIENT-15: a refusal says which of its two reasons holds, and a refused join is not tried again
 
-A join the host refuses with `not_allowed` and a reason is told apart by that reason, never by the message, which is for a person: `past_ceiling` is a session the phone is stopped for until the person approves it on the host, and `one_turn_grant` is a session a grant for one turn holds in, which keeps out a phone not already approved for it. Each is a refusal of its own kind, which the screen shows with a Join again the person presses. A refusal with no reason the client reads stays the host's error. Nothing is retried on the client's own.
+A join the host refuses with `not_allowed` and a reason is told apart by that reason, never by the message, which is for a person: `past_ceiling` is a session the phone is stopped for until the person approves it on the host, and `one_turn_grant` is a session a grant for one turn holds in, which keeps out a phone not already approved for it. Each is a refusal of its own kind, which the screen shows with a Join again the person presses. A refusal with no reason the client reads stays the host's error. A `not_allowed` refusal of any other request is told apart by its reason the same way, so a send refused with `past_ceiling` is known as one the person's approval on the host ends, and not read from its message. Nothing is retried on the client's own.
 
 `verified-by: bravebot_session_client::tests::a_refused_join_says_which_of_the_two_reasons_holds`
 `verified-by: bravebot_session_client::wire::a_refusal_keeps_the_reason_it_gives`
+`verified-by: bravebot_session_client::tests::a_refusal_outside_a_join_says_why_by_its_reason`
 `verified-by: bravebot_ui_bridge::session_client::a_join_refused_as_stopped_succeeds_once_the_person_approves_it`
 `verified-by: bravebot_ui_bridge::session_client::a_join_after_a_fetch_approved_for_a_turn_is_refused_as_closed_while_the_grant_holds`
 
 <a id="CLIENT-16"></a>
 ### CLIENT-16: the link holds a connection only while the app is in the foreground, and makes one attempt at a time
 
-A link is made for the pairing the platform's storage keeps, and connects only once the platform says the app is in the foreground. With no pairing kept, or one the storage cannot read, it says the phone is not paired and makes no attempt. The platform opens each connection through its connector: it makes the connection and the TLS handshake, asks the link whether the host's certificate holds the pinned key ([CLIENT-11](#CLIENT-11)) and ends the handshake where it does not, and then tells the link the connection is open, with its transport, or that the attempt failed. An attempt the platform drops without saying is taken as failed. When the platform says the app left the foreground, the link closes the connection, so the host refuses a question that no other client can answer rather than leave it waiting ([decision 8](../design/mobile/decisions-and-tradeoffs.md#8-foreground-approvals)), and cancels a wait for the next attempt. When the app returns, the link connects again to the kept address with the kept pin. The link makes one attempt at a time: one asked for while another is in flight is answered by that one, and a connection that opens after the app left the foreground is closed and not kept, so an attempt of the link's own that a newer one replaced ([LISTEN-1](device-listener.md#LISTEN-1)) is never taken for a refusal. The platform's close may be asked for from any thread, the one that reads the connection included, and for a connection that has already ended, so it asks for the close without waiting for its read loop and does nothing on a connection already closed. A link that is dropped closes the connection it held, also while it waits on the host for what it does once the connection is served. The app is told of the link's states one at a time, in the order the link took them. The link starts no thread: its waits are run by the platform's timer, and what it does once a connection is served runs on whichever thread settles the requests it makes, the one that reads the host's answers or the platform's timer when a deadline passes.
+A link is made for the pairing the platform's storage keeps, and connects only once the platform says the app is in the foreground. With no pairing kept, or one the storage cannot read, it says the phone is not paired and makes no attempt. The platform opens each connection through its connector: it makes the connection and the TLS handshake, asks the link whether the host's certificate holds the pinned key ([CLIENT-11](#CLIENT-11)) and ends the handshake where it does not, and then tells the link the connection is open, with its transport, or that the attempt failed. An attempt the platform drops without saying is taken as failed. When the platform says the app left the foreground, the link closes the connection, so the host refuses a question that no other client can answer rather than leave it waiting ([decision 8](../design/mobile/decisions-and-tradeoffs.md#8-foreground-approvals)); where another client that can answer it is attached, the question stays open there, and the phone, with its connection closed, cannot answer it. The link also cancels a wait for the next attempt. When the app returns, the link connects again to the kept address with the kept pin. The link makes one attempt at a time: one asked for while another is in flight is answered by that one, and a connection that opens after the app left the foreground is closed and not kept, so an attempt of the link's own that a newer one replaced ([LISTEN-1](device-listener.md#LISTEN-1)) is never taken for a refusal. The platform's close may be asked for from any thread, the one that reads the connection included, and for a connection that has already ended, so it asks for the close without waiting for its read loop and does nothing on a connection already closed. A link that is dropped closes the connection it held, also while it waits on the host for what it does once the connection is served. The app is told of the link's states one at a time, in the order the link took them. The link starts no thread: its waits are run by the platform's timer, and what it does once a connection is served runs on whichever thread settles the requests it makes, the one that reads the host's answers or the platform's timer when a deadline passes.
 
 `verified-by: bravebot_session_client::link_tests::leaving_the_foreground_closes_the_connection_and_stops_trying_and_returning_connects`
 `verified-by: bravebot_session_client::link_tests::one_attempt_is_made_at_a_time`
@@ -228,6 +229,7 @@ A link is made for the pairing the platform's storage keeps, and connects only o
 `verified-by: bravebot_session_client::link_tests::a_dropped_link_closes_its_connection`
 `verified-by: bravebot_session_client::link_tests::a_link_dropped_while_it_waits_on_the_host_closes_its_connection`
 `verified-by: bravebot_ui_bridge::session_client::a_question_only_the_phone_can_answer_is_refused_when_the_app_leaves_the_foreground`
+`verified-by: bravebot_ui_bridge::session_client::a_question_the_test_client_can_answer_stays_open_there_when_the_phone_leaves_the_foreground`
 
 <a id="CLIENT-17"></a>
 ### CLIENT-17: an ended connection is told apart by when it ended, and only some are tried again
@@ -289,6 +291,18 @@ The link never sends a kept send again on its own. A kept send stays until it is
 `verified-by: bravebot_session_client::link_tests::a_resend_refused_before_it_is_written_keeps_the_send`
 `verified-by: bravebot_session_client::link_tests::a_resend_past_the_waiting_limit_keeps_the_send`
 `verified-by: bravebot_ui_bridge::session_client::a_send_kept_across_a_restart_of_the_app_is_looked_up_and_found_accepted`
+
+<a id="CLIENT-20"></a>
+### CLIENT-20: a stop the host tells is kept in the session's view until the host sends the view again
+
+When the host stops this connection for a session ([HOST-15](local-host.md#HOST-15)) it sends `session.suspended` with `widened`, its words for what went past the ceiling. The client keeps those words in the session's view as `stopped` and tells the listeners, and keeps every other part of the view as it was. A `widened` that cannot be read is a stop that names nothing: the connection is stopped all the same. A stop told before the session's view starts, whether from its first view or from the snapshot of a join, is kept for the view, which starts stopped. The host sends the session's view again when the person approves the connection, and the snapshot replaces the view, so the stop ends; an update never ends it. A resync the host refuses because of the stop does not end the view: the view keeps waiting for the snapshot the host sends on approval. The client does not end the stop itself, does not stop sends and answers that the host would refuse, and reads no word of `widened`.
+
+`verified-by: bravebot_session_client::tests::a_stop_the_host_tells_is_kept_in_the_view_until_the_view_is_sent_again`
+`verified-by: bravebot_session_client::tests::a_stop_told_before_the_view_starts_is_in_the_view_that_starts`
+`verified-by: bravebot_session_client::tests::a_stop_told_before_a_joins_snapshot_is_in_the_view_it_starts`
+`verified-by: bravebot_session_client::view::an_update_leaves_a_stop_and_only_a_snapshot_ends_it`
+`verified-by: bravebot_session_client::tests::a_stop_while_a_snapshot_is_awaited_is_not_ended_by_the_refused_resync`
+`verified-by: bravebot_ui_bridge::session_client::a_phones_trust_yes_stops_it_and_the_person_approving_ends_the_stop`
 
 ## Known costs
 

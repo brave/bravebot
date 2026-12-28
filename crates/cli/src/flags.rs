@@ -30,7 +30,7 @@ pub(crate) const AUTO: &str = "--auto";
 
 /// The flags that begin a one-shot run when one leads the line, so that `main` dispatches on this
 /// list and [`is_a_one_shot`] reads the same one.
-pub(crate) const TASK_FLAGS: [&str; 22] = [
+pub(crate) const TASK_FLAGS: [&str; 23] = [
     "-p",
     "--print",
     "--mode",
@@ -49,6 +49,7 @@ pub(crate) const TASK_FLAGS: [&str; 22] = [
     "--trust-input-lines",
     "--approve-input-lines",
     "--output-schema",
+    "--answer-shape",
     "--goal",
     "--max-rounds",
     "--max-tokens",
@@ -57,7 +58,7 @@ pub(crate) const TASK_FLAGS: [&str; 22] = [
 
 /// The commands that start neither a session nor a task, so a flag that shapes one is refused
 /// beside them rather than taken and ignored, for the reason CLI-13 gives about a settings file.
-const NON_SESSION_COMMANDS: [&str; 18] = [
+const NON_SESSION_COMMANDS: [&str; 19] = [
     "acp",
     "doctor",
     "update",
@@ -72,6 +73,7 @@ const NON_SESSION_COMMANDS: [&str; 18] = [
     "trigger",
     "attach",
     "reply",
+    "logs",
     "import-leo-creds",
     "import-providers",
     "completion",
@@ -84,6 +86,66 @@ pub(crate) fn starts_neither_a_session_nor_a_task(first: &str) -> Option<&'stati
         .iter()
         .copied()
         .find(|command| *command == first)
+}
+
+pub(crate) const LAYOUT: &str = "--layout";
+
+const OTHER_STARTS: [&str; 11] = [
+    "--resume",
+    "-r",
+    "--continue",
+    "-c",
+    "--fork",
+    "-f",
+    "--from-pr",
+    "-i",
+    "--interactive",
+    "--handle-uri",
+    "--plain",
+];
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each field is one flag's presence, and naming them is what replaces positional booleans: incognito, agent, issue, pull request, and an optional system prompt"
+)]
+pub(crate) struct TakenOut<'a> {
+    pub incognito: bool,
+    pub agent: bool,
+    pub issue: bool,
+    pub pull_request: bool,
+    pub system_prompt: Option<&'a str>,
+}
+
+impl TakenOut<'_> {
+    fn first_named(&self) -> Option<&str> {
+        [
+            (self.incognito, INCOGNITO),
+            (self.agent, "--agent"),
+            (self.issue, "--issue"),
+            (self.pull_request, "--pr"),
+        ]
+        .into_iter()
+        .find_map(|(given, flag)| given.then_some(flag))
+        .or(self.system_prompt)
+    }
+}
+
+pub(crate) fn what_layout_does_not_go_with(
+    first: Option<&str>,
+    taken: &TakenOut<'_>,
+) -> Option<String> {
+    if let Some(flag) = taken.first_named() {
+        return Some(flag.to_string());
+    }
+    let first = first?;
+    if OTHER_STARTS.contains(&first)
+        || first == "--bg"
+        || TASK_FLAGS.contains(&first)
+        || starts_neither_a_session_nor_a_task(first).is_some()
+    {
+        return Some(first.to_string());
+    }
+    (!first.starts_with('-')).then(|| "a task".to_string())
 }
 
 /// Whether the arguments left after the flags are taken start a one-shot run, which is what
@@ -482,6 +544,7 @@ pub(crate) fn starts_no_program(first: Option<&str>) -> bool {
                 | "sessions"
                 | "stats"
                 | "attach"
+                | "logs"
                 | "completion"
                 | "import-leo-creds"
                 | "import-providers"
@@ -834,11 +897,11 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_eighteen_commands_that_start_no_session_are_named() {
+    fn exactly_the_nineteen_commands_that_start_no_session_are_named() {
         for command in NON_SESSION_COMMANDS {
             assert_eq!(starts_neither_a_session_nor_a_task(command), Some(command));
         }
-        assert_eq!(NON_SESSION_COMMANDS.len(), 18);
+        assert_eq!(NON_SESSION_COMMANDS.len(), 19);
         for other in ["", "-p", "--resume", "resume", "Doctor", "doctor "] {
             assert_eq!(
                 starts_neither_a_session_nor_a_task(other),
@@ -848,3 +911,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod layout_tests;

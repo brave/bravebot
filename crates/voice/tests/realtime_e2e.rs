@@ -2,7 +2,8 @@
 //! 1. Full TCP + RFC 6455 WebSocket round-trip through `OpenAiRealtime` and `VoiceHandle`
 //!    (upgrade headers, `session.update`, mic PCM16 upload, assistant audio playback, user and
 //!    assistant transcripts, barge-in `response.cancel`, and `run_task` delegation + tool output).
-//! 2. Native `CpalAudio::open()` device lifecycle smoke test (runs when audio devices are present).
+//! 2. Native audio: `NativeAudio::open()` against the real default devices (an ignored test, since it
+//!    opens the microphone), and the headless `NullAudio` and error text (always run).
 
 #![allow(clippy::unwrap_used, reason = "integration tests unwrap fixture setup")]
 
@@ -10,12 +11,12 @@ use bravebot_config::Secret;
 use bravebot_core::event::{Event, NullSink, RecordingSink};
 use bravebot_core::permissions::{Anchors, Permissions};
 use bravebot_net::websocket::{WebSocket, WsMessage};
-use bravebot_voice::audio::{AudioIO, CpalAudio, NullAudio};
+use bravebot_voice::audio::{AudioError, AudioIO, NativeAudio, NullAudio, SAMPLE_RATE};
 use bravebot_voice::config::{VoiceConfig, VoiceProviderKind};
 use bravebot_voice::openai::{
     OpenAiRealtime, RUN_TASK_TOOL_NAME, decode_pcm16_base64, encode_pcm16_base64,
 };
-use bravebot_voice::session::{VoiceEvent, VoiceHandle, VoiceState};
+use bravebot_voice::session::{Backoff, VoiceEvent, VoiceHandle, VoiceState};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -43,6 +44,11 @@ impl AudioIO for SharedAudio {
 
     fn clear_playback(&mut self) {
         *self.clears.lock().unwrap() += 1;
+    }
+
+    /// This speaker plays what it is given at once, so nothing is ever pending.
+    fn pending_playback(&self) -> usize {
+        0
     }
 
     fn set_muted(&mut self, muted: bool) {
@@ -197,7 +203,17 @@ fn run_mock_realtime_server(
     .unwrap();
     ws.send_text(
         &json!({
+            "type": "response.created",
+            "response": { "id": "resp_1" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    ws.send_text(
+        &json!({
             "type": "response.output_audio.delta",
+            "response_id": "resp_1",
+            "item_id": "item_audio_1",
             "delta": assistant_b64
         })
         .to_string(),
@@ -239,7 +255,7 @@ fn run_mock_realtime_server(
                     break;
                 }
             }
-            Ok(Some(WsMessage::Close)) | Err(_) => break,
+            Ok(Some(WsMessage::Close(_))) | Err(_) => break,
             Ok(_) => {}
         }
     }
@@ -281,6 +297,12 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-e2e-test-key"),
         instructions: "delegate tools".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
+        vad_mode: Default::default(),
+        output_modality: bravebot_voice::config::OutputModality::Audio,
+        input_device: None,
+        output_device: None,
     };
 
     let provider =
@@ -311,10 +333,26 @@ fn openai_realtime_full_websocket_e2e_roundtrip() {
     assert!(events.contains(&VoiceEvent::AssistantSaid(
         "On it, running the workspace check now.".to_string()
     )));
-    assert!(events.contains(&VoiceEvent::RunTask {
-        call_id: "call_e2e_7".to_string(),
-        task: "check git status".to_string(),
-    }));
+    // The task carries the tail of the conversation as the session heard it: the person's words
+    // as transcribed, so the planner is not left with the voice model's paraphrase alone.
+    let requested = events.iter().find_map(|e| match e {
+        VoiceEvent::RunTask {
+            call_id,
+            task,
+            said,
+            said_cut,
+        } => Some((call_id.clone(), task.clone(), said.clone(), *said_cut)),
+        _ => None,
+    });
+    let (call_id, task, said, said_cut) = requested.unwrap();
+    assert_eq!(call_id, "call_e2e_7");
+    assert_eq!(task, "check git status");
+    assert!(!said_cut);
+    assert!(
+        said.iter()
+            .any(|line| line.by_person && line.text == "check the workspace status"),
+        "the person's words were not handed over: {said:?}"
+    );
     assert_eq!(*played.lock().unwrap(), assistant_pcm);
     assert!(*clears.lock().unwrap() >= 1);
 
@@ -570,7 +608,95 @@ fn config_for(endpoint: String) -> VoiceConfig {
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-e2e-test-key"),
         instructions: "delegate tools".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
+        vad_mode: Default::default(),
+        output_modality: bravebot_voice::config::OutputModality::Audio,
+        input_device: None,
+        output_device: None,
     }
+}
+
+/// A configuration with `vadMode` `manual`, started the way a person's is, gives a push-to-talk
+/// session: a turn is cleared, sent, committed and answered over the wire.
+///
+/// Rejects a live start that does not carry the mode into the session loop.
+#[test]
+fn a_manual_configuration_starts_a_push_to_talk_session() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let received = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recorded = Arc::clone(&received);
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::default(),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        loop {
+            let kind = read_text_frame(&mut ws)["type"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let done = kind == "response.create";
+            recorded.lock().unwrap().push(kind);
+            if done {
+                break;
+            }
+        }
+    });
+
+    let mut config = config_for(format!("ws://127.0.0.1:{port}/realtime"));
+    config.vad_mode = bravebot_voice::config::VadMode::Manual;
+    let mic_queue = Arc::new(Mutex::new(VecDeque::new()));
+    let audio = SharedAudio {
+        mic_queue: Arc::clone(&mic_queue),
+        played: Arc::default(),
+        clears: Arc::default(),
+    };
+    let mut handle =
+        VoiceHandle::start_live_with(config, Permissions::default(), NullSink, move || {
+            Ok(Box::new(audio) as Box<dyn AudioIO>)
+        });
+    assert!(handle.push_to_talk());
+
+    let wait_for_frames = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while received.lock().unwrap().len() < count {
+            assert!(
+                Instant::now() < deadline,
+                "the server saw only {:?}",
+                received.lock().unwrap()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // The connection is up once the session update has arrived.
+    wait_for_frames(1);
+    handle.set_talking(true);
+    wait_for_frames(2);
+    mic_queue
+        .lock()
+        .unwrap()
+        .extend(vec![9_i16; SAMPLE_RATE as usize / 10]);
+    wait_for_frames(3);
+    handle.set_talking(false);
+    server.join().unwrap();
+    handle.stop();
+
+    assert_eq!(
+        *received.lock().unwrap(),
+        [
+            "session.update",
+            "input_audio_buffer.clear",
+            "input_audio_buffer.append",
+            "input_audio_buffer.commit",
+            "response.create",
+        ]
+    );
 }
 
 /// While the network write is stalled because the peer reads nothing, a barge-in from the peer
@@ -735,6 +861,12 @@ fn a_redirect_from_the_mint_endpoint_is_refused_and_the_key_is_not_sent_again() 
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-redirect-key"),
         instructions: "x".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
+        vad_mode: Default::default(),
+        output_modality: bravebot_voice::config::OutputModality::Audio,
+        input_device: None,
+        output_device: None,
     };
     let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("a redirected mint reply was accepted");
@@ -816,6 +948,12 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-oversize-key"),
         instructions: "x".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
+        vad_mode: Default::default(),
+        output_modality: bravebot_voice::config::OutputModality::Audio,
+        input_device: None,
+        output_device: None,
     };
     let Err(err) = OpenAiRealtime::connect(&config, &Permissions::default(), &mut NullSink) else {
         panic!("an oversized mint reply was accepted");
@@ -828,25 +966,440 @@ fn a_mint_reply_over_the_size_limit_is_refused_without_echoing_it() {
     server.join().unwrap();
 }
 
+/// Connect a voice session to a stand-in server that runs `serve` on the accepted WebSocket, and
+/// collect the session's events until it stops.
+fn events_until_stopped_after(
+    serve: impl FnOnce(WebSocket) + Send + 'static,
+) -> (Vec<VoiceEvent>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_test_secret"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        read_text_frame(&mut ws);
+        serve(ws);
+    });
+    let provider = OpenAiRealtime::connect(
+        &config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        &Permissions::default(),
+        &mut NullSink,
+    )
+    .unwrap();
+    let mut handle = VoiceHandle::start_with(
+        Box::new(provider),
+        Box::new(NullAudio::default()),
+        "gpt-realtime".to_string(),
+        "alloy".to_string(),
+    );
+    let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Stopped));
+    handle.stop_and_join();
+    (events, server)
+}
+
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_error_shown(events: &[VoiceEvent]) -> String {
+    events
+        .iter()
+        .find_map(|e| match e {
+            VoiceEvent::Error(message) => Some(message.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no error was shown before the session stopped: {events:?}"))
+}
+
+/// A server that closes the connection with a status code and a reason has both shown to the
+/// person before the session stops, and the close frame is answered with the same code. The
+/// session used to end with `Stopped` alone, so a server close, a network drop and a bug read the
+/// same. An implementation that drops the code shows an error with no `1011`; one that does not
+/// answer leaves the server's read of the answer empty.
 #[test]
-fn cpal_audio_smoke_or_graceful_no_device() {
-    match CpalAudio::open() {
-        Ok(mut audio) => {
-            let mut captured = Vec::new();
-            audio.drain_mic(&mut captured);
-            audio.queue_playback(&[0_i16; 240]);
-            audio.set_muted(true);
-            audio.clear_playback();
-            drop(audio);
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_server_close_is_shown_with_its_code_and_reason_and_is_answered() {
+    let answered = Arc::new(Mutex::new(None));
+    let seen_by_server = Arc::clone(&answered);
+    let (events, server) = events_until_stopped_after(move |mut ws| {
+        ws.send_close_with(1011, "upstream restarting");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            match ws.read() {
+                Ok(Some(WsMessage::Close(info))) => {
+                    *seen_by_server.lock().unwrap() = Some(info);
+                    return;
+                }
+                Ok(_) => {}
+                Err(_) => return,
+            }
         }
-        Err(err) => {
-            // Headless CI machines without audio hardware return a clean AudioError.
-            let msg = err.to_string();
-            assert!(!msg.is_empty());
+    });
+    server.join().unwrap();
+
+    let shown = the_error_shown(&events);
+    assert!(shown.contains("1011"), "{shown}");
+    assert!(shown.contains("upstream restarting"), "{shown}");
+    assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+    let answer = answered
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("the server read the client's answer to its close");
+    assert_eq!(answer.code, Some(1011));
+}
+
+/// A connection that ends with no close frame is shown as a drop, in words that do not claim the
+/// server decided it, so a person can tell a network failure from a server's close. An
+/// implementation that treats the end of the stream as a close frame says the server closed it.
+#[test]
+fn an_abrupt_tcp_close_is_shown_as_a_drop_and_not_as_a_server_close() {
+    let (events, server) = events_until_stopped_after(drop);
+    server.join().unwrap();
+
+    let shown = the_error_shown(&events);
+    assert!(shown.contains("no close message"), "{shown}");
+    assert!(!shown.contains("server closed"), "{shown}");
+    assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+}
+
+/// A server that sends a frame RFC 6455 does not allow ends the session with an error that names
+/// the violation, and the session is not reopened: a new connection to the same server would be
+/// refused the same way. The frame is a text frame with the first reserved bit set, written
+/// straight to the socket. An implementation that reports every read failure as a network error
+/// reconnects, so the server sees a second mint request and the person sees no stop. `Stopped` is
+/// sent after any reconnect attempt, so the server checks for a second connection once the test has
+/// seen it, and then dials the listener itself to show that the check sees a connection.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_frame_the_protocol_does_not_allow_ends_the_session_with_its_cause_and_is_not_reopened() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stopped_tx, stopped_rx) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_first"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let mut raw = tcp.try_clone().unwrap();
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        read_text_frame(&mut ws);
+        raw.write_all(&[0xC1, 0x01, b'x']).unwrap();
+        raw.flush().unwrap();
+        stopped_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the test did not see the session stop");
+        // Any redial was made before `Stopped`, so one check settles it.
+        listener.set_nonblocking(true).unwrap();
+        let reopened = listener.accept().is_ok();
+        // The same check sees a connection when one is made.
+        let probe = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut check_sees_a_dial = false;
+        while Instant::now() < deadline && !check_sees_a_dial {
+            check_sees_a_dial = listener.accept().is_ok();
+            thread::sleep(Duration::from_millis(5));
         }
+        drop(probe);
+        drop(ws);
+        (reopened, check_sees_a_dial)
+    });
+
+    let mut handle = VoiceHandle::start_live_backed_off(
+        config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        Permissions::default(),
+        NullSink,
+        || Ok(Box::new(NullAudio::default()) as Box<dyn AudioIO>),
+        Backoff {
+            delays: vec![Duration::from_millis(50); 2],
+            stable_after: Duration::from_secs(60),
+        },
+    );
+    let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Stopped));
+    stopped_tx.send(()).unwrap();
+    let (reopened, check_sees_a_dial) = server.join().unwrap();
+    handle.stop_and_join();
+
+    assert!(check_sees_a_dial, "the server's check did not see a dial");
+    assert!(!reopened, "the session dialed the server again");
+    assert!(!events.contains(&VoiceEvent::Reconnected), "{events:?}");
+    let shown = the_error_shown(&events);
+    assert!(shown.contains("protocol error"), "{shown}");
+    assert!(shown.contains("reserved bits"), "{shown}");
+    assert!(!shown.contains("network error"), "{shown}");
+    assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
+}
+
+/// A dropped connection is reopened against the same endpoint, and what was said in the first
+/// session is sent into the second as conversation items, so the conversation goes on. The second
+/// connection is a new mint request and a new upgrade, both on the wire here.
+#[test]
+fn a_dropped_voice_connection_is_reopened_and_the_conversation_is_sent_into_the_new_session() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let second_session = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let received = Arc::clone(&second_session);
+    let server = thread::spawn(move || {
+        // The first session says two lines and then drops.
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_first"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        read_text_frame(&mut ws);
+        for frame in [
+            json!({"type": "conversation.item.input_audio_transcription.completed",
+                   "item_id": "i1", "transcript": "how many crates"}),
+            json!({"type": "response.output_audio_transcript.done",
+                   "response_id": "r1", "transcript": "There are 38."}),
+        ] {
+            ws.send_text(&frame.to_string()).unwrap();
+        }
+        // Let the client read both lines before the connection ends.
+        thread::sleep(Duration::from_millis(300));
+        drop(ws);
+
+        // The second session reads session.update and then the replay.
+        serve_mint(
+            &listener,
+            r#"{"value":"ek_second"}"#,
+            &Mutex::new(MintRequest::default()),
+        );
+        let tcp = accept_within_deadline(&listener);
+        let (mut ws, _) = WebSocket::accept_loopback(tcp).unwrap();
+        ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        for _ in 0..3 {
+            received.lock().unwrap().push(read_text_frame(&mut ws));
+        }
+    });
+
+    let mut handle = VoiceHandle::start_live_backed_off(
+        config_for(format!("ws://127.0.0.1:{port}/realtime")),
+        Permissions::default(),
+        NullSink,
+        || Ok(Box::new(NullAudio::default()) as Box<dyn AudioIO>),
+        Backoff {
+            delays: vec![Duration::from_millis(50); 2],
+            stable_after: Duration::from_secs(60),
+        },
+    );
+    let events = wait_for_event(&handle, |e| matches!(e, VoiceEvent::Reconnected));
+    server.join().unwrap();
+    handle.stop_and_join();
+
+    assert!(events.contains(&VoiceEvent::Reconnected), "{events:?}");
+    assert!(!events.contains(&VoiceEvent::Stopped), "{events:?}");
+    let frames = second_session.lock().unwrap();
+    assert_eq!(frames[0]["type"], "session.update");
+    let said: Vec<(&str, &str)> = frames[1..]
+        .iter()
+        .map(|f| {
+            (
+                f["item"]["role"].as_str().unwrap_or_default(),
+                f["item"]["content"][0]["text"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [("user", "how many crates"), ("assistant", "There are 38.")]
+    );
+}
+
+/// Start a live session on `modality` against a peer that sends audio and then the text of a
+/// reply, and return the samples the speaker was given once the reply is recorded.
+fn samples_played_for(modality: bravebot_voice::config::OutputModality) -> usize {
+    let assistant_b64 = encode_pcm16_base64(&[7_i16; 4]);
+    let (endpoint, release, server) = start_peer_that_never_reads(
+        Duration::from_millis(0),
+        vec![
+            json!({ "type": "session.created", "session": { "id": "s" } }),
+            json!({ "type": "response.created", "response": { "id": "r1" } }),
+            json!({
+                "type": "response.output_audio.delta",
+                "response_id": "r1",
+                "item_id": "i1",
+                "delta": assistant_b64
+            }),
+            json!({
+                "type": "response.output_text.done",
+                "response_id": "r1",
+                "text": "hello"
+            }),
+            json!({ "type": "response.done", "response": { "id": "r1" } }),
+        ],
+    );
+    let mut config = config_for(endpoint);
+    config.output_modality = modality;
+    let played = Arc::new(Mutex::new(Vec::new()));
+    let audio = SharedAudio {
+        mic_queue: Arc::default(),
+        played: Arc::clone(&played),
+        clears: Arc::default(),
+    };
+    let mut handle = VoiceHandle::start_live_backed_off(
+        config,
+        Permissions::default(),
+        NullSink,
+        move || Ok(Box::new(audio) as Box<dyn AudioIO>),
+        Backoff {
+            delays: Vec::new(),
+            stable_after: Duration::from_secs(60),
+        },
+    );
+    let events = wait_for_event(&handle, |e| {
+        matches!(e, VoiceEvent::AssistantSaid(_) | VoiceEvent::Stopped)
+    });
+    handle.stop_and_join();
+    drop(release);
+    server.join().unwrap();
+    assert!(
+        events.contains(&VoiceEvent::AssistantSaid("hello".to_string())),
+        "the reply was not recorded: {events:?}"
+    );
+    played.lock().unwrap().len()
+}
+
+/// The output modality of the configuration decides whether a live session plays the provider's
+/// audio: a text session hands the speaker nothing and an audio session hands it the samples.
+/// Rejects a session start that ignores the configured modality, in either direction.
+#[test]
+fn a_live_session_plays_audio_only_when_the_configuration_asks_for_audio() {
+    use bravebot_voice::config::OutputModality;
+    assert_eq!(
+        samples_played_for(OutputModality::Text),
+        0,
+        "a text-only configuration played audio"
+    );
+    assert_eq!(
+        samples_played_for(OutputModality::Audio),
+        4,
+        "an audio configuration did not play the audio"
+    );
+}
+
+/// The text of an audio error says what failed, so a person reading a refused voice session knows
+/// whether to look at the microphone, the speaker or the system audio library.
+fn assert_names_its_cause(err: &AudioError) {
+    let text = err.to_string();
+    match err {
+        AudioError::NoInputDevice => assert!(text.contains("microphone"), "{text}"),
+        AudioError::NoOutputDevice => assert!(text.contains("speaker"), "{text}"),
+        AudioError::LibraryUnavailable(why) => {
+            assert!(
+                text.contains("audio library") && text.contains(why),
+                "{text}"
+            );
+        }
+        AudioError::DeviceLost(why) => {
+            assert!(
+                text.contains("stopped working") && text.contains(why),
+                "{text}"
+            );
+        }
+        AudioError::Unsupported => assert!(text.contains("platform"), "{text}"),
+        AudioError::PermissionDenied(why) => {
+            assert!(text.contains("not allowed") && text.contains(why), "{text}")
+        }
+        AudioError::Config(why) => assert!(
+            text.contains("configuration") && text.contains(why),
+            "{text}"
+        ),
+        AudioError::Stream(why) => assert!(text.contains("stream") && text.contains(why), "{text}"),
+        AudioError::ChosenDevice(why) => assert!(
+            text.contains("voice settings") && text.contains(why),
+            "{text}"
+        ),
     }
-    // NullAudio is always available as the headless fallback.
+}
+
+/// Opens the default microphone and speaker, so it asks for microphone permission where the
+/// system does, and is run by name with `--ignored`.
+///
+/// Rejects: a `queue_playback` that counts more than it was given, a `clear_playback` that leaves
+/// samples pending, a `drain_mic` that returns more than the capture cap, a device that reports a
+/// failure straight after the open, and an open that fails with an error that does not say why.
+#[test]
+#[ignore = "opens the real microphone"]
+fn native_audio_opens_the_default_devices_and_clears_what_it_queued() {
+    let mut audio = match NativeAudio::open() {
+        Ok(audio) => audio,
+        Err(err) => {
+            // A machine with no audio hardware refuses the open with an error naming the cause.
+            assert_names_its_cause(&err);
+            return;
+        }
+    };
+    let mut captured = Vec::new();
+    audio.drain_mic(&mut captured);
+    assert!(
+        captured.len() <= 4 * SAMPLE_RATE as usize,
+        "{}",
+        captured.len()
+    );
+
+    audio.queue_playback(&[0_i16; 240]);
+    assert!(
+        audio.pending_playback() <= 240,
+        "{}",
+        audio.pending_playback()
+    );
+
+    audio.set_muted(true);
+    audio.clear_playback();
+    // The device's own count is stored by its worker thread, so poll until it shows the clear.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while audio.pending_playback() != 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        audio.pending_playback(),
+        0,
+        "playback still pending after the clear"
+    );
+    assert_eq!(audio.failure(), None);
+}
+
+/// The headless fallback holds what it is given until it is cleared, and every audio error says
+/// what failed.
+///
+/// Rejects: a `NullAudio` that forgets queued samples or keeps them pending after a clear, one
+/// that returns microphone samples while muted, and an error whose text drops its cause.
+#[test]
+fn the_headless_audio_holds_queued_samples_until_cleared_and_errors_name_their_cause() {
     let mut null = NullAudio::default();
     null.queue_playback(&[1, 2, 3]);
     assert_eq!(null.played, vec![1, 2, 3]);
+    assert_eq!(null.pending_playback(), 3);
+    null.clear_playback();
+    assert_eq!(null.pending_playback(), 0);
+    assert_eq!(null.clear_count, 1);
+
+    null.mic_queue.extend([7, 8]);
+    null.set_muted(true);
+    let mut captured = Vec::new();
+    null.drain_mic(&mut captured);
+    assert!(captured.is_empty(), "{captured:?}");
+
+    for err in [
+        AudioError::NoInputDevice,
+        AudioError::NoOutputDevice,
+        AudioError::LibraryUnavailable("libasound.so.2: not found".into()),
+        AudioError::DeviceLost("unplugged".into()),
+        AudioError::PermissionDenied("turn it on in Settings".into()),
+        AudioError::Unsupported,
+        AudioError::Config("no 24 kHz format".into()),
+        AudioError::Stream("xrun".into()),
+        AudioError::ChosenDevice("no speaker is named `x`".into()),
+    ] {
+        assert_names_its_cause(&err);
+    }
 }

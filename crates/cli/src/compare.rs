@@ -15,8 +15,9 @@
 use crate::exit::{Ending, fail};
 use bravebot_i18n::t;
 use bravebot_session::compare::{
-    Comparison, Fault, Field, Ratio, Row, Tokens, Why, compare, parse,
+    Comparison, Fault, Field, Ratio, Row, Run, Tokens, Why, compare, parse, validate,
 };
+use bravebot_session::recorded;
 use bravebot_session::search;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -29,7 +30,8 @@ const MOST_BYTES: u64 = 8 * 1024 * 1024;
 /// What was asked for, once the words are read.
 #[derive(Debug, PartialEq, Eq)]
 struct Request {
-    file: PathBuf,
+    /// One hand-written file of runs, or one or more swarm records.
+    files: Vec<PathBuf>,
     baseline: String,
 }
 
@@ -38,13 +40,11 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     let Some(request) = read(args) else {
         return fail(Ending::Argument, t!(compare_usage));
     };
-    let Some(text) = read_file(&request.file) else {
-        return fail(Ending::Argument, t!(compare_file_unreadable));
+    let (mut runs, unconfirmed) = match runs_of(&request.files) {
+        Ok(built) => built,
+        Err(said) => return fail(Ending::Argument, said),
     };
-    let runs = match parse(&text) {
-        Ok(runs) => runs,
-        Err(fault) => return fail(Ending::Argument, said(&fault)),
-    };
+    recorded::borrow_words(&mut runs, &unconfirmed, &request.baseline);
     let comparison = match compare(&runs, &request.baseline) {
         Ok(comparison) => comparison,
         Err(fault) => return fail(Ending::Argument, said(&fault)),
@@ -58,10 +58,60 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `<file>` and `--baseline <id>`, in either order, each once. A word that opens with `-` other
-/// than `--baseline` is refused, so a mistyped flag is not taken for a file name.
+/// The runs the named files hold, and the indexes of those built from a record with no
+/// confirmation beside it. One file that is not a swarm record is the person's list of runs, none
+/// of which is unconfirmed in that sense. Every other file is a swarm record, named by its file
+/// name without the extension, with the person's confirmation beside it where there is one.
+fn runs_of(files: &[PathBuf]) -> Result<(Vec<Run>, Vec<usize>), String> {
+    let mut texts = Vec::new();
+    for file in files {
+        let path = recorded::resolved(file);
+        let Some(text) = read_file(&path) else {
+            return Err(t!(compare_file_unreadable).to_string());
+        };
+        texts.push((path, text));
+    }
+    if let [(_, text)] = texts.as_slice()
+        && !recorded::is_a_record(text)
+    {
+        let runs = parse(text).map_err(|fault| said(&fault))?;
+        return Ok((runs, Vec::new()));
+    }
+    let mut runs = Vec::new();
+    let mut unconfirmed = Vec::new();
+    for (path, text) in &texts {
+        if !recorded::is_a_record(text) {
+            return Err(t!(compare_not_a_record).to_string());
+        }
+        let sidecar = recorded::confirmation_path(path);
+        let confirmation = match read_file(&sidecar) {
+            Some(text) => match recorded::Confirmation::read(&text) {
+                Some(confirmation) => Some(confirmation),
+                None => return Err(t!(compare_confirmation_malformed).to_string()),
+            },
+            // A file that is there and cannot be read, or is past the bound, is not an absent one.
+            None if sidecar.exists() => {
+                return Err(t!(compare_confirmation_malformed).to_string());
+            }
+            None => None,
+        };
+        if confirmation.is_none() {
+            unconfirmed.push(runs.len());
+        }
+        let id = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        runs.push(recorded::run_of(&id, text, confirmation.as_ref()));
+    }
+    validate(&runs).map_err(|fault| said(&fault))?;
+    Ok((runs, unconfirmed))
+}
+
+/// The files and `--baseline <id>`, in either order, the baseline once. A word that opens with `-`
+/// other than `--baseline` is refused, so a mistyped flag is not taken for a file name.
 fn read(words: &[String]) -> Option<Request> {
-    let mut file = None;
+    let mut files = Vec::new();
     let mut baseline = None;
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
@@ -73,20 +123,23 @@ fn read(words: &[String]) -> Option<Request> {
                 }
                 baseline = Some(id.clone());
             }
-            named if !named.starts_with('-') && !named.is_empty() && file.is_none() => {
-                file = Some(PathBuf::from(named));
+            named if !named.starts_with('-') && !named.is_empty() => {
+                files.push(PathBuf::from(named));
             }
             _ => return None,
         }
     }
+    if files.is_empty() {
+        return None;
+    }
     Some(Request {
-        file: file?,
+        files,
         baseline: baseline?,
     })
 }
 
 /// The file's text, or `None` where it cannot be read or is longer than [`MOST_BYTES`].
-fn read_file(path: &std::path::Path) -> Option<String> {
+pub(crate) fn read_file(path: &std::path::Path) -> Option<String> {
     let mut text = String::new();
     std::fs::File::open(path)
         .ok()?
@@ -107,7 +160,7 @@ fn said(fault: &Fault) -> String {
 }
 
 fn shown(id: &str) -> String {
-    search::clean(id, 60)
+    search::clean(id, recorded::LONGEST_WORD)
 }
 
 /// A figure that was not measured or cannot be worked out.
@@ -137,7 +190,9 @@ fn shown_seconds(milliseconds: Option<u64>) -> String {
 fn row_cells(row: &Row<'_>) -> Vec<String> {
     let run = row.run;
     let (input, output, covered) = match row.tokens {
-        Tokens::Complete { input, output } => (input.to_string(), output.to_string(), run.workers),
+        Tokens::Complete { input, output } => {
+            (input.to_string(), output.to_string(), run.expected())
+        }
         Tokens::Partial { covered } => (ABSENT.to_string(), ABSENT.to_string(), covered),
     };
     vec![
@@ -147,7 +202,7 @@ fn row_cells(row: &Row<'_>) -> Vec<String> {
         shown_seconds(run.confirmed_ms),
         input,
         output,
-        format!("{covered}/{}", run.workers),
+        format!("{covered}/{}", run.expected()),
         shown_ratio(row.speedup),
         shown_ratio(row.token_ratio),
     ]
@@ -255,6 +310,7 @@ mod tests {
                     output_tokens: Some(tokens_each / 4),
                 })
                 .collect(),
+            delegates: None,
         }
     }
 
@@ -288,26 +344,32 @@ mod tests {
             .collect()
     }
 
-    /// Each word names one thing, a file and the baseline, and each is required once. A flag typed
-    /// twice, a mistyped flag and a missing part are refused rather than guessed at.
+    /// Each word names a file or the baseline. The baseline is required once, and one or more files
+    /// (a list of runs, or the records of swarm runs). A flag typed twice, a mistyped flag and a
+    /// missing part are refused rather than guessed at.
     #[test]
     fn a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused() {
         let expected = Some(Request {
-            file: PathBuf::from("runs.json"),
+            files: vec![PathBuf::from("runs.json")],
             baseline: "five".to_string(),
         });
         assert_eq!(read(&words("runs.json --baseline five")), expected);
         assert_eq!(read(&words("--baseline five runs.json")), expected);
+        assert_eq!(
+            read(&words("a.jsonl --baseline a b.jsonl")),
+            Some(Request {
+                files: vec![PathBuf::from("a.jsonl"), PathBuf::from("b.jsonl")],
+                baseline: "a".to_string(),
+            })
+        );
         for muddled in [
             "",
             "runs.json",
             "--baseline five",
             "runs.json --baseline",
             "runs.json --baseline five --baseline six",
-            "runs.json other.json --baseline five",
             "--base five runs.json",
             "-r --baseline five",
-            "runs.json --baseline five extra",
         ] {
             assert_eq!(read(&words(muddled)), None, "{muddled}");
         }

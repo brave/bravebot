@@ -2168,6 +2168,79 @@ fn writing_to_a_dangling_symlink_inside_the_workspace_lands_at_its_target() {
         std::fs::read_to_string(scratch.path.join("real").join("later.txt")).unwrap(),
         "delivered"
     );
+    // The link is still a link to the target it named, so the write did not replace the name.
+    assert!(
+        std::fs::symlink_metadata(scratch.path.join("pending.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link was replaced by a file"
+    );
+    assert_eq!(
+        std::fs::read_link(scratch.path.join("pending.txt")).unwrap(),
+        scratch.path.join("real").join("later.txt")
+    );
+}
+
+/// A link inside the workspace to a file inside it still is that link after an approved
+/// replacement, and the file it points at holds the new bytes. A write that staged beside the
+/// name typed and renamed onto it would turn the link into a file of its own and leave the target
+/// with the old bytes.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn replacing_a_file_through_a_symlink_inside_the_workspace_keeps_the_link() {
+    let scratch = Scratch::new("symlink-replace-inside");
+    std::fs::create_dir_all(scratch.path.join("real")).unwrap();
+    std::fs::write(scratch.path.join("real").join("notes.txt"), "the original").unwrap();
+    std::os::unix::fs::symlink(
+        scratch.path.join("real").join("notes.txt"),
+        scratch.path.join("alias.txt"),
+    )
+    .unwrap();
+
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        all_file_capabilities(),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let named = "alias.txt".to_string();
+    policy.issue_grant("file_write", "path", named.clone());
+    let resolved = workspace
+        .write_endorsed(
+            &mut policy,
+            &Labelled::new(named, Label::untrusted_public()),
+            &Labelled::trusted("delivered".to_string()),
+        )
+        .expect("a symlink inside the workspace is not an escape");
+
+    assert_eq!(resolved, workspace.root().join("real").join("notes.txt"));
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("real").join("notes.txt")).unwrap(),
+        "delivered"
+    );
+    assert!(
+        std::fs::symlink_metadata(scratch.path.join("alias.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link was replaced by a file"
+    );
+    assert_eq!(
+        std::fs::read_link(scratch.path.join("alias.txt")).unwrap(),
+        scratch.path.join("real").join("notes.txt")
+    );
+    let mut left: Vec<_> = std::fs::read_dir(scratch.path.join("real"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["notes.txt"], "a stage was left beside the target");
 }
 
 #[test]

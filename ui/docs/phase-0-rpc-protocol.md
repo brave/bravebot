@@ -1703,7 +1703,8 @@ so and that another model can be chosen, `accountCommand` and `status` are `null
 untouched.
 
 `failureMessage` is the agent's own line for a request that did not get through, for a reply that went
-quiet past the gap, and for a reply that reached its output limit, and `null` for every other failure and
+quiet past the gap, for a reply that reached its output limit, and for an account with no credit or at its
+spending limit, and `null` for every other failure and
 for a failure of an account: the line the terminal shows, made by the same function, joined into one
 sentence in sentence case with no backticks. It says the cause, the gap in force, the setting that changes
 it and that a new message continues, or the limit, the call it stopped in, `BRAVEBOT_OUTPUT_BUDGET`,

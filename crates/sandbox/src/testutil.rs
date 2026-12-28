@@ -115,6 +115,53 @@ pub(crate) fn a_directory_for_sockets(dirs: &[&str]) -> PathBuf {
         .expect("the scratch directory is there")
 }
 
+/// A listening unix socket that stands at `place`.
+///
+/// A socket path must fit in `sun_path` (104 bytes on macOS), which a path under a deep checkout
+/// need not. The socket is bound through a short symlink in the temporary directory that points at
+/// the directory of `place`, so it is created at `place` itself, on whatever filesystem that is.
+/// The symlink is removed once the socket is bound.
+///
+/// The temporary directory can itself be long, for example a session scratch directory under
+/// `/private/var/folders`, and then no link in it is short enough. The link is then made in `/tmp`.
+#[cfg(unix)]
+pub(crate) fn socket_standing_at(place: &std::path::Path) -> std::os::unix::net::UnixListener {
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir
+    let temporary = std::env::temp_dir();
+    socket_standing_at_through(place, &[temporary, PathBuf::from("/tmp")])
+}
+
+/// [`socket_standing_at`] with the directories a link may be made in, tried in order. A directory
+/// in which the link cannot be made, or in which the socket path is too long, is passed over.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
+fn socket_standing_at_through(
+    place: &std::path::Path,
+    link_dirs: &[PathBuf],
+) -> std::os::unix::net::UnixListener {
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    for dir in link_dirs {
+        let link = dir.join(format!("bb{}-{made}.link", std::process::id()));
+        std::fs::remove_file(&link).ok();
+        if std::os::unix::fs::symlink(place.parent().expect("a directory"), &link).is_err() {
+            continue;
+        }
+        let bound = std::os::unix::net::UnixListener::bind(
+            link.join(place.file_name().expect("a file name")),
+        );
+        std::fs::remove_file(&link).expect("link removed");
+        if let Ok(listener) = bound {
+            return listener;
+        }
+    }
+    panic!("no directory of {link_dirs:?} gives a socket path that fits in sun_path");
+}
+
 /// A socket listening at `dir/s`, which can be asked whether a connection arrived without
 /// waiting for one.
 #[cfg(any(target_os = "linux", target_os = "macos"))]

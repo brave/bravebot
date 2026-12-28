@@ -445,6 +445,9 @@ fn replaced(source: &str, old: &Old, new: &str, all: bool) {
         Err(ReplaceError::EmptyPattern) => panic!("{old:?} is not empty"),
         Err(ReplaceError::Unchanged) => assert_eq!(old, new),
         Err(ReplaceError::NotFound) => assert!(old != new && found == 0),
+        Err(ReplaceError::SplitsIdentifier) => {
+            assert!(old != new && found >= 1 && (all || found == 1));
+        }
         Err(ReplaceError::Ambiguous { occurrences }) => {
             assert!(old != new && !all && found >= 2 && occurrences == found);
         }

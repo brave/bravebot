@@ -23,9 +23,9 @@ use bravebot_session_client::pairing;
 
 use crate::bridge::{Bridged, QueueTimer, client_options};
 use crate::ffi::{
-    Backoff, BindingError, ClientSettings, Failure, InstanceInfo, KeptOutcome, KeptSend, LinkState,
-    MessageStatus, PairingDetails, PairingRecord, PinCheck, PlatformError, SendResult, ViewState,
-    address, hash, unsupported,
+    Backoff, BindingError, ClientSettings, Failure, HostAddress, InstanceInfo, KeptOutcome,
+    KeptSend, LinkState, MessageStatus, PairingDetails, PairingRecord, PinCheck, PlatformError,
+    SendResult, ViewState, hash, unsupported,
 };
 
 mod drawer;
@@ -122,7 +122,7 @@ pub trait Storage: Send + Sync {
 /// where it says no, then calls `attempt.connected` or `attempt.failed`.
 #[uniffi::export(with_foreign)]
 pub trait Connector: Send + Sync {
-    fn connect(&self, address: String, attempt: Arc<Attempt>);
+    fn connect(&self, address: HostAddress, attempt: Arc<Attempt>);
 }
 
 /// The serial queue the platform reads its connection on: a single coroutine dispatcher on
@@ -548,12 +548,32 @@ impl Invitation {
         self.invitation.host.to_vec()
     }
 
-    pub fn addresses(&self) -> Vec<String> {
+    pub fn addresses(&self) -> Vec<HostAddress> {
+        self.invitation
+            .addresses
+            .iter()
+            .copied()
+            .map(HostAddress::from)
+            .collect()
+    }
+
+    /// The same addresses as the person reads them, which an address of the host shows as.
+    pub fn address_texts(&self) -> Vec<String> {
         self.invitation
             .addresses
             .iter()
             .map(ToString::to_string)
             .collect()
+    }
+
+    /// The start of the host's key hash, as the host shows it for the person to compare: the first
+    /// two groups of what the host prints after `host key`.
+    pub fn key_start(&self) -> String {
+        pairing::spoken(&self.invitation.host)
+            .split(' ')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -582,6 +602,18 @@ pub fn check_pin(certificate: Vec<u8>, pin: Vec<u8>) -> PinCheck {
 #[uniffi::export]
 pub fn key_hash(certificate: Vec<u8>) -> Option<Vec<u8>> {
     pairing::key_hash(&certificate).map(|hash| hash.to_vec())
+}
+
+/// The label the platform gives its TLS stack for the exporter value pairing needs.
+#[uniffi::export]
+pub fn exporter_label() -> String {
+    String::from_utf8_lossy(pairing::EXPORTER_LABEL).into_owned()
+}
+
+/// The context the platform gives its TLS stack for the exporter value pairing needs.
+#[uniffi::export]
+pub fn exporter_context() -> Vec<u8> {
+    pairing::EXPORTER_CONTEXT.to_vec()
 }
 
 /// The phone's self-signed certificate, built around the platform key's public point and signed
@@ -650,7 +682,7 @@ impl PairingFlow {
             .map_err(|_| unsupported("the exporter value is 32 bytes"))?;
         let request = pairing::PairingRequest {
             invitation: &invitation.invitation,
-            address: address(&details.address)?,
+            address: details.address.try_into()?,
             exporter,
             phone_certificate: &details.phone_certificate,
             host_certificate: &details.host_certificate,

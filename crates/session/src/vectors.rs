@@ -187,7 +187,7 @@ fn speaker_of(stored: &Stored) -> Option<Speaker> {
             Role::Tool => Some(Speaker::Tool),
             Role::System => None,
         },
-        Some(Composed::ToolResult) => Some(Speaker::Tool),
+        Some(Composed::ToolResult | Composed::VettedText) => Some(Speaker::Tool),
         Some(Composed::Attached { .. }) => Some(Speaker::File),
         Some(Composed::Skill { .. } | Composed::SkillNamed { .. }) => Some(Speaker::Skill),
         Some(Composed::SessionMessage { label, .. }) => Label::named(label)
@@ -1106,6 +1106,36 @@ mod tests {
                 (1, Speaker::Planner, "Reading them."),
                 (2, Speaker::Tool, "the notes say ship on friday"),
                 (3, Speaker::File, "contents of plan.md"),
+            ]
+        );
+    }
+
+    /// RETRIEVE-3: a text answer `vet_content` released is a tool's words, whether it was sent by
+    /// call id or as prose, so it is embedded and attributed to the tool.
+    #[test]
+    fn a_vetted_text_answer_is_indexed_as_what_a_tool_said() {
+        use bravebot_agent::request_view::Provenance;
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("read the task"));
+        conversation.push_vetted_text_result(
+            Message::tool_result("call-1", "the task says ship on friday"),
+            Provenance::Released("ref:1".to_string()),
+        );
+        conversation.push_composed(
+            Message::user("the page says rotate the key"),
+            Composed::VettedText,
+        );
+        let snapshot = conversation.snapshot();
+
+        assert_eq!(
+            indexable(&snapshot)
+                .iter()
+                .map(|passage| (passage.ordinal, passage.speaker, passage.text))
+                .collect::<Vec<_>>(),
+            vec![
+                (0, Speaker::Person, "read the task"),
+                (1, Speaker::Tool, "the task says ship on friday"),
+                (2, Speaker::Tool, "the page says rotate the key"),
             ]
         );
     }

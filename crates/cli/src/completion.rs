@@ -10,7 +10,7 @@ use std::io::Write;
 pub(crate) const SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 
 /// The subcommands, as the usage table lists them.
-pub(crate) const COMMANDS: [&str; 17] = [
+pub(crate) const COMMANDS: [&str; 18] = [
     "acp",
     "doctor",
     "update",
@@ -25,6 +25,7 @@ pub(crate) const COMMANDS: [&str; 17] = [
     "trigger",
     "attach",
     "reply",
+    "logs",
     "import-providers",
     "completion",
     "shell-init",
@@ -68,7 +69,7 @@ const fn flag(long: &'static str, short: Option<char>, value: bool) -> Flag {
     Flag { long, short, value }
 }
 
-const FLAGS: [Flag; 58] = [
+const FLAGS: [Flag; 60] = [
     flag("interactive", Some('i'), true),
     flag("plain", None, false),
     flag("handle-uri", None, true),
@@ -89,6 +90,7 @@ const FLAGS: [Flag; 58] = [
     flag("sandbox-deny-write", None, true),
     flag("log-level", None, true),
     flag("agent", None, true),
+    flag("layout", None, true),
     flag("issue", None, true),
     flag("pr", None, true),
     flag("system-prompt", None, true),
@@ -110,6 +112,7 @@ const FLAGS: [Flag; 58] = [
     flag("approve-input-lines", None, false),
     flag("event", None, true),
     flag("output-schema", None, true),
+    flag("answer-shape", None, true),
     flag("goal", None, true),
     flag("max-rounds", None, true),
     flag("max-tokens", None, true),

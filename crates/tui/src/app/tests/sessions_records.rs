@@ -1254,6 +1254,7 @@ fn expected_charge_for(
 fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
     use bravebot_agent::outcome::Purpose;
     let usage = bravebot_aichat::protocol::Usage {
+        usage_stated: true,
         cost: Default::default(),
         prompt_tokens: 70,
         completion_tokens: 30,
@@ -1301,12 +1302,12 @@ fn every_request_beside_the_work_is_charged_with_what_it_read_and_wrote() {
     };
     let mut handed = Session::new("none");
     handed.begin_aside();
-    handoff_answered(&mut handed, "port it", Ok(answered(Some("a brief"))));
+    handoff_answered(&mut handed, "port it", None, Ok(answered(Some("a brief"))));
     assert_eq!(charged(&handed), expected_for(Purpose::Side), "/handoff");
 
     let mut untrusted = Session::new("none");
     untrusted.begin_aside();
-    handoff_answered(&mut untrusted, "port it", Ok(answered(None)));
+    handoff_answered(&mut untrusted, "port it", None, Ok(answered(None)));
     assert_eq!(
         charged(&untrusted),
         expected_for(Purpose::Side),
@@ -1448,6 +1449,7 @@ fn a_record_built_from_the_session_holds_the_split_it_has_counted() {
     session.end_aside_of(
         bravebot_agent::outcome::Purpose::Side,
         bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 70,
             completion_tokens: 30,

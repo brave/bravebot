@@ -75,7 +75,7 @@ cli-usage-sessions-list = Lister les sessions enregistrées pour ce répertoire
 cli-usage-sessions-delete = Supprimer une session enregistrée, son journal d'audit et son index de recherche
 cli-usage-sessions-purge = Supprimer toutes les sessions enregistrées pour ce répertoire
 cli-usage-sessions-import = Copier les sessions qu'un autre agent a gardées pour ce répertoire
-cli-usage-stats = Totaliser les tours et les jetons dépensés par les sessions enregistrées ; accepte --days <n>, --models et --project [<répertoire>] ; ou compare <fichier> --baseline <id> met côte à côte des exécutions d'essaim enregistrées
+cli-usage-stats = Totaliser les tours et les jetons dépensés par les sessions enregistrées ; accepte --days <n>, --models et --project [<répertoire>] ; ou compare <fichier ou enregistrements> --baseline <id> met côte à côte des exécutions d'essaim enregistrées ; ou confirm <enregistrement> note ce qu'une exécution a atteint
 cli-usage-bg = Démarrer une session qui continue après la fermeture du terminal
 cli-usage-attach = Rejoindre le terminal d'une session en arrière-plan
 cli-usage-reply = Envoyer une invite à une session en arrière-plan inactive
@@ -192,6 +192,7 @@ cli-option-input-format = Lire des tours sur stdin en lignes JSON avec lines (im
 cli-option-trust-input-lines = Tenir les lignes de stdin pour vos propres mots et non ceux d'un programme (demande --input-format lines)
 cli-option-approve-input-lines = Laisser le programme qui envoie les lignes approuver ou refuser chaque écriture, exécution ou récupération une fois l'appel montré (demande --input-format lines)
 cli-option-output-schema = Exiger que la réponse respecte le schéma JSON de ce fichier ; avec --json, la valeur est dans « structured »
+cli-option-answer-shape = Donner à la définition de délégué appelée nom la forme de réponse du fichier au chemin donné : elle répond une fois, sans outils, et seul ce qui respecte la forme parvient au planificateur
 cli-option-goal = Travailler vers cette condition : après chaque tour, un juge dit si elle est remplie, et le travail est renvoyé jusqu'à ce qu'elle le soit ; termine avec le statut 7 si elle ne l'est jamais
 cli-option-max-rounds = Arrêter l'exécution quand l'agent demande plus de cycles d'appels d'outils que ce nombre, avec le statut 8
 cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8 ; une exécution dont la requête suivante dépasserait ce nombre répond à sa dernière requête sans outils, aussi avec le statut 8
@@ -326,6 +327,9 @@ cli-goal-stalled =
     l'objectif a renvoyé le travail sans qu'un tour fasse d'appel d'outil, et a cessé de le renvoyer
 cli-goal-failed = l'objectif n'a pas pu être vérifié : { $problem }
 cli-output-schema-needs-a-path = --output-schema demande le chemin d'un fichier de schéma JSON
+cli-answer-shape-needs-a-value = --answer-shape demande le nom d'une définition et le chemin d'un fichier de forme, sous la forme nom=chemin
+cli-answer-shape-unreadable = --answer-shape n'a pas pu lire { $path } : { $problem }
+cli-answer-shape-not-a-shape = { $path } n'est pas une forme de réponse : ce doit être un objet JSON de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
 cli-input-format-unknown = --input-format accepte lines
 cli-trust-input-lines-needs-lines = --trust-input-lines demande --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines demande --input-format lines
@@ -335,6 +339,7 @@ cli-input-lines-no-prompt = aucune ligne prompt n'est arrivée avant la fin de l
 cli-input-lines-session-lost = la session que cette exécution poursuit n'est plus lisible, donc le tour n'a pas été exécuté : { $problem }
 cli-input-lines-session-unsaved = le tour précédent n'a écrit aucun enregistrement de session, donc il n'y a rien à poursuivre et le tour n'a pas été exécuté
 cli-output-schema-not-with-a-manifest = --output-schema est incompatible avec --mode manifest, qui donne une réponse par étape et aucune pour l'exécution
+cli-answer-shape-not-with-a-manifest = --answer-shape est incompatible avec --mode manifest, qui ne reçoit aucune définition de délégué dont tenir la réponse à une forme
 cli-max-rounds-needs-a-count = --max-rounds demande un nombre entier de 1 à { $most }
 cli-max-tokens-needs-a-count = --max-tokens demande un nombre entier de jetons, 1 ou plus
 cli-max-seconds-needs-a-count = --max-seconds demande un nombre entier de secondes, 1 ou plus
@@ -686,6 +691,10 @@ doctor-settings-processor-ignored =
 doctor-settings-commit-message-ignored =
     commitMessage dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-voice-ignored =
+    voice dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc aucun
+    fournisseur, point de terminaison, modèle ni voix indiqué là n'est utilisé pour une session vocale
 doctor-settings-agent-ignored =
     agent dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -1860,6 +1869,7 @@ delegate-unfinished = le delegue n'a pas pu terminer
 delegate-unfinished-why = le delegue n'a pas pu terminer ({ $why })
 delegate-unfinished-why-cause = le delegue n'a pas pu terminer ({ $why } : { $cause })
 delegate-stopped = le delegue a ete arrete
+delegate-answer-refused = la reponse du delegue ne correspond pas a la forme que declare sa definition, donc rien n'en est montre
 
 delegate-cause-connection = la connexion a echoue
 delegate-cause-begin = la reponse n'a pas commence
@@ -3237,19 +3247,33 @@ command-sidebar = Choisir les sections que le panneau d'informations affiche
 command-diff = Lister les fichiers écrits par la session et afficher chaque modification de celui qui est sélectionné
 command-todos = Afficher le plan en entier, chaque tâche avec son état
 command-caffeinate = Garder l'ordinateur éveillé tant qu'un tour ou une boucle est en attente
-command-voice = Activer ou désactiver le mode vocal en direct (on, off, mute, status)
+command-voice = Mode vocal (on, off, mute, status) ou choix du fournisseur, du modèle, de la voix
 voice-already-active = Le mode vocal est déjà actif (F8 pour couper le micro, F7 ou /voice off pour arrêter).
 voice-already-off = Le mode vocal est déjà désactivé.
-voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | status]
+voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | talk | status | provider | model | voice | voices | output]
+voice-choice-set = Réglage vocal { $setting } défini sur { $value } pour le prochain démarrage vocal.
+voice-choice-needs-value = Indiquez une valeur après /voice { $setting }.
+voice-choice-refused = Réglage vocal inchangé : { $error }
+voice-providers-listed = Fournisseurs vocaux : { $providers }
+voice-voices-listed = Voix pour { $provider } : { $voices }
+voice-outputs-listed = Modalités de sortie vocale : { $outputs }
 voice-off-hint = Le mode vocal est désactivé. Lancez /voice ou appuyez sur F7 pour l'activer.
 voice-muted = Microphone vocal coupé (F8 pour réactiver).
 voice-unmuted = Microphone vocal réactivé.
+voice-talk-started = Appuyer pour parler : à l écoute. Appuyez de nouveau sur F9 pour envoyer ce que vous avez dit.
+voice-talk-sent = Appuyer pour parler : envoyé. Appuyez sur F9 pour reparler.
+voice-talk-nothing-sent = Appuyer pour parler : rien n'a été enregistré, donc rien n'a été envoyé.
+voice-talk-muted = Appuyer pour parler : le microphone est coupé. Appuyez sur F8 pour le réactiver, puis sur F9 pour parler.
+voice-talk-connecting = Appuyer pour parler : connexion vocale en cours. Appuyez de nouveau sur F9 dans un instant.
+voice-talk-not-manual = Appuyer pour parler est désactivé. Réglez voice.vadMode sur manual dans votre fichier de réglages, puis relancez /voice.
 voice-started = Mode vocal actif ({ $model }, voix : { $voice }). Parlez naturellement ; F8 coupe le micro, F7 ou /voice off arrête.
+voice-started-push-to-talk = Mode vocal actif ({ $model }, voix : { $voice }). Appuyez sur F9 pour parler puis de nouveau pour envoyer ; F8 coupe le micro, F7 ou /voice off arrête.
 voice-start-failed = Impossible de démarrer le mode vocal : { $error }
 voice-stopped = Mode vocal arrêté.
 voice-status-active = Mode vocal : { $state } (modèle : { $model }, voix : { $voice }, muet : { $muted })
 voice-status-off = Mode vocal : désactivé (lancez /voice ou appuyez sur F7 pour l'activer).
 voice-error = Erreur vocale : { $error }
+voice-audio-unavailable = Le mode vocal a besoin d'un microphone et d'un haut-parleur en état de marche : { $error }. Le mode vocal est désactivé et cette session continue en texte ; saisissez un message, ou lancez /voice pour réessayer.
 voice-muted-yes = oui
 voice-muted-no = non
 command-redraw = Redessiner tout l'écran, pour un terminal qui a été effacé ou réinitialisé
@@ -3739,6 +3763,8 @@ shell-stopped-not-sent = ce qu'elle a affiché avant de s'arrêter n'a pas été
 ## Pourquoi un tour a échoué
 
 failure-unauthorized = le service a refusé les identifiants
+# Dit pour un 402 et pour un refus de facturation, avec le statut après.
+failure-billing = le compte derrière la clé n'a plus de crédit ou a atteint une limite de dépenses
 failure-rate-limited = le service a demandé moins de requêtes
 failure-rate-limited-for =
     { $minutes ->
@@ -3747,6 +3773,11 @@ failure-rate-limited-for =
     }
 failure-unavailable = le service n'a pas pu répondre
 failure-refused = le service a rejeté la requête
+failure-refused-in-reply-invalid-request = le service a indiqué dans sa réponse, sans statut HTTP, que la requête n'était pas valide
+failure-refused-in-reply-too-large = le service a indiqué dans sa réponse, sans statut HTTP, que la requête était trop volumineuse
+failure-refused-in-reply-not-found = le service a indiqué dans sa réponse, sans statut HTTP, que ce que la requête désignait est introuvable
+failure-refused-in-reply-declined = le service a refusé, dans sa réponse et sans statut HTTP, d'écrire la réponse
+failure-refused-in-reply-context-full = la conversation a rempli la fenêtre du modèle pendant l'écriture de la réponse, ce que le service a indiqué dans sa réponse, sans statut HTTP
 failure-with-backend = { $what }, envoyée vers { $backend }
 failure-with-model = { $what }, avec le modèle { $model }
 failure-with-conceded = { $what }, les nouvelles tentatives ayant retiré { $fields }
@@ -3784,7 +3815,9 @@ failure-with-attempts = { $what }, après { $attempts } tentatives
 failure-with-next = { $what }. { $next }
 failure-with-next-in-one = { $what } ; { $next }
 failure-unauthorized-next = Lancez `bravebot auth status` pour voir la connexion ou la clé utilisée, et `bravebot doctor` pour voir le point d'accès
+failure-billing-next = Ajoutez du crédit ou relevez la limite de dépenses sur la page de facturation ou de crédit du compte chez le fournisseur, et lancez `bravebot auth status` pour voir la clé utilisée
 failure-premium-key-next = Lancez `bravebot auth login brave` pour remplacer la clé premium, ou `bravebot auth logout brave` pour envoyer les requêtes au point d'accès gratuit à la place. `bravebot auth status` montre la clé utilisée
+failure-aws-sign-in-next = Lancez `{ $command }` pour vous reconnecter au compte AWS, et `bravebot auth status` pour voir la connexion utilisée
 # Dit en dernier après une limite de débit. La première phrase est pour une requête vers une entrée
 # `provider`, qui peut indiquer `maxRetries` dans ses options, la deuxième pour un compte AWS atteint
 # par les variables de niveau, qui indique le nombre dans `BRAVEBOT_BEDROCK_MAX_RETRIES`, et la
@@ -4591,6 +4624,10 @@ processor-model-not-served =
 processor-model-substituted = Un processeur a demandé { $model } et un autre modèle a répondu
 set-link-recorded-issue = lien de ticket enregistré : { $url }
 set-link-recorded-pull-request = lien de demande de fusion enregistré : { $url }
+team-message-sent-to-many = { $total ->
+    [one] message envoyé à { $accepted } sur { $total } tâche
+   *[other] message envoyé à { $accepted } sur { $total } tâches
+    }
 
 tool-picture = { $bytes ->
     [one] une image, { $media }, { $bytes } octet, gardée sous { $slot } et tenue hors de portée du modèle
@@ -4643,6 +4680,12 @@ delegate-rounds-not-a-count =
     { $definition } a été ignoré : son nombre de cycles (rounds) doit être un entier supérieur à zéro
 delegate-budget-not-a-count =
     { $definition } a été ignoré : son budget (budget) doit être un nombre de jetons supérieur à zéro, comme 500k ou 2m
+delegate-answer-not-a-shape =
+    { $definition } a été chargé sans forme de réponse : sa ligne de réponse (answer) n'est pas une forme de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
+delegate-answer-not-owned =
+    { $definition } a été ignoré : une forme de réponse (answer) n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-answer-names-no-definition =
+    --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =
     { $definition } demande { $asked } cycles, plus que les { $most } permis à un { $kind } : son délégué en reçoit { $most }
 delegate-memory-not-kept =
@@ -5020,7 +5063,7 @@ doctor-direnv-ok = disponible dans le PATH
 doctor-direnv-missing = introuvable dans le PATH ; consultez https://direnv.net/ ou lancez `brew install direnv`
 
 status-undecided = non décidé
-sessions-usage = sessions accepte --json et --cwd suivi d'un répertoire, stop, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
+sessions-usage = sessions accepte --json et --cwd suivi d'un répertoire, stop, rm, delete et l'identifiant d'une session, purge, list, import et le nom d'un outil, ou search et un texte
 sessions-none = Aucune session en arrière-plan.
 sessions-no-home = Il n'y a pas de répertoire d'état où chercher des sessions en arrière-plan.
 sessions-missing = Aucune session en arrière-plan { $id }.
@@ -5028,6 +5071,9 @@ sessions-ambiguous = Plusieurs sessions en arrière-plan commencent par { $id }.
 sessions-stopped = { $name } est arrêtée.
 sessions-not-running = { $name } n'était pas en cours d'exécution.
 sessions-stop-failed = Impossible d'enregistrer l'arrêt : { $problem }
+sessions-removed = { $name } a été supprimée.
+sessions-remove-running = { $name } est en cours d'exécution. Arrêtez-la avec : bravebot sessions stop { $id }
+sessions-remove-failed = Impossible de supprimer la session : { $problem }
 sessions-import-usage = sessions import accepte claude-code ou opencode, puis --project <répertoire> s'il ne s'agit pas de celui-ci, puis --all ou les premiers caractères de chaque session à copier
 sessions-import-opencode = opencode garde ses sessions dans une base de données que cette version ne lit pas, donc rien n'a été copié. Celles de claude-code peuvent l'être.
 sessions-import-no-project = { $path } n'est pas un répertoire.
@@ -5620,6 +5666,36 @@ phone-problem-refused = La requête a été refusée ({ $code }).
 phone-problem-not-sent = Impossible de l'envoyer : { $detail }
 phone-problem-nothing-stopped = Ce tour était déjà terminé : rien n'a donc été arrêté.
 phone-problem-failed = Un problème est survenu. Réessayez.
+phone-note-stopped = L'ordinateur a arrêté ce téléphone dans cette session. Rien ne peut être envoyé tant que vous ne l'avez pas approuvé là-bas.
+phone-problem-stopped = L'ordinateur a arrêté ce téléphone dans la session { $session }. Saisissez approve NOM { $session } sur l'ordinateur, où NOM est le nom de ce téléphone là-bas, puis réessayez.
+phone-problem-kept-out = Le chargement d'une page ou une commande sans bac à sable a été approuvé pour un tour dans cette session : l'ordinateur y refuse donc ce téléphone jusqu'à sa fermeture. Approuver ce téléphone sur l'ordinateur n'y change rien.
+phone-problem-past-ceiling-at-start = L'ordinateur n'a pas démarré de session là-bas, car elle irait au-delà de ce que vous avez approuvé pour ce téléphone.
+phone-stopped-title = Arrêtée par l'ordinateur
+phone-stopped-past = Cette session est allée au-delà de ce que vous avez approuvé pour ce téléphone :
+phone-stopped-how = Pour que ce téléphone continue, saisissez approve NOM { $session } sur l'ordinateur, où NOM est le nom de ce téléphone là-bas. Cet écran reprend tout seul ensuite.
+phone-session-stopped = Arrêtée
+phone-went-project-directory = Un autre dossier de projet
+phone-went-open-directories = Plus de dossiers ouverts dans la session
+phone-went-trusted-paths = Plus de fichiers et de dossiers que vous avez jugés fiables
+phone-went-distrusted-paths = Moins de fichiers et de dossiers que vous avez marqués comme non fiables
+phone-went-undecided-paths = Un changement dans les fichiers et dossiers sur lesquels vous n'avez pas statué
+phone-went-programs = Plus de programmes que vous avez approuvés
+phone-went-exposed-files = Plus de fichiers acceptés pour être montrés
+phone-went-mcp-servers = Plus de serveurs que l'agent peut utiliser
+phone-went-references = Plus de références
+phone-went-skill-directories = Plus de dossiers de compétences
+phone-went-checkouts = Plus de copies de travail conservées
+phone-went-language-servers = Plus de serveurs de langage démarrés
+phone-went-standing-answers = Plus d'outils que l'agent peut utiliser sans vous le demander
+phone-went-allow-rules = Plus de règles d'autorisation
+phone-went-ask-rules = Moins de règles de confirmation
+phone-went-deny-rules = Moins de règles d'interdiction
+phone-went-sandbox-mode = Un bac à sable moins strict
+phone-went-permission-mode = Un mode d'autorisation moins strict
+phone-went-reads-outside = Des lectures hors de l'espace de travail
+phone-went-automatic-vetting = Un changement de la vérification automatique
+phone-went-confined-lines = Des commandes confinées qui démarrent sans demander
+phone-went-unknown = Quelque chose que l'ordinateur n'a pas approuvé pour ce téléphone
 phone-chat-new-session = Nouvelle session
 phone-chat-working = En cours…
 phone-chat-omitted = { $count ->
@@ -5632,6 +5708,12 @@ phone-chat-suggestions-heading = Essayez l'une de ces idées
 phone-chat-suggest-summarise = Résumer ce projet
 phone-chat-suggest-find-a-bug = Trouver et corriger un bogue
 phone-chat-close = Fermer la session
+phone-chat-close-running = Un tour est en cours. Fermer la session l'arrête.
+phone-chat-close-keep = La garder ouverte
+phone-chat-sessions = Sessions
+phone-chat-calls-made = Appels effectués
+phone-chat-no-calls = Aucun appel pour l'instant.
+phone-chat-acted-last = Dernière action : { $name }
 phone-announce-write = Une écriture de fichier attend votre réponse.
 phone-announce-run = Une commande attend votre réponse.
 phone-announce-fetch = Le chargement d'une page attend votre réponse.
@@ -5694,6 +5776,32 @@ phone-link-waiting = Hôte injoignable. Nouvelle tentative…
 phone-link-waiting-long = L'hôte ne répond plus depuis un moment. Vérifiez qu'il est lancé, puis réessayez.
 phone-link-not-the-paired-host = Ce n'est pas l'hôte auquel ce téléphone est appairé.
 phone-link-no-longer-accepted = L'hôte n'accepte plus ce téléphone.
+phone-link-try-again = Réessayer
+phone-link-discard = Abandonner les messages sans réponse
+phone-link-open-settings = Ouvrir les réglages
+phone-pairing-invitation-label = Invitation de l'ordinateur
+phone-pairing-invitation-hint = Saisissez ou collez le lien que l'ordinateur affiche quand vous tapez pair.
+phone-pairing-invitation-unreadable = Ceci n'est pas une invitation de l'ordinateur. Copiez le lien entier qu'il affiche.
+phone-pairing-host-address = Adresse de l'ordinateur
+phone-pairing-host-key = Début de l'empreinte de la clé de l'ordinateur, que l'ordinateur affiche aussi
+phone-pairing-pair = Associer
+phone-pairing-code-instruction = Saisissez ce code sur l'ordinateur
+phone-pairing-waiting = En attente de la saisie du code sur l'ordinateur…
+phone-pairing-paired = Associé à l'ordinateur.
+phone-pairing-refused = L'ordinateur a refusé l'association. Il en indique la raison là où vous avez tapé pair.
+phone-pairing-key-differs = La clé de l'ordinateur n'est pas celle de l'invitation, donc rien ne lui a été envoyé.
+phone-pairing-no-secure-lock = Ce téléphone n'a pas de verrouillage d'écran sécurisé. Définissez un code PIN, un schéma ou un mot de passe dans les réglages du téléphone, puis réessayez.
+phone-pairing-no-route = Le téléphone n'a trouvé aucune route vers l'ordinateur. Vérifiez que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet, et que l'adresse de l'invitation est joignable.
+phone-pairing-not-accepted = L'ordinateur qui exécute Bravebot n'a pas accepté la connexion. Vérifiez qu'il est lancé avec --listen, que son pare-feu l'autorise (la commande check sur l'ordinateur l'indique) et que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet.
+phone-pairing-closed-before-handshake = L'ordinateur qui exécute Bravebot a mis fin à la connexion avant que le téléphone puisse vérifier sa clé. Vérifiez qu'il est lancé avec --listen, que son pare-feu l'autorise (la commande check sur l'ordinateur l'indique) et que le téléphone et l'ordinateur sont sur le même réseau ou le même tailnet. Un ordinateur redémarré avec une nouvelle clé, ou qui ne connaît plus ce téléphone, met aussi fin à la connexion de cette façon. Tapez alors pair sur l'ordinateur et associez de nouveau ce téléphone avec le lien qu'il affiche.
+phone-pairing-workspace-label = Dossier sur l'ordinateur
+phone-pairing-workspace-hint = Le dossier que l'ordinateur affiche quand vous tapez pair, dans lequel s'ouvrent les sessions lancées depuis ce téléphone.
+phone-pairing-local-network-denied = Bravebot n'est pas autorisé à joindre les appareils du réseau local. Autorisez-le dans les réglages de l'application, puis réessayez.
+phone-pairing-key-unavailable = Le téléphone n'a pas pu créer ou utiliser sa clé pour l'ordinateur.
+phone-pairing-failed = L'association n'a pas abouti. Réessayez avec une nouvelle invitation.
+phone-pairing-replace-question = Ce téléphone est déjà associé à un ordinateur. Une nouvelle association remplace l'ancienne et supprime tout message sans réponse. Associer de nouveau ?
+phone-pairing-replace-confirm = Remplacer l'association
+phone-pairing-replace-cancel = Garder l'association
 phone-not-here-title = Réponse impossible ici
 phone-not-here-kind = Type de question
 phone-not-here-unreadable = La requête n'a pas pu être lue en entier, elle n'est donc pas proposée à la réponse.
