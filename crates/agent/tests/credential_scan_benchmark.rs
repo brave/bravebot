@@ -722,9 +722,33 @@ fn write_the_key(
     )
 }
 
+/// The variable the parent sets to name the file its child writes when it has run the child-only
+/// test, so a child that ran no test is told apart from one that passed.
+const CHILD_MARKER: &str = "BRAVEBOT_CREDSCAN_CHILD_MARKER";
+
+/// The child half of [`a_turn_given_no_state_directory_records_no_finding`]: one turn that is given
+/// no state directory, run with the profile directory pointed at a scratch directory the parent
+/// inspects afterwards. Ignored so it runs only when the parent names it.
+#[test]
+#[ignore = "run by a_turn_given_no_state_directory_records_no_finding in a child process"]
+fn a_turn_given_no_state_directory_in_a_child() -> Result<(), String> {
+    let marker = std::env::var_os(CHILD_MARKER).ok_or("no marker file was named")?;
+    let unused = Scratch::new("credscan-child-unused");
+    assert_eq!(
+        write_the_key("credscan-child-no-home", None, &unused.path)?,
+        0,
+        "a turn with no state directory wrote a finding"
+    );
+    std::fs::write(marker, "ran").map_err(|error| error.to_string())
+}
+
 /// CRED-19 for the benchmark: a turn given no state directory records nothing, and the same turn
-/// given one records the finding there, so a harness that handed a real state directory to its turns
-/// would show here as a record where the harness meant none.
+/// given one records the finding there.
+///
+/// The turn is given no state directory, so a fallback to the default one would not show in a
+/// directory the test handed it. The turn is therefore run again in a child process with `HOME`
+/// pointed at a scratch directory and `BRAVEBOT_HOME` removed, and the place the default state
+/// directory would be, `<scratch>/.bravebot`, must not exist afterwards.
 #[test]
 fn a_turn_given_no_state_directory_records_no_finding() -> Result<(), String> {
     let home = Scratch::new("credscan-home");
@@ -744,6 +768,42 @@ fn a_turn_given_no_state_directory_records_no_finding() -> Result<(), String> {
         write_the_key("credscan-with-home", Some(&home.path), &home.path)?,
         1,
         "the same turn given a state directory did not record the finding"
+    );
+
+    let profile = Scratch::new("credscan-profile");
+    let report = Scratch::new("credscan-child-report");
+    let marker = report.path.join("ran");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test starts its own binary, which is not a program bravebot starts"
+    )]
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let output = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        .args([
+            "--exact",
+            "a_turn_given_no_state_directory_in_a_child",
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env("HOME", &profile.path)
+        .env_remove("BRAVEBOT_HOME")
+        .env(CHILD_MARKER, &marker)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "the child failed: {said}");
+    assert!(marker.exists(), "the child ran no test: {said}");
+    assert!(
+        !profile.path.join(".bravebot").exists(),
+        "a turn given no state directory wrote under the default one: {:?}",
+        std::fs::read_dir(profile.path.join(".bravebot"))
+            .map(|entries| entries.flatten().map(|e| e.path()).collect::<Vec<_>>())
     );
     Ok(())
 }
