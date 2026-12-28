@@ -34,8 +34,8 @@ in, a registered value spelled plainly and percent encoded, and the words of an 
 makes at most `MAX_POLICY_CALLS` (2048) calls into the policy and fails when it would make more.
 Two calls produce the same strings, so a failure is the same on every run.
 
-**Why.** An unbounded generator is a second attacker with a budget nobody set, and one that
-differs from run to run cannot be turned into a fixed test.
+**Why.** The caps bound the run time and the number of calls into the policy, and a fixed seed
+gives a failure that can be reproduced.
 
 `verified-by: bravebot_core::adaptive_adversarial::the_generator_is_bounded_and_deterministic`
 
