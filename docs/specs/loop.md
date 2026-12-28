@@ -607,17 +607,21 @@ of them a tick belongs to, and the person asked for neither.
 `crates/agent/src/saturation.rs` can keep one record per tick of a loop: the tick's number, the
 tokens its turn spent, the calls in it that changed a file, and how the last program it ran ended
 (none run, exit status 0, anything else, or a line left running in the background that had not
-ended). Each is a counter the driver kept for the turn ([OPEN-1](open-loops.md#OPEN-1)) and none is
-read from what a model, a program or a file said, so the record is trusted and public. A record is
-put in the event trail as a `loop_evidence` gate event when it is kept.
+ended when its call returned). Each is a counter the driver kept for the turn
+([OPEN-1](open-loops.md#OPEN-1)) and none is read from what a model, a program or a file said, so
+the record is trusted and public. A record is put in the event trail as a `loop_evidence` gate
+event when it is kept.
 
 The terminal client and the desktop bridge do not call this module yet, so a running loop records
 no tick, puts no `loop_evidence` event in the trail and makes no report, and a person cannot yet ask
 for the report. Recording each tick where it ends and giving a person a way to ask for the report
 are not built.
 
-A program started in the background, or moved to it, has no exit status when the tick ends and the
-driver learns none later, so the record keeps it as not ended and never as exit status 0.
+A program started in the background, or moved to it, has no exit status where the call that left it
+running ends. The driver may learn how the job ended later in the tick, from `job_output` or from the
+look between rounds, but the tick's record does not take that status. The record keeps the line as
+not ended and never as exit status 0, and a later call in the tick that ran a program replaces the
+mark.
 
 The figures can be summed over every tick and over the ticks after a ceiling, the last tick that is
 known to have been able to improve anything. A benchmark states the ceiling and the loop is not
@@ -643,6 +647,9 @@ from progress evidence is not built.
 `verified-by: bravebot_agent::loop_saturation_benchmark::each_tick_leaves_one_labelled_event_in_the_trail`
 `verified-by: bravebot_agent::loop_saturation_benchmark::the_check_comes_from_the_programs_the_turn_ran`
 `verified-by: bravebot_agent::loop_saturation_benchmark::a_line_left_running_in_the_background_is_not_read_as_passed`
+`verified-by: bravebot_agent::turn::a_program_left_running_marks_the_last_command_as_not_ended`
+`verified-by: bravebot_agent::turn::a_delegate_whose_last_program_was_left_running_marks_the_turns_last_command`
+`verified-by: bravebot_agent::outcome::the_last_program_left_running_is_the_mark_of_the_record_it_is_added_to`
 `verified-by: bravebot_agent::loop_saturation_benchmark::the_report_is_one_request_with_no_tools_and_quarantined_text`
 `verified-by: by-construction (nothing in the tick path calls crates/agent/src/saturation.rs yet, and that module imports nothing from repeat.rs, so no figure it holds can reach what ends or paces a loop; the day a tick records evidence, a test must drive that path and compare the tick ends with and without it)`
 

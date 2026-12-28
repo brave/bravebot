@@ -2413,8 +2413,8 @@ impl Produced {
 
     /// Say that the program this call ran was left running in the background.
     ///
-    /// The call ended without an exit status, and nothing later in the turn learns one
-    /// (LOOP-19).
+    /// The call ended without an exit status. The driver may learn one later in the turn, but the
+    /// work record's mark does not take it (LOOP-19).
     fn having_left_it_running(mut self) -> Self {
         self.left_running = true;
         self

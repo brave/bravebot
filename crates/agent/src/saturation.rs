@@ -21,9 +21,9 @@ use std::fmt;
 ///
 /// Read from the exit status the driver already keeps ([`Work::last_command_failed`]) and never from
 /// what the program printed. A program of any kind counts, since the driver does not know which of
-/// them was a test. A line left running in the background has no exit status when the tick ends, and
-/// the driver learns none later, so it is [`Check::NotEnded`] and never [`Check::Passed`]
-/// ([`Work::last_command_not_ended`]).
+/// them was a test. A line left running in the background has no exit status where its call ends.
+/// The driver may learn one later in the tick, but the record does not take it, so the line is
+/// [`Check::NotEnded`] and never [`Check::Passed`] ([`Work::last_command_not_ended`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Check {
     /// The tick ran no program.
@@ -32,8 +32,8 @@ pub enum Check {
     Passed,
     /// The last program the tick ran ended badly (OPEN-1).
     Failed,
-    /// The last program the tick ran was started in the background, or moved to it, and had not
-    /// reported an exit status when the tick ended.
+    /// The last program the tick ran was started in the background, or moved to it, and had no
+    /// exit status where its call ended. The record does not take a status learned later.
     NotEnded,
 }
 

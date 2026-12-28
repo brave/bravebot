@@ -7991,6 +7991,41 @@ mod tests {
         );
     }
 
+    /// LOOP-19. A delegate whose last program was left running hands the mark to the turn, whether
+    /// it worked on the turn's files or in a checkout given the turn's changes, and a delegate that
+    /// ran no program leaves the turn's mark alone. Rejects a merge that drops the mark in `adopt`
+    /// or in `adopt_run`, and one that clears it for a delegate that ran nothing.
+    #[test]
+    fn a_delegate_whose_last_program_was_left_running_marks_the_turns_last_command() {
+        let left_running = Worked {
+            work: crate::outcome::Work {
+                writes: 0,
+                commands: 1,
+                ran_after_last_write: true,
+                last_command_failed: false,
+                last_command_not_ended: true,
+            },
+            ..Worked::default()
+        };
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, false);
+        turn.adopt(1, left_running);
+        assert!(turn.work.last_command_not_ended);
+        assert_eq!(turn.work.commands, 2);
+
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, false);
+        turn.adopt_run(left_running);
+        assert!(turn.work.last_command_not_ended);
+        assert_eq!(turn.work.commands, 2);
+
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, true);
+        turn.adopt(1, Worked::default());
+        turn.adopt_run(Worked::default());
+        assert!(turn.work.last_command_not_ended);
+    }
+
     /// LOOP-19. A call that left its program running in the background marks the work record's last
     /// command as not ended, and a later foreground call that ran a program clears it. Rejects a
     /// count that drops the mark, and one that leaves it set after a program that ended.
