@@ -6632,6 +6632,8 @@ where
                             state.beside,
                         );
                         let left_out = sentences::left_out_note(output.left_out);
+                        let fetched_as_text =
+                            sentences::fetched_as_text_note(&output.tool, state.beside);
                         let respelled = sentences::respelled_note(output.respelled);
                         // Which lines of the job's whole output this reference holds and which
                         // references the earlier looks became: counts and names the driver minted.
@@ -6665,7 +6667,7 @@ where
                         );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };

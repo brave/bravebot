@@ -145,10 +145,11 @@ pub enum Named {
     FetchUrl,
     AskUser,
     TodoWrite,
+    DownloadUrl,
 }
 
 impl Named {
-    const ALL: [Named; 20] = [
+    const ALL: [Named; 21] = [
         Named::Run,
         Named::ReadOutput,
         Named::ReadFile,
@@ -169,6 +170,7 @@ impl Named {
         Named::FetchUrl,
         Named::AskUser,
         Named::TodoWrite,
+        Named::DownloadUrl,
     ];
 
     /// The name the tool is offered under. `run` is read as [`Running::on`] reads it, so it has
@@ -195,6 +197,7 @@ impl Named {
             Named::FetchUrl => Some("fetch_url"),
             Named::AskUser => Some("ask_user"),
             Named::TodoWrite => Some("todo_write"),
+            Named::DownloadUrl => Some("download_url"),
         }
     }
 
@@ -483,12 +486,34 @@ fn read_it_yourself(beside: &dyn Fn(&str) -> bool, what: &str) -> String {
 fn fetch_url_description(beside: &dyn Fn(&str) -> bool) -> String {
     let moves = quarantined_reference_moves(beside);
     let reading = read_it_yourself(beside, "page");
+    let binary = if beside("download_url") {
+        FETCH_BINARY_DOWNLOAD
+    } else {
+        ""
+    };
     format!(
         "Fetch an http or https URL, but not a github.com pull request or issue where the \
          prompt says the GitHub CLI is on PATH. The result is a quarantined reference you cannot \
-         read.{moves}{reading} The user is asked before anything leaves the machine."
+         read.{moves}{reading}{FETCH_DECODED}{binary} The user is asked before anything leaves \
+         the machine."
     )
 }
+
+/// What `fetch_url` says about the body it returns, in every turn: it is decoded as text, so a
+/// body that is not text is altered and is not the bytes the server sent (FETCH-5). The same
+/// words for every fetch, since the planner is not told anything the body or the server said.
+const FETCH_DECODED: &str = " The body is decoded as text, so a picture, archive or other binary \
+     comes back altered and is not byte-exact.";
+
+/// What `fetch_url` says to do with such a body where the list holds `download_url`, with its
+/// leading space (TOOL-6).
+const FETCH_BINARY_DOWNLOAD: &str = " Save a picture, archive or other binary with download_url.";
+
+/// What `fetch_url` says to do with such a body where the turn holds `download_url` back for
+/// `load_tool` (TOOL-8), with its leading space. It names the tool `load_tool` lists and not
+/// `download_url`, since a description names no tool the list does not hold (TOOL-6).
+const FETCH_BINARY_HELD: &str = " Save a picture, archive or other binary with the tool load_tool \
+     lists for downloading a URL to a file.";
 
 /// The description of `job_output`, naming only the tools `beside` says are on the list. See
 /// [`spawn_processor_description`].
@@ -660,7 +685,10 @@ fn write_file_contents_ref_description(beside: &dyn Fn(&str) -> bool) -> String 
     };
     format!(
         "A reference whose quarantined content becomes the file, such as a fetched page.{lands} \
-         A picture or PDF is written as the file it encodes, to a path with its extension."
+         A page is written as the text it was decoded to, so a picture, archive or other binary \
+         that a fetch returned is not saved exactly this way. A picture or PDF that a file read \
+         or a tool returned as a picture is written as the file it encodes, to a path with its \
+         extension."
     )
 }
 
@@ -1102,6 +1130,19 @@ const WATCH_ARM_HELD: &str = "arm a standing watch of it with the tool load_tool
 /// is held back.
 pub fn state_what_is_held(tools: &mut [Tool], held: &[String]) {
     let holds = |name: &str| held.iter().any(|held| held == name);
+    // `fetch_url` sends the planner to `download_url` for a body that is not text. Where the turn
+    // holds that tool back, the sentence goes through `load_tool` and names neither tool it lacks.
+    if holds("download_url") {
+        for tool in tools.iter_mut() {
+            if tool.function.name == "fetch_url" {
+                tool.function.description = tool.function.description.replacen(
+                    FETCH_DECODED,
+                    &format!("{FETCH_DECODED}{FETCH_BINARY_HELD}"),
+                    1,
+                );
+            }
+        }
+    }
     if !holds("watch_file") && !holds("schedule_next") {
         return;
     }

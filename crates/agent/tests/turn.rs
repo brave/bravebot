@@ -86938,6 +86938,92 @@ fn a_fetched_body_that_is_not_text_is_carried_anyway() {
     assert!(written.contains('\u{fffd}'), "got {written:?}");
 }
 
+/// FETCH-5, TOOL-6, TOOL-8. The result of every fetch says the body was decoded as text and is not
+/// byte-exact, whatever the body is, so the planner knows before it writes the reference that a
+/// picture or archive it holds is not the file the server sent. The sentence is the same for a text
+/// page and for bytes that are not text, so nothing the server wrote decides it. The default turn
+/// holds `download_url` back, so the sentence goes through `load_tool` and names no tool the turn
+/// was not offered. The regressions it rejects are a result that says nothing about the decoding
+/// and a sentence only said where the body failed to decode.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the stub server answers on a best-effort basis and a failed write ends the test by its assertions"
+)]
+#[test]
+fn a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_alike() {
+    for (name, content_type, body) in [
+        ("text", "text/plain", b"plain words".to_vec()),
+        (
+            "binary",
+            "image/jpeg",
+            b"\xff\xd8\xff\xe0 not text".to_vec(),
+        ),
+    ] {
+        let scratch = Scratch::new(&format!("fetch-decoded-{name}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            }
+        });
+        let site = format!("http://127.0.0.1:{port}");
+
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/photo"}}"#)),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &Task::new("fetch the photo"),
+            &mut ApprovesFetchesAndWrites::default(),
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+        )
+        .expect("turn runs");
+
+        let _first = received.recv().expect("first request");
+        let second = received.recv().expect("second request");
+        assert!(
+            second.contains(
+                "fetch_url decodes a body as text, so a picture, archive or other binary is \
+                 altered and is not byte-exact."
+            ),
+            "{name}: the result does not say the body was decoded as text: {second}"
+        );
+        assert!(
+            second.contains("load_tool lists for downloading a URL to a file"),
+            "{name}: a held-back download_url is not reached through load_tool: {second}"
+        );
+        assert!(
+            !second.contains("and is not byte-exact. Save one with download_url"),
+            "{name}: the result names download_url, which the turn was not offered: {second}"
+        );
+    }
+}
+
 /// Nothing leaves the machine on a refusal. The check is the request count at the far end rather
 /// than the answer given back, because a tool that reported a refusal and had already sent the
 /// request would pass any test that only read the reply.

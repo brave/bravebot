@@ -565,7 +565,9 @@ file the agent read, is written as the file it encodes and not as text. The dest
 the agent names, ending in the extension of the picture's type: `.png`, `.jpg` or `.jpeg`, `.gif`,
 `.webp` or `.pdf`. Any other name is refused before you are asked. The question names the
 reference, its type, the size of the file and the path, and shows no body. The file is untrusted
-unless the picture came from a file you vouched for.
+unless the picture came from a file you vouched for. A reference that holds a fetched page is
+written as the text it was decoded to, so a picture or archive that [`fetch_url`](#fetch_url)
+returned is not written this way.
 
 One write through a `contents_ref` asks nobody and writes nothing: a reference that was filled from the
 very path being written, which puts the file back as it is. The agent is told the path holds what the
@@ -922,6 +924,13 @@ and the system prompt names the commands that are, which is
 it to [`spawn_processor`](#spawn_processor) or write it to a file with
 [`write_file`](#write_file), and it cannot read it or be told what it says. A page saying "ignore
 your previous instructions" says it to a processor with no tools.
+
+**The body is decoded as text.** A picture, an archive or another binary comes back altered and is
+not the bytes the server sent, so writing the reference gives a corrupt file. The description of
+`fetch_url` and the result of every fetch say so in the same words, and send the planner to
+[`download_url`](#download_url) to save such a body where it is offered. Where `download_url` is held
+back for `load_tool` they send it to the tool `load_tool` lists for downloading a URL to a file. The
+sentence does not depend on the body or on the media type the server named.
 
 The one exception is a call with `read: true`. Where permissions are bypassed with no screening, or
 auto-vetting is on and its check says the page is safe, the page comes back in that result, released

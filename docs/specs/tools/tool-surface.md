@@ -351,7 +351,14 @@ holds it ([AGENT-1](spawn-agent.md#AGENT-1)).
 
 `load_skill` names `search_skills`, in its description and in its `name` argument, and
 `search_skills` names `load_skill`, each only where the list holds it. `download_url` names
-`fetch_url` only where the list holds it, and says "any file that is not text" otherwise. `ask_user`
+`fetch_url` only where the list holds it, and says "any file that is not text" otherwise. `fetch_url`
+and the result of a fetch say that a body that is not text comes back altered, and name `download_url`
+as the tool to save it with only where the list holds it. Where the turn holds `download_url` back
+they send the planner to the tool `load_tool` lists for downloading a URL to a file and name neither
+tool, and where the turn has neither they name no tool ([FETCH-5](fetch-url.md#FETCH-5)). The
+`contents_ref` argument of `write_file` says that a fetched page is written as the text it was
+decoded to, and applies the sentence on writing a file as it is encoded only to a picture or PDF that
+a file read or a tool returned as one ([WRITE-9](write-file.md#WRITE-9)). `ask_user`
 names each of `list_files`, `search`, `read_file` and `run`, as the tools to look with before
 asking, only where the list holds it, and where it holds none of them says to report what could not
 be found out. `watch_file` names `schedule_next`, `remember` names `recall` in its `supersedes`
@@ -458,6 +465,9 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::turn::the_refusal_to_edit_an_untrusted_file_names_only_the_tools_the_turn_is_offered`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_fetch_description_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::fetch_url_says_it_decodes_text_and_names_download_url_only_as_the_list_allows`
+`verified-by: bravebot_agent::turn::a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_alike`
+`verified-by: bravebot_agent::turn::sentences::a_fetch_result_names_download_url_only_as_the_turn_allows`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_description_names_only_the_tools_the_list_holds`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_description_says_a_look_is_a_slice_and_earlier_slices_are_earlier_references`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_run_description_names_only_the_tools_the_list_holds`
@@ -485,6 +495,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_names_only_the_tools_the_list_holds`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_argument_names_spawn_processor_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_text_does_not_offer_a_processors_answer_as_a_free_write`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_edit_file_description_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::the_notebook_refusal_names_only_the_routes_the_turn_holds`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::a_notebook_nobody_vouched_for_is_refused_in_the_helpers_words`
