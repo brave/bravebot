@@ -3655,6 +3655,8 @@ planner.
 `verified-by: bravebot_agent::turn::a_refusal_that_repeats_on_another_model_is_marked_and_the_first_is_not`
 `verified-by: bravebot_agent::turn::a_refusal_that_repeats_on_the_same_model_is_not_marked`
 `verified-by: bravebot_agent::turn::an_answered_turn_clears_the_refusals_met`
+`verified-by: bravebot_agent::turn::a_turn_refused_after_it_was_answered_is_not_marked_and_forgets_the_refusals_met`
+`verified-by: bravebot_aichat::client::a_restored_call_with_a_name_no_backend_takes_is_sent_under_the_fixed_word`
 `verified-by: bravebot_aichat::conversation::a_call_named_outside_the_wire_pattern_is_spelled_under_the_fixed_word_with_its_id`
 `verified-by: bravebot_aichat::protocol::a_tool_name_outside_the_pattern_is_replaced_in_every_call_of_a_body`
 `verified-by: bravebot_aichat::anthropic::protocol::a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word`

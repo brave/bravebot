@@ -8792,6 +8792,12 @@ was written has no row and no refusal, so a stage can write it for as long as th
 the Seatbelt rendering changes: the policy, the rows
 Linux and Windows are given and `SandboxPolicy::is_meaningful` are the same.
 
+A merged directory is listed, and a directory beneath it that cannot be listed is not merged and
+is refused again beneath the grant of the directory above it, as any entry with no row is. After
+the merge every entry of a merged directory that had no row, and every path the policy refuses, is
+still refused. `bravebot-sandbox` is not set up for Verus, so no contract states this
+([VER-001](../best-practices/verification.md#VER-001)).
+
 `wrapping` also compiles a profile whose text is longer than 65535 bytes before it returns, by
 running `sandbox-exec` on `/usr/bin/true`, and returns `SetupFailed` for `seatbelt` when that run
 exits 65 with `exceeds maximum` in its standard error. The detail gives the length of the text and the limit, and none of the compiler's output, which
@@ -8811,6 +8817,15 @@ budget on the length of the paths and the compile check is kept for what the bud
 `verified-by: bravebot_sandbox::macos::listed_rows_over_the_budget_become_one_grant_with_the_unlisted_entries_refused`
 `verified-by: bravebot_sandbox::macos::rows_the_caller_named_are_never_merged_into_a_grant_of_their_directory`
 `verified-by: bravebot_sandbox::macos::a_directory_holding_a_refusal_is_granted_with_the_refusal_after_the_grant`
+`verified-by: bravebot_sandbox::macos::a_candidate_directory_that_cannot_be_listed_is_refused_beneath_the_grant_of_its_parent`
+`verified-by: bravebot_sandbox::macos::a_candidate_directory_that_lists_is_granted_and_not_refused_beneath_its_parent`
+`verified-by: bravebot_sandbox::macos::a_listing_with_a_name_that_is_not_text_is_not_used_and_its_lossy_lookalike_is_text`
+`verified-by: bravebot_sandbox::macos::a_directory_holding_a_name_that_is_not_text_beside_its_lookalike_is_left_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_with_too_few_listed_rows_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_that_has_a_row_of_its_own_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_beneath_a_row_the_caller_named_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_beside_a_name_the_caller_gave_that_is_not_there_yet_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_at_or_beneath_a_refused_path_stays_as_rows`
 `verified-by: bravebot_sandbox::macos::a_profile_the_compiler_refuses_for_its_size_is_an_error_naming_the_limit`
 `verified-by: bravebot_sandbox::macos::a_policy_with_thousands_of_listed_rows_starts_and_keeps_its_refusals`
 

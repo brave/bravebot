@@ -98537,7 +98537,13 @@ fn a_turn_refused_on(
 ) -> bravebot_agent::Diagnosis {
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, _received) = serve_script(vec![Served::Status(400), Served::Status(400)]);
-    let config = config_for(&endpoint);
+    // A refusal after turns that were answered sends a request to summarise the conversation,
+    // which the script holds no answer for. The default window sends the dropped connection it
+    // meets again for minutes (BACKEND-55), so this sends each request once.
+    let config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+        max_retries: Some(0),
+        ..bravebot_config::provider::Patience::default()
+    });
     let outcome = take_a_turn_reporting(
         &config,
         &workspace,
@@ -98571,6 +98577,67 @@ fn a_refusal_that_repeats_on_another_model_is_marked_and_the_first_is_not() {
     assert!(
         second.repeats_an_earlier_turn,
         "a refusal on a second model was not marked: {second:?}"
+    );
+}
+
+/// Take a turn on `model` that gets an answer, a call to read a file, and is then refused on the
+/// request that follows it, twice over as in [`a_turn_refused_on`], and say what the failure was
+/// told as.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_answered_and_then_refused_on(
+    model: &str,
+    conversation: &mut bravebot_agent::Conversation,
+    scratch: &Scratch,
+) -> bravebot_agent::Diagnosis {
+    std::fs::write(scratch.path.join("input.txt"), "contents").expect("the file is written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_script(vec![
+        Served::Reply(tool_request("read_file", r#"{"path":"input.txt"}"#)),
+        Served::Status(400),
+        Served::Status(400),
+    ]);
+    let config = config_for(&endpoint).with_patience(three_requests_and_no_more());
+    let outcome = take_a_turn_reporting(
+        &config,
+        &workspace,
+        conversation,
+        Task::new("go").with_model(Some(model.to_string())),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    why_it_failed(&outcome.expect_err("the service refused the request after the call"))
+}
+
+/// BACKEND-37: a turn that got an answer before the service refused it shows the stored
+/// conversation was accepted, so it is not marked as repeating an earlier turn's refusal, and it
+/// clears the refusals met so far: a later turn refused on a model is a first refusal again.
+///
+/// The regression it rejects: marking a refusal that came after an answer, which sends a person to
+/// `/compact` for a conversation the service had just taken; and leaving the earlier refusals
+/// recorded when such a turn fails, which marks the next unrelated refusal.
+#[test]
+fn a_turn_refused_after_it_was_answered_is_not_marked_and_forgets_the_refusals_met() {
+    let scratch = Scratch::new("answered-then-refused");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    a_turn_refused_on("model-a", &mut conversation, &scratch);
+    let second = a_turn_answered_and_then_refused_on("model-b", &mut conversation, &scratch);
+    let third = a_turn_answered_and_then_refused_on("model-c", &mut conversation, &scratch);
+    let fourth = a_turn_refused_on("model-d", &mut conversation, &scratch);
+
+    assert_eq!(second.status, Some(400), "{second:?}");
+    assert!(
+        !second.repeats_an_earlier_turn,
+        "a refusal after an answer was marked: {second:?}"
+    );
+    assert_eq!(third.status, Some(400), "{third:?}");
+    assert!(
+        !third.repeats_an_earlier_turn,
+        "a refusal after an answer on a third model was marked: {third:?}"
+    );
+    assert!(
+        !fourth.repeats_an_earlier_turn,
+        "a refusal after turns that were answered was marked: {fourth:?}"
     );
 }
 
