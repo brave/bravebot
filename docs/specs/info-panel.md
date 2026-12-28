@@ -651,9 +651,11 @@ file. It reads three forms:
 - A full `https://github.com/{owner}/{repo}/issues/{n}` or `/pull/{n}` address, whatever the
   repository is called. The item is always the base `/issues/{n}` or `/pull/{n}` link, and anything
   after the number, such as `/files`, `?x=1` or `#issuecomment-1`, is dropped.
-- In a command, the number a `gh pr` or `gh issue` subcommand works on (`view`, `comment`,
+- In a command, the number a `gh pr` or `gh issue` subcommand works on, and the pull request a
+  `pr-fix.py` step works on, where `gh` or `pr-fix.py` is the program of a step of the command (see
+  the end of this clause). The subcommands are `view`, `comment`,
   `checkout`, `diff`, `checks`, `merge`, `review`, `close`, `reopen`, `edit`, `ready`, `develop`,
-  `lock`, `unlock`, `pin`, `unpin`, `transfer`). That number is the first word after the subcommand,
+  `lock`, `unlock`, `pin`, `unpin` and `transfer`. That number is the first word after the subcommand,
   or the first one after only `-R {repo}`, `--repo {repo}`, `--repo={repo}` or `-R{repo}`, so the
   `30` in `gh pr checks --interval 30` is not an item, as no number is read once any other word
   comes first. A `pr-fix.py` step reads differently: its flags come before, between and after its
@@ -670,9 +672,19 @@ The word `{owner}/{repo}#{n}` is not read, so `src/main.rs#12`, `o/r#5` and `ver
 nothing, and `Closes o/r#5` names nothing. Every item names its kind. A resume drops a saved item
 whose kind was never named, which only an older build wrote, and keeps one whose kind was named.
 
-A number alone takes its repository from `--repo`, `--repo=`, `-R` or `GH_REPO=` in the same segment
-of the command, a segment ending at a newline, `;`, `|` or `&`, and otherwise from the repository of
+A number alone takes its repository from `--repo`, `--repo=`, `-R` or `GH_REPO=` in the same step
+of the command, and otherwise from the repository of
 the session's own pull request link, or failing that its issue link, when that is a GitHub address.
+The command is read as `run` reads it, so a quote is respected and a quoted `;`, `|` or `&` does not
+end a step. `gh` and `pr-fix.py` count only as the program of a step: after the `NAME=value` words in
+front of it and after `env`, `direnv exec <directory>`, `command` and `nohup`, and a `pr-fix.py` also
+as the script that is the first operand of `python` or `python3`. The same words as an argument of
+another program or inside a quoted argument, as in `git commit -m 'runs gh pr view 12'`, name
+nothing. A closing keyword and an address are still read in the text of a quoted argument, since a
+commit message is where they are written. A command that `run` would refuse (a `$(...)` outside an
+assignment, a control structure, a line over 8192 bytes) is still read, so the items it names are
+listed, and it is read as words: cut at a newline, `;`, `|` or `&`, with a quote taken off
+the end of each word, and `gh` or `pr-fix.py` counts as a program wherever the word stands.
 A repository that is on another host or is not well formed names nothing, and a number with no
 repository names nothing. A bare `#n` in prose, a number in `gh pr list` or `gh api`, and a title
 such as `Add x (#12)` name nothing. A string is read up to its first 64 KiB, cut at the end of a
@@ -741,6 +753,9 @@ reads cannot decide anything.
 `verified-by: bravebot_agent::links::an_address_in_any_argument_of_a_command_is_read`
 `verified-by: bravebot_agent::links::a_command_that_names_an_item_in_two_forms_lists_it_once_with_the_named_kind`
 `verified-by: bravebot_agent::links::a_line_that_is_not_valid_shell_is_still_read_as_words`
+`verified-by: bravebot_agent::links::a_program_name_in_a_quoted_argument_or_as_an_argument_names_no_item`
+`verified-by: bravebot_agent::links::a_program_behind_assignments_and_wrappers_names_its_item`
+`verified-by: bravebot_agent::links::the_text_of_a_quoted_argument_is_still_read_for_a_closing_keyword_and_an_address`
 `verified-by: bravebot_agent::tools::tests::references::a_command_the_planner_wrote_names_the_items_it_works_on_even_where_the_call_then_fails`
 `verified-by: bravebot_agent::tools::tests::references::a_bare_number_in_a_command_belongs_to_the_sessions_repository_and_not_to_a_guess`
 `verified-by: bravebot_agent::tools::tests::references::an_address_the_planner_fetches_or_downloads_names_its_item`
@@ -856,7 +871,12 @@ A session whose pull request or issue link is empty takes one from the planner's
 `run` call whose line is `gh pr create`, `gh issue create` or `pr-fix.py open`, that ran and exited
 with status 0, makes the session wait for an item of that kind. The script is read by its file name,
 so `pr-fix.py` named by a relative path or by an absolute one, which the scripts print, is the same
-step. The first later call whose arguments
+step. The program is read where the command is the program of a step, as in PANEL-16: after the
+`NAME=value` words in front of it and after `env`, `direnv exec <directory>`, `command` and
+`nohup`, and `pr-fix.py` as the first operand of `python` or `python3`. The words `gh pr create`
+inside a quoted argument, such as a commit message or an `echo`, or as an argument of another
+program, are not a creation, and the session waits for nothing and the result is not given the
+sentence below. A command that `run` would refuse never ran and is not a creation. The first later call whose arguments
 name an item of that kind by its words, with the kind stated and not assumed ([PANEL-16](#PANEL-16)),
 is the session's link of that kind, as the address of that item. The wait does not end with the
 turn: a turn that ends still waiting hands the kind back, the session record keeps it (as it keeps
@@ -864,7 +884,7 @@ the tools loaded with `load_tool`), and the first call of any later turn, in thi
 resume, that names an item of that kind sets the link. A turn that took the link ends waiting for
 nothing, and a record that already holds a link of the kind, a front end that keeps no links and an
 incognito session wait for nothing. A `--help` or `-h` in the same
-command segment is not a creation. A call is read against the creations before it and then, if it
+command step is not a creation. A call is read against the creations before it and then, if it
 creates, noted, so the item a creating call names itself (a `Part of` line in its body) is not
 taken. The `pr-fix.py` steps `start`, `continue`, `ci`, `comments`, `check`, `push`, `review` and
 `reply` name the pull request they work on, in `brave/bravebot`, and `open` and `issue` name none,
@@ -895,6 +915,11 @@ exit status, which the driver made. It reads no output, so what a program printe
 link ([RUN-4](tools/run.md#RUN-4), [PANEL-11](#PANEL-11)).
 
 `verified-by: bravebot_agent::links::a_line_that_creates_an_item_is_read_from_its_words_and_help_creates_nothing`
+`verified-by: bravebot_agent::links::a_program_name_in_a_quoted_argument_or_as_an_argument_creates_nothing`
+`verified-by: bravebot_agent::links::a_creation_behind_assignments_and_wrappers_is_still_a_creation`
+`verified-by: bravebot_agent::links::a_line_the_shell_reader_refuses_creates_nothing`
+`verified-by: bravebot_agent::references::the_pull_request_a_clean_creation_is_followed_by_becomes_the_sessions_link`
+`verified-by: bravebot_agent::references::a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned`
 `verified-by: bravebot_agent::links::a_pr_fix_step_names_the_pull_request_it_works_on_and_open_names_none`
 `verified-by: bravebot_agent::links::the_first_item_of_the_created_kind_a_later_call_names_is_the_link_and_only_once`
 `verified-by: bravebot_agent::links::a_reference_named_before_any_creation_is_not_kept_for_later`

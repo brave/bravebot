@@ -326,6 +326,18 @@ fn the_pull_request_a_clean_creation_is_followed_by_becomes_the_sessions_link() 
         &["./gh pr create --body https://github.com/brave/bravebot/pull/7"],
     );
     assert!(own.is_empty(), "{own:?}");
+
+    // The words of a commit message or an `echo` argument are not a creation, so a later call that
+    // names a pull request sets no link.
+    let quoted = link_after(
+        "references-quoted-creation",
+        "#!/bin/sh\nexit 0\n",
+        &[
+            "echo 'the test runs a stub of gh pr create then gh pr view 5'",
+            "./gh pr view 7 --repo o/r",
+        ],
+    );
+    assert!(quoted.is_empty(), "{quoted:?}");
 }
 
 /// R6, LABEL-5. What a program printed is an untrusted result. It adds no reference, and it leaves no
@@ -493,6 +505,12 @@ fn a_clean_creation_with_no_link_of_its_kind_is_told_how_the_number_is_learned()
             task(),
         ),
         ("creation-help", clean, "./gh pr create --help", task()),
+        (
+            "creation-quoted",
+            clean,
+            "echo 'the test runs a stub of gh pr create then gh pr view 5'",
+            task(),
+        ),
         ("creation-looked", clean, "./gh pr checks 4376", task()),
         (
             "creation-link-held",
