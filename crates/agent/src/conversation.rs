@@ -162,6 +162,13 @@ pub enum Composed {
     /// for the failure note, so a transcript draws no row for it, no fork is cut in front of it and
     /// no cut between exchanges falls in front of it.
     Notice,
+    /// The driver's message naming the model the planner runs on, or saying that it changed
+    /// (INSTR-9).
+    ///
+    /// Drawn as [`Composed::Notice`] is. Unlike one, it is no part of a round or an exchange:
+    /// compaction and the retrieval cut neither cut in front of it nor count its bytes, so saying
+    /// it changes nothing about whether or where they cut, and the record does not number it.
+    ServingModel,
     /// The notice that tells the planner plan mode is on, or that it ended (MODE-8).
     ///
     /// `plan` is whether the notice says plan mode is on. It is set by the driver from the mode it
@@ -255,6 +262,7 @@ impl Composed {
                 | Self::SkillNamed { .. }
                 | Self::SkillKept { .. }
                 | Self::Notice
+                | Self::ServingModel
                 | Self::ModeNotice { .. }
                 | Self::MessageSent { .. }
                 | Self::Retrieved { .. }
@@ -367,9 +375,15 @@ impl Stored {
             (Some(Composed::Attached { path }), _) => Provenance::TrustedFile(path.clone()),
             (Some(Composed::Summary), _) => Provenance::Summary,
             (Some(Composed::Vetted { reference, .. }), _) => Provenance::Vetted(reference.clone()),
-            (Some(Composed::Watch { .. } | Composed::Resumed | Composed::Consolidation), _) => {
-                Provenance::Driver
-            }
+            (
+                Some(
+                    Composed::Watch { .. }
+                    | Composed::Resumed
+                    | Composed::Consolidation
+                    | Composed::ServingModel,
+                ),
+                _,
+            ) => Provenance::Driver,
             (Some(Composed::Retrieved { .. }), _) => Provenance::Trusted(RETRIEVED_PROVENANCE),
             (_, Role::Assistant) => Provenance::Planner,
             _ => Provenance::Unrecorded,
@@ -380,11 +394,17 @@ impl Stored {
     /// it name messages by.
     ///
     /// A summary, a skill sent again after one and a resume's note stand for or about other
-    /// messages, and a resume's note is never written down, so none of them is numbered.
+    /// messages, and a resume's note is never written down, so none of them is numbered. Nor is
+    /// the statement of the model, which is nothing anyone said.
     pub fn holds_an_ordinal(&self) -> bool {
         !matches!(
             self.composed,
-            Some(Composed::Summary | Composed::SkillKept { .. } | Composed::Resumed)
+            Some(
+                Composed::Summary
+                    | Composed::SkillKept { .. }
+                    | Composed::Resumed
+                    | Composed::ServingModel
+            )
         )
     }
 }
@@ -571,6 +591,15 @@ pub struct Conversation {
     /// one: the directory is made again for every process, so a resumed session has a new path
     /// and must say it again after the old one in its record.
     scratch_said: bool,
+    /// The model the planner was last told it runs on, as the request name and the name the
+    /// person's configuration gives it, so a later request to another model is announced (INSTR-9).
+    ///
+    /// Not part of a [`Snapshot`]: a resumed session states its model again before its first
+    /// request, and what it cannot say is a change made while no process held the session.
+    model_told: Option<(String, String)>,
+    /// What `model_told` held before the newest statement, for a prompt taken back along with that
+    /// statement ([`Conversation::forget_since`]).
+    model_told_before: Option<(String, String)>,
     /// Where the message naming the session's directory sits in `messages`, until a compaction
     /// takes it out of the request.
     ///
@@ -715,6 +744,8 @@ impl Conversation {
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
+            model_told: None,
+            model_told_before: None,
             scratch_at: None,
             carried_scratch: None,
             retrieval_cut: 0,
@@ -1252,6 +1283,14 @@ impl Conversation {
             .media_dropped
             .saturating_sub(before_the_mark)
             .min(removed);
+        // A statement of the model that goes with the opening was never read, so what the planner
+        // was last told is what it was told before. One made after the opening stays, and what it
+        // said stands.
+        let states = |stored: &Stored| stored.composed == Some(Composed::ServingModel);
+        if self.messages[mark.0..end].iter().any(states) && !self.messages[end..].iter().any(states)
+        {
+            self.model_told = self.model_told_before.clone();
+        }
         self.messages.drain(mark.0..end);
         // The note is said after the opening, so what the drain removed was in front of it.
         if let Some(at) = &mut self.scratch_at
@@ -1316,6 +1355,36 @@ impl Conversation {
         self.scratch_said = true;
         self.scratch_at = self.messages.len().checked_sub(1);
         self.carried_scratch = None;
+    }
+
+    /// The request name and the display name of the model the planner was last told it runs on,
+    /// where it has been told one in this process.
+    pub fn model_told(&self) -> Option<(&str, &str)> {
+        self.model_told
+            .as_ref()
+            .map(|(request, shown)| (request.as_str(), shown.as_str()))
+    }
+
+    /// Put the driver's statement of the model in the conversation and record the model it names,
+    /// so a later request to another model is announced and a repeat of this one is not.
+    pub fn tell_model(&mut self, said: String, request: &str, shown: &str) {
+        self.push_composed_from(
+            Message::user(said),
+            Composed::ServingModel,
+            Provenance::Driver,
+        );
+        self.model_told_before = self
+            .model_told
+            .replace((request.to_string(), shown.to_string()));
+    }
+
+    /// Whether a statement of the model is among the messages a request still sends. False once a
+    /// compaction, a retrieval cut or a prompt taken back has removed every one.
+    pub fn states_the_model(&self) -> bool {
+        self.messages
+            .iter()
+            .skip(self.retrieval_cut)
+            .any(|stored| stored.composed == Some(Composed::ServingModel))
     }
 
     /// See `long_descriptions_said`.
@@ -1618,6 +1687,10 @@ impl Conversation {
 
     /// What the request holds for the message at `index`, in bytes.
     fn sent_bytes(&self, index: usize) -> usize {
+        // Counted as nothing, so stating the model changes no decision about where to cut.
+        if self.messages[index].composed == Some(Composed::ServingModel) {
+            return 0;
+        }
         if self.excerpts_stubbed(index) {
             return RETRIEVED_STUB.len();
         }
@@ -2923,6 +2996,8 @@ impl Conversation {
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
+            model_told: None,
+            model_told_before: None,
             scratch_at: None,
             carried_scratch: None,
             retrieval_cut,
@@ -3258,6 +3333,7 @@ fn opens_a_round(stored: &Stored) -> bool {
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
                     | Composed::Retrieved { .. }
+                    | Composed::ServingModel
             )
         )
 }
@@ -3278,6 +3354,7 @@ fn opens_an_exchange(stored: &Stored) -> bool {
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
                     | Composed::Notice
+                    | Composed::ServingModel
                     | Composed::ModeNotice { .. }
                     | Composed::Retrieved { .. }
             )
@@ -6326,6 +6403,78 @@ mod tests {
             conversation.next_reference(),
             handed_out,
             "a name already handed out was handed out again"
+        );
+    }
+
+    /// INSTR-9. A statement of the model made in the opening goes with the prompt, and what the
+    /// planner was last told goes back with it, so the resend states the model or announces the
+    /// change again. A statement left behind, or remembered after it was removed, would have the
+    /// resend say nothing.
+    #[test]
+    fn a_turn_taken_back_takes_the_statement_of_the_model_with_it() {
+        for earlier in [None, Some(("a", "Alpha"))] {
+            let mut conversation = four_exchanges();
+            if let Some((request, shown)) = earlier {
+                conversation.tell_model("on Alpha".to_string(), request, shown);
+            }
+            let held = texts(&conversation);
+            let began = conversation.mark();
+            conversation.tell_model("on Beta".to_string(), "b", "Beta");
+            conversation.push(Message::user("summarise the notes"));
+            conversation.opening_done();
+
+            assert!(conversation.forget_since(began));
+
+            assert_eq!(texts(&conversation), held);
+            assert_eq!(conversation.model_told(), earlier);
+            assert_eq!(conversation.states_the_model(), earlier.is_some());
+        }
+    }
+
+    /// INSTR-9, COMPACT-18. The statement of the model is the driver's, so saying it moves no cut:
+    /// the cut falls in front of the same message, or nowhere, as it does without it. Rejects a
+    /// statement counted as a round or an exchange of its own, or by its size.
+    #[test]
+    fn a_statement_of_the_model_changes_neither_whether_nor_where_a_cut_falls() {
+        let after = |conversation: &Conversation, cut: Option<usize>| {
+            cut.map(|cut| {
+                texts(conversation)[cut..]
+                    .iter()
+                    .filter(|text| !text.starts_with("the model is"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        };
+        let kept =
+            |conversation: &Conversation| after(conversation, conversation.compaction_boundary());
+        let mut retrieval_cuts = 0;
+        for exchanges in 1..=5 {
+            let mut plain = Conversation::new();
+            let mut stated = Conversation::new();
+            for n in 0..exchanges {
+                stated.tell_model(format!("the model is {}", "x".repeat(500)), "a", "Alpha");
+                for conversation in [&mut plain, &mut stated] {
+                    conversation.push(Message::user(format!("question {n}")));
+                    conversation.push(Message::assistant(format!("answer {n}")));
+                }
+            }
+            assert_eq!(kept(&stated), kept(&plain), "{exchanges} exchanges");
+            // The retrieval cut moves by size, so it is asked at every step a budget can name.
+            // Under 4 tokens the step is zero, and a cut that passes nothing counts as a move.
+            for budget in 4..200 {
+                let cut = plain.retrieval_boundary(budget);
+                retrieval_cuts += usize::from(cut.is_some());
+                assert_eq!(
+                    after(&stated, stated.retrieval_boundary(budget)),
+                    after(&plain, cut),
+                    "{exchanges} exchanges, budget {budget}"
+                );
+            }
+        }
+        assert!(retrieval_cuts > 0, "no retrieval cut was compared");
+        assert!(
+            kept(&four_exchanges()).is_some(),
+            "no cut was made, so nothing was compared"
         );
     }
 

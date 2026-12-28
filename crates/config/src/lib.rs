@@ -2655,6 +2655,25 @@ impl Config {
         self.bedrock_entries().find(|entry| entry.id == model)
     }
 
+    /// The name a person's configuration gives the model whose request name is `model`, and the
+    /// request name itself where it gives none.
+    ///
+    /// The name the `/model` picker draws for the row ([`bedrock::Entry::display_name`] for an
+    /// account's model, the block's `name` for a gateway's), so a planner told which model it runs
+    /// on is told "Sonnet" and not an inference-profile ARN. Read from the configuration alone and
+    /// never from a reply.
+    pub fn model_display_name(&self, model: &str) -> String {
+        if let Some(entry) = self.bedrock_entry(model) {
+            return entry.display_name().to_string();
+        }
+        if let Some(route) = self.provider_for(model)
+            && let Some(listed) = route.provider.model(&route.key)
+        {
+            return listed.name.clone();
+        }
+        model.to_string()
+    }
+
     /// Every AWS account a `provider` block named, in the order the file listed them.
     pub fn bedrock_providers(
         &self,
