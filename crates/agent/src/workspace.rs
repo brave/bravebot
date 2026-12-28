@@ -6235,8 +6235,10 @@ impl Staged {
         {
             use rustix::fs::{AtFlags, FileType, Mode};
             // The staged file is beside `destination`, in the directory held since it was made.
-            let (Some(staged), Some(name)) = (self.path.file_name(), destination.file_name())
-            else {
+            let (Some(staged), Some(name)) = (
+                self.path.file_name().map(std::ffi::OsString::from),
+                destination.file_name(),
+            ) else {
                 return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
             };
             if let Some(mut file) = self.file.take() {
@@ -6252,13 +6254,33 @@ impl Staged {
                     rustix::fs::fchmod(&file, Mode::from_raw_mode(existing.st_mode & 0o7777))?;
                 }
                 file.flush()?;
+                // The bytes reach the disk before the name does, so a crash after the rename
+                // cannot leave the name on a file that holds part of them (WRITE-10).
+                #[cfg(test)]
+                self.reached("file-sync")?;
+                file.sync_all()?;
             }
-            rustix::fs::renameat(&self.held, staged, &self.held, name)?;
+            #[cfg(test)]
+            self.reached("rename")?;
+            rustix::fs::renameat(&self.held, staged.as_os_str(), &self.held, name)?;
+            self.kept = true;
+            // The rename is made durable by syncing the directory. The file is already whole
+            // under its name, so a directory that cannot be synced does not fail the write.
+            #[cfg(test)]
+            if self.reached("directory-sync").is_err() {
+                return Ok(());
+            }
+            if let Ok(held) = self.held.try_clone() {
+                std::fs::File::from(held).sync_all().ok();
+            }
         }
         #[cfg(not(unix))]
         {
             if let Some(mut file) = self.file.take() {
                 file.flush()?;
+                #[cfg(test)]
+                self.reached("file-sync")?;
+                file.sync_all()?;
             }
             // Keeps the mode of a file being replaced, as a write in place would. A mode that
             // cannot be copied fails the write, so a replaced file does not silently lose it. A
@@ -6271,10 +6293,26 @@ impl Staged {
                 fail_the_next_mode_copy()?;
                 std::fs::set_permissions(&self.path, existing.permissions())?;
             }
+            #[cfg(test)]
+            self.reached("rename")?;
             std::fs::rename(&self.path, destination)?;
         }
         self.kept = true;
         Ok(())
+    }
+
+    /// Where a test stops a write at a persistence point: records `point`, and fails there, or
+    /// leaves the stage under its own name as a crash would, when the test asked for it.
+    #[cfg(test)]
+    fn reached(&mut self, point: &'static str) -> std::io::Result<()> {
+        match persistence_point(point) {
+            None => Ok(()),
+            Some(Stop::Fail) => Err(std::io::Error::other(format!("test failure at {point}"))),
+            Some(Stop::Crash) => {
+                self.kept = true;
+                Err(std::io::Error::other(format!("test crash at {point}")))
+            }
+        }
     }
 
     /// Write the staged bytes into the file at `destination`, opened in place and truncated, so
@@ -6289,9 +6327,63 @@ impl Staged {
         staged.flush()?;
         staged.seek(std::io::SeekFrom::Start(0))?;
         let mut written = open_truncated_beneath(destination)?;
+        #[cfg(test)]
+        if persistence_point("in-place-copy").is_some() {
+            // Four bytes are copied, as a copy that stops part way leaves.
+            std::io::copy(&mut std::io::Read::take(&mut *staged, 4), &mut written)?;
+            return Err(std::io::Error::other("test failure at in-place-copy"));
+        }
         std::io::copy(staged, &mut written)?;
-        written.flush()
+        written.flush()?;
+        // Every name of the file holds the new bytes on the disk before the write succeeds. The
+        // copy itself is not atomic, so a crash during it can still leave part of them.
+        #[cfg(test)]
+        if persistence_point("in-place-sync").is_some() {
+            return Err(std::io::Error::other("test failure at in-place-sync"));
+        }
+        written.sync_all()
     }
+}
+
+/// What a test makes happen at a persistence point of a staged write.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum Stop {
+    /// The step fails and the stage is removed, as any failure removes it.
+    Fail,
+    /// The process stops there: the stage stays under its own name.
+    Crash,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct Persistence {
+    reached: Vec<&'static str>,
+    stop: Option<(&'static str, Stop)>,
+}
+
+// The persistence points a staged write on this thread has reached, in order, and the one a test
+// stops it at. See `Staged::keep_as` and `Staged::copy_into`.
+#[cfg(test)]
+thread_local! {
+    static PERSISTENCE: std::cell::RefCell<Persistence> =
+        std::cell::RefCell::new(Persistence::default());
+}
+
+/// Record that `point` was reached, and say what a test asked to happen there, once.
+#[cfg(test)]
+fn persistence_point(point: &'static str) -> Option<Stop> {
+    PERSISTENCE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.reached.push(point);
+        match state.stop {
+            Some((stop_at, stop)) if stop_at == point => {
+                state.stop = None;
+                Some(stop)
+            }
+            _ => None,
+        }
+    })
 }
 
 // Makes the next copy of a replaced file's mode onto its stage, on this thread, fail, as a file
@@ -6324,6 +6416,9 @@ impl Drop for Staged {
         }
     }
 }
+
+#[cfg(test)]
+mod durability_tests;
 
 #[cfg(test)]
 mod tests {
