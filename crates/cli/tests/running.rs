@@ -28199,6 +28199,7 @@ done"#;
 /// A home declaring and approving the server [`A_SERVER_OFFERING_A_PROMPT`] under the alias
 /// `weather`.
 #[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_home_with_a_prompt_server(name: &str, settings: &str) -> Scratch {
     let argv = vec![
         "/bin/sh".to_string(),
@@ -28228,6 +28229,7 @@ fn a_home_with_a_prompt_server(name: &str, settings: &str) -> Scratch {
 /// rather than behind a reference.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_one_shot_prompt_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined() {
     let gateway = a_gateway_listing(r#"["tools"]"#);
     let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
@@ -28273,6 +28275,7 @@ fn a_one_shot_prompt_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined()
 /// planner told a prompt ran, which the assertion below would catch, where nothing typed the line.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_piped_line_naming_an_mcp_prompt_is_not_run_as_one() {
     let gateway = a_gateway_listing(r#"["tools"]"#);
     let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
@@ -28357,6 +28360,7 @@ fn a_one_shot_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_ru
 /// has been typed at it (see [`in_a_terminal_answering`]).
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_plain_line_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined() {
     let gateway = a_gateway_listing(r#"["tools"]"#);
     let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
