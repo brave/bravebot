@@ -2953,3 +2953,4 @@ Only a line the person wrote goes. A line the driver wrote, a task a voice model
 `verified-by: bravebot_voice::session::typed_text_waits_for_the_active_response_and_is_sent_once`
 `verified-by: bravebot_voice::openai::encodes_typed_text_as_a_user_message_and_a_response_request`
 `verified-by: bravebot_voice::heard::typed_lines_wait_for_a_quiet_response_and_go_together`
+`verified-by: bravebot_voice::heard::the_typed_queue_is_bounded_and_drops_the_oldest_lines`

@@ -277,6 +277,26 @@ mod tests {
         );
     }
 
+    /// At most `MOST_ANNOUNCEMENTS` typed lines wait, and the oldest are the ones dropped, so the
+    /// person's latest lines are the ones sent.
+    ///
+    /// Rejects a typed queue that grows without bound, and one that drops the newest line.
+    #[test]
+    fn the_typed_queue_is_bounded_and_drops_the_oldest_lines() {
+        let mut announcements = Announcements::default();
+        for n in 0..(MOST_ANNOUNCEMENTS + 3) {
+            announcements.push_typed(format!("t{n}"));
+        }
+        let expected = (3..MOST_ANNOUNCEMENTS + 3)
+            .map(|n| format!("t{n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            announcements.take_due(false, false, Instant::now()),
+            Some(Due::Typed(expected))
+        );
+    }
+
     /// A tool result is sent while the person is marked as speaking, and a status sentence is not.
     /// Only an active response holds a result.
     ///
