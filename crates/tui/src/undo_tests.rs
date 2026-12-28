@@ -1474,6 +1474,7 @@ fn undo_warnings_name_recorded_causes() {
 /// SESSION-44: undoing a session's first turn keeps a record that holds voice lines, because the
 /// lines of a call made after that turn are in it. Rejects a rewind that discards the record.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn undoing_the_first_turn_keeps_a_record_that_holds_voice_lines() {
     if !in_isolated_profile() {
         return;
